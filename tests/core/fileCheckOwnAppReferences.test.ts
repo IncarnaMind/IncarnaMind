@@ -5,6 +5,7 @@
  * (#4244). Through the core's public interface, with a scripted own-app MCP client.
  */
 
+import { randomUUID } from "node:crypto";
 import { EditorState } from "@tiptap/pm/state";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
@@ -71,7 +72,13 @@ interface OwnAppOptions {
     mindId: string;
     edit: (change: (blocks: Y.XmlFragment) => void) => Promise<void>;
     abandon: () => void;
+    /** Takes the Note's page again, reporting nothing. */
+    draw: () => Promise<AgentCheckTask>;
+    /** The User asks for every sentence again, and the model checks them all, answering so. */
+    checkAgain: (answer: Answer) => Promise<void>;
   }) => Promise<void>;
+  /** The page `beforeFirstReport` waits for, the first one unless given. */
+  reportOf?: (page: AgentCheckTask) => boolean;
 }
 
 async function checkFileFromOwnApp(
@@ -173,6 +180,8 @@ async function checkFileFromOwnApp(
     const pages: (AgentCheckTask | AgentReported)[] = [];
     let lastReport = null as AgentReported | null;
     let hookRan = false;
+    /** Whether the page still to report is of a check a later one came after. */
+    let late = false;
 
     let again = options.again === true;
     const drawFresh = async (task?: string) => {
@@ -197,7 +206,7 @@ async function checkFileFromOwnApp(
         drawn.push(...page.sentences.map(({ text }) => text));
         asked.push(...(page.references ?? []).map(({ text }) => text));
         const references = page.references ? answer(page.references) : undefined;
-        if (!hookRan && options.beforeFirstReport) {
+        if (!hookRan && options.beforeFirstReport && (options.reportOf?.(page) ?? true)) {
           hookRan = true;
           let abandoned = false;
           await options.beforeFirstReport({
@@ -208,6 +217,20 @@ async function checkFileFromOwnApp(
             },
             abandon: () => {
               abandoned = true;
+            },
+            draw: async () => {
+              let fresh = await drawFresh();
+              while (fresh.sentences.length === 0 && fresh.more)
+                fresh = await drawFresh(fresh.task);
+              return fresh;
+            },
+            checkAgain: async (other) => {
+              await askForCheck();
+              again = true;
+              await checkOnce(other);
+              again = false;
+              late = true;
+              await askForCheck();
             },
           });
           if (abandoned) {
@@ -246,6 +269,7 @@ async function checkFileFromOwnApp(
           lastReport = reportedRes.data;
           break;
         }
+        if (late) break;
         if (reportedRes.isError) {
           // Refused (e.g. a prose sentence changed while answering): retry with a fresh draw.
           page = await drawFresh();
@@ -615,13 +639,85 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     expect(run.lastReport?.counts).toBeDefined();
   }, 60_000);
 
-  // protects=if every non-list sentence is too long for any page, the waiting reference entries are still checked instead of stranded; fails_when=the check ends with 0 entries checked and 0 left out
-  test("when every non-list sentence is too long, waiting entries are still checked", async () => {
-    const tooLong = longSentence(12_000);
-    const run = await checkFileFromOwnApp([tooLong, ALDRIDGE, BHATIA, COLE], reader);
-    expect(run.drawn.some((line) => ALDRIDGE.includes(line))).toBe(true);
-    expect(run.drawn.some((line) => BHATIA.includes(line))).toBe(true);
-    expect(run.drawn.some((line) => COLE.includes(line))).toBe(true);
+  // protects=if every sentence of the body is too long for any page, the entries are still asked about beside the list's heading; fails_when=the check ends with 0 entries checked and 0 left out
+  test("when every sentence of the body is too long, the entries are still asked about", async () => {
+    const entries = [ALDRIDGE, BHATIA, COLE];
+    const run = await checkFileFromOwnApp(
+      [longSentence(12_000), "# References", ...entries],
+      reader,
+    );
+    expect(run.asked).toEqual(entries);
+    expect(run.checked).toEqual([]);
+    expect(run.leftOut).toBe(3);
+  });
+
+  // protects=a sentence too long for any page, added while a list still waits, doesn't end the check: the page it leaves empty gives the entries instead; fails_when=the model is told nothing is left while entries are neither asked about nor judged
+  test("a sentence too long for any page, added while the list waits, doesn't end the check", async () => {
+    const entries = longEntriesOf(300);
+    const fresh: AgentCheckTask[] = [];
+    const run = await checkFileFromOwnApp(["# References", ...entries], reader, {
+      client: "cursor",
+      editableNote: true,
+      reportOf: (page) => !page.references,
+      beforeFirstReport: async ({ edit, draw }) => {
+        await edit((blocks) => {
+          const added = new Y.XmlElement("paragraph");
+          added.setAttribute("id", randomUUID());
+          added.insert(0, [new Y.XmlText(longSentence(150_000))]);
+          blocks.insert(blocks.length, [added]);
+        });
+        fresh.push(await draw());
+      },
+    });
+    const judged = entries.filter((entry) => run.drawn.some((line) => entry.startsWith(line)));
+    expect(run.asked.length).toBeGreaterThan(0);
+    expect(run.asked.length).toBeLessThan(entries.length);
+    expect(fresh[0]?.sentences.length).toBeGreaterThan(0);
+    expect(run.leftOut + judged.length).toBe(entries.length);
+  }, 60_000);
+
+  // protects=a late report's answer about the list never undoes a later check of every sentence again: entries that one judged keep their results; fails_when=the earlier page's answer takes the later marks off and leaves the entries out
+  test("a late answer about the list leaves what a later check judged as it is", async () => {
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+      reader,
+      { beforeFirstReport: ({ checkAgain }) => checkAgain(() => []) },
+    );
+    expect(run.marked).toEqual([...PROSE, ALDRIDGE, BHATIA, COLE]);
+    expect(run.leftOut).toBe(0);
+  });
+
+  // protects=a late report's verdicts never mark lines a later check left out: a line is judged or left out, never both; fails_when=an entry counts as left out and carries a mark
+  test("late verdicts leave what a later check left out as it is", async () => {
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+      () => [],
+      {
+        reportOf: (page) => page.sentences.some(({ text }) => ALDRIDGE.startsWith(text)),
+        beforeFirstReport: ({ checkAgain }) => checkAgain(reader),
+      },
+    );
+    expect(run.marked).toEqual(PROSE);
+    expect(run.leftOut).toBe(3);
+  });
+
+  // protects=an answer about the list counts only for the Blocks its own page showed: a page taken again after the list changed asks under a task of its own; fails_when=the first page's number leaves out the entry that has that number now
+  test("an answer to an earlier page never names an entry of a later one", async () => {
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+      (asked) => asked.filter(({ text }) => text === ALDRIDGE).map(({ b }) => b),
+      {
+        editableNote: true,
+        beforeFirstReport: async ({ edit, draw }) => {
+          await edit((blocks) => {
+            const at = blocks.toArray().findIndex((child) => child.toString().includes("Aldridge"));
+            blocks.delete(at, 1);
+          });
+          await draw();
+        },
+      },
+    );
+    expect(run.marked).toEqual([...PROSE, BHATIA, COLE]);
     expect(run.leftOut).toBe(0);
   });
 

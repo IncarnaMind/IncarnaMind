@@ -3337,6 +3337,23 @@ export function createAgentAccess(
           ...(rules.sent && { sent: rules.sent }),
         };
       }
+      // Every sentence the list waited for was too long: what waited goes on without them (#4244).
+      if (tooLongItems.length > 0 && referenceOffer && referenceOffer.length > 0) {
+        const rest = directPage(
+          pairing,
+          mind,
+          every,
+          scopeMindId,
+          notRead,
+          runKey,
+          way,
+          lead,
+          around,
+          redo,
+          carried,
+        );
+        return rest.kind === "none" ? { ...rest, tooLongNotice } : rest;
+      }
     }
     // The task of a page with nothing left is handed out too, and its report answered as the core
     // answers it.
@@ -6678,7 +6695,7 @@ export function createAgentAccess(
           const givenAt = holder?.givenAt.get(task);
           // A result never replaces one that a check of every sentence again begun after this page
           // was given landed for the same sentence, while that result stands: the User asked for
-          // every sentence again since (#3948).
+          // every sentence again since (#3948). Nor does it mark a line left out by then (#4244).
           const passesAfter =
             givenAt === undefined
               ? []
@@ -6689,18 +6706,22 @@ export function createAgentAccess(
             return id !== undefined && pass ? [{ n: each.n, id, pass }] : [];
           });
           const inNote =
-            againLanded.length > 0
+            passesAfter.length > 0
               ? sentencesNow(pairing, mind.id, true, scopeMindId, reportRunKey)
               : null;
-          const toJudge = inNote
-            ? (sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey)?.sentences ?? null)
-            : null;
+          const toJudge =
+            againLanded.length > 0
+              ? (sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey)?.sentences ??
+                null)
+              : null;
           const now = inNote ? resultsNow(inNote) : null;
-          const passHolds = new Set(
-            againLanded.flatMap(({ n, id, pass }) =>
+          const leftOutSince = new Set(inNote?.skippedIds ?? []);
+          const passHolds = new Set([
+            ...againLanded.flatMap(({ n, id, pass }) =>
               now && toJudge && standsAmong(now, toJudge, pass.landed)(id) ? [n] : [],
             ),
-          );
+            ...judged.flatMap(({ n }) => (leftOutSince.has(byNumber?.get(n) ?? "") ? [n] : [])),
+          ]);
           const onlyNarrow =
             grant?.kind === "conversation" ? conversationHeld.onlyScopeOf(task) : undefined;
           // A task none of the checks of this Note by this AI kept gave is refused as unknown,

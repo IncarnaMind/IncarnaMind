@@ -54,7 +54,9 @@ export function forgetAsked(questions: ReferenceQuestions | undefined, task: str
  * about it so long as other sentences are left to go with the question: the draw only offers it,
  * and a page that goes out takes what room its sentences leave. For a direct `again: true` pass,
  * lines already judged (`direct.doneIds`) are excluded only when deciding whether non-list
- * sentences remain, keeping sentence numbering intact.
+ * sentences remain, keeping sentence numbering intact. `asks` is what a direct pass's entries say:
+ * an answer names Blocks by their numbers on its own page, so the same sentences beside another
+ * list are another task.
  */
 export function besideReferences<L extends { blockId: string }>(
   proposal: ReferenceProposal | null,
@@ -64,7 +66,7 @@ export function besideReferences<L extends { blockId: string }>(
   unheld: readonly L[],
   notHeld: readonly L[],
   idOf: (line: L) => string,
-): { lines: readonly L[]; offer: OfferedEntry[] | null } {
+): { lines: readonly L[]; offer: OfferedEntry[] | null; asks?: string } {
   if (draw) {
     if (draw.narrow || draw.taskSuffix !== undefined) return { lines: notHeld, offer: null };
     const asking = referenceOfferIn(proposal, draw.share.references, open, new Set(unheld), idOf);
@@ -83,6 +85,10 @@ export function besideReferences<L extends { blockId: string }>(
   return {
     lines: open.filter((each) => !asking.waiting.has(each)),
     offer: asking.offer,
+    asks: asking.offer
+      .flat()
+      .map(({ blockId, full }) => `${blockId}\u0000${full}`)
+      .join("\u0001"),
   };
 }
 

@@ -92,6 +92,15 @@ describe("readAskedCheckLanded", () => {
     ).toBe(true);
   });
 
+  it("is still done once the program asks again and nothing is left", async () => {
+    expect(
+      await landed([
+        answer(1, { mindId: TARGET, counts: { needLook: 1 } }),
+        answer(2, { mindId: TARGET, task: "t2", sentences: [], checked: { marks: [] } }),
+      ]),
+    ).toBe(true);
+  });
+
   it("isn't done when the program stopped with sentences still handed out", async () => {
     expect(await landed([answer(1, { mindId: TARGET, task: "t1" })])).toBe(false);
   });

@@ -73,12 +73,20 @@ async function readLastCheckAnswer(
       const { at = "", data } = JSON.parse(line) as {
         at?: string;
         data?: {
-          result?: { structuredContent?: { mindId?: string; task?: string; counts?: unknown } };
+          result?: {
+            structuredContent?: {
+              mindId?: string;
+              task?: string;
+              counts?: unknown;
+              checked?: unknown;
+            };
+          };
         };
       };
       const answer = data?.result?.structuredContent;
       if (answer?.mindId !== targetId || at < sinceIso) continue;
-      if (answer.task !== undefined) answers.push({ at, landed: false });
+      if (answer.checked !== undefined) answers.push({ at, landed: true });
+      else if (answer.task !== undefined) answers.push({ at, landed: false });
       else if (answer.counts !== undefined) answers.push({ at, landed: true });
     }
   }
@@ -86,8 +94,8 @@ async function readLastCheckAnswer(
 }
 
 /**
- * Whether the target's Check is done: since `sinceIso`, a Tool gave its counts and none has handed
- * out sentences after that. A program can end its turn with sentences still to report. The app
+ * Whether the target's Check is done: since `sinceIso`, a Tool gave its counts, or said the Note is
+ * checked with nothing left, and none has handed out sentences after that. A program can end its turn with sentences still to report. The app
  * writes its traces after it has answered, so a Check that looks unfinished is read again for up
  * to `maxWaitMs`.
  */

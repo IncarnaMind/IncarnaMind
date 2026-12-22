@@ -1483,6 +1483,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (!draw && allAgain && sentences.length > 0) {
           task = taskName(`${task}\u0000again${apart === undefined ? "" : `\u0000${apart}`}`);
         }
+        if (beside.asks) task = taskName(`${task}\u0001${beside.asks}`);
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
           const { share, numbering } = draw;

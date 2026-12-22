@@ -1,7 +1,9 @@
 import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
+  answered,
   numberedAsks,
   type OfferedEntry,
+  type ReferenceAsk,
   type ReferenceAsked,
   type ReferenceQuestions,
 } from "../answers/checks/referenceEntries";
@@ -36,6 +38,9 @@ export function referencesBeside(
 interface DirectChecked {
   references?: ReferenceQuestions;
   before: readonly DirectChecked[];
+  began: number;
+  givenAt: ReadonlyMap<string, number>;
+  landed: { has(line: string): boolean };
 }
 
 /**
@@ -145,8 +150,9 @@ export function directLookups(
 
     /**
      * Keeps a report's answer about what its task asked: by `share` when a share holds the check,
-     * else once, for the direct check that gave the task out, by its `key`. Returns true when a
-     * direct check left reference-list lines out of its sentence check now.
+     * else once, for the direct check that gave the task out, by its `key`, but for the Blocks a
+     * check begun since asked about or judged. Returns true when a direct check left reference-list
+     * lines out of its sentence check now.
      */
     answer(
       share: CheckShare | undefined,
@@ -160,13 +166,22 @@ export function directLookups(
         return false;
       }
       const going = checks.get(key);
-      for (const check of going ? [going, ...going.before] : []) {
-        const asks = check.references?.byTask.get(task);
-        if (!asks) continue;
-        check.references?.byTask.delete(task);
-        return questions.answerDirect?.(mindId, asks, answer) ?? false;
-      }
-      return false;
+      const kept = going ? [going, ...going.before] : [];
+      const holder = kept.find((check) => check.references?.byTask.has(task));
+      const asks = holder?.references?.byTask.get(task);
+      if (!holder || !asks) return false;
+      holder.references?.byTask.delete(task);
+      const since = kept.filter((check) => check.began > (holder.givenAt.get(task) ?? 0));
+      const settledSince = ({ blockId, lines }: ReferenceAsk) =>
+        since.some(
+          (check) =>
+            check.references?.asked.has(blockId) || lines.some((line) => check.landed.has(line)),
+        );
+      const open = asks.filter((each) => !settledSince(each));
+      const named = answered(asks, answer)
+        ? answer.filter((b) => open.some((each) => each.b === b))
+        : answer;
+      return (open.length > 0 && questions.answerDirect?.(mindId, open, named)) || false;
     },
   };
 }
