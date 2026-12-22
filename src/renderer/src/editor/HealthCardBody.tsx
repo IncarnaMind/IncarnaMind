@@ -99,6 +99,7 @@ export function HealthCardBody({
   rows,
   neutralCount = false,
   onRow,
+  canGo = (places) => places.length > 0,
   problem,
   everyResult,
   onAgain,
@@ -114,6 +115,8 @@ export function HealthCardBody({
   neutralCount?: boolean;
   /** Goes to the row's next sentence; none: the rows only count. */
   onRow: ((row: CheckRow, places: readonly number[]) => void) | null;
+  /** Whether a row has somewhere to go; by default, any place. */
+  canGo?: (places: readonly number[]) => boolean;
   problem: CardProblem | null;
   /** Where the every-result switch is kept; null: no switch. */
   everyResult: Y.Doc | string | null;
@@ -152,7 +155,7 @@ export function HealthCardBody({
                 type="button"
                 data-testid={`${testId}-health-${row}`}
                 data-count={count}
-                disabled={onRow === null || places.length === 0}
+                disabled={onRow === null || !canGo(places)}
                 className="check-row"
                 onClick={() => onRow?.(row, places)}
               >

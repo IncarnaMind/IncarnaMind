@@ -71,6 +71,13 @@ export interface CheckItemsOptions {
   checksFile(mindId: string): boolean;
 }
 
+interface PressedCheck {
+  requestId: string;
+  allDocuments: boolean;
+  model: ChatModelChoice | null;
+  again: boolean;
+}
+
 export function createCheckItems(options: CheckItemsOptions) {
   const { fileChecks } = options;
   /** The app's runs of files' checks, by target: Stop finds them by the item. */
@@ -103,7 +110,7 @@ export function createCheckItems(options: CheckItemsOptions) {
 
   async function checkFile(
     item: Extract<CheckItem, { kind: "file" }>,
-    input: { requestId: string; allDocuments: boolean; model: ChatModelChoice | null },
+    input: PressedCheck,
     pairingId: string | undefined,
     stop: AbortSignal,
   ): Promise<CheckItemStart> {
@@ -131,7 +138,7 @@ export function createCheckItems(options: CheckItemsOptions) {
   async function checkCanvas(
     item: Extract<CheckItem, { kind: "canvas" }>,
     page: unknown,
-    input: { requestId: string; allDocuments: boolean; model: ChatModelChoice | null },
+    input: PressedCheck,
     pairingId: string | undefined,
     stop: AbortSignal,
   ): Promise<CheckItemStart> {
@@ -161,7 +168,7 @@ export function createCheckItems(options: CheckItemsOptions) {
   /** A file's check, in its own document or a Note made for it before: one press, every claim. */
   async function checkWhole(
     targetId: string,
-    input: { requestId: string; allDocuments: boolean; model: ChatModelChoice | null },
+    input: PressedCheck,
     pairingId: string | undefined,
     stop: AbortSignal,
   ): Promise<CheckItemStart> {
@@ -179,7 +186,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       }
     }
     if (stop.aborted) return { kind: "own-ai", targetId, start: { kind: "stopped" } };
-    const start = withOwnAi(targetId, await options.ownAi.check(targetId, pairingId));
+    const start = withOwnAi(targetId, await options.ownAi.check(targetId, pairingId, input.again));
     const only = start.kind === "ask" ? options.inConversation() : undefined;
     const conversationOnly = await only?.conversationOnly(targetId, pairingId);
     return start.kind === "ask" && conversationOnly ? { ...start, conversationOnly } : start;
@@ -243,12 +250,12 @@ export function createCheckItems(options: CheckItemsOptions) {
       const model = parseModel(input.model);
       if (item.kind === "file") {
         return pressed(item, requestId, (stop) =>
-          checkFile(item, { requestId, allDocuments, model }, pairingId, stop),
+          checkFile(item, { requestId, allDocuments, model, again }, pairingId, stop),
         );
       }
       if (item.kind === "canvas") {
         return pressed(item, requestId, (stop) =>
-          checkCanvas(item, input.page, { requestId, allDocuments, model }, pairingId, stop),
+          checkCanvas(item, input.page, { requestId, allDocuments, model, again }, pairingId, stop),
         );
       }
       if (item.kind === "reply") {
@@ -257,7 +264,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       }
       if (options.checksFile(item.mindId)) {
         return pressed(item, requestId, (stop) =>
-          checkWhole(item.mindId, { requestId, allDocuments, model }, pairingId, stop),
+          checkWhole(item.mindId, { requestId, allDocuments, model, again }, pairingId, stop),
         );
       }
       return pressed(item, requestId, async (stop) => {

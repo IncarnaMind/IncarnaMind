@@ -141,6 +141,11 @@ export function setupModels(ctx: Stage2) {
     createModel: adapters.createEmbeddingModel ?? createAiSdkEmbeddingModel,
     signal: lifetime.signal,
     onChange: () => late.embeddingChanged(),
+    onDataFlowsChange: () => {
+      void late.dataFlowsChanged().catch((error: unknown) => {
+        if (!lifetime.signal.aborted) console.error(error);
+      });
+    },
     accountKey: async (kind) => (await late.chat.apiKeyOf(kind))?.apiKey ?? null,
   });
   const onUsageDisabled: (() => void)[] = [];

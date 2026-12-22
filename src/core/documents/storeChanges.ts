@@ -224,7 +224,7 @@ function storeChangedPassages(
   const dropped = stored.filter((_, index) => !kept.has(index)).map((row) => row.seq);
   if (dropped.length > 0) {
     db.run(
-      `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
+      `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL, embedding_b = NULL
        WHERE seq IN (SELECT value FROM json_each(?))`,
       [at, at, JSON.stringify(dropped)],
     );

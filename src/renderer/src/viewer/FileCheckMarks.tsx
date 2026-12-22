@@ -4,16 +4,17 @@
  * card for the sentence, read only. The check's document is held in an editor nobody sees, as a
  * reply's is (`Reply`), so the marks and cards are exactly a Note's.
  */
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorContent } from "@tiptap/react";
 import { type RefObject, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ClaimMark } from "../editor/ClaimCheckCard";
-import { claimWash, markOf, markShown, type ShownClaim, shownClaims } from "../editor/claimChecks";
+import { markOf, markShown, type ShownClaim, shownClaims } from "../editor/claimChecks";
 import { layoutFileMarks, MARK_HEIGHT } from "../editor/marginMarks";
 import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
-import { markTexts, textNodes, unmarkMarks } from "./domQuote";
+import { markChecksInDom, unmarkChecksInDom } from "./checkMarksInDom";
 import { useVersionContentHash } from "./useDocumentFile";
 
 /** How far left of its line a mark stands, and how far apart two on one line stand. */
@@ -29,48 +30,15 @@ interface PlacedMark {
   left: number;
 }
 
-/** Takes the check's underlines out of `root`, leaving the file's text as it was. */
-export const unmarkChecksInDom = (root: Element): void =>
-  unmarkMarks(root, "mark[data-file-check]");
-
-/**
- * Marks each claim's sentence in `root`, washed as the Note washes it; returns the first piece of
- * each, by check id.
- */
-export function markChecksInDom(
-  root: Element,
-  claims: readonly ShownClaim[],
-  everyResult: boolean,
-): Map<string, HTMLElement> {
-  const first = new Map<string, HTMLElement>();
-  const unique: ShownClaim[] = [];
-  const seen = new Set<string>();
-  for (const claim of claims) {
-    if (seen.has(claim.check.id)) continue;
-    seen.add(claim.check.id);
-    unique.push(claim);
+/** Whether a claim's sentence stands in a table's cell of the document the check read. */
+const claimInCell = (doc: ProseMirrorNode, claim: ShownClaim): boolean => {
+  const at = doc.resolve(claim.sentence.from);
+  for (let depth = at.depth; depth > 0; depth--) {
+    const { name } = at.node(depth).type;
+    if (name === "tableCell" || name === "tableHeader") return true;
   }
-  if (unique.length === 0) return first;
-  const marked = markTexts(
-    textNodes(root),
-    unique.map((claim) => {
-      const wash = claimWash(claim.shown, claim.check, everyResult);
-      return {
-        quote: claim.sentence.text,
-        style: {
-          className: wash ? `file-check-text claim-wash claim-wash--${wash}` : "file-check-text",
-          data: { fileCheck: claim.check.id },
-        },
-      };
-    }),
-  );
-  for (let index = 0; index < unique.length; index++) {
-    const at = marked[index]?.[0];
-    const claim = unique[index];
-    if (at && claim) first.set(claim.check.id, at);
-  }
-  return first;
-}
+  return false;
+};
 
 /** Where each mark stands in `layer`: left of its sentence's line, staggered when marks would overlap. */
 function placeMarks(
@@ -146,6 +114,7 @@ export function FileCheckMarks({
       text,
       claims.map(({ claim }) => claim),
       everyResult,
+      (claim) => claimInCell(editor.state.doc, claim),
     );
     const place = () => setMarks(placeMarks(box, claims, first));
     place();
