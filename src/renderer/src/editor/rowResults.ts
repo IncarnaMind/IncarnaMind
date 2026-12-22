@@ -3,6 +3,7 @@
  * (`answers/checks/rowResults`): a table row by the one result on its first cell, and a heading the
  * check judged.
  */
+import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { rowResultStands, rowSkipKey } from "../../../shared/rowResults";
 import type { ShownClaim } from "./claimChecks";
@@ -23,6 +24,38 @@ export const holdsStandingResult = (
 
 const firstCellOf = (row: ProseMirrorNode): ProseMirrorNode | undefined =>
   row.children.find((cell) => cellText(cell) !== "");
+
+function rowNodeAt(
+  editor: Pick<Editor, "state">,
+  at: number,
+): { row: ProseMirrorNode; cell: ProseMirrorNode } | null {
+  const place = editor.state.doc.resolve(Math.min(at, editor.state.doc.content.size));
+  for (let depth = place.depth - 1; depth > 0; depth--) {
+    if (place.node(depth).type.name === "tableRow") {
+      return { row: place.node(depth), cell: place.node(depth + 1) };
+    }
+  }
+  return null;
+}
+
+const wordsOf = (row: ProseMirrorNode): string =>
+  row.children.map((cell) => cell.textContent.trim()).join(" | ");
+
+/**
+ * The table row the text at `at` is in, its cells as the agent is told them: "Fuel | 4,215 | 3,900";
+ * null outside a table.
+ */
+export function rowAt(editor: Pick<Editor, "state">, at: number): string | null {
+  const found = rowNodeAt(editor, at);
+  return found && wordsOf(found.row);
+}
+
+/** The whole row a file's check gave this result to, which stands on its first cell; null for any other. */
+export function checkedRowWords(editor: Pick<Editor, "state">, claim: ShownClaim): string | null {
+  if (claim.check.judgedWith?.file === undefined) return null;
+  const found = rowNodeAt(editor, claim.sentence.from);
+  return found && firstCellOf(found.row) === found.cell ? wordsOf(found.row) : null;
+}
 
 /** Whether the last check read the row and found nothing to check in it, as it reads now. */
 export function rowLeftOut(row: ProseMirrorNode, skipped: ReadonlySet<string>): boolean {

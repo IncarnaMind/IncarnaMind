@@ -3,6 +3,7 @@
  * workbook's card lists what needs a look; the other kinds show it beside their text.
  */
 import type { Document } from "../../../core/api";
+import { displayName } from "../../../shared/documentNames";
 import { CheckButton } from "../editor/CheckButton";
 import { useFileCheck } from "../fileCheck";
 import { useT } from "../i18n";
@@ -83,7 +84,7 @@ function CheckableFileButton({
         place={{ item, folderId }}
         version={contentHash ?? document.contentHash}
         file={file}
-        wordFile={document.kind === "docx" ? document.title : null}
+        wordFile={document.kind === "docx" ? displayName(document) : null}
         listKind={listKindOf(document)}
         more={
           document.kind === "docx" && file
