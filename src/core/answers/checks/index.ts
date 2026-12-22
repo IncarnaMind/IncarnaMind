@@ -1935,8 +1935,7 @@ export function createChecks(given: ChecksOptions) {
       withScopeMind(args[0], () => judgedOutside.markTooLong(...args)),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
     heldEarlyOutside: (mindId: string, share: CheckShare) => judgedOutside.heldEarly(mindId, share),
-    toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
-    unmarkedIn: (mindId: string) => judgedOutside.toJudge(mindId, true),
+    toJudgeOutside: (id: string, unmarked = false) => judgedOutside.toJudge(id, unmarked),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 
     /** A Document's status changed: a new version has its Folder's Minds checked for contradictions. */

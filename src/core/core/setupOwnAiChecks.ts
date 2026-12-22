@@ -191,7 +191,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     marksOf: createCheckMarks({
       marked: (targetId) => handedMarks(targetId, null),
       peek: checkTargets.peek,
-      unmarked: (targetId) => checks.unmarkedIn(targetId),
+      unmarked: (targetId) => checks.toJudgeOutside(targetId, true),
     }),
     noteOfVersion: (documentId, contentHash) => {
       const mindId = checkNoteOfVersion(db, documentId, contentHash);
