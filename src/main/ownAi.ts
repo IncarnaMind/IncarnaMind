@@ -2290,6 +2290,7 @@ export function createOwnAi({
                 const end = endOf(result);
                 if (shouldRecheckOwnAiPreflight(end)) invalidateClient("claude-code");
                 failure = null;
+                failedWords = null;
                 limitInfo = undefined;
                 written.reset();
                 ourTools.clear();

@@ -11,16 +11,22 @@ const CODEX_RETRY_AT =
 const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 const ISO_IN_TEXT = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})\b/;
 
+/** A program may name a time no date can hold. */
+const isoAt = (ms: number): string | undefined => {
+  const at = new Date(ms);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
+};
+
 function parseResetValue(
   value: unknown,
   nowMs: number,
   relative: "seconds" | "ms" | null,
 ): string | undefined {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    if (relative === "seconds") return new Date(nowMs + value * 1000).toISOString();
-    if (relative === "ms") return new Date(nowMs + value).toISOString();
-    if (value >= 1e12) return new Date(value).toISOString();
-    if (value >= 1e9) return new Date(value * 1000).toISOString();
+    if (relative === "seconds") return isoAt(nowMs + value * 1000);
+    if (relative === "ms") return isoAt(nowMs + value);
+    if (value >= 1e12) return isoAt(value);
+    if (value >= 1e9) return isoAt(value * 1000);
     return undefined;
   }
   if (typeof value !== "string") return undefined;
@@ -48,7 +54,7 @@ function resetFromText(text: string, nowMs: number): string | undefined {
       .slice(1)
       .map((part) => Number(part ?? 0));
     const ms = (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
-    return ms > 0 ? new Date(nowMs + ms).toISOString() : undefined;
+    return ms > 0 ? isoAt(nowMs + ms) : undefined;
   }
   const retry = CODEX_PLAN_LIMIT.test(text) ? text.match(CODEX_RETRY_AT) : null;
   if (!retry) return undefined;

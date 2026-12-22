@@ -230,24 +230,41 @@ describe("a check's program that says nothing (#4995)", () => {
     const told: boolean[] = [];
     const watch = createCheckQuiet((quiet) => told.push(quiet));
     onTestFinished(() => watch.end());
-    watch.heard();
+    watch.heard(1);
     vi.advanceTimersByTime(CHECK_QUIET_MS - 1);
-    watch.heard({ kind: "heard" });
+    watch.heard(1, { kind: "heard" });
     vi.advanceTimersByTime(CHECK_QUIET_MS - 1);
     expect(told).toEqual([]);
     vi.advanceTimersByTime(1);
     expect(told).toEqual([true]);
     vi.advanceTimersByTime(CHECK_QUIET_MS * 3);
     expect(told).toEqual([true]);
-    watch.heard({ kind: "heard" });
+    watch.heard(1, { kind: "heard" });
     expect(told).toEqual([true, false]);
 
-    watch.heard({ kind: "tool", id: "1", name: "search" });
+    watch.heard(1, { kind: "tool", id: "1", name: "search" });
     vi.advanceTimersByTime(CHECK_QUIET_MS * 2);
     expect(told).toEqual([true, false]);
-    watch.heard({ kind: "tool", id: "1", name: "search", done: true });
+    watch.heard(1, { kind: "tool", id: "1", name: "search", done: true });
     vi.advanceTimersByTime(CHECK_QUIET_MS);
     expect(told).toEqual([true, false, true]);
     watch.end();
+  });
+
+  // protects=one run's Tool that ended, or a run that is over, says nothing of the Tool another run waits on; fails_when=the card calls the program silent while a Tool of ours is at work, or a run that died with a call open hides every later silence
+  it("keeps each run's own Tools", () => {
+    vi.useFakeTimers();
+    const told: boolean[] = [];
+    const watch = createCheckQuiet((quiet) => told.push(quiet));
+    onTestFinished(() => watch.end());
+    watch.heard(1, { kind: "tool", id: "a", name: "search" });
+    watch.heard(2, { kind: "tool", id: "b", name: "search" });
+    watch.heard(1, { kind: "tool", id: "a", name: "search", done: true });
+    vi.advanceTimersByTime(CHECK_QUIET_MS);
+    expect(told).toEqual([]);
+    watch.settled(2);
+    watch.heard(1, { kind: "heard" });
+    vi.advanceTimersByTime(CHECK_QUIET_MS);
+    expect(told).toEqual([true]);
   });
 });

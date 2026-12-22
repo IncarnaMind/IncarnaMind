@@ -68,7 +68,7 @@ interface PreflightInputBase {
  * never `"missing"`.
  */
 export function decideOwnAiPreflight(
-  input: PreflightInputBase & { mode: "ask" },
+  input: PreflightInputBase & { mode: "ask"; hasLink?: boolean },
 ): OwnAiPreflightDecision<OwnAiAskPreflightProblem>;
 export function decideOwnAiPreflight(
   input: PreflightInputBase & { mode: "check"; hasLink?: boolean },
@@ -98,6 +98,10 @@ export function decideOwnAiPreflight(
     }
     return { kind: "link" };
   }
+  // Its app may be signed in and up to date where its command line isn't.
+  if (mode === "ask" && hasLink && (status.kind === "signed-out" || status.kind === "too-old")) {
+    return { kind: "link" };
+  }
   if (status.kind === "signed-out") return { kind: "problem", problem: "signed-out" };
   if (status.kind === "restricted-mode") {
     return { kind: "problem", problem: mode === "ask" ? "restricted-mode" : "failed" };
@@ -113,11 +117,15 @@ export function decideOwnAiPreflight(
 /** Why an Ask that goes by the link for `status` couldn't run here, in the words of its line (#4319). */
 export function linkReasonOf(
   status: OwnAiStatus,
-): "settings-invalid" | "settings-unreadable" | "update" | "missing" {
-  if (status.kind === "settings-invalid" || status.kind === "settings-unreadable") {
+): "settings-invalid" | "settings-unreadable" | "signed-out" | "update" | "missing" {
+  if (
+    status.kind === "settings-invalid" ||
+    status.kind === "settings-unreadable" ||
+    status.kind === "signed-out"
+  ) {
     return status.kind;
   }
-  return status.kind === "unsupported" ? "update" : "missing";
+  return status.kind === "unsupported" || status.kind === "too-old" ? "update" : "missing";
 }
 
 /** Returns which `clients` are currently installed and remembers each found client in `everInstalled`. */

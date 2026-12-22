@@ -24,6 +24,9 @@ describe("what a program said of its failure, for the screen (#4995)", () => {
     ["Couldn't read /Users/Ana Mendes/Papers/plan.md for this request.", /Ana|Mendes|Papers|plan/],
     ['Couldn\'t read "/Users/bo/My Papers/tide plan.md" for this request.', /bo|Papers|tide/],
     ["Couldn't read “/Users/bo/My Papers/tide plan.md” for this request.", /bo|Papers|tide/],
+    ["Couldn't read ‘/Users/bo/My Papers/tide plan.md’ for this request.", /bo|Papers|tide/],
+    ["Couldn't read /Users/bo/My Papers/plan.md for this request.", /bo|Papers|plan/],
+    ["Couldn't read /Users/Ana Mendes/My Papers/plan.md for this request.", /Ana|Papers|plan/],
     ["Couldn't read C:\\Users\\bo\\config.json for this request.", /bo|config/],
     ["Couldn't read ~/.codex/auth.json for this request.", /codex|auth/],
     ["Incorrect key provided: sk-proj-ab12****wxyz for this request.", /sk-|ab12|wxyz/],
@@ -33,6 +36,12 @@ describe("what a program said of its failure, for the screen (#4995)", () => {
     const shown = said(words);
     expect(shown).not.toBeNull();
     expect(shown).not.toMatch(never);
+  });
+
+  test("a line too long to be a sentence is left out, and quickly", () => {
+    const at = performance.now();
+    expect(said(`The answer stopped: ${"/".repeat(200_000)}a`)).toBeNull();
+    expect(performance.now() - at).toBeLessThan(500);
   });
 
   test("is one line of at most 200 characters, and nothing when little is left", () => {

@@ -6,12 +6,14 @@ import { object } from "./agentCommand";
 import { extractOwnAiLimit } from "./ownAiLimit";
 
 const MOST = 200;
+/** A longer line is output, not a sentence. */
+const MOST_READ = 2000;
 const LEAST_LETTERS = 8;
 const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]+/gu;
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
 const EMAIL = /[^\s<>"'“”‘’(),;:@]+@[^\s<>"'“”‘’(),;:@]+\.[\p{L}\d-]{2,}/gu;
 const HOME_PATH =
-  /(?:file:\/\/)?(?:\/(?:Users|home|root|var\/root)\/|[A-Za-z]:[\\/]+Users[\\/]+|~[\\/])[^\s"'“”‘’`]*/gi;
+  /(?:file:\/\/)?(?:\/(?:Users|home|root|var\/root)\/|[A-Za-z]:[\\/]+Users[\\/]+|~[\\/])(?:[^:"'“”‘’`]*[\\/])?[^\s"'“”‘’`]*/gi;
 /** Quoted, such a path goes whole: a folder's name may hold spaces. */
 const QUOTED_HOME_PATH =
   /(["'`])(?:file:\/\/)?(?:\/(?:Users|home|root|var\/root)\/|[A-Za-z]:[\\/]+Users[\\/]+|~[\\/])(?:(?!\1).)*\1/gi;
@@ -27,9 +29,16 @@ const KEY_LIKE =
 export function programSaid(raw: unknown, home = homedir()): string | null {
   if (typeof raw !== "string") return null;
   let line = raw.replace(ANSI, "").trim().split(/\r?\n/, 1)[0] ?? "";
-  line = line.replace(/[“”]/g, '"').replace(QUOTED_HOME_PATH, "");
+  if (line.length > MOST_READ) return null;
+  line = line
+    .replace(/[“”]/g, '"')
+    .replace(/‘([^’]*)’/g, "'$1'")
+    .replace(QUOTED_HOME_PATH, "");
   if (home.length > 1) {
-    line = line.replace(new RegExp(`${escapeRegExp(home)}[^\\s"'“”‘’\`]*`, "gi"), "");
+    line = line.replace(
+      new RegExp(`${escapeRegExp(home)}(?:[^:"'“”‘’\`]*[\\\\/])?[^\\s"'“”‘’\`]*`, "gi"),
+      "",
+    );
   }
   line = redactSecrets(line)
     .replaceAll(REDACTED, "")

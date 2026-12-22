@@ -5,7 +5,7 @@
  * model, and one with neither, see what they saw before.
  */
 import { DOMParser } from "linkedom";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   type AgentActivity,
@@ -231,9 +231,18 @@ const {
 }: {
   AskedCheckLine: ComponentType<{ mindId: string; waiting?: "rest" | "none" | null }>;
 } = await import(askedCheckLinePath);
+const itemCardProblemPath = "../../src/renderer/src/viewer/useItemCardProblem.tsx";
+const { useItemCardProblem }: { useItemCardProblem: (card: Record<string, unknown>) => unknown } =
+  await import(itemCardProblemPath);
+const healthCardBodyPath = "../../src/renderer/src/editor/HealthCardBody.tsx";
+const { HealthCardBody }: { HealthCardBody: ComponentType<Record<string, unknown>> } = await import(
+  healthCardBodyPath
+);
 const { checkButtonOf } = await import("../../src/renderer/src/editor/checkButtonState");
 const { translate } = await import("../../src/shared/i18n");
-const { QUIET_AFTER_MS, useAgentAsked } = await import("../../src/renderer/src/askedAgent");
+const { QUIET_AFTER_MS, useAgentAsked, useAskedAgent } = await import(
+  "../../src/renderer/src/askedAgent"
+);
 const { pressCheck, stopItemCheck } = await import("../../src/renderer/src/itemCheck");
 
 const MIND = "mind-ferries";
@@ -969,11 +978,14 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     });
   };
 
-  async function askedLine(waiting?: "rest" | "none") {
+  const askedLine = (waiting?: "rest" | "none") =>
+    shown(createElement(AskedCheckLine, { mindId: MIND, waiting }));
+
+  async function shown(element: ReactElement) {
     const container = page.createElement("div", {});
     page.body.append(container);
     const root = createRoot(container);
-    await act(async () => root.render(createElement(AskedCheckLine, { mindId: MIND, waiting })));
+    await act(async () => root.render(element));
     await act(async () => undefined);
     unmount = async () => {
       await act(() => root.unmount());
@@ -1452,6 +1464,48 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     expect(part("checks-asked-silent")).toBeNull();
     await claudeEnds({ problem: "service", said: "The tide is out." });
     expect(part("checks-asked-said")?.textContent).toBe(said);
+  });
+
+  // protects=a file's card says the same two things: that its program has said nothing for a minute, and the program's own sentence once it ends (#4995); fails_when=only a Note's card says them
+  test.each([
+    ["en", "No answer from Claude Code for a minute", "Claude Code said: The tide is out."],
+    ["zh-CN", "Claude Code 一分钟没有回应", "Claude Code 说：The tide is out."],
+  ] as const)("a file's card says both too (%s)", async (language, silent, said) => {
+    user(NO_MODEL, [claude], language);
+    bridge.background = { kind: "started", pairing: claude };
+    await pressCheck({ kind: "note", mindId: MIND });
+    const none = () => undefined;
+    const FileCard = () => {
+      const asked = useAskedAgent({ kind: "check", mindId: MIND });
+      const problem = useItemCardProblem({
+        item: { kind: "file", documentId: "doc-1" },
+        targetId: MIND,
+        outcome: undefined,
+        problem: null,
+        asked: asked?.asked.state === "failed" ? asked : null,
+        rest: false,
+        changed: null,
+        onTryAgain: none,
+        onCheckWith: none,
+        onClose: none,
+      });
+      const card = { testId: "file", stage: null, rows: [], onRow: null, everyResult: null };
+      return createElement(HealthCardBody, {
+        ...card,
+        onAgain: null,
+        problem,
+        silent: asked?.silent,
+      });
+    };
+    const { part } = await shown(createElement(FileCard));
+    await act(async () => {
+      for (const listener of bridge.silences)
+        listener({ mindId: MIND, pairingId: claude.id, quiet: true });
+    });
+    expect(part("file-check-silent")?.textContent).toBe(silent);
+    await claudeEnds({ problem: "service", said: "The tide is out." });
+    expect(part("file-check-silent")).toBeNull();
+    expect(part("file-check-said")?.textContent).toBe(said);
   });
 
   // protects=the Chinese words for an AI that never came; fails_when=Chinese gets English words

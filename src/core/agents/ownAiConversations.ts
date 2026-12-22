@@ -1607,6 +1607,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         wasPreviouslyKnown: wasPreviouslyKnown(),
         status,
         mode: "ask",
+        hasLink: client === "codex",
       });
       if (statusDecision.kind === "problem") {
         return problemPreflight(statusDecision.problem, statusDecision.versions);

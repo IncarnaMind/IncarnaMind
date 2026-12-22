@@ -5,7 +5,7 @@ export const messages = {
   "agents.ownCheck.openSettings": "Open Settings",
   // The User's organization switched off its plans in Claude Code, by its own code for it (#4995).
   "agents.ownCheck.problem.org-plan-off":
-    "Your organization has switched off Claude plans in {agent}. Use an API key in {agent}, or ask your admin.",
+    "Your organization has switched off Claude plans in {agent}. Use an API key, or ask your admin.",
   "agents.ownCheck.problem.access": "{agent} can no longer read this note, so the check stopped.",
   "agents.ownCheck.problem.access.item": "{agent} can no longer read this, so the check stopped.",
   "agents.ownCheck.problem.bad-config":

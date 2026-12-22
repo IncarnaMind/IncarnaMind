@@ -75,6 +75,7 @@ const ANOTHER_CAN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "signed-out",
   "missing",
   "too-old",
+  "unreachable",
   "service",
   "failed",
 ]);

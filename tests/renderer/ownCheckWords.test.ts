@@ -96,7 +96,7 @@ describe("why a Check on the User's own AI ended (#4995)", () => {
         language,
       );
     expect(words("en")).toBe(
-      "Your organization has switched off Claude plans in Claude Code. Use an API key in Claude Code, or ask your admin.",
+      "Your organization has switched off Claude plans in Claude Code. Use an API key, or ask your admin.",
     );
     expect(words("zh-CN")).toBe(
       "你所在的组织已在 Claude Code 中停用 Claude 订阅。可在 Claude Code 中改用 API 密钥，或联系管理员。",
@@ -123,6 +123,7 @@ describe("why a Check on the User's own AI ended (#4995)", () => {
       ["signed-out", true],
       ["missing", true],
       ["too-old", true],
+      ["unreachable", true],
       ["service", true],
       ["failed", true],
       ["offline", false],

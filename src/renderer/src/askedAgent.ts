@@ -186,8 +186,9 @@ function ended(end: OwnAiCheckEnd): void {
   afterCheckDocRefresh(
     end.mindId,
     () => {
-      const current = currentRun();
-      if (!current) return;
+      const run = currentRun();
+      if (!run) return;
+      const { silent: _, ...current } = run;
       const problem = ownCheckEndProblem(end);
       put(
         key,

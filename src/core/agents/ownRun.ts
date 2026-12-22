@@ -485,7 +485,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     // Only the check's own calls count for it: the agent's other connections, the User's own
     // session among them, may check the same Note meanwhile (#3955).
     const called = (call: RunCall) => {
-      quiet?.heard();
+      quiet?.came();
       if (checkCameBack(call)) landed = true;
       if (call.tool === "check_mind_yourself" && call.outcome === "done" && call.checkReport) {
         verdicts.record(call.checkReport.verdicts);
@@ -654,7 +654,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     function runOne(): void {
       runs += 1;
       live += 1;
-      const first = runs === 1;
+      const run = runs;
+      const first = run === 1;
       const runStop = new AbortController();
       const runSignal = AbortSignal.any([signal, runStop.signal]);
       const recording = trace?.current();
@@ -722,14 +723,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           prompt,
           signal: runSignal,
           progress(step) {
-            quiet?.heard(step);
+            quiet?.heard(run, step);
             if (step.kind === "model") runGrant.setModel?.(step.model);
           },
           started() {
             if (!first) return;
             begun = true;
             active.begun = true;
-            quiet?.heard();
+            quiet?.heard(run);
             startOwnCheckFeedback(options, {
               mindId: target.scopeMindId,
               wholeNote,
@@ -754,6 +755,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         .then(async (end) => {
           // End this run's grant as soon as it settles so its token never outlives its run (#3961).
           await endRunGrant();
+          quiet?.settled(run);
           feedback?.releaseWorkerTasks(runTasks);
           recorded?.record("run.end", { stopped: runSignal.aborted, result: tracedEnd(end) });
           if (!runSignal.aborted && shouldRecheckOwnAiPreflight(end)) {

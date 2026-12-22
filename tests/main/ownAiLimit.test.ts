@@ -11,6 +11,14 @@ describe("extractOwnAiLimit", () => {
     expect(extractOwnAiLimit([null, undefined, "Limit reached."], now)).toBeUndefined();
   });
 
+  test("a time no date can hold leaves the kind alone", () => {
+    const words = "You've hit your usage limit. Resets in 100000000d.";
+    expect(extractOwnAiLimit([words], now)).toEqual({ kind: "plan" });
+    expect(extractOwnAiLimit([{ limit_kind: "plan", retry_after: 1e300 }], now)).toEqual({
+      kind: "plan",
+    });
+  });
+
   test("reads explicit plan kind and ISO resets_at", () => {
     expect(
       extractOwnAiLimit([{ limit_kind: "plan", resets_at: "2026-12-05T12:30:00.000Z" }], now),

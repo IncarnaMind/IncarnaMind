@@ -23,12 +23,21 @@ export interface CheckMarksOptions {
 }
 
 /** Null when there is no such document. */
-export const createCheckMarks =
-  ({ marked, peek, unmarked }: CheckMarksOptions) =>
-  (targetId: string): CheckMarks | null => {
+export function createCheckMarks({ marked, peek, unmarked }: CheckMarksOptions) {
+  // Counting reads every line, and every list asks again: a count stands until its document changes.
+  const counts = new WeakMap<Y.Doc, number>();
+  const unmarkedIn = (targetId: string, doc: Y.Doc): number => {
+    const known = counts.get(doc);
+    if (known !== undefined) return known;
+    const count = unmarked(targetId);
+    counts.set(doc, count);
+    doc.once("update", () => counts.delete(doc));
+    return count;
+  };
+  return (targetId: string): CheckMarks | null => {
     try {
       const { checking, judged, needLook } = marked(targetId);
-      const { at, whole } = peek(targetId, (fragment) => ({
+      const { at, doc } = peek(targetId, (fragment) => ({
         at: checkedSentences(fragment).reduce<string | null>(
           (newest, { check }) =>
             check.state !== "checking" && (newest === null || check.checkedAt > newest)
@@ -37,15 +46,16 @@ export const createCheckMarks =
           null,
         ),
         // A file's text stays as it was checked; a Note's sentences written since leave it checked.
-        whole:
-          fragment.doc !== null &&
-          !verificationOf(fragment.doc) &&
-          readWhole(mindCheckOf(fragment.doc)),
+        doc:
+          fragment.doc && (verificationOf(fragment.doc) || !readWhole(mindCheckOf(fragment.doc)))
+            ? fragment.doc
+            : null,
       }));
-      const partly = judged > 0 && !whole && unmarked(targetId) > 0;
+      const partly = judged > 0 && doc !== null && unmarkedIn(targetId, doc) > 0;
       return { checking, judged, look: needLook.length, at, partly };
     } catch (error) {
       if (error instanceof NotFoundError) return null;
       throw error;
     }
   };
+}
