@@ -120,7 +120,7 @@ import {
 import type { SharePicture } from "./sharePage";
 import { isUnverified, numberCitations, packPages, renderSourcePack } from "./sourcePack";
 import { type ThinEntries, thinEntries } from "./thinEntries";
-import type { WordCitationTracker } from "./wordCitationMarks";
+import type { WordCitationTracker } from "./wordCitationTracker";
 import type { ReviewChoices } from "./wordReview";
 import { INCARNAMIND } from "./wordReview";
 
@@ -962,6 +962,7 @@ export function createExports(deps: ExportsDependencies) {
             citationMarks,
           },
         ));
+        if (citationMarks) data = await citationMarks.readBack(data);
         citationMarks?.commit();
       } else if (format === "html" || format === "share-page") {
         const [{ renderHtml }, drawn] = await Promise.all([
