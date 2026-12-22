@@ -42,7 +42,8 @@ function statementsOf(passage: string): Statement[] {
     for (const { from, to } of sentenceSpans(block.replace(/[\r\n]/g, " "))) {
       const text = block.slice(from, to);
       const lines = [...text.matchAll(/[^\r\n]+/g)];
-      if (text.length <= MAX_SENTENCE_CHARS && lines.length <= MAX_SENTENCE_LINES)
+      const isRows = !SENTENCE_END.test(text) && lines.every(([line]) => hasAmount(line));
+      if (!isRows && text.length <= MAX_SENTENCE_CHARS && lines.length <= MAX_SENTENCE_LINES)
         add(index + from, text);
       else for (const line of lines) add(index + from + line.index, line[0]);
     }

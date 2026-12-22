@@ -132,7 +132,11 @@ const underHeading = (which: keyof Words["headings"], wrapped?: boolean): Case =
       w.agrees(row, own),
       w.namesRow(row),
       w.namesRow(row),
-      [`# ${w.headings[which]}`, w.aside, w.aside, w.aside, w.agrees(row, other)].join("\n\n"),
+      [
+        `# ${w.headings[which]}`,
+        ...Array.from({ length: wrapped ? 2 : 3 }, () => w.aside),
+        w.agrees(row, other),
+      ].join("\n\n"),
     ],
   ],
   text: (_w, _row, _own, other) => String(other),
@@ -413,42 +417,85 @@ test("a Document no longer in scope when the search is back gives a cell no othe
   expect((await texts(["ledger"])).join("\n")).not.toContain("7300");
 });
 
-test("a page is trimmed around the Passage that gives a cell another figure", async () => {
-  const passage = (passageId: string, text: string) => ({
-    passageId,
-    documentId: "ledger",
-    document: "Ledger",
-    location: null,
-    text,
-  });
-  const span = (text: string, correcting?: boolean) => ({
-    start: 0,
-    end: text.length,
+test.each([
+  [
+    "another column's figure in the same sentence",
+    "The build cost of Harbour was 4100, its rent 900.",
+  ],
+  ["other rows of a table", `${agrees.text}\n\nHarbour rent 380\nDepot build cost 900`],
+])("%s doesn't end the search for a cell's other figure", async (_, text) => {
+  const first = candidate("first", "ledger", 1, text);
+  const restated = candidate("restated", "ledger", 9, "The build cost of Harbour was put at 7300.");
+  const [checked] = await resolved([first], { ledger: [first, restated] }, ["ledger"]);
+  expect(checked?.passages.map(({ text }) => text).join("\n")).toContain("7300");
+});
+
+const passageOf = (passageId: string, text: string) => ({
+  passageId,
+  documentId: "ledger",
+  document: "Ledger",
+  location: null,
+  text,
+});
+
+/** A part of a Passage a cell is given, as `[passage, span]`. */
+const part = (passageId: string, whole: string, text = whole, correcting?: boolean) => {
+  const start = whole.indexOf(text);
+  const span = {
+    start,
+    end: start + text.length,
     correcting,
-    format: () => passage("widened", text),
-  });
-  const own = passage("own", agrees.text);
-  const long = passage("long", "The council met on Monday. ".repeat(40));
-  const other = passage("other", "The build cost of Harbour was put at 7300.");
-  const fitted = fitWorkbookCheckPassages(
+    format: (from: number, to: number) => passageOf(passageId, whole.slice(from, to)),
+  };
+  return [passageOf(passageId, text), span] as const;
+};
+
+const OTHER = "The build cost of Harbour was put at 7300.";
+const OPENING = "Harbour opened in the spring.";
+const SHARED = `${OPENING} ${OTHER}`;
+const LONG = "The council met on Monday. ".repeat(40);
+
+const own = part("own", agrees.text);
+const long = part("long", LONG);
+const start = part("long", LONG, LONG.slice(0, 260));
+const opening = part("shared", SHARED, OPENING);
+const other = part("shared", SHARED, OTHER, true);
+
+test.each([
+  ["new to the page", [[own, long, other]], OTHER],
+  ["already there for the same cell", [[own, long, opening, other]], SHARED],
+  [
+    "already there for an earlier cell",
     [
-      {
-        sentence: cell,
-        passages: [own, long, other],
-        cites: [],
-        spans: new Map([
-          [own, span(own.text)],
-          [long, span(long.text)],
-          [other, span(other.text, true)],
-        ]),
-        required: new Set([own, other]),
-      },
+      [own, start, opening],
+      [own, other, long],
     ],
+    SHARED,
+  ],
+  [
+    "given to a cell before",
+    [
+      [own, start, opening],
+      [own, other],
+      [own, long],
+    ],
+    SHARED,
+  ],
+])("a page is trimmed around the Passage of another figure, %s", (_, cells, kept) => {
+  const { passages, sentences } = fitWorkbookCheckPassages(
+    cells.map((parts, at) => ({
+      sentence: { ...cell, n: at + 1 },
+      passages: parts.map(([passage]) => passage),
+      cites: [],
+      spans: new Map(parts),
+      required: new Set([own[0]]),
+    })),
     (sentences, passages) => ({ sentences, passages }),
     new Map(),
     () => true,
-    (value) => JSON.stringify(value).length < 900,
+    (value) => JSON.stringify(value).length < 1200,
   );
-  expect(fitted.passages.map(({ passageId }) => passageId)).toEqual(["own", "other"]);
-  expect(fitted.sentences[0]?.passages).toEqual(fitted.passages.map(({ ref }) => ref));
+  expect(passages.map(({ text }) => text)).toEqual([agrees.text, kept]);
+  expect(sentences).toHaveLength(cells.length);
+  expect(sentences.at(-1)?.passages).toContain(passages[0]?.ref);
 });

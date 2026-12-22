@@ -172,7 +172,8 @@ export function otherFigurePassages<P extends WorkbookPassageCandidate>(
     if (!kept.has(passage.documentId)) kept.set(passage.documentId, { passage, found });
   }
   const spanOf = new Map(selected.map(({ passage, span }) => [passage.passageId, span]));
-  return [...correcting.values(), ...beside.values()]
+  const other = [...beside.values()].filter(({ passage }) => !correcting.has(passage.documentId));
+  return [...correcting.values(), ...other]
     .filter(({ passage, found: { at } }) => {
       const span = spanOf.get(passage.passageId);
       return !span || at.start < span.start || at.end > span.end;
@@ -191,8 +192,8 @@ export function otherFigurePassages<P extends WorkbookPassageCandidate>(
 }
 
 /**
- * For each cell whose own search, `found`, gives it no other figure, the Passages that name its row
- * in the Documents that search found.
+ * For each cell whose own search, `found`, gives no figure instead of its own, the Passages that
+ * name its row in the Documents that search found.
  */
 export async function rowPassages<P extends WorkbookPassageCandidate>(
   finders: readonly (OtherFigureFinder | null)[],
@@ -204,7 +205,11 @@ export async function rowPassages<P extends WorkbookPassageCandidate>(
   for (const [at, finder] of finders.entries()) {
     const naming: P[] = [];
     const near = found[at] ?? [];
-    if (finder && !near.some((passage) => finder.find(statements.of(passage)))) {
+    // A figure beside the cell's own may be another column's, so it doesn't end the search.
+    const isAnswered = near.some(
+      (passage) => finder?.find(statements.of(passage))?.besideOwn === false,
+    );
+    if (finder && !isAnswered) {
       const documents = new Map(near.map((passage) => [passage.documentId, passage]));
       for (const passage of documents.values())
         naming.push(...(await statements.naming(finder.row, passage, passagesOf, pace)));

@@ -21,7 +21,7 @@ interface PlacedPassage {
   start: number;
   end: number;
   required: boolean;
-  readonly correcting: boolean;
+  correcting: boolean;
   readonly format?: PassageWindowSpan["format"];
 }
 
@@ -87,6 +87,7 @@ export function fitWorkbookCheckPassages(
       if (existing) {
         if (!named.includes(existing.ref)) named.push(existing.ref);
         refOf.set(passage, existing.ref);
+        if (span?.correcting) correctingRefs.add(existing.ref);
         if (isRequired && !existing.required) {
           promotedRequired.add(passage.passageId);
           requiredRefs.add(existing.ref);
@@ -124,6 +125,7 @@ export function fitWorkbookCheckPassages(
       if (pending) {
         if (!named.includes(pending.ref)) named.push(pending.ref);
         refOf.set(passage, pending.ref);
+        if (span?.correcting) correctingRefs.add(pending.ref);
         const pendingSlot = added[pending.at];
         if (isRequired && pendingSlot) {
           pendingSlot.required = true;
@@ -278,12 +280,14 @@ export function fitWorkbookCheckPassages(
         start: span?.start ?? 0,
         end: span?.end ?? entry.text.length,
         required: isRequired,
-        correcting: span?.correcting === true,
+        correcting: false,
         format: span?.format,
       });
     }
-    for (const placed of byPassageId.values())
+    for (const placed of byPassageId.values()) {
       placed.index = candidatePassages.findIndex(({ ref }) => ref === placed.ref);
+      placed.correcting = correctingRefs.has(placed.ref);
+    }
     passages = candidatePassages;
     if (evidenceOmitted) break;
   }
