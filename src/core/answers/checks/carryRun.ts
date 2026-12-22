@@ -3,7 +3,12 @@ import * as Y from "yjs";
 import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import { unnumbered } from "../../../shared/workbookTable";
-import { MIND_CHECK_READ_FIELD, MIND_CHECK_UNREAD_FIELD, MIND_SETTINGS_FIELD } from "../../api";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  MIND_CHECK_READ_FIELD,
+  MIND_CHECK_UNREAD_FIELD,
+  MIND_SETTINGS_FIELD,
+} from "../../api";
 import { plainText } from "../../mindText";
 import type { CheckContent } from "./fileChecks";
 import { everySentence, type SelectedSentence } from "./sentences";
@@ -15,7 +20,6 @@ import {
   slideOf,
 } from "./standing";
 import { createTableCache } from "./verifyTables";
-import { cellAround } from "./workbookCellTree";
 
 function rightAbove(element: Y.XmlElement): string {
   for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
@@ -23,6 +27,17 @@ function rightAbove(element: Y.XmlElement): string {
   }
   return "";
 }
+
+const outsideTables = (blocks: Y.XmlFragment): ReadonlySet<string> =>
+  new Set(
+    blocks.toArray().flatMap((block) => {
+      const id =
+        block instanceof Y.XmlElement &&
+        block.nodeName !== "table" &&
+        block.getAttribute(BLOCK_ID_ATTRIBUTE);
+      return typeof id === "string" ? [id] : [];
+    }),
+  );
 
 /**
  * What each line known by one of `keys` is read with, by its key: a sheet's name with the labels
@@ -45,9 +60,10 @@ function readWith(
     const judged = judgedWithOf(line, verification, undefined, undefined, tableCache);
     return slideOf(line, verification) !== null ? judged : `${judged}\n${rightAbove(line.element)}`;
   };
-  const sentences = perCell ? everySentence(blocks, { headings: true, figures: false }) : undefined;
+  const sentences = perCell
+    ? everySentence(blocks, { headings: true, onlyBlockIds: outsideTables(blocks) })
+    : undefined;
   for (const line of fileCheckLines(blocks, verification, tableCache, sentences)) {
-    if (perCell && cellAround(line.element)?.nodeName === "tableCell") continue;
     const known = new Set(
       [sentenceKey(line.text), sentenceKey(line.said)].filter((key) => keys.has(key)),
     );
