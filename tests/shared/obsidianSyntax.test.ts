@@ -1,5 +1,4 @@
-import { performance } from "node:perf_hooks";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { matchName, queryWords } from "../../src/renderer/src/matcher";
 import {
   type Block,
@@ -9,7 +8,7 @@ import {
 } from "../../src/shared/markdownParse";
 import { quoteInVaultUnits } from "../../src/shared/obsidianQuote";
 import { readFrontMatterAliases } from "../../src/shared/obsidianSyntax";
-import { plainMarkdownQuote, readableQuoteText } from "../../src/shared/readableQuote";
+import { plainMarkdownQuote, readableQuote, readableQuoteText } from "../../src/shared/readableQuote";
 
 function collectSlices(source: string, blocks: readonly Block[]): string[] {
   const out: string[] = [];
@@ -69,6 +68,29 @@ describe("Obsidian vault syntax parser (#576)", () => {
       [],
     );
     expect(readFrontMatterAliases("---\n# Weekly review\n---\nBody")).toEqual([]);
+  });
+
+  test("reads aliases as YAML writes them, whatever their quotes, comments, case and folding", () => {
+    const aliases = (lines: string) => readFrontMatterAliases(`---\n${lines}\n---\nBody`);
+    expect(readFrontMatterAliases("\uFEFF---\naliases: Memo\n---\n")).toEqual(["Memo"]);
+    expect(aliases("Aliases: Memo")).toEqual(["Memo"]);
+    expect(aliases("aliases: Memo # the old name")).toEqual(["Memo"]);
+    expect(aliases("aliases: [A, C# notes] # both")).toEqual(["A", "C# notes"]);
+    expect(aliases("aliases: # none here\n  - '# 1 choice' # quoted\n  - B")).toEqual([
+      "# 1 choice",
+      "B",
+    ]);
+    expect(aliases("aliases: >-\n  A long\n  name\ntitle: x")).toEqual(["A long name"]);
+    expect(aliases("aliases: |\n  Memo")).toEqual(["Memo"]);
+    expect(aliases("aliases: [[Note]]\nalias:\n  - [[Note]]\n  - Kept")).toEqual(["Kept"]);
+    expect(aliases("aliases: [Bob's note, 'Ann''s', Other]")).toEqual([
+      "Bob's note",
+      "Ann's",
+      "Other",
+    ]);
+    expect(aliases('aliases: ["He said \\"no\\"", B]')).toEqual(['He said "no"', "B"]);
+    expect(aliases('aliases: ["never closed, B]')).toEqual([]);
+    expect(aliases("aliases: https://example.com/#top")).toEqual(["https://example.com/#top"]);
   });
 
   test("handles all reviewer edge cases with exact raw start/end slices", () => {
@@ -196,7 +218,6 @@ describe("Obsidian vault syntax parser (#576)", () => {
       [{ page: 1, text: raw, kind: "section" }],
       "the Alice Smith plan and core rule",
       { lostLigatures: false },
-      (s) => parseMarkdown(s, { vault: true }),
     );
     expect(recovered).toBe("the [[People/Alice|Alice Smith]] plan and ==core rule==");
     // Renderer alias matcher matches English and Chinese aliases without mis-highlighting name.
@@ -208,29 +229,64 @@ describe("Obsidian vault syntax parser (#576)", () => {
     expect(zhMatch?.ranges).toEqual([]);
   });
 
-  test("linear time on pathological inputs and plain Markdown parity", () => {
-    const cases: [string, string][] = [
-      ["1MB [[", "[[".repeat(524_288)],
-      ["1MB ![[", "![[".repeat(350_000)],
-      ["1MB ==a==", "==a==".repeat(209_715)],
-      ["1MB %%", "%%".repeat(524_288)],
-      ["40-level quote", `${"> ".repeat(40)}text`],
-      [
-        "20k paragraphs",
-        Array.from({ length: 20_000 }, (_, i) => `[item ${i} without close`).join("\n\n"),
-      ],
-    ];
-    for (const [label, input] of cases) {
-      const t0 = performance.now();
-      const blocks = parseMarkdown(input, { vault: true });
-      const elapsed = performance.now() - t0;
-      expect(blocks.length, label).toBeGreaterThan(0);
-      expect(elapsed, `${label} took ${elapsed.toFixed(1)}ms`).toBeLessThan(1_000);
+  test("a quote that starts or ends inside a link or a highlight reads as the words the note shows", () => {
+    const note = "The [[People/Alice|Alice Smith]] plan was ==light== work, `a == b` or `==`.";
+    const read = (quote: string) => {
+      const start = note.indexOf(quote);
+      return readableQuote(note, [{ start, end: start + quote.length }], "join", {
+        markdown: true,
+        vault: true,
+      });
+    };
+    expect(read("Smith]] plan was")).toBe("Smith plan was");
+    expect(read("The [[People/Alice|Alice")).toBe("The Alice");
+    expect(read("plan was ==li")).toBe("plan was li");
+    expect(read("light== work")).toBe("light work");
+    expect(read("`a == b` or `==`")).toBe("a == b or ==");
+    expect(read("People/")).toBe("People/");
+  });
+
+  test("a mark no one closes is looked for only to the end of its own text, in any Markdown", () => {
+    const paragraphs = (text: string) => Array.from({ length: 2_000 }, () => text).join("\n\n");
+    const inputs = {
+      "unclosed links": "[[".repeat(20_000),
+      "unclosed embeds": "![[".repeat(20_000),
+      highlights: "==a==".repeat(20_000),
+      "a highlight's marks alone": "=".repeat(40_001),
+      "comment marks": "%%".repeat(20_001),
+      "links inside links": "[[a ".repeat(2_000).concat("]]".repeat(2_000)),
+      "an unclosed bracket in every paragraph": paragraphs("[item without close"),
+      "an unclosed mark of each kind in every paragraph": paragraphs("a [b `c ==d %%e [[f ![[g"),
+      "a bracket closed in the last paragraph alone": `${paragraphs("[item")}\n\nend]`,
+    };
+    const indexOf = String.prototype.indexOf;
+    for (const [name, input] of Object.entries(inputs)) {
+      for (const vault of [true, false]) {
+        let read = 0;
+        const spy = vi.spyOn(String.prototype, "indexOf").mockImplementation(function (
+          this: string,
+          needle: string,
+          from = 0,
+        ) {
+          const at = indexOf.call(this, needle, from);
+          read += (at < 0 ? this.length : at + needle.length) - from;
+          return at;
+        });
+        try {
+          parseMarkdown(input, { vault });
+        } finally {
+          spy.mockRestore();
+        }
+        expect(read / input.length, `${name}, vault ${vault}`).toBeLessThan(10);
+      }
     }
-    const plain = Array.from(
-      { length: 2_000 },
-      (_, i) => `## Heading ${i}\n\nParagraph with **bold** and [link](https://example.com/${i}).`,
-    ).join("\n\n");
-    expect(parseMarkdown(plain)).toEqual(parseMarkdown(plain, { vault: false }));
+  });
+
+  test("a highlight closes outside code and escapes", () => {
+    const source = "==set `a==b` or \\== here== and ==`x==`";
+    const [block] = parseMarkdown(source, { vault: true });
+    const inlines = block?.kind === "paragraph" ? block.inlines : [];
+    expect(inlines.map((inline) => inline.kind)).toEqual(["highlight", "text", "code"]);
+    expect(inlines[0]).toMatchObject({ rawEnd: source.indexOf(" and ") });
   });
 });

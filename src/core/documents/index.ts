@@ -68,7 +68,6 @@ import type {
   KeptCitationText,
   OwnFile,
   PassageSearchResult,
-  ResolvedVaultLink,
   ScannedQuote,
   ScannedQuoteInput,
   ScannedText,
@@ -76,7 +75,6 @@ import type {
   SkippedFile,
   TranscriptSpeakers,
   UnreadFile,
-  VaultLinkRequest,
 } from "../api";
 import { ownFileKinds } from "../api";
 import { EmbeddingUnavailableError, type SearchEmbedder } from "../embedding/active";
@@ -127,8 +125,9 @@ import {
   stillReadingLineOfPages,
   withNoText,
 } from "./notRead";
-import { createVaultLinkResolver, openDocumentPicture } from "./obsidianLinks";
+import { createVaultLinkResolver } from "./obsidianLinks";
 import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
+import { openDocumentPicture } from "./obsidianVaultImages";
 import { createPassageIndex } from "./passageIndex";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -555,6 +554,8 @@ export interface DocumentsOptions {
   emitStatus(document: Document, unchanged?: boolean): void;
   /** Pushes the "documents.moved" event. */
   emitMoved(documents: Document[]): void;
+  /** Pushes the same event for notes whose Obsidian vault came or went, which stay where they are filed. */
+  emitVaultsChanged(documents: Document[]): void;
   /** Pushes the "documents.removed" event. */
   emitRemoved(documentIds: string[]): void;
   /** Pushes the "keptCitationTexts.changed" event: a Linked folder was unlinked. */
@@ -1019,7 +1020,7 @@ export function createDocuments(options: DocumentsOptions) {
   });
 
   const { index, reindexPassages } = createPassageIndex(db);
-  const vaultLinks = createVaultLinkResolver(db);
+  const resolveVaultLinks = createVaultLinkResolver(db);
   const indexName = (id: string, name: string, aliases?: string | null) =>
     indexDocumentName(db, id, name, aliases);
 
@@ -1475,9 +1476,7 @@ export function createDocuments(options: DocumentsOptions) {
       );
       // What the User edited, or Look up filled, stays; the rest is this version's.
       writeFileReference(db, job.documentId, result.reference, at);
-      if (result.outcome === "ready" && row.kind === "markdown" && row.vault_root !== null) {
-        syncVaultAliases(db, row.id, row.name, result.contentHash, row.vault_root);
-      }
+      if (row.kind === "markdown") syncVaultAliases(db, row.id);
       return { status, replaced: !unchanged };
     });
     // After the row names this version, so each quote is cited against the pages it came with.
@@ -2313,6 +2312,15 @@ export function createDocuments(options: DocumentsOptions) {
         });
         if (moved.length > 0) options.emitMoved(moved);
       },
+      vaultsChanged: (ids) =>
+        options.emitVaultsChanged(
+          toDocuments(
+            db.all<DocumentRow>(
+              `SELECT ${COLUMNS} FROM documents WHERE id IN (SELECT value FROM json_each(?))`,
+              [JSON.stringify(ids)],
+            ),
+          ),
+        ),
       renamed: (id) => {
         const row = find(id);
         if (row) db.transaction(() => indexName(id, row.name, row.aliases));
@@ -2352,7 +2360,6 @@ export function createDocuments(options: DocumentsOptions) {
       },
       foldersChanged: options.foldersChanged,
       linkedFoldersChanged: options.linkedFoldersChanged,
-      onFolderChanged: (id) => vaultLinks.invalidateFolder(id),
       downloadStub: options.downloadStub,
       reportError,
     },
@@ -4377,12 +4384,7 @@ export function createDocuments(options: DocumentsOptions) {
       return openDocumentPicture(db, row, path);
     },
 
-    resolveVaultLinks(
-      documentId: string,
-      requests: readonly VaultLinkRequest[],
-    ): Promise<ResolvedVaultLink[]> {
-      return vaultLinks.resolve(documentId, requests);
-    },
+    resolveVaultLinks,
 
     async search(query: unknown, searchOptions: unknown): Promise<PassageSearchResult[]> {
       if (typeof query !== "string") throw new InvalidInputError("The search query must be text.");

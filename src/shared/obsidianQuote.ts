@@ -4,7 +4,8 @@
  * then maps a matched quote back to the file's own raw characters.
  */
 import { quoteInUnits } from "./locations";
-import type { Block, Inline } from "./markdownParse";
+import { parseMarkdown } from "./markdownParse";
+import { eachInline } from "./markdownWalk";
 import type { MatchOptions } from "./quoteMatch";
 import type { UnitText } from "./units";
 
@@ -16,7 +17,7 @@ interface MarkSpan {
 }
 
 /** Projects a vault note's raw text to its shown words with a raw-offset map per character. */
-export function vaultShownText(raw: string, parse: (source: string) => Block[]) {
+export function vaultShownText(raw: string) {
   const skips: { start: number; end: number }[] = [];
   const marks: MarkSpan[] = [];
   const addMark = (open: number, labelStart: number, labelEnd: number, close: number) => {
@@ -24,34 +25,13 @@ export function vaultShownText(raw: string, parse: (source: string) => Block[]) 
     if (close > labelEnd) skips.push({ start: labelEnd, end: close });
     marks.push({ open, labelStart, labelEnd, close });
   };
-  const walkInlines = (list: readonly Inline[]) => {
-    for (const n of list) {
-      if (n.kind === "vaultLink" || n.kind === "vaultEmbed") {
-        addMark(n.rawStart, n.labelStart, n.labelEnd, n.rawEnd);
-        if (n.kind === "vaultLink") walkInlines(n.children);
-      } else if (n.kind === "highlight") {
-        addMark(n.rawStart, n.rawStart + 2, n.rawEnd - 2, n.rawEnd);
-        walkInlines(n.children);
-      } else if ("children" in n) walkInlines(n.children);
+  eachInline(parseMarkdown(raw, { vault: true }), (inline) => {
+    if (inline.kind === "vaultLink" || inline.kind === "vaultEmbed") {
+      addMark(inline.rawStart, inline.labelStart, inline.labelEnd, inline.rawEnd);
+    } else if (inline.kind === "highlight") {
+      addMark(inline.rawStart, inline.rawStart + 2, inline.rawEnd - 2, inline.rawEnd);
     }
-  };
-  const walkBlocks = (list: readonly Block[]) => {
-    for (const b of list) {
-      if (b.kind === "heading" || b.kind === "paragraph") walkInlines(b.inlines);
-      else if (b.kind === "quote") {
-        if (b.callout?.title) walkInlines(b.callout.title);
-        walkBlocks(b.blocks);
-      } else if (b.kind === "list") {
-        for (const item of b.items) {
-          walkInlines(item.inlines);
-          walkBlocks(item.children);
-        }
-      } else if (b.kind === "table") {
-        for (const row of [b.head, ...b.rows]) for (const cell of row) walkInlines(cell);
-      }
-    }
-  };
-  walkBlocks(parse(raw));
+  });
   if (skips.length === 0) {
     return { text: raw, map: Array.from({ length: raw.length }, (_, i) => i), marks };
   }
@@ -74,15 +54,23 @@ export function vaultShownText(raw: string, parse: (source: string) => Block[]) 
   return { text, map, marks };
 }
 
+/** The words a vault note shows for part of its raw text, or that text where it shows none of it. */
+export function vaultShownSlice(raw: string, start: number, end: number): string {
+  const shown = vaultShownText(raw);
+  const from = shown.map.findIndex((at) => at >= start);
+  const to = shown.map.findIndex((at) => at >= end);
+  const words = from < 0 ? "" : shown.text.slice(from, to < 0 ? undefined : to);
+  return words === "" ? raw.slice(start, end) : words;
+}
+
 /** Finds a shown-words quote in vault Units and returns the file's own raw characters for it. */
 export function quoteInVaultUnits<T extends UnitText>(
   units: readonly T[],
   quote: string,
   matching: Pick<MatchOptions, "lostLigatures">,
-  parse: (source: string) => Block[],
 ): string | null {
   if (quote.trim() === "") return null;
-  const projected = units.map((unit) => ({ unit, shown: vaultShownText(unit.text, parse) }));
+  const projected = units.map((unit) => ({ unit, shown: vaultShownText(unit.text) }));
   const ranges = quoteInUnits(
     projected.map(({ unit, shown }) => ({ ...unit, text: shown.text })),
     quote,

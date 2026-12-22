@@ -122,14 +122,22 @@ export interface Place {
   folderId: string | null;
   sourceKind: SourceKind;
   relativePath: string | null;
+  /** See `FoundFile.vaultRoot`. */
+  vaultRoot: string | null;
 }
 
 /** A Place's columns, set together with `placeValues`. */
 export const PLACE_COLUMNS =
-  "linked_folder_id = ?, folder_id = ?, source_kind = ?, relative_path = ?";
+  "linked_folder_id = ?, folder_id = ?, source_kind = ?, relative_path = ?, vault_root = ?";
 
 export const placeValues = (place: Place) =>
-  [place.linkedFolderId, place.folderId, place.sourceKind, place.relativePath] as const;
+  [
+    place.linkedFolderId,
+    place.folderId,
+    place.sourceKind,
+    place.relativePath,
+    place.vaultRoot,
+  ] as const;
 
 export const placeDiffers = (
   row: {
@@ -137,13 +145,15 @@ export const placeDiffers = (
     folder_id: string | null;
     source_kind: string;
     relative_path: string | null;
+    vault_root: string | null;
   },
   place: Place,
 ): boolean =>
   row.linked_folder_id !== place.linkedFolderId ||
   row.folder_id !== place.folderId ||
   row.source_kind !== place.sourceKind ||
-  row.relative_path !== place.relativePath;
+  row.relative_path !== place.relativePath ||
+  row.vault_root !== place.vaultRoot;
 
 const EDITED_SIZE_SHARE = 0.1;
 const EDITED_SIZE_BYTES = 16 * 1024;

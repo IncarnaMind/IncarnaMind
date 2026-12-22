@@ -10,7 +10,6 @@ import { lstat, opendir, readdir, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import type { DocumentKind } from "../api";
-import { dirVaultRoot, vaultRootAbove } from "./obsidianVault";
 
 /**
  * The file extensions of each kind of Document, lower case, without the dot.
@@ -200,6 +199,22 @@ export interface FoundFile {
   vaultRoot?: string | null;
 }
 
+/** Whether `folder` is an Obsidian vault: it holds a folder named .obsidian, never a link to one. */
+const isVault = (folder: string): Promise<boolean> =>
+  lstat(join(folder, ".obsidian")).then(
+    (info) => info.isDirectory(),
+    () => false,
+  );
+
+/** The nearest vault at or above `start` in the folder `root`, as `FoundFile.vaultRoot`. */
+export async function vaultRootAbove(root: string, start: string): Promise<string | null> {
+  for (let folder = start; isInside(root, folder); folder = dirname(folder)) {
+    if (await isVault(folder)) return relativePath(root, folder);
+    if (folder === root) break;
+  }
+  return null;
+}
+
 export interface WalkOptions {
   /** The Linked folder `start` is in: ignore rules apply to paths relative to it. */
   root: string;
@@ -267,7 +282,10 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
         if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
         return;
       }
-      const nextVault = await dirVaultRoot(path, entries, options.root, activeVault);
+      const nextVault =
+        entries.includes(".obsidian") && (await isVault(path))
+          ? relativePath(options.root, path)
+          : activeVault;
       for (const entry of entries) {
         try {
           await consider(join(path, entry), nextVault);

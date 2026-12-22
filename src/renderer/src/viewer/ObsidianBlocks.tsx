@@ -12,6 +12,7 @@ import {
 } from "react";
 import type { ResolvedVaultLink, VaultLinkRequest } from "../../../core/api";
 import type { Block, Inline } from "../../../shared/markdownParse";
+import { eachInline } from "../../../shared/markdownWalk";
 import type { VaultInline } from "../../../shared/obsidianSyntax";
 import { core } from "../core";
 import { useT } from "../i18n";
@@ -51,30 +52,10 @@ function collectVaultRequests(blocks: readonly Block[]) {
     seen.add(key);
     out.push({ key, req: { target, ...(subpath && { subpath }), ...(embed && { embed: true }) } });
   };
-  const walkInlines = (list: readonly Inline[]) => {
-    for (const n of list) {
-      if (n.kind === "vaultLink") add(false, n.target, n.subpath);
-      else if (n.kind === "vaultEmbed") add(true, n.target, n.subpath);
-      else if ("children" in n) walkInlines(n.children);
-    }
-  };
-  const walkBlocks = (list: readonly Block[]) => {
-    for (const b of list) {
-      if (b.kind === "heading" || b.kind === "paragraph") walkInlines(b.inlines);
-      else if (b.kind === "quote") {
-        if (b.callout?.title) walkInlines(b.callout.title);
-        walkBlocks(b.blocks);
-      } else if (b.kind === "list") {
-        for (const item of b.items) {
-          walkInlines(item.inlines);
-          walkBlocks(item.children);
-        }
-      } else if (b.kind === "table") {
-        for (const row of [b.head, ...b.rows]) for (const cell of row) walkInlines(cell);
-      }
-    }
-  };
-  walkBlocks(blocks);
+  eachInline(blocks, (inline) => {
+    if (inline.kind === "vaultLink") add(false, inline.target, inline.subpath);
+    else if (inline.kind === "vaultEmbed") add(true, inline.target, inline.subpath);
+  });
   return out;
 }
 
@@ -164,6 +145,13 @@ export function scrollToTextTarget(
   }
 }
 
+function RawText({ from, to, rendering }: { from: number; to: number; rendering: RenderSlice }) {
+  const { source, highlight, annotations } = rendering;
+  return (
+    <Slice source={source} start={from} end={to} highlight={highlight} annotations={annotations} />
+  );
+}
+
 export function VaultInlineView<R extends RenderSlice>({
   inline,
   rendering,
@@ -174,7 +162,6 @@ export function VaultInlineView<R extends RenderSlice>({
   render: (children: readonly Inline[], rendering: R) => ReactNode;
 }) {
   const { links, open } = useContext(VaultViewContext);
-  const { source, highlight, annotations } = rendering;
   if (inline.kind === "highlight") {
     return (
       <mark className="obsidian-highlight" data-testid="obsidian-highlight">
@@ -185,13 +172,7 @@ export function VaultInlineView<R extends RenderSlice>({
   if (inline.kind === "vaultComment") {
     return (
       <span className="obsidian-comment" data-testid="obsidian-comment">
-        <Slice
-          source={source}
-          start={inline.start}
-          end={inline.end}
-          highlight={highlight}
-          annotations={annotations}
-        />
+        <RawText from={inline.start} to={inline.end} rendering={rendering} />
       </span>
     );
   }
@@ -199,8 +180,10 @@ export function VaultInlineView<R extends RenderSlice>({
   if (inline.kind === "vaultEmbed" && res?.kind === "image") {
     return (
       <MarkdownImage
-        src={`vault:${res.vaultPath}`}
-        alt={source.slice(inline.labelStart, inline.labelEnd)}
+        key={res.picture}
+        src={inline.target}
+        embedded={res.picture}
+        alt={rendering.source.slice(inline.labelStart, inline.labelEnd)}
         width={inline.width}
         height={inline.height}
       />
@@ -210,13 +193,7 @@ export function VaultInlineView<R extends RenderSlice>({
     inline.kind === "vaultLink" ? (
       render(inline.children, rendering)
     ) : (
-      <Slice
-        source={source}
-        start={inline.labelStart}
-        end={inline.labelEnd}
-        highlight={highlight}
-        annotations={annotations}
-      />
+      <RawText from={inline.labelStart} to={inline.labelEnd} rendering={rendering} />
     );
   if (res?.kind === "document") {
     const place = {
@@ -246,7 +223,7 @@ export function VaultFrontMatter({
 }) {
   const t = useT();
   const { vault } = useContext(VaultViewContext);
-  const { source, highlight, annotations } = rendering;
+  const { highlight, annotations } = rendering;
   const overlaps =
     highlight.some((r) => r.end > block.start && r.start < block.end) ||
     annotations.some((r) => r.end > block.start && r.start < block.end);
@@ -257,13 +234,7 @@ export function VaultFrontMatter({
 
   const content = (
     <pre className="document-front-matter">
-      <Slice
-        source={source}
-        start={block.start}
-        end={block.end}
-        highlight={highlight}
-        annotations={annotations}
-      />
+      <RawText from={block.start} to={block.end} rendering={rendering} />
     </pre>
   );
   if (!vault) return content;
@@ -291,13 +262,7 @@ export function VaultCommentBlock({
 }) {
   return (
     <pre className="obsidian-comment obsidian-comment--block" data-testid="obsidian-comment">
-      <Slice
-        source={rendering.source}
-        start={block.start}
-        end={block.end}
-        highlight={rendering.highlight}
-        annotations={rendering.annotations}
-      />
+      <RawText from={block.start} to={block.end} rendering={rendering} />
     </pre>
   );
 }

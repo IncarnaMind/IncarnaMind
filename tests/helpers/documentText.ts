@@ -37,6 +37,7 @@ function readerOf(db: Database, dataDir: string) {
     folders: createFolders(db, now),
     emitStatus: () => {},
     emitMoved: () => {},
+    emitVaultsChanged: () => {},
     emitRemoved: () => {},
     foldersChanged: () => {},
     linkedFoldersChanged: () => {},

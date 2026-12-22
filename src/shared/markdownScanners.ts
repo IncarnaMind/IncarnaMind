@@ -25,16 +25,42 @@ export function closingDelimiter(
   return -1;
 }
 
-/** The `]` closing a bracket opened at `open`, with brackets inside balanced, or -1. */
-export function closingBracket(source: string, open: number, end: number): number {
-  let depth = 0;
-  for (let at = open; at < end; at++) {
+/** Where `needle` next starts at or after `from` and ends by `end`, or -1, reading no further. */
+export function indexWithin(source: string, needle: string, from: number, end: number): number {
+  const at = source.slice(from, end).indexOf(needle);
+  return at < 0 ? -1 : from + at;
+}
+
+/** Each "[" of the range by the "]" that closes it, with brackets inside balanced. */
+export function bracketPairs(source: string, start: number, end: number): Map<number, number> {
+  const pairs = new Map<number, number>();
+  const open: number[] = [];
+  for (let at = start; at < end; at++) {
     const char = source[at];
     if (char === "\\") at++;
-    else if (char === "[") depth++;
-    else if (char === "]" && --depth === 0) return at;
+    else if (char === "[") open.push(at);
+    else if (char === "]") {
+      const from = open.pop();
+      if (from !== undefined) pairs.set(from, at);
+    }
   }
-  return -1;
+  return pairs;
+}
+
+/** The code span whose backticks start at `at`: their number, and where the closing ones start, or -1. */
+export function codeSpan(
+  source: string,
+  at: number,
+  end: number,
+): { ticks: number; close: number } {
+  let ticks = 1;
+  while (source[at + ticks] === "`") ticks++;
+  const fence = "`".repeat(ticks);
+  let close = indexWithin(source, fence, at + ticks, end);
+  while (close >= 0 && source[close + ticks] === "`") {
+    close = indexWithin(source, fence, close + ticks + 1, end);
+  }
+  return { ticks, close };
 }
 
 /** A link's destination after "](": up to its ")", with parentheses inside balanced. */

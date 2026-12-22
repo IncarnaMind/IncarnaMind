@@ -1,28 +1,25 @@
 /**
- * Obsidian vault wikilink & embed resolution (#576) using Obsidian's shortest-path rule for
- * Documents and direct attachment-folder lookup for embedded images (no vault-wide disk scan).
+ * Where the links and embeds of a note in an Obsidian vault lead (#576): to the Document Obsidian's
+ * shortest path picks, or the picture it would show.
  */
-import { realpath } from "node:fs/promises";
 import type { DocumentKind, ResolvedVaultLink, VaultLinkRequest } from "../api";
 import type { Database } from "../storage";
-import { parentOf, pathIn } from "./files";
 import {
+  embeddedPicture,
   findVaultImage,
-  foldVaultPath,
-  isInsideRealRoots,
-  isVaultImageExt,
-  normalizeInVault,
-  readAttachmentFolder,
+  isVaultImage,
+  pathInVault,
+  realInVault,
+  targetInVault,
+  type VaultPlace,
+  vaultPlaceOf,
 } from "./obsidianVaultImages";
 import { documentDataStamp } from "./searchCatalog";
 
-export { openDocumentPicture } from "./obsidianVaultImages";
-
+const foldVaultPath = (value: string): string => value.normalize("NFC").toLocaleLowerCase("en-US");
 const PDF_PAGE_RE = /(?:^|&)page=(\d+)(?:&|$)/i;
 const baseOf = (rel: string): string => rel.slice(rel.lastIndexOf("/") + 1);
 const stripMd = (name: string): string => name.replace(/\.(?:md|markdown)$/i, "");
-const relInsideVault = (vaultRoot: string, rel: string): string | null =>
-  vaultRoot === "" ? rel : rel.startsWith(`${vaultRoot}/`) ? rel.slice(vaultRoot.length + 1) : null;
 
 interface Candidate {
   id: string;
@@ -60,34 +57,29 @@ function buildVaultIndex(candidates: readonly Candidate[]) {
         (a.foldedRel.endsWith(".md") ? 0 : 1) - (b.foldedRel.endsWith(".md") ? 0 : 1),
     );
   }
-  const lookup = (rel: string, allowMd: boolean) => {
+  const lookup = (rel: string) => {
     const folded = foldVaultPath(rel);
-    return (
-      byRel.get(folded) ??
-      (allowMd ? (byRel.get(`${folded}.md`) ?? byRel.get(`${folded}.markdown`)) : undefined)
-    );
+    return byRel.get(folded) ?? byRel.get(`${folded}.md`) ?? byRel.get(`${folded}.markdown`);
   };
-  return (sourceDir: string, rawTarget: string, allowMd: boolean): Candidate | undefined => {
+  return (sourceDir: string, rawTarget: string): Candidate | undefined => {
     const normalized = rawTarget.replaceAll("\\", "/").replace(/\/+$/, "");
-    const relFromSource = normalizeInVault(sourceDir, normalized);
+    const relFromSource = targetInVault(sourceDir, normalized);
     if (relFromSource === null) return undefined;
-    const local = lookup(relFromSource, allowMd);
+    const local = lookup(relFromSource);
     if (local || normalized.startsWith("./") || normalized.startsWith("../")) return local;
     if (normalized.includes("/")) {
-      const fromRoot = normalizeInVault("", normalized);
+      const fromRoot = targetInVault("", normalized);
       if (fromRoot === null) return undefined;
-      const rooted = lookup(fromRoot, allowMd);
+      const rooted = lookup(fromRoot);
       if (rooted) return rooted;
       const foldedRoot = foldVaultPath(fromRoot);
-      const suffixes = allowMd
-        ? [`/${foldedRoot}`, `/${foldedRoot}.md`, `/${foldedRoot}.markdown`]
-        : [`/${foldedRoot}`];
+      const suffixes = [`/${foldedRoot}`, `/${foldedRoot}.md`, `/${foldedRoot}.markdown`];
       return candidates
         .filter((c) => suffixes.some((s) => c.foldedRel.endsWith(s)))
         .sort(compareCandidates)[0];
     }
     const folded = foldVaultPath(normalized);
-    return byBase.get(folded)?.[0] ?? (allowMd ? byStem.get(folded)?.[0] : undefined);
+    return byBase.get(folded)?.[0] ?? byStem.get(folded)?.[0];
   };
 }
 
@@ -104,147 +96,74 @@ function parseSubpath(kind: DocumentKind, subpath: string | undefined) {
   return {};
 }
 
-interface CacheEntry {
-  stamp: string;
-  realLinkedRoot: string;
-  realVaultRoot: string;
-  attachmentFolder: string | null;
-  resolveDoc: ReturnType<typeof buildVaultIndex>;
-}
-
-/** Stateful Obsidian vault link resolver backed by a stamp-checked per-vault cache (#576). */
+/** Resolves a note's links against its vault's Documents, listed again only when the Library changed. */
 export function createVaultLinkResolver(db: Database) {
-  const cache = new Map<string, CacheEntry>();
+  const cache = new Map<string, { stamp: string; find: ReturnType<typeof buildVaultIndex> }>();
 
-  const invalidateFolder = (linkedFolderId: string | null | undefined) => {
-    if (!linkedFolderId) return;
-    for (const key of cache.keys()) if (key.startsWith(`${linkedFolderId}\0`)) cache.delete(key);
-  };
+  function documentsOf(linkedFolderId: string, vaultRoot: string) {
+    const key = `${linkedFolderId}\0${vaultRoot}`;
+    const stamp = documentDataStamp(db);
+    const cached = cache.get(key);
+    if (cached?.stamp === stamp) return cached.find;
+    const rows = db.all<{ id: string; kind: DocumentKind; relative_path: string; path: string }>(
+      `SELECT id, kind, relative_path, path FROM documents
+       WHERE linked_folder_id = ? AND relative_path IS NOT NULL AND deleted_at IS NULL
+         AND file_status <> 'missing' AND (kind <> 'markdown' OR vault_root = ?)`,
+      [linkedFolderId, vaultRoot],
+    );
+    const candidates = rows.flatMap((row): Candidate[] => {
+      const rel = pathInVault(vaultRoot, row.relative_path);
+      if (rel === null) return [];
+      return [
+        {
+          id: row.id,
+          kind: row.kind,
+          relInVault: rel,
+          foldedRel: foldVaultPath(rel),
+          absPath: row.path,
+          depth: rel.split("/").length - 1,
+        },
+      ];
+    });
+    const find = buildVaultIndex(candidates);
+    cache.set(key, { stamp, find });
+    return find;
+  }
 
-  async function resolve(
+  return async function resolve(
     documentId: string,
     requests: readonly VaultLinkRequest[],
   ): Promise<ResolvedVaultLink[]> {
-    if (requests.length === 0) return [];
-    const unresolved = () => requests.map((): ResolvedVaultLink => ({ kind: "unresolved" }));
-    const doc = db.get<{
-      id: string;
-      kind: string;
-      linked_folder_id: string | null;
-      relative_path: string | null;
-      vault_root: string | null;
-    }>(
-      "SELECT id, kind, linked_folder_id, relative_path, vault_root FROM documents WHERE id = ? AND deleted_at IS NULL",
-      [documentId],
-    );
-    if (
-      doc?.kind !== "markdown" ||
-      doc.vault_root === null ||
-      !doc.linked_folder_id ||
-      !doc.relative_path
-    ) {
-      return unresolved();
-    }
-    const linked = db.get<{ path: string }>(
-      "SELECT path FROM linked_folders WHERE id = ? AND deleted_at IS NULL",
-      [doc.linked_folder_id],
-    );
-    const sourceRel = linked ? relInsideVault(doc.vault_root, doc.relative_path) : null;
-    if (!linked || sourceRel === null) return unresolved();
+    const vault = await vaultPlaceOf(db, documentId);
+    if (!vault) return requests.map(() => ({ kind: "unresolved" }));
+    const find = documentsOf(vault.linkedFolderId, vault.vaultRoot);
 
-    const vaultAbsRoot = doc.vault_root === "" ? linked.path : pathIn(linked.path, doc.vault_root);
-    const sourceDir = parentOf(sourceRel);
-    const cacheKey = `${doc.linked_folder_id}\0${doc.vault_root}`;
-    const stamp = documentDataStamp(db);
-    let entry = cache.get(cacheKey);
-    if (!entry || entry.stamp !== stamp) {
-      let realLinkedRoot: string;
-      let realVaultRoot: string;
-      try {
-        [realLinkedRoot, realVaultRoot] = await Promise.all([
-          realpath(linked.path),
-          realpath(vaultAbsRoot),
-        ]);
-      } catch {
-        return unresolved();
+    async function resolveOne(
+      request: VaultLinkRequest,
+      place: VaultPlace,
+    ): Promise<ResolvedVaultLink | null> {
+      const target = request.target.trim();
+      if (target === "" && !request.embed && request.subpath) {
+        return { kind: "document", documentId, ...parseSubpath("markdown", request.subpath) };
       }
-      const rows = db.all<{ id: string; kind: string; relative_path: string | null; path: string }>(
-        `SELECT id, kind, relative_path, path FROM documents
-         WHERE linked_folder_id = ? AND deleted_at IS NULL AND file_status <> 'missing'
-           AND (kind <> 'markdown' OR vault_root = ?)`,
-        [doc.linked_folder_id, doc.vault_root],
-      );
-      const candidates: Candidate[] = [];
-      for (const row of rows) {
-        const rel =
-          row.relative_path === null ? null : relInsideVault(doc.vault_root, row.relative_path);
-        if (rel !== null) {
-          candidates.push({
-            id: row.id,
-            kind: row.kind as DocumentKind,
-            relInVault: rel,
-            foldedRel: foldVaultPath(rel),
-            absPath: row.path,
-            depth: rel.split("/").length - 1,
-          });
-        }
+      if (request.embed && isVaultImage(target)) {
+        return (await findVaultImage(place, target)) === null
+          ? null
+          : { kind: "image", picture: embeddedPicture(place, target) };
       }
-      const attachmentFolder = entry
-        ? entry.attachmentFolder
-        : await readAttachmentFolder(vaultAbsRoot);
-      entry = {
-        stamp,
-        realLinkedRoot,
-        realVaultRoot,
-        attachmentFolder,
-        resolveDoc: buildVaultIndex(candidates),
+      const match = find(place.noteFolder, target);
+      if (!match || !(await realInVault(place, match.absPath))) return null;
+      return {
+        kind: "document",
+        documentId: match.id,
+        ...parseSubpath(match.kind, request.subpath),
       };
-      cache.set(cacheKey, entry);
     }
 
     const results: ResolvedVaultLink[] = [];
-    for (const req of requests) {
-      const target = req.target.trim();
-      if (target === "") {
-        results.push(
-          !req.embed && req.subpath
-            ? { kind: "document", documentId: doc.id, ...parseSubpath("markdown", req.subpath) }
-            : { kind: "unresolved" },
-        );
-        continue;
-      }
-      if (normalizeInVault(sourceDir, target) === null) {
-        results.push({ kind: "unresolved" });
-        continue;
-      }
-      if (req.embed && isVaultImageExt(target)) {
-        const vaultPath = await findVaultImage(
-          vaultAbsRoot,
-          entry.realVaultRoot,
-          entry.realLinkedRoot,
-          sourceDir,
-          target,
-          entry.attachmentFolder,
-        );
-        results.push(vaultPath ? { kind: "image", vaultPath } : { kind: "unresolved" });
-        continue;
-      }
-      const match = entry.resolveDoc(sourceDir, target, true);
-      if (
-        !match ||
-        !(await isInsideRealRoots(match.absPath, entry.realVaultRoot, entry.realLinkedRoot))
-      ) {
-        results.push({ kind: "unresolved" });
-        continue;
-      }
-      results.push({
-        kind: "document",
-        documentId: match.id,
-        ...parseSubpath(match.kind, req.subpath),
-      });
+    for (const request of requests) {
+      results.push((await resolveOne(request, vault)) ?? { kind: "unresolved" });
     }
     return results;
-  }
-
-  return { resolve, invalidateFolder, clear: () => cache.clear() };
+  };
 }

@@ -3,9 +3,8 @@ import type { MessageKey } from "../../../shared/i18n";
 
 export const DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|svg\+xml)[;,]/i;
 
-/** A picture's path as written in Markdown, or a `vault:` path for an Obsidian embed (#576). */
+/** A picture's path as written in Markdown, as a path in the file's folder: decoded, without "#…". */
 export function pictureBeside(src: string): string | null {
-  if (src.startsWith("vault:")) return src;
   if (/^[a-z][a-z\d+.-]*:/i.test(src) || src.startsWith("//") || src.startsWith("/")) return null;
   const path = src.replace(/[?#].*$/, "");
   try {

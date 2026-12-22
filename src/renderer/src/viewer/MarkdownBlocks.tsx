@@ -370,22 +370,24 @@ type ImageState =
  */
 export function MarkdownImage(props: {
   src: string;
+  /** The picture the core found for an embed, in place of one beside the file. */
+  embedded?: string;
   alt: string;
   width?: number;
   height?: number;
 }) {
-  const { src, alt, width, height } = props;
+  const { src, embedded, alt, width, height } = props;
   const t = useT();
   const documentId = useContext(MarkdownDocumentContext);
   const [state, setState] = useState<ImageState>(() =>
     DATA_IMAGE.test(src)
       ? { kind: "ready", url: src }
-      : pictureBeside(src) === null || !documentId
+      : (embedded ?? pictureBeside(src)) === null || !documentId
         ? { kind: "web" }
         : { kind: "loading" },
   );
   useEffect(() => {
-    const path = pictureBeside(src);
+    const path = embedded ?? pictureBeside(src);
     if (DATA_IMAGE.test(src) || path === null || !documentId) return;
     const controller = new AbortController();
     loadDocumentPicture(documentId, path, controller.signal).then(
@@ -397,7 +399,7 @@ export function MarkdownImage(props: {
       },
     );
     return () => controller.abort();
-  }, [src, documentId]);
+  }, [src, embedded, documentId]);
 
   if (state.kind === "ready") {
     return (

@@ -31,7 +31,6 @@ export interface LibraryWatchersOptions<Row extends WatchedLinkedFolder> {
   inAppsFolder: (path: string) => boolean;
   onUnreadable: (folderId: string | null, code: string, kind?: FolderFailureKind) => void;
   onReadable: (folderId: string | null) => void;
-  onFolderChanged?: (folderId: string) => void;
   request: (change: { folders?: Iterable<string>; paths?: Iterable<string> }) => void;
 }
 
@@ -81,10 +80,7 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
               relevant.push(path);
             }
           }
-          if (relevant.length > 0) {
-            opts.onFolderChanged?.(row.id);
-            opts.request({ paths: relevant });
-          }
+          if (relevant.length > 0) opts.request({ paths: relevant });
         },
         onError() {
           watchers.delete(row.id);

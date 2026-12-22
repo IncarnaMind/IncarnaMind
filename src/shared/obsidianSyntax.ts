@@ -3,6 +3,7 @@
  * wikilink/embed/highlight/comment inline scanning, and callout headers.
  */
 import type { Inline } from "./markdownParse";
+import { codeSpan, indexWithin } from "./markdownScanners";
 
 export const MAX_ALIASES = 50;
 export const MAX_ALIAS_LENGTH = 200;
@@ -47,46 +48,58 @@ export const createVaultInlineState = (): VaultInlineState => ({
 });
 
 const HEADING_LINE = /^ {0,3}#{1,6}(?:[ \t]+|$)/;
-const ALIAS_KEY = /^(?:alias|aliases)[ \t]*:[ \t]*(.*)$/;
+const ALIAS_KEY = /^alias(?:es)?[ \t]*:(?=[ \t]|$)(.*)$/i;
+const BLOCK_TEXT = /^[>|][-+\d]*(?:[ \t]+#.*)?$/;
 const SIZE_ALIAS = /^(\d+)(?:x(\d+))?$/;
 const CALLOUT_LEAD = /^\[!([A-Za-z0-9_-]+)\][+-]?(?:[ \t]+(.*))?$/;
 
-function cleanAlias(raw: string): string | null {
-  let value = raw.trim();
-  if (
-    value.length >= 2 &&
-    ((value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'")))
-  ) {
-    value = value.slice(1, -1).trim();
-  }
-  if (value === "") return null;
-  return value.length > MAX_ALIAS_LENGTH ? value.slice(0, MAX_ALIAS_LENGTH).trim() || null : value;
-}
-
-function splitFlowList(inside: string): string[] {
-  const items: string[] = [];
-  let start = 0;
-  let quote: '"' | "'" | null = null;
-  for (let i = 0; i < inside.length; i++) {
-    const ch = inside[i];
-    if (quote) {
-      if (ch === "\\" && quote === '"') i++;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === ",") {
-      items.push(inside.slice(start, i));
-      start = i + 1;
+/** The YAML value at `from`, quoted or plain to a character of `stops`; null where a quote never closes. */
+function readScalar(text: string, from: number, stops: string) {
+  let at = from;
+  while (text[at] === " " || text[at] === "\t") at++;
+  const quote = text[at];
+  if (quote !== '"' && quote !== "'") {
+    let end = at;
+    while (
+      end < text.length &&
+      !stops.includes(text[end] as string) &&
+      !(text[end] === "#" && (end === at || /[ \t]/.test(text[end - 1] as string)))
+    ) {
+      end++;
     }
+    const value = text.slice(at, end).trim();
+    return { value, next: end, collection: /^[[{]/.test(value) };
   }
-  if (quote !== null) return [];
-  items.push(inside.slice(start));
-  return items;
+  let value = "";
+  for (at++; at < text.length; at++) {
+    if (text[at] === quote && !(quote === "'" && text[at + 1] === "'")) {
+      return { value, next: at + 1, collection: false };
+    }
+    if (text[at] === quote || (text[at] === "\\" && quote === '"')) at++;
+    value += text[at] ?? "";
+  }
+  return null;
 }
 
-/** Reads `alias` / `aliases` from front matter (`a`, `[a, b]`, or `- a` lines). Broken YAML -> `[]`. */
+function readFlowList(text: string): string[] {
+  const items: string[] = [];
+  let at = 0;
+  do {
+    const item = readScalar(text, at + 1, ",]");
+    if (!item || item.collection) return [];
+    items.push(item.value);
+    at = item.next;
+    while (text[at] === " " || text[at] === "\t") at++;
+  } while (text[at] === ",");
+  return text[at] === "]" ? items : [];
+}
+
+const isIndentedOrBlank = (line: string | undefined): line is string =>
+  line !== undefined && (/^[ \t]/.test(line) || line === "");
+
+/** Reads `alias` / `aliases` from front matter (`a`, `[a, b]`, `- a` lines or folded text). Broken YAML -> `[]`. */
 export function readFrontMatterAliases(source: string): string[] {
-  const lines = source.split(/\r?\n/, 205);
+  const lines = source.replace(/^\uFEFF/, "").split(/\r?\n/, 205);
   if (lines[0] !== "---") return [];
   const close = lines.findIndex(
     (line, i) => i > 0 && i < 200 && (line === "---" || line === "..."),
@@ -94,44 +107,44 @@ export function readFrontMatterAliases(source: string): string[] {
   if (close <= 1) return [];
   const body = lines.slice(1, close);
   if (body.some((line) => HEADING_LINE.test(line))) return [];
-  const found: string[] = [];
-  const seen = new Set<string>();
-  const add = (raw: string) => {
-    if (found.length >= MAX_ALIASES) return;
-    const cleaned = cleanAlias(raw);
-    if (cleaned && !seen.has(cleaned)) {
-      seen.add(cleaned);
-      found.push(cleaned);
-    }
+  const found = new Set<string>();
+  const add = (value: string) => {
+    const alias = value.trim().slice(0, MAX_ALIAS_LENGTH).trim();
+    if (alias !== "" && found.size < MAX_ALIASES) found.add(alias);
   };
-  for (let i = 0; i < body.length; i++) {
-    const match = ALIAS_KEY.exec(body[i] as string);
-    if (!match) continue;
-    const rest = (match[1] ?? "").trim();
-    if (rest.startsWith("[")) {
-      if (rest.endsWith("]")) for (const item of splitFlowList(rest.slice(1, -1))) add(item);
-      continue;
-    }
-    if (rest !== "") {
-      if (!rest.startsWith("{")) add(rest);
-      continue;
-    }
-    for (let j = i + 1; j < body.length; j++) {
-      const next = body[j] as string;
-      if (next.trim() === "") continue;
-      const item = /^[ \t]*-[ \t]+(.+)$/.exec(next);
-      if (!item) break;
-      add(item[1] as string);
-      i = j;
+  const addScalar = (text: string) => {
+    const scalar = readScalar(text, 0, "");
+    if (scalar && !scalar.collection) add(scalar.value);
+  };
+  for (const [i, line] of body.entries()) {
+    const written = ALIAS_KEY.exec(line)?.[1]?.trim();
+    if (written === undefined) continue;
+    let next = i + 1;
+    if (written.startsWith("[")) readFlowList(written).forEach(add);
+    else if (BLOCK_TEXT.test(written)) {
+      while (isIndentedOrBlank(body[next])) next++;
+      add(
+        body
+          .slice(i + 1, next)
+          .map((each) => each.trim())
+          .join(" "),
+      );
+    } else if (written !== "" && !written.startsWith("#")) addScalar(written);
+    else {
+      for (; next < body.length; next++) {
+        const item = /^[ \t]*-[ \t]+(.+)$/.exec(body[next] as string);
+        if (item) addScalar(item[1] as string);
+        else if ((body[next] as string).trim() !== "") break;
+      }
     }
   }
-  return found;
+  return [...found];
 }
 
 /** Parses the inside of `[[...]]` or `![[...]]` (`start..end`), keeping exact raw label offsets. */
 export function parseVaultTarget(source: string, start: number, end: number, embed: boolean) {
   const inside = source.slice(start, end);
-  if (inside.trim() === "" || inside.includes("\n") || inside.includes("[")) return null;
+  if (inside.includes("[") || inside.includes("\n") || inside.trim() === "") return null;
   const pipe = inside.indexOf("|");
   const rawDest = pipe >= 0 ? inside.slice(0, pipe).replace(/\\$/, "") : inside;
   const rawAlias = pipe >= 0 ? inside.slice(pipe + 1) : null;
@@ -164,6 +177,21 @@ export function parseVaultTarget(source: string, start: number, end: number, emb
   };
 }
 
+/** The `==` closing a highlight whose text starts at `from`, outside code spans and escapes, or -1. */
+function highlightClose(source: string, from: number, end: number): number {
+  let at = from;
+  while (at + 2 <= end) {
+    const char = source[at];
+    if (char === "\\") at += 2;
+    else if (char === "`") {
+      const { ticks, close } = codeSpan(source, at, end);
+      at = (close < 0 ? at : close) + ticks;
+    } else if (char === "=" && source[at + 1] === "=") return at;
+    else at++;
+  }
+  return -1;
+}
+
 /** Matches `%%...%%`, `==...==`, `[[...]]`, or `![[...]]` at `at` in O(1) amortized time. */
 export function matchVaultInline(
   source: string,
@@ -174,16 +202,16 @@ export function matchVaultInline(
 ): { inline: VaultInline; next: number } | null {
   const ch = source[at];
   if (ch === "%" && source[at + 1] === "%" && !state.noCommentClose) {
-    const close = source.indexOf("%%", at + 2);
-    if (close >= 0 && close + 2 <= end) {
+    const close = indexWithin(source, "%%", at + 2, end);
+    if (close >= 0) {
       return { inline: { kind: "vaultComment", start: at, end: close + 2 }, next: close + 2 };
     }
     state.noCommentClose = true;
     return null;
   }
   if (ch === "=" && source[at + 1] === "=" && !state.noHighlightClose) {
-    const close = source.indexOf("==", at + 2);
-    if (close > at + 2 && close + 2 <= end) {
+    const close = highlightClose(source, at + 2, end);
+    if (close > at + 2) {
       return {
         inline: {
           kind: "highlight",
@@ -194,7 +222,7 @@ export function matchVaultInline(
         next: close + 2,
       };
     }
-    if (close < 0 || close + 2 > end) state.noHighlightClose = true;
+    if (close < 0) state.noHighlightClose = true;
     return null;
   }
   if (
@@ -205,15 +233,13 @@ export function matchVaultInline(
     const embed = ch === "!";
     const openEnd = embed ? at + 3 : at + 2;
     if (state.nextWikiClose < openEnd) {
-      state.nextWikiClose = source.indexOf("]]", openEnd);
-      if (state.nextWikiClose < 0 || state.nextWikiClose + 2 > end) {
+      state.nextWikiClose = indexWithin(source, "]]", openEnd, end);
+      if (state.nextWikiClose < 0) {
         state.noWikiClose = true;
         return null;
       }
     }
     const close = state.nextWikiClose;
-    const badBracket = source.indexOf("[", openEnd);
-    if (badBracket >= 0 && badBracket < close) return null;
     const parsed = parseVaultTarget(source, openEnd, close, embed);
     if (!parsed) return null;
     const inline: VaultInline = embed

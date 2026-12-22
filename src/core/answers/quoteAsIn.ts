@@ -1,13 +1,10 @@
 import { quoteInUnits } from "../../shared/locations";
-import { parseMarkdown } from "../../shared/markdownParse";
 import { quoteInVaultUnits } from "../../shared/obsidianQuote";
 import type { MatchOptions } from "../../shared/quoteMatch";
 import type { PageText } from "../documents/passages";
 import { fromData } from "../promptData";
 import { withoutCellLabels } from "./wideRows";
 import { quoteWithoutWorkedValues } from "./workedQuotes";
-
-const parseVault = (source: string) => parseMarkdown(source, { vault: true });
 
 /**
  * A model's quote as these Units hold it: as written, else with the prompt tags its Passage was
@@ -35,7 +32,7 @@ export function quoteAsIn(
   }
   if (obsidianVault) {
     for (const quote of readings) {
-      const raw = quoteInVaultUnits(units, quote, matching, parseVault);
+      const raw = quoteInVaultUnits(units, quote, matching);
       if (raw) return raw;
     }
   }

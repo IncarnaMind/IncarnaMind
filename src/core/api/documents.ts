@@ -328,5 +328,6 @@ export interface VaultLinkRequest {
 /** How one Obsidian wikilink or embed resolved inside the Document's vault (#576). */
 export type ResolvedVaultLink =
   | { kind: "document"; documentId: string; heading?: string; page?: number }
-  | { kind: "image"; vaultPath: string }
+  /** `picture` is what `openDocumentImage` opens it by. */
+  | { kind: "image"; picture: string }
   | { kind: "unresolved" };

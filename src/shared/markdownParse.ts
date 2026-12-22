@@ -13,8 +13,9 @@
  */
 import {
   bareUrl,
-  closingBracket,
+  bracketPairs,
   closingDelimiter,
+  codeSpan,
   destination,
   isWordCharacter,
 } from "./markdownScanners";
@@ -175,6 +176,16 @@ function joinLines(context: Context, lines: readonly Line[]): Inline[] {
   return inlines;
 }
 
+const isCommentFence = (line: Line) => indentOf(line.text) < 4 && line.text.trim() === "%%";
+
+/** The line that closes a vault comment block opened at line `at`, or -1. */
+function commentBlockClose(lines: readonly Line[], at: number): number {
+  if (!isCommentFence(lines[at] as Line)) return -1;
+  let close = at + 1;
+  while (close < lines.length && !isCommentFence(lines[close] as Line)) close++;
+  return close < lines.length ? close : -1;
+}
+
 /** Reference definitions ("[label]: url") anywhere outside code, which links use. */
 function readDefinitions(
   lines: readonly Line[],
@@ -188,14 +199,10 @@ function readDefinitions(
   let fence: string | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as Line;
-    if (fence === null && vault && indentOf(line.text) < 4 && line.text.trim() === "%%") {
-      const close = lines.findIndex(
-        (other, atLine) => atLine > i && indentOf(other.text) < 4 && other.text.trim() === "%%",
-      );
-      if (close > i) {
-        i = close;
-        continue;
-      }
+    const commentClose = vault && fence === null ? commentBlockClose(lines, i) : -1;
+    if (commentClose >= 0) {
+      i = commentClose;
+      continue;
     }
     const marker = FENCE.exec(line.text);
     if (fence !== null) {
@@ -315,7 +322,6 @@ function literalBlocks(lines: readonly Line[]): Block[] {
 function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
   const blocks: Block[] = [];
   let index = 0;
-  let noCommentClose = false;
   const lineAt = (at: number) => lines[at] as Line;
 
   while (index < lines.length) {
@@ -327,20 +333,11 @@ function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
       continue;
     }
 
-    if (context.vault && !noCommentClose && indentOf(text) < 4 && text.trim() === "%%") {
-      let close = index + 1;
-      while (
-        close < lines.length &&
-        (indentOf(lineAt(close).text) >= 4 || lineAt(close).text.trim() !== "%%")
-      ) {
-        close++;
-      }
-      if (close < lines.length) {
-        blocks.push({ kind: "vaultCommentBlock", start: line.start, end: lineAt(close).end });
-        index = close + 1;
-        continue;
-      }
-      noCommentClose = true;
+    const commentClose = context.vault ? commentBlockClose(lines, index) : -1;
+    if (commentClose >= 0) {
+      blocks.push({ kind: "vaultCommentBlock", start: line.start, end: lineAt(commentClose).end });
+      index = commentClose + 1;
+      continue;
     }
 
     const fence = FENCE.exec(text);
@@ -581,12 +578,8 @@ function parseList(
 }
 
 /** Parses inline Markdown only (emphasis, code, links, images, escapes), keeping block prefixes as literal text (#3918). */
-export function parseInlineMarkdown(source: string, options: { vault?: boolean } = {}): Inline[] {
-  return parseInlines(
-    { source, definitions: new Map(), vault: options.vault === true },
-    0,
-    source.length,
-  );
+export function parseInlineMarkdown(source: string): Inline[] {
+  return parseInlines({ source, definitions: new Map(), vault: false }, 0, source.length);
 }
 
 /** Parses the inline Markdown in `source` from `start` to `end`. */
@@ -595,7 +588,7 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
   const inlines: Inline[] = [];
   let textStart = start;
   let at = start;
-  let noBracketClose = false;
+  let brackets: Map<number, number> | null = null;
   const vaultState = vault ? createVaultInlineState() : null;
   const flush = (upTo: number) => {
     if (textStart < upTo) inlines.push({ kind: "text", start: textStart, end: upTo });
@@ -612,19 +605,14 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
     }
 
     if (char === "`") {
-      let run = 1;
-      while (source[at + run] === "`") run++;
-      const fence = "`".repeat(run);
-      let close = source.indexOf(fence, at + run);
-      while (close >= 0 && source[close + run] === "`")
-        close = source.indexOf(fence, close + run + 1);
-      if (close >= 0 && close + run <= end) {
+      const { ticks, close } = codeSpan(source, at, end);
+      if (close >= 0) {
         flush(at);
-        inlines.push({ kind: "code", start: at + run, end: close });
-        at = close + run;
+        inlines.push({ kind: "code", start: at + ticks, end: close });
+        at = close + ticks;
         textStart = at;
       } else {
-        at += run;
+        at += ticks;
       }
       continue;
     }
@@ -705,16 +693,12 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
       }
     }
 
-    if (!noBracketClose && (char === "[" || (char === "!" && source[at + 1] === "["))) {
+    if (char === "[" || (char === "!" && source[at + 1] === "[")) {
       const image = char === "!";
       const open = image ? at + 1 : at;
-      const closeBracket = closingBracket(source, open, end);
-      if (closeBracket < 0) {
-        if (source.indexOf("]", open) < 0 || source.indexOf("]", open) >= end) {
-          noBracketClose = true;
-        }
-      }
-      if (closeBracket >= 0) {
+      brackets ??= bracketPairs(source, start, end);
+      const closeBracket = brackets.get(open);
+      if (closeBracket !== undefined) {
         let href: string | undefined;
         let after = closeBracket + 1;
         if (source[closeBracket + 1] === "(") {

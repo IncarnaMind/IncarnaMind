@@ -1,7 +1,8 @@
-import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { ALL_SHARED_ID, type CitedSelection } from "../../src/core/api";
+import { targetInVault } from "../../src/core/documents/obsidianVaultImages";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { createTempDataFolder } from "../helpers/core";
@@ -280,12 +281,14 @@ describe("Obsidian vaults (#576)", () => {
       { target: "C:\\Windows\\system.ini" },
       { target: "outside-symlink.png", embed: true },
     ]);
+    const inVault = (target: string) =>
+      `vault:${JSON.stringify([overview.linkedFolderId, "", target])}`;
     expect(resolved).toEqual([
       { kind: "document", documentId: reference.id },
       { kind: "document", documentId: reference.id, heading: "Budget" },
       { kind: "document", documentId: report.id, page: 2 },
-      { kind: "image", vaultPath: "diagram.png" },
-      { kind: "image", vaultPath: "attachments/attached.png" },
+      { kind: "image", picture: inVault("diagram.png") },
+      { kind: "image", picture: inVault("attached.png") },
       { kind: "unresolved" },
       { kind: "unresolved" },
       { kind: "unresolved" },
@@ -303,7 +306,7 @@ describe("Obsidian vaults (#576)", () => {
       ]),
     ).toEqual([
       { kind: "document", documentId: subShared.id },
-      { kind: "image", vaultPath: "sub/local.png" },
+      { kind: "image", picture: inVault("local.png") },
     ]);
     expect(await core.resolveVaultLinks(otherCaller.id, [{ target: "Shared" }])).toEqual([
       { kind: "document", documentId: rootShared.id },
@@ -313,15 +316,22 @@ describe("Obsidian vaults (#576)", () => {
     ).toEqual([{ kind: "document", documentId: zhRef.id, heading: "预算评估" }]);
 
     // Image opening allows vault images inside the vault and rejects traversal / outside symlinks.
-    const okImg = await core.openDocumentImage(overview.id, "vault:attachments/attached.png");
+    const okImg = await core.openDocumentImage(overview.id, inVault("attached.png"));
     expect(okImg.type).toBe("image/png");
     await okImg.stream.cancel();
-    await expect(
-      core.openDocumentImage(overview.id, "vault:../outside-secret.png"),
-    ).rejects.toThrow();
-    await expect(
-      core.openDocumentImage(overview.id, "vault:outside-symlink.png"),
-    ).rejects.toThrow();
+    for (const refused of [
+      inVault("../outside-secret.png"),
+      inVault("outside-symlink.png"),
+      inVault("hidden.png"),
+      inVault("Shared.md"),
+      "vault:unrelated/hidden.png",
+      "vault:[]",
+      "../attachments/attached.png",
+    ]) {
+      await expect(core.openDocumentImage(subCaller.id, refused), refused).rejects.toThrow(
+        "no such picture",
+      );
+    }
 
     // Search finds words in properties, in comments, and by alias (EN & zh-CN).
     const hitProp = await core.searchPassages("frontmatteronlytoken");
@@ -387,5 +397,181 @@ describe("Obsidian vaults (#576)", () => {
         quote: "Plain [[People/Alice|Alice Smith]] ==mark== stays raw outside a vault.",
       }),
     ).toBe("Plain [[People/Alice|Alice Smith]] ==mark== stays raw outside a vault.");
+  });
+
+  async function linkedVault(files: Record<string, string>) {
+    const folder = await createSourceFolder();
+    for (const [path, text] of Object.entries(files)) await writeSourceFile(folder, path, text);
+    const { core } = await startAgentsCore(scriptedModel(() => ({ text: "" })));
+    const documents = await linkAndProcess(core, folder);
+    const idOf = (name: string) => {
+      const found = documents.find((each) => each.name === name);
+      if (!found) throw new Error(`Missing ${name}`);
+      return found.id;
+    };
+    const picture = async (documentId: string, target: string) => {
+      const [found] = await core.resolveVaultLinks(documentId, [{ target, embed: true }]);
+      return found?.kind === "image" ? found.picture : null;
+    };
+    const bytes = async (documentId: string, opened: string) =>
+      new Response((await core.openDocumentImage(documentId, opened)).stream).text();
+    const foundBy = async (words: string) =>
+      (await core.searchPassages(words)).map((each) => each.documentId);
+    return { core, folder, documents, idOf, picture, bytes, foundBy };
+  }
+
+  test("a vault that comes or goes is told of once for its Linked folder, however many notes it has", async () => {
+    const notes = Object.fromEntries(
+      Array.from({ length: 210 }, (_, n) => [
+        `part ${n % 9}/Note ${n}.md`,
+        n % 10 === 0 ? `---\naliases: Harbour${n}\n---\nWords.\n` : "Words.\n",
+      ]),
+    );
+    const { core, folder } = await linkedVault(notes);
+    const aliasesNow = async () =>
+      (await core.listDocuments()).flatMap((each) => each.aliases ?? []);
+    const told = { "document.status": 0, "linkedFolders.changed": 0 };
+    const vaults: number[] = [];
+    core.on("document.status", () => told["document.status"]++);
+    core.on("linkedFolders.changed", () => told["linkedFolders.changed"]++);
+    core.on("documents.moved", (moved) =>
+      vaults.push(moved.filter((each) => each.obsidianVault).length, moved.length),
+    );
+    await core.reconcileDocuments();
+    const idle = { ...told };
+    expect(idle["document.status"]).toBe(0);
+
+    await mkdir(join(folder, ".obsidian"));
+    await core.reconcileDocuments();
+    expect(vaults.splice(0)).toEqual([210, 210]);
+    expect(told["document.status"]).toBe(0);
+    expect(told["linkedFolders.changed"]).toBe(2 * idle["linkedFolders.changed"]);
+    expect(await aliasesNow()).toHaveLength(21);
+
+    await rm(join(folder, ".obsidian"), { recursive: true });
+    await core.reconcileDocuments();
+    expect(vaults.splice(0)).toEqual([0, 210]);
+    expect(told["document.status"]).toBe(0);
+    expect(told["linkedFolders.changed"]).toBe(3 * idle["linkedFolders.changed"]);
+    expect(await aliasesNow()).toEqual([]);
+    await core.reconcileDocuments();
+    expect(vaults).toEqual([]);
+  });
+
+  test("aliases leave the search with the vault, though the note changed or moved in the same sweep", async () => {
+    const note = (alias: string) => `---\naliases: ${alias}\n---\nWords.\n`;
+    const { core, folder, foundBy, idOf } = await linkedVault({
+      "vault/.obsidian/app.json": "{}",
+      "vault/Changed.md": note("Lighthouse"),
+      "vault/Moved.md": note("Breakwater"),
+    });
+    expect(await foundBy("Lighthouse")).toContain(idOf("Changed"));
+    await mkdir(join(folder, "plain"));
+    await rename(join(folder, "vault/Moved.md"), join(folder, "plain/Moved.md"));
+    await core.reconcileDocuments();
+    const moved = (await core.listDocuments()).find((each) => each.id === idOf("Moved"));
+    expect(moved?.obsidianVault).toBeUndefined();
+    expect(moved?.aliases).toBeUndefined();
+
+    await writeSourceFile(folder, "vault/Changed.md", "No aliases now.\n");
+    await rm(join(folder, "vault/.obsidian"), { recursive: true });
+    await core.reconcileDocuments();
+    await waitForProcessing(core, [idOf("Changed")]);
+    expect(await foundBy("Lighthouse")).toEqual([]);
+  });
+
+  test("a picture resolved in one vault isn't the other vault's once the note has moved there", async () => {
+    const { core, folder, idOf, picture, bytes } = await linkedVault({
+      "one/.obsidian/app.json": "{}",
+      "one/pic.png": "one",
+      "one/notes/Note.md": "![[pic.png]]\n",
+      "two/.obsidian/app.json": "{}",
+      "two/pic.png": "two",
+    });
+    const id = idOf("Note");
+    const inOne = (await picture(id, "pic.png")) ?? "";
+    expect(await bytes(id, inOne)).toBe("one");
+    await rename(join(folder, "one/notes"), join(folder, "two/notes"));
+    await core.reconcileDocuments();
+    await expect(core.openDocumentImage(id, inOne)).rejects.toThrow("no such picture");
+    expect(await bytes(id, (await picture(id, "pic.png")) ?? "")).toBe("two");
+  });
+
+  test("the attachment folder is read from the vault's own app.json as it is now", async () => {
+    const { folder, idOf, picture, bytes } = await linkedVault({
+      ".obsidian/app.json": "{}",
+      "notes/Note.md": "![[pic.png]]\n",
+      "files/pic.png": "files",
+      "notes/own/pic.png": "own",
+    });
+    const id = idOf("Note");
+    const settings = join(folder, ".obsidian/app.json");
+    const shown = async () => {
+      const found = await picture(id, "pic.png");
+      return found && (await bytes(id, found));
+    };
+    expect(await shown()).toBeNull();
+    await writeFile(settings, JSON.stringify({ attachmentFolderPath: "/files/" }));
+    expect(await shown()).toBe("files");
+    await writeFile(settings, JSON.stringify({ attachmentFolderPath: "./own" }));
+    expect(await shown()).toBe("own");
+    for (const attachmentFolderPath of ["../files", 7]) {
+      await writeFile(settings, JSON.stringify({ attachmentFolderPath }));
+      expect(await shown()).toBeNull();
+    }
+    const padding = " ".repeat(64 * 1024);
+    await writeFile(settings, JSON.stringify({ attachmentFolderPath: "files", padding }));
+    expect(await shown()).toBeNull();
+
+    const outside = await writeSourceFile(
+      await createSourceFolder(),
+      "app.json",
+      JSON.stringify({ attachmentFolderPath: "files" }),
+    );
+    await rm(settings);
+    await symlink(outside, settings);
+    expect(await shown()).toBeNull();
+  });
+
+  test("a link takes the note nearest the vault's top, and nothing through a vault turned into a link", async () => {
+    const { core, folder, idOf, documents } = await linkedVault({
+      "vault/.obsidian/app.json": "{}",
+      "vault/Start.md": "[[Same]]\n",
+      "vault/a/b/Same.md": "Deeper, by a shorter path.\n",
+      "vault/a longer folder name/Same.md": "Nearer the top.\n",
+      "vault/pic.png": "inside",
+    });
+    const near = documents.find((each) => each.path?.includes("longer"));
+    const links = [{ target: "Same" }, { target: "pic.png", embed: true }];
+    expect(await core.resolveVaultLinks(idOf("Start"), links)).toMatchObject([
+      { kind: "document", documentId: near?.id },
+      { kind: "image" },
+    ]);
+    const elsewhere = join(await createSourceFolder(), "vault");
+    await rename(join(folder, "vault"), elsewhere);
+    await symlink(elsewhere, join(folder, "vault"));
+    expect(await core.resolveVaultLinks(idOf("Start"), links)).toEqual([
+      { kind: "unresolved" },
+      { kind: "unresolved" },
+    ]);
+  });
+
+  test("a target names something inside its vault, or nothing", () => {
+    expect(targetInVault("notes/sub", "../pic.png")).toBe("notes/pic.png");
+    expect(targetInVault("notes", "a\\b.png")).toBe("notes/a/b.png");
+    for (const target of [
+      "../../pic.png",
+      "",
+      "..",
+      "/pic.png",
+      "\\\\server\\pic.png",
+      "C:\\pic.png",
+      "C:/pic.png",
+      "file:pic.png",
+      "https://example.com/pic.png",
+      "pic\0.png",
+    ]) {
+      expect(targetInVault("notes", target), target).toBeNull();
+    }
   });
 });

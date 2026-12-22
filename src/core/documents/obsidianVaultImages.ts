@@ -1,15 +1,15 @@
 /**
- * Opens pictures beside a Markdown file (`openImageBeside`) or inside an Obsidian vault
- * (`openVaultImage`), and locates embedded vault images by Obsidian's attachment rules
- * without walking the vault on disk (#576).
+ * The pictures a Markdown file shows: those beside it, and those a note in an Obsidian vault
+ * embeds (#576), found where Obsidian puts attachments rather than by walking the vault.
  */
 import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join } from "node:path";
 import { NotFoundError } from "../errors";
 import type { Database } from "../storage";
-import { isInside, openFile, pathIn } from "./files";
+import { isInside, openFile, parentOf, pathIn } from "./files";
 
-export const IMAGE_TYPES: Readonly<Record<string, string>> = {
+/** The pictures a Markdown file may show, by extension, with their media types. */
+const IMAGE_TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
@@ -20,187 +20,185 @@ export const IMAGE_TYPES: Readonly<Record<string, string>> = {
   svg: "image/svg+xml",
 };
 
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-export const UNSAFE_VAULT_TARGET_RE =
-  /^(?:[a-zA-Z]:[\\/]|[a-zA-Z][a-zA-Z\d+.-]*:(?:\/\/|\/|\\)|(?:file|mailto|data|javascript|vbscript):)/i;
+/** The largest picture shown in a Markdown file, in bytes. */
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+/** Obsidian's own app.json is about 1 KB. */
+const MAX_SETTINGS_BYTES = 64 * 1024;
+const OUTSIDE_TARGET =
+  /^(?:[\\/]|[a-zA-Z]:[\\/]|[a-zA-Z][a-zA-Z\d+.-]*:(?:\/\/|\/|\\)|(?:file|mailto|data|javascript|vbscript):)/i;
 
-export const foldVaultPath = (value: string): string =>
-  value.normalize("NFC").toLocaleLowerCase("en-US");
-
-export const isVaultImageExt = (target: string): boolean => {
-  const ext = extname(target).slice(1).toLowerCase();
-  return ext !== "" && ext in IMAGE_TYPES;
-};
-
-export function normalizeInVault(baseDir: string, rawTarget: string): string | null {
-  if (
-    rawTarget === "" ||
-    rawTarget.includes("\0") ||
-    rawTarget.startsWith("/") ||
-    rawTarget.startsWith("\\") ||
-    UNSAFE_VAULT_TARGET_RE.test(rawTarget)
-  ) {
-    return null;
-  }
-  const stack = baseDir === "" ? [] : baseDir.split("/");
-  for (const seg of rawTarget.replaceAll("\\", "/").split("/")) {
-    if (seg === "" || seg === ".") continue;
-    if (seg === "..") {
-      if (stack.length === 0) return null;
-      stack.pop();
-    } else stack.push(seg);
-  }
-  return stack.length === 0 ? null : stack.join("/");
+export interface OpenedPicture {
+  stream: ReadableStream<Uint8Array>;
+  size: number;
+  type: string;
 }
 
-export async function isInsideRealRoots(
-  absPath: string,
-  realVaultRoot: string,
-  realLinkedRoot: string,
-): Promise<boolean> {
+export interface VaultPlace {
+  linkedFolderId: string;
+  vaultRoot: string;
+  /** The vault's folder with links followed, inside the Linked folder's. */
+  realRoot: string;
+  /** The note's folder in the vault, "" for its top. */
+  noteFolder: string;
+}
+
+const imageType = (path: string): string | undefined =>
+  IMAGE_TYPES[extname(path).slice(1).toLowerCase()];
+
+export const isVaultImage = (target: string): boolean => imageType(target) !== undefined;
+
+/** A path in the Linked folder as one in the vault at `vaultRoot`, or null outside it. */
+export const pathInVault = (vaultRoot: string, relative: string): string | null =>
+  vaultRoot === ""
+    ? relative
+    : relative.startsWith(`${vaultRoot}/`)
+      ? relative.slice(vaultRoot.length + 1)
+      : null;
+
+/** The vault a note is in, on this computer now; null when it isn't in one, or that can't be reached. */
+export async function vaultPlaceOf(db: Database, documentId: string): Promise<VaultPlace | null> {
+  const note = db.get<{ folder: string; folderPath: string; path: string; vaultRoot: string }>(
+    `SELECT f.id AS folder, f.path AS folderPath, d.relative_path AS path, d.vault_root AS vaultRoot
+     FROM documents d JOIN linked_folders f ON f.id = d.linked_folder_id AND f.deleted_at IS NULL
+     WHERE d.id = ? AND d.deleted_at IS NULL AND d.vault_root IS NOT NULL
+       AND d.relative_path IS NOT NULL`,
+    [documentId],
+  );
+  const path = note ? pathInVault(note.vaultRoot, note.path) : null;
+  if (!note || path === null) return null;
   try {
-    const resolved = await realpath(absPath);
-    return (
-      resolved !== realVaultRoot &&
-      isInside(realVaultRoot, resolved) &&
-      isInside(realLinkedRoot, resolved)
-    );
+    const realFolder = await realpath(note.folderPath);
+    const realRoot = await realpath(pathIn(note.folderPath, note.vaultRoot));
+    if (!isInside(realFolder, realRoot)) return null;
+    return {
+      linkedFolderId: note.folder,
+      vaultRoot: note.vaultRoot,
+      realRoot,
+      noteFolder: parentOf(path),
+    };
   } catch {
-    return false;
+    return null;
   }
 }
 
-export async function readAttachmentFolder(vaultAbsRoot: string): Promise<string | null> {
+/** `target` from the folder `from` of a vault, or null where it names nothing inside the vault. */
+export function targetInVault(from: string, target: string): string | null {
+  if (target === "" || target.includes("\0") || OUTSIDE_TARGET.test(target)) return null;
+  const parts = from === "" ? [] : from.split("/");
+  for (const part of target.replaceAll("\\", "/").split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part !== "..") parts.push(part);
+    else if (parts.pop() === undefined) return null;
+  }
+  return parts.length === 0 ? null : parts.join("/");
+}
+
+/** A path with links followed, when it is still inside the vault; else null. */
+export async function realInVault(vault: VaultPlace, path: string): Promise<string | null> {
+  const real = await realpath(path).catch(() => null);
+  return real !== null && real !== vault.realRoot && isInside(vault.realRoot, real) ? real : null;
+}
+
+async function attachmentFolder(vault: VaultPlace): Promise<string> {
+  const path = await realInVault(vault, join(vault.realRoot, ".obsidian", "app.json"));
+  if (path === null) return "";
   try {
-    const parsed: unknown = JSON.parse(
-      await readFile(join(vaultAbsRoot, ".obsidian", "app.json"), "utf8"),
-    );
-    const value =
-      parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>).attachmentFolderPath
-        : null;
-    return typeof value === "string" ? value.trim() : null;
+    const info = await stat(path);
+    if (!info.isFile() || info.size > MAX_SETTINGS_BYTES) return "";
+    const settings: unknown = JSON.parse(await readFile(path, "utf8"));
+    const folder =
+      settings !== null && typeof settings === "object" && "attachmentFolderPath" in settings
+        ? settings.attachmentFolderPath
+        : "";
+    return typeof folder === "string" ? folder.trim().replaceAll("\\", "/") : "";
   } catch {
-    return null;
+    return ""; // Obsidian's own default: the vault's top folder
   }
 }
 
 /**
- * Finds an embedded image by Obsidian's attachment placement rules without scanning the vault:
- * beside the note, then `.obsidian/app.json`'s `attachmentFolderPath` (`./`, `./sub`, or vault
- * folder), then the vault's top folder (and any explicit relative path in `target`).
+ * The picture a note embeds as `target`: beside the note, then in the vault's attachment folder
+ * ("./" is the note's own), then from the vault's top. Null when there is none.
  */
-export async function findVaultImage(
-  vaultAbsRoot: string,
-  realVaultRoot: string,
-  realLinkedRoot: string,
-  sourceDir: string,
-  rawTarget: string,
-  attachmentFolder: string | null,
-): Promise<string | null> {
-  const normalized = rawTarget.replaceAll("\\", "/").replace(/\/+$/, "");
-  const explicitRel = normalized.startsWith("./") || normalized.startsWith("../");
-  const candidates: string[] = [];
-  const push = (rel: string | null) => {
-    if (rel && !candidates.includes(rel)) candidates.push(rel);
-  };
-  push(normalizeInVault(sourceDir, normalized));
-  if (!explicitRel) {
-    if (attachmentFolder && !normalized.includes("/")) {
-      const folder = attachmentFolder.replaceAll("\\", "/").replace(/\/+$/, "");
-      if (folder === "." || folder === "./") push(normalizeInVault(sourceDir, normalized));
-      else if (folder.startsWith("./"))
-        push(normalizeInVault(sourceDir, `${folder.slice(2)}/${normalized}`));
-      else {
-        const cleaned = folder.replace(/^\/+/, "");
-        push(normalizeInVault("", cleaned ? `${cleaned}/${normalized}` : normalized));
-      }
+export async function findVaultImage(vault: VaultPlace, target: string): Promise<string | null> {
+  const named = target.replaceAll("\\", "/");
+  const places = [targetInVault(vault.noteFolder, named)];
+  if (!/^\.\.?\//.test(named)) {
+    if (!named.includes("/")) {
+      const folder = await attachmentFolder(vault);
+      const from = /^\.(?:\/|$)/.test(folder) ? vault.noteFolder : "";
+      places.push(
+        targetInVault(from, `${folder.replace(/^\/+/, "")}/${named}`.replace(/^\/+/, "")),
+      );
     }
-    push(normalizeInVault("", normalized));
+    places.push(targetInVault("", named));
   }
-  for (const rel of candidates) {
-    const abs = pathIn(vaultAbsRoot, rel);
-    if (!(await isInsideRealRoots(abs, realVaultRoot, realLinkedRoot))) continue;
-    try {
-      if ((await stat(abs)).isFile()) return rel;
-    } catch {
-      // absent at this candidate path
-    }
+  for (const place of places) {
+    const real = place === null ? null : await realInVault(vault, pathIn(vault.realRoot, place));
+    if (real !== null && (await stat(real).catch(() => null))?.isFile()) return real;
   }
   return null;
 }
 
-export async function openImageBeside(
-  documentPath: string,
-  path: string,
-): Promise<{ stream: ReadableStream<Uint8Array>; size: number; type: string }> {
-  const parts = path.split(/[\\/]/);
-  const type = IMAGE_TYPES[extname(path).slice(1).toLowerCase()];
-  if (path === "" || isAbsolute(path) || parts.includes("..") || !type) {
+async function openPicture(path: string, type: string | undefined): Promise<OpenedPicture> {
+  const info = await stat(path);
+  if (!type || !info.isFile() || info.size > MAX_IMAGE_BYTES) {
     throw new Error("Not a picture to show.");
+  }
+  return { ...(await openFile(path)), type };
+}
+
+/**
+ * Opens a picture a Markdown file shows (`![…](figures/map.png)`): `path`, as
+ * written in the file, from the file's own folder or below it, links
+ * followed and still inside it. Only images; nothing above the folder.
+ * Rejects if it isn't one.
+ */
+export async function openImageBeside(documentPath: string, path: string): Promise<OpenedPicture> {
+  const parts = path.split(/[\\/]/);
+  if (path === "" || isAbsolute(path) || parts.includes("..")) {
+    throw new Error("Only a picture in the file's folder, or below it, is shown.");
   }
   const folder = await realpath(dirname(documentPath));
   const target = await realpath(join(folder, ...parts));
-  if (target === folder || !isInside(folder, target)) throw new Error("Outside folder.");
-  const info = await stat(target);
-  if (!info.isFile() || info.size > MAX_IMAGE_BYTES) throw new Error("Not a picture to show.");
-  return { ...(await openFile(target)), type };
+  if (target === folder || !isInside(folder, target)) {
+    throw new Error("Only a picture in the file's folder, or below it, is shown.");
+  }
+  return openPicture(target, imageType(path));
 }
 
-export async function openVaultImage(
-  db: Database,
-  row: { vault_root: string | null; linked_folder_id: string | null },
-  vaultRelPath: string,
-): Promise<{ stream: ReadableStream<Uint8Array>; size: number; type: string }> {
-  const parts = vaultRelPath.split(/[\\/]/);
-  const type = IMAGE_TYPES[extname(vaultRelPath).slice(1).toLowerCase()];
+const EMBED = "vault:";
+
+/** What a resolved embed is opened by: its target, and the vault it was looked up in. */
+export const embeddedPicture = (vault: VaultPlace, target: string): string =>
+  `${EMBED}${JSON.stringify([vault.linkedFolderId, vault.vaultRoot, target])}`;
+
+/** Looked up again rather than taken from the request: the note may be in another vault by now. */
+async function openEmbedded(db: Database, documentId: string, picture: string) {
+  const vault = await vaultPlaceOf(db, documentId);
+  const [linkedFolderId, vaultRoot, target] = JSON.parse(picture.slice(EMBED.length)) as unknown[];
   if (
-    row.vault_root === null ||
-    row.linked_folder_id === null ||
-    !type ||
-    vaultRelPath === "" ||
-    vaultRelPath.includes("\0") ||
-    vaultRelPath.startsWith("/") ||
-    vaultRelPath.startsWith("\\") ||
-    isAbsolute(vaultRelPath) ||
-    UNSAFE_VAULT_TARGET_RE.test(vaultRelPath) ||
-    parts.includes("..")
+    vault === null ||
+    vault.linkedFolderId !== linkedFolderId ||
+    vault.vaultRoot !== vaultRoot ||
+    typeof target !== "string"
   ) {
-    throw new NotFoundError({ key: "error.document.noSuchPicture" });
+    throw new Error("Not a picture of the vault the note is in.");
   }
-  const linked = db.get<{ path: string }>(
-    "SELECT path FROM linked_folders WHERE id = ? AND deleted_at IS NULL",
-    [row.linked_folder_id],
-  );
-  if (!linked) throw new NotFoundError({ key: "error.document.noSuchPicture" });
-  const vaultAbsRoot = row.vault_root === "" ? linked.path : pathIn(linked.path, row.vault_root);
-  const [realLinkedRoot, realVaultRoot] = await Promise.all([
-    realpath(linked.path),
-    realpath(vaultAbsRoot),
-  ]);
-  const target = await realpath(join(realVaultRoot, ...parts));
-  if (
-    target === realVaultRoot ||
-    !isInside(realVaultRoot, target) ||
-    !isInside(realLinkedRoot, target)
-  ) {
-    throw new NotFoundError({ key: "error.document.noSuchPicture" });
-  }
-  const info = await stat(target);
-  if (!info.isFile() || info.size > MAX_IMAGE_BYTES)
-    throw new NotFoundError({ key: "error.document.noSuchPicture" });
-  return { ...(await openFile(target)), type };
+  const path = await findVaultImage(vault, target);
+  if (path === null) throw new Error("No such picture in the vault.");
+  return openPicture(path, imageType(target));
 }
 
 export async function openDocumentPicture(
   db: Database,
-  row: { kind: string; path: string; vault_root: string | null; linked_folder_id: string | null },
-  path: string,
-): Promise<{ stream: ReadableStream<Uint8Array>; size: number; type: string }> {
+  note: { id: string; path: string; vault_root: string | null },
+  picture: string,
+): Promise<OpenedPicture> {
   try {
-    return row.kind === "markdown" && path.startsWith("vault:")
-      ? await openVaultImage(db, row, path.slice(6))
-      : await openImageBeside(row.path, path);
+    return note.vault_root !== null && picture.startsWith(EMBED)
+      ? await openEmbedded(db, note.id, picture)
+      : await openImageBeside(note.path, picture);
   } catch (error) {
     throw new NotFoundError({ key: "error.document.noSuchPicture" }, { cause: error });
   }

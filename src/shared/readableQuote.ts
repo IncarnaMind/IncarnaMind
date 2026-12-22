@@ -5,6 +5,7 @@
  * at one runs to the end of the word, and a real hyphen stays. Shown only; matching is unchanged.
  */
 import { type Inline, parseInlineMarkdown } from "./markdownParse";
+import { vaultShownSlice } from "./obsidianQuote";
 import type { TextRange } from "./quoteMatch";
 import { isCjk } from "./text";
 
@@ -99,15 +100,13 @@ const STRAY_CLOSE_MARK = /(?<=\S)(\*\*|__|~~|[*_])$/;
 function inlinesToPlain(source: string, inlines: readonly Inline[]): string {
   let out = "";
   for (const inline of inlines) {
-    if (inline.kind === "text" || inline.kind === "code" || inline.kind === "vaultComment") {
+    if (inline.kind === "text" || inline.kind === "code") {
       out += source.slice(inline.start, inline.end);
     } else if (inline.kind === "image") {
       out += inline.alt;
-    } else if (inline.kind === "vaultEmbed") {
-      out += source.slice(inline.labelStart, inline.labelEnd);
     } else if (inline.kind === "break") {
       out += "\n";
-    } else {
+    } else if ("children" in inline) {
       out += inlinesToPlain(source, inline.children);
     }
   }
@@ -120,11 +119,9 @@ function inlinesToPlain(source: string, inlines: readonly Inline[]): string {
  * `> 40%`) stay intact, with one edge rule for an unmatched emphasis mark at the start or end.
  * Shown only; matching and opening still use the raw text.
  */
-export function plainMarkdownQuote(source: string, options?: { vault?: boolean }): string {
-  const extracted = inlinesToPlain(
-    source,
-    parseInlineMarkdown(source, { vault: options?.vault === true }),
-  );
+export function plainMarkdownQuote(raw: string, options?: { vault?: boolean }): string {
+  const source = options?.vault ? vaultShownSlice(raw, 0, raw.length) : raw;
+  const extracted = inlinesToPlain(source, parseInlineMarkdown(source));
   if (extracted === "") return source;
   let plain = extracted;
   const trimmed = source.trim();
@@ -155,8 +152,11 @@ export function readableQuote(
 ): string {
   return ranges
     .map((range) => {
-      const slice = text.slice(range.start, wholeWord(text, range));
-      const shown = options?.markdown ? plainMarkdownQuote(slice, { vault: options.vault }) : slice;
+      const end = wholeWord(text, range);
+      const slice = options?.vault
+        ? vaultShownSlice(text, range.start, end)
+        : text.slice(range.start, end);
+      const shown = options?.markdown ? plainMarkdownQuote(slice) : slice;
       return read(shown, text, lines);
     })
     .join(" … ");
