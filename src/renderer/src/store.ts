@@ -90,6 +90,7 @@ import {
 } from "./libraryRenames";
 import type { WordsInLine } from "./lineNames";
 import { folderName as linkedFolderName } from "./linkedFolders";
+import { listPlace } from "./listPlace";
 import { isListedDocument } from "./meetingTranscript";
 import { showNotesOf } from "./meetingViews";
 import {
@@ -137,7 +138,7 @@ export interface ViewerTarget extends DocumentLocation {
  * How a Document opens:
  * - "citation": from a Citation or link in a group (`from`), as a preview in the
  *   group to its right, the focus staying where it was (unless the groups are merged);
- * - "list": from the sidebar, ⌘K or a test, as a preview beside the Mind;
+ * - "list": from the sidebar, ⌘K or a test, as a preview beside the Mind, or over Home, All and the example;
  * - "library": from a Library row in group `from`, as a preview to its right;
  * - "here": a normal tab in group `from` (⌘-click in the Library).
  *
@@ -1574,7 +1575,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       useComposer.setState({ citedSource: null });
       const { documentId, ...place } = location;
       const item = { kind: "document", documentId } as const;
-      const at = Object.keys(place).length > 0 ? { place } : {};
+      const placed = Object.keys(place).length > 0;
+      const at = placed ? { place } : {};
       const focusViewer = how.focus === true;
       const origin = focusViewer ? document.activeElement : null;
       // A merged window shows one group: what opens to the side comes to the front.
@@ -1595,7 +1597,7 @@ export const useAppStore = create<AppState>()((set, get) => {
                 item,
                 ...at,
                 preview: true,
-                where: { in: "beside" },
+                where: listPlace(get(), placed),
                 focus: focusViewer || merged,
               }
             : {
@@ -1864,6 +1866,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             showLinked(await core.setLinkedFolderLayout(again.id, layout));
             useRequests.getState().ask({ showLinked: again.id });
           },
+          () => link.linkedFolderId,
         );
         // Its line shows at once, within 100 ms of the click, whatever the folder holds; its Undo waits for the link.
         linkSteps.set(step, link);

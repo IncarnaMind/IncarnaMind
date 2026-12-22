@@ -3,14 +3,16 @@
  * it. With a draft among them, Check takes Ask's place, or stands beside it for a workbook, which is
  * as often a source (#4972).
  */
+import { useMemo } from "react";
 import type { Document } from "../../../core/api";
 import { nameInLine } from "../../../shared/naming";
-import { addedDraft } from "../addedDraft";
+import { addedDraft, linkedDraft } from "../addedDraft";
 import { useAllView } from "../allView";
 import { commands } from "../commands/registry";
 import { useT } from "../i18n";
 import { pressCheckFrom } from "../itemCard";
 import { addedFilesRead } from "../itemCheck";
+import { useLastChecked, waitingFile } from "../lastChecked";
 import { useAppStore } from "../store";
 
 export const addedActionClass =
@@ -18,8 +20,10 @@ export const addedActionClass =
 
 const report = (error: unknown) => useAppStore.getState().reportError(error);
 
-export const useAddedDraft = (ids: ReadonlySet<string>): Document | undefined =>
-  useAppStore((state) => addedDraft(state.documents, ids));
+export function useAddedDraft(ids: ReadonlySet<string>): Document | undefined {
+  const waiting = useLastChecked(waitingFile);
+  return useAppStore((state) => addedDraft(state.documents, ids, waiting));
+}
 
 /** Opens the file and checks it, once the files added with it are read. */
 export async function checkAdded(file: Document, ids: ReadonlySet<string>): Promise<void> {
@@ -53,15 +57,29 @@ function CheckButton({
   );
 }
 
-/** Check, with the file's name on a line of its own, when it was added with others. */
+/** Check, with the file's name on a line of its own, unless it is the only one added. */
 export function CheckAddedFile({ ids }: { ids: ReadonlySet<string> }) {
   const file = useAddedDraft(ids);
-  if (!file || ids.size === 1) return null;
+  if (!file || (ids.size === 1 && ids.has(file.id))) return null;
+  return <CheckNamedFile file={file} ids={ids} />;
+}
+
+export function CheckNamedFile({ file, ids }: { file: Document; ids: ReadonlySet<string> }) {
   return (
     <span className="-mb-1 -ml-1 flex">
       <CheckButton file={file} ids={ids} named />
     </span>
   );
+}
+
+/** What a new Linked folder's line offers to check; null for a line of anything else. */
+export function useLinkedDraft(linkedFolderId: (() => string) | undefined) {
+  const documents = useAppStore((state) => state.documents);
+  const linked = useAppStore((state) =>
+    state.linkedFolders.find((each) => each.id === linkedFolderId?.()),
+  );
+  const waiting = useLastChecked(waitingFile);
+  return useMemo(() => linkedDraft(documents, linked, waiting), [documents, linked, waiting]);
 }
 
 export function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
@@ -97,7 +115,7 @@ export function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
       >
         {label}
       </button>
-      {draft && file && (
+      {draft && draft === file && (
         <>
           <span aria-hidden="true">·</span>
           <CheckButton file={draft} ids={ids} named={false} />

@@ -3,12 +3,20 @@ import { currentTabOf, sameTabItem } from "./layoutSlice";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
 
-/** The files added since something was last opened: what the empty page speaks about (#4956). */
-export const useJustAdded = create<{ ids: ReadonlySet<string> }>(() => ({ ids: new Set() }));
+interface JustAdded {
+  /** The files added since something was last opened: what the empty page speaks about (#4956). */
+  ids: ReadonlySet<string>;
+  /** The same files, kept once something is opened: Home still offers their draft's Check. */
+  last: ReadonlySet<string>;
+}
+
+export const useJustAdded = create<JustAdded>(() => ({ ids: new Set(), last: new Set() }));
 
 useUndo.subscribe(({ line }, before) => {
   const added = line === before.line ? undefined : line?.change?.addedDocuments;
-  if (added) useJustAdded.setState(({ ids }) => ({ ids: new Set([...ids, ...added]) }));
+  if (!added) return;
+  const ids = new Set([...useJustAdded.getState().ids, ...added]);
+  useJustAdded.setState({ ids, last: ids });
 });
 
 useAppStore.subscribe(({ layout }, before) => {
@@ -21,12 +29,13 @@ useAppStore.subscribe(({ layout }, before) => {
 });
 
 useAppStore.subscribe(({ documents }, before) => {
-  const { ids } = useJustAdded.getState();
-  if (documents === before.documents || ids.size === 0) return;
+  const { ids, last } = useJustAdded.getState();
+  if (documents === before.documents || last.size === 0) return;
   const removed = before.documents.filter(
-    ({ id }) => ids.has(id) && !documents.some((document) => document.id === id),
+    ({ id }) => last.has(id) && !documents.some((document) => document.id === id),
   );
   if (removed.length === 0) return;
   const gone = new Set(removed.map(({ id }) => id));
-  useJustAdded.setState({ ids: new Set([...ids].filter((id) => !gone.has(id))) });
+  const left = (each: ReadonlySet<string>) => new Set([...each].filter((id) => !gone.has(id)));
+  useJustAdded.setState({ ids: left(ids), last: left(last) });
 });
