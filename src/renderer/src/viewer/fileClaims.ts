@@ -13,7 +13,7 @@ import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { useWalls } from "../turnWall";
 import { keptInsideName } from "../walls";
-import { canOpenExternally } from "./openExternally";
+import { useCanOpenExternally } from "./openExternally";
 import { useVersionContentHash } from "./useDocumentFile";
 
 interface AskedPlace {
@@ -61,6 +61,7 @@ export function useFileCard(
   const t = useT();
   const oldVersion = useVersionContentHash() !== null;
   const walls = useWalls();
+  const opens = useCanOpenExternally(document);
   return useMemo(
     () => ({
       placeOf,
@@ -70,7 +71,7 @@ export function useFileCard(
         return next ? () => showClaim(tab, next.checkId) : null;
       },
       openIn:
-        document.kind === "xlsx" && !oldVersion && canOpenExternally(document)
+        document.kind === "xlsx" && !oldVersion && opens
           ? {
               label: t("viewer.sheet.openInExcel"),
               run: () =>
@@ -84,6 +85,6 @@ export function useFileCard(
             }
           : null,
     }),
-    [document, tab, marks, placeOf, walls, oldVersion, t],
+    [document, tab, marks, placeOf, walls, oldVersion, opens, t],
   );
 }

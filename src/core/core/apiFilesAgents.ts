@@ -38,7 +38,6 @@ export function apiFilesAgents(
   | "openAgentInstallAgain"
   | "listAgentsToAsk"
   | "listNoteAgents"
-  | "askAgent"
   | "checkWithOwnAi"
   | "stopOwnAiCheck"
   | "listRunningChecks"
@@ -48,7 +47,6 @@ export function apiFilesAgents(
   ReturnType<typeof createOwnProgramHandlers> {
   const {
     adapters,
-    agentAsk,
     agentSetup,
     agents,
     checks,
@@ -181,7 +179,6 @@ export function apiFilesAgents(
       ownAiConversations.hostedCandidates(
         typeof mindId === "string" && mindId !== "" ? mindId : null,
       ),
-    askAgent: (input) => agentAsk.ask(input),
     checkWithOwnAi(mindId, pairingId) {
       if (
         typeof mindId !== "string" ||

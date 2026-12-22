@@ -6,6 +6,7 @@ import { useViewerHandle, ViewerTabContext } from "../../commands/handles";
 import { AnnotationsPanel } from "../../components/AnnotationsPanel";
 import { ReadOnlyVersionView } from "../../components/versions/ReadOnlyVersionView";
 import { useVersionView } from "../../components/versions/useVersions";
+import { useHandedReadAgain } from "../../handedOnDisk";
 import { useT } from "../../i18n";
 import { useNoAiConnected } from "../../ownAiPanel";
 import { useAppStore, type ViewerTarget } from "../../store";
@@ -185,6 +186,7 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
       state.keptCitationTexts,
     );
   });
+  useHandedReadAgain(document);
   const preview = tab.preview;
   const tabId = tab.id;
   const frame = useMemo<ViewerFrame>(

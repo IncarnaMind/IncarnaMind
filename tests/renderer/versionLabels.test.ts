@@ -153,6 +153,15 @@ describe("One version list labels (EN & zh-CN)", () => {
     expect(versionActorLabel(pdfCited, 2, "en", en)).toBe("Cited in 3 places");
     expect(versionActorLabel(pdfCited, 2, "zh-CN", zh)).toBe("被 3 处引用");
 
+    // An AI's file is kept whole at each version, so an older one says no "Kept text" (#5002).
+    const savedInWord = makeVersion({
+      current: false,
+      number: 2,
+      actor: { kind: "disk", citedCount: 0 },
+    });
+    expect(versionActorLabel(savedInWord, 3, "en", en)).toBe("Changed on this computer");
+    expect(versionActorLabel({ ...savedInWord, number: null }, 3, "en", en)).toBe("Kept text");
+
     const webRefetched = makeVersion({
       current: true,
       actor: { kind: "web", fetchedAgain: true, citedCount: 0 },

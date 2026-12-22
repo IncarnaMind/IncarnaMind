@@ -87,6 +87,8 @@ export const messages = {
   "viewer.file.locateFailed": "无法使用所选文件：{reason}",
   "viewer.file.missing": "“{name}”的文件已不在原文件夹中。",
   "viewer.file.notThis": "不是“{name}”的文件，已添加为新文档",
+  "viewer.file.openInPowerPoint": "在 PowerPoint 中打开",
+  "viewer.file.openInWord": "在 Word 中打开",
   "viewer.file.openFailed": "无法用默认应用打开“{name}”：{reason}",
   "viewer.file.unavailable": "暂时无法访问“{name}”（磁盘未连接？）。",
   "viewer.find.label": "在文档中搜索",

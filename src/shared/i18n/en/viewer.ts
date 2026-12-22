@@ -89,6 +89,8 @@ export const messages = {
   "viewer.file.locateFailed": "Couldn’t use that file: {reason}",
   "viewer.file.missing": "The file for {name} is missing from its folder.",
   "viewer.file.notThis": "Not the file for “{name}”: added as a new Document",
+  "viewer.file.openInPowerPoint": "Open in PowerPoint",
+  "viewer.file.openInWord": "Open in Word",
   "viewer.file.openFailed": "Couldn’t open {name} in its app: {reason}",
   "viewer.file.unavailable": "Can’t reach “{name}” right now (drive unplugged?).",
   "viewer.find.label": "Find in Document",

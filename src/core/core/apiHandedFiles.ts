@@ -11,9 +11,14 @@ export function apiHandedFiles(
   ctx: Stage36,
 ): Pick<
   Core,
-  "readHandedFile" | "saveHandedFileCopy" | "openDocumentInApp" | "showDocumentInFolder"
+  | "readHandedFile"
+  | "saveHandedFileCopy"
+  | "openDocumentInApp"
+  | "showDocumentInFolder"
+  | "askAgent"
 > {
-  const { adapters, dataDir, documents, handedFiles, handedOnDisk, library, outputs } = ctx;
+  const { adapters, agentAsk, dataDir, documents, handedFiles, handedOnDisk, library, outputs } =
+    ctx;
 
   const handedAs = (documentId: string) =>
     documents.get(documentId).linkedFolderId === null
@@ -32,19 +37,40 @@ export function apiHandedFiles(
   }
 
   return {
+    askAgent: async (input) => {
+      const { mindId } = input;
+      const documentId = mindId === null ? null : handedFiles.ofMind(mindId)?.file.documentId;
+      if (documentId) {
+        const shown = documents.get(documentId).contentHash;
+        await handedOnDisk.readAgain(documentId);
+        // The lines asked about are of the version before: the User looks at the new one first.
+        if (input.ask.kind === "fix" && documents.get(documentId).contentHash !== shown) {
+          throw new InvalidInputError({ key: "error.handedFile.changed" });
+        }
+      }
+      return agentAsk.ask(input);
+    },
     readHandedFile: async (documentId) => ({
       onDisk: handedAs(documentId) ? await handedOnDisk.readAgain(documentId) : null,
     }),
-    saveHandedFileCopy: async ({ documentId, contentHash }) => {
+    saveHandedFileCopy: async ({ documentId, version: asked }) => {
       const file = handedAs(documentId);
       if (!file) throw new NotFoundError({ key: "error.handedFile.notFound" });
-      if (contentHash === null) await handedOnDisk.readAgain(documentId);
+      if (asked === null) await handedOnDisk.readAgain(documentId);
       const document = documents.get(documentId);
-      const wanted = contentHash ?? document.contentHash;
-      const version = handedFiles.versions(file.id).findLast((each) => each.contentHash === wanted);
-      if (!version && wanted !== document.contentHash) {
-        throw new NotFoundError({ key: "error.versions.unknownVersion" });
-      }
+      const versions = handedFiles.versions(file.id);
+      const version =
+        asked !== null && "number" in asked
+          ? versions.find((each) => each.number === asked.number)
+          : versions.findLast(
+              (each) => each.contentHash === (asked?.contentHash ?? document.contentHash),
+            );
+      const wanted =
+        version?.contentHash ??
+        (asked === null || ("contentHash" in asked && asked.contentHash === document.contentHash)
+          ? document.contentHash
+          : null);
+      if (wanted === null) throw new NotFoundError({ key: "error.versions.unknownVersion" });
       const data = new Uint8Array(
         await readFile(version ? join(dataDir, version.file) : document.path),
       );

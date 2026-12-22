@@ -239,9 +239,13 @@ export interface AgentsCoreApi {
   readHandedFile(documentId: string): Promise<{ onDisk: string | null }>;
   /**
    * Saves a version of a file an agent handed over as a file of the User's (#5002), byte for byte:
-   * the one with this hash, or, given null, the one its Document holds once it is read again.
+   * the one with this number or hash, or, given null, the one its Document holds once it is read
+   * again.
    */
-  saveHandedFileCopy(input: { documentId: string; contentHash: string | null }): Promise<SavedFile>;
+  saveHandedFileCopy(input: {
+    documentId: string;
+    version: { number: number } | { contentHash: string } | null;
+  }): Promise<SavedFile>;
   /**
    * Makes one gesture's edits on a deck the User edits by hand and writes it (#149): a new version
    * of a deck IncarnaMind keeps, or the User's own file itself, the file as it stood kept first.

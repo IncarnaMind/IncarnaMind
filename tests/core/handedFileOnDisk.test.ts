@@ -234,6 +234,25 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
     expect(lines).not.toContain(SOUTH);
   }, 60_000);
 
+  // protects=#5002: a line asked about is one the file still has: a file changed on disk is shown first; fails_when=the AI is asked to fix words the file no longer has
+  test("asking to fix a file that changed on disk waits until the User has seen it", async () => {
+    const { core, path, documentId, hashNow } = await handed();
+    await checkFile(core, documentId);
+    const mindId = (await core.readCheckDoc({ kind: "file", documentId }))?.targetId ?? "";
+    const [agent] = await core.listAgentsToAsk(mindId);
+    const ask = () =>
+      core.askAgent({
+        pairingId: agent?.id ?? "",
+        mindId,
+        ask: { kind: "fix", sentences: [{ sentence: NEVER_CLOSES, verdict: "not-found" }] },
+      });
+    await writeFile(path, CHANGED);
+    await expect(ask()).rejects.toThrow(translate("en", "error.handedFile.changed"));
+    expect(await hashNow()).toBe(hashBytes(CHANGED));
+    const next = (await core.readCheckDoc({ kind: "file", documentId }))?.targetId ?? "";
+    expect(next).not.toBe(mindId);
+  }, 60_000);
+
   // protects=#5002: the version being checked stays until its check ends, as in a Linked folder; fails_when=a save while a check runs drops its results or stops it
   test("a change waits for the check that is running", async () => {
     const held = gate();
@@ -301,7 +320,7 @@ describe("taking an agent's file out (#5002)", () => {
     expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null });
     await expect(core.showDocumentInFolder(documentId)).rejects.toThrow(GONE);
     await core.setOutputLocation(await createSourceFolder());
-    const saved = await core.saveHandedFileCopy({ documentId, contentHash: null });
+    const saved = await core.saveHandedFileCopy({ documentId, version: null });
     expect(hashBytes(await readFile(saved.path))).toBe(hashBytes(DECK));
   }, 60_000);
 
@@ -313,14 +332,17 @@ describe("taking an agent's file out (#5002)", () => {
     const output = await createSourceFolder();
     await core.setOutputLocation(output);
     await writeFile(path, CHANGED);
-    const now = await core.saveHandedFileCopy({ documentId, contentHash: null });
+    const now = await core.saveHandedFileCopy({ documentId, version: null });
     expect(now.name).toBe("Harbour plan.pptx");
     expect(hashBytes(await readFile(now.path))).toBe(hashBytes(CHANGED));
-    const old = await core.saveHandedFileCopy({ documentId, contentHash: hashBytes(DECK) });
+    const old = await core.saveHandedFileCopy({
+      documentId,
+      version: { contentHash: hashBytes(DECK) },
+    });
     expect(hashBytes(await readFile(old.path))).toBe(hashBytes(DECK));
     expect(old.path).not.toBe(now.path);
     await expect(
-      core.saveHandedFileCopy({ documentId, contentHash: "0".repeat(64) }),
+      core.saveHandedFileCopy({ documentId, version: { contentHash: "0".repeat(64) } }),
     ).rejects.toThrow();
 
     const document = await documentNow();
