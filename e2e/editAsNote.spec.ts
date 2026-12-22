@@ -114,7 +114,8 @@ for (const language of ["en", "zh-CN"] as const) {
       const button = window.getByTestId("file-check").getByTestId("note-check");
       await pointAndClick(window, button);
       await expect(button).toHaveAttribute("data-state", "look", { timeout: 30_000 });
-      const count = await button.innerText();
+      const count = (await button.getAttribute("title")) ?? "";
+      expect(count).toContain("2");
       const runs = (await readFile(log, "utf8")).length;
 
       const openCard = async () => {
@@ -132,7 +133,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const note = frontMind(window);
       await expect(note.getByTestId("mind-editor")).toContainText(TRIPS);
-      await expect(noteCheck(window)).toHaveText(count);
+      await expect(noteCheck(window)).toHaveAttribute("title", count);
       expect((await readFile(log, "utf8")).length).toBe(runs);
 
       await openDocumentFromAll(window, "Harbour report");
