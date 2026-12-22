@@ -3,12 +3,13 @@ import { cellIndex } from "../../../core/documents/formats/sheetLayout";
 import type { MessageKey } from "../../../shared/i18n";
 import { parseCellRef } from "../../../shared/units";
 import type { FileCheckView, FileMarkState } from "../fileCheck";
+import type { FormulaResult } from "./formulaResults";
 import type { Axis } from "./sheetGeometry";
 import type { Merge } from "./sheetModel";
 
 export interface CellMark {
-  /** Null for a formula whose saved result differs: worked out here, with no sentence to open. */
-  checkId: string | null;
+  /** The result whose card it opens. */
+  checkId: string;
   state: FileMarkState;
   wash: string | null;
   /** What it says, on hover and to a screen reader. */
@@ -42,13 +43,20 @@ const RANK: Readonly<Record<FileMarkState, number>> = {
   supported: 5,
 };
 
-/** The marks of `file` on a workbook's cells: one a cell, the one that most needs a look. */
+/**
+ * The marks of `file` on a workbook's cells: one a cell, the one that most needs a look; and every
+ * result that has a cell, in the order of the sheets, for Next.
+ */
 export function cellMarksOf(
   file: FileCheckView,
   everyResult: boolean,
   label: (heading: MessageKey) => string,
-  differs: (cell: string, saved: string, worked: string) => string,
-): { marks: CellMarks; cells: ReadonlyMap<string, CellPlace> } {
+  formulas: readonly FormulaResult[],
+): {
+  marks: CellMarks;
+  cells: ReadonlyMap<string, CellPlace>;
+  results: readonly { checkId: string; state: FileMarkState }[];
+} {
   const marks = new Map<string, Map<number, CellMark>>();
   const cells = new Map<string, CellPlace>();
   const workbook = file.verification?.workbook;
@@ -72,17 +80,24 @@ export function cellMarksOf(
       label: label(mark.heading),
     });
   }
-  for (const each of workbook?.differs ?? []) {
-    const at = placeOfAddress(workbook?.cells?.[each.blockId] ?? each.cell);
+  for (const { checkId, address, state, text } of formulas) {
+    const at = placeOfAddress(address);
     if (!at) continue;
+    cells.set(checkId, at);
     add(at, {
-      checkId: null,
-      state: "contradicted",
-      wash: "contradicted",
-      label: differs(each.cell, each.saved, each.worked),
+      checkId,
+      state,
+      wash: state === "contradicted" ? "contradicted" : "unsupported",
+      label: text,
     });
   }
-  return { marks, cells };
+  const results = [...file.marks, ...formulas]
+    .flatMap(({ checkId, state, page }) => {
+      const at = cells.get(checkId);
+      return at ? [{ checkId, state, page: page ?? 0, at }] : [];
+    })
+    .sort((a, b) => a.page - b.page || a.at.row - b.at.row || a.at.column - b.at.column);
+  return { marks, cells, results };
 }
 
 interface Axes {

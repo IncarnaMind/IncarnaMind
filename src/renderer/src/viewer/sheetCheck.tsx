@@ -13,13 +13,13 @@ import {
 } from "react";
 import type { Document } from "../../../core/api";
 import { cellIndex } from "../../../core/documents/formats/sheetLayout";
+import { columnName } from "../../../shared/units";
 import { setClaimFocus, setOpenClaim, useChecks } from "../checks";
 import { ClaimMarkIcon } from "../components/icons";
 import { ClaimMark } from "../editor/ClaimCheckCard";
 import { useCardPlace } from "../editor/checkPlace";
 import { type ShownClaim, shownClaims } from "../editor/claimChecks";
 import { FileCardContext } from "../editor/fileCardContext";
-import { shownPair } from "../editor/formulaShown";
 import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
 import { type FileCheckView, useFileCheck } from "../fileCheck";
@@ -27,26 +27,20 @@ import { useLanguage, useT } from "../i18n";
 import { itemKey } from "../itemCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
 import { MARK_ICON } from "./FileCheckList";
+import { FormulaCellCard } from "./FormulaCellCard";
 import { placeShown, useAskedPlaces, useFileCard } from "./fileClaims";
-import {
-  type CellMark,
-  type CellMarks,
-  type CellPlace,
-  cellMarksOf,
-  placeOfAddress,
-} from "./sheetCells";
+import { type FormulaResult, formulaResults } from "./formulaResults";
+import { type CellMark, type CellPlace, cellMarksOf } from "./sheetCells";
 import { useVersionContentHash } from "./useDocumentFile";
 
 /** What a mark's icon takes of its cell: 11px, and 3px each side. */
 const ICON_ROOM = 17;
 
-export interface SheetCheck {
+export interface SheetCheck extends ReturnType<typeof cellMarksOf> {
   tab: string;
   document: Document;
   file: FileCheckView;
-  marks: CellMarks;
-  /** Where each result's cell is. */
-  cells: ReadonlyMap<string, CellPlace>;
+  formulas: readonly FormulaResult[];
 }
 
 /** The check of the workbook as `shownHash` holds it; null where another version was checked. */
@@ -69,31 +63,29 @@ export function useSheetCheck(
   const shown = shownHash === undefined || shownHash === (version ?? document.contentHash);
   return useMemo(() => {
     if (!file?.verification?.workbook?.cells || !shown) return null;
+    const formulas = formulaResults(file, t, language);
     return {
       tab,
       document,
       file,
+      formulas,
       ...cellMarksOf(
         file,
         everyResult,
         (heading) => t("claim.mark.label", { state: t(heading) }),
-        (cell, saved, worked) =>
-          t("verify.formulas.cell", { cell, ...shownPair(saved, worked, language) }),
+        formulas,
       ),
     };
   }, [file, shown, tab, document, everyResult, t, language]);
 }
 
-/** Calls `show` for each place asked for while the workbook shows (`showClaim`, `showCell`). */
+/** Calls `show` for each place asked for while the workbook shows (`showClaim`). */
 export function useAskedCell(check: SheetCheck | null, show: (at: CellPlace) => void) {
   const asked = useAskedPlaces((state) => (check ? state.byTab[check.tab] : undefined));
   useEffect(() => {
     if (!check || !asked) return;
     placeShown(check.tab);
-    const at =
-      asked.cell !== null
-        ? placeOfAddress(asked.cell)
-        : (asked.checkId !== null && check.cells.get(asked.checkId)) || null;
+    const at = check.cells.get(asked.checkId);
     if (at) show(at);
   }, [check, asked, show]);
 }
@@ -168,7 +160,8 @@ export function SheetClaim({
   onClosed(): void;
 }) {
   const t = useT();
-  const { document, file, tab, cells } = check;
+  const { document, file, tab, cells, results, formulas } = check;
+  const formula = formulas.find((each) => each.checkId === checkId);
   const version = useVersionContentHash();
   const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(file, {
     item: {
@@ -197,10 +190,10 @@ export function SheetClaim({
   const placeOf = useCallback(
     (id: string) => {
       const at = cells.get(id);
-      const blockId = file.marks.find((each) => each.checkId === id)?.blockId;
-      if (!at || !blockId) return null;
-      const address = file.verification?.workbook?.cells?.[blockId] ?? "";
-      const place = [address.slice(address.lastIndexOf("!") + 1), file.cellNames[blockId]]
+      if (!at) return null;
+      const blockId = file.marks.find((each) => each.checkId === id)?.blockId ?? "";
+      // A formula's card names its cell in its own line.
+      const place = [`${columnName(at.column)}${at.row}`, file.cellNames[blockId]]
         .filter(Boolean)
         .join(" · ");
       const by = hidden(at);
@@ -208,7 +201,7 @@ export function SheetClaim({
     },
     [cells, file, hidden, t],
   );
-  const card = useFileCard(document, tab, file.marks, placeOf);
+  const card = useFileCard(document, tab, results, placeOf);
   return (
     <FileCardContext.Provider value={card}>
       <InReplyContext.Provider value={true}>
@@ -216,6 +209,16 @@ export function SheetClaim({
           <div hidden>
             <EditorContent editor={editor} />
           </div>
+          {box && formula && (
+            <div className="viewer-cell-claim">
+              <div
+                data-testid="viewer-cell-open"
+                className="claim-outline"
+                style={{ ...box, borderRadius: 0 }}
+              />
+              <FormulaCellCard key={checkId} tab={tab} result={formula} box={box} />
+            </div>
+          )}
           {box && doc && targetId && claim && claim.check.id === checkId && (
             <div className="viewer-cell-claim">
               <div

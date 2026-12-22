@@ -3,10 +3,11 @@
  * marked without a press, and a mark, a cell or a row of the check card opens the sentence's own
  * card there, as in a Word file. Set INCARNAMIND_SCREENSHOTS to a folder to keep pictures.
  */
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import {
   FINE,
   GROUPED,
@@ -16,6 +17,7 @@ import {
   TWICE,
 } from "../tests/helpers/markedOffice";
 import { buildPdf } from "../tests/helpers/pdf";
+import { paragraph, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
@@ -211,34 +213,224 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-// protects=the change a check gave is shown on a deck's card, and not once its source is in a Folder that keeps its Documents inside, where a Word file's card shows none either (#4972); fails_when=the card shows words from a Document kept inside, or never shows the change; no_claim=the quote, which every file's card shows
-test("the card shows no change that comes from a Document kept inside its Folder", async () => {
-  const { app, window } = await checked("Harbour plan.pptx", markedDeck(), "en", [
-    {
-      match: TWICE,
-      verdict: "contradicted",
-      sourceQuote: FINE,
-      explanation: "The log says otherwise.",
-      change: { replace: "wrong", with: "signed" },
-    },
-    { match: "", verdict: "nothing to check" },
-  ]);
-  try {
-    const card = window.getByTestId("claim-card");
-    await pointAndClick(window, window.getByTestId("claim-mark").first());
-    await expect(card.getByText("Suggested change")).toBeVisible();
-    await window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const { id } = await core.createLibraryGroup({
-        name: "Private",
-        description: "",
-        keepInside: true,
-      });
-      const log = (await core.listDocuments()).find((each) => each.name.startsWith("Harbour log"));
-      if (log) await core.assignDocumentGroup(log.id, id);
+/** What `FAR_APART` holds: three wrong sentences with pages of plain ones between them. */
+const FAR_APART = [
+  "The first quay is wrong.",
+  "The middle quay is wrong.",
+  "The last quay is wrong.",
+];
+const PLAIN = "The harbour keeps its books in the old customs house.";
+const pagesApart = (page: number) => (page % 6 === 0 ? FAR_APART[page / 6] : undefined) ?? PLAIN;
+const longPdf = () =>
+  Buffer.from(
+    buildPdf(
+      Array.from({ length: 13 }, (_, page) => ({ lines: [`Page ${page + 1}`, pagesApart(page)] })),
+    ),
+  );
+const longWord = () =>
+  wordFile({
+    body: Array.from({ length: 121 }, (_, at) =>
+      paragraph(at % 10 === 0 ? pagesApart(at / 10) : PLAIN),
+    ).join(""),
+  });
+const CORRECTED: typeof TRUTH = [
+  {
+    match: "wrong",
+    verdict: "contradicted",
+    sourceQuote: FINE,
+    explanation: "The log says otherwise.",
+    change: { replace: "wrong", with: "signed" },
+  },
+  { match: "", verdict: "nothing to check" },
+];
+
+for (const [name, bytes] of [
+  ["Quays.docx", longWord],
+  ["Quays.pdf", longPdf],
+] as const) {
+  for (const language of ["en", "zh-CN"] as const) {
+    // protects=the card of a Word file's and a PDF's sentence goes to the next one that needs a look, on a page not drawn yet too, and shows the suggested change to copy, with nothing that would change the file (#4972); fails_when=Next is missing, stops, or opens the card away from its sentence, or Accept or Keep is offered
+    test(`the card on ${name} goes to the next result and shows the change (${language})`, async () => {
+      const { app, window } = await checked(name, bytes(), language, CORRECTED);
+      try {
+        const card = window.getByTestId("claim-card");
+        await pointAndClick(window, window.getByTestId("claim-mark").first());
+        await expect(card.getByTestId("claim-change-text")).toContainText("signed");
+        await expect(card.getByTestId("claim-accept-change")).toHaveCount(0);
+        await expect(card.getByTestId("claim-keep")).toHaveCount(0);
+        await screenshot(window, `${name.slice(6)}-${language}-card`);
+        const next = card.getByTestId("claim-next");
+        await pointAndClick(window, next);
+        for (const words of [FAR_APART[1], FAR_APART[2], FAR_APART[0]]) {
+          const sentence = window.locator("mark.claim-wash", { hasText: words });
+          await expect(sentence).toBeInViewport();
+          await expectCardAt(window, `mark.claim-wash:has-text("${words}")`);
+          await expect(next).toBeFocused();
+          await screenshot(window, `${name.slice(6)}-${language}-${words?.split(" ")[1]}`);
+          await window.keyboard.press("Enter");
+        }
+      } finally {
+        await app.close();
+      }
     });
-    await expect(card.getByText("Kept inside Private")).toBeVisible();
-    await expect(card.getByText("Suggested change")).toHaveCount(0);
+  }
+}
+
+const TOTALS = {
+  en: {
+    differs: "Total · 2027: saved 17,300, worked out 16,300",
+    out: "All · Cost leaves out Ferries (900)",
+  },
+  "zh-CN": {
+    differs: "Total · 2027：保存的是 17,300，重新计算为 16,300",
+    out: "All · Cost没有算进Ferries（900）",
+  },
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a formula whose saved result differs and a total that leaves out a figure open their own card on their cells, saying what their rows say, with Next among the sentences, and no quote (#4972); fails_when=a marked formula opens nothing, or its card says something else or offers a change
+  test(`a marked formula opens its own card (${language})`, async () => {
+    const words = TOTALS[language];
+    const book = new WorkbookBuilder();
+    const plan = book.sheet("Plan").text("A1", "Item").text("B1", "2027");
+    plan.text("A2", "Rent").number("B2", 14000).text("A3", "Insurance").number("B3", 2300);
+    plan.text("A4", "Total").formula("B4", "SUM(B2:B3)", 17300);
+    plan.text("A6", "The plan is wrong.");
+    const costs = book.sheet("Costs").text("A1", "Station").text("B1", "Cost");
+    costs.text("A2", "Quay").number("B2", 500).text("A3", "Dock").number("B3", 700);
+    costs.text("A4", "Ferries").number("B4", 900);
+    costs.text("A5", "All").formula("B5", "SUM(B2:B3)", 1200);
+    const { app, window } = await checked("Totals.xlsx", book.xlsx(), language, [
+      { match: "wrong", verdict: "not found", explanation: "No Document says so." },
+      { match: "", verdict: "nothing to check" },
+    ]);
+    try {
+      const card = window.getByTestId("claim-card");
+      const said = card.getByTestId("claim-formula");
+      const open = '[data-testid="viewer-cell-open"]';
+      await pointAndClick(window, window.locator('td[data-check="contradicted"]'));
+      await expect(said).toHaveText(words.differs);
+      await expect(card.getByTestId("claim-place")).toHaveText("B4");
+      await expectCardAt(window, open);
+      for (const id of ["claim-accept-change", "claim-keep", "claim-quote"]) {
+        await expect(card.getByTestId(id)).toHaveCount(0);
+      }
+      await screenshot(window, `formula-${language}-differs`);
+
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+      await window.keyboard.press("Space");
+      await expect(card.getByTestId("claim-next")).toBeFocused();
+      await window.keyboard.press("Enter");
+      await expect(card.getByTestId("claim-place")).toContainText("A6");
+      await window.keyboard.press("Enter");
+      await expect(said).toHaveText(words.out);
+      await expect(card.getByTestId("claim-place")).toHaveText("B5");
+      await expectCardAt(window, open);
+      await screenshot(window, `formula-${language}-left-out`);
+      await window.keyboard.press("Enter");
+      await expect(said).toHaveText(words.differs);
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+for (const [name, bytes] of [
+  ["Harbour plan.pptx", markedDeck],
+  ["Quays.docx", longWord],
+] as const) {
+  // protects=the change a check gave is shown on a deck's and a Word file's card, and not once its source is in a Folder that keeps its Documents inside (#4972); fails_when=the card shows words from a Document kept inside, or never shows the change; no_claim=the quote, which every file's card shows
+  test(`the card on ${name} shows no change that comes from a Document kept inside its Folder`, async () => {
+    const { app, window } = await checked(name, bytes(), "en", CORRECTED);
+    try {
+      const card = window.getByTestId("claim-card");
+      await pointAndClick(window, window.getByTestId("claim-mark").first());
+      await expect(card.getByText("Suggested change")).toBeVisible();
+      await window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const { id } = await core.createLibraryGroup({
+          name: "Private",
+          description: "",
+          keepInside: true,
+        });
+        const log = (await core.listDocuments()).find((each) =>
+          each.name.startsWith("Harbour log"),
+        );
+        if (log) await core.assignDocumentGroup(log.id, id);
+      });
+      await expect(card.getByText("Kept inside Private")).toBeVisible();
+      await expect(card.getByText("Suggested change")).toHaveCount(0);
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+/** A row a berth: its name, what is said of it and its length. */
+const berths = (rows: Readonly<Record<string, string>>) => {
+  const book = new WorkbookBuilder();
+  const sheet = book.sheet("Berths").text("A1", "Berth").text("B1", "Said").text("C1", "Metres");
+  Object.entries(rows).forEach(([name, said], at) => {
+    sheet
+      .text(`A${at + 2}`, name)
+      .text(`B${at + 2}`, said)
+      .number(`C${at + 2}`, said.length * 10);
+  });
+  return book.xlsx();
+};
+
+// protects=a workbook changed on disk shows the results of the lines that read the same at once, at their new cells, and its next check asks about the others alone (#4972); fails_when=the results are gone until a check, one stands on another line, or an unchanged line is asked about again
+test("a workbook changed in Excel keeps the results of its unchanged lines", async () => {
+  const [, sources = "", , scenarioDir = ""] = folders;
+  const logFile = join(scenarioDir, "asked.jsonl");
+  const kept = "The north berth is wrong.";
+  const { app, window } = await checked(
+    "Berths.xlsx",
+    berths({ North: kept, South: "The south berth is wrong." }),
+    "en",
+  );
+  try {
+    const marked = window.locator('td[data-check="look"]').filter({ hasText: "berth" });
+    await expect(marked).toHaveText([kept, "The south berth is wrong."]);
+    await writeOwnAiCheckConfig(scenarioDir, { truth: TRUTH, logFile });
+    await writeFile(
+      join(sources, "Berths.xlsx"),
+      berths({ East: "The east berth is wrong.", North: kept, South: "The south berth is dry." }),
+    );
+    await expect(window.getByText("The south berth is dry.")).toBeVisible();
+    await expect(marked).toHaveText([kept]);
+    await screenshot(window, "kept-sheet");
+    const check = window.getByTestId("file-check").getByTestId("note-check");
+    await pointAndClick(window, check);
+    await screenshot(window, "kept-sheet-card");
+    await pointAndClick(window, window.getByTestId("file-check-again"));
+    await expect(marked).toHaveCount(3, { timeout: 30_000 });
+    const asked = await readFile(logFile, "utf8");
+    expect(asked).toContain("The east berth is wrong.");
+    expect(asked).toContain("The south berth is dry.");
+    expect(asked, "an unchanged line is asked about once").not.toContain(kept);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a deck whose text is changed here keeps the results of its other lines without a check (#4972); fails_when=an edit on a slide takes the marks off every slide, or the changed line keeps its own
+test("a deck edited here keeps the results of its other lines", async () => {
+  const { app, window } = await checked("Harbour plan.pptx", markedDeck(), "en");
+  try {
+    const slide = (number: number) =>
+      window.locator(`[data-testid="viewer-slide"][data-slide="${number}"]`);
+    await slide(3).getByText(GROUPED).dblclick();
+    await expect(slide(3).locator('[contenteditable="true"]')).toBeVisible();
+    await window.keyboard.press("ControlOrMeta+A");
+    await window.keyboard.type("The grouped crane is new.");
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("file-check")).toContainText("3 need a look");
+    await expect(slide(2).locator(".claim-wash--unsupported")).toHaveText([TWICE, TWICE]);
+    await expect(slide(3).getByTestId("claim-mark")).toHaveCount(0);
+    await expect(slide(3).locator(".claim-wash--unsupported")).toHaveCount(0);
+    await screenshot(window, "kept-deck");
   } finally {
     await app.close();
   }

@@ -426,6 +426,8 @@ describe("one Check renderer follow-ups (#4188)", () => {
       },
     };
     const goTo = vi.fn();
+    const claimsPath = "../../src/renderer/src/viewer/fileClaims";
+    const { useAskedPlaces } = await import(claimsPath);
     const { root, container } = dom();
     await act(() =>
       root.render(
@@ -449,7 +451,10 @@ describe("one Check renderer follow-ups (#4188)", () => {
     const rows = [...container.querySelectorAll<HTMLElement>('[data-testid="file-check-formula"]')];
     expect(rows.map((row) => row.textContent)).toEqual([words.row]);
     await act(() => rows[0]?.click());
-    expect(goTo).toHaveBeenCalledWith(2, "All stations\t108,500");
+    expect(goTo).not.toHaveBeenCalled();
+    expect(Object.values(useAskedPlaces.getState().byTab)).toEqual([
+      { checkId: "left-out:cell-b6" },
+    ]);
     expect(differsOf(verification)).toBe(1);
   });
 
@@ -563,7 +568,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
         { ref: box },
         createElement("p", null, "Current version claim. Older version claim."),
         createElement(FileCheckMarks, {
-          documentId: doc.id,
+          document: doc,
           contentHash,
           root: box,
           layer: box,

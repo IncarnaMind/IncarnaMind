@@ -375,7 +375,7 @@ function stationCosts({ names, cost }: (typeof STATIONS)["en" | "zh-CN"]): Buffe
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`a workbook (${language}): a sum that leaves a row out is named, and its row goes to it`, async () => {
+  test(`a workbook (${language}): a sum that leaves a row out is named, and its row opens the card of its cell`, async () => {
     const words = STATIONS[language];
     const { app, window } = await launch(
       { "Finance notes.md": FINANCE, "Station costs.xlsx": stationCosts(words) },
@@ -397,8 +397,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await screenshot(window, `4972-left-out-card-${language}`);
 
       await pointAndClick(window, leftOut);
-      const marked = window.locator("td[data-quote-highlight]");
-      await expect(marked).toHaveText([words.names[3], "79000"]);
+      await expect(
+        window.locator('td[data-check="look"]').filter({ hasText: "79000" }),
+      ).toBeVisible();
+      await expect(window.getByTestId("claim-card").getByTestId("claim-formula")).toHaveText(
+        words.row,
+      );
       await screenshot(window, `4972-left-out-cell-${language}`);
     } finally {
       await app.close();
