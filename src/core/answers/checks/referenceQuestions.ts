@@ -11,13 +11,13 @@ import {
   type ReferenceProposal,
   writeReferenceAnswers,
 } from "../../../shared/referenceEntries";
+import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../api";
+import { MindReadOnlyError } from "../../errors";
 import type { MindContent } from "../../mindContent";
 import type { CheckDraw, CheckShare } from "./judgedOutside";
 import {
   answered,
   type DirectRefs,
-  lookupBlock,
-  lookupEntries,
   namedOf,
   numberedAsks,
   type OfferedBlock,
@@ -28,6 +28,8 @@ import {
   type ReferenceQuestions,
   referenceOfferIn,
 } from "./referenceEntries";
+
+import { markedSentences, unmarkSentence } from "./sentences";
 
 export type { DirectRefs };
 
@@ -138,12 +140,6 @@ export interface ReferenceQuestionsApi {
    * same rule as `answerReferences`. Returns true when any Block's lines were left out now.
    */
   answerDirect(mindId: string, asks: readonly ReferenceAsk[], answer: unknown): boolean;
-  /**
-   * What a page of a check no share holds asks about the list for the lookup alone (#4382).
-   */
-  lookupAsks(mindId: string, asked: ReadonlySet<string>): ReferenceAsk[];
-  /** Keeps the model's answer about `asks` for the lookup alone (#4382). */
-  answerLookup(mindId: string, asks: readonly ReferenceAsk[], answer: unknown): void;
 }
 
 /** Keeps an answer about the Blocks of `asks` the model was shown as they still read. */
@@ -184,7 +180,7 @@ function keepAnswer(
 }
 
 export function referenceQuestionsOf<L extends ListLine>(
-  content: Pick<MindContent, "editSettings">,
+  content: Pick<MindContent, "edit" | "editSettings">,
   listOf: (mindId: string) => {
     lines: readonly L[];
     proposal: ReferenceProposal | null;
@@ -192,6 +188,39 @@ export function referenceQuestionsOf<L extends ListLine>(
   },
   idOf: (line: L) => string,
 ): ReferenceQuestionsApi {
+  /**
+   * Leaves the lines of the Blocks `leaving` out, by their Blocks, and takes an earlier check's marks
+   * off them in the same write: a line is judged or left out, never both. False when the Note has no
+   * check record to keep that in.
+   */
+  const leaveOut = (
+    mindId: string,
+    { texts }: ReferenceProposal,
+    leaving: ReadonlySet<string>,
+    lines: readonly L[],
+  ): boolean =>
+    content.edit(mindId, (blocks) => {
+      const settings = blocks.doc?.getMap(MIND_SETTINGS_FIELD);
+      const run = settings && readMindCheck(settings);
+      if (!run) return false;
+      for (const { element, from, to, check } of markedSentences(blocks)) {
+        const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+        if (typeof id === "string" && leaving.has(id))
+          unmarkSentence(element, from, to, check.action);
+      }
+      // Each line by its Block, never by its words alone: the same words elsewhere in the
+      // file, in the body or in another entry, stay to check.
+      const keys = [...leaving].flatMap((id) =>
+        leftOutKeys(
+          id,
+          texts.get(id) ?? "",
+          lines.filter((line) => line.blockId === id).map((line) => line.key),
+        ),
+      );
+      writeMindCheck(settings, { ...run, skipped: [...new Set([...run.skipped, ...keys])] });
+      return true;
+    });
+
   const applyAnswer = (mindId: string, ask: readonly ReferenceAsk[], answer: unknown) => {
     const { lines, proposal, skipped } = listOf(mindId);
     const out = (blockId: string) =>
@@ -200,31 +229,20 @@ export function referenceQuestionsOf<L extends ListLine>(
       );
     // A Block the User changed while the model answered was never shown as it is: its entry is
     // checked whole.
-    const named = keepAnswer(content, mindId, proposal, ask, answer);
-    const leaving = proposal ? namedWhole(proposal, named, out) : new Set<string>();
-    const leaves = (line: L) => leaving.has(line.blockId);
+    let leaving = new Set<string>();
     let recorded = false;
-    if (proposal && lines.some(leaves)) {
-      content.editSettings(mindId, (settings) => {
-        const run = readMindCheck(settings);
-        if (!run) return;
-        // Each line by its Block, never by its words alone: the same words elsewhere in the
-        // file, in the body or in another entry, stay to check.
-        const nextSkipped = new Set([
-          ...run.skipped,
-          ...[...leaving].flatMap((id) =>
-            leftOutKeys(
-              id,
-              proposal.texts.get(id) ?? "",
-              lines.filter((line) => line.blockId === id).map((line) => line.key),
-            ),
-          ),
-        ]);
-        writeMindCheck(settings, { ...run, skipped: [...nextSkipped] });
-        recorded = true;
-      });
+    try {
+      const named = keepAnswer(content, mindId, proposal, ask, answer);
+      if (proposal) leaving = namedWhole(proposal, named, out);
+      if (proposal && lines.some((line) => leaving.has(line.blockId))) {
+        recorded = leaveOut(mindId, proposal, leaving, lines);
+      }
+    } catch (error) {
+      // A newer version of IncarnaMind took the Note over since its results landed: it keeps no
+      // answer now, and the report says why the check ends.
+      if (!(error instanceof MindReadOnlyError)) throw error;
     }
-    return { lines, recorded, leaves };
+    return { lines, recorded, leaves: (line: L) => leaving.has(line.blockId) };
   };
 
   return {
@@ -247,19 +265,6 @@ export function referenceQuestionsOf<L extends ListLine>(
         share.left = Math.max(0, share.left - block.lines.length);
       }
       return asks.map(({ b, text }) => ({ b, text }));
-    },
-
-    lookupAsks(mindId, asked) {
-      const { proposal } = listOf(mindId);
-      if (!proposal) return [];
-      const entries = lookupEntries(proposal).filter(
-        ({ blockIds: [first] }) => !asked.has(first ?? ""),
-      );
-      return numberedAsks(entries.map((entry) => [lookupBlock(proposal, entry)]));
-    },
-
-    answerLookup(mindId, asks, answer) {
-      keepAnswer(content, mindId, listOf(mindId).proposal, asks, answer);
     },
 
     answerDirect(mindId, asks, answer) {

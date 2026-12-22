@@ -8,9 +8,13 @@
  */
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import type { ReferenceAsk } from "../../src/core/answers/checks/referenceEntries";
+import {
+  numberedAsks,
+  type ReferenceAsk,
+  referenceOfferIn,
+} from "../../src/core/answers/checks/referenceEntries";
 import { referenceQuestionsOf } from "../../src/core/answers/checks/referenceQuestions";
-import { MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core/api";
 import {
   type ReferenceAnswers,
   readReferenceAnswers,
@@ -292,20 +296,35 @@ describe("the reference check sends what the model named an entry (#4382)", () =
 
   /**
    * A file's list kept in a Y document, and its reference questions as a check's report answers
-   * them, for an answer to land after the list was edited, or after an earlier one.
+   * them from an AI's own app, for an answer to land after the list was edited, or after an earlier
+   * one.
    */
   function answering(lines: readonly string[]) {
     const doc = new Y.Doc();
     let blocks = listOf("References", lines);
     const questions = referenceQuestionsOf(
-      { editSettings: (_mindId, change) => change(doc.getMap(MIND_SETTINGS_FIELD)) },
+      {
+        edit: (_mindId, change) => change(doc.getXmlFragment(MIND_CONTENT_FIELD)),
+        editSettings: (_mindId, change) => change(doc.getMap(MIND_SETTINGS_FIELD)),
+      },
       () => ({ lines: [], proposal: referenceProposalOf(blocks), skipped: new Set<string>() }),
       () => "",
     );
     return {
-      asks: (): ReferenceAsk[] => questions.lookupAsks("mind", new Set()),
-      answer: (asks: readonly ReferenceAsk[], answer: unknown) =>
-        questions.answerLookup("mind", asks, answer),
+      asks(): ReferenceAsk[] {
+        const open = blocks.map(({ id }) => ({ blockId: id }));
+        const offered = referenceOfferIn(
+          referenceProposalOf(blocks),
+          undefined,
+          open,
+          new Set(open),
+          ({ blockId }) => blockId,
+        );
+        return numberedAsks(offered?.offer ?? []);
+      },
+      answer: (asks: readonly ReferenceAsk[], answer: unknown) => {
+        questions.answerDirect("mind", asks, answer);
+      },
       edit(id: string, text: string) {
         blocks = blocks.map((block) => (block.id === id ? { ...block, text } : block));
       },
@@ -320,9 +339,9 @@ describe("the reference check sends what the model named an entry (#4382)", () =
   test("an answer about an edited entry still names the entry beside it", () => {
     const list = answering(WRAPPED);
     const asks = list.asks();
-    expect(asks.map(({ text }) => text)).toEqual([`${WRAPPED[0]} ${WRAPPED[1]}`, WRAPPED[2]]);
+    expect(asks.map(({ text }) => text)).toEqual(WRAPPED);
     list.edit("1", "team note: the crew should advance departure.");
-    list.answer(asks, [1, 2]);
+    list.answer(asks, [1, 2, 3]);
     expect(list.sent()).toContain("2");
   });
 

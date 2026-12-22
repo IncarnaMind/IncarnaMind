@@ -63,10 +63,13 @@ export const lookupBlock = (proposal: ReferenceProposal, entry: ParsedReference)
   return { blockId: entry.blockIds[0] ?? "", text: shown(full), full, lines: [], parts };
 };
 
-/** Each entry of `proposal` the reference check may send, once by its first Block, in order. */
+/**
+ * Each entry of `proposal` the reference check may send, once by its first Block, in order, and what
+ * it reads as the rest of an entry proposed without it.
+ */
 export const lookupEntries = (proposal: ReferenceProposal): ParsedReference[] => {
   const firsts = new Set<string>();
-  return proposal.candidates.filter(({ blockIds: [first] }) => {
+  return [...proposal.candidates, ...proposal.cutOff].filter(({ blockIds: [first] }) => {
     if (first === undefined || firsts.has(first)) return false;
     firsts.add(first);
     return true;

@@ -82,6 +82,8 @@ export interface Seen {
   steps: unknown[];
   asked: string[];
   drawn: string[];
+  /** Whether the runs from now on ask for every sentence again. */
+  again?: boolean;
 }
 
 const newSeen = (): Seen => ({ steps: [], asked: [], drawn: [] });
@@ -107,13 +109,15 @@ async function answerPages(
     seen.steps.push({ name, ...shapeOf(result), text: result.content?.[0]?.text ?? "" });
     return (result.structuredContent ?? {}) as Page;
   };
-  let page = await take("check_mind_yourself", { mindId });
+  const again = seen.again === true && { again: true };
+  let page = await take("check_mind_yourself", { mindId, ...again });
   for (let round = 0; round < 40; round += 1) {
     const sentences = page.sentences ?? [];
     if (sentences.length === 0) {
       if ((page.left ?? 0) === 0 && !page.next && !page.more) return;
       page = await take("check_mind_yourself", {
         mindId,
+        ...again,
         ...(page.more && page.task && { task: page.task }),
       });
       continue;

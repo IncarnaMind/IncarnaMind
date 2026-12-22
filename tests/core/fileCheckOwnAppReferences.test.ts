@@ -22,6 +22,7 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { connectToMind } from "../helpers/mindClient";
 import { heading, note, readMind, writeMind } from "../helpers/minds";
+import { BETWEEN, ZH_BETWEEN } from "../helpers/referenceListCases";
 import {
   ALDRIDGE,
   type Answer,
@@ -53,6 +54,8 @@ const UNNUMBERED = [ALDRIDGE, BHATIA].map((entry) => entry.replace(/^\[\d+\] /, 
 interface OwnAppOptions {
   client?: "antigravity" | "gemini-cli" | "cursor";
   again?: boolean;
+  /** Its answer in a whole check before this one, which then asks for every sentence again. */
+  before?: Answer;
   lookUp?: boolean;
   /** Use an editable handed-over file Note so the User can edit Blocks while the model answers. */
   editableNote?: boolean;
@@ -135,7 +138,9 @@ async function checkFileFromOwnApp(
       client = await connectToFileCheck(core, report.id);
       await client.settled();
     }
-    const askedReq = await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+    const askForCheck = () =>
+      core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+    const askedReq = await askForCheck();
     if ("text" in askedReq) expect(askedReq.text).toContain("Report");
     const headings = new Set(
       paragraphs
@@ -159,82 +164,92 @@ async function checkFileFromOwnApp(
     const asked: string[] = [];
     const drawn: string[] = [];
     const pages: (AgentCheckTask | AgentReported)[] = [];
-    let lastReport: AgentReported | null = null;
+    let lastReport = null as AgentReported | null;
     let hookRan = false;
 
+    let again = options.again === true;
     const drawFresh = async (task?: string) => {
       const res = await call<AgentCheckTask>("check_mind_yourself", {
         mindId,
-        ...(options.again && { again: true }),
+        ...(again && { again: true }),
         ...(task && { task }),
       });
       expect(res.isError, res.text).toBe(false);
       return res.data as AgentCheckTask;
     };
 
-    let page: AgentCheckTask = await drawFresh();
-    for (let round = 0; round < 60; round += 1) {
-      pages.push(page);
-      if (page.sentences.length === 0 && !page.more) break;
-      if (page.sentences.length === 0) {
-        page = await drawFresh(page.task);
-        continue;
-      }
-      drawn.push(...page.sentences.map(({ text }) => text));
-      asked.push(...(page.references ?? []).map(({ text }) => text));
-      const references = page.references ? answer(page.references) : undefined;
-      if (!hookRan && options.beforeFirstReport) {
-        hookRan = true;
-        let abandoned = false;
-        await options.beforeFirstReport({
+    const checkOnce = async (answer: Answer) => {
+      let page: AgentCheckTask = await drawFresh();
+      for (let round = 0; round < 60; round += 1) {
+        pages.push(page);
+        if (page.sentences.length === 0 && !page.more) break;
+        if (page.sentences.length === 0) {
+          page = await drawFresh(page.task);
+          continue;
+        }
+        drawn.push(...page.sentences.map(({ text }) => text));
+        asked.push(...(page.references ?? []).map(({ text }) => text));
+        const references = page.references ? answer(page.references) : undefined;
+        if (!hookRan && options.beforeFirstReport) {
+          hookRan = true;
+          let abandoned = false;
+          await options.beforeFirstReport({
+            mindId,
+            edit: async (change) => {
+              client.doc.transact(() => change(client.blocks));
+              await client.settled();
+            },
+            abandon: () => {
+              abandoned = true;
+            },
+          });
+          if (abandoned) {
+            page = await drawFresh();
+            continue;
+          }
+        }
+        const reportedRes = await call<AgentReported>("report_check", {
           mindId,
-          edit: async (change) => {
-            client.doc.transact(() => change(client.blocks));
-            await client.settled();
-          },
-          abandon: () => {
-            abandoned = true;
-          },
+          task: page.task,
+          results: page.sentences.map(({ n, text }) => ({
+            n,
+            verdict: headings.has(text) ? "nothing to check" : "not found",
+            explanation: "The Documents don't say.",
+          })),
+          ...(references !== undefined && { references }),
         });
-        if (abandoned) {
+        if (reportedRes.isError) {
+          // Refused (e.g. a prose sentence changed while answering): retry with a fresh draw.
           page = await drawFresh();
           continue;
         }
+        const reported = reportedRes.data as AgentReported;
+        lastReport = reported;
+        pages.push(reported);
+        if (reported.sentences && reported.sentences.length > 0 && reported.task) {
+          page = {
+            ...page,
+            task: reported.task,
+            sentences: reported.sentences,
+            references: reported.references,
+            more: reported.more,
+          };
+          continue;
+        }
+        if (reported.next && !reported.counts) {
+          page = await drawFresh();
+          continue;
+        }
+        break;
       }
-      const reportedRes = await call<AgentReported>("report_check", {
-        mindId,
-        task: page.task,
-        results: page.sentences.map(({ n, text }) => ({
-          n,
-          verdict: headings.has(text) ? "nothing to check" : "not found",
-          explanation: "The Documents don't say.",
-        })),
-        ...(references !== undefined && { references }),
-      });
-      if (reportedRes.isError) {
-        // Refused (e.g. a prose sentence changed while answering): retry with a fresh draw.
-        page = await drawFresh();
-        continue;
-      }
-      const reported = reportedRes.data as AgentReported;
-      lastReport = reported;
-      pages.push(reported);
-      if (reported.sentences && reported.sentences.length > 0 && reported.task) {
-        page = {
-          ...page,
-          task: reported.task,
-          sentences: reported.sentences,
-          references: reported.references,
-          more: reported.more,
-        };
-        continue;
-      }
-      if (reported.next && !reported.counts) {
-        page = await drawFresh();
-        continue;
-      }
-      break;
+    };
+    if (options.before) {
+      await checkOnce(options.before);
+      await askForCheck();
+      again = true;
+      for (const seen of [asked, drawn, pages]) seen.length = 0;
     }
+    await checkOnce(answer);
 
     await client.settled();
     const root = readMind(client);
@@ -271,6 +286,16 @@ async function checkFileFromOwnApp(
     await services?.close();
   }
 }
+
+/** `count` entries, each three lines of a check. */
+const entriesOf = (count: number) =>
+  Array.from(
+    { length: count },
+    (_, at) =>
+      `[${at + 1}] Aldridge, A. (${2001 + at}). Coastal Sediment Record ${at + 1}. Maritime Press, 14(2), 45-62.`,
+  );
+const berthsOf = (count: number) =>
+  Array.from({ length: count }, (_, at) => `Berth ${at + 1} handled ${500 + at} vessels in 2025.`);
 
 describe("a file checked from an AI's own app leaves its reference list out (#4244)", () => {
   // protects=a file without a reference list on the own-app route gets no references field, leaves nothing out, and checks every prose sentence; fails_when=a page carries references or the card counts left-out entries
@@ -460,6 +485,48 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     expect(run.leftOut).toBe(2);
   });
 
+  // protects=an entry an earlier check judged as a sentence, left out by a check of every sentence again, loses its old mark: the card's marks, its count and the report's agree; fails_when=a line is marked "not found" and counted as left out at once
+  test("checking again leaves out entries an earlier check judged, their old marks gone", async () => {
+    const prose = berthsOf(12);
+    const entries = entriesOf(5);
+    const paragraphs = ["# Harbour report", ...prose, "# References", ...entries];
+    const judged = await checkFileFromOwnApp(paragraphs, () => undefined);
+    expect(judged.marked).toEqual([...prose, ...entries]);
+    expect(judged.leftOut).toBe(0);
+
+    const run = await checkFileFromOwnApp(paragraphs, reader, { before: () => undefined });
+    expect(run.asked).toEqual(entries);
+    expect(run.checked).toEqual(prose);
+    expect(run.marked).toEqual(prose);
+    expect(run.counted).toEqual(prose);
+    expect(run.leftOut).toBe(5);
+    expect(run.lastReport?.counts?.needLook).toBe(prose.length);
+  });
+
+  // protects=of entries an earlier check judged, only those the model names lose their marks: one it omits is judged again and keeps one; fails_when=a line left unnamed ends with no mark, or a named one keeps it
+  test("checking again, an entry the model omits is judged again and stays marked", async () => {
+    const paragraphs = ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE];
+    const run = await checkFileFromOwnApp(
+      paragraphs,
+      (asked) => reader(asked.filter(({ text }) => text !== BHATIA)),
+      { before: () => undefined },
+    );
+    expect(run.checked).toEqual([...PROSE, BHATIA]);
+    expect(run.marked).toEqual([...PROSE, BHATIA]);
+    expect(run.leftOut).toBe(2);
+  });
+
+  // protects=a page with room for no entry beside its last sentence doesn't end the check: what is left of the list goes as sentences or is asked about, none stranded; fails_when=the check says it is done while entries are neither judged nor left out
+  test("one sentence as long as a page, then forty entries: none is left undecided", async () => {
+    const huge = longSentence(7_500);
+    const entries = entriesOf(40);
+    const run = await checkFileFromOwnApp([huge, "# References", ...entries], reader);
+    expect(run.drawn).toContain(huge);
+    expect(run.leftOut + run.marked.length - 1).toBe(entries.length);
+    expect(run.counted.filter((line) => !run.drawn.includes(line))).toEqual([]);
+    expect(run.lastReport?.counts).toBeDefined();
+  });
+
   // protects=when a single sentence fills most of Antigravity's 10,000-byte bound, it is still checked and every remaining entry is either left out or checked (0 lost); fails_when=the sentence is marked too long or any entry is stranded
   test("a long sentence filling most of Antigravity's bound still goes, with zero entries lost", async () => {
     const huge = longSentence(7_500);
@@ -505,6 +572,40 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     expect(bodyCopy.leftOut).toBe(2);
     expect(bodyCopy.drawn.some((line) => ALDRIDGE.includes(line))).toBe(true);
   });
+
+  // protects=a sentence that is a paragraph of its own between two entries is checked though the model names every line it is asked about, and the entries beside it are still left out; fails_when=it goes unchecked with the entry before it, or the card's count is off
+  test.each([
+    [
+      "English",
+      ["# Harbour report", ...PROSE, "# References"],
+      [ALDRIDGE, BHATIA],
+      ["1. Recommendation: upgrade shore power at Berth 1 next year.", ...BETWEEN],
+    ],
+    [
+      "Chinese",
+      ["# 港口报告", ...ZH_PROSE, "# 参考文献"],
+      [ZH[0], ZH[1]],
+      ["1. 建议：明年为一号泊位升级岸电设备。", ...ZH_BETWEEN],
+    ],
+  ] as const)(
+    "a sentence between two entries is checked (%s)",
+    async (_, before, [first, second], sentences) => {
+      for (const sentence of sentences) {
+        const { checked, marked, leftOut } = await checkFileFromOwnApp(
+          [...before, first, sentence, second],
+          every,
+        );
+        const judged = [...before.filter((line) => !line.startsWith("#")), sentence];
+        expect({ sentence, checked, marked, leftOut }).toEqual({
+          sentence,
+          checked: judged,
+          marked: judged,
+          leftOut: 2,
+        });
+      }
+    },
+    180_000,
+  );
 
   // protects=every English sentence listed in #4244's second box stays checked on the own-app route, even when the model names every Block it is asked about; fails_when=any listed sentence is left out or lost
   test.each([

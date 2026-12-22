@@ -70,6 +70,55 @@ export const hasEntryParts = (text: string): boolean => {
   return parts.length >= 2 && !/^\p{Ll}/u.test(parts[0] ?? "");
 };
 
+/** Where a Block an entry goes on into parts: at each stop, comma or colon, but not at "。". */
+const REST_PART_END = /[.,;:，；：．]+\s*/u;
+const MONTH = "(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)[a-z]*";
+/** A part that is only a year, a date, a volume or pages: "2001", "May 5", "8(1)", "10-22 (2001)", "pp". */
+const NUMBERS_ALONE = new RegExp(
+  `^(?:(?:pp?|pages?|vol|no|${MONTH})\\b|[\\d\\s()[\\]–—-])+$`,
+  "iu",
+);
+/** A volume with its issue, or pages: "8(1)", "10-22". */
+const VOLUME_OR_PAGES = /\d\s*(?:\(\d|[-–—]\s*\d)/u;
+/** A DOI, an arXiv number or a web address that ends a Block as a part of its own. */
+const IDENTIFIER_END =
+  /(?:^|[.,;:]\s*)(?:arxiv preprint\s+)?(?:https?:\/\/|doi\b|arxiv\b|abs\/|10\.\d{4})\S*(?:\s+\S+)?$/iu;
+/** The words a name of a journal, a publisher or a place writes in lower case. */
+const SMALL_WORD = /^(?:a|an|and|at|by|de|der|des|du|et|for|für|in|la|of|on|the|to|und|with|&)$/u;
+/** A Block broken off inside a part: "Berlin:", "14(2)," or a hyphen. */
+const LEFT_OPEN = /[,;:，；：&–—-]$/u;
+
+/** The capitalised words of a part that is a name, "Journal of Maritime" 2; 0 for any other part. */
+function namedIn(part: string): number {
+  const words = part.split(/\s+/u);
+  const capitals = words.filter((word) => /^\p{Lu}/u.test(word)).length;
+  return words.every((word) => SMALL_WORD.test(word) || /^[\p{Lu}\d]/u.test(word)) ? capitals : 0;
+}
+
+/**
+ * Whether a Block reads as the rest of the entry `previous` breaks off (#4244), not as a sentence
+ * between two entries: it ends in a DOI, an arXiv number or a web address, in a volume or pages, or
+ * in the name of a journal, a publisher or a place, a year after it or not. One name alone, "Yes."
+ * as much as "Springer.", is the rest of an entry only where one of the two breaks off at it.
+ */
+export function goesOnAsEntry(previous: string, text: string): boolean {
+  if (/。$/u.test(text) || runsOnAsSentence(text)) return false;
+  if (IDENTIFIER_END.test(text)) return true;
+  const parts = text.split(REST_PART_END).filter(Boolean);
+  const lastWords = parts.findLastIndex((part) => !NUMBERS_ALONE.test(part));
+  const numbers = parts.slice(lastWords + 1);
+  if (lastWords < 0 || numbers.some((part) => VOLUME_OR_PAGES.test(part))) return true;
+  const broken = numbers.length > 0 || LEFT_OPEN.test(previous) || /[,，]$/u.test(text);
+  if (/^\p{Script=Han}+$/u.test(parts[lastWords] ?? "")) return broken;
+  let names = 0;
+  for (const part of parts.slice(0, lastWords + 1).reverse()) {
+    const named = namedIn(part);
+    if (named === 0) break;
+    names += named;
+  }
+  return names >= 2 || (names === 1 && broken);
+}
+
 /** "[]", "." or ")": how a numbered entry is numbered. */
 const numberingOf = (text: string) => NUMBER_START.exec(text)?.[0].replace(/\d/g, "") ?? null;
 

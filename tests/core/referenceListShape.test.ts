@@ -6,19 +6,23 @@
  * and a numbered line out of the list's numbering are never left out. Each row of the case table.
  */
 import { beforeAll, describe, expect, test } from "vitest";
+import { lookupEntries } from "../../src/core/answers/checks/referenceEntries";
 import { namedWhole, referenceProposalOf } from "../../src/shared/referenceEntries";
 import { checkableReferences, type ListBlock } from "../../src/shared/referenceList";
 import { buildAgentShim } from "../helpers/agents";
 import {
   A,
   B,
+  BETWEEN,
   ENTRY_CASES,
   type ListCase,
   MODEL_CASES,
   RECOMMENDATION,
   SENTENCE_CASES,
+  WRAPPED,
   ZA,
   ZB,
+  ZH_BETWEEN,
   ZH_RECOMMENDATION,
 } from "../helpers/referenceListCases";
 import { checkFile, PROSE, reader, ZH_PROSE } from "../helpers/referenceLists";
@@ -61,6 +65,36 @@ describe("a reference list's two readings: looked up as before, left out by its 
 
   // protects=a sentence that still has an entry's shape, a full name with a middle initial, is looked up as it was and left to the model's answer; fails_when=its shape refuses it, as it would a one-author AMA entry, or the lookup differs
   test.each(MODEL_CASES)("%s", (...row) => expectCase(row));
+
+  // protects=a sentence that is a paragraph of its own between two entries isn't the rest of the entry before it: both entries are left out and it is not, though the model names all three, and the model is still asked about it for the lookup; fails_when=it is left out with the entry before it, or an entry beside it is checked for it
+  test.each([
+    ...BETWEEN.map((sentence) => [sentence, "References", A, B] as const),
+    ...ZH_BETWEEN.map((sentence) => [sentence, "参考文献", ZA, ZB] as const),
+  ])("between two entries: %s", (sentence, title, first, second) => {
+    const blocks = listOf(title, [`[1] ${first}`, sentence, `[2] ${second}`]);
+    expect(leftOut(blocks)).toEqual(["0", "2"]);
+    const proposal = referenceProposalOf(blocks);
+    expect(proposal && lookupEntries(proposal).map(({ blockIds }) => blockIds)).toContainEqual([
+      "1",
+    ]);
+  });
+
+  // protects=an entry broken over two paragraphs is still one, left out whole and counted once; fails_when=its second paragraph is checked as a sentence, or the two count as two entries
+  test.each(WRAPPED)("an entry broken in two: %s / %s", (first, rest) => {
+    const blocks = listOf("References", [`[1] ${first}`, rest, `[2] ${B}`]);
+    expect(leftOut(blocks)).toEqual(["0", "1", "2"]);
+    expect(referenceProposalOf(blocks)?.entries).toHaveLength(2);
+  });
+
+  // protects=a paragraph that opens an item of a numbered list isn't the rest of an entry, however it reads; fails_when=its number, which its text doesn't hold, is passed over and it is left out
+  test("a numbered item between two entries is no part of the first", () => {
+    const blocks = listOf("References", [`[1] ${A}`, "Shore Power Plan, 2026.", `[2] ${B}`]);
+    expect(leftOut(blocks)).toEqual(["0", "1", "2"]);
+    const numbered = blocks.map((block) =>
+      block.id === "1" ? { ...block, numbered: true } : block,
+    );
+    expect(leftOut(numbered)).toEqual(["0", "2"]);
+  });
 
   // protects=a numbered line in the list's own numbering, which its shape can't tell from an entry, is left to the model's answer: one that reads it as a sentence has it checked; fails_when=it is left out though the model didn't name it
   test.each([

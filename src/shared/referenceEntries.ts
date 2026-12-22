@@ -13,6 +13,7 @@ import {
   type ParsedReference,
   parsedReferences,
 } from "./referenceList";
+import { goesOnAsEntry } from "./referenceShape";
 
 /** Fewer entries side by side than this, and none is proposed: one alone may be a sentence. */
 const LEAST_RUN = 2;
@@ -27,6 +28,8 @@ export interface ReferenceProposal {
   entries: readonly ParsedReference[];
   /** Every entry the reference check may look up, in order: the model is asked about each. */
   candidates: readonly ParsedReference[];
+  /** What the lookup reads as the rest of an entry proposed without it: asked about for it alone. */
+  cutOff: readonly ParsedReference[];
   /** Their Blocks: what would be left out were every one of them named. */
   proposed: ReadonlySet<string>;
   /** Each Block's text, by id. */
@@ -39,7 +42,8 @@ export interface ReferenceProposal {
  * entry of the run follows it; an entry is not proposed at all when one of those Blocks holds
  * anything else or is longer than the model is shown. A Block longer than that is proposed only
  * when it holds one entry alone, and one two entries share only when neither goes on into another.
- * Anything else, before the first entry or after the last, is checked.
+ * An entry ends before a Block that opens with its list's own number or doesn't read as the rest of
+ * an entry (`goesOnAsEntry`). Anything else, before the first entry or after the last, is checked.
  */
 export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProposal | null {
   const { entries, other } = parsedReferences(blocks);
@@ -67,7 +71,17 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
     );
   });
   const goesOnInto = (id: string) => !other.has(id) && shown(id) <= SHOWN_CHARACTERS;
+  const numbered = new Set(blocks.filter((block) => block.numbered).map(({ id }) => id));
+  const text = (id: string | undefined) => texts.get(id ?? "")?.trim() ?? "";
+  /** How many of an entry's Blocks are its own, before one that isn't the rest of it. */
+  const ownBlocks = (blockIds: readonly string[]) => {
+    const end = blockIds.findIndex(
+      (id, at) => at > 0 && (numbered.has(id) || !goesOnAsEntry(text(blockIds[at - 1]), text(id))),
+    );
+    return end < 0 ? blockIds.length : end;
+  };
   const kept: ParsedReference[] = [];
+  const cutOff: ParsedReference[] = [];
   for (let at = 0; at < entries.length; ) {
     let end = at;
     while (end < entries.length && stands[end] && entries[end]?.list === entries[at]?.list) {
@@ -78,8 +92,16 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
       for (const [index, entry] of run.entries()) {
         // An entry goes on into its next Blocks only up to the next entry: after the last, they
         // may be prose.
-        if (index === run.length - 1) kept.push({ ...entry, blockIds: entry.blockIds.slice(0, 1) });
-        else if (entry.blockIds.slice(1).every(goesOnInto)) kept.push(entry);
+        if (index === run.length - 1) {
+          kept.push({ ...entry, blockIds: entry.blockIds.slice(0, 1) });
+          continue;
+        }
+        const own = ownBlocks(entry.blockIds);
+        const blockIds = entry.blockIds.slice(0, own);
+        if (!blockIds.slice(1).every(goesOnInto)) continue;
+        kept.push({ ...entry, blockIds });
+        const rest = entry.blockIds.slice(own);
+        if (rest.length > 0) cutOff.push({ ...entry, blockIds: rest });
       }
     }
     at = Math.max(end, at + 1);
@@ -87,7 +109,7 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
   const proposed = new Set(kept.flatMap(({ blockIds }) => blockIds));
   const candidates = entries.filter((entry) => entry.checkable);
   return proposed.size > 0 || candidates.length > 0
-    ? { entries: kept, candidates, proposed, texts }
+    ? { entries: kept, candidates, cutOff, proposed, texts }
     : null;
 }
 

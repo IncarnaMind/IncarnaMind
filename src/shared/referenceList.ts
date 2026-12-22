@@ -109,6 +109,8 @@ export interface ListBlock {
   id: string;
   heading: boolean;
   text: string;
+  /** Whether it opens an item of a numbered list, whose number its text doesn't hold. */
+  numbered?: boolean;
 }
 
 export interface ListedReference {

@@ -17,6 +17,7 @@ import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { readMind } from "../helpers/minds";
+import { BETWEEN, ZH_BETWEEN } from "../helpers/referenceListCases";
 import {
   ALDRIDGE,
   type Answer,
@@ -169,6 +170,40 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(leftOut).toBe(2);
   });
 
+  // protects=a sentence that is a paragraph of its own between two entries is checked though the model names every line it is asked about, and the entries beside it are still left out; fails_when=it goes unchecked with the entry before it, or the card's count is off
+  test.each([
+    [
+      "English",
+      ["# Harbour report", ...PROSE, "# References"],
+      [ALDRIDGE, BHATIA],
+      ["1. Recommendation: upgrade shore power at Berth 1 next year.", ...BETWEEN],
+    ],
+    [
+      "Chinese",
+      ["# 港口报告", ...ZH_PROSE, "# 参考文献"],
+      [ZH[0], ZH[1]],
+      ["1. 建议：明年为一号泊位升级岸电设备。", ...ZH_BETWEEN],
+    ],
+  ] as const)(
+    "a sentence between two entries is checked (%s)",
+    async (_, before, [first, second], sentences) => {
+      for (const sentence of sentences) {
+        const { checked, marked, leftOut } = await checkFile(
+          [...before, first, sentence, second],
+          every,
+        );
+        const judged = [...before.filter((line) => !line.startsWith("#")), sentence];
+        expect({ sentence, checked, marked, leftOut }).toEqual({
+          sentence,
+          checked: judged,
+          marked: judged,
+          leftOut: 2,
+        });
+      }
+    },
+    180_000,
+  );
+
   // protects=what the parser doesn't propose is checked whatever the model says, even one that names every Block it is asked about: a lone entry, prose before the entries, author-led prose, a one-word line and Korean or Thai after them; each the lookup may send is asked about for the lookup alone (#4382); fails_when=any of them is left out unjudged, or a line the lookup can't send is asked about
   test.each([
     ["a careful reader", reader],
@@ -276,8 +311,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(counts(none)).toEqual([...counts(run), ...counts(run)]);
   });
 
-  // protects=a sentence of the body repeated inside the list's run is left out there only when the model names it, and its copy in the body is checked either way; fails_when=leaving the copy in the list out skips the body's copy
-  test("a sentence of the body repeated inside the list is left out there alone", async () => {
+  // protects=a sentence of the body repeated between two entries is checked in both places, whether or not the model names it; fails_when=one copy is left out
+  test("a sentence of the body repeated inside the list is checked in both places", async () => {
     const said = "Sea levels at Berth 1 rose 4 cm in 2025.";
     const paragraphs = [
       "# Harbour report",
@@ -291,7 +326,7 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     ];
     const named = await checkFile(paragraphs, every);
     expect(named.asked).toContain(said);
-    expect(named.drawn.filter((line) => line === said)).toEqual([said]);
+    expect(named.drawn.filter((line) => line === said)).toEqual([said, said]);
     const notNamed = await checkFile(paragraphs);
     expect(notNamed.drawn.filter((line) => line === said)).toEqual([said, said]);
   });

@@ -6770,9 +6770,13 @@ export function createAgentAccess(
               reportHookError("citationsMade", mind.id, pairing, error);
             }
           }
-          const leftOutNow = landed.value.settingsReadOnly
-            ? false
-            : refs.answer(share, directKey(pairing.id, mind.id), mind.id, task, input.references);
+          const leftOutNow = refs.answer(
+            share,
+            directKey(pairing.id, mind.id),
+            mind.id,
+            task,
+            input.references,
+          );
           const {
             marked,
             unconfirmed,

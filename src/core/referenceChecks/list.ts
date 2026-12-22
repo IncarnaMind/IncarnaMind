@@ -1,5 +1,5 @@
 /** The references a check looks up in a Mind's Blocks, as ../../shared/referenceEntries sends them. */
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { perNote } from "../../shared/memo";
 import { mindCheckOf, skippedNow } from "../../shared/mindCheck";
 import {
@@ -16,6 +16,14 @@ import { textOf } from "../answers/checks/sentences";
 import { BLOCK_ID_ATTRIBUTE } from "../api";
 import { textBlocks } from "../proposals/write";
 
+/** Whether a Block opens an item of a numbered list. */
+const opensNumbered = (element: Y.XmlElement): boolean => {
+  const item = element.parent;
+  if (!(item instanceof Y.XmlElement) || item.nodeName !== "listItem") return false;
+  const list = item.parent;
+  return list instanceof Y.XmlElement && list.nodeName === "orderedList" && item.get(0) === element;
+};
+
 /** A Mind's Blocks as the reference list reads them. */
 export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
   textBlocks(blocks).flatMap(({ element }) => {
@@ -26,6 +34,7 @@ export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
             id,
             heading: element.nodeName === "heading",
             text: textOf(element).replaceAll(INLINE_NODE, " "),
+            ...(opensNumbered(element) && { numbered: true }),
           },
         ]
       : [];
