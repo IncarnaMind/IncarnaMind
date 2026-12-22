@@ -22,9 +22,9 @@ import {
   type JudgedWith,
   type RetainedFigureAnalysis,
   type SearchScope,
+  WORD_ATOM_NODE,
 } from "../../../core/api";
 import type { NoteParagraph, RecordCiteNote } from "../../../core/recordCites/referents";
-import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import { chartCheckText, chartPoints, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
 import { asCitedNow } from "../../../shared/citedNow";
@@ -44,7 +44,13 @@ import {
   workedOutOf,
 } from "../../../shared/claimChecks";
 import { firstReadingOf } from "../../../shared/claimParts";
-import { type InlineTextPiece, inlineRange, projectInlineText } from "../../../shared/inlineText";
+import {
+  type InlineTextPiece,
+  inlineRange,
+  nodePiece,
+  projectInlineText,
+  wholeInlineRange,
+} from "../../../shared/inlineText";
 import { ySyncOf } from "../../../shared/markKeys";
 import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
@@ -147,14 +153,7 @@ function computeClaimPlaces(
   for (const each of raw.inline) {
     addText(each.at);
     const place = { from: each.pos, to: raw.ends[each.at] ?? each.pos + each.node.nodeSize };
-    const type = each.node.type.name;
-    if (type === CITATION_NODE) pieces.push({ kind: "citation", ...place });
-    else if (type === "hardBreak") pieces.push({ kind: "break", ...place });
-    else {
-      const figure =
-        type === CALCULATED_FIGURE_NODE ? readCalculatedFigureEvidence(each.node.attrs) : null;
-      pieces.push({ kind: "atom", ...place, ...(figure && { shown: figure.figure.shown }) });
-    }
+    pieces.push(nodePiece(each.node.type.name, each.node.attrs, place));
     at = each.at + 1;
   }
   addText(raw.text.length);
@@ -200,8 +199,8 @@ export function claimPlaces(
 }
 
 /**
- * Where characters `from`–`to` of a check's sentence, as its check read it, are in the document;
- * null when the sentence has moved or changed.
+ * Where characters `from`–`to` of a check's sentence, as its check read it, are in the document,
+ * a node whose words they cut taken whole; null when the sentence has moved or changed.
  */
 export function placeInSentence(
   state: EditorState,
@@ -214,7 +213,7 @@ export function placeInSentence(
   const at = places.starts.indexOf(claim.sentence.from);
   if (at < 0 || places.text.slice(at, at + claim.sentence.text.length) !== claim.sentence.text)
     return null;
-  return inlineRange(places, at + from, at + to);
+  return wholeInlineRange(places, at + from, at + to);
 }
 
 /** A check where it is in the editor now. */
@@ -314,6 +313,7 @@ function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
     const places = claimPlaces(block, 0);
     const { text, starts, ends, sentences, inline } = places;
     const hasContainerInline = inline.some((each) => !each.node.isLeaf);
+    const holdsWordAtom = inline.some(({ node }) => node.type.name === WORD_ATOM_NODE);
     for (const { check, from, to } of found.values()) {
       let markedStart = starts.indexOf(from);
       let markedEnd = ends.indexOf(to) + 1;
@@ -329,6 +329,8 @@ function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
       const spanFrom = starts[markedStart] ?? from;
       const spanTo = ends[markedEnd - 1] ?? to;
       const touched = sentences.filter((span) => span.from < spanTo && span.to > spanFrom);
+      // As the core reads it: the sentence's end or beginning is in a Word atom (#4978).
+      if (touched.length === 0 && holdsWordAtom) continue;
       const start = Math.min(markedStart, touched[0]?.start ?? markedStart);
       const end = Math.max(markedEnd, touched.at(-1)?.end ?? markedEnd);
       const range = inlineRange(places, start, end);

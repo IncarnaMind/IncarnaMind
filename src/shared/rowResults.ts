@@ -4,6 +4,7 @@
  * in is kept left out by a key of its own, while the row still says what the check read.
  */
 import type { ClaimCheckShown } from "./claimChecks";
+import { singleCellTotalRole } from "./figureFooting";
 import { sentenceKey } from "./mindCheck";
 
 const PREFIX = "row|";
@@ -15,6 +16,10 @@ export const rowSkipKey = (firstCellBlockId: string, cells: readonly string[]): 
   )}`;
 
 export const isRowSkipKey = (key: string): boolean => key.startsWith(PREFIX);
+
+/** Whether a row says nothing but its label, which a file's check doesn't ask; a total in one cell does. */
+export const isLabelAlone = (cells: readonly string[]): boolean =>
+  cells.slice(1).every((text) => text === "") && singleCellTotalRole(cells[0] ?? "") === null;
 
 const STANDING: ReadonlySet<ClaimCheckShown["state"]> = new Set([
   "supported",

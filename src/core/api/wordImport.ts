@@ -79,6 +79,8 @@ export interface WordAtomInfo {
   field?: string;
   /** Shown on a line of its own: a display equation, a drawing in a paragraph by itself. */
   display?: boolean;
+  /** A content control nobody filled in, or a change that holds one: its text is the prompt. */
+  prompt?: boolean;
   /** A bookmark's name. */
   name?: string;
   /**

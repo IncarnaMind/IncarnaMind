@@ -6,7 +6,12 @@
  */
 import * as Y from "yjs";
 import type { ClaimCheckShown } from "../../../shared/claimChecks";
-import { isRowSkipKey, rowResultStands, rowSkipKey } from "../../../shared/rowResults";
+import {
+  isLabelAlone,
+  isRowSkipKey,
+  rowResultStands,
+  rowSkipKey,
+} from "../../../shared/rowResults";
 import { verificationOf } from "../../../shared/verification";
 import { isWorkbookSectionRow } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes } from "../../api";
@@ -43,10 +48,8 @@ export function inNamingRow(element: Y.XmlElement): boolean {
   const row = rowOf(element);
   const first = row?.get(0);
   if (!row || !(first instanceof Y.XmlElement)) return false;
-  return (
-    first.nodeName === "tableHeader" ||
-    isWorkbookSectionRow(rowCellsOf(row).map((each) => each.text))
-  );
+  const cells = rowCellsOf(row).map((each) => each.text);
+  return first.nodeName === "tableHeader" || isWorkbookSectionRow(cells) || isLabelAlone(cells);
 }
 
 /**

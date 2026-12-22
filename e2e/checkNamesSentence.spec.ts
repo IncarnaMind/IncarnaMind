@@ -707,9 +707,27 @@ for (const language of ["en", "zh-CN"] as const) {
           let text = "";
           for (let at = 0; widthOf(`${text} ${words[at % words.length]}`) < width - 24; at++)
             text = `${text} ${words[at % words.length]}`.trim();
-          // Widths apart from "i"'s, so the steps are smaller than the room to hit in any font (#4977).
-          for (const filler of ["", "e", "t", "r", "et", "tt", "rt", "ett"]) {
-            for (let more = 0; more < 24; more++) {
+          for (const filler of [
+            "",
+            "i",
+            "ii",
+            "iii",
+            "iiii",
+            "iiiii",
+            "iiiiii",
+            "iiiiiii",
+            "l",
+            "il",
+            "ill",
+            "illl",
+            "t",
+            "r",
+            "it",
+            "ir",
+            "tr",
+            "irr",
+          ]) {
+            for (let more = 0; more < 12; more++) {
               const candidate = `${text} ${"i".repeat(more)}${filler}`.trim();
               if (fits(candidate)) return candidate;
             }

@@ -1,4 +1,4 @@
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
@@ -17,10 +17,9 @@ import {
   stopMeeting,
   transcriptSaved,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The ACP stand-in starts from a shell script.");
-
 let dataDir: string;
 let home: string;
 let bin: string;
@@ -37,11 +36,7 @@ test.beforeEach(async () => {
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
   const fixture = join(__dirname, "fixtures", "fakeAcpReplyWriting.mjs");
-  await writeFile(
-    join(bin, "fake-acp"),
-    `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
-  );
-  await chmod(join(bin, "fake-acp"), 0o755);
+  await installProgram(programAt(bin, "fake-acp"), fixture);
 });
 
 test.afterEach(async () => {
@@ -63,7 +58,7 @@ test("Write notes with a name set shows the name in the Note and never shows a b
     await acceptPlainTextKeys(window);
     await dismissChatSetup(window);
 
-    const customBin = join(bin, "fake-acp");
+    const customBin = programAt(bin, "fake-acp");
     await window.evaluate(
       async ({ cmd, allId }) => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
