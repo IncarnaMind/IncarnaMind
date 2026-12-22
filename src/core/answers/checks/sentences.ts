@@ -65,9 +65,11 @@ import {
   headingAbove,
   readAbove,
   type TableLayout,
+  notedWords,
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
+import { isFootnote } from "./footnotes";
 import {
   inlinePieces,
   isInText,
@@ -227,7 +229,8 @@ export function checkText(
   const around =
     sentence.element.nodeName === CHART_NODE
       ? (sentence.figures?.find((figure) => figure.label)?.context ?? words)
-      : (tableCellContext(sentence.element, words, layouts) ?? words);
+      : (tableCellContext(sentence.element, words, layouts) ??
+        [notedWords(sentence.element, layouts), words].filter(Boolean).join("\n\n"));
   return {
     claim: claimTextOf(sentence),
     ...(sentence.projection && { projection: sentence.projection }),
@@ -354,6 +357,7 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
   const frame = claimSentenceFrame(inlinePieces(element), {
     waitingProposals: waitingProposalRanges(element),
     workbookCell: inWorkbookCell,
+    footnote: isFootnote(element),
   });
   const spans = frame.spans.map((span) => ({
     ...span,
@@ -365,6 +369,7 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
 
 /** A table's header cell names its column or row: a heading, not a sentence to check (#2378). */
 export function inTableHeader(element: Y.XmlElement): boolean {
+  if (isFootnote(element)) return false;
   for (let at = element.parent; at instanceof Y.XmlElement; at = at.parent)
     if (at.nodeName === "tableHeader") return true;
   return false;
@@ -397,7 +402,8 @@ const notSentences = (element: Y.XmlElement) =>
   inTableHeader(element) || inAnalysisTable(element) || isTableCaption(element);
 
 const isText = (el: Y.XmlElement, h: boolean) =>
-  (el.nodeName === "paragraph" || (h && el.nodeName === "heading")) && !notSentences(el);
+  (el.nodeName === "paragraph" || isFootnote(el) || (h && el.nodeName === "heading")) &&
+  !notSentences(el);
 
 /**
  * The sentences each stretch touches, each whole and once: a sentence a
@@ -407,7 +413,7 @@ export function selectedSentences(
   blocks: Y.XmlFragment,
   stretches: readonly TextStretch[],
 ): SelectedSentences {
-  const all = textBlocks(blocks, { charts: true });
+  const all = textBlocks(blocks, { charts: true, notes: true });
   const figures = figuresByBlock(blocks);
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   const idOf = (el: Y.XmlElement) => el.getAttribute(BLOCK_ID_ATTRIBUTE);
@@ -528,7 +534,7 @@ export function everySentence(
 ): SelectedSentence[] {
   const figures = options.onlyBlockIds ? null : figuresByBlock(blocks);
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
-  return textBlocks(blocks, { charts: true }).flatMap(({ element, busy }) => {
+  return textBlocks(blocks, { charts: true, notes: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (busy || typeof blockId !== "string" || options.onlyBlockIds?.has(blockId) === false)
       return [];
@@ -560,8 +566,8 @@ export function everySentence(
 /** Every sentence of the Note that only names the Document it cites (#3093), but those holding a change still waiting. */
 export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
-  return textBlocks(blocks).flatMap(({ element, busy }) => {
-    if (busy || element.nodeName !== "paragraph" || notSentences(element)) return [];
+  return textBlocks(blocks, { notes: true }).flatMap(({ element, busy }) => {
+    if (busy || !isText(element, false)) return [];
     return checkableSentenceSpans(claimFrame(element, isPerCellWorkbook)).flatMap((span) =>
       namesItsSourceOnly(span) ? [{ element, from: span.from, to: span.extent }] : [],
     );
@@ -782,7 +788,7 @@ const marksOfBlock = cachedPerBlockByRow(
   perCellWorkbookCells,
   (root, workbook): readonly MarkedSentence[] => {
     const found = new Map<string, MarkedSentence>();
-    for (const { element } of textBlocksOf(root, { charts: true })) {
+    for (const { element } of textBlocksOf(root, { charts: true, notes: true })) {
       const marks = marksOfElement(element);
       if (marks.length === 0) continue;
       const labels = rowLabelReader(element, workbook);
@@ -891,7 +897,7 @@ export function markedSentences(blocks: Y.XmlFragment): MarkedSentence[] {
 export function hasCheckingMark(blocks: Y.XmlFragment): boolean {
   const isChecking = (raw: unknown): boolean =>
     typeof raw === "object" && raw !== null && (raw as { state?: unknown }).state === "checking";
-  for (const { element } of textBlocks(blocks, { charts: true })) {
+  for (const { element } of textBlocks(blocks, { charts: true, notes: true })) {
     if (element.nodeName === CHART_NODE) {
       if (isChecking(element.getAttribute(CLAIM_CHECK_MARK))) return true;
       continue;

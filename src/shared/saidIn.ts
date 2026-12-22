@@ -1,4 +1,4 @@
-import { INLINE_NODE } from "./sentences";
+import { INLINE_NODE, sentenceSpans } from "./sentences";
 
 const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?";
 /** What holds a digit and is no figure: a date, a year, a page, a caption's or an item's number, a version, a code. */
@@ -22,7 +22,7 @@ export const ENDS_A_SENTENCE = /[.!?。！？؟।…]["'”’»)\]」』）]*$
 const LEAST_WORDS = 3;
 const LEAST_CHARACTERS = 6;
 const SOURCE =
-  /https?:|\bdoi\b|\bibid\b|\bpp?\.\s?\d|\(\d{4}[a-z]?\)|\[[A-Z](?:\/OL)?\]|\.(?:pdf|docx?|pptx?|xlsx?)\b/i;
+  /https?:|\bdoi\b|\bibid\b|\bpp?\.\s?\d|\(\d{4}[a-z]?\)|\[[A-Z](?:\/OL)?\]|\.(?:pdf|docx?|pptx?|xlsx?)\b|^\s*(?:sources?|(?:资料|数据)?来源)\s*[:：]/i;
 
 const saysSentence = (line: string): boolean =>
   ENDS_A_SENTENCE.test(line) &&
@@ -41,5 +41,16 @@ export function saidIn(text: string): string | null {
   return lines.find((line) => saysSentence(line) || saysFigure(line)) ?? null;
 }
 
-/** Whether a footnote only names where words come from, which the check of its sentence looks for itself. */
-export const namesASource = (text: string): boolean => SOURCE.test(text);
+/**
+ * A footnote's sentences before the first that names a source: from there on it says where words
+ * come from, which the check of the sentence it stands on looks for itself.
+ */
+export function beforeSource(text: string): { from: number; to: number }[] {
+  const spans = sentenceSpans(text);
+  const at = spans.findIndex(({ from, to }) => SOURCE.test(text.slice(from, to)));
+  return at < 0 ? spans : spans.slice(0, at);
+}
+
+/** `saidIn` of a footnote's text. */
+export const saidInNote = (text: string): string | null =>
+  saidIn(text.slice(0, beforeSource(text).at(-1)?.to ?? 0));

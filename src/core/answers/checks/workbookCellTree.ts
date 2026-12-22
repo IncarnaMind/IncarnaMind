@@ -10,11 +10,13 @@ import {
 } from "../../../shared/workbookCell";
 import type { WorkbookRowCell } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE } from "../../api";
+import { isFootnote } from "./footnotes";
 import { wordsOf } from "./sentences";
 import type { WorkbookCells } from "./verifyTables";
 
-/** The table cell `element` is a line of, however deep in it (a list's item); null outside one. */
+/** The table cell `element` is a line of, however deep in it (a list's item); null outside one and for a footnote's. */
 export function cellAround(element: Y.XmlElement): Y.XmlElement | null {
+  if (isFootnote(element)) return null;
   for (let node = element.parent; node instanceof Y.XmlElement; node = node.parent) {
     if (node.nodeName === "tableCell" || node.nodeName === "tableHeader") return node;
   }

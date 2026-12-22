@@ -9,7 +9,7 @@ import { layout, textBlocks } from "../../proposals/write";
  * made before such sentences were left out read as little of the rest.
  */
 const wasChecked = (blocks: Y.XmlFragment): boolean =>
-  textBlocks(blocks, { charts: true }).some(({ element }) =>
+  textBlocks(blocks, { charts: true, notes: true }).some(({ element }) =>
     element.nodeName === CHART_NODE
       ? element.getAttribute(CLAIM_CHECK_MARK) !== undefined
       : layout(element).some(({ node }) =>
