@@ -4,7 +4,7 @@ import { type ResultBound, resultSize } from "./resultBound";
 import { workbookRowKeyOf } from "./workbookPageSize";
 import type { WorkbookSentencePassages } from "./workbookRowPassages";
 
-/** What each cell left over from a row that took more than one page is still to be given, by cell. */
+/** The Passages left out of each cell still to be given of a row that took more than one page. */
 export type FigureRowRest = Map<string, ReadonlySet<string>>;
 
 /** A page, and whether it took the whole bound because its share beside the sheets was too small. */
@@ -41,13 +41,16 @@ function rowsOf(entries: readonly Entry[]): Entry[][] {
   return rows;
 }
 
-function givenByCell(page: FitCheckResult): FigureRowRest {
+/** The picked Passages `page` left out of each cell it reached. */
+function leftOutOf(row: readonly Entry[], page: FitCheckResult): Map<Entry, ReadonlySet<string>> {
   const idOf = new Map(page.passages.map((each) => [each.ref, each.passageId]));
+  const sentAs = new Map(page.sentences.map((each) => [each.n, each]));
   return new Map(
-    page.sentences.map((each) => [
-      each.cell ?? "",
-      new Set((each.passages ?? []).flatMap((ref) => idOf.get(ref) ?? [])),
-    ]),
+    row.slice(0, page.consumed).map((entry) => {
+      const given = new Set(sentAs.get(entry.sentence.n)?.passages?.map((ref) => idOf.get(ref)));
+      const out = entry.passages.map((each) => each.passageId).filter((id) => !given.has(id));
+      return [entry, new Set(out)];
+    }),
   );
 }
 
@@ -65,26 +68,36 @@ export function fitFigurePage(
 ): FitCheckResult {
   if (!entries.some((each) => each.figure)) return pageOf([...entries], {});
   let tookSheetsRoom = false;
-  const kept = new Map<Entry, ReadonlySet<string>>();
-  for (const row of rowsOf(entries)) {
+  const leftOut = new Map<Entry, ReadonlySet<string>>();
+  const [firstRow, ...laterRows] = rowsOf(entries);
+  for (const row of [firstRow ?? [], ...laterRows]) {
     if (!row.some((each) => each.figure)) continue;
-    const known = row.every((each) => rest.has(each.sentence.cell ?? ""));
-    const alone = known ? null : pageOf(row, { withoutHeldLine: true });
-    if (alone?.tookSheetsRoom) tookSheetsRoom = true;
-    const given = alone ? givenByCell(alone) : rest;
-    for (const each of row) kept.set(each, given.get(each.sentence.cell ?? "") ?? new Set());
+    const fresh: Entry[] = [];
+    for (const each of row) {
+      const known = rest.get(each.sentence.cell ?? "");
+      if (known) leftOut.set(each, known);
+      else fresh.push(each);
+    }
+    if (fresh.length === 0) continue;
+    const alone = pageOf(fresh, { withoutHeldLine: true });
+    if (row === firstRow && alone.tookSheetsRoom) tookSheetsRoom = true;
+    for (const [each, out] of leftOutOf(fresh, alone)) leftOut.set(each, out);
   }
+  const cutRowBesideSheets =
+    !tookSheetsRoom && firstRow?.some((each) => each.figure !== undefined) === true;
   const room = entries.flatMap((each) => {
-    const known = kept.get(each);
-    return known ? (each.figure?.ifRoom ?? []).filter((one) => !known.has(one.passageId)) : [];
+    const out = leftOut.get(each);
+    if (!out) return [];
+    const own = new Set(each.passages.map((one) => one.passageId).filter((id) => !out.has(id)));
+    return (each.figure?.ifRoom ?? []).filter((one) => !own.has(one.passageId));
   });
   const withRoomFor = (count: number): FittedPage => {
     const extra = new Set(room.slice(0, count));
     return pageOf(
       entries.map((each) => {
-        const known = kept.get(each);
-        if (!known) return each;
-        const own = each.passages.filter((one) => known.has(one.passageId));
+        const out = leftOut.get(each);
+        if (!out) return each;
+        const own = each.passages.filter((one) => !out.has(one.passageId));
         const passages: AgentPassage[] = [
           ...own,
           ...(each.figure?.holding ?? []),
@@ -92,7 +105,7 @@ export function fitFigurePage(
         ];
         return { ...each, passages, required: new Set(passages) };
       }),
-      { cutRowBesideSheets: !tookSheetsRoom },
+      { cutRowBesideSheets },
     );
   };
   const least = withRoomFor(0);
@@ -112,8 +125,8 @@ export function fitFigurePage(
     } else high = middle - 1;
   }
   for (const [at, each] of entries.entries()) {
-    const known = at < best.consumed ? undefined : kept.get(each);
-    if (known) rest.set(each.sentence.cell ?? "", known);
+    const out = at < best.consumed ? undefined : leftOut.get(each);
+    if (out) rest.set(each.sentence.cell ?? "", out);
     else rest.delete(each.sentence.cell ?? "");
   }
   return best;

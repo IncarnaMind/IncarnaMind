@@ -6,7 +6,10 @@
  * lower-ranked Documents/Passages, contradictions, and byte-bound-tight wide rows.
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import type { AgentCheckSentence, AgentPassage } from "../../src/core/agents/access";
 import { workbookFigureOf } from "../../src/core/agents/workbookFigureForms";
+import { type FigureRowRest, fitFigurePage } from "../../src/core/agents/workbookFigurePages";
+import type { WorkbookSentencePassages } from "../../src/core/agents/workbookRowPassages";
 import type { OwnAiCheckEnd } from "../../src/core/api";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -733,6 +736,77 @@ describe("workbook Check without row labels (#4232)", () => {
     });
     expect(lostDetails).toEqual([]);
   }, 60_000);
+
+  describe("a row over more than one page", () => {
+    const passage = (passageId: string): AgentPassage => ({
+      passageId,
+      documentId: passageId,
+      document: passageId,
+      location: null,
+      text: passageId,
+    });
+    const entry = (n: number, cell: string, picked: string[], holding?: string[]) =>
+      ({
+        sentence: { n, text: String(n), cell },
+        passages: picked.map(passage),
+        cites: [],
+        ...(holding && { figure: { holding: holding.map(passage), ifRoom: [] } }),
+      }) satisfies WorkbookSentencePassages;
+    /** Gives each cell its Passages, whole cells only, until `cells` or `most` Passages are placed. */
+    const pageOf = (cells: number, most: number) => (entries: WorkbookSentencePassages[]) => {
+      const passages: (AgentPassage & { ref: string })[] = [];
+      const sentences: AgentCheckSentence[] = [];
+      for (const each of entries.slice(0, cells)) {
+        if (passages.length + each.passages.length > most) break;
+        const added = each.passages.map((one, at) => ({
+          ...one,
+          ref: `P${passages.length + at + 1}`,
+        }));
+        passages.push(...added);
+        sentences.push({ ...each.sentence, passages: added.map((one) => one.ref) });
+      }
+      const consumed = sentences.length;
+      return { sentences, passages, tooLong: [], consumed, tookSheetsRoom: false };
+    };
+    const given = (page: ReturnType<typeof fitFigurePage>) =>
+      page.sentences.map((each) =>
+        (each.passages ?? []).map((ref) => page.passages.find((one) => one.ref === ref)?.passageId),
+      );
+
+    it("gives a cell no page has reached yet every Passage its search picked", () => {
+      const rest: FigureRowRest = new Map();
+      const row = [
+        entry(1, "S!A2", ["a"], ["fa"]),
+        entry(2, "S!B2", ["b"]),
+        entry(3, "S!C2", ["c"], ["fc"]),
+      ];
+      expect(given(fitFigurePage(row, rest, pageOf(2, 2)))).toEqual([["a", "fa"]]);
+      expect(given(fitFigurePage(row.slice(1), rest, pageOf(2, 3)))).toEqual([["b"], ["c", "fc"]]);
+    });
+
+    it("gives a cell the Passages of a Document that changed between its pages", () => {
+      const rest: FigureRowRest = new Map();
+      const row = [entry(1, "S!A2", ["a"], ["fa"]), entry(2, "S!B2", ["b"], ["fb"])];
+      expect(given(fitFigurePage(row, rest, pageOf(2, 2)))).toEqual([["a", "fa"]]);
+      const again = [entry(2, "S!B2", ["b2"], ["fb"])];
+      expect(given(fitFigurePage(again, rest, pageOf(2, 2)))).toEqual([["b2", "fb"]]);
+    });
+
+    it("cuts a row with labels as before when a row without them follows it", () => {
+      const cuts: (boolean | undefined)[] = [];
+      const follow = pageOf(9, 9);
+      const spy = (entries: WorkbookSentencePassages[], way: { cutRowBesideSheets?: boolean }) => {
+        cuts.push(way.cutRowBesideSheets);
+        return follow(entries);
+      };
+      const labelled = entry(1, "S!B2", ["a"]);
+      const unlabelled = entry(2, "S!B3", ["b"], ["fb"]);
+      fitFigurePage([labelled, unlabelled], new Map(), spy);
+      expect(cuts).not.toContain(true);
+      fitFigurePage([unlabelled], new Map(), spy);
+      expect(cuts).toContain(true);
+    });
+  });
 
   it("keeps the Documents that correct a wide row's figures beside those that agree", async () => {
     const { lostDetails, documentsOf } = await runShape(correctedWideRow());

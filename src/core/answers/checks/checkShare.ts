@@ -70,7 +70,7 @@ export interface CheckShare {
   firstDrawClaimed: boolean;
   /** The reference-list Blocks its pages asked the model about (#4244). */
   references?: ReferenceQuestions;
-  /** The Passages still due to each cell of a workbook row cut over two pages, by cell (#4232). */
+  /** The Passages left out of each cell still due of a workbook row cut over pages, by cell (#4232). */
   readonly rowRest: Map<string, ReadonlySet<string>>;
 }
 
