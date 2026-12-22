@@ -44,10 +44,19 @@ export interface CheckItemsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content">;
   document(documentId: string): Document;
   makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
+  /** Resolves once a new version of a checked file holds the results that still speak for it. */
+  keepResults(documentId: string, contentHash: string): Promise<void>;
   /** A Canvas's title and newest version; null once it is removed. */
   canvas(canvasId: string): { title: string; version: number } | null;
-  /** The file's check, one press, on IncarnaMind's own model. */
-  checkTarget(request: FileCheckRequest, stop: AbortSignal): Promise<FileCheckResult>;
+  /**
+   * The file's check, one press, on IncarnaMind's own model. With `keep`, a line whose result
+   * still stands isn't asked about again.
+   */
+  checkTarget(
+    request: FileCheckRequest,
+    stop: AbortSignal,
+    keep: boolean,
+  ): Promise<FileCheckResult>;
   /** Whether no model is set up in IncarnaMind, so the User's own AI checks. */
   noModelSetUp(): Promise<boolean>;
   cancel(requestId: string): void;
@@ -105,6 +114,10 @@ export function createCheckItems(options: CheckItemsOptions) {
     );
   };
 
+  /** A version seen without a check starts on what it keeps of the one before: "checkDoc.changed" says when. */
+  const keepResults = (item: Extract<CheckItem, { kind: "file" }>): void =>
+    void options.keepResults(item.documentId, versionOf(item));
+
   const withOwnAi = (targetId: string, start: OwnAiCheckStart): CheckItemStart =>
     start.kind === "link" ? { kind: "ask", targetId } : { kind: "own-ai", targetId, start };
 
@@ -116,6 +129,7 @@ export function createCheckItems(options: CheckItemsOptions) {
   ): Promise<CheckItemStart> {
     const document = options.document(item.documentId);
     const hash = versionOf(item);
+    await options.keepResults(document.id, hash);
     let targetId =
       fileChecks.find(document.id, hash)?.targetId ?? options.noteOfVersion(document.id, hash);
     if (targetId === null) {
@@ -179,7 +193,11 @@ export function createCheckItems(options: CheckItemsOptions) {
       }
       appRuns.set(targetId, input.requestId);
       try {
-        const result = await options.checkTarget({ ...input, mindId: targetId }, stop);
+        const result = await options.checkTarget(
+          { ...input, mindId: targetId },
+          stop,
+          !input.again,
+        );
         return { kind: "app", targetId, result };
       } finally {
         if (appRuns.get(targetId) === input.requestId) appRuns.delete(targetId);
@@ -214,6 +232,7 @@ export function createCheckItems(options: CheckItemsOptions) {
 
   const stateOf = (item: CheckItem, running: ReadonlySet<string>): CheckItemState => {
     const targetId = targetOf(item);
+    if (targetId === null && item.kind === "file") keepResults(item);
     const marks = targetId === null ? null : options.marksOf(targetId);
     const base = { item, targetId, done: 0, total: 0, look: 0, checkedAt: null };
     if (targetId === null || marks === null) return { ...base, kind: "not-checked" };
@@ -346,6 +365,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       const check = fileChecks.find(item.documentId, contentHash);
       if (check) return { targetId: check.targetId, of, state: fileChecks.state(check.targetId) };
       const note = options.noteOfVersion(item.documentId, contentHash);
+      if (note === null) keepResults(item);
       return note === null ? null : { targetId: note, of, state: options.noteState(note) };
     },
   };

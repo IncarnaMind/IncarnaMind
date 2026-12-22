@@ -82,6 +82,7 @@ import type { ClaimCheckRequest } from "./claimCheck";
 import { fileCheckIdOf } from "./fileChecks";
 import type { WordCheckSource } from "./fileShapes";
 import { claimsAmong } from "./findClaims";
+import { LANDED } from "./keptResults";
 import type { NotAskedReason } from "./mindCheck";
 import { finishVerifiedRun, recordOpinions, recordVerifiedSkips } from "./opinions";
 import type { CheckRuns } from "./runCheck";
@@ -130,9 +131,6 @@ import {
 import { formulasToLookAt } from "./workbookFormulas";
 
 export type { MakeFileCheckInput, MakeFileCheckResult } from "./verifyUnits";
-
-/** A result a check landed, which a later version of the file may keep. */
-const LANDED = new Set(["supported", "unsupported", "contradicted"]);
 
 /** What an unasked check is given (#3412). */
 export interface UnaskedOptions {
@@ -891,7 +889,7 @@ export function createVerify(options: VerifyOptions) {
    * headings, caption and section label, a deck's line with its slide, a line with what frames it
    * in the Note. One whose heading changed ("2025" to "2026") since, in either Note, is checked
    * again. Whether each result still stands is the check's to decide (`readingOf`), as it decides
-   * for Check this Note. Returns how many took one.
+   * for Check this Note. A line that has a result keeps its own. Returns how many took one.
    */
   function carryChecks(fromMindId: string, toMindId: string): number {
     const landed = content.read(fromMindId, (blocks) => {
@@ -939,6 +937,9 @@ export function createVerify(options: VerifyOptions) {
         : undefined;
       if (resolvedTo) carriedSkips = [...resolvedTo.validSkipKeys];
       const taken = new Map<string, number>();
+      const checked = new Map<Y.XmlElement, { from: number; to: number }[]>();
+      for (const mark of markedSentences(blocks))
+        checked.set(mark.element, [...(checked.get(mark.element) ?? []), mark]);
       let count = 0;
       for (const sentence of everySentence(blocks, { headings: true })) {
         const judged = judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
@@ -946,6 +947,8 @@ export function createVerify(options: VerifyOptions) {
         const check = landed.get(judged)?.[at];
         if (!check) continue;
         taken.set(judged, at + 1);
+        const own = checked.get(sentence.element);
+        if (own?.some((mark) => mark.from < sentence.to && mark.to > sentence.from)) continue;
         markSentence(sentence.element, sentence.from, sentence.to, {
           ...check,
           id: randomUUID(),
@@ -1108,6 +1111,8 @@ export function createVerify(options: VerifyOptions) {
   }
 
   return {
+    carryChecks,
+
     /**
      * The check document of the Document's version now, its lines written in (#4170): a workbook
      * a sheet at a time, every other file read as pages.
