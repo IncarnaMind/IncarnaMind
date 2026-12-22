@@ -125,6 +125,10 @@ export function rowShownAt(stage: CardStage | null, row: CheckRow): boolean {
   }
 }
 
+/** Whether only sentences edited since the check wait: it read them all, and says Checked. */
+export const onlyEdited = (stage: Extract<CardStage, { kind: "partly-checked" }>): boolean =>
+  stage.edited > 0 && stage.edited === stage.sentences;
+
 /** The head's words, and what stands at its right end: how far a run has got, or when it ended. */
 export function cardHeadWords(
   stage: CardStage,
@@ -148,11 +152,7 @@ export function cardHeadWords(
       return { words: t("checks.head.notChecked"), aside: null };
     case "partly-checked":
       return {
-        words: t(
-          stage.edited > 0 && stage.edited === stage.sentences
-            ? "health.state.checked.noTime"
-            : "checks.head.partly",
-        ),
+        words: t(onlyEdited(stage) ? "health.state.checked.noTime" : "checks.head.partly"),
         aside: when(stage.at),
       };
     case "done":

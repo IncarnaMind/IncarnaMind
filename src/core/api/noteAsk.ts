@@ -287,6 +287,8 @@ export interface NoteTurnEvent {
   doing: NoteDoing | null;
   problem: NoteTurnProblem | null;
   limit?: NoteTurnLimit;
+  /** The program's own sentence for a problem with no words of ours (#4995): never kept. */
+  said?: string;
   versions?: { found: string; lowest: string };
   /** The AI's reply, as Markdown: whole at the end, and as it is written while it writes. */
   reply: string;

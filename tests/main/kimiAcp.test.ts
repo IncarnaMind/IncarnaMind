@@ -936,7 +936,11 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       maxBytes: 1024 * 1024,
       stallMs: 10_000,
     });
-    expect(loginOutageEnd).toEqual({ kind: "failed", reason: "service" });
+    expect(loginOutageEnd).toEqual({
+      kind: "failed",
+      reason: "service",
+      said: "Login service is temporarily unavailable",
+    });
 
     // Malformed JSON in `.kimi-sessions/<key>.json` is removed cleanly by local-only purge without JSON parsing.
     const corruptRoot = join(dir, "corrupt-convs");

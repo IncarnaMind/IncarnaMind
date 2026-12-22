@@ -3,6 +3,7 @@ import type {
   CheckSentencesResult,
   MindCheckEarly,
   OwnAiCheckProblem,
+  OwnAiCheckSaid,
   SearchScope,
 } from "../api";
 
@@ -26,7 +27,7 @@ export type OwnAiCheckStart =
     }
   | { kind: "link" }
   | { kind: "stopped" }
-  | {
+  | ({
       kind: "problem";
       pairing: AgentPairing;
       problem: OwnAiCheckProblem;
@@ -38,7 +39,7 @@ export type OwnAiCheckStart =
       unsearchable?: "unreadable";
       /** For "no-documents": the Search scope the User chose for the Note, which holds none (#4292). */
       chosen?: { scope: SearchScope; onlyLeftOut: boolean };
-    };
+    } & OwnAiCheckSaid);
 
 /**
  * A check on the User's own AI started in the background (#3937), or in the Note's conversation on

@@ -110,6 +110,14 @@ export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {
 const keysOf = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((each): each is string => typeof each === "string") : [];
 
+/** Whether a check read every sentence there was: none stopped it, and it left none open. */
+export const readWhole = (run: MindCheckRun | null): boolean =>
+  run !== null &&
+  run.stop === null &&
+  run.unexamined.length === 0 &&
+  !run.unchecked?.length &&
+  !run.uncheckedBlocks?.length;
+
 export const mindCheckOf = (doc: Y.Doc): MindCheckRun | null =>
   readMindCheck(doc.getMap(MIND_SETTINGS_FIELD));
 

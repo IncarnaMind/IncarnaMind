@@ -25,7 +25,7 @@ import type { PrintDocument } from "../shared/printDocument";
 import type { AgentLauncher } from "./agents";
 import type { NoteConversationClientId } from "./agents/clients";
 import type { ConversationFilesAdapter } from "./agents/conversationFilesAdapter";
-import type { OwnAiProgress } from "./agents/ownAiProgress";
+import type { OwnAiFailedEnd, OwnAiProgress } from "./agents/ownAiProgress";
 import type { OwnAiRunRequest } from "./agents/ownAiRunRequest";
 import type { AnswerEngine } from "./answers/engine";
 import type {
@@ -1826,6 +1826,8 @@ export type OwnAiFailure =
   | "unusable-path"
   /** The command-line program is no longer installed on this computer. */
   | "missing"
+  /** The User's organization has switched off its plans in the program, which said so by a code (#4995). */
+  | "org-plan-off"
   | "other";
 
 export type { OwnAiProgress };
@@ -1862,7 +1864,7 @@ export type OwnAiEnd =
       endedBy?: OwnAiFailure;
       endedLimit?: OwnAiLimit;
     }
-  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit; handOnQueued?: true };
+  | OwnAiFailedEnd;
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):

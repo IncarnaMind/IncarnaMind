@@ -68,6 +68,7 @@ import {
   questionOf,
   REFUSED,
 } from "./claudeCodeAsks";
+import { claudeEndedOf, claudeFailureOf, failedWordsOf } from "./claudeFailures";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
 import { codexAuthState, codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { runCodexConversation } from "./codexConversation";
@@ -132,6 +133,7 @@ import {
   opencodeDataOf,
   opencodeDbOf,
 } from "./ownPlaces";
+import { programSaid } from "./programSaid";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import {
   clearRecordedQwenProjectRules,
@@ -277,23 +279,6 @@ const NOTHING_TO_PURGE = /No Claude Code project data found/;
 /** How long deleting a conversation's threads may take Codex. */
 const PURGE_MS = 30_000;
 const SERVER = "incarnamind";
-
-/**
- * The CLI's own categories of a failed request, for words IncarnaMind says; others say nothing.
- * A request it retries gives one in `system/api_retry`, one it doesn't on its assistant message's
- * `error`, as a signed-out `claude -p` shows.
- */
-const FAILURE_OF: Record<string, OwnAiFailure> = {
-  authentication_failed: "signed-out",
-  rate_limit: "plan-limit",
-  billing_error: "billing",
-};
-
-const failureOf = (category: unknown): OwnAiFailure | null =>
-  typeof category === "string" ? (FAILURE_OF[category] ?? null) : null;
-
-const endedOf = (result: Record<string, unknown>): OwnAiFailure | null =>
-  result.terminal_reason === "prompt_too_long" ? "too-long" : null;
 
 /** Resolves `command` on the login shell's PATH first, falling back to `~/.local/bin/claude`. */
 function resolveCommand(command: string): Promise<string | null> {
@@ -898,7 +883,13 @@ export function createOwnAi({
         return { kind: "finished", reply: end.reply };
       }
       if (end.cause) request.trace?.current()?.record("error", end.cause);
-      return { kind: "failed", reason: end.reason };
+      const said = end.reason === "service" ? programSaid(end.cause) : null;
+      return {
+        kind: "failed",
+        reason: end.reason,
+        ...(end.limit && { limit: end.limit }),
+        ...(said && { said }),
+      };
     } catch (error) {
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
@@ -1974,6 +1965,8 @@ export function createOwnAi({
       // The category of the request that failed last, if Claude Code named one IncarnaMind words.
       let failure: OwnAiFailure | null = null;
       let limitInfo: OwnAiLimit | undefined;
+      // What Claude Code wrote itself of a request that failed, never the model's words.
+      let failedWords: string | null = null;
       let begun = false;
       const written = createStreamedPart();
       const failedEnd = (reason: OwnAiFailure, extra?: unknown): OwnAiEnd => {
@@ -1981,7 +1974,8 @@ export function createOwnAi({
           reason === "plan-limit"
             ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([extra]))
             : undefined;
-        return { kind: "failed", reason, ...(limit && { limit }) };
+        const said = reason === "other" ? programSaid(failedWords) : null;
+        return { kind: "failed", reason, ...(limit && { limit }), ...(said && { said }) };
       };
       /** The limit that ended the run with `error`, or null for an error that is no limit. */
       const limitOf = (error: unknown): OwnAiFailure | null =>
@@ -2003,7 +1997,7 @@ export function createOwnAi({
               ...newestOf(result),
               ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
             }
-          : failedEnd(endedOf(result) ?? failure ?? "other", result);
+          : failedEnd(claudeEndedOf(result) ?? failure ?? "other", result);
       // Ended early after its words (#3955): no reply came after them, and they aren't its answer.
       const early = (end: Extract<OwnAiEnd, { kind: "finished" }>, endedBy: OwnAiFailure) => {
         const { backgroundNoReply: _, ...rest } = end;
@@ -2296,6 +2290,7 @@ export function createOwnAi({
                 const end = endOf(result);
                 if (shouldRecheckOwnAiPreflight(end)) invalidateClient("claude-code");
                 failure = null;
+                failedWords = null;
                 limitInfo = undefined;
                 written.reset();
                 ourTools.clear();
@@ -2461,7 +2456,7 @@ export function createOwnAi({
               return;
             }
             if (message.type === "system" && message.subtype === "api_retry") {
-              failure = failureOf(message.error);
+              failure = claudeFailureOf(message.error);
               if (failure === "plan-limit") {
                 limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
               }
@@ -2472,14 +2467,16 @@ export function createOwnAi({
             compactionEnds();
             thinking.finalize(message);
             // A reply that came back ends whatever an earlier retry was about.
-            failure = failureOf(message.error);
+            failure = claudeFailureOf(message.error);
             limitInfo =
               failure === "plan-limit"
                 ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]))
                 : undefined;
             written.reset();
             const content = object(message.message).content;
-            for (const part of Array.isArray(content) ? content.map(object) : []) {
+            const parts = Array.isArray(content) ? content.map(object) : [];
+            failedWords = failedWordsOf(message.error, parts);
+            for (const part of parts) {
               if (
                 part.type === "text" &&
                 typeof part.text === "string" &&

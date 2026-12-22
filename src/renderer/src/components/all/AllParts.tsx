@@ -19,6 +19,7 @@ const TONES: Record<CheckWords["tone"], string> = {
   checked: "bg-success-wash text-success",
   checking: "bg-chip text-ink-secondary",
   look: "bg-warning-wash text-warning",
+  partly: "bg-chip text-ink-secondary",
 };
 
 /** An item's Check state, as a small chip: green when checked, amber when something needs a look. */
