@@ -1,6 +1,5 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { WORD_ATOM_NODE } from "../../../core/api";
-import { nodePiece } from "../../../shared/inlineText";
 import { wordAtomInSentence } from "../../../shared/wordFiles";
 
 /**
@@ -14,19 +13,6 @@ export function holdsWordValue(
   let holds = false;
   doc.nodesBetween(from, to, (node) => {
     holds ||= node.type.name === WORD_ATOM_NODE && wordAtomInSentence(node.attrs) !== null;
-    return !holds;
-  });
-  return holds;
-}
-
-/** Whether a table row holds something no words here say, as the core reads it (`rowHoldsHole`). */
-export function holdsHole(row: ProseMirrorNode): boolean {
-  let holds = false;
-  row.descendants((node) => {
-    const piece =
-      node.type.name === WORD_ATOM_NODE &&
-      nodePiece(node.type.name, node.attrs, { from: 0, to: 1 });
-    holds ||= piece && piece.kind === "atom" && piece.hole === true;
     return !holds;
   });
   return holds;

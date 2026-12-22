@@ -4,7 +4,7 @@
  * over the page carrying its headings on, and each row one claim, said with its columns' headings.
  */
 import * as Y from "yjs";
-import { singleCellTotalRole } from "../../../shared/figureFooting";
+import { isLabelAlone } from "../../../shared/rowResults";
 import {
   formatWorkbookColumnHeading,
   isOnlyWorkedOutRow,
@@ -20,7 +20,7 @@ import { findTables, scannedRows, type TableGrid } from "../../documents/tables"
 import type { NodeJSON } from "../blocks";
 import { type DocumentPage, paragraphsOf } from "./claims";
 import { rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
-import { inTextBox, rowHoldsHole } from "./textBox";
+import { inTextBox } from "./textBox";
 import { firstCellText, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf } from "./workbookCellTree";
 
@@ -319,14 +319,13 @@ function rowClaim(
   if (cell.nodeName === "tableHeader" || column !== anchor) {
     return "not-a-claim";
   }
-  if (isWorkbookSectionRow(texts) || rowHoldsHole(row)) return "not-a-claim";
+  if (isWorkbookSectionRow(texts) || isLabelAlone(texts)) return "not-a-claim";
   const label = anchor === 0 ? (texts[0] ?? "") : "";
   const values = texts.flatMap((text, col) => {
     if (text === "" || (label && col === 0)) return [];
     const heading = headings[cellColumns[col] ?? col] ?? "";
     return [heading ? `${heading}: ${text}` : text];
   });
-  if (values.length === 0 && !(label && singleCellTotalRole(label) !== null)) return "not-a-claim";
   const section = cached ? cached.sections.get(row) : sectionAbove(rows, row, workbook);
   const caption = cached ? cached.caption : captionOf(table);
   const claim = values.length > 0 ? `${label ? `${label} — ` : ""}${values.join("; ")}` : label;

@@ -50,6 +50,11 @@ const cellTree: CellTree<ProseMirrorNode> = {
   name: (node) => node.type.name,
   attribute: (node, name) => node.attrs[name],
   words: cellRawWords,
+  holed: (node) =>
+    node.children.some(
+      (child) =>
+        !child.isText && atomPiece(child.type.name, child.attrs, { from: 0, to: 1 }).hole === true,
+    ),
 };
 
 /** Every line of a table cell, as the check reads it (#4021). */
