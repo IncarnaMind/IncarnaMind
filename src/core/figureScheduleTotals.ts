@@ -1,7 +1,9 @@
 import type { SourceGrid } from "../shared/charts";
-import { otherwiseThanSum } from "../shared/columnFigures";
+import { otherwiseThanSum, sumLike } from "../shared/columnFigures";
 import type { FigureFooting } from "../shared/figureFooting";
+import type { Figure } from "../shared/figures";
 import { type TotalRow, type TotalSum, totalSums } from "../shared/totalSum";
+import type { CheckedSum, FigureFinding } from "./api";
 import type { AxisInput } from "./figureScheduleFooting";
 import { figuresAt } from "./figureScheduleLookups";
 
@@ -60,6 +62,13 @@ export function settledByTotals(
     const placed = at.get(id);
     return placed ? [input.readingOf(placed.occurrence)] : [];
   };
+  // A bracket's sign or a separator that a check has settled isn't read another way here.
+  const asSettled = ({ row, value }: TotalSum["rows"][number]) =>
+    figuresOf(ids.get(row) ?? "").every(
+      (settled) =>
+        settled.ambiguous.length > 0 ||
+        Math.abs(settled.value - value) < 1e-9 * Math.abs(value) + 1e-9,
+    );
   return [...facts.values()].map((fact) => {
     const row = at.get(fact.id)?.row;
     if (
@@ -69,7 +78,7 @@ export function settledByTotals(
     )
       return fact;
     const sum = found.get(row);
-    if (sum?.agrees)
+    if (sum?.agrees && sum.rows.every((part) => asSettled(part)))
       return {
         id: fact.id,
         role: fact.role,
@@ -87,4 +96,22 @@ export function settledByTotals(
       ? { ...fact, agrees: null, inability: "unsettled-figure" as const }
       : fact;
   });
+}
+
+/** A gap the arithmetic leaves open is one once the User's own AI said so of that very sum (#2994). */
+export function withConfirmedGaps(
+  footing: FigureFinding["footing"],
+  total: Figure,
+  sums: readonly CheckedSum[] = [],
+): FigureFinding["footing"] {
+  const confirmed = (sum: number) =>
+    sums.some(
+      (each) =>
+        each.differs && each.says.includes(total.chars) && each.adds === sumLike(total, sum),
+    );
+  return footing.map((each) =>
+    each.axis === "row" && each.agrees === null && each.sum !== null && confirmed(each.sum)
+      ? { ...each, agrees: false }
+      : each,
+  );
 }

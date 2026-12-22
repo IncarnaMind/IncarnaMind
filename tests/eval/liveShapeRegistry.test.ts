@@ -79,7 +79,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
     const help = runProfile(["--help"]);
     expect(help.status).toBe(0);
     expect(help.stdout).toContain(
-      "question,summary,check,scoped,check-one,check-large,check-conflict,check-disagree-rank,check-references,check-totals,workbook-check,check-scanned,meeting-templates,long-meeting-notes,update-citation,cross-lang,everyday,largelibrary",
+      "question,summary,check,scoped,check-one,check-large,check-conflict,check-disagree-rank,check-references,workbook-check,check-scanned,check-totals,meeting-templates,long-meeting-notes,update-citation,cross-lang,everyday,largelibrary",
     );
     expect(help.stdout).toContain("(default: question,summary,check)");
     expect(help.stdout).toContain("--cols <n>");

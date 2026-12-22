@@ -53,7 +53,7 @@ export interface TotalResult {
   total: string;
   /** The Check left a result on the total's row. */
   marked: boolean;
-  /** The AI was given the rows and what they add to, and asked about them. */
+  /** Its rows add to something else, so a finished Check asked the AI about them. */
   asked: boolean;
   /** The total shows "Doesn't add up". */
   calledWrong: boolean;
@@ -226,6 +226,7 @@ export async function runCheckTotalsRepeat(options: {
       const trace = await readLatestCheckTracePrompt(runDataDir, since);
       const state = documentId ? await host.readFileCheckState(documentId) : null;
       const totals = state ? readTotals(state, casesOf(lang, file)) : [];
+      if (totals.length === 0) errors.push("The file's check couldn't be read afterwards");
       const unmarked = totals.filter((each) => !each.marked).map((each) => each.total);
       if (unmarked.length > 0) errors.push(`No result on the totals ${unmarked.join("; ")}`);
       runs.push({

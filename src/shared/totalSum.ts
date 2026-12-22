@@ -50,7 +50,7 @@ export interface TotalSum {
   total: number;
   agrees: boolean;
   /** The rows added, as their label and figure. */
-  rows: { row: number; label: string; figure: string }[];
+  rows: { row: number; label: string; figure: string; value: number }[];
 }
 
 interface Cell {
@@ -311,6 +311,7 @@ export function totalSums(rows: readonly TotalRow[]): TotalSum[] {
             row: part.cell.row,
             label: part.cell.label,
             figure: part.cell.text,
+            value: part.figure.value,
           })),
         },
       ];

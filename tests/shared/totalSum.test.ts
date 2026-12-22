@@ -266,8 +266,8 @@ describe("a first row nothing marks as a heading", () => {
     const [asYear] = totalSums(tableOf(year, false));
     expect(asYear).toMatchObject({ adds: "2,000", agrees: false, heading: "2024" });
     expect(asYear?.rows).toEqual([
-      { row: 1, label: "North", figure: "1,200" },
-      { row: 2, label: "South", figure: "800" },
+      { row: 1, label: "North", figure: "1,200", value: 1200 },
+      { row: 2, label: "South", figure: "800", value: 800 },
     ]);
     const [asRow] = totalSums(tableOf(data, false));
     expect(asRow).toMatchObject({ adds: "500", agrees: false });

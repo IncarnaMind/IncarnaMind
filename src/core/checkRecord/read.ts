@@ -815,7 +815,8 @@ export function readRecord(sources: RecordSources): {
       says = sources.t("agents.check.reasonKeptInside");
     }
     if (verdictWord === "doesnt-add-up") {
-      says = [sumComment(sources.t, check), says].filter(Boolean).join("\n");
+      const alone = shown.state === "supported" && replacedDocs.length === 0;
+      says = [sumComment(sources.t, check), alone ? null : says].filter(Boolean).join("\n");
     }
     if (shown.state === "not-checked" && shown.reason === "no-text" && evidence)
       evidence = { ...evidence, quote: null };

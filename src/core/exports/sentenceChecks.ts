@@ -188,7 +188,8 @@ export function failedSentences(
       if (existing) failed.set(id, { ...existing, recordCites });
       else failed.set(id, { id, check: "record-cites", recordCites });
     }
-    if (claimMarkState(shown.state, check) === "unsupported" && doesntAddUp(check)) {
+    const mark = claimMarkState(shown.state, check);
+    if ((mark === "unsupported" || mark === "contradicted") && doesntAddUp(check)) {
       const { sums } = check;
       failed.set(id, { ...(failed.get(id) ?? { id, check: "sums" }), sums });
     }

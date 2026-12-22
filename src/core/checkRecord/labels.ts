@@ -45,11 +45,11 @@ export function resultKey(item: RecordItem): MessageKey {
 
 /**
  * What the check record prints under "What it says": on a supported sentence, only when the mark
- * carries at least one visible confirmed `replaced` quote (#4376); blank for every other supported
- * mark.
+ * carries at least one visible confirmed `replaced` quote (#4376) or its total doesn't add up
+ * (#2994); blank for every other supported mark.
  */
 export const shownSays = (item: RecordItem): string | null =>
-  item.kind === "sentence" && item.result === "supported"
+  item.kind === "sentence" && item.result === "supported" && item.verdictWord !== "doesnt-add-up"
     ? (item.replaced?.length ?? 0) > 0
       ? item.says
       : null

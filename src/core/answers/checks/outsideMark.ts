@@ -25,8 +25,8 @@ export interface OutsidePendingMarkInput {
 /** Builds a pending outside-agent `ClaimCheckAttributes` mark carrying program name and optional model (#4303). */
 export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAttributes {
   const cleanModel = input.modelId?.trim() || null;
-  const kept = input.sums?.sums.length ? input.sums : null;
-  const judgedWith = kept ? { ...input.judgedWith, sum: kept.read } : input.judgedWith;
+  const { sums } = input;
+  const judgedWith = sums ? { ...input.judgedWith, sum: sums.read } : input.judgedWith;
   return checkingMark({
     id: input.id,
     request: input.request,
@@ -39,7 +39,7 @@ export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAt
     checkedAt: input.checkedAt,
     outside: true,
     ...(judgedWith && { judgedWith }),
-    ...(kept && { sums: kept.sums }),
+    ...(sums && sums.sums.length > 0 && { sums: sums.sums }),
   });
 }
 

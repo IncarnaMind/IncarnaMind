@@ -361,8 +361,37 @@ describe("what a total's result says afterwards", () => {
     await at.core.close();
   }, 60_000);
 
+  test("a gap the AI left unsaid is asked about again once a row above it changed", async () => {
+    const at = await checkTotals("note", "en", sales("en", "410"), none, { headed: true });
+    expect((await shownOn(at, "en", "410")).shown).toEqual({ state: "supported" });
+    retype(at.client, "150", "165");
+    expect((await shownOn(at, "en", "410")).shown).toEqual({
+      state: "needs-recheck",
+      why: "context",
+    });
+    await at.core.close();
+  }, 60_000);
+
+  test("two rows changed under a right total ask for a new check too", async () => {
+    const at = await checkTotals("note", "en", sales("en", "400"), all, { headed: true });
+    retype(at.client, "150", "160");
+    retype(at.client, "250", "240");
+    expect((await shownOn(at, "en", "400")).shown).toMatchObject({ state: "needs-recheck" });
+    await at.core.close();
+  }, 60_000);
+
+  test("a wrong total reported as nothing to check still says so, and an id of no gap changes nothing", async () => {
+    const verdict = "nothing to check";
+    const at = await checkTotals("file", "en", sales("en", "410"), all, { verdict });
+    expect((await shownOn(at, "en", "410")).head).toBe(WORDS.en.head);
+    await at.core.close();
+    const other = await checkTotals("file", "en", sales("en", "410"), () => [99], { verdict });
+    await expect(shownOn(other, "en", "410")).rejects.toThrow("No check on 410.");
+    await other.core.close();
+  }, 60_000);
+
   test("a total no Document holds still says it doesn't add up", async () => {
-    const at = await checkTotals("file", "en", sales("en", "410"), all, { verdict: "not-found" });
+    const at = await checkTotals("file", "en", sales("en", "410"), all, { verdict: "not found" });
     expect(await shownOn(at, "en", "410")).toMatchObject({
       head: "Needs a look · Doesn’t add up",
       verdict: "unsupported",

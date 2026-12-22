@@ -168,7 +168,15 @@ export function lineSumsReader(
             adds,
             ...(!agrees && { differs: true as const }),
           })),
-          read: digestOf(JSON.stringify([sums.map(({ says, adds }) => [says, adds]), given])),
+          read: digestOf(
+            JSON.stringify(
+              sums.map(({ says, heading, rows }) => [
+                says,
+                heading,
+                ...rows.map(({ label, figure }) => [label, figure]),
+              ]),
+            ),
+          ),
         };
       },
     };

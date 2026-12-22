@@ -7,6 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
+import { doesntAddUp } from "../../../shared/checkedSums";
 import type { ChangeProblem } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
 import {
@@ -2248,10 +2249,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               runPrevInvalid?.delete(id);
               continue;
             }
+            const sums = contextOf(sentence.element).sums?.checked(each.doesntAddUp);
+            // A total that doesn't add up states something, so its result is kept to say so.
+            const states = each.verdict === "nothing-to-check" && sums && doesntAddUp(sums);
             const decision = checkAnywayTracker.classify(
               effectiveRunKey,
               id,
-              each,
+              states ? { ...each, verdict: "not-found" as const } : each,
               sentence.always,
               narrow,
               language,
@@ -2297,7 +2301,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
             for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
             const mark = outsidePendingMark({
-              sums: contextOf(sentence.element).sums?.checked(each.doesntAddUp),
+              sums,
               id: narrowPendingId(sentence, narrow),
               request,
               agent,

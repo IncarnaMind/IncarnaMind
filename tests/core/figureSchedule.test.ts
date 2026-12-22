@@ -1102,3 +1102,43 @@ test.each(["Total", "合计"])("a short %s is still called wrong", (label) => {
   expect(total?.footing).toMatchObject([{ axis: "row", sum: 400, agrees: false }]);
   expect(total?.reason).toBe("doesnt-add-up");
 });
+
+test.each([
+  ["that sum", { column: "Value", says: "1,250", adds: "1,090", differs: true as const }, false],
+  ["another column's", { column: "Q2", says: "90", adds: "80", differs: true as const }, null],
+  [
+    "the rows as they were",
+    { column: "Value", says: "1,250", adds: "1,080", differs: true as const },
+    null,
+  ],
+  ["no gap", { column: "Value", says: "1,250", adds: "1,090" }, null],
+])("a gap left open is one once the User's AI said so of %s", (_, sum, agrees) => {
+  const blocks = column(
+    ["Income", "1,200"],
+    ["Costs", "(200)"],
+    ["Fees", "90"],
+    ["Total", "1,250"],
+  );
+  const total = everySentence(blocks).find(({ text }) => text === "1,250");
+  if (!total) throw new Error("Missing fixture");
+  markSentence(total.element, total.from, total.to, { ...basis("1,250"), sums: [sum] });
+  expect(project(blocks).rows.at(-1)?.footing).toMatchObject([{ axis: "row", sum: 1090, agrees }]);
+});
+
+test("a bracket a check has read as a minus isn't read as a plus to make a total agree", () => {
+  const blocks = column(["North", "(100)"], ["South", "250"], ["Total", "350"]);
+  const footing = () => project(blocks).rows.at(-1)?.footing;
+  expect(footing()).toMatchObject([{ axis: "row", sum: 350, agrees: true }]);
+
+  const occurrence = figuresInMind(blocks)[0];
+  const cost = everySentence(blocks).find(({ text }) => text === "(100)");
+  if (!occurrence || !cost) throw new Error("Missing fixture");
+  const reading = { ...occurrence.reading, value: -100, ambiguous: [] };
+  const child: FigureCheckAttributes = { ...basis("(100)"), ...finding(occurrence), reading };
+  markSentence(cost.element, cost.from, cost.to, {
+    ...basis("(100)"),
+    figures: [child],
+    remainder: null,
+  });
+  expect(footing()).toMatchObject([{ axis: "row", sum: 150, agrees: false }]);
+});

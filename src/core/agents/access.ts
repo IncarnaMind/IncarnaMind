@@ -6507,11 +6507,8 @@ export function createAgentAccess(
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
             const doesntAddUp = parseSumIds(each.doesntAddUp);
-            const said = OWN_VERDICTS[each.verdict as OwnVerdict];
-            if (said === undefined) return [];
-            // A total that doesn't add up states something, so its result is kept to say so.
-            const verdict =
-              said === "nothing-to-check" && doesntAddUp.length > 0 ? "not-found" : said;
+            const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
+            if (verdict === undefined) return [];
             const resolvedCites = resolveReportResultCites(each, resolveReportCite);
             const { otherwise, replaced, cited, outcomes, workingOutcomes } = resolvedCites;
             const change = givenChange(each.change);
@@ -6799,7 +6796,8 @@ export function createAgentAccess(
               seen.add(each.n);
               const id = byNumber.get(each.n);
               if (id === undefined || notStanding.has(each.n)) continue;
-              const result = each.verdict === "nothing-to-check" ? null : results.get(id);
+              const nothing = each.verdict === "nothing-to-check" ? null : undefined;
+              const result = results.get(id) ?? nothing;
               if (result !== undefined) holder.landed.set(id, result);
             }
           }
