@@ -6,7 +6,7 @@ const SOURCE =
   /https?:|\bdoi\b|\bibid\b|\bet al\b|\bpp?\.\s?\d|[([]\d{4}[a-z]?[)\]]|\[[A-Z](?:\/OL)?\]|\.(?:pdf|docx?|pptx?|xlsx?)\b|^\s*(?:sources?|(?:资料|数据)?来源)\s*[:：]/i;
 /** The numbers a source is found by: its address, date, pages, volume and number. */
 const OF_A_SOURCE = new RegExp(
-  `https?:\\S+|\\bdoi:?\\s*\\S+|${DATE}|${PAGE}|(?:\\bno\\.|\\bvol\\.|\\breport)\\s*\\d+|\\d+\\s*\\(\\d+\\)|[,:]\\s*\\d+\\s*[-–]\\s*\\d+(?=\\.?\\s*$)|(?<![\\p{L}\\d])\\p{L}+-?\\d[\\p{L}\\d-]*`,
+  `https?:\\S+|\\bdoi:?\\s*\\S+|${DATE}|${PAGE}|(?:\\bno\\.|\\bvol\\.|\\breport)\\s*\\d+|\\d+\\s*\\(\\d+\\)|[,:]\\s*\\d+\\s*[-–]\\s*\\d+(?=\\.?\\s*$)|(?<![\\p{Script=Latin}\\d])\\p{Script=Latin}+-?\\d[\\p{Script=Latin}\\d-]*`,
   "giu",
 );
 
