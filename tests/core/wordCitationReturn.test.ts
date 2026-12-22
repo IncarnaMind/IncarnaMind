@@ -14,6 +14,7 @@ import {
   type CitationAttributes,
   type Core,
   FOOTNOTE_NODE,
+  type Logger,
   MIND_SETTINGS_FIELD,
   WORD_ATOM_NODE,
 } from "../../src/core";
@@ -24,6 +25,7 @@ import { wordReportOf } from "../../src/shared/wordFiles";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, waitForDocuments, writeSourceFile } from "../helpers/documents";
 import { crossReferences, footnotesOf, part, unzip } from "../helpers/docx";
+import { recordingLog } from "../helpers/log";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, readMind, writeMind } from "../helpers/minds";
 import { note, noteMark, paragraph, run, wordFile } from "../helpers/word";
@@ -113,11 +115,11 @@ function countRows(dataDir: string, mindId?: string): number {
 
 async function setupWithDocs(
   files: readonly { name: string; text: string }[],
-  { clock = manualClock() } = {},
+  { clock = manualClock(), log }: { clock?: ReturnType<typeof manualClock>; log?: Logger } = {},
 ) {
   const dataDir = await createTempDataFolder();
   const sourcesDir = await createTempDataFolder();
-  const core = startCore(dataDir, { now: clock.now });
+  const core = startCore(dataDir, { now: clock.now, ...(log && { log }) });
   const paths: string[] = [];
   for (const file of files) {
     paths.push(await writeSourceFile(sourcesDir, file.name, file.text));
@@ -934,6 +936,167 @@ describe("Word export Citation round-trip (#109)", () => {
       tracked: 0,
     });
     expect(Buffer.compare(edited, Buffer.from((await exportDocx(core, mindId)).data))).toBe(0);
+    await core.close();
+  });
+
+  // protects=a Word file goes out, and opens, when the database refuses the record of its Citations, new or written back into an imported file (#109); fails_when=a full disk or a locked database costs the User the export
+  test("a database that refuses the record of a file's Citations never stops the export", async () => {
+    const { log, entries } = recordingLog();
+    const { core, dataDir, docs } = await setupWithDocs([{ name: "Survey.txt", text: SURVEY }], {
+      log,
+    });
+    const [survey] = docs;
+    if (!survey) throw new Error("Expected document");
+    const cited = (words: string): JSONContent => ({
+      type: "paragraph",
+      content: [text(words), citationNode(survey, SURVEY)],
+    });
+    const mind = await core.createMind({ title: "Quays" });
+    writeMind(await connectToMind(core, mind.id), [cited("First.")]);
+    const original = Buffer.from((await exportDocx(core, mind.id)).data);
+    const reopened = async (bytes: Buffer) =>
+      importWordBytes(core, await createTempDataFolder(), bytes, { origin: "own" });
+    const patched = await reopened(original);
+    editMind(patched.client, (content) => [...content, cited("Second.")]);
+    const fresh = await core.createMind({ title: "New quays" });
+    writeMind(await connectToMind(core, fresh.id), [cited("Third.")]);
+
+    const rows = countRows(dataDir);
+    queryDatabase(
+      dataDir,
+      `CREATE TRIGGER refuse_marks BEFORE INSERT ON word_export_citations
+       BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`,
+    );
+    const freshBytes = Buffer.from((await exportDocx(core, fresh.id)).data);
+    const patchedBytes = Buffer.from((await exportDocx(core, patched.mindId)).data);
+    expect(countRows(dataDir)).toBe(rows);
+    expect(entries.filter((entry) => entry.level === "error")).toEqual([
+      {
+        level: "error",
+        event: "export.citationMarksNotSaved",
+        fields: { mindId: fresh.id, marks: 1, message: "database or disk is full" },
+      },
+      {
+        level: "error",
+        event: "export.citationMarksNotSaved",
+        fields: { mindId: patched.mindId, marks: 2, message: "database or disk is full" },
+      },
+    ]);
+
+    const freshAgain = await reopened(freshBytes);
+    expect(collectNodes(freshAgain.client, FOOTNOTE_NODE).map((n) => plainText(n.content))).toEqual(
+      [expect.stringContaining("Survey")],
+    );
+    expect(wordReportOf(freshAgain.client.doc)?.citations).toMatchObject({
+      restored: 0,
+      unknown: 1,
+    });
+    const patchedAgain = await reopened(patchedBytes);
+    expect(wordReportOf(patchedAgain.client.doc)?.citations).toMatchObject({
+      restored: 1,
+      unknown: 1,
+    });
+    await core.close();
+  });
+
+  test("a footnote that also names a source kept inside a Folder stays whole, and only as text", async () => {
+    const { core, ledger, survey, reopened } = await setupWithWall();
+    const mind = await core.createMind({ title: "Outside" });
+    const client = await connectToMind(core, mind.id);
+    client.doc.transact(() => {
+      setCitationStyle(client.doc.getMap(MIND_SETTINGS_FIELD), "chicago-notes");
+    });
+    writeMind(client, [
+      {
+        type: "paragraph",
+        content: [text("Both."), citationNode(survey, SURVEY), citationNode(ledger, LEDGER)],
+      },
+    ]);
+    const bytes = Buffer.from((await exportDocx(core, mind.id)).data);
+    const [footnote] = Object.values(footnotesOf(part(unzip(bytes), "word/footnotes.xml")));
+    expect(footnote).toContain("Survey");
+    expect(footnote).toContain("Vault");
+    const again = await reopened(bytes, null);
+    expect(collectNodes(again.client, CITATION_NODE)).toHaveLength(0);
+    expect(collectNodes(again.client, FOOTNOTE_NODE).map((n) => plainText(n.content))).toEqual([
+      footnote,
+    ]);
+    await core.close();
+  });
+
+  test("a Document's name with a character Word can't hold still brings its Citation back", async () => {
+    const { core, docs } = await setupWithDocs([{ name: "Survey.txt", text: SURVEY }]);
+    const [survey] = docs;
+    if (!survey) throw new Error("Expected document");
+    await core.renameDocument(survey.id, "North\u000bquay survey");
+    const mind = await core.createMind({ title: "Quays" });
+    writeMind(await connectToMind(core, mind.id), [
+      {
+        type: "paragraph",
+        content: [
+          text("First."),
+          citationNode({ ...survey, name: "North\u000bquay survey" }, SURVEY),
+        ],
+      },
+    ]);
+    const bytes = Buffer.from((await exportDocx(core, mind.id)).data);
+    const { client } = await importWordBytes(core, await createTempDataFolder(), bytes, {
+      origin: "own",
+    });
+    expect(wordReportOf(client.doc)?.citations).toMatchObject({ restored: 1, changed: 0 });
+    await core.close();
+  });
+
+  test("a cross-reference whose footnote was deleted in Word counts as changed", async () => {
+    const { core, exported, survey, reopened } = await setupWithWall();
+    const bytes = await exported([
+      { type: "paragraph", content: [text("First."), citationNode(survey, SURVEY)] },
+      { type: "paragraph", content: [text("Second."), citationNode(survey, SURVEY)] },
+    ]);
+    const without = rewritePart(bytes, "word/document.xml", (xml) =>
+      xml.replace(/<w:r>(?:(?!<\/w:r>).)*<w:footnoteReference [^>]*\/>.*?<\/w:r>/s, ""),
+    );
+    expect(part(unzip(without), "word/document.xml")).not.toContain("w:footnoteReference");
+    const { client } = await reopened(without, null);
+    expect(wordReportOf(client.doc)?.citations).toMatchObject({ restored: 0, changed: 1 });
+    await core.close();
+  });
+
+  test("a restored Citation goes to the list at the end when the export puts them there", async () => {
+    const { core, exported, survey, reopened } = await setupWithWall();
+    const bytes = await exported([
+      { type: "paragraph", content: [text("First."), citationNode(survey, SURVEY)] },
+      { type: "paragraph", content: [text("Second."), citationNode(survey, SURVEY)] },
+      { type: "paragraph", content: [text("Uncited.")] },
+    ]);
+    const { mindId } = await reopened(bytes, null);
+    const listed = unzip((await exportDocx(core, mindId, { citationPlace: "list" })).data);
+    const document = part(listed, "word/document.xml");
+    expect(document).not.toContain("w:footnoteReference");
+    expect(document).not.toContain("NOTEREF");
+    expect(document.match(/\[1\]/g)).toHaveLength(3);
+    const footnotes = await exportDocx(core, mindId, { citationPlace: "footnotes" });
+    expect(Buffer.compare(bytes, Buffer.from(footnotes.data))).toBe(0);
+    await core.close();
+  });
+
+  test("a cross-reference is written anew when the bookmark it points at is deleted from the Note", async () => {
+    const { core, exported, survey, reopened } = await setupWithWall();
+    const bytes = await exported([
+      { type: "paragraph", content: [text("First."), citationNode(survey, SURVEY)] },
+      { type: "paragraph", content: [text("Second."), citationNode(survey, SURVEY)] },
+    ]);
+    const { client, mindId } = await reopened(bytes, null);
+    editMind(client, ([first, ...rest]) => [
+      { ...first, content: (first?.content ?? []).filter((n) => n.type !== WORD_ATOM_NODE) },
+      ...rest,
+    ]);
+    const document = part(unzip((await exportDocx(core, mindId)).data), "word/document.xml");
+    const names = new Set([...document.matchAll(/w:name="([^"]+)"/g)].map(([, name]) => name));
+    for (const [, target] of document.matchAll(/NOTEREF ([^\s<\\]+)/g)) {
+      expect(names).toContain(target);
+    }
+    expect(document.match(/<w:footnoteReference |NOTEREF /g)).toHaveLength(2);
     await core.close();
   });
 });

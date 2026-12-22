@@ -4,7 +4,8 @@
  * Resolution rules:
  * - A footnote or `NOTEREF` wrapped in a known `_im_<16 hex>` bookmark restores when
  *   its footnote text matches the exported text character for character; an edited
- *   footnote, one edited with tracked changes on too, keeps its words and counts as changed.
+ *   footnote, one edited with tracked changes on too, keeps its words and counts as changed,
+ *   and so does a `NOTEREF` whose footnote is gone.
  * - A mark naming a Document the new Note may not read, for one of its Citations or their
  *   verdicts, stays the footnote it is, all of it, and counts as out of reach.
  * - An unknown `_im_<16 hex>` bookmark around a footnote or `NOTEREF` stays as is and
@@ -219,7 +220,6 @@ export function restoreWordCitations(
       candidate.kind === "footnote"
         ? candidate.text
         : refTargetText.get(candidate.targetRef?.toLowerCase() ?? "");
-    if (text === undefined) continue;
     if (text !== row.expectedText) {
       changed++;
       continue;

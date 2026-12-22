@@ -6,10 +6,12 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { parseQuotedWordsCheck } from "../../shared/citations";
+import { textForWord } from "../../shared/escaping";
 import { parseLocation } from "../../shared/locations";
 import { isRecord } from "../../shared/record";
 import { sorted } from "../../shared/wordFiles";
 import type { CitationAttributes, CitationCheck, CitationCheckReason } from "../api";
+import type { Logger } from "../logger";
 import type { Database } from "../storage";
 import { bookmarked, type WordIds } from "./wordml";
 
@@ -19,9 +21,9 @@ export const isCitationBookmark = (name: string): boolean => CITATION_BOOKMARK_R
 
 export const normalizeCitationBookmark = (name: string): string => name.toLowerCase();
 
-/** Exact footnote text with line endings and outer spaces normalized; inner edits still differ. */
+/** Exact footnote text as Word holds it, line endings and outer spaces normalized; inner edits still differ. */
 export const normalizeWordFootnoteText = (text: string): string =>
-  text.replace(/\r\n?/g, "\n").trim();
+  textForWord(text).replace(/\r\n?/g, "\n").trim();
 
 const CHECKS: ReadonlySet<string> = new Set<CitationCheck>([
   "checking",
@@ -138,7 +140,10 @@ export interface WordCitationTracker extends WordCitationMarkAllocator {
     expectedText: string,
     citations: readonly CitationAttributes[],
   ): void;
-  /** Persists any newly allocated or adopted rows once the file is written, unless the Note is gone for good. */
+  /**
+   * Persists any newly allocated or adopted rows once the file is written, unless the Note is gone
+   * for good. Never throws: a refused write is logged, and the file's new marks read as unknown.
+   */
   commit(): void;
 }
 
@@ -180,6 +185,7 @@ export function createWordCitationTracker(
   db: Database,
   mindId: string,
   now: () => string,
+  log: Logger,
   reserved: Iterable<string> = [],
 ): WordCitationTracker {
   const existingRows = db.all<{ bookmark: string; expected_text: string; citations_json: string }>(
@@ -241,22 +247,30 @@ export function createWordCitationTracker(
     commit() {
       if (pending.size === 0) return;
       const at = now();
-      db.transaction(() => {
-        if (!db.get("SELECT 1 FROM minds WHERE id = ? AND purged_at IS NULL", [mindId])) return;
-        for (const row of pending.values()) {
-          db.run(
-            `INSERT INTO word_export_citations
-               (id, mind_id, bookmark, expected_text, citations_json, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(mind_id, bookmark) DO UPDATE SET
-               expected_text = excluded.expected_text,
-               citations_json = excluded.citations_json,
-               updated_at = excluded.updated_at,
-               deleted_at = NULL`,
-            [randomUUID(), mindId, row.bookmark, row.expectedText, row.citationsJson, at, at],
-          );
-        }
-      });
+      try {
+        db.transaction(() => {
+          if (!db.get("SELECT 1 FROM minds WHERE id = ? AND purged_at IS NULL", [mindId])) return;
+          for (const row of pending.values()) {
+            db.run(
+              `INSERT INTO word_export_citations
+                 (id, mind_id, bookmark, expected_text, citations_json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(mind_id, bookmark) DO UPDATE SET
+                 expected_text = excluded.expected_text,
+                 citations_json = excluded.citations_json,
+                 updated_at = excluded.updated_at,
+                 deleted_at = NULL`,
+              [randomUUID(), mindId, row.bookmark, row.expectedText, row.citationsJson, at, at],
+            );
+          }
+        });
+      } catch (error) {
+        log.error("export.citationMarksNotSaved", {
+          mindId,
+          marks: pending.size,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
     },
   };
 }

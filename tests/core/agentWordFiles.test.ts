@@ -1360,6 +1360,42 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     expect(rememberedMarks(dataDir)).toBe(1);
   });
 
+  // protects=an agent's Word file is saved when the database refuses the record of its Citations (#109); fails_when=a full disk or a locked database makes save_as_word fail or say so to the agent
+  it("saves a Note's Word file when the database refuses the record of its Citations", async () => {
+    const { core, coast, writer, dataDir } = await started([]);
+    const [ledger] = await addAndProcess(core, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "Ledger.md",
+        "# Ledger\n\nThe ledger shows 9,931 crowns.\n",
+      ),
+    ]);
+    if (!ledger) throw new Error("The ledger wasn't added.");
+    await core.assignDocumentGroup(ledger.id, coast.id);
+    await core.setOutputLocation(await createSourceFolder());
+    const mind = await core.createMind({ title: "Office memo", folderId: coast.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        content: [
+          text("The ledger shows 9,931 crowns"),
+          citation(ledger, "The ledger shows 9,931 crowns."),
+        ],
+      },
+    ]);
+    await client.settled();
+    queryDatabase(
+      dataDir,
+      `CREATE TRIGGER refuse_marks BEFORE INSERT ON word_export_citations
+       BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`,
+    );
+    const agent = await connectLegacyAgent(writer.launch);
+    const saved = structured<Saved>(await save(agent, { mindId: mind.id }));
+    expect(partsOf(await savedFile(saved)).footnotes).toEqual([expect.stringContaining("Ledger")]);
+    expect(rememberedMarks(dataDir)).toBe(0);
+  });
+
   // protects=a file Citation whose quote isn't found in its Document no longer names that Document once the User stopped sharing it while the file's check ran (#4080); fails_when=save_as_word reports the unshared Document's name for the Citation it couldn't place
   it("withholds the Document a failed file Citation names once it left the agent's reach during the check", async () => {
     const held = gate();

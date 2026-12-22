@@ -85,9 +85,12 @@ interface BaseMarkInfo {
 function indexBaseMarks(base: WordDocument): {
   marks: Map<string, BaseMarkInfo>;
   refToFootnoteSource: Map<string, string>;
+  /** Each bookmark's start and end, by its name in lower case. */
+  refBookmarkAtoms: Map<string, string[]>;
 } {
   const marks = new Map<string, BaseMarkInfo>();
   const refToFootnoteSource = new Map<string, string>();
+  const refBookmarkAtoms = new Map<string, string[]>();
   const refText = new Map<string, string>();
   const noterefs: { source: string; imBookmark: string | null; targetRef: string | null }[] = [];
   const open: { id: string; name: string }[] = [];
@@ -101,10 +104,14 @@ function indexBaseMarks(base: WordDocument): {
           const id = el?.attrs["w:id"];
           if (el?.name === "w:bookmarkStart" && id !== undefined) {
             const name = el.attrs["w:name"];
-            if (name) open.push({ id, name });
+            if (name) {
+              open.push({ id, name });
+              refBookmarkAtoms.set(name.toLowerCase(), [atom.source]);
+            }
           } else if (el?.name === "w:bookmarkEnd" && id !== undefined) {
             const at = open.findLastIndex((entry) => entry.id === id);
-            if (at >= 0) open.splice(at, 1);
+            const [closed] = at >= 0 ? open.splice(at, 1) : [];
+            if (closed) refBookmarkAtoms.get(closed.name.toLowerCase())?.push(atom.source);
           }
         } else if (atom.kind === "field" && atom.info?.field === "NOTEREF" && atom.source) {
           const im = open.findLast((entry) => isCitationBookmark(entry.name));
@@ -150,23 +157,26 @@ function indexBaseMarks(base: WordDocument): {
       expectedText: text,
     });
   }
-  return { marks, refToFootnoteSource };
+  return { marks, refToFootnoteSource, refBookmarkAtoms };
 }
 
 /**
  * Annotates untouched restored `CITATION_NODE`s in `current` so `AtomPlan`,
  * `notesSplices`, and `DocumentPatch` keep their original XML marks byte for byte.
- * Also returns paragraphs whose `NOTEREF` Citation lost its target footnote and must
- * be rewritten so no dangling `NOTEREF` stays in the file.
+ * Also returns paragraphs to rewrite: those whose `NOTEREF` Citation lost its target
+ * footnote or that footnote's bookmark, so no dangling `NOTEREF` stays in the file, and
+ * with Citations `listed` at the end, all that hold one, so none stays a footnote.
  */
 export function annotateKeptCitations(
   doc: Y.Doc,
   base: WordDocument,
   current: readonly NodeJSON[],
   yOf: ReadonlyMap<NodeJSON, Y.XmlElement>,
+  listed: boolean,
 ): { kept: KeptCitationMark[]; forceRewrite: Set<NodeJSON> } {
   const candidates: (KeptCitationMark & { owner: NodeJSON | null })[] = [];
   const keptFootnoteSources = new Set<string>();
+  const keptBookmarks = new Set<string>();
 
   const intact = (node: NodeJSON) => {
     if (node.type !== CITATION_NODE) return null;
@@ -190,6 +200,8 @@ export function annotateKeptCitations(
       const node = nodes[index];
       if (!node) continue;
       if (node.type !== CITATION_NODE) {
+        const atom = node.type === WORD_ATOM_NODE ? readWordAtom(node.attrs ?? {}) : null;
+        if (atom?.kind === "bookmark" && atom.source) keptBookmarks.add(atom.source);
         const nextOwner = node.type === "paragraph" || node.type === "heading" ? node : owner;
         if (node.content) scan(node.content, nextOwner);
         continue;
@@ -231,14 +243,21 @@ export function annotateKeptCitations(
   const forceRewrite = new Set<NodeJSON>();
   if (candidates.length === 0) return { kept: [], forceRewrite };
 
-  // A NOTEREF stays kept only while the footnote it refers to is also kept (no dangling NOTEREF).
-  const { refToFootnoteSource } = indexBaseMarks(base);
+  if (listed) {
+    for (const { owner } of candidates) if (owner) forceRewrite.add(owner);
+    return { kept: [], forceRewrite };
+  }
+
+  // A NOTEREF stays kept only while the footnote it refers to and its bookmark are (no dangling NOTEREF).
+  const { refToFootnoteSource, refBookmarkAtoms } = indexBaseMarks(base);
   const kept: KeptCitationMark[] = [];
   for (const candidate of candidates) {
     if (candidate.kind === "field") {
       const targetRef = noterefTargetBookmark(base, candidate.source);
-      const primary = targetRef ? refToFootnoteSource.get(targetRef.toLowerCase()) : undefined;
-      if (!primary || !keptFootnoteSources.has(primary)) {
+      const ref = targetRef?.toLowerCase() ?? "";
+      const primary = refToFootnoteSource.get(ref);
+      const bookmarked = refBookmarkAtoms.get(ref)?.every((atom) => keptBookmarks.has(atom));
+      if (!primary || !keptFootnoteSources.has(primary) || !bookmarked) {
         if (candidate.owner) forceRewrite.add(candidate.owner);
         continue;
       }

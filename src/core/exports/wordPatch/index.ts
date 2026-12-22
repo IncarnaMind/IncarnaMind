@@ -236,7 +236,13 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     );
     return before.length !== now.size || before.some(([key]) => !now.has(key));
   };
-  const { kept: keptCitations, forceRewrite } = annotateKeptCitations(doc, base, current, yOf);
+  const { kept: keptCitations, forceRewrite } = annotateKeptCitations(
+    doc,
+    base,
+    current,
+    yOf,
+    input.listed,
+  );
   const editedNodes = new Map<NodeJSON, boolean>();
   const edited = (node: NodeJSON) => {
     const known = editedNodes.get(node);

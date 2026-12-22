@@ -223,9 +223,11 @@ export async function styleCitations(
         unverified: cluster.citations.some((citation) => citation.footnote.unverified),
         // A note style says who checked a source in its note, any other under its reference.
         ...(note && checked.length > 0 && { checked }),
-        ...(note && {
-          citations: cluster.citations.flatMap((c) => (c.citation ? [c.citation] : [])),
-        }),
+        // A source named only by its Folder has no Citation to bring back, so its whole note stays text (#109).
+        ...(note &&
+          cluster.citations.every((c) => c.citation) && {
+            citations: cluster.citations.flatMap((c) => (c.citation ? [c.citation] : [])),
+          }),
         of: cluster.citations
           .map(
             (c) => `${c.work.documentId ?? ""}\n${c.work.contentHash ?? ""}\n${c.footnote.source}`,

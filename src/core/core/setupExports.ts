@@ -100,7 +100,7 @@ export function setupExports(ctx: Stage12) {
     hasWall: (mindId) => hasWallOutside(mindId),
     wordCitationTracker: (mindId, reserved) =>
       ctx.db.get("SELECT 1 FROM minds WHERE id = ? AND deleted_at IS NULL", [mindId])
-        ? createWordCitationTracker(ctx.db, mindId, now, reserved)
+        ? createWordCitationTracker(ctx.db, mindId, now, adapters.log ?? silentLogger, reserved)
         : null,
     log: adapters.log ?? silentLogger,
     now,
