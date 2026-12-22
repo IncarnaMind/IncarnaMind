@@ -9,15 +9,14 @@ import * as Y from "yjs";
 import { tableShownIn } from "../../shared/analysisTables";
 import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
+import { readClaimChange } from "../../shared/claimChange";
 import {
-  type ClaimCheckShown,
   checkedSentence,
   checkJudges,
   inheritJudgeIdentity,
   isUserLibraryCheck,
   type SentenceResult,
   sentenceResultOf,
-  workedOutOf,
 } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
 import {
@@ -29,7 +28,6 @@ import {
   partVerdictWord,
   sentencePartRows,
   sentenceReasonText,
-  unsupportedReasonText,
 } from "../../shared/claimReason";
 import { withoutTitles } from "../../shared/deckTitles";
 import { keptBinding } from "../../shared/figureRuns";
@@ -48,7 +46,6 @@ import {
   emptyHealth,
 } from "../../shared/noteHealth";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
-import { workingAddsUp } from "../../shared/plainFigures";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
 import {
@@ -84,6 +81,7 @@ import {
   CHART_NODE,
   type CitationAttributes,
   type CitationCheck,
+  type ClaimChange,
   type ClaimCheckAttributes,
   type ClaimCheckFailure,
   type ClaimCheckPart,
@@ -105,6 +103,7 @@ import { asRecorded, foundAgainst } from "./keptSentences";
 import { markReadSet } from "./markReadSet";
 import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
 import { gateReplacedQuotes } from "./replacedWall";
+import { shownWorkedOut, soleSentenceSays } from "./says";
 import {
   candidatesOfPart,
   canShowPassage,
@@ -183,6 +182,10 @@ export type SentenceItem = RecordItemFields & {
   reason: ClaimCheckFailure | null;
   /** The row of the Note's check card that counts it (#3453), by the rule its page counts by; null when none does. */
   row: CheckRow | null;
+  /** The Block it stands in; null when that has no id. */
+  blockId?: string | null;
+  /** What its check says to write instead; none where any Document it rests on is kept from the reader. */
+  change?: ClaimChange;
   /** The Passage the check judged it on, as the mark keeps it; null when none backs it. */
   judgedOn: Partial<CitationAttributes> | null;
   /** Further Passages the check rested on beyond `evidence`, each gated by reach and walling. */
@@ -419,22 +422,6 @@ function partCheckOf(
   return { model: model(providerId, modelId, agent), at };
 }
 
-/**
- * A Part's working line is shown in the record only when its arithmetic adds up over the quotes
- * of the Passages the record shows for that Part; otherwise it is withheld so figures from an
- * unstored walled Passage cannot enter the record (#3973).
- */
-function shownWorkedOut(
-  part: ClaimCheckPart,
-  evidence: RecordDocument | null,
-  moreEvidence: readonly RecordDocument[],
-): string | null {
-  const worked = workedOutOf(part);
-  if (worked === null) return null;
-  const quotes = [evidence, ...moreEvidence].flatMap((doc) => (doc?.quote ? [doc.quote] : []));
-  return workingAddsUp(worked, quotes) === true ? worked : null;
-}
-
 function buildPartItem(
   part: ClaimCheckPart,
   label: string | null,
@@ -507,63 +494,6 @@ function buildPartItem(
   };
 }
 
-function soleSentenceSays(
-  check: ClaimCheckAttributes,
-  shown: ClaimCheckShown,
-  result: SentenceResult,
-  solePart: ClaimCheckPart | null,
-  hasStoredPassages: boolean,
-  evidence: RecordDocument | null,
-  moreEvidence: readonly RecordDocument[],
-  sources: Pick<RecordSources, "t" | "language">,
-  gate: WallGate,
-  hasReplaced: boolean,
-): string | null {
-  if (shown.state === "not-checked") {
-    const gatedCheck =
-      shown.reason === "outside-scope"
-        ? {
-            ...check,
-            detail: gateOutsideScopeDetail(
-              shown.reason,
-              check.detail,
-              check.detailDocumentId,
-              gate,
-            ),
-          }
-        : check;
-    return sentenceReasonText(sources.t, sources.language, shown, gatedCheck);
-  }
-  if (result === "supported") return hasReplaced ? check.says : null;
-  if (result === "contradicted") {
-    return (
-      check.says ??
-      (solePart
-        ? (partReasonText(sources.t, sources.language, solePart) ??
-          shownWorkedOut(solePart, evidence, moreEvidence))
-        : null)
-    );
-  }
-  if (result === "unsupported" || result === "notFound" || result === "ownView") {
-    const fromPart =
-      solePart && solePart.verdict === "unsupported"
-        ? partReasonText(sources.t, sources.language, solePart)
-        : null;
-    return (
-      fromPart ??
-      unsupportedReasonText(
-        sources.t,
-        sources.language,
-        check.unsupported,
-        result === "ownView",
-        hasStoredPassages,
-      ) ??
-      check.says
-    );
-  }
-  return check.says;
-}
-
 /**
  * A sentence as the record lists it: the record is a file that leaves the app, so an outside
  * agent's brackets read as written (#352).
@@ -577,13 +507,13 @@ function topOf(fragment: Y.XmlFragment, element: Y.XmlElement): Y.XmlElement {
   return top.parent === fragment ? top : element;
 }
 
-const idOf = (element: Y.XmlElement): string | null => {
+const blockIdOf = (element: Y.XmlElement): string | null => {
   const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
   return typeof id === "string" && id !== "" ? id : null;
 };
 
 function blockOrigin(fragment: Y.XmlFragment, top: Y.XmlElement): TextOrigin | null {
-  const id = idOf(top);
+  const id = blockIdOf(top);
   if (fragment.doc && id !== null && textOriginOf(fragment.doc, id) !== null) return "other";
   return top.nodeName === ANSWER_BLOCK ? "ai" : null;
 }
@@ -851,19 +781,18 @@ export function readRecord(sources: RecordSources): {
     }
     if (shown.state === "not-checked" && shown.reason === "no-text" && evidence)
       evidence = { ...evidence, quote: null };
+    const isWithheld = hasWalled || hasOutsideReach || hasGoneUnderWall || unproven;
     const canShowToCite =
       !staleForReach && toCite !== null && canShowPassage(toCite.passage, gate, staleForReach);
     const toCiteOutcome = toCite !== null ? gate.checkCitation(toCite.passage) : null;
     const toCiteWalled =
-      hasWalled ||
-      hasOutsideReach ||
-      hasGoneUnderWall ||
-      unproven ||
+      isWithheld ||
       (toCiteOutcome !== null &&
         (toCiteOutcome.walledFolder !== null ||
           toCiteOutcome.outsideReach ||
           toCiteOutcome.goneUnderWall));
     const readSet = markReadSet(fragment.doc, check, documents, fixedNoReading);
+    const change = row === "look" && !isWithheld ? readClaimChange(check.change) : null;
     sentences.push({
       kind: "sentence",
       text: recordSentence(sentence),
@@ -877,6 +806,8 @@ export function readRecord(sources: RecordSources): {
       ...(readSet.documentIds.length > 0 && { readDocumentIds: readSet.documentIds }),
       ...(readSet.unknown && { readSetUnknown: true as const }),
       row,
+      blockId: blockIdOf(element),
+      ...(change && { change }),
       toCite: canShowToCite
         ? {
             says: toCiteWalled ? null : toCite.part.says,

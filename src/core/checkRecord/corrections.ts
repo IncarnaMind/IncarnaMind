@@ -1,0 +1,179 @@
+/**
+ * A checked file's corrections as plain text (#4992), for whoever holds the file it was made from:
+ * each line that needs a look, where it stands, and what to write instead or what is wrong with it.
+ * It is written from the check record's reading, so a Document kept inside its Folder gives neither
+ * its name, its words nor the change (#4050).
+ */
+import * as Y from "yjs";
+import { formulaResults } from "../../shared/formulaResults";
+import { quotedName } from "../../shared/naming";
+import { unreadPictureParts, unreadPlacesParts } from "../../shared/unreadWords";
+import { verificationOf } from "../../shared/verification";
+import { type FilePlace, filePlacesOf } from "../answers/checks/filePlaces";
+import { workbookCellsOf } from "../answers/checks/standing";
+import { tableClaim, workbookCellHeadings } from "../answers/checks/verifyTables";
+import { BLOCK_ID_ATTRIBUTE, type ClaimChange, type DocumentKind } from "../api";
+import type { CheckRecord } from "./index";
+import { resultText, type Translator, translatorFor } from "./labels";
+import type { RecordDocument, SentenceItem } from "./read";
+
+export interface CorrectionsDependencies {
+  build(targetId: string): Promise<CheckRecord>;
+  read<T>(targetId: string, look: (blocks: Y.XmlFragment) => T): T;
+  kindOf(targetId: string): DocumentKind | undefined;
+}
+
+interface Entry {
+  /** Which of the file's lines it is about, counted from its start. */
+  at: number;
+  place: FilePlace | null;
+  lines: string[];
+}
+
+const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
+
+function placeText(place: FilePlace, t: Translator): string {
+  switch (place.kind) {
+    case "page":
+      return t("corrections.place.page", { page: place.page });
+    case "slide":
+      return t("corrections.place.slide", { slide: place.slide });
+    case "heading":
+      return t("corrections.place.heading", { heading: place.heading });
+    case "cell":
+      return place.cell === null
+        ? t("corrections.place.sheet", { sheet: place.sheet })
+        : t("corrections.place.cell", { sheet: place.sheet, cell: place.cell });
+  }
+}
+
+/** The whole sentence as it should read; the change alone where its words don't stand in it once. */
+function changeText(sentence: string, change: ClaimChange, t: Translator): string {
+  const at = sentence.indexOf(change.replace);
+  if (at >= 0 && at === sentence.lastIndexOf(change.replace)) {
+    const corrected = oneLine(
+      sentence.slice(0, at) + change.with + sentence.slice(at + change.replace.length),
+    );
+    if (corrected !== "") return t("corrections.write", { sentence: corrected });
+  }
+  const old = oneLine(change.replace);
+  return change.with.trim() === ""
+    ? t("corrections.takeOut", { old })
+    : t("corrections.replace", { old, new: oneLine(change.with) });
+}
+
+function wrongText(
+  result: string,
+  { says, evidence }: Pick<SentenceItem, "says" | "evidence">,
+  t: Translator,
+): string {
+  const why = says ?? (evidence?.quote ? quotedName(evidence.quote) : null);
+  return why === null ? result : t("corrections.says", { result, says: oneLine(why) });
+}
+
+function wrongLines(item: SentenceItem, t: Translator): string[] {
+  const wrong = item.parts?.filter((part) => !part.supported) ?? [];
+  if (wrong.length === 0) return [wrongText(resultText(item, t), item, t)];
+  return wrong.map((part) =>
+    wrongText(
+      t("corrections.part", { result: t(part.resultKey), part: oneLine(part.text) }),
+      part,
+      t,
+    ),
+  );
+}
+
+function sourceLines(item: SentenceItem, t: Translator): string[] {
+  const wrong = item.parts?.filter((part) => !part.supported) ?? [];
+  const read = [item, ...wrong].flatMap(({ evidence, moreEvidence = [] }): RecordDocument[] =>
+    evidence ? [evidence, ...moreEvidence] : moreEvidence,
+  );
+  const named = read.map(({ name, location }) =>
+    [name, location].filter(Boolean).join(t("export.citation.separator")),
+  );
+  return [...new Set(named)].map((source) => t("corrections.source", { source }));
+}
+
+export async function fileCorrections(
+  { build, read, kindOf }: CorrectionsDependencies,
+  targetId: string,
+): Promise<string> {
+  const record = await build(targetId);
+  const { language } = record;
+  const t = translatorFor(language);
+  const wrong = record.sentences.filter(({ row }) => row === "look");
+  const entries = read(targetId, (blocks): Entry[] => {
+    const verification = blocks.doc ? verificationOf(blocks.doc) : null;
+    const workbook = workbookCellsOf(verification);
+    const placeOf = filePlacesOf(blocks, kindOf(targetId), verification);
+    const lines = new Map<string, { element: Y.XmlElement; at: number }>();
+    for (const element of blocks.createTreeWalker(() => true)) {
+      if (!(element instanceof Y.XmlElement)) continue;
+      const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (typeof id === "string") lines.set(id, { element, at: lines.size });
+    }
+    const entryOf = (blockId: string | null | undefined, said: string[]): Entry => ({
+      at: lines.get(blockId ?? "")?.at ?? lines.size,
+      place: blockId ? placeOf(blockId) : null,
+      lines: said,
+    });
+    const sentenceOf = ({ blockId, text }: SentenceItem): string => {
+      const element = lines.get(blockId ?? "")?.element;
+      const row = element && tableClaim({ element, text }, workbook);
+      return oneLine(row && row !== "not-a-claim" ? row.claim : text);
+    };
+    const formulaCells = [
+      ...(verification?.workbook?.differs ?? []),
+      ...(verification?.workbook?.leftOut ?? []),
+    ];
+    const cellNames = Object.fromEntries(
+      formulaCells.flatMap(({ blockId }) => {
+        const element = lines.get(blockId)?.element;
+        const { row, column } = element ? workbookCellHeadings(element, workbook) : {};
+        const name = [row, column].filter(Boolean).join(" · ");
+        return name === "" ? [] : [[blockId, name]];
+      }),
+    );
+    return [
+      ...wrong.map((item) => {
+        const sentence = sentenceOf(item);
+        return entryOf(item.blockId, [
+          t("corrections.now", { sentence }),
+          ...(item.change ? [changeText(sentence, item.change, t)] : wrongLines(item, t)),
+          ...sourceLines(item, t),
+        ]);
+      }),
+      ...formulaResults({ cellNames, verification }, t, language).map((result) =>
+        entryOf(result.blockId, [oneLine(result.text)]),
+      ),
+    ].sort((a, b) => a.at - b.at);
+  });
+  return [
+    t("corrections.title", { name: record.mind }),
+    ...entries.map(({ place, lines }, index) => {
+      const [first = "", ...rest] = place ? [placeText(place, t), ...lines] : lines;
+      return [`${index + 1}. ${first}`, ...rest].join("\n");
+    }),
+    ...uncheckedLine(record, t),
+  ].join("\n\n");
+}
+
+/** What the check didn't look at, as its card names it. */
+function uncheckedLine(record: CheckRecord, t: Translator): string[] {
+  const { language, unreadPlaces, unreadPictures = 0 } = record;
+  const waiting =
+    record.notChecked +
+    record.sentences.filter(({ row }) => row === "toCheck" || row === "cantCheck").length;
+  const said = [
+    ...unreadPlacesParts({ ...(unreadPlaces && { unreadPlaces }) }, t, language),
+    ...unreadPictureParts(unreadPictures, t, language),
+    ...(waiting > 0
+      ? [
+          t(waiting === 1 ? "checks.row.notChecked.one" : "checks.row.notChecked", {
+            count: new Intl.NumberFormat(language).format(waiting),
+          }),
+        ]
+      : []),
+  ];
+  return said.length > 0 ? [said.join(" · ")] : [];
+}

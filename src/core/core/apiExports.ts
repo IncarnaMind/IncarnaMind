@@ -5,6 +5,7 @@ import { translate } from "../../shared/i18n";
 import { exportCheckCommentsOf } from "../answers/checks/fileCheckTargets";
 import type { CheckRecordFailure, CheckRecordFormat, SavedFile } from "../api";
 import { formatScheduleModel } from "../chatModelNames";
+import { fileCorrections } from "../checkRecord/corrections";
 import { createWallGate } from "../checkRecord/wallGate";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { figureScheduleBook } from "../exports/figureScheduleBook";
@@ -31,6 +32,7 @@ export function apiExports(
   | "setCheckComments"
   | "saveMindExport"
   | "saveCheckRecord"
+  | "fileCorrections"
   | "saveFigureScheduleExport"
   | "saveComparisonExport"
   | "saveComparisonCsvExport"
@@ -201,6 +203,15 @@ export function apiExports(
       );
       return { ...saved, ...counts, word, sentKept };
     },
+    fileCorrections: (targetId) =>
+      fileCorrections(
+        {
+          build: checkRecord.build,
+          read: checkTargets.peek,
+          kindOf: (id) => checkTargets.documentOf(id)?.kind,
+        },
+        targetId,
+      ),
     saveCheckRecord: async (mindId) => {
       const saved: { format: CheckRecordFormat; file: SavedFile }[] = [];
       const failures: CheckRecordFailure[] = [];

@@ -45,11 +45,14 @@ export const placeShown = (tab: string) =>
 export const needsLook = (mark: Result): boolean =>
   mark.state === "look" || mark.state === "contradicted";
 
-/** The next result after `checkId` that needs a look, in the file's order, round to the first. */
-export function nextToLook(marks: readonly Result[], checkId: string): Result | undefined {
+/** The others that need a look, in the file's order from the one after `checkId`, round to the first. */
+const othersToLook = (marks: readonly Result[], checkId: string): Result[] => {
   const at = marks.findIndex((mark) => mark.checkId === checkId);
-  return [...marks.slice(at + 1), ...marks.slice(0, Math.max(at, 0))].find(needsLook);
-}
+  return [...marks.slice(at + 1), ...marks.slice(0, Math.max(at, 0))].filter(needsLook);
+};
+
+export const nextToLook = (marks: readonly Result[], checkId: string): Result | undefined =>
+  othersToLook(marks, checkId)[0];
 
 /** What the sentence cards of a file's viewer offer. */
 export function useFileCard(
@@ -65,9 +68,16 @@ export function useFileCard(
     () => ({
       placeOf,
       keptInside: (documentId) => keptInsideName(walls, documentId, null),
-      next(checkId) {
-        const next = nextToLook(marks, checkId);
-        return next ? () => showClaim(tab, next.checkId) : null;
+      beside(checkId) {
+        const others = othersToLook(marks, checkId);
+        const next = others[0];
+        const previous = others.at(-1);
+        return next && previous
+          ? {
+              next: () => showClaim(tab, next.checkId),
+              previous: () => showClaim(tab, previous.checkId),
+            }
+          : null;
       },
       openIn:
         document.kind === "xlsx" && !oldVersion && canOpenExternally(document)
