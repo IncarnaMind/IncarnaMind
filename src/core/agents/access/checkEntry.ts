@@ -146,9 +146,7 @@ export function createCheckEntry(
         if (settled.kind === "problem") return done({ status: "failed", message });
         const { record, chosenCovered } = await reachedRecord(mind.id);
         notStopped(hears);
-        const { counts, ...results } = checkEnd(record, chosenCovered);
-        const { canBeCited, supported, ...otherCounts } = counts;
-        const end = { ...results, counts: { ...otherCounts, supported: supported + canBeCited } };
+        const end = checkEnd(record, chosenCovered);
         const omitted = omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false);
         if (settled.end.outcome === "landed") {
           return done({

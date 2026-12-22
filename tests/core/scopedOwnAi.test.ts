@@ -582,9 +582,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         expect(env.turns[1]?.state, env.turns[1]?.problem ?? "").toBe("landed");
 
         expect(reportedResults[0]).toMatchObject({
-          counts: files
-            ? { supported: 0, needLook: 0, notChecked: 0, canBeCited: 2, ownViews: 0 }
-            : { supported: 2, needLook: 0, notChecked: 0, canBeCited: 0, ownViews: 0 },
+          counts: files ? { canBeCited: 2 } : { supported: 2 },
           next: translate("en", "agents.check.counted"),
         });
 
@@ -604,13 +602,17 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         const rows = checkRows(health);
         const rowCount = (name: CheckRow) =>
           rows.find((each) => each.row === name)?.places.length ?? 0;
-        expect(reportedResults[0]?.counts).toEqual({
-          supported: rowCount("supported"),
-          needLook: rowCount("look"),
-          notChecked: rowCount("toCheck") + rowCount("cantCheck"),
-          canBeCited: rowCount("notYetCited"),
-          ownViews: rowCount("ownViews"),
-        });
+        const nonZero = (counts: Record<string, number>) =>
+          Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
+        expect(reportedResults[0]?.counts).toEqual(
+          nonZero({
+            supported: rowCount("supported"),
+            needLook: rowCount("look"),
+            notChecked: rowCount("toCheck") + rowCount("cantCheck"),
+            canBeCited: rowCount("notYetCited"),
+            ownViews: rowCount("ownViews"),
+          }),
+        );
       } finally {
         await env.stop();
       }
@@ -1259,7 +1261,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
               },
             }),
           );
-          expect(rep.counts).toMatchObject({ canBeCited: 1, notChecked: 0 });
+          expect(rep.counts).toEqual({ canBeCited: 1 });
           // Check record reports the actual narrowed subset (Harbor-A / Harbor-B), never "All Documents".
           const outDir = await createTempDataFolder();
           await env.core.setOutputLocation(outDir);
@@ -1281,7 +1283,10 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         const started = await env.core.askInNote({ mindId: mind.id, words: "Check this note." });
         expect(started.kind).toBe("started");
         await env.waitForTurn(1);
-        expect(reported).toMatchObject({ counts: { canBeCited: 1, notChecked: 0 } });
+        expect(reported).toMatchObject({ counts: { canBeCited: 1 } });
+        expect((reported as unknown as { counts?: Record<string, number> })?.counts).toEqual({
+          canBeCited: 1,
+        });
       } finally {
         await env.stop();
       }
@@ -1381,7 +1386,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
 
         await env.core.askInNote({ mindId: deletedNote.id, words: "Check partial deleted." });
         await env.waitForTurn(1);
-        expect(seen.reports[0]?.counts).toMatchObject({ canBeCited: 1, notChecked: 0 });
+        expect(seen.reports[0]?.counts).toEqual({ canBeCited: 1 });
         expect(seen.reports[0]?.next).toContain(
           "Some Documents in this note’s Search scope weren’t searched.",
         );
@@ -1429,7 +1434,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         await writeClaim(walledNote.id);
         await env.core.askInNote({ mindId: walledNote.id, words: "Check partial walled." });
         await env.waitForTurn(4);
-        expect(seen.reports[1]?.counts).toMatchObject({ canBeCited: 1, notChecked: 0 });
+        expect(seen.reports[1]?.counts).toEqual({ canBeCited: 1 });
         expect(seen.reports[1]?.next).toContain(
           "Some Documents in this note’s Search scope weren’t searched.",
         );
@@ -2048,7 +2053,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
             },
           }),
         );
-        expect(rep.counts).toMatchObject({ canBeCited: 1, notChecked: 0 });
+        expect(rep.counts).toEqual({ canBeCited: 1 });
 
         // Still covering Harbor + Desert -> mark is within reach (canBeCited: 1, notChecked: 0).
         const stillWide = structured<{
@@ -2061,7 +2066,8 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
           }),
         );
         expect(stillWide.sentences).toHaveLength(0);
-        expect(stillWide.checked).toMatchObject({ canBeCited: 1, notChecked: 0 });
+        expect(stillWide.checked).toMatchObject({ canBeCited: 1 });
+        expect(stillWide.checked?.notChecked).toBeUndefined();
 
         // Remove Desert from the pairing -> mark's scope.searched now exceeds reach -> verdict is
         // masked as notChecked: 1, canBeCited: 0 (fails if isMarkScopeBeyondReach ignores searched).
@@ -2078,7 +2084,8 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
           }),
         );
         expect(nowNarrow.sentences).toHaveLength(0);
-        expect(nowNarrow.checked).toMatchObject({ canBeCited: 0, notChecked: 1 });
+        expect(nowNarrow.checked).toMatchObject({ notChecked: 1 });
+        expect(nowNarrow.checked?.canBeCited).toBeUndefined();
       } finally {
         await agent.close();
       }

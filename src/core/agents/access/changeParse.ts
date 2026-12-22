@@ -1,5 +1,6 @@
 import type * as Y from "yjs";
 import type { MessageKey } from "../../../shared/i18n/types";
+import { unescapeTableCell } from "../../../shared/markdownTables";
 import { plainText } from "../../../shared/plainText";
 import {
   addsOnly,
@@ -9,6 +10,7 @@ import {
   NODE_CHARACTER,
 } from "../../../shared/proposals";
 import type { ChangeNotKept } from "../../answers/checks/judgedOutside";
+import { unescapeNames, unescapeOpening } from "../../edits/prompt";
 import { isRecord } from "../../errors";
 import type { Language } from "../../language";
 import { callMarkupIn } from "../../tools/callMarkup";
@@ -17,7 +19,14 @@ import { CITATION_TOKEN } from "../citations";
 import { type AskedChange, PARAGRAPH_NAME, type Say } from "../noteWritePlace";
 import { InvalidNoteWrite, invalidNoteWrite } from "../noteWriteRefusal";
 import { inlinePictureChars } from "../pictures";
-import { HANDLE, type NamedChange, type NamedNote, type TakenOut } from "../proposals";
+import {
+  HANDLE,
+  type NamedChange,
+  type NamedNote,
+  type TakenOut,
+  tableChangesIn,
+} from "../proposals";
+import type { OwnProposals } from "../reviseProposal";
 import { MAX_CHANGE_CHARS, MAX_CHANGES } from "./constants";
 import type { ChangeCounts } from "./noteTypes";
 import { clip } from "./text";
@@ -178,12 +187,12 @@ export function parseChanges(
 
 /**
  * A paragraph's words as plain text, as the window reads a Block for a selection
- * (src/renderer/src/ownAiInNote.ts): no Markdown, a line break as a space, and each Citation or
- * footnote as one mark, so a change that drops one is a change there.
+ * (src/renderer/src/noteAskSelection.ts): no Markdown, a line break as a space, and each Citation
+ * or footnote as one mark, so a change that drops one is a change there.
  */
 const plainWords = (markdown: string) =>
   plainText(
-    markdown
+    unescapeNames(unescapeOpening(markdown))
       .replace(/\\\n/g, "\n")
       .replace(CITATION_TOKEN, NODE_CHARACTER)
       .replace(HANDLE, NODE_CHARACTER),
@@ -203,6 +212,14 @@ function insideSelection(
   selection: readonly SelectedInBlock[],
 ): boolean {
   const selected = new Map(selection.map((each) => [each.blockId, each]));
+  const inTable = new Set<number>();
+  for (const table of note.tables.values()) {
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        for (const index of cell.at) inTable.add(index);
+      }
+    }
+  }
   return placed.every((change) => {
     if (change.kind === "add") return false;
     const paragraph = note.paragraphs[change.at];
@@ -213,7 +230,7 @@ function insideSelection(
     const was = plainWords(paragraph.text);
     if (!was.startsWith(before) || !was.endsWith(after)) return false;
     if (change.kind === "remove") return before === "" && after === "";
-    const now = plainWords(change.text);
+    const now = plainWords(inTable.has(change.at) ? unescapeTableCell(change.text) : change.text);
     const words = { before: before.trimEnd(), after: after.trimStart() };
     return (
       now.length >= words.before.length + words.after.length &&
@@ -228,10 +245,22 @@ export function askedChangeApplies(
   front: { selection: readonly SelectedInBlock[] | null } | null,
   placed: readonly NamedChange[],
   note: NamedNote,
+  blocks?: Y.XmlFragment,
+  own?: OwnProposals,
 ): boolean {
-  return (
-    front !== null && (front.selection === null || insideSelection(placed, note, front.selection))
-  );
+  if (front === null) return false;
+  if (front.selection === null) return true;
+  let effective = placed;
+  if (blocks !== undefined && note.tables.size > 0) {
+    try {
+      const tabled = tableChangesIn(blocks, note, placed, own);
+      if (tabled.tables.length > 0 || tabled.changes.length === 0) return false;
+      effective = tabled.changes;
+    } catch {
+      return false;
+    }
+  }
+  return insideSelection(effective, note, front.selection);
 }
 
 const NONE_COUNTED: ChangeCounts = {

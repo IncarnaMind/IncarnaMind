@@ -34,11 +34,8 @@
       "unreported": [],
       "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own. Its marks are on the note; reply in one short line with these numbers and anything that needs a look, unless the User asked for more.",
       "counts": {
-        "supported": 0,
         "needLook": 1,
-        "notChecked": 0,
-        "canBeCited": 1,
-        "ownViews": 0
+        "canBeCited": 1
       },
       "toLook": [
         {
@@ -488,11 +485,8 @@
       "unreported": [],
       "next": "#9d42ef099dd6144d (463)",
       "counts": {
-        "supported": 0,
         "needLook": 1,
-        "notChecked": 0,
-        "canBeCited": 2,
-        "ownViews": 0
+        "canBeCited": 2
       },
       "toLook": [
         {
@@ -805,11 +799,8 @@
         "models": [
           "Claude Code, 3 sentence checks"
         ],
-        "supported": 0,
         "needLook": 1,
-        "notChecked": 0,
         "canBeCited": 2,
-        "ownViews": 0,
         "claims": [
           {
             "sentence": "The harbour wall is 12 metres high.",

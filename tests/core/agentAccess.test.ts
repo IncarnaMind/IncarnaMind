@@ -141,8 +141,11 @@ describe("check_this_note (#4036)", () => {
       userJoined: false,
       joinByUser: () => undefined,
       result: run.promise,
+      settled: () => undefined,
+      pairing: () => undefined,
       progress: () => ({ done: 120, total: 500 }),
       watch: () => () => undefined,
+      watchPairing: () => () => undefined,
       stop: () => undefined,
     };
     const access = accessChecking(
@@ -196,8 +199,11 @@ describe("check_this_note (#4036)", () => {
       userJoined: false,
       joinByUser: () => undefined,
       result: Promise.resolve(landed),
+      settled: () => landed,
+      pairing: () => landed.pairing,
       progress: () => undefined,
       watch: () => () => undefined,
+      watchPairing: () => () => undefined,
       stop: () => undefined,
     });
     const access = accessChecking(
@@ -345,9 +351,7 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
     );
     expect(await wider.checkMind({ mindId: "note" })).toMatchObject({
       supported: 1,
-      needLook: 0,
       notChecked: 1,
-      canBeCited: 0,
       claims: [
         {
           sentence: "Spring tides come twice a month.",
@@ -420,15 +424,12 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
     const wider = await reportOn(ending([scoped(true), scoped(false)]));
     expect(wider.counts).toEqual({
       supported: 1,
-      needLook: 0,
       notChecked: 1,
-      canBeCited: 0,
-      ownViews: 0,
     });
     expect(wider.next).toBe(translate("en", "agents.check.countedUnseen.one"));
 
     const own = await reportOn(ending([scoped(false)]));
-    expect(own.counts).toMatchObject({ supported: 1, notChecked: 0 });
+    expect(own.counts).toEqual({ supported: 1 });
     expect(own.next).toBe(translate("en", "agents.check.counted"));
   });
 
@@ -494,16 +495,12 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
     });
     expect(reportedWithin.counts).toEqual({
       supported: 2,
-      needLook: 0,
-      notChecked: 0,
-      canBeCited: 0,
-      ownViews: 0,
     });
     expect(reportedWithin.next).toBe(translate("en", "agents.check.counted"));
     expect(await within.checkMind({ mindId: "note" })).toMatchObject({
       supported: 2,
-      notChecked: 0,
     });
+    expect((await within.checkMind({ mindId: "note" })).notChecked).toBeUndefined();
 
     const outside = makeAccess(false);
     const { task: t2 } = await outside.checkMindYourself({ mindId: "note" });
@@ -513,17 +510,13 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
       results: [{ n: 1, verdict: "supported", cites: [] }],
     });
     expect(reportedOutside.counts).toEqual({
-      supported: 0,
-      needLook: 0,
       notChecked: 2,
-      canBeCited: 0,
-      ownViews: 0,
     });
     expect(reportedOutside.next).toBe(
       translate("en", "agents.check.countedUnseen.other", { count: 2 }),
     );
-    expect(await outside.checkMind({ mindId: "note" })).toMatchObject({
-      supported: 0,
+    const outsideChecked = await outside.checkMind({ mindId: "note" });
+    expect(outsideChecked).toMatchObject({
       notChecked: 2,
       claims: expect.arrayContaining([
         expect.objectContaining({
@@ -533,6 +526,7 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
         }),
       ]),
     });
+    expect(outsideChecked.supported).toBeUndefined();
   });
 
   // protects=a sentence the check found to be the writer's own view is counted as one, never as supported and never as a claim that needs a look (#3322); fails_when=it is listed among the claims to fix or counted as supported
@@ -711,12 +705,12 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
     );
     const checked = await access.checkMind({ mindId: "note" });
     expect(checked).toMatchObject({
-      supported: 0,
-      needLook: 0,
       notChecked: rows.length,
-      canBeCited: 0,
-      ownViews: 0,
     });
+    expect(checked.supported).toBeUndefined();
+    expect(checked.needLook).toBeUndefined();
+    expect(checked.canBeCited).toBeUndefined();
+    expect(checked.ownViews).toBeUndefined();
     expect(
       checked.claims.map(({ group, result, reason, says, document, quote, cite }) => [
         group,
@@ -781,7 +775,9 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
 
     const checked = await access.checkMind({ mindId: "note" });
 
-    expect(checked).toMatchObject({ supported: 0, needLook: 0, notChecked: 1 });
+    expect(checked).toMatchObject({ notChecked: 1 });
+    expect(checked.supported).toBeUndefined();
+    expect(checked.needLook).toBeUndefined();
     expect(checked.claims).toEqual([
       {
         sentence: "Tides confirms all 3 files across Coast and Harbour.",
@@ -2273,7 +2269,8 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
     );
     const checked = await dropping.checkMind({ mindId: "note" });
     expect(reads).toEqual([["tides"], ["harbour"]]);
-    expect(checked).toMatchObject({ needLook: 0, claims: [] });
+    expect(checked).toMatchObject({ claims: [] });
+    expect(checked.needLook).toBeUndefined();
     expect(JSON.stringify(checked)).not.toContain("Tides says");
   });
 
@@ -2461,7 +2458,8 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
 
     const checked = await access.checkMind({ mindId: "note" });
     expect(seenLibVersions).toEqual([versionA, versionB]);
-    expect(checked).toMatchObject({ needLook: 0, claims: [] });
+    expect(checked).toMatchObject({ claims: [] });
+    expect(checked.needLook).toBeUndefined();
     expect(JSON.stringify(checked)).not.toContain("Old count from Before");
   });
 });

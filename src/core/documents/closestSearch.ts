@@ -8,7 +8,7 @@
  */
 import type { Database } from "../storage";
 import { countMatchedTerms, filterCloseVectorHits, isKeywordHitClose } from "./closestCloseness";
-import { keywordQuery, keywordTerms } from "./keywords";
+import { keywordQueryFromTerms, keywordTerms } from "./keywords";
 import {
   DOCUMENT_NAME_WEIGHT,
   distinctPassages,
@@ -221,7 +221,7 @@ export async function searchClosestPassages(deps: {
 
   const vector = await deps.localQueryVector(query);
   const terms = keywordTerms(query);
-  const match = keywordQuery(query);
+  const match = keywordQueryFromTerms(terms);
   const rawKeyword = match ? scopedKeywordCandidates(db, match, sqlScope) : [];
 
   const catalog = rawKeyword.length > 0 ? passageCatalog(db) : null;

@@ -69,7 +69,7 @@ import { waitOrAbort } from "./conversationLease";
 import { createConversationUserName } from "./conversationUserName";
 import { handedTitleOf } from "./handedFiles";
 import { flushDeferredSendNow } from "./heldEdit";
-import { isNewerVersionCheckEnd, recordConversationCheckReport } from "./newerVersionCheck";
+import { recordConversationCheckReport } from "./newerVersionCheck";
 import * as activeNoteConversation from "./noteActiveConversation";
 import { syncFixRequestInDb } from "./noteAskFix";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
@@ -182,6 +182,8 @@ import { createStartLimit, START_MS } from "./startLimit";
 import { createStreamedDrafts } from "./streamedDrafts";
 import { createTurnClosestPlaces } from "./turnClosestPlaces";
 import { settleUnsentWriteNotes } from "./unsentWriteNotes";
+import { createWholeCheckController } from "./wholeCheckController";
+import { settleCheckingStepsOnStartup } from "./wholeCheckStep";
 
 export type { OwnAiLiveMeeting } from "./noteRequestPrompt";
 export {
@@ -340,6 +342,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
        WHERE answer IS NULL AND deleted_at IS NULL`,
       [options.now()],
     );
+    settleCheckingStepsOnStartup(db, options.now());
   });
 
   const drafts = createStreamedDrafts((event) => options.drafted?.(event));
@@ -527,7 +530,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { unseenTurns, markSeen, mindIdOfTurn, turnForCheck, saveCheckDoc } = createStoredTurns({
     options,
     db,
-    running,
     lastEnded,
     get tellEndAgain() {
       return tellEndAgain;
@@ -1729,8 +1731,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const callStop = new AbortController();
     const callSignal = AbortSignal.any([signal, callStop.signal]);
     // The request its AI works on now: the first, then each sent meanwhile as its AI takes it; none
-    // between a request's end and the taking of the next (#3765). Widened with `as`, as this and
-    // `lastEnd` change in the callbacks below, which the compiler's narrowing doesn't follow.
+    // between a request's end and the taking of the next (#3765). Widened with `as`, as it
+    // changes in the callbacks below, which the compiler's narrowing doesn't follow.
     const initial = turn.live.usage();
     let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks(), turn.scope);
     latest.checkAtSend = turn.checkAtSend;
@@ -1841,6 +1843,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       },
       deliverCheck: () => grant.deliverPreloadedCheckTask,
       deliverNote: () => grant.deliverPreloadedNote,
+      cancelNote: (id) => grant.settlePreloadedNote?.(false, id),
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) => entry.mindId === mindId && turnFiles.sameScope(entry),
@@ -1862,7 +1865,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ...(noteAskPurpose.isMeetingNotesPurpose(turn.purpose) && { meetingNotes: true as const }),
       ...(liveInitialRevise && { reviseProposal: liveInitialRevise }),
     };
-    let lastEnd = null as NoteTurnEvent | null;
+    let lastEndTurnId: string | null = null;
+    const currentLastEnd = (): NoteTurnEvent | null => {
+      if (lastEndTurnId === null) return null;
+      const last = lastEnded.get(conversation.id);
+      return last && last.turnId === lastEndTurnId ? last : null;
+    };
     let lost: NoteTurnProblem | null = null;
     let answeredOn: string | null = null;
     const runSteps = createNoteRunSteps();
@@ -2130,43 +2138,26 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const p = of.wholeCheck?.pending ? of.wholeCheck.check.progress() : undefined;
       return p ? { kind: "checking", ...p } : null;
     };
-    const checkThisNote = (of: Taken, start: (mindId: string) => OwnAiNoteCheck) => {
-      if (of.wholeCheck) return of.wholeCheck.check;
-      const check = of.checkAtSend ?? start(mindId);
-      const watched = { check, pending: true };
-      of.wholeCheck = watched;
-      const unwatch = check.watch(() => {
-        if (current === of && of.wholeCheck === watched) {
-          heard();
-          tellWorking();
-        }
-      });
-      const onAbort = () => {
-        unwatch();
-        if (!check.userJoined || signal.reason === USER_STOP) check.stop();
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      void check.result.then((outcome) => {
-        watched.pending = false;
-        unwatch();
-        signal.removeEventListener("abort", onAbort);
-        if (current === of && of.wholeCheck === watched) {
-          if (isNewerVersionCheckEnd(outcome)) of.newerVersion = true;
-          if (outcome.kind === "complete" && outcome.end.outcome === "landed") {
-            of.landedOnNote = "checked";
-            if (of.activeCalls.length === 0) {
-              of.doing = { kind: "landed", what: "checked" };
-              tellWorking(0);
-            } else {
-              tellWorking();
-            }
-          } else {
-            tellWorking();
-          }
-        }
-      });
-      return check;
-    };
+    const wholeChecks = createWholeCheckController({
+      db,
+      conversationId: conversation.id,
+      mindId,
+      pairing,
+      signal,
+      lifetime: options.lifetime,
+      now: options.now,
+      ...(options.toJudge && { toJudge: options.toJudge }),
+      isCurrent: (of) => current === of,
+      isDeleting,
+      heard,
+      tellWorking,
+      shownSteps,
+      endTiming: runSteps.endTiming,
+      discardCall: runSteps.discardCall,
+      lastEnded,
+      ...(options.stepsChanged && { stepsChanged: options.stepsChanged }),
+      ...(options.changed && { changed: options.changed }),
+    });
     const keepsDoing = (of: Taken) =>
       of.doing?.kind === "background" ||
       of.doing?.kind === "compacting" ||
@@ -2282,6 +2273,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       newest?: string,
       incomplete = false,
     ) => {
+      grant.settlePreloadedNote?.(outcome.state === "landed", of.turnId);
       const trim = outcome.state !== "landed" || incomplete;
       const finalReply = shown(reply, trim);
       const finalNewest = newest !== undefined ? shown(newest, trim).trim() : undefined;
@@ -2365,7 +2357,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       of.checks.clear();
-      lastEnd = ended ?? told;
+      of.ended = true;
+      of.endedStopped = outcome.state === "stopped";
+      lastEndTurnId = of.turnId;
+      if (!ended && !isDeleting(conversation.id)) lastEnded.set(conversation.id, told);
     };
     // Requests whose AI took a later one while a call of theirs still ran, and their ends.
     const closingLater = new Set<Taken>();
@@ -2411,7 +2406,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             () => (signal.aborted ? before.written.trim() : ""),
           );
           close(before, outcome, reply, false, undefined, true);
-          grant.settlePreloadedNote?.(outcome.state === "landed", before.turnId);
         };
         if (finishingBefore) {
           trackPendingTurnEnd(
@@ -3147,7 +3141,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
     turn.live.turnId = () => current?.turnId ?? null;
     turn.live.questions = () => [...waitingOn.values()].map(questionOf);
-    turn.live.now = () => (over ? null : current ? event(current, { state: "working" }) : lastEnd);
+    turn.live.now = () =>
+      over ? null : current ? event(current, { state: "working" }) : currentLastEnd();
     turn.live.answer = (questionId, answer) => {
       const waiting = waitingOn.get(questionId);
       if (!waiting || over || signal.aborted || !questionOf(waiting).answers.includes(answer))
@@ -3183,20 +3178,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     turn.live.told = () => {
       if (over) return;
       if (current) tell(event(current, { state: "working" }));
-      else if (lastEnd) {
-        lastEnd = {
-          ...lastEnd,
-          queued: sent.map((each) => each.turnId),
-          held: heldIds(conversation.id),
-        };
-        tell(lastEnd);
+      else {
+        const last = currentLastEnd();
+        if (last) {
+          tellEndAgain({
+            ...last,
+            queued: sent.map((each) => each.turnId),
+            held: heldIds(conversation.id),
+          });
+        }
       }
     };
     turn.live.unsent = () => unsent();
-    turn.live.checkDocSaved = (id, bytes) => {
-      if (over || !lastEnd || lastEnd.turnId !== id) return;
-      lastEnd = { ...lastEnd, checkDoc: new Uint8Array(bytes) };
-    };
     turn.live.runRecord = () => {
       const of = current ?? latest;
       runSteps.settle(of.steps, "failed");
@@ -3282,11 +3275,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         recordProposeCall(of, call);
         return;
       }
-      if (
-        call.tool === "check_this_note" &&
-        (of.wholeCheck?.pending || runSteps.hasRecordedCall(of.steps, "check_this_note"))
-      ) {
-        if (started) runSteps.discardCall(of.steps, started);
+      if (call.tool === "check_this_note" && wholeChecks.handleHeard(of, call.summary, started)) {
         return;
       }
       if (of.checked === false && checkCameBack(call)) of.checked = true;
@@ -3503,8 +3492,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           summary: starting?.summary ?? "",
           ...(starting?.documentIds && { documentIds: starting.documentIds }),
         };
-        const started = runSteps.startedCall(of.steps, tool);
-        Object.assign(started, active);
+        const reusedCheck = tool === "check_this_note" ? wholeChecks.reuseStep(of) : undefined;
+        const started = reusedCheck ?? runSteps.startedCall(of.steps, tool);
+        if (!reusedCheck) Object.assign(started, active);
         calls += 1;
         of.calls += 1;
         of.activeCalls.push(active);
@@ -3534,7 +3524,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           stopped: () => signal.aborted || over,
           signal: callSignal,
           unshared: () => lost === "access",
-          ...(taken && startCheck && { checkThisNote: () => checkThisNote(taken, startCheck) }),
+          ...(taken &&
+            startCheck && {
+              checkThisNote: () => wholeChecks.checkThisNote(taken, startCheck, started),
+            }),
           applies: () => !windowless.has(of.turnId),
           checkShare: (targetMindId, create) => of.turnChecks.share(targetMindId, create),
           peekShare: (targetMindId) => of.turnChecks.peekShare(targetMindId),
@@ -3563,7 +3556,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }),
           called: (call) => heardCall(of, call, started),
           ended: () => {
-            if (!signal.aborted) delete started.going;
+            if (!signal.aborted && !(of.wholeCheck?.pending && of.wholeCheck.step === started)) {
+              delete started.going;
+            }
             calls -= 1;
             of.calls -= 1;
             const at = of.activeCalls.lastIndexOf(active);
@@ -4145,7 +4140,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             cleanlyLanded,
           ),
       );
-      grant.settlePreloadedNote?.(outcome.state === "landed");
       close(
         finishedTurn,
         outcome,
@@ -4153,12 +4147,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         !lost && !signal.aborted && finalEnd.kind === "finished" && finalEnd.endedAtAsk === true,
         finalEnd.kind === "finished" ? finalEnd.newest : undefined,
       );
-    } else {
-      grant.settlePreloadedNote?.(false);
-      if ((neverTaken || next.length > 0 || heldCleared) && lastEnd && !options.lifetime.aborted) {
-        tell({ ...lastEnd, queued: [], held: heldIds(conversation.id) });
-      }
+    } else if ((neverTaken || next.length > 0 || heldCleared) && !options.lifetime.aborted) {
+      const last = currentLastEnd();
+      if (last) tellEndAgain({ ...last, queued: [], held: heldIds(conversation.id) });
     }
+    grant.settlePreloadedNote?.(false);
     trace?.close(signal.aborted ? "stopped" : finalEnd.kind, finalEnd);
     handOn(next);
   }
