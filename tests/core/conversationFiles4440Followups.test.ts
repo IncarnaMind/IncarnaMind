@@ -650,8 +650,8 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         const realState = createConversationFilesState(stateFile);
         const wrappedState: typeof realState = {
           ...realState,
-          async delete(key: string) {
-            await realState.delete(key);
+          async deleteUnlessPending(key: string) {
+            const deleted = await realState.deleteUnlessPending(key);
             if (key === "conv-race" && !existsSync(movedTarget)) {
               await rename(join(root, "conv-race"), movedTarget);
               if (scenario.mode === "missing") {
@@ -665,6 +665,7 @@ describe("PR #4440 review follow-ups (#4392)", () => {
               }
               await symlink(movedTarget, join(root, "conv-race"));
             }
+            return deleted;
           },
         };
 

@@ -179,6 +179,7 @@ export const messages = {
   "viewer.sheet.chart.kind.area": "面积图",
   "viewer.sheet.chart.kind.pie": "饼图",
   "viewer.sheet.chart.kind.doughnut": "圆环图",
+  "viewer.sheet.chart.kind.combo": "组合图",
   "viewer.sheet.csv": "CSV",
   "viewer.sheet.empty": "这个工作表是空的。",
   "viewer.sheet.grid": "工作表 {name}",

@@ -744,7 +744,7 @@ describe("what a web page to share says of its checks", () => {
       expect(html).not.toMatch(/href="(javascript|mailto):/i);
       const card = document.getElementById("card-1");
       expect(card?.querySelector(".card-heading")?.textContent).toBe("Can’t check");
-      expect(card?.querySelector(".card-source")?.textContent).toBe(`${hostile}, § ${hostile}`);
+      expect(card?.querySelector(".card-source")?.textContent).toBe(hostile);
       expect(card?.querySelector("mark.quote")?.textContent).toBe(hostile);
       expect(card?.querySelector(".card-address")?.textContent).toBe("javascript:alert(1)");
       expect(card?.querySelector(".card-address a")).toBeNull();

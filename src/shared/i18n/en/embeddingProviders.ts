@@ -9,7 +9,7 @@ export const messages = {
   "embeddingProviders.confirm.offTitle": "Turn off search by meaning?",
   "embeddingProviders.confirm.onTitle": "Turn on {provider}?",
   "embeddingProviders.confirm.reprocess":
-    "Reads every Document ({count}) again; until then search matches words.",
+    "Reads all {count} Documents again; current search stays live.",
   "embeddingProviders.confirm.switch": "Switch and process again",
   "embeddingProviders.confirm.title": "Switch to {provider}?",
   "embeddingProviders.confirm.turnOff": "Turn off",
@@ -42,7 +42,9 @@ export const messages = {
     "Search uses the built-in model: “Keep everything on this computer” is on.",
   "embeddingProviders.rebuild.note":
     "Search finds passages by their words until each Document is done.",
+  "embeddingProviders.rebuild.revert": "Keep {provider}",
   "embeddingProviders.rebuild.title": "Reading Documents for search: {done} of {total}",
+  "embeddingProviders.rebuild.using": "Still searching with {provider} until then.",
   "embeddingProviders.settings.builtIn": "Built-in model",
   "embeddingProviders.settings.error":
     "Search can’t use this model, so Documents wait for it. {reason}",

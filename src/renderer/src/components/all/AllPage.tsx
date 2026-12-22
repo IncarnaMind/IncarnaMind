@@ -28,6 +28,7 @@ import { useAppStore } from "../../store";
 import { useUnreadFiles } from "../../unreadFiles";
 import { useAllItems } from "../../useAllItems";
 import { linksIn, useWebPages } from "../../webPages";
+import { ActionProblemLine } from "../ActionProblemLine";
 import { FindSourcesPanel } from "../FindSourcesPanel";
 import { SearchLineIcon } from "../icons";
 import { ReferenceImportPanel } from "../ReferenceImportPanel";
@@ -257,6 +258,7 @@ export function AllPage() {
         {noAccess && <LinkedFolderNoAccess linked={noAccess.linked} name={noAccess.name} />}
         {shownLinked && <UnreadableFoldersLine linked={shownLinked} />}
         <UnreadFilesLine files={unread} testId="all-unread" className="mb-3" />
+        <ActionProblemLine place="library" className="mb-3" />
         {findingSources && <FindSourcesPanel />}
         <ReferenceImportPanel />
         {noAccess &&

@@ -14,6 +14,7 @@
 import { type TextUnit, UnitBuilder } from "../../../shared/units";
 import { cellTable, headingRowsOf, isFigure, shiftedDigits } from "../tableCells";
 import { dataUrlOf, imageTypeOf } from "./images";
+import { chartText as readChartText } from "./officeChart";
 import {
   mainRootOf,
   OfficePackage,
@@ -249,22 +250,7 @@ function collect(
 /** A chart's title, series names, and categories with their values, from the chart's caches. */
 async function chartText(zip: ZipArchive, part: string): Promise<string> {
   const xml = await zip.readText(part);
-  if (!xml) return "";
-  const root = parseXml(xml);
-  const pieces: string[] = [];
-  for (const title of descendants(root, "c:title")) {
-    pieces.push(descendants(title, "a:t").map(textOf).join(""));
-  }
-  for (const series of descendants(root, "c:ser")) {
-    const name = descendants(child(series, "c:tx") ?? series, "c:v")[0];
-    if (name) pieces.push(textOf(name));
-    const categories = child(series, "c:cat");
-    const values = child(series, "c:val");
-    const labels = categories ? descendants(categories, "c:v").map(textOf) : [];
-    const numbers = values ? descendants(values, "c:v").map(textOf) : [];
-    pieces.push(labels.map((label, index) => `${label}: ${numbers[index] ?? ""}`).join(", "));
-  }
-  return pieces.filter(Boolean).join("\n");
+  return xml ? readChartText(xml) : "";
 }
 
 /** Alt text that is only a file name ("image1.png"), which some writers put there. */

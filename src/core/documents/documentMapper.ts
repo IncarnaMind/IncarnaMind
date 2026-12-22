@@ -42,6 +42,7 @@ export interface DocumentMapperRow {
   read_hidden_sheets: number;
   folder_id: string | null;
   embedding_model: string | null;
+  embedding_model_b: string | null;
   path: string;
   linked_folder_id: string | null;
   file_status: string;

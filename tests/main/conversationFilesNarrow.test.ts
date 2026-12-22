@@ -168,6 +168,20 @@ describe("removing a conversation's copies that left reach (#4392)", () => {
     expect((await next.laidOut?.())?.find((each) => each.key === "c1")?.pendingClear).toBe(true);
   });
 
+  it("keeps a clear asked for while a Send counts the conversation as used (#1741)", async () => {
+    const { store } = await laidOut();
+
+    await Promise.all([
+      store.touch?.("c1", Date.now() + 1_000),
+      ...[1, 2, 3].map(async (turns) => {
+        for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
+        await store.markPendingClear?.("c1");
+      }),
+    ]);
+
+    expect((await store.laidOut?.())?.map((each) => each.pendingClear)).toEqual([true]);
+  });
+
   it.skipIf(process.platform === "win32")(
     "tries every copy before it gives up, so the clear after it races none",
     async () => {

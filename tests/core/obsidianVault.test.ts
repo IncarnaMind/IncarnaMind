@@ -480,6 +480,19 @@ describe("Obsidian vaults (#576)", () => {
     expect(await foundBy("Lighthouse")).toEqual([]);
   });
 
+  test("a note nobody touched is no longer found by its alias once the vault's marker goes", async () => {
+    // YAML reads the alias as one word, which the note's own text doesn't hold.
+    const { core, folder, foundBy, idOf } = await linkedVault({
+      "vault/.obsidian/app.json": "{}",
+      "vault/Coast.md": '---\naliases: "Light\\house"\n---\nWords.\n',
+    });
+    expect(await foundBy("Lighthouse")).toEqual([idOf("Coast")]);
+    await rm(join(folder, "vault/.obsidian"), { recursive: true });
+    await core.reconcileDocuments();
+    expect(await foundBy("Lighthouse")).toEqual([]);
+    expect(await foundBy("Coast")).toEqual([idOf("Coast")]);
+  });
+
   test("a picture resolved in one vault isn't the other vault's once the note has moved there", async () => {
     const { core, folder, idOf, picture, bytes } = await linkedVault({
       "one/.obsidian/app.json": "{}",

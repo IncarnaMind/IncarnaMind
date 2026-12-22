@@ -57,6 +57,9 @@ function collectSlices(source: string, blocks: readonly Block[]): string[] {
   return out;
 }
 
+const startOf = (inline: Inline) => ("start" in inline ? inline.start : 0);
+const endOf = (inline: Inline) => ("end" in inline ? inline.end : 0);
+
 describe("Obsidian vault syntax parser (#576)", () => {
   test("reads front matter aliases in all three Obsidian shapes and Chinese; broken YAML gives []", () => {
     expect(readFrontMatterAliases("---\naliases: Field Handbook\n---\nBody")).toEqual([
@@ -283,6 +286,24 @@ describe("Obsidian vault syntax parser (#576)", () => {
         }
         expect(read / input.length, `${name}, vault ${vault}`).toBeLessThan(10);
       }
+    }
+  });
+
+  test("code and a comment opened in one paragraph never close in the next", () => {
+    for (const mark of ["`", "``", "%%"]) {
+      const source = `Left ${mark}open\n\n- item ${mark} two\n\nLast ${mark}shut${mark} words`;
+      const [left, list, last] = parseMarkdown(source, { vault: true });
+      const inlines = [
+        left?.kind === "paragraph" ? left.inlines : null,
+        list?.kind === "list" ? list.items[0]?.inlines : null,
+      ];
+      for (const [i, words] of [`Left ${mark}open`, `item ${mark} two`].entries()) {
+        const read = inlines[i] ?? [];
+        expect(read.every((inline) => inline.kind === "text")).toBe(true);
+        expect(read.map((each) => source.slice(startOf(each), endOf(each))).join("")).toBe(words);
+      }
+      const closed = last?.kind === "paragraph" ? last.inlines.map((inline) => inline.kind) : [];
+      expect(closed).toEqual(["text", mark === "%%" ? "vaultComment" : "code", "text"]);
     }
   });
 

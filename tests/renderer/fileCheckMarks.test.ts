@@ -124,6 +124,66 @@ describe("domQuote single-pass multi-quote marking (#4226)", () => {
   });
 });
 
+describe("a check's marks in a Word file's page", () => {
+  let dom: ReturnType<typeof mountViewerDom>;
+
+  beforeEach(() => {
+    dom = mountViewerDom(() => ({ status: 404, bytes: new Uint8Array() }));
+  });
+
+  afterEach(async () => {
+    await dom.unmount();
+  });
+
+  const marksIn = async (html: string, sentences: readonly { text: string; cell?: boolean }[]) => {
+    const { markChecksInDom } = await import("../../src/renderer/src/viewer/checkMarksInDom");
+    const root = document.createElement("div");
+    root.innerHTML = html;
+    dom.container.appendChild(root);
+    const claims = sentences.map(({ text }, index) => ({
+      sentence: { from: index, to: index + 1, text },
+      shown: { state: "unsupported" },
+      check: { id: `check-${index}`, state: "unsupported" },
+    }));
+    markChecksInDom(
+      root,
+      claims as unknown as Parameters<typeof markChecksInDom>[1],
+      false,
+      (claim) => sentences[claim.sentence.from]?.cell === true,
+    );
+    return sentences.map((_, index) =>
+      [...root.querySelectorAll<HTMLElement>(`mark[data-file-check="check-${index}"]`)].map(
+        (mark) => `${mark.closest("td") ? "cell" : "text"}: ${mark.textContent}`,
+      ),
+    );
+  };
+
+  test("a sentence with a footnote after it has its mark", async () => {
+    expect(
+      await marksIn(
+        "<p><span>The Mill Lane station cost £48,500.</span><sup>4</sup><span> The town hall station cost £31,200.</span></p>",
+        [
+          { text: "The Mill Lane station cost £48,500.\uFFFC" },
+          { text: "The town hall station cost £31,200." },
+        ],
+      ),
+    ).toEqual([
+      ["text: The Mill Lane station cost £48,500."],
+      ["text: The town hall station cost £31,200."],
+    ]);
+  });
+
+  test("a table row is marked in the table, not at the same word in the text above it", async () => {
+    const page =
+      "<p>Trips by quarter are set out below.</p><table><tr><td><p>Quarter</p></td><td><p>Trips</p></td></tr></table>";
+    expect(await marksIn(page, [{ text: "Quarter", cell: true }])).toEqual([["cell: Quarter"]]);
+    // A PDF's page draws a table as loose text.
+    expect(await marksIn("<p>Quarter</p>", [{ text: "Quarter", cell: true }])).toEqual([
+      ["text: Quarter"],
+    ]);
+  });
+});
+
 describe("evaluateFileCheck preserves all 80 references (#4226)", () => {
   let dom: ReturnType<typeof mountViewerDom>;
 
