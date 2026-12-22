@@ -24,7 +24,7 @@ import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { listBlocksOf } from "./editor/referenceBlocks";
 import { referencesLeftOutOf } from "./editor/referencesLeftOut";
 import { checkedRowCells } from "./editor/rowResults";
-import { type CheckedItem, useCheckDoc } from "./fileCheckStore";
+import { type CheckedItem, checkDocTook, useCheckDoc } from "./fileCheckStore";
 import {
   type CheckContext,
   evaluateCheck,
@@ -236,6 +236,29 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
   }
 }
 
+const readings = new WeakMap<CheckDoc, { context: CheckContext; view: FileCheckView }>();
+
+/**
+ * `checkDoc` read once for every place that shows it, as the Check button and the marks on a sheet
+ * do: a large workbook's reading holds the window for the better part of a second (#4972).
+ */
+function readingFor(checkDoc: CheckDoc, context: CheckContext): FileCheckView {
+  const known = readings.get(checkDoc);
+  if (
+    known &&
+    known.context.documents === context.documents &&
+    known.context.keptCitationTexts === context.keptCitationTexts &&
+    known.context.folderId === context.folderId &&
+    known.context.keptInside === context.keptInside
+  )
+    return known.view;
+  const began = performance.now();
+  const view = evaluateFileCheck(checkDoc, context);
+  checkDocTook(checkDoc, performance.now() - began);
+  readings.set(checkDoc, { context, view });
+  return view;
+}
+
 /**
  * A version of a file's or a Canvas's check as it is now, read again whenever it changes; null
  * while it is read, and when the version was never checked. `folderId`: where it reads from.
@@ -251,7 +274,7 @@ function useCheckView(item: CheckedItem | null, folderId: string | null): FileCh
     () =>
       checkDoc === null
         ? null
-        : evaluateFileCheck(checkDoc, { documents, keptCitationTexts, folderId, keptInside }),
+        : readingFor(checkDoc, { documents, keptCitationTexts, folderId, keptInside }),
     [checkDoc, documents, keptCitationTexts, folderId, keptInside],
   );
 }
