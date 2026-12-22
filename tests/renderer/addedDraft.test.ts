@@ -18,3 +18,15 @@ test.each<{ added: DocumentKind[]; draft: string | undefined }>([
   const earlier = file("docx", 99);
   expect(addedDraft([earlier, ...files], new Set(files.map(({ id }) => id)))?.id).toBe(draft);
 });
+
+// protects=#4956: files added after a check that had nothing to check against are offered for that file's check, not for one of their own; fails_when=the workbook added as a source is offered as the draft
+test("files added for a file whose check waits for them name that file", () => {
+  const waits = file("docx", 0);
+  const sources = [file("pdf", 1), file("xlsx", 2)];
+  const all = [waits, ...sources];
+  const ids = new Set(sources.map(({ id }) => id));
+  expect(addedDraft(all, ids, waits.id)).toBe(waits);
+  expect(addedDraft(all, ids)).toBe(sources[1]);
+  expect(addedDraft(sources, ids, waits.id)).toBe(sources[1]);
+  expect(addedDraft(all, new Set(), waits.id)).toBeUndefined();
+});

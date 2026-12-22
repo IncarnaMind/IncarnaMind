@@ -4,6 +4,7 @@ import { addedDraft } from "./addedDraft";
 import { core } from "./core";
 import type { HomeFile } from "./homeNextStep";
 import { useJustAdded } from "./justAdded";
+import { useLastChecked, waitingFile } from "./lastChecked";
 import { useAppStore } from "./store";
 
 const READ_AGAIN_MS = 300;
@@ -11,13 +12,18 @@ const READ_AGAIN_MS = 300;
 const newestToCheck = (
   documents: readonly Document[],
   added: ReadonlySet<string>,
+  checked: { documentId: string | null; at: string },
+  waiting: string | null,
 ): Document | null => {
-  const draft = addedDraft(documents, added);
+  const draft = addedDraft(documents, added, waiting);
+  if (draft && draft.id === waiting) return draft;
+  const cameAt = (file: Document) =>
+    file.id === checked.documentId && checked.at > file.createdAt ? checked.at : file.createdAt;
   return documents.reduce<Document | null>(
     (newest, each) =>
-      (each.handedBy !== null || each === draft) &&
+      (each.handedBy !== null || each === draft || each.id === checked.documentId) &&
       each.status === "ready" &&
-      (!newest || each.createdAt > newest.createdAt)
+      (!newest || cameAt(each) > cameAt(newest))
         ? each
         : newest,
     null,
@@ -25,14 +31,19 @@ const newestToCheck = (
 };
 
 /**
- * The file the User's AI handed over last, or the draft the User added since, with its Check's
- * state from the one query every item's state comes from (#4170): its check is kept with the
- * file, so no Note on Home holds it.
+ * The file the User's AI handed over, the User added as their draft or the User checked, the last
+ * of them, with its Check's state from the one query every item's state comes from (#4170): its
+ * check is kept with the file, so no Note on Home holds it.
  */
 export function useFileToCheck(): HomeFile | null {
   const documents = useAppStore((state) => state.documents);
   const added = useJustAdded((state) => state.last);
-  const file = useMemo(() => newestToCheck(documents, added), [documents, added]);
+  const checked = useLastChecked();
+  const waiting = waitingFile(checked);
+  const file = useMemo(
+    () => newestToCheck(documents, added, checked, waiting),
+    [documents, added, checked, waiting],
+  );
   const [state, setState] = useState<CheckItemState | null>(null);
   const documentId = file?.id ?? null;
   const contentHash = file?.contentHash ?? null;
@@ -65,6 +76,6 @@ export function useFileToCheck(): HomeFile | null {
   }, [documentId, contentHash]);
   if (!file || !state) return null;
   const at = state.checkedAt && state.checkedAt > file.createdAt ? state.checkedAt : file.createdAt;
-  const addedWith = added.has(file.id) ? { addedWith: added } : {};
+  const addedWith = added.has(file.id) || file.id === waiting ? { addedWith: added } : {};
   return { documentId: file.id, name: file.name, at, state, ...addedWith };
 }
