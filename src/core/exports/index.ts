@@ -81,6 +81,7 @@ import {
   type WallGate,
   withheldDocumentLabel,
 } from "../checkRecord/wallGate";
+import { wallWording } from "../checkRecord/wallWording";
 import { citedPageKey } from "../citedPages";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { safeFileName } from "../fileNames";
@@ -312,8 +313,7 @@ export function createExports(deps: ExportsDependencies) {
     const t: Translate = (key, params) => translate(language, key, params);
     const wallFigureWriting = {
       gate,
-      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-      partsSeparator: t("export.parts.separator"),
+      ...wallWording(t),
     };
     const live = new Set(documents.map((document) => document.id));
     let name = mindName(mind);
@@ -588,8 +588,7 @@ export function createExports(deps: ExportsDependencies) {
       footnote: readOptions.footnote,
       labels: exportLabels(language),
       gate,
-      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-      partsSeparator: t("export.parts.separator"),
+      ...wallWording(t),
     };
   };
 

@@ -14,6 +14,7 @@ import { createHostedReach } from "../agents/hostedReach";
 import { createNoteCheckShares } from "../agents/noteCheckShares";
 import { createNoteQuoteGate } from "../agents/noteQuoteGate";
 import { createResolveAskScope } from "../agents/noteScopeReach";
+import { noteTitles } from "../agents/noteTitles";
 import { ownCheckCoreFeedback } from "../agents/ownCheckFeedback";
 import { createOwnAiChecks } from "../agents/ownRun";
 import { createCheckItems } from "../answers/checks/checkItems";
@@ -44,6 +45,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     examples,
     fileChecks,
     filesClosing,
+    gatedAutoTitle,
     handedMarks,
     hasWallOutside,
     late,
@@ -86,15 +88,11 @@ export function setupOwnAiChecks(ctx: Stage33) {
     ownAi,
     events,
   });
-  const hostedTitleOf = (mindId: string) => {
-    if (fileCheckIdOf(mindId) !== null) return checkTargets.title(mindId);
-    const mind = minds.list().find((each) => each.id === mindId);
-    return (mind && mindName(mind)) || translate(settings.get().language, "mind.untitled");
-  };
-  const hostedOwnTitleOf = (mindId: string) => {
-    const mind = minds.list().find((each) => each.id === mindId);
-    return mind ? mindName(mind) : "";
-  };
+  const hostedTitles = noteTitles({ minds: () => minds.list(), gatedAutoTitle });
+  const hostedTitleOf = (mindId: string) =>
+    fileCheckIdOf(mindId) !== null
+      ? checkTargets.title(mindId)
+      : hostedTitles.titleForAi(mindId) || translate(settings.get().language, "mind.untitled");
   const hostedNoteStatus = () => {
     const untitled = translate(settings.get().language, "mind.untitled");
     const byId = new Map(minds.list().map((each) => [each.id, mindName(each) || untitled]));
@@ -256,6 +254,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
       snapshotLiveMeetingTranscripts({
         meetings: meetings.list(),
         minds: minds.list(),
+        gatedAutoTitle,
         docById: new Map(documents.rows().map((row) => [row.id, row])),
         transcriptName: (meetingId) => transcriptName(meetingRecord(db, meetingId)),
         confirmedCues: (meetingId) => transcripts?.confirmedCues(meetingId) ?? [],
@@ -264,6 +263,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
         formatUnits: formatDocumentUnitsText,
       }),
     minds,
+    gatedAutoTitle,
     mindMarkdown: agentMarkdown,
     mindMarkdownCopy: agentMarkdownCopy,
     activeConversationIds: () => late.ownAiConversations.activeConversationIds(),
@@ -288,7 +288,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     hosted,
     hostedConsent,
     hostedNoteStatus,
-    hostedOwnTitleOf,
+    hostedTitles,
     isTickedOnlyOwnAi,
     noModelForChecks,
     noteCheckShares,

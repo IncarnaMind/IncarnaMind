@@ -174,6 +174,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   /** The list or titles of own-AI conversations changed: every window refreshes History. */
   changed?(conversationId?: string): void;
   titleOf(mindId: string): string;
+  /** The Note's name as its AI may read it, without what a Folder keeps inside (#4936). */
+  titleForAi?(mindId: string): string;
   /** Whether the Note holds no body content and no waiting changes, for a direct first write (#4033). */
   noteEmpty?(mindId: string): boolean;
   /** Builds a per-call lookup of live Note titles so History and turns never scan all Notes per row. */

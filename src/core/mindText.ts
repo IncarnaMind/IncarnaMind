@@ -651,6 +651,8 @@ export function readBlock(element: Y.XmlElement, options: ReadOptions): Block[] 
 export interface PlainTextOptions {
   /** Optional wall-gated text for a `CALCULATED_FIGURE_NODE` (#4059). */
   figureText?(element: Y.XmlElement): string;
+  /** Wall-gated replacement for a `DOCUMENT_CHIP_NODE`'s name; null shows the name (#4936). */
+  withheldDocumentChip?(element: Y.XmlElement): string | null;
 }
 
 const hasTextChild = (children: readonly unknown[]): boolean =>
@@ -1562,7 +1564,8 @@ export function plainText(
     return wordAtomText(readWordAtom(element.getAttributes() as Record<string, unknown>));
   }
   // A Document chip is the User's words for a Document: its name is part of the line.
-  if (element.nodeName === DOCUMENT_CHIP_NODE) return stringAttribute(element, "name");
+  if (element.nodeName === DOCUMENT_CHIP_NODE)
+    return options?.withheldDocumentChip?.(element) ?? stringAttribute(element, "name");
   return element
     .toArray()
     .map((child) =>
