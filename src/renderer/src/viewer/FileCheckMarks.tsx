@@ -14,7 +14,7 @@ import { layoutFileMarks, MARK_HEIGHT } from "../editor/marginMarks";
 import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
-import { markChecksInDom, unmarkChecksInDom } from "./checkMarksInDom";
+import { markChecksInDom, type SentenceStand, unmarkChecksInDom } from "./checkMarksInDom";
 import { useVersionContentHash } from "./useDocumentFile";
 
 /** How far left of its line a mark stands, and how far apart two on one line stand. */
@@ -30,14 +30,15 @@ interface PlacedMark {
   left: number;
 }
 
-/** Whether a claim's sentence stands in a table's cell of the document the check read. */
-const claimInCell = (doc: ProseMirrorNode, claim: ShownClaim): boolean => {
+/** Where a claim's sentence stands in the document the check read. */
+const standOf = (doc: ProseMirrorNode, claim: ShownClaim): SentenceStand => {
+  if (claim.footnote) return "note";
   const at = doc.resolve(claim.sentence.from);
   for (let depth = at.depth; depth > 0; depth--) {
     const { name } = at.node(depth).type;
-    if (name === "tableCell" || name === "tableHeader") return true;
+    if (name === "tableCell" || name === "tableHeader") return "cell";
   }
-  return false;
+  return "text";
 };
 
 /** Where each mark stands in `layer`: left of its sentence's line, staggered when marks would overlap. */
@@ -114,7 +115,7 @@ export function FileCheckMarks({
       text,
       claims.map(({ claim }) => claim),
       everyResult,
-      (claim) => claimInCell(editor.state.doc, claim),
+      (claim) => standOf(editor.state.doc, claim),
     );
     const place = () => setMarks(placeMarks(box, claims, first));
     place();

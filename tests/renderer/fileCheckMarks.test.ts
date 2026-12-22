@@ -135,7 +135,10 @@ describe("a check's marks in a Word file's page", () => {
     await dom.unmount();
   });
 
-  const marksIn = async (html: string, sentences: readonly { text: string; cell?: boolean }[]) => {
+  const marksIn = async (
+    html: string,
+    sentences: readonly { text: string; stand?: "cell" | "note" }[],
+  ) => {
     const { markChecksInDom } = await import("../../src/renderer/src/viewer/checkMarksInDom");
     const root = document.createElement("div");
     root.innerHTML = html;
@@ -149,11 +152,12 @@ describe("a check's marks in a Word file's page", () => {
       root,
       claims as unknown as Parameters<typeof markChecksInDom>[1],
       false,
-      (claim) => sentences[claim.sentence.from]?.cell === true,
+      (claim) => sentences[claim.sentence.from]?.stand ?? "text",
     );
     return sentences.map((_, index) =>
       [...root.querySelectorAll<HTMLElement>(`mark[data-file-check="check-${index}"]`)].map(
-        (mark) => `${mark.closest("td") ? "cell" : "text"}: ${mark.textContent}`,
+        (mark) =>
+          `${mark.closest("td") ? "cell" : mark.closest("ol") ? "note" : "text"}: ${mark.textContent}`,
       ),
     );
   };
@@ -176,11 +180,22 @@ describe("a check's marks in a Word file's page", () => {
   test("a table row is marked in the table, not at the same word in the text above it", async () => {
     const page =
       "<p>Trips by quarter are set out below.</p><table><tr><td><p>Quarter</p></td><td><p>Trips</p></td></tr></table>";
-    expect(await marksIn(page, [{ text: "Quarter", cell: true }])).toEqual([["cell: Quarter"]]);
+    expect(await marksIn(page, [{ text: "Quarter", stand: "cell" }])).toEqual([["cell: Quarter"]]);
     // A PDF's page draws a table as loose text.
-    expect(await marksIn("<p>Quarter</p>", [{ text: "Quarter", cell: true }])).toEqual([
+    expect(await marksIn("<p>Quarter</p>", [{ text: "Quarter", stand: "cell" }])).toEqual([
       ["text: Quarter"],
     ]);
+  });
+
+  // protects=a footnote's sentence has its mark on its own words under the page, and the same words in the text keep theirs (#4978); fails_when=the footnote's result is drawn on the text above it
+  test("a footnote's sentence is marked in the footnote", async () => {
+    const words = "Counts leave out school trips.";
+    expect(
+      await marksIn(
+        `<section class="docx"><article><p>${words}<sup>1</sup></p></article><ol><li><p>${words}</p></li></ol></section>`,
+        [{ text: words, stand: "note" }, { text: `${words}\uFFFC` }],
+      ),
+    ).toEqual([[`note: ${words}`], [`text: ${words}`]]);
   });
 });
 

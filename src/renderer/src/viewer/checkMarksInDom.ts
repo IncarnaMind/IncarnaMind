@@ -6,18 +6,25 @@ import { markTexts, textNodes, unmarkMarks, withoutFootnoteNumbers } from "./dom
 export const unmarkChecksInDom = (root: Element): void =>
   unmarkMarks(root, "mark[data-file-check]");
 
-const inCell = (node: Node): boolean => Boolean(node.parentElement?.closest("td, th"));
+/** Where a sentence stands in its file; a Word file's notes are drawn in a list under each page's text. */
+export type SentenceStand = "text" | "cell" | "note";
+
+const standOf = ({ parentElement }: Node): SentenceStand => {
+  if (parentElement?.closest("section.docx > ol")) return "note";
+  return parentElement?.closest("td, th") ? "cell" : "text";
+};
 
 /**
  * Marks each claim's sentence in `root`, washed as the Note washes it; returns the first piece of
- * each, by check id. `isInCell`: a row's claim is marked by its first cell's words alone, which may
- * also stand in the text around the table, so each kind is looked for in its own place first.
+ * each, by check id. A row's claim is marked by its first cell's words alone, which may also stand in
+ * the text around the table, as a note's words may in the page's: each is looked for where it
+ * `stands` first.
  */
 export function markChecksInDom(
   root: HTMLElement,
   claims: readonly ShownClaim[],
   everyResult: boolean,
-  isInCell: (claim: ShownClaim) => boolean = () => false,
+  stands: (claim: ShownClaim) => SentenceStand = () => "text",
 ): Map<string, HTMLElement> {
   const first = new Map<string, HTMLElement>();
   const unique: ShownClaim[] = [];
@@ -49,12 +56,11 @@ export function markChecksInDom(
       if (at) first.set(claim.check.id, at);
     }
   };
-  const cells = new Set(unique.filter(isInCell));
-  mark([...cells], () => textNodes(root).filter(inCell));
-  mark(
-    unique.filter((claim) => !cells.has(claim)),
-    () => textNodes(root).filter((node) => !inCell(node)),
-  );
+  for (const stand of ["cell", "note", "text"] as const)
+    mark(
+      unique.filter((claim) => stands(claim) === stand),
+      () => textNodes(root).filter((node) => standOf(node) === stand),
+    );
   mark(unique, () => textNodes(root));
   // A footnote inside a sentence draws its number there, which the check's text doesn't hold.
   mark(
