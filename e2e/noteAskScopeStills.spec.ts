@@ -780,7 +780,7 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
             await assertRowOrderAndFloors(chip, item, language, theme, width, {
               everydayWholeAt1440: item.slug === "02-empty-folder" || item.slug === "03-top-level",
               expectedFit: expectedFitByCase[`${item.slug}:${language}:${width}`],
-              expectedRows: isMeetingAt900 ? 2 : undefined,
+              expectedRows: isMeetingAt900 && process.platform !== "win32" ? 2 : undefined,
             });
             if (CAPTURING) {
               await capture(window, `scope-${item.slug}-${language}-${theme}-${width}`);

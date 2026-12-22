@@ -32,6 +32,7 @@ import {
   toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
+import { callTool } from "./canvases";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 import { installProgram, programAt } from "./program";
 
@@ -431,20 +432,15 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await window.keyboard.type("User typed before MCP edit.");
         await expect(frontMind(window)).toContainText("User typed before MCP edit.");
 
-        const read = (
-          (await agent.callTool({
-            name: "read_mind",
-            arguments: { mindId: ownMindId, named: true },
-          })) as { structuredContent?: { version: string; markdown: string } }
-        ).structuredContent;
-        const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((m) => Number(m[1]));
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId: ownMindId,
-            version: read?.version,
-            changes: [{ paragraph: `¶${Math.max(...names)}+`, text: "Outside MCP appended line." }],
-          },
+        const read = await callTool<{ version: string; markdown: string }>(agent, "read_mind", {
+          mindId: ownMindId,
+          named: true,
+        });
+        const names = [...read.markdown.matchAll(/^¶(\d+)/gm)].map((m) => Number(m[1]));
+        await callTool(agent, "propose_changes", {
+          mindId: ownMindId,
+          version: read.version,
+          changes: [{ paragraph: `¶${Math.max(...names)}+`, text: "Outside MCP appended line." }],
         });
         await expect(frontMind(window)).toContainText("Outside MCP appended line.");
 
