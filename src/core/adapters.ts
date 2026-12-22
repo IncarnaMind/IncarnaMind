@@ -208,6 +208,12 @@ export interface CanvasFiles {
    * else is "unreadable", whatever the reason, so nothing more of the path is told.
    */
   readNamed(path: string, maxBytes: number): Promise<NamedFile>;
+  /**
+   * Whether that file changed, without reading it: `stamp` differs once its size or its time does;
+   * `settled` is false for one written a moment ago, which may change again within the same time.
+   * Null for what `readNamed` wouldn't read.
+   */
+  lookNamed(path: string): Promise<{ stamp: string; settled: boolean } | null>;
   /** Keeps `bytes` under `hash`, their SHA-256 in hex; bytes kept already stay as they are. */
   write(hash: string, bytes: Uint8Array): Promise<void>;
   /** The bytes kept under `hash`; null when there are none. */
