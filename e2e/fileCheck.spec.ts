@@ -260,9 +260,9 @@ for (const language of ["en", "zh-CN"] as const) {
         verdict: "contradicted",
         sourceQuote: "Harbours publish the times of high water every 12 months.",
       },
-      { match: "Penguins", verdict: "unsupported" },
-      { match: "120", verdict: "unsupported" },
-      { match: "90", verdict: "unsupported" },
+      { match: "Penguins", verdict: "not found" },
+      { match: "120", verdict: "not found" },
+      { match: "90", verdict: "not found" },
     ];
     try {
       await writeOwnAiCheckConfig(scenarioDir, { truth });
