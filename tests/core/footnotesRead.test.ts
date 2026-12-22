@@ -3,6 +3,9 @@
  * the sentence its number stands on, in the file and in the Note made from it.
  */
 import { beforeAll, describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import { createElement } from "../../src/core/answers/blocks";
+import { CLAIM_CHECK_MARK } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim } from "../helpers/agents";
 import { checkedFilesCore, countsOf, resultsIn } from "../helpers/checkedFiles";
@@ -57,6 +60,7 @@ describe("a check of a Word file with footnotes", () => {
     await buildAgentShim();
   }, 60_000);
 
+  // protects=each sentence of a footnote or an endnote is asked and counted, a source alone never, the same in the file and in the Note made from it, and its comment in the Word file stands on its number (#4978); fails_when=a footnote's claim goes unasked, the counts differ, or the exported notes change
   test.each(["en", "zh-CN"] as const)("reads what they say, %s", async (language) => {
     const { visits, counted, closed, source, mixed, row, inTable, asked: lines } = CASES[language];
     const { core, files, coast, checked, asked } = await checkedFilesCore(
@@ -109,5 +113,81 @@ describe("a check of a Word file with footnotes", () => {
     expect(said).toHaveLength(8);
     expect(part(parts, "word/footnotes.xml")).toBe(part(unzip(report), "word/footnotes.xml"));
     expect(part(parts, "word/endnotes.xml")).toBe(part(unzip(report), "word/endnotes.xml"));
+  });
+
+  // protects=a word corrected in a footnote of the Note made from the file is corrected in that footnote of the exported file, the others as they were, and a footnote of the User's own has its comment on its number (#4978); fails_when=the export drops the change, writes a checked footnote anew or loses the comment
+  test("a corrected footnote goes back into the file, and a new one gets its comment", async () => {
+    const { visits, counted, closed } = CASES.en;
+    const { core, files, checked } = await checkedFilesCore(
+      `${counted}\n\n${closed}`,
+      () => "contradicted",
+    );
+    const report = wordFile({
+      footnotes: note("footnote", 2, [counted]) + note("footnote", 3, [closed]),
+      body: paragraph(
+        `${run(visits[0])}${noteMark("footnote", 2)}${run(visits[1])}${noteMark("footnote", 3)}`,
+      ),
+    });
+    const { document } = await checked(await writeSourceFile(files, "Report.docx", report));
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const client = await connectToMind(core, made.mind.id);
+    const texts = [...client.blocks.createTreeWalker((each) => each instanceof Y.XmlText)];
+    const sensors = texts.find((each) => String(each).includes("4 door"));
+    if (!(sensors instanceof Y.XmlText)) throw new Error("No footnote.");
+    const at = sensors
+      .toDelta()
+      .map(({ insert }: { insert: string }) => insert)
+      .join("")
+      .indexOf("4 door");
+    client.doc.transact(() => {
+      sensors.insert(at + 1, "5");
+      sensors.delete(at, 1);
+    });
+    await client.settled();
+    const { data } = await core.exportMind(made.mind.id, { format: "docx" });
+    expect(part(unzip(data), "word/footnotes.xml")).toBe(
+      part(unzip(report), "word/footnotes.xml").replace("4 door", "5 door"),
+    );
+
+    const own = await core.createMind({ title: "Memo" });
+    const memo = await connectToMind(core, own.id);
+    const sentence = "The survey ran for 9 weeks.";
+    memo.blocks.insert(0, [
+      createElement({
+        type: "paragraph",
+        attrs: { id: crypto.randomUUID() },
+        content: [
+          { type: "text", text: "Visits rose." },
+          {
+            type: "footnote",
+            attrs: { id: crypto.randomUUID() },
+            content: [
+              {
+                type: "text",
+                text: sentence,
+                marks: [
+                  {
+                    type: CLAIM_CHECK_MARK,
+                    attrs: { id: "one", state: "unsupported", text: sentence },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    ]);
+    await memo.settled();
+    const parts = unzip(
+      (await core.exportMind(own.id, { format: "docx", commentFailedChecks: true })).data,
+    );
+    expect(part(parts, "word/comments.xml")).toContain(
+      translate("en", "export.comment.sentence.inNote", { sentence }),
+    );
+    expect(part(parts, "word/document.xml")).toMatch(
+      /<w:commentRangeStart w:id="\d+"\/>(?:(?!commentRangeEnd).)*<w:footnoteReference [^>]*>.*?<w:commentRangeEnd/su,
+    );
+    expect(part(parts, "word/footnotes.xml")).toContain(sentence);
   });
 });
