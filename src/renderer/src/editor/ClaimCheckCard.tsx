@@ -168,7 +168,6 @@ import {
   partReason,
   partTone,
   partVerdictText,
-  QuoteSource,
   showsEveryQuote,
 } from "./ClaimPartRows";
 import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
@@ -216,6 +215,7 @@ import { Popover } from "./Popover";
 import { PropertySource } from "./PropertySource";
 import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
 import { isQuietFocus } from "./quietFocus";
 import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
@@ -1728,6 +1728,7 @@ export function ClaimCard({
     resting || property || library || scanCantCheck === "no-text" ? null : evidence;
   const quote = useReadableQuote(citedQuote);
   const documents = useAppStore((store) => store.documents);
+  const openTitle = useOpenQuoteTitle(documents);
   const where =
     location && evidence
       ? formatLocation(location, t, {
@@ -2469,7 +2470,9 @@ export function ClaimCard({
         onOpen={openEvidence}
       />
     ) : (
-      <>
+      <QuoteTarget
+        opens={Boolean(citedQuote?.quote && openEvidence && evidence && !property && !library)}
+      >
         {citedQuote?.quote && (
           <figure className="citation-card-quote">
             <figcaption className="sr-only">{t("citation.quote")}</figcaption>
@@ -2478,7 +2481,7 @@ export function ClaimCard({
                 type="button"
                 data-testid="claim-open-quote"
                 className="claim-quote-open"
-                title={t(`citation.open.${openKind(location)}`)}
+                title={openTitle(evidence, location)}
                 onClick={openEvidence}
               >
                 <span data-testid="claim-quote" className="citation-card-wash">
@@ -2551,7 +2554,7 @@ export function ClaimCard({
             )}
           </QuoteSource>
         )}
-      </>
+      </QuoteTarget>
     );
   const quoteGroupsShown = foldedLine ? (
     <FoldedQuotes groups={named} mark={mark} onShow={() => setQuotesFolded(false)} />

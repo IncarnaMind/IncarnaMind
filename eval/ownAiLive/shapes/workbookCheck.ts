@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { LiveShape } from "../shapeRegistry";
 import type { WorkbookCheckReport, WorkbookCheckRunResult } from "../workbookCheck";
 import type { WorkbookCellCount } from "../workbookCheckFixtures";
-import { judgeWorkbookCell } from "../workbookDryRunJudge.mjs";
+import { cacheLibraryRows, judgeWorkbookCell } from "../workbookDryRunJudge.mjs";
 
 export const shape: LiveShape = {
   name: "workbook-check",
@@ -110,7 +110,7 @@ export const shape: LiveShape = {
     matchNote: (promptText) =>
       process.env.INCARNAMIND_DRY_RUN_WORKBOOK_CHECK === "1" &&
       /mindId:\s*file:[0-9a-f-]+/i.test(promptText),
-    async handleNote({ session, promptText, emitReply }) {
+    async handleNote({ session, promptText, emitReply, helpers }) {
       const targetMatch = promptText.match(/mindId:\s*(file:[0-9a-f-]+)/i);
       const targetId = targetMatch?.[1];
       if (!targetId || !session.mcp) {
@@ -118,12 +118,8 @@ export const shape: LiveShape = {
         return;
       }
       const rowCache = new Map();
-      const searchFn = (query: string) =>
-        session.mcp?.callTool("search", { query, cited: true }).catch(() => null) ??
-        Promise.resolve(null);
-      const readPassageFn = (passageId: string) =>
-        session.mcp?.callTool("read_passages", { passageId, cited: true }).catch(() => null) ??
-        Promise.resolve(null);
+      // A Note's conversation has no `search`: the program reads the files laid out for it (#4392).
+      cacheLibraryRows(helpers.libraryHandles(session.cwd) ?? [], rowCache);
 
       let batch = (await session.mcp.callTool("check_mind_yourself", {
         mindId: targetId,
@@ -154,10 +150,7 @@ export const shape: LiveShape = {
         const task = typeof batch.task === "string" ? batch.task : "";
         if (sentences.length === 0 || !task) break;
         const passages = Array.isArray(batch.passages) ? batch.passages : [];
-        const results = [];
-        for (const s of sentences) {
-          results.push(await judgeWorkbookCell(s, passages, rowCache, searchFn, readPassageFn));
-        }
+        const results = sentences.map((s) => judgeWorkbookCell(s, passages, rowCache));
         batch = (await session.mcp.callTool("report_check", {
           mindId: targetId,
           task,

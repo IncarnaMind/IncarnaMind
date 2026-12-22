@@ -316,4 +316,25 @@ console.log((await m.${call}(process.argv[1])).map((each) => each.name).join());
       rmSync(work, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it("gets every workbook cell right on a program that reads the conversation's own files", () => {
+    const work = mkdtempSync(join(tmpdir(), "im-4392-workbook-"));
+    try {
+      const res = runProfile([
+        ...["--program", "antigravity", "--shapes", "workbook-check", "--cells", "100"],
+        ...["--langs", "en,zh", "--dry-run", "--data-dir", join(work, "data")],
+        ...["--out", join(work, "workbook.md")],
+      ]);
+      expect(res.status, res.stdout).toBe(0);
+      const { runs } = JSON.parse(readFileSync(join(work, "workbook.json"), "utf8")) as {
+        runs: { lang: string; rightTotal: number; wrongTotal: number; neverReported: number }[];
+      };
+      expect(runs).toHaveLength(2);
+      for (const run of runs) {
+        expect(run, run.lang).toMatchObject({ rightTotal: 100, wrongTotal: 0, neverReported: 0 });
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
