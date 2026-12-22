@@ -397,7 +397,7 @@ export function axisChart(
     ),
   );
 
-  const { plotted, dataLabels } = plotAxisSeries({
+  const { plotted, markers, dataLabels } = plotAxisSeries({
     chart,
     entries,
     count,
@@ -413,6 +413,7 @@ export function axisChart(
   });
 
   push(<g clipPath={`url(#${clipId})`}>{plotted}</g>);
+  if (markers.length > 0) push(<g>{markers}</g>);
   if (dataLabels.length > 0) push(<g>{dataLabels}</g>);
   return <g>{parts}</g>;
 }

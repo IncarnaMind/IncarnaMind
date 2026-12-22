@@ -125,7 +125,7 @@ export function plotAxisSeries(input: {
   secondaryAxis: ValueAxisGeometry | null;
   percentTotals: ReadonlyMap<string, number[]>;
   style: SeriesPlotStyle;
-}): { plotted: ReactElement[]; dataLabels: ReactElement[] } {
+}): { plotted: ReactElement[]; markers: ReactElement[]; dataLabels: ReactElement[] } {
   const {
     chart,
     entries,
@@ -147,6 +147,8 @@ export function plotAxisSeries(input: {
   const plotted: ReactElement[] = [];
   const pushPlot = (node: ReactElement) =>
     plotted.push(cloneElement(node, { key: plotted.length }));
+  // Kept apart from the clipped plot: a point on the highest gridline shows its whole marker.
+  const markers: ReactElement[] = [];
   const dataLabels: ReactElement[] = [];
   const pushLabel = (node: ReactElement) =>
     dataLabels.push(cloneElement(node, { key: dataLabels.length }));
@@ -355,8 +357,9 @@ export function plotAxisSeries(input: {
             y >= plot.top - 0.5 &&
             y <= plot.bottom + 0.5
           ) {
-            pushPlot(
+            markers.push(
               <circle
+                key={markers.length}
                 cx={x}
                 cy={y}
                 r={3.5}
@@ -372,5 +375,5 @@ export function plotAxisSeries(input: {
     }
   }
 
-  return { plotted, dataLabels };
+  return { plotted, markers, dataLabels };
 }
