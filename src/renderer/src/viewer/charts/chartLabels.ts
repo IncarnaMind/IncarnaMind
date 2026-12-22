@@ -159,26 +159,31 @@ function verticalMaxWidthFor(
   size: number,
   bounds?: { plotLeft: number; areaLeft: number; areaRight: number; reversed: boolean },
 ): (at: number) => number {
-  const stride = step * bandSize;
+  /** The nearest drawn label that way, past any blank ones, and how far off it is. */
+  const neighbour = (at: number, by: number) => {
+    let index = at + by;
+    while (index >= 0 && index < count && widthAt(index) === 0) index += by;
+    if (index < 0 || index >= count) return [];
+    return [{ width: widthAt(index), room: Math.abs(index - at) * bandSize }];
+  };
   return (at: number) => {
     const w = widthAt(at);
     if (w === 0) return Number.POSITIVE_INFINITY;
     let limit = Number.POSITIVE_INFINITY;
-    const prev = at - step;
-    if (prev >= 0 && widthAt(prev) > 0 && (w + widthAt(prev)) / 2 + TOUCH_GAP > stride + 0.01) {
-      limit = Math.min(limit, Math.max(size * 1.5, stride - TRIM_GAP));
-    }
-    const next = at + step;
-    if (next < count && widthAt(next) > 0 && (w + widthAt(next)) / 2 + TOUCH_GAP > stride + 0.01) {
-      limit = Math.min(limit, Math.max(size * 1.5, stride - TRIM_GAP));
+    const neighbours = [...neighbour(at, -step), ...neighbour(at, step)];
+    for (const { width, room } of neighbours) {
+      if ((w + width) / 2 + TOUCH_GAP > room + 0.01) {
+        limit = Math.min(limit, Math.max(size * 1.5, room - TRIM_GAP));
+      }
     }
     if (bounds) {
       const idx = bounds.reversed ? count - 1 - at : at;
       const center = bounds.plotLeft + (idx + 0.5) * bandSize;
       const edgeRoom = 2 * Math.min(center - bounds.areaLeft, bounds.areaRight - center);
       const overrun = (w - edgeRoom) / 2;
-      const neighbour = Math.max(prev >= 0 ? widthAt(prev) : 0, next < count ? widthAt(next) : 0);
-      const canMoveInward = overrun + (w + neighbour) / 2 + TRIM_GAP <= stride;
+      const canMoveInward =
+        w <= bounds.areaRight - bounds.areaLeft &&
+        neighbours.every(({ width, room }) => overrun + (w + width) / 2 + TRIM_GAP <= room);
       if (overrun > 0.005 && !canMoveInward)
         limit = Math.min(limit, Math.max(size * 1.5, edgeRoom));
     }

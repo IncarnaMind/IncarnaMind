@@ -40,12 +40,8 @@ async function setAppearance(window: Page, appearance: "light" | "dark"): Promis
     await bridge.updateSettings({ device: { appearance: value } });
   }, appearance);
   await expect
-    .poll(() =>
-      window.evaluate(
-        () => document.documentElement.dataset.theme ?? document.documentElement.className,
-      ),
-    )
-    .toContain(appearance === "dark" ? "dark" : "");
+    .poll(() => window.evaluate(() => document.documentElement.dataset.theme))
+    .toBe(appearance);
   await motionSettled(window);
 }
 

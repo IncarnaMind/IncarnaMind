@@ -103,8 +103,11 @@ export function readChartWithFallback(
   const blanksAttr = child(chart, "dispBlanksAs")?.attrs.val;
   const dispBlanksAs: ChartData["dispBlanksAs"] =
     blanksAttr === "zero" || blanksAttr === "span" ? blanksAttr : "gap";
-  const chartDate1904 = boolElementOn(child(root, "date1904"));
-  const date1904 = isWorkbook ? resolver.date1904 === true || chartDate1904 : chartDate1904;
+  // A chart that reads cells gets their serials in the workbook's own date system; its flag is
+  // about the values it saved itself.
+  const date1904 = sourceFallback
+    ? resolver?.date1904 === true
+    : boolElementOn(child(root, "date1904"));
   const catAxisOwnFormat = ownFormat(categoryAxisEl);
 
   const series: ChartSeries[] = [];
@@ -273,7 +276,9 @@ export function readChartWithFallback(
       ...(round && labels.showPercent && { dataLabelPercent: true }),
       ...(round && labels.showVal && { dataLabelValue: true }),
       ...(labels.percentLabelFormat !== null && { percentLabelFormat: labels.percentLabelFormat }),
-      ...(labels.dataLabelSeparator && { dataLabelSeparator: labels.dataLabelSeparator }),
+      ...(labels.dataLabelSeparator !== undefined && {
+        dataLabelSeparator: labels.dataLabelSeparator,
+      }),
       gridlines: majorGridlines !== undefined,
       textColour: axisText.colour ?? categoryText.colour ?? defaultTextColour(context),
       textSize: axisText.size ?? categoryText.size,

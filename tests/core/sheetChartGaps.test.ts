@@ -3,7 +3,7 @@
  * - Blank/missing category names stay empty instead of position numbers.
  * - Pie percentages honour the label's own format (0.0% -> 33.3%) and show alongside values when both are on.
  * - Impossible ISO dates (e.g. 2024-02-31) are rejected so cells keep their literal text.
- * - Bare `<c:date1904/>` without a `val` attribute means on.
+ * - Bare `<c:date1904/>` without a `val` attribute means on, for the values the chart saved itself.
  * - Daily dates under a `yyyy-mm` `<c:catAx>` either refine to `yyyy-mm-dd` or flag once-per-change deduplication.
  */
 import { describe, expect, test } from "vitest";
@@ -144,6 +144,41 @@ describe("Spreadsheet chart gaps — core (#4925)", () => {
       expect(bothRes.data.dataLabelSeparator).toBe("; ");
       expect(bothRes.data.series[0]?.labelFormat).toBe('"$"#,##0');
     }
+  });
+
+  test("a pie series with only a text style keeps its group's percentage format; an empty separator stays empty", async () => {
+    const pie = (separator: string) =>
+      `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:pieChart><c:ser><c:idx val="0"/><c:dLbls><c:txPr/></c:dLbls><c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>100</c:v></c:pt><c:pt idx="1"><c:v>200</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:dLbls><c:numFmt formatCode="0.0%" sourceLinked="0"/>${separator}<c:showVal/><c:showPercent/></c:dLbls></c:pieChart></c:plotArea></c:chart></c:chartSpace>`;
+    const read = (separator: string) => {
+      const result = readChartWithFallback(pie(separator), workbookColourContext());
+      if (result.kind !== "chart") throw new Error(result.kind);
+      return result.data;
+    };
+    expect(read("").percentLabelFormat).toBe("0.0%");
+    expect(read("").dataLabelSeparator).toBeUndefined();
+    expect(read("<c:separator/>").dataLabelSeparator).toBe("");
+    expect(read(`<c:separator>${"-".repeat(9000)}</c:separator>`).dataLabelSeparator).toHaveLength(
+      32,
+    );
+  });
+
+  test("dates read from cells keep the workbook's date system when the chart says 1904", async () => {
+    const styles = stylesWith([{ id: 164, code: "yyyy-mm-dd" }], [0, 164]);
+    const sheetXml = `<sheetData>
+      <row r="1"><c r="A1" s="1"><v>45292</v></c><c r="B1"><v>10</v></c></row>
+      <row r="2"><c r="A2" s="1"><v>45323</v></c><c r="B2"><v>20</v></c></row>
+    </sheetData>`;
+    const chartXml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:date1904/><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:cat><c:numRef><c:f>Data!$A$1:$A$2</c:f></c:numRef></c:cat><c:val><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:lineChart><c:dateAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/></c:dateAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/></c:valAx></c:plotArea></c:chart></c:chartSpace>`;
+    const bytes = buildWorkbookBytes(sheetXml, chartXml, styles);
+    const result = await readWorkbookChartPart(
+      openPackage(bytes),
+      "xl/charts/chart1.xml",
+      await readWorkbook(bytes, undefined, {}),
+    );
+    if (result.kind !== "chart") throw new Error(result.kind);
+    expect(result.data.categories).toEqual(["2024-01-01", "2024-02-01"]);
+    expect(result.data.dateAxis?.dates).toEqual([45292, 45323]);
+    expect(result.data.date1904).toBeUndefined();
   });
 
   test("impossible ISO dates (e.g. 2024-02-31) return null and stay literal cell text", async () => {

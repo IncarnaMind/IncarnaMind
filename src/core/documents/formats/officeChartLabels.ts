@@ -6,6 +6,9 @@
 import { boolElementOn, isPercentFormat, ownFormat, pickLabelFormat } from "./officeChartXml";
 import { child, elements, local, textOf, type XmlElement } from "./xml";
 
+/** It is drawn once per slice, so a file can't make thousands of labels endlessly long with it. */
+const MAX_SEPARATOR_LENGTH = 32;
+
 /** Reads a `<c:dLbls>` boolean flag with series-over-group precedence. */
 export function dLblFlag(
   ser: XmlElement | undefined,
@@ -19,10 +22,13 @@ export function dLblFlag(
   return boolElementOn(grpDLbls && child(grpDLbls, tag));
 }
 
-function seriesOwnFormat(ser: XmlElement, group: XmlElement): string | null {
-  const serDLbls = child(ser, "dLbls");
+function seriesOwnFormat(
+  ser: XmlElement | undefined,
+  group: XmlElement | undefined,
+): string | null {
+  const serDLbls = ser && child(ser, "dLbls");
   if (serDLbls && child(serDLbls, "numFmt")) return ownFormat(serDLbls);
-  return ownFormat(child(group, "dLbls"));
+  return ownFormat(group && child(group, "dLbls"));
 }
 
 function pointOwnFormats(ser: XmlElement): Map<number, string> {
@@ -119,14 +125,14 @@ export function readChartLabelOptions(input: {
   const showPercent = round
     ? dLblFlag(allDirectSer[0], groups[0], "showPercent")
     : labelEls.some((each) => boolElementOn(child(each, "showPercent")));
-  const rawOwn = ownFormat(labelHolder);
+  const rawOwn = round ? seriesOwnFormat(allDirectSer[0], groups[0]) : ownFormat(labelHolder);
   const percentLabelFormat =
     round && showPercent && rawOwn && (!showVal || isPercentFormat(rawOwn)) ? rawOwn : null;
   const serDLbls = allDirectSer[0] && child(allDirectSer[0], "dLbls");
   const grpDLbls = groups[0] && child(groups[0], "dLbls");
   const sepEl =
     (serDLbls && child(serDLbls, "separator")) ?? (grpDLbls && child(grpDLbls, "separator"));
-  const dataLabelSeparator = sepEl ? textOf(sepEl) : undefined;
+  const dataLabelSeparator = sepEl ? textOf(sepEl).slice(0, MAX_SEPARATOR_LENGTH) : undefined;
   const valueOwnFormat = round && showVal && showPercent && isPercentFormat(rawOwn) ? null : rawOwn;
   return {
     showVal,

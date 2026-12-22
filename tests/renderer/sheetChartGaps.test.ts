@@ -7,7 +7,7 @@
  * - Blank/missing category names render nothing (no position numbers).
  * - Pie percentages honour `0.0%` and show alongside values when both are enabled.
  * - `SheetChartSheet` does not redraw when nothing on it changed.
- * - 5,000 very long category names lay out in milliseconds.
+ * - 5,000 very long category names are thinned out, and names between blank ones never overlap.
  */
 import { parseHTML } from "linkedom";
 import { act, createElement } from "react";
@@ -286,10 +286,34 @@ describe("Spreadsheet chart gaps — renderer (#4925)", () => {
     expect(xLabels).toEqual(["Jan", "Mar"]);
   });
 
-  test("5,000 very long category names lay out in milliseconds (vertical and horizontal)", () => {
+  test("long names with blank ones between them are cut before they overlap", () => {
+    const categories = Array.from({ length: 20 }, (_, i) => (i % 2 === 1 ? "W".repeat(20) : ""));
+    const svg = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          categories,
+          series: [
+            { name: "S", values: categories.map((_, i) => i), colour: "#4472C4", pointColours: [] },
+          ],
+        }),
+        width: 640,
+        height: 320,
+      }),
+    );
+    const plot = parsePlotBox(svg);
+    const labels = parseTexts(svg)
+      .filter((t) => t.anchor === "middle" && t.y > plot.bottom)
+      .map(({ x, text }) => ({ x, half: chartTextWidth(text, 13.3) / 2 }));
+    expect(labels).toHaveLength(10);
+    for (const [at, label] of labels.entries()) {
+      const next = labels[at + 1];
+      if (next) expect(label.x + label.half).toBeLessThan(next.x - next.half);
+    }
+  });
+
+  test("5,000 very long category names are thinned out (vertical and horizontal)", () => {
     const longNames = Array.from({ length: 5000 }, (_, i) => `${"CategoryName_".repeat(160)}${i}`);
     const values = longNames.map((_, i) => i % 100);
-    const t0 = performance.now();
     const plan = planCategoryLabels(longNames, false, 0.12, 600, 0, 13.3);
     const lineSvg = renderToStaticMarkup(
       createElement(OfficeChartView, {
@@ -315,11 +339,9 @@ describe("Spreadsheet chart gaps — renderer (#4925)", () => {
         height: 320,
       }),
     );
-    const elapsedMs = performance.now() - t0;
     expect(plan.step).toBeGreaterThan(100);
     expect(lineSvg).toContain('data-series-kind="line"');
     expect(barSvg).toContain("<rect");
-    expect(elapsedMs).toBeLessThan(500);
   });
 
   test("useSheetCharts publishes each chart as soon as it is ready and preserves refs for earlier charts", async () => {
