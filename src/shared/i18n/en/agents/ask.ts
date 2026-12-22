@@ -45,6 +45,10 @@ export const messages = {
   "agents.ask.line.fixAll": "Fix the {count} sentences IncarnaMind flagged in {title}.",
   "agents.ask.line.fixFile": "Fix what IncarnaMind flagged in the file {title}.",
   "agents.ask.line.fixFileAll": "Fix the {count} things IncarnaMind flagged in the file {title}.",
+  "agents.ask.line.fixMyFile":
+    "Correct the sentence IncarnaMind flagged in my file {title}, and give it back to me here.",
+  "agents.ask.line.fixMyFileAll":
+    "Correct the {count} sentences IncarnaMind flagged in my file {title}, and give them back to me here.",
   "agents.ask.line.meeting":
     "First read the request I left in IncarnaMind for {title}, then prepare the meeting notes as requested.",
   "agents.ask.line.note": "About my note {title} in IncarnaMind:",
@@ -111,6 +115,10 @@ export const messages = {
   "agents.ask.request.fixFile.where": "On {where}: ",
   "agents.ask.request.fixFileAll":
     "In IncarnaMind, the check of the file you handed over, {title} (version {version}, from {path}), says these {count} need a look:\n\n{sentences}\n\nFix each of them in the file from my Documents, change nothing else, and hand the file over again with hand_over_file.",
+  "agents.ask.request.fixMyFile":
+    "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says this sentence {verdict}:\n\n{sentence}{quote}\n\nGive me that sentence corrected from my Documents, here in chat. Don’t change the file, and don’t write a new one: I put the sentence in it myself. If my Documents don’t say enough to correct it, tell me so.",
+  "agents.ask.request.fixMyFileAll":
+    "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says these {count} sentences need a look:\n\n{sentences}\n\nGive me each of them corrected from my Documents, here in chat, under the same numbers. Don’t change the file, and don’t write a new one: I put the sentences in it myself. Where my Documents don’t say enough to correct one, tell me so.",
   "agents.ask.request.fixWordDeletedNote":
     "In IncarnaMind, the check of the Word file saved from my note {title} (version {version}) says this {verdict}:\n\n{where}{sentence}{quote}\n\nThat note has since been deleted. The file’s text is in the note mindId {mindId} (read_mind). Fix it from my Documents, change nothing else, and save it with save_as_word, the title {saveAs}, folderId {folderId} and the corrected markdown.",
   "agents.ask.request.fixWordDeletedNoteAll":

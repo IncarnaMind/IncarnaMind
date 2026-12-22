@@ -47,7 +47,7 @@ import {
   countTable,
   emptyHealth,
 } from "../../shared/noteHealth";
-import { readOpinionSentences, resolveOpinions } from "../../shared/opinions";
+import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
 import { workingAddsUp } from "../../shared/plainFigures";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
@@ -62,6 +62,7 @@ import { verificationOf } from "../../shared/verification";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
 import { inValueCell } from "../answers/checks/figureOccurrences";
+import { rowCoveredFor } from "../answers/checks/rowResults";
 import {
   checkedSentences,
   citationSentences,
@@ -96,6 +97,7 @@ import { noteFooting } from "../figureSchedule";
 import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
 import { skippedIn } from "../referenceChecks/list";
+import { asRecorded, foundAgainst } from "./keptSentences";
 import { markReadSet } from "./markReadSet";
 import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
 import { gateReplacedQuotes } from "./replacedWall";
@@ -172,6 +174,8 @@ export type SentenceItem = RecordItemFields & {
   result: SentenceResult;
   /** The check's specific head verdict word when the card names one ("overstated", "partly-supported", "units-may-differ" or "doesnt-add-up"). */
   verdictWord?: HeadVerdictWord;
+  /** The User kept the sentence as it is against this result (`RecordSources.listKept`). */
+  kept?: true;
   /** Why no verdict shows, for a sentence that is Not checked. */
   reason: ClaimCheckFailure | null;
   /** The row of the Note's check card that counts it (#3453), by the rule its page counts by; null when none does. */
@@ -250,6 +254,8 @@ export interface RecordSources {
   language: Language;
   documents: readonly CheckRecordDocument[];
   kept: readonly KeptCitationText[];
+  /** Lists a sentence the User kept against what its check found, as their own export does (#4956). */
+  listKept?: boolean;
   folderId: string | null;
   /** The Mind's own title (`TITLE_FRAMES`). */
   title: string;
@@ -601,19 +607,15 @@ export function readRecord(sources: RecordSources): {
     noteText,
     ...marked
   } of checked) {
-    const check = withPageConfirmed(marked.check);
-    requests.push(check.request);
-    const shown = reading.ofMarked(
-      {
-        sentence,
-        citations,
-        place,
-        ...(noteText !== undefined && { noteText }),
-      },
-      check,
+    const at = { sentence, citations, place, ...(noteText !== undefined && { noteText }) };
+    const { check, shown, kept } = asRecorded(
+      withPageConfirmed(marked.check),
+      (each) => reading.ofMarked(at, each),
+      sources.listKept,
     );
+    requests.push(check.request);
     const result = sentenceResultOf(shown, check, cited.length);
-    if (!result) continue;
+    if (!result || (kept && !foundAgainst(check, result))) continue;
     const chart = element.nodeName === CHART_NODE ? ({ kind: "chart" } as const) : {};
     const origin =
       blockOrigin(fragment, topOf(fragment, element)) ??
@@ -838,6 +840,7 @@ export function readRecord(sources: RecordSources): {
       text: recordSentence(sentence),
       result,
       ...(verdictWord && { verdictWord }),
+      ...(kept && { kept: true as const }),
       reason: shown.state === "not-checked" ? shown.reason : null,
       scope: check.scope,
       ...(isUserLibraryCheck(check) && { userLibrary: true as const }),
@@ -925,12 +928,8 @@ export function readRecord(sources: RecordSources): {
         : skipped.has(sentenceKey(workbookClaim))
       : isSkippedLine(skipped, sentence.blockId, sentenceKey(sentence.text)) &&
         (workbookCells !== undefined || !inValueCell(sentence.figures))) ||
-    opinions.some(
-      (each) =>
-        each.blockId === sentence.blockId &&
-        each.text === sentence.text &&
-        each.occurrence === sentence.occurrence,
-    );
+    isOpinion(opinions, sentence);
+  const inCheckedRow = rowCoveredFor(fragment, skipped, reading);
   const uncounted = emptyHealth();
   let place = 0;
   for (const sentence of every) {
@@ -938,7 +937,8 @@ export function readRecord(sources: RecordSources): {
       checked.some(
         (mark) =>
           mark.element === sentence.element && mark.from < sentence.to && mark.to > sentence.from,
-      )
+      ) ||
+      inCheckedRow(sentence.element)
     )
       continue;
     const cellClaim = workbookCells ? tableClaim(sentence, workbookCells, tableCache) : null;

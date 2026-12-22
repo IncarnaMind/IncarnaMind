@@ -110,7 +110,13 @@ import {
   RELATIONSHIP_TYPES,
   reserveIds,
 } from "./parts";
-import { commentLosses, furnitureParts, keptFurniture, unknownParts } from "./report";
+import {
+  commentLosses,
+  furnitureParts,
+  holdsUserEdits,
+  keptFurniture,
+  unknownParts,
+} from "./report";
 import { prepareWordToc } from "./toc";
 
 export interface WordPatchInput {
@@ -525,6 +531,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
           },
     );
     if (refreshed !== text) writer.set(pkg.part, refreshed);
+    text = refreshed;
   }
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
 
@@ -532,18 +539,14 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     notKept: [
       ...plan.losses,
       ...patch.losses,
-      // Tracking keeps a deleted paragraph in the file, the file's own comment's range with it; a
-      // comment made here has no range in the original, so it is reported even when tracking is on.
-      ...commentLosses(
-        current,
-        input.review.trackAs === null
-          ? (input.comments ?? [])
-          : (input.comments ?? []).filter((comment) => comment.word === undefined),
-      ),
+      ...commentLosses(current, input.comments ?? [], input.review.trackAs !== null),
     ],
     unknownParts: await unknownParts(writer),
     keptFurniture: keptFurniture(base.structure.blocks, current),
     furnitureParts: furnitureParts(base.structure.blocks, current),
+    ...(holdsUserEdits(review, text, [...notes.footnote, ...notes.endnote]) && {
+      editsTracked: true as const,
+    }),
   };
   const data = await writer.write(deflateRawSync, checkWellFormed);
   citationTracker?.commit();

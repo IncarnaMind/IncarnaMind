@@ -41,7 +41,7 @@ const WATCHED_TABLES = [
 ] as const;
 
 const WATCHED_DOCUMENT_UPDATE_COLS =
-  "id, content_hash, name, title, kind, path, page_count, unread_parts, speakers, read_hidden_sheets, text_encoding, deleted_at, file_status, status, processing_version, failure_reason, keywords_version, cited_by, not_cited, own_file, own_file_folder_id, counted_as_evidence, your_note_mind_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
+  "id, content_hash, name, title, kind, path, page_count, unread_parts, speakers, read_hidden_sheets, text_encoding, vault_root, aliases, deleted_at, file_status, status, processing_version, failure_reason, keywords_version, cited_by, not_cited, own_file, own_file_folder_id, counted_as_evidence, your_note_mind_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
 const WATCHED_MIND_UPDATE_COLS =
   "id, title, auto_title, kind, folder_id, deleted_at, purged_at, discarded_at, duplicated_from_mind_id";
 const DENSE_LOOKUP_FLOOR = 500_000;

@@ -2,8 +2,10 @@
 import type {
   ChatModelChoice,
   FindClaimsResult,
+  Mind,
   OwnAiCheckStart,
   VerifyClaimsResult,
+  WordRefusalReason,
 } from "../../api";
 
 /**
@@ -148,3 +150,11 @@ export interface CheckDocChanged {
   targetId: string;
   of: CheckedItemVersion;
 }
+
+/** What Edit as a note did (#4956). */
+export type EditFileAsNoteResult =
+  /** The Note, made now or before; `unplaced` results found no sentence of theirs in it. */
+  | { kind: "opened"; mind: Mind; unplaced: number }
+  /** The file on disk is no longer the version that was checked. */
+  | { kind: "changed" }
+  | { kind: "refused"; refusal: WordRefusalReason };

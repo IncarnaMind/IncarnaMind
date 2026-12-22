@@ -67,6 +67,8 @@ export interface DocumentPlace {
    * part ("w:p#12", "w:tbl#3"), as a Mind imported from it records (`WordSource.n`, #736).
    */
   wordPlace?: string;
+  /** A Markdown heading name to scroll to (e.g. from an Obsidian `[[Note#Heading]]` link, #576). */
+  heading?: string;
   /** The original Transcript cue, or an exact displayed speaker part within it. */
   transcriptCue?: {
     startMs: number;

@@ -137,6 +137,8 @@ export interface CheckButtonInput {
   justChecked: boolean;
   /** The item's last whole check still speaks for it (`wholeCheckStands`). */
   wholeCheck: boolean;
+  /** Its last whole check ran to its end, whatever it left unreported. */
+  ranToEnd?: boolean;
 }
 
 /**
@@ -221,7 +223,9 @@ export function checkButtonOf(
       : null;
 
   // Never checked (first whole check not yet done): one-press primary Check, never showing a number.
-  if (state.notChecked > 0 && !input.wholeCheck) {
+  // A check that ended with sentences left unreported says what it found (#4956).
+  const foundSome = input.ranToEnd === true && state.kind === "needs-look";
+  if (state.notChecked > 0 && !input.wholeCheck && !foundSome) {
     return {
       ...base,
       kind: "check",

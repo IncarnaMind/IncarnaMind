@@ -132,6 +132,7 @@ const ICONS: Partial<Record<CommandId, CommandIcon>> = {
   "chart.table": TableLineIcon,
   "chart.update": RegenerateSmallIcon,
   "check.anyway": CircleCheckIcon,
+  "check.editAsNote": PencilLineIcon,
   "check.findSources": FindSourcesLineIcon,
   "check.useDocumentWording": ReplaceIcon,
   "citation.keepOld": HistoryLineIcon,

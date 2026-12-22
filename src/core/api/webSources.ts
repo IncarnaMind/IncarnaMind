@@ -81,6 +81,8 @@ export interface WordExportReport {
   keptFurniture: ("header" | "footer")[];
   /** The parts, by their names in the package, of the headers and footers `keptFurniture` names. */
   furnitureParts: string[];
+  /** The User's edits since the import are in the file as tracked changes. */
+  editsTracked?: true;
 }
 
 /** A Mind exported as a file, for the host to save where the User chooses. */

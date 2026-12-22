@@ -450,7 +450,8 @@ export type ClaimCheckShown =
   | { state: "own-view" }
   | { state: "not-checked"; reason: ClaimCheckFailure }
   | { state: "needs-recheck"; why: RecheckReason }
-  | { state: "kept" };
+  /** `framedOtherwise`: what a file's check read around it, such as its row's other cells, has changed. */
+  | { state: "kept"; framedOtherwise?: true };
 
 /**
  * The failures a check on the same sentence and Documents cannot settle: the Citation it needs
@@ -1092,12 +1093,12 @@ export function judgedShown(
   shown: ClaimCheckShown,
   now: Pick<ClaimCheckNow, "judgedWith">,
 ): ClaimCheckShown {
-  if (shown.state === "checking" || shown.state === "needs-recheck" || shown.state === "kept")
-    return shown;
+  if (shown.state === "checking" || shown.state === "needs-recheck") return shown;
+  if (shown.state === "kept" && check.judgedWith?.file === undefined) return shown;
   const judged = check.judgedWith ? (now.judgedWith?.() ?? null) : null;
-  return judged && check.judgedWith && judgedOtherwise(check.judgedWith, judged)
-    ? { state: "needs-recheck", why: "context" }
-    : shown;
+  if (!judged || !check.judgedWith || !judgedOtherwise(check.judgedWith, judged)) return shown;
+  if (shown.state === "kept") return { ...shown, framedOtherwise: true };
+  return { state: "needs-recheck", why: "context" };
 }
 
 function shownNow(check: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckShown {

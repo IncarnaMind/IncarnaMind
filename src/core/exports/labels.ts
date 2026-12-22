@@ -1,8 +1,9 @@
 import { sumComment } from "../../shared/checkedSums";
+import { unsupportedReasonText } from "../../shared/claimReason";
 import { formatDate } from "../../shared/dates";
 import { translate } from "../../shared/i18n";
 import { listOf } from "../../shared/i18n/join";
-import { recordCiteResultLabel } from "../checkRecord/labels";
+import { HEAD_WORDS, recordCiteResultLabel } from "../checkRecord/labels";
 import type { Language } from "../language";
 import type { FailedSentence, Footnote, RecordCiteComment } from "../mindText";
 import type { NotedChange } from "../shownChanges";
@@ -68,6 +69,17 @@ const FULL_WIDTH_END = /[\u3000-\u303f\uff00-\uffef]$/;
 export function exportLabels(language: Language): ExportLabels {
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(language, key, params);
+  const withPassage = (
+    said: string,
+    passage: { quote: string | null; source: string } | null,
+  ): string => {
+    if (!passage) return said;
+    const { quote, source } = passage;
+    const words = { said: said.replace(/[.。]$/u, ""), source };
+    return quote === null
+      ? t("export.comment.sentence.placed", words)
+      : t("export.comment.sentence.quoted", { ...words, quote });
+  };
   return {
     question: t("export.question"),
     contents: t("export.contents"),
@@ -161,13 +173,17 @@ export function exportLabels(language: Language): ExportLabels {
                 sentence.worked,
               )
             : t("export.comment.sentence.contradicted.plain");
-        if (!sentence.quoted) return done(said);
-        const { quote, source } = sentence.quoted;
-        const words = { said: said.replace(/[.。]$/u, ""), source };
+        return done(withPassage(said, sentence.quoted));
+      }
+      if (sentence.named) {
+        const { word, why } = sentence.named;
+        const verdict = t(HEAD_WORDS[word]);
+        const reason = unsupportedReasonText(t, language, why, false, true);
         return done(
-          quote === null
-            ? t("export.comment.sentence.placed", words)
-            : t("export.comment.sentence.quoted", { ...words, quote }),
+          withPassage(
+            reason ? t("export.comment.sentence.verdict", { verdict, reason }) : verdict,
+            sentence.quoted,
+          ),
         );
       }
       if (sentence.nearest) {
@@ -198,9 +214,12 @@ export function exportLabels(language: Language): ExportLabels {
       }
       if (!sentence.notFound) {
         return done(
-          sentence.reason
-            ? t("export.comment.sentence.unsupported.reason", { reason: sentence.reason })
-            : t("export.comment.sentence.unsupported.plain"),
+          withPassage(
+            sentence.reason
+              ? t("export.comment.sentence.unsupported.reason", { reason: sentence.reason })
+              : t("export.comment.sentence.unsupported.plain"),
+            sentence.quoted,
+          ),
         );
       }
       const { scope } = sentence;

@@ -21,8 +21,9 @@ import { blockLineKey, sentenceKey } from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { targetHash } from "../../../shared/proposals";
 import type { ReferenceProposal } from "../../../shared/referenceEntries";
+import { rowResultStands } from "../../../shared/rowResults";
 import { isClaim } from "../../../shared/sentences";
-import { type Verification, verificationOf } from "../../../shared/verification";
+import { matchesClaim, type Verification, verificationOf } from "../../../shared/verification";
 import {
   groupedWorkbookFigure,
   hashWorkbookTables,
@@ -109,6 +110,7 @@ import {
   forgetAsked,
   referenceQuestionsOf,
 } from "./referenceQuestions";
+import { rowCovered, rowKeyOf } from "./rowResults";
 import { contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
@@ -802,17 +804,6 @@ interface Line extends SelectedSentence {
   inWorkbookCell: boolean;
 }
 
-const matchesClaim = (
-  line: SelectedSentence,
-  claims: NonNullable<Verification["claims"]>,
-): boolean =>
-  claims.some(
-    (claim) =>
-      claim.blockId === line.blockId &&
-      claim.text === line.text &&
-      (claim.occurrence ?? 0) === line.occurrence,
-  );
-
 /**
  * The lines a check of the Note judges: a file's as its check reads them (`fileCheckLines`), each
  * table row whole with its headings (or per cell for a #3920 workbook); a Note's own every
@@ -919,7 +910,11 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
         ...read.every.map((each) => sentenceKey(each.text)),
         ...read.lines
           .filter((each) => !each.inWorkbookCell)
-          .flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
+          .flatMap((each) => [
+            each.key,
+            blockLineKey(each.blockId, each.key),
+            (verification && rowKeyOf(each.element)) || each.key,
+          ]),
       ]);
       return staticKeys;
     },
@@ -1040,10 +1035,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }
       return reading;
     };
+    const inCheckedRow = rowCovered(blocks, skipped, (row) => {
+      const shown = read()?.ofMarked(row, row.check);
+      return shown ? rowResultStands(shown) : isSettled(row.check);
+    });
     return (sentence) => {
       if (isLineSkipped(sentence, skipped, resolvedBasis)) return false;
       const marks = carried(sentence);
-      if (marks.length === 0) return true;
+      if (marks.length === 0) return !inCheckedRow(sentence.element);
       if (verified) {
         const hit = verified.get(lineId(sentence));
         if (hit?.settled && hit.sig === carriedMarkSignature(marks)) return false;
@@ -2469,6 +2468,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 }
               } else {
                 addSkip(item.sentence.key);
+                const row = verification && rowKeyOf(item.sentence.element);
+                if (row) addSkip(row);
               }
               unmarkSentence(
                 item.sentence.element,

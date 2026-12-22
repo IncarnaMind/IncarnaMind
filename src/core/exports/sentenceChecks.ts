@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { doesntAddUp } from "../../shared/checkedSums";
 import { checkedScope, claimMarkState, coveredPart, saysNotFound } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
+import { headUnsupportedWord } from "../../shared/claimReason";
 import { type ScopeKind, scopeName } from "../../shared/searchScope";
 import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
@@ -19,6 +20,7 @@ import {
   canShowPassage,
   evaluateSentenceMarkWall,
   gateRecordCite,
+  soleCandidates,
   type WallGate,
 } from "../checkRecord/wallGate";
 import { noteFooting } from "../figureSchedule";
@@ -152,9 +154,25 @@ export function failedSentences(
       const covers = evidence ? null : coveredPart(check.unsupported);
       const why = check.unsupported;
       const looked = checkedScope(check.scope);
+      const word = headUnsupportedWord(shown, check, cited.length);
+      const [judgedOn] = markWall.candidatesBlocked
+        ? []
+        : soleCandidates(check, markWall.solePart).filter(({ citation }) =>
+            canShowPassage(citation, context.gate),
+          );
       failed.set(id, {
         id,
         check: "unsupported",
+        named: word && { word, why: markWall.withholdReason ? null : (why ?? null) },
+        quoted: judgedOn
+          ? {
+              quote:
+                judgedOn.wholePassage || !judgedOn.citation.quote
+                  ? null
+                  : context.quoteOf(judgedOn.citation),
+              source: context.sourceOf(judgedOn.citation),
+            }
+          : null,
         citations:
           !markWall.withholdReason && !evidence && cited.length > 0 && why?.covered && why.uncovered
             ? { count: cited.length, covered: why.covered, uncovered: why.uncovered }

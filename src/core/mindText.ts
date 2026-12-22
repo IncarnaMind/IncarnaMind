@@ -42,6 +42,7 @@ import {
   readChart,
 } from "../shared/charts";
 import { type RecheckReason, readClaimCheck } from "../shared/claimChecks";
+import type { HeadVerdictWord } from "../shared/claimReason";
 import {
   cellProblemMessage,
   comparisonCellOf,
@@ -132,6 +133,7 @@ import {
   TEXT_COLOR_MARK,
   TEXT_FONT_MARK,
   TEXT_SIZE_MARK,
+  type UnsupportedReason,
   WORD_ATOM_NODE,
   WORD_BLOCK_NODE,
   WORD_CHANGE_ID,
@@ -239,6 +241,10 @@ export type FailedSentence = {
     }
   | {
       check: "unsupported";
+      /** The card's own word for it, when it has one, and why, as the check stored it (#4956). */
+      named: { word: HeadVerdictWord; why: UnsupportedReason | null } | null;
+      /** The Passage it was judged on, wherever the check keeps it; no quote as for a contradiction. */
+      quoted: { quote: string | null; source: string } | null;
       /** Where it looked, as `scopeName` names it; null for every Document. */
       scope: { kind: ScopeKind; name: string | null; more: number } | null;
       nearest: { quote: string; source: string } | null;

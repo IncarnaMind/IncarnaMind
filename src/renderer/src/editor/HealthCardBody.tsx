@@ -9,8 +9,9 @@ import type { ReactNode } from "react";
 import type * as Y from "yjs";
 import type { MessageKey } from "../../../shared/i18n";
 import { ClaimMarkIcon, NotYetCitedIcon } from "../components/icons";
-import { ProblemLine } from "../components/ProblemLine";
+import { type ProblemAction, ProblemLine } from "../components/ProblemLine";
 import { useLanguage, useT } from "../i18n";
+import { ConnectAiLine } from "./ConnectAiLine";
 import { Counted } from "./Counted";
 import { type CardStage, cardHeadWords } from "./checkCardStage";
 import { EveryResultSwitch } from "./EveryResultSwitch";
@@ -88,7 +89,15 @@ function CheckCardTitle({ stage, more }: { stage: CardStage | null; more?: React
 
 export interface CardProblem {
   text: string;
-  action: { label: string; testId: string; onClick: () => void };
+  before?: ProblemAction;
+  action: ProblemAction;
+  onClose: () => void;
+}
+
+/** No AI is connected: said, and answered, as on a Note's card. */
+export interface CardNeedsAi {
+  needsAi: true;
+  onLeave: () => void;
   onClose: () => void;
 }
 
@@ -117,7 +126,7 @@ export function HealthCardBody({
   onRow: ((row: CheckRow, places: readonly number[]) => void) | null;
   /** Whether a row has somewhere to go; by default, any place. */
   canGo?: (places: readonly number[]) => boolean;
-  problem: CardProblem | null;
+  problem: CardProblem | CardNeedsAi | null;
   /** Where the every-result switch is kept; null: no switch. */
   everyResult: Y.Doc | string | null;
   /** Check again; null while a check runs, or a problem holds the next step. */
@@ -131,16 +140,24 @@ export function HealthCardBody({
   return (
     <>
       <CheckCardTitle stage={stage} more={more} />
-      {problem && (
-        <ProblemLine
-          testId={`${testId}-check-problem`}
-          className="mind-health-line"
-          action={problem.action}
-          also={{ label: t("checks.close"), onClick: problem.onClose }}
-        >
-          {problem.text}
-        </ProblemLine>
-      )}
+      {problem &&
+        ("needsAi" in problem ? (
+          <ConnectAiLine
+            testId={`${testId}-check-problem`}
+            onLeave={problem.onLeave}
+            also={{ label: t("checks.close"), onClick: problem.onClose }}
+          />
+        ) : (
+          <ProblemLine
+            testId={`${testId}-check-problem`}
+            className="mind-health-line"
+            before={problem.before}
+            action={problem.action}
+            also={{ label: t("checks.close"), onClick: problem.onClose }}
+          >
+            {problem.text}
+          </ProblemLine>
+        ))}
       {rows.length > 0 && (
         <div className="check-rows" data-testid={`${testId}-check-rows`}>
           {rows.map(({ row, places }) => {

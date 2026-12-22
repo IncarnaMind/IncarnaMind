@@ -1,3 +1,5 @@
+import { windowButtonsReach } from "../windowButtons";
+
 const GAP_PX = 4;
 const EDGE_PX = 8;
 /** The top band's height, which a menu over the window buttons stays below. */
@@ -39,20 +41,6 @@ function pointOf(button: HTMLElement | null): { x: number; y: number; above: num
   return at?.length === 3 && at.every(Number.isFinite)
     ? { x: at[0] ?? 0, y: at[1] ?? 0, above: at[2] ?? 0 }
     : null;
-}
-
-/** How far the system's window buttons reach into the top band from each side. */
-function windowButtonsReach(): { left: number; right: number } {
-  const probe = document.createElement("div");
-  probe.style.cssText = "position:fixed;height:0;visibility:hidden";
-  document.body.append(probe);
-  const reach = (name: string) => {
-    probe.style.width = `var(${name})`;
-    return probe.offsetWidth;
-  };
-  const reaches = { left: reach("--window-buttons-left"), right: reach("--window-buttons-right") };
-  probe.remove();
-  return reaches;
 }
 
 /**

@@ -63,6 +63,7 @@ export function LineAction({
  */
 export function ProblemLine({
   children,
+  before,
   action,
   also,
   details = [],
@@ -73,6 +74,8 @@ export function ProblemLine({
   className = "",
 }: {
   children: ReactNode;
+  /** What has to be done first for the action to help, as signing in is before trying again. */
+  before?: ProblemAction | undefined;
   action?: ProblemAction | undefined;
   /** A second choice, after the first, where the problem has two ways out (local mode refusing a Question). */
   also?: ProblemAction | undefined;
@@ -86,7 +89,7 @@ export function ProblemLine({
   title?: string | undefined;
   className?: string;
 }) {
-  const buttons = [action, also]
+  const buttons = [before, action, also]
     .filter((each): each is ProblemAction => each !== undefined && each.label !== "")
     .map((each) => <LineAction key={each.label} action={each} />);
   return (

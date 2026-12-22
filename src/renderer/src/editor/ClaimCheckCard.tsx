@@ -222,6 +222,7 @@ import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
 import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
+import { checkedRowWords, rowAt } from "./rowResults";
 import { signOffWords } from "./SignOff";
 import {
   citationSignOff,
@@ -286,24 +287,6 @@ export function acceptKeyed(
  * Asks the assistant to look for the sentence on the web (#128), which a model
  * that can search does. The card says so first when web search is off (`ClaimCard`).
  */
-/**
- * The table row the Note's text at `at` is in, its cells as the agent is told them:
- * "Fuel | 4,215 | 3,900"; null outside a table.
- */
-function rowAt(editor: Editor, at: number): string | null {
-  const place = editor.state.doc.resolve(Math.min(at, editor.state.doc.content.size));
-  for (let depth = place.depth; depth > 0; depth--) {
-    const row = place.node(depth);
-    if (row.type.name !== "tableRow") continue;
-    const cells: string[] = [];
-    row.forEach((cell) => {
-      cells.push(cell.textContent.trim());
-    });
-    return cells.join(" | ");
-  }
-  return null;
-}
-
 /** Lazily allocated interaction state for a mark once the pointer or keyboard touches it (#3943). */
 export interface MarkInteraction {
   askers: Set<string>;
@@ -1656,7 +1639,8 @@ export function ClaimCard({
   const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(check);
   // A checked file's table row is checked whole, on its first cell (#3412): the card says the whole
   // row, its figures with it, not the first cell alone (#3493).
-  const row = verified !== null ? rowAt(editor, claim.sentence.from) : null;
+  const row =
+    verified !== null ? rowAt(editor, claim.sentence.from) : checkedRowWords(editor, claim);
   const sentence = comparableSentence(row || claim.sentence.text);
   const decided = state === "supported" || state === "contradicted";
   const calculation = decided ? check.calculation : null;

@@ -36,8 +36,8 @@ const walking = vi.hoisted(() => ({
   } | null,
 }));
 
-vi.mock("../../src/core/documents/files", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../src/core/documents/files")>();
+vi.mock("../../src/core/documents/folderWalk", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/core/documents/folderWalk")>();
   return {
     ...actual,
     walk: async (...args: Parameters<typeof actual.walk>) => {

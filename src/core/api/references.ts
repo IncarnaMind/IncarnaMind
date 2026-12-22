@@ -297,6 +297,10 @@ export interface Document {
    * before.
    */
   textEncoding: string | null;
+  /** True when this Markdown Document lives inside an Obsidian vault (a Linked folder with `.obsidian`, #576). */
+  obsidianVault?: true;
+  /** Front matter aliases (`alias` / `aliases`) of an Obsidian vault note (#576). */
+  aliases?: readonly string[];
   /** When the Document was added to IncarnaMind. ISO 8601, UTC. */
   createdAt: string;
   /** ISO 8601, UTC. */

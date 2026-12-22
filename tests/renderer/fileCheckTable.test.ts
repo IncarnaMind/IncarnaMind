@@ -53,7 +53,13 @@ const toCheck = (claims: readonly ShownClaim[], headings: boolean) =>
 
 test("a table's row in a file counts once, as its check reads it", () => {
   const sentence = placeOf("Trips by quarter are below.");
-  expect(toCheck([], true)).toEqual([sentence, placeOf("January to March"), placeOf("142,900")]);
+  // The check is sent its heading row too, which holds words only: "Quarter — Trips; Share".
+  expect(toCheck([], true)).toEqual([
+    sentence,
+    placeOf("Quarter"),
+    placeOf("January to March"),
+    placeOf("142,900"),
+  ]);
   expect(toCheck(["Quarter", "January to March", "142,900"].map(claimOn), true)).toEqual([
     sentence,
   ]);
