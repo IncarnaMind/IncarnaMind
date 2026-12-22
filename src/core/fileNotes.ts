@@ -83,7 +83,7 @@ export function createFileNotes(options: FileNotesOptions) {
       if (!(await wordImports.written(mind.id))) throw new Error("The Note wasn't written whole.");
       const unplaced = content.edit(mind.id, (fragment) => {
         fragment.doc?.getMap(MIND_SETTINGS_FIELD).set(MADE_FROM_KEY, targetId);
-        return carryCheck(fragment, check);
+        return carryCheck(fragment, check, mind.title);
       });
       log.info("file.note.made", { results: check.results.length, unplaced });
       return { kind: "opened", mind: options.mind(mind.id), unplaced };

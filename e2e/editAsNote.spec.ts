@@ -37,7 +37,8 @@ const REPORT = wordFile({
   body: [
     paragraph("Harbour report", { style: "Heading1" }),
     paragraph(`${run(TRIPS)}${run(` ${COST}`)}`),
-    paragraph(VANS, { numId: 1 }),
+    paragraph(VANS),
+    paragraph("Moorings", { numId: 1 }),
     table([
       ["Quarter", "Trips"],
       ["Spring", "120"],
@@ -66,7 +67,7 @@ const notesNamed = (window: Page, title: string) =>
   }, title);
 
 for (const language of ["en", "zh-CN"] as const) {
-  // protects=the card of a checked Word file opens the file as a Note with the file's own count, and pressed again the same Note; there a correction is accepted, a sentence kept, and Export writes the file with only that edit tracked (#4956); fails_when=the action is missing, a second Note is made, a result is lost or asked again, or the exported file loses what nobody edited
+  // protects=the card of a checked Word file opens the file as a Note with the file's own count, and pressed again the same Note; there a correction is accepted, the other results stay, and Export writes the file with only that edit tracked (#4956); fails_when=the action is missing, a second Note is made, a result is lost or asked again, or the exported file loses what nobody edited
   test(`a checked Word file is edited as a Note with its results, and written back (${language})`, async () => {
     test.setTimeout(180_000);
     const log = join(scenarioDir, "log.jsonl");
@@ -162,6 +163,10 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(written).toContain(COST);
       expect(written).toContain(VANS);
       expect(written.match(/<w:del /g)).toHaveLength(1);
+      await expect(
+        note.locator('[data-testid="claim-mark"][data-check="needs-recheck"]'),
+      ).toHaveCount(1);
+      await expect(marks).toHaveCount(1);
     } finally {
       await app.close();
     }

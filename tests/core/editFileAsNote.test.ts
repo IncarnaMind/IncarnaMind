@@ -22,6 +22,7 @@ const TRIPS = "The ferry carried 412,000 passengers in 2025.";
 const COST = "Dredging took 42% of annual capital spend.";
 const VANS = "Weekday freight vans share the sole ramp.";
 const ZH = "2025年渡轮共运送旅客41.2万人次。";
+const ZH_COST = "疏浚占年度资本支出的42%。";
 const WORD_FILES = [
   "comments/word-comments-round-trip.docx",
   "formats/Coastal Flood Risk Review.docx",
@@ -51,7 +52,7 @@ const REPORT = wordFile({
       ["Summer", "142", "34"],
       ["Winter", "88", "35"],
     ]),
-    paragraph(ZH),
+    paragraph(`${ZH}${ZH_COST}`),
   ].join(""),
 });
 
@@ -143,9 +144,12 @@ async function started(verdict: Verdict) {
 }
 
 const resultsIn = ({ blocks }: Pick<MindClient, "blocks">) =>
-  checkedSentences(blocks).map(({ sentence, check }) => ({ sentence, check }));
+  checkedSentences(blocks).map(({ sentence, check: { judgedWith: _basis, ...check } }) => ({
+    sentence,
+    check,
+  }));
 
-/** Types over the first text that reads `from` whole, as the User would. */
+/** Types over the first `from` in the text, as the User would. */
 function replaceIn({ doc, blocks }: MindClient, from: string, to: string): void {
   const texts = (node: Y.XmlElement | Y.XmlFragment): Y.XmlText[] =>
     node
@@ -153,14 +157,14 @@ function replaceIn({ doc, blocks }: MindClient, from: string, to: string): void 
       .flatMap((each) =>
         each instanceof Y.XmlText ? [each] : each instanceof Y.XmlElement ? texts(each) : [],
       );
-  const found = texts(blocks).find(
-    (text) =>
-      (text.toDelta() as { insert: unknown }[]).map(({ insert }) => insert).join("") === from,
-  );
+  const said = (text: Y.XmlText) =>
+    (text.toDelta() as { insert: unknown }[]).map(({ insert }) => insert).join("");
+  const found = texts(blocks).find((text) => said(text).includes(from));
   if (!found) throw new Error(`Nothing reads ${from}.`);
+  const at = said(found).indexOf(from);
   doc.transact(() => {
-    found.insert(from.length, to);
-    found.delete(0, from.length);
+    found.insert(at + from.length, to);
+    found.delete(at, from.length);
   });
 }
 
@@ -225,7 +229,7 @@ describe("Edit as a note", () => {
     );
   });
 
-  // protects=in the Note an edited sentence and an edited table row ask for a check again and nothing else does, and Check settles them with the file never given as evidence (#4956); fails_when=an edit leaves the row's old result standing, a row still counts as unchecked after its check, a sentence nobody touched is asked again, or the draft's own words come back as a Passage
+  // protects=in the Note an edited sentence and an edited table row ask for a check again and nothing else does, the next sentence of the same paragraph included, and Check settles them with the file never given as evidence (#4956); fails_when=an edit leaves the row's old result standing, a row still counts as unchecked after its check, a sentence nobody touched is asked again, or the draft's own words come back as a Passage
   test("only what is edited asks for a check again, and the draft is never its own evidence", async () => {
     const { core, files, coast, checked, press, asked } = await started(
       (text) => verdictOf(text) ?? "not found",
@@ -238,13 +242,20 @@ describe("Edit as a note", () => {
       (await countsOf(core, client, made.mind.id, coast.id)).health.toCheck.length;
     expect(await count()).toBe(0);
 
+    replaceIn(client, "41.2万", "21.4万");
+    expect(await count()).toBe(1);
+    replaceIn(client, "21.4万", "41.2万");
+    expect(await count()).toBe(0);
+
     replaceIn(client, "142", "150");
     expect(await count()).toBeGreaterThan(0);
     asked.sentences.length = 0;
     asked.passages.length = 0;
     await press({ kind: "note", mindId: made.mind.id });
     expect(asked.sentences.join(" | ")).toMatch(/Summer|150/);
-    expect(asked.sentences.join(" | ")).not.toMatch(/Spring|Winter|Dredging|ferry|渡轮|Weekday/);
+    expect(asked.sentences.join(" | ")).not.toMatch(
+      /Spring|Winter|Dredging|ferry|渡轮|疏浚|Weekday/,
+    );
     expect(asked.passages.join(" ")).not.toContain("a good year for the harbour");
     expect(await count()).toBe(0);
   });

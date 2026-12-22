@@ -19,7 +19,7 @@ import { textBlocks } from "../../proposals/write";
 import { skippedIn } from "../../referenceChecks/list";
 import { inNamingRow, rowKeyOf } from "./rowResults";
 import { markedSentences, markSentence, textOf } from "./sentences";
-import { fileCheckLines } from "./standing";
+import { fileCheckLines, framingPartsReader } from "./standing";
 
 const RECORDS = [MIND_CHECK_READ_FIELD, MIND_CHECK_UNREAD_FIELD, MIND_SIGN_OFFS_FIELD] as const;
 
@@ -94,17 +94,26 @@ export function carriedCheckOf(blocks: Y.XmlFragment): CarriedCheck {
 
 /**
  * Writes a check's results into the Note made from its file; how many found no sentence of theirs.
- * Call it inside the transaction that changes the Note.
+ * Each is kept with what a Note's result stands on, so an edit asks for a check of the sentences a
+ * Note's own check would, not of all after it in its paragraph; a row's and a heading's, which a
+ * Note's check never gives, keep the file's (./rowResults). Call it inside the transaction that
+ * changes the Note. `title`: the Note's.
  */
-export function carryCheck(blocks: Y.XmlFragment, carried: CarriedCheck): number {
+export function carryCheck(blocks: Y.XmlFragment, carried: CarriedCheck, title: string): number {
   const { doc } = blocks;
   if (!doc) return carried.results.length;
   const byId = new Map(textBlocks(blocks).map(({ element }) => [idOf(element), element]));
+  const framing = framingPartsReader(title);
+  const asNote = (element: Y.XmlElement, check: ClaimCheckAttributes): ClaimCheckAttributes =>
+    check.judgedWith === undefined || element.nodeName === "heading" || rowKeyOf(element) !== null
+      ? check
+      : { ...check, judgedWith: { frame: framing(element).frame } };
   let unplaced = 0;
   for (const { blockId, words, from, to, check } of carried.results) {
     const element = blockId === "" ? undefined : byId.get(blockId);
-    if (element && textOf(element) === words) markSentence(element, from, to, check);
-    else unplaced++;
+    if (element && textOf(element) === words) {
+      markSentence(element, from, to, asNote(element, check));
+    } else unplaced++;
   }
   const settings = doc.getMap(MIND_SETTINGS_FIELD);
   for (const [key, value] of Object.entries(carried.settings)) {
