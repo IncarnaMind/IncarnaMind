@@ -16,6 +16,7 @@ import { type CardNeedsAi, type CardProblem, HealthCardBody } from "../editor/He
 import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
+import { UnreadPlacesRow } from "../editor/UnreadPlacesRow";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
 import type { FileCheckView } from "../fileCheck";
 import {
@@ -126,6 +127,7 @@ export function ItemCheckButton({
       hasCheckDoc: file !== null,
       referenceCount: file?.references.length ?? 0,
       referencesLeftOut: file?.referencesLeftOut ?? 0,
+      unreadPlaces: evaluation?.health.unreadPlaces ?? [],
       running: progress,
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
       outcome,
@@ -325,6 +327,15 @@ export function ItemCheckButton({
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
             onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
           >
+            {!unreadable && !running && health?.unreadPlaces && (
+              <div className="check-rows">
+                <UnreadPlacesRow
+                  places={health.unreadPlaces}
+                  testId="file-unread-places"
+                  onShow={({ words }) => shownAt(null, words)}
+                />
+              </div>
+            )}
             {!unreadable && note}
             {!unreadable && file && file.referencesLeftOut > 0 && (
               <p data-testid="file-check-references-left-out" className="check-card-note">

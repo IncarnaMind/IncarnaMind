@@ -1,6 +1,7 @@
 import type { ChatReadiness } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
+import { unreadPlacesParts } from "../../../shared/unreadPlaces";
 import type { CheckProblem } from "../checks";
 import { noModelSetUp } from "../noModelSetUp";
 import {
@@ -296,7 +297,9 @@ export function checkButtonOf(
     (input.wholeCheck && state.kind === "not-checked")
   ) {
     const unsettled =
-      state.kind !== "checked" || state.cantCheck + state.notRecalculated + state.notChecked > 0;
+      state.kind !== "checked" ||
+      state.unreadPlaces !== undefined ||
+      state.cantCheck + state.notRecalculated + state.notChecked > 0;
     const words = t("health.state.checked.noTime");
     return {
       ...base,
@@ -358,6 +361,7 @@ function leftParts(state: NoteState, t: Translate, language: Language): string[]
       "health.state.notRecalculated",
     ),
     ...(unread === null ? [] : [unread]),
+    ...unreadPlacesParts(state, t, language),
   ];
 }
 

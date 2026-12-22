@@ -112,6 +112,24 @@ export function wordAtomText(atom: Pick<WordAtomAttributes, "kind" | "label" | "
   return atom.text || atom.label;
 }
 
+/** What Word shows in a control nobody filled in. */
+export const WORD_PLACEHOLDER =
+  /^\s*(?:(?:click|tap|choose|enter|select)\b.*(?:\bhere\b|\bto enter\b|\ban item\b|\ba date\b)|(?:单击|点击|點擊|按一下).*(?:此处|此處|这里|這裡|输入|輸入)|选择一项|選擇一個項目)/iu;
+
+/**
+ * What an atom inside a sentence adds to it, its tracked changes accepted: a control's, a field's or
+ * an insertion's words, nothing for a deletion; null for an atom that holds no words of the sentence.
+ */
+export function wordAtomInSentence(attributes: Record<string, unknown>): string | null {
+  const atom = readWordAtom(attributes);
+  if (atom.kind === "deletion") return "";
+  if (atom.kind !== "control" && atom.kind !== "insertion" && atom.kind !== "field") return null;
+  const words = wordAtomText(atom);
+  if (atom.info?.field === "TOC" || words.trim() === "" || WORD_PLACEHOLDER.test(words))
+    return null;
+  return words;
+}
+
 const wordMap = (doc: Y.Doc) => doc.getMap<unknown>(MIND_WORD_FIELD);
 const sourcesMap = (doc: Y.Doc) => doc.getMap<unknown>(MIND_WORD_SOURCES_FIELD);
 

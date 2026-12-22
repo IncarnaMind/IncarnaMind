@@ -1,6 +1,7 @@
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { listOf } from "../../../shared/i18n/join";
+import { type UnreadPlace, unreadPlacesParts } from "../../../shared/unreadPlaces";
 import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
 import type { FileCheckOutcome } from "../itemCheck";
@@ -88,7 +89,7 @@ export function fileCheckProblem(
  * pill; non-failure problems (no other Documents, busy, local mode, not ready, not asked) keep the
  * Check pill and explain in the card. A file with no checkable sentences gets the quiet
  * not-pressable state; one whose check left out its reference list too, pressable to open its
- * card, which counts them (#4244).
+ * card, which counts them (#4244), as is one whose every sentence stands where no check reads (#4978).
  */
 export function itemCheckButtonView(
   input: {
@@ -98,6 +99,8 @@ export function itemCheckButtonView(
     referenceCount: number;
     /** The entries of its reference list its check left out, none when not given. */
     referencesLeftOut?: number;
+    /** What says something and no check reads (#4978). */
+    unreadPlaces?: readonly UnreadPlace[];
     running: { words: string; done: number; total: number; short?: string } | null;
     asked: { short: string; words: string; failed: boolean } | null;
     outcome: FileCheckOutcome | undefined;
@@ -111,6 +114,7 @@ export function itemCheckButtonView(
   const askedFailed = input.asked?.failed === true;
   const checkFailed = input.outcome?.kind === "failed" && problem !== null;
   const leftOut = input.referencesLeftOut ?? 0;
+  const unreadPlaces = input.unreadPlaces?.length ? input.unreadPlaces : undefined;
   const nothingToCheck =
     !input.appRunning &&
     input.running === null &&
@@ -124,10 +128,10 @@ export function itemCheckButtonView(
       words: t("mindCheck.command"),
       count: null,
       short: null,
-      title: t("checkButton.nothingToCheck"),
+      title: unreadPlacesParts({ unreadPlaces }, t, language)[0] ?? t("checkButton.nothingToCheck"),
       tone: "neutral",
       mark: "check",
-      disabled: leftOut === 0,
+      disabled: leftOut === 0 && !unreadPlaces,
       fresh: false,
       widest: t("checkButton.checking.uncounted"),
     };

@@ -1,4 +1,5 @@
 import {
+  holdsMark,
   type InlineTextPiece,
   type InlineTextProjection,
   inlineRange,
@@ -55,7 +56,7 @@ export function claimSentenceFrame(
   const spans = rawSpans.flatMap((span, index, all) => {
     const range = inlineRange(projection, span.from, span.to);
     const sliced = sliceInlineText(projection, span.from, span.to);
-    if (!range || !sliced) return [];
+    if (!range || !sliced || !holdsMark(projection, pieces, span.from, span.to)) return [];
     const { from, to } = range;
     const next = projection.starts[all[index + 1]?.from ?? text.length] ?? Infinity;
     const extent = citations

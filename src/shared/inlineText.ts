@@ -1,12 +1,48 @@
-import { CALCULATED_FIGURE_NODE, CITATION_NODE } from "../core/api";
+import { CALCULATED_FIGURE_NODE, CITATION_NODE, WORD_ATOM_NODE } from "../core/api";
 import type { NodeJSON } from "./blockJson";
 import { readCalculatedFigureEvidence } from "./calculatedFigures";
 import { INLINE_NODE } from "./sentences";
+import { wordAtomInSentence } from "./wordFiles";
+
+export interface InlineAtom {
+  kind: "atom";
+  /** The words a check reads for it. */
+  shown?: string;
+  /** Its words are a Word file's, which no check's mark can stand on (#4978). */
+  word?: true;
+  from: number;
+  to: number;
+}
 
 export type InlineTextPiece =
   | { kind: "text"; text: string; from: number; to: number }
   | { kind: "citation" | "break"; from: number; to: number }
-  | { kind: "atom"; shown?: string; from: number; to: number };
+  | InlineAtom;
+
+/** An inline node that is no text, Citation or line break, with what a check reads for it. */
+export function atomPiece(
+  name: string,
+  attributes: Record<string, unknown>,
+  place: { from: number; to: number },
+): InlineAtom {
+  if (name === CALCULATED_FIGURE_NODE) {
+    const figure = readCalculatedFigureEvidence(attributes);
+    return { kind: "atom", ...place, ...(figure && { shown: figure.figure.shown }) };
+  }
+  const words = name === WORD_ATOM_NODE ? wordAtomInSentence(attributes) : null;
+  return { kind: "atom", ...place, ...(words !== null && { shown: words, word: true }) };
+}
+
+/** Any inline node but text, as checks read it. */
+export function nodePiece(
+  name: string,
+  attributes: Record<string, unknown>,
+  place: { from: number; to: number },
+): InlineTextPiece {
+  if (name === CITATION_NODE) return { kind: "citation", ...place };
+  if (name === "hardBreak") return { kind: "break", ...place };
+  return atomPiece(name, attributes, place);
+}
 
 export interface InlineTextProjection {
   text: string;
@@ -45,11 +81,14 @@ export function projectInlineText(pieces: readonly InlineTextPiece[]): InlineTex
         projection.rawEnds.push(raw + index + 1);
       }
     } else {
+      // Its place is its words' own: a sentence starts or ends after the space a Word value has around it.
+      const first = Math.max(0, words.search(/\S/));
+      const last = Math.max(first, words.trimEnd().length - 1);
       for (let index = 0; index < words.length; index++) {
-        projection.starts.push(index === 0 ? piece.from : null);
-        projection.ends.push(index === words.length - 1 ? piece.to : null);
-        projection.rawStarts.push(index === 0 ? raw : null);
-        projection.rawEnds.push(index === words.length - 1 ? raw + 1 : null);
+        projection.starts.push(index === first ? piece.from : null);
+        projection.ends.push(index === last ? piece.to : null);
+        projection.rawStarts.push(index === first ? raw : null);
+        projection.rawEnds.push(index === last ? raw + 1 : null);
       }
     }
     projection.text += words;
@@ -77,6 +116,18 @@ export function inlineRange(
   const from = projection.starts[start];
   const to = projection.ends[end - 1];
   return typeof from === "number" && typeof to === "number" ? { from, to } : null;
+}
+
+/** `inlineRange`, with a node whose words the range cuts taken whole. */
+export function wholeInlineRange(
+  projection: InlineTextProjection,
+  start: number,
+  end: number,
+): { from: number; to: number } | null {
+  let [first, last] = [start, end];
+  while (projection.starts[first] === null) first--;
+  while (projection.ends[last - 1] === null) last++;
+  return inlineRange(projection, first, last);
 }
 
 // Non-null raw offsets in a projection are strictly increasing, so looking up an offset directly
@@ -163,11 +214,34 @@ export function projectedContent(content: readonly NodeJSON[]) {
       to: start + (node.type === "text" ? (node.text ?? "").length : 1),
     };
     if (node.type === "text") return { kind: "text", text: node.text ?? "", ...place };
-    if (node.type === CITATION_NODE) return { kind: "citation", ...place };
-    if (node.type === "hardBreak") return { kind: "break", ...place };
-    const figure =
-      node.type === CALCULATED_FIGURE_NODE ? readCalculatedFigureEvidence(node.attrs ?? {}) : null;
-    return { kind: "atom", ...place, ...(figure && { shown: figure.figure.shown }) };
+    return nodePiece(node.type, node.attrs ?? {}, place);
   });
   return { pieces, projection: projectInlineText(pieces) };
+}
+
+const SAYS = /[\p{L}\p{N}]/u;
+
+/** Whether a check can put its result on the words from `start` to `end`: not where a Word atom says them all. */
+export function holdsMark(
+  { starts, text }: InlineTextProjection,
+  pieces: readonly InlineTextPiece[],
+  start: number,
+  end: number,
+): boolean {
+  const atoms = new Map(
+    pieces.flatMap((piece) =>
+      piece.kind === "atom" && piece.word && piece.shown
+        ? [[piece.from, piece.shown.trimStart().length] as const]
+        : [],
+    ),
+  );
+  if (atoms.size === 0) return true;
+  let besides = "";
+  let at = start;
+  while (at < end) {
+    const atom = atoms.get(starts[at] ?? -1);
+    if (atom === undefined) besides += text[at++];
+    else at += atom;
+  }
+  return SAYS.test(besides);
 }

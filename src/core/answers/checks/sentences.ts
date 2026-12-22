@@ -6,7 +6,6 @@
  */
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../../shared/aiText";
-import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import { chartCheckText, chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
 import {
@@ -27,6 +26,7 @@ import {
   type InlineTextPiece,
   type InlineTextProjection,
   inlineSpan,
+  nodePiece,
   projectInlineText,
   sliceInlineText,
 } from "../../../shared/inlineText";
@@ -68,6 +68,7 @@ import {
   type TextStretch,
   type ThirdPartySource,
   type WaitingSentences,
+  WORD_ATOM_NODE,
 } from "../../api";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
 import type { NoteParagraph, RecordCiteNote, RecordCitePlace } from "../../recordCites/referents";
@@ -179,13 +180,7 @@ function inlinePieces(element: Y.XmlElement): InlineTextPiece[] {
           .join(""),
         ...place,
       };
-    if (node.nodeName === CITATION_NODE) return { kind: "citation", ...place };
-    if (node.nodeName === BREAK) return { kind: "break", ...place };
-    const figure =
-      node.nodeName === CALCULATED_FIGURE_NODE
-        ? readCalculatedFigureEvidence(node.getAttributes())
-        : null;
-    return { kind: "atom", ...place, ...(figure && { shown: figure.figure.shown }) };
+    return nodePiece(node.nodeName, node.getAttributes(), place);
   });
 }
 
@@ -934,7 +929,17 @@ const marksOfElement = perElement((element): readonly MarkedSentence[] => {
       offset += length;
     }
   }
-  return [...found.values()];
+  const marks = [...found.values()];
+  if (
+    marks.length === 0 ||
+    !element
+      .toArray()
+      .some((node) => node instanceof Y.XmlElement && node.nodeName === WORD_ATOM_NODE)
+  )
+    return marks;
+  // A Word atom may hold a sentence's end or beginning: no check reads it, nor stands on it (#4978).
+  const { spans } = claimFrame(element);
+  return marks.filter((mark) => spans.some((span) => span.from < mark.to && span.to > mark.from));
 });
 
 /**

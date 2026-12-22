@@ -1,8 +1,9 @@
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, type Selection, TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import { useEffect, useId, useRef, useState } from "react";
 import type * as Y from "yjs";
+import type { UnreadPlace } from "../../../shared/unreadPlaces";
 import {
   type CheckProblem,
   checkSentences,
@@ -45,6 +46,7 @@ import { focusProposal } from "./ProposalBars";
 import { pendingIn } from "./proposalReview";
 import { useSignOffCounts } from "./signOffActions";
 import { UncoveredLine } from "./UncoveredLine";
+import { UnreadPlacesRow } from "./UnreadPlacesRow";
 
 export { type CountedHealth, useHealth } from "./healthCache";
 
@@ -140,6 +142,34 @@ export function HealthCard({
    * the badge at the page's foot.
    */
   const rowsRef = useRef<HTMLDivElement>(null);
+  const goTo = (selection: Selection, at: number) => {
+    editor.view.dispatch(editor.state.tr.setSelection(selection));
+    editor.view.focus();
+    const scroller = editor.view.dom.closest(".mind-scroller");
+    const card = rowsRef.current?.closest(".check-card") ?? null;
+    if (scroller) {
+      const caret = editor.view.coordsAtPos(at);
+      const { top, bottom } = roomBeside(
+        scroller.getBoundingClientRect(),
+        card?.getBoundingClientRect() ?? null,
+        editor.view.dom.getBoundingClientRect(),
+      );
+      scroller.scrollTop += (caret.top + caret.bottom) / 2 - (top + bottom) / 2;
+    }
+    return card;
+  };
+  const goToUnread = ({ at }: UnreadPlace) => {
+    const { doc } = editor.state;
+    const node = doc.nodeAt(at);
+    if (editor.isDestroyed || !node) return;
+    goTo(
+      NodeSelection.isSelectable(node)
+        ? NodeSelection.create(doc, at)
+        : TextSelection.near(doc.resolve(at)),
+      at,
+    );
+    setCheckCardOpen(place, false);
+  };
   const goToNext = (row: CheckRow) => {
     if (editor.isDestroyed) return;
     // Under All supported the line counts every supported sentence, those that can still be cited
@@ -153,19 +183,7 @@ export function HealthCard({
     if (next === undefined) return;
     const { doc } = editor.state;
     const at = Math.min(next, doc.content.size);
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(doc.resolve(at))));
-    editor.view.focus();
-    const scroller = editor.view.dom.closest(".mind-scroller");
-    const card = rowsRef.current?.closest(".check-card") ?? null;
-    if (scroller) {
-      const caret = editor.view.coordsAtPos(at);
-      const { top, bottom } = roomBeside(
-        scroller.getBoundingClientRect(),
-        card?.getBoundingClientRect() ?? null,
-        editor.view.dom.getBoundingClientRect(),
-      );
-      scroller.scrollTop += (caret.top + caret.bottom) / 2 - (top + bottom) / 2;
-    }
+    const card = goTo(TextSelection.near(doc.resolve(at)), at);
     const claim = shownClaims(editor.state).find(
       (each) => each.sentence.from <= at && at < each.sentence.to,
     );
@@ -283,6 +301,13 @@ export function HealthCard({
       <AddedDocumentsLine doc={doc} mindId={mindId} />
       <div ref={rowsRef} className="check-rows" data-testid="mind-health">
         {rows.filter(({ row: part }) => rowShownAt(stage, part)).map(({ row: part }) => row(part))}
+        {stage?.kind !== "checking" && state?.unreadPlaces && (
+          <UnreadPlacesRow
+            places={state.unreadPlaces}
+            testId="health-unread-places"
+            onShow={goToUnread}
+          />
+        )}
       </div>
       {(kept.length > 0 || opinionsHere) && (
         <p data-testid="health-kept" className="mind-health-line">

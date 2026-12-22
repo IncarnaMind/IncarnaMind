@@ -1,0 +1,222 @@
+/**
+ * What a check doesn't read of a Word file (#4978): named with its number on the card, in the
+ * record and in the Word file with comments, while a value inside a sentence is read with it.
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeAll, describe, expect, test } from "vitest";
+import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
+import type { Language } from "../../src/core/language";
+import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
+import { cardStageOf } from "../../src/renderer/src/editor/checkCardStage";
+import { noteStateParts } from "../../src/renderer/src/noteState";
+import { translate } from "../../src/shared/i18n";
+import { buildAgentShim } from "../helpers/agents";
+import { checkedFilesCore, countsOf, resultsIn } from "../helpers/checkedFiles";
+import { createTempDataFolder } from "../helpers/core";
+import { parseCsv } from "../helpers/csv";
+import { writeSourceFile } from "../helpers/documents";
+import { part, unzip } from "../helpers/docx";
+import { connectToMind } from "../helpers/mindClient";
+import {
+  field,
+  note,
+  noteMark,
+  paragraph,
+  run,
+  table,
+  textBox,
+  tracked,
+  wordFile,
+} from "../helpers/word";
+
+const control = (content: string) => `<w:sdt><w:sdtContent>${content}</w:sdtContent></w:sdt>`;
+
+interface Words {
+  language: Language;
+  /** Before, in and after a control; after it a tracked change took a figure out and put one in. */
+  trips: [string, string, string];
+  cost: [string, string, string, string];
+  deleted: string;
+  added: string;
+  box: string;
+  section: string;
+  inner: string;
+  said: string;
+  source: string;
+  row: [string, string];
+  title: string;
+  placeholder: string;
+  places: string;
+}
+
+const EN: Words = {
+  language: "en",
+  trips: ["The ferry carried ", "412,000", " passengers in 2025."],
+  cost: ["Dredging took ", "52%", "42%", " of annual capital spend."],
+  deleted: "The north pier closed in May.",
+  added: "The south pier stays open all winter.",
+  box: "Tolls rose 3% in May.",
+  section: "The harbour office answers within 5 days.",
+  inner: "Two more piers open next year.",
+  said: "The count leaves out school trips.",
+  source: "Harbour office (2026), p. 4.",
+  row: ["Spring", "120"],
+  title: "Annual report 2026",
+  placeholder: "Click or tap here to enter text.",
+  places:
+    "1 text box, 1 content control, 1 table inside a table, 2 sentences with tracked changes, and 1 footnote",
+};
+const ZH: Words = {
+  language: "zh-CN",
+  trips: ["2025年渡轮共运送旅客", "41.2万", "人次。"],
+  cost: ["疏浚占", "52%", "42%", "的年度资本支出。"],
+  deleted: "北码头已于五月关闭。",
+  added: "南码头整个冬季照常开放。",
+  box: "5月过路费上涨3%。",
+  section: "港务处在5天内答复来信。",
+  inner: "明年还将新开两座码头。",
+  said: "该数字不包括学校团体。",
+  source: "港务处，《年度统计》，https://harbour.example。",
+  row: ["春季", "120"],
+  title: "2026年度报告",
+  placeholder: "单击或点击此处输入文字。",
+  places: "1 个文本框、1 个内容控件、1 个嵌套表格、2 个含修订的句子和 1 条脚注",
+};
+
+const reportOf = (words: Words) =>
+  wordFile({
+    footnotes: note("footnote", 2, [words.said]) + note("footnote", 3, [words.source]),
+    body: [
+      paragraph(textBox([words.title])),
+      paragraph(
+        `${run(words.trips[0])}${control(run(words.trips[1]))}${run(words.trips[2])}${noteMark("footnote", 2)}${tracked("del", 7, "Mira", words.deleted)}`,
+      ),
+      paragraph(
+        `${run(words.cost[0])}${tracked("del", 8, "Mira", words.cost[1])}${tracked("ins", 9, "Mira", words.cost[2])}${run(words.cost[3])}${noteMark("footnote", 3)}`,
+      ),
+      paragraph(tracked("ins", 10, "Mira", words.added)),
+      paragraph(textBox([words.box])),
+      control(paragraph(words.section)),
+      control(paragraph(words.placeholder)),
+      table([[words.row[0], control(run(words.row[1]))]]),
+      paragraph(""),
+      table([["A", paragraph("B") + table([[words.inner]]) + paragraph("")]]),
+      paragraph(field("PAGE", "7")),
+    ].join(""),
+  });
+
+const stateShown = (
+  { state, health }: Awaited<ReturnType<typeof countsOf>>,
+  language: Language,
+) => {
+  const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+    translate(language, key, params);
+  if (!state) throw new Error("Nothing was checked.");
+  const button = checkButtonOf(
+    { state, running: null, asked: null, waiting: false, justChecked: false, wholeCheck: true },
+    t,
+    language,
+  );
+  if (!button) throw new Error("No button.");
+  return {
+    parts: noteStateParts(state, t, language),
+    button,
+    card: cardStageOf({
+      progress: null,
+      state,
+      wholeCheck: true,
+      health: { ...health, skipped: 0 },
+      problem: false,
+    }),
+  };
+};
+
+describe("what a check doesn't read", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=a value in a content control or a tracked change is asked in its sentence and a deleted sentence never is, and the card, the button, the Note made from the file, the check record and the Word file with comments all name what wasn't read (#4978); fails_when=a sentence is asked with a hole in it or with deleted words, a place with a sentence or a figure goes unnamed, a source, title, page number or empty control is named, or the file reads as all supported
+  test.each([EN, ZH])("is named wherever the check is shown, $language", async (words) => {
+    const { language } = words;
+    const trips = words.trips.join("");
+    const cost = words.cost[0] + words.cost[2] + words.cost[3];
+    const { core, files, coast, checked, asked } = await checkedFilesCore(
+      `${trips}\n\n${cost}\n\n${words.row.join(" — ")}`,
+      () => "supported",
+    );
+    await core.updateSettings({ user: { language } });
+    const { document, check } = await checked(
+      await writeSourceFile(files, "Report.docx", reportOf(words)),
+    );
+    const lines = asked.sentences.map((text) => text.replace(/￼+$/u, ""));
+    expect(lines).toEqual([trips, words.row.join(" — "), "A — B"]);
+    expect(lines.join(" ")).not.toContain(words.cost[1]);
+    expect(lines.join(" ")).not.toContain(words.deleted);
+
+    const file = await countsOf(core, check, check.targetId, coast.id);
+    expect(file.health.toCheck).toEqual([]);
+    const notRead = translate(language, "unreadPlaces.notRead", { places: words.places });
+    const shown = stateShown(file, language);
+    expect(shown.parts).toContain(notRead);
+    expect(shown.button.tone).toBe("neutral");
+    expect(shown.button.title).toContain(notRead);
+    expect(shown.card?.kind).toBe("done");
+
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const client = await connectToMind(core, made.mind.id);
+    expect(resultsIn(client)).toEqual(resultsIn(check));
+    expect(stateShown(await countsOf(core, client, made.mind.id, coast.id), language)).toEqual(
+      shown,
+    );
+
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const record = await core.saveCheckRecord(made.mind.id);
+    if (record.status !== "saved") throw new Error(record.status);
+    const csv = readdirSync(out).find((name) => name.endsWith(".csv"));
+    if (!csv) throw new Error("No record was saved.");
+    expect(parseCsv(readFileSync(join(out, csv), "utf8"))).toContainEqual([
+      translate(language, "unreadPlaces.heading"),
+      words.places,
+    ]);
+
+    const { data } = await core.exportMind(check.targetId, {
+      format: "docx",
+      commentFailedChecks: true,
+    });
+    const parts = unzip(data);
+    const said = translate(language, "unreadPlaces.word", { places: words.places });
+    expect(part(parts, "word/comments.xml")).toContain(said);
+    expect(part(parts, "word/document.xml").match(/<w:sdt>/gu)).toHaveLength(4);
+  });
+
+  // protects=a check made when a control's value was a hole in its sentence no longer stands: the sentence asks for a check again (#4978); fails_when=a verdict on words the sentence doesn't say still shows
+  test("a result on a sentence with a hole no longer stands", async () => {
+    const { core, files, coast, checked } = await checkedFilesCore(
+      EN.trips.join(""),
+      () => "supported",
+    );
+    const { check } = await checked(
+      await writeSourceFile(
+        files,
+        "Report.docx",
+        wordFile({
+          body: paragraph(`${run(EN.trips[0])}${control(run(EN.trips[1]))}${run(EN.trips[2])}`),
+        }),
+      ),
+    );
+    const [marked] = checkedSentences(check.blocks);
+    if (!marked) throw new Error("Nothing was checked.");
+    expect((await countsOf(core, check, check.targetId, coast.id)).health.toCheck).toEqual([]);
+    const holed = `${EN.trips[0]}￼${EN.trips[2]}`;
+    check.doc.transact(() =>
+      markSentence(marked.element, marked.from, marked.to, { ...marked.check, text: holed }),
+    );
+    const now = await countsOf(core, check, check.targetId, coast.id);
+    expect(now.health.supportedAt).toEqual([]);
+    expect(now.health.recheck).toHaveLength(1);
+  });
+});
