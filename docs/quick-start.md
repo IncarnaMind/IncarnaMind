@@ -16,24 +16,24 @@ If macOS or Windows warns that a test build is not signed yet, or if Linux turns
 
 ## 2. Connect your AI
 
-When IncarnaMind opens for the first time, its `Your AI` step lists the AI apps found on your computer. Tick the one you use and click `Connect`. It can then read all your Documents and notes; what you ask and what it reads go to the AI model it uses.
+When IncarnaMind opens for the first time, pick what you work on under `What do you work on?` and click `Continue` (or click `Skip`). Next, `Your AI` lists the AI apps found on your computer, with the first one ticked. Make sure the one you use is ticked and click `Connect`. It can then read all your Documents and notes; what you ask and what it reads go to the AI model it uses. IncarnaMind then opens an example note so you can try it out right away.
 
-You can connect another AI, or let one read only some of your Folders, any time in `Settings` › `AI`. See [Connect your AI](connect-your-ai.md) for every supported program and what a connection allows.
+You can connect another AI, or let one read only some of your Folders, any time in `Settings` › `AI`. See [Connect your AI](connect-your-ai.md) for what a connection allows, and [docs/agents.md](agents.md) for each AI's own setup steps.
 
 ## 3. Add files
 
-Click `New or add` at the top of the sidebar:
+Open `Home` in the sidebar (or click **+** in `All`):
 
-- `Add Documents…` copies or imports PDF, Word, PowerPoint, Excel and text files into your Library.
+- `Add Documents…` indexes PDF, Word, PowerPoint, Excel and text files where they already sit on your computer, without copying them. You can also choose it from **+** (`New or add`) at the top of the sidebar, or press ⌘O (Windows and Linux: Ctrl+O).
 - `Link a folder…` reads a folder on disk where it already sits, without copying it.
 
 IncarnaMind reads and indexes your files on your computer. Nothing is uploaded to an IncarnaMind server.
 
 ## 4. Ask in a note
 
-Click `New note` (macOS: ⌘T, Windows and Linux: Ctrl+T).
+Click `New note` on `Home` (or from **+** at the top of the sidebar, or press ⌘T on macOS / Ctrl+T on Windows and Linux).
 
-At the bottom of the note, click the box that says `Ask, or describe a change…`, type a question — or pick a starter such as `Summarize these Documents` — and press `Send`. Your AI reads your files and answers there, or writes in the note when you ask it to.
+At the bottom of the note, click the box that says `Ask, or describe a change…`, type a question — or pick a starter such as `Summarize these Documents` — and press Enter (or click the **↑** button, `Send`). Your AI reads your files and answers there, or writes in the note when you ask it to.
 
 ## 5. Check a sentence and open its source
 
@@ -42,7 +42,7 @@ Click `Check` at the top of the note.
 - Your AI compares each sentence with your Documents, and a Mark appears beside every one that needs a look.
 - IncarnaMind confirms on your computer, word for word, that each quote is in its Document.
 
-Click a sentence's Mark to read why, with the words from your Document. `Open the page` (or `Open the Document`) opens the source beside your note with those words highlighted. Where your Documents support a sentence, `Add as Citation` puts a numbered Citation after it.
+Click a sentence's Mark to read why, with the words from your Document. Click the quoted words in the card (or `Open the page` / `Open the Document` when shown) to open the source beside your note with those words highlighted. Where your Documents support a sentence, `Add as Citation` puts a numbered Citation after it.
 
 ## Next
 

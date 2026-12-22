@@ -112,10 +112,11 @@ describe("a file outside the Library, cited by its path (#3509)", () => {
         arguments: { title: "Quays", markdown: `${WRONG} ${cited?.cite}`, folderId: coast.id },
       }),
     );
-    const checked = structured<{ status: string; needLook: number; supported: number }>(
+    const checked = structured<{ status: string; needLook?: number; supported?: number }>(
       await agent.callTool({ name: "check_mind", arguments: { mindId } }),
     );
-    expect(checked).toMatchObject({ status: "checked", supported: 0, needLook: 1 });
+    expect(checked).toMatchObject({ status: "checked", needLook: 1 });
+    expect(checked.supported).toBeUndefined();
   });
 
   // protects=a quote that isn't in the file gets no Citation and none of the file's text: the agent learns nothing of the file through IncarnaMind but whether its quote is there (#3509); fails_when=a Citation is given for words the file doesn't hold, or the file's text is given back
@@ -206,10 +207,10 @@ describe("a file outside the Library, cited by its path (#3509)", () => {
       }),
     );
     expect(
-      structured<{ supported: number }>(
+      structured<{ supported?: number }>(
         await agent.callTool({ name: "check_mind", arguments: { mindId } }),
-      ),
-    ).toMatchObject({ supported: 0 });
+      ).supported,
+    ).toBeUndefined();
   });
 
   // protects=a file cited by path is evidence only for the sentence that cites it: the agent's own verdict on another sentence that rests on it isn't taken (#3509 review); fails_when=report_check marks a sentence supported by a file the sentence doesn't cite

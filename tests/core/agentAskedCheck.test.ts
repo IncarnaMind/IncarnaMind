@@ -203,7 +203,7 @@ describe("a check the User asks of their own AI, on a Note they wrote (#3622)", 
       unconfirmed: [],
       unreported: [],
       next: COUNTED,
-      counts: { supported: 0, needLook: 2, notChecked: 0, canBeCited: 1, ownViews: 0 },
+      counts: { needLook: 2, canBeCited: 1 },
     });
 
     expect(await marks(setup)).toEqual([

@@ -221,7 +221,7 @@ describe("an agent given Not in a Folder writes and checks its own Note there (#
     expect(reported).toMatchObject({
       marked: 2,
       next: translate("en", "agents.check.counted"),
-      counts: { supported: 0, canBeCited: 1, needLook: 1, notChecked: 0 },
+      counts: { canBeCited: 1, needLook: 1 },
     });
     expect(await marks(core, made.mindId)).toEqual([
       { text: SPRING, state: "supported", by: ["Codex"] },
@@ -255,11 +255,12 @@ describe("an agent given Not in a Folder writes and checks its own Note there (#
     const made = await write(agent);
     const checked = structured<{
       status: string;
-      supported: number;
-      needLook: number;
-      canBeCited: number;
+      supported?: number;
+      needLook?: number;
+      canBeCited?: number;
     }>(await agent.callTool({ name: "check_mind", arguments: { mindId: made.mindId } }));
-    expect(checked).toMatchObject({ status: "checked", supported: 0, canBeCited: 1, needLook: 1 });
+    expect(checked).toMatchObject({ status: "checked", canBeCited: 1, needLook: 1 });
+    expect(checked.supported).toBeUndefined();
   });
 
   // protects=the User's own Notes in no Folder, and another agent's, stay out of an agent's reach; fails_when=Not in a Folder lets an agent list, read, change or check a Note it didn't write

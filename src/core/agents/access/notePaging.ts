@@ -16,6 +16,39 @@ import { MAX_DRAFT_CHARS, MAX_TITLE_CHARS, MIND_PAGE_CHARS } from "./constants";
 import type { AdmittedPairing } from "./noteTypes";
 import { pairingReaches, pairingWrote, reachedFolders, sharesAll } from "./reach";
 
+const PIPE_TABLE_SEP = /^\|(?:\s*:?-{3,}:?\s*\|)+\s*$/;
+// A table's own name, and its status, on the line before its rows (#3958).
+const TABLE_NAME_LINE = /^¶\d+[✓✗]?(?: .*)?$/;
+
+export function pipeTableAt(
+  markdown: string,
+  pos: number,
+): { start: number; end: number; headerEnd: number; header: string; name: string } | null {
+  const prevGap = markdown.lastIndexOf("\n\n", Math.max(0, pos - 1));
+  const start = prevGap === -1 ? 0 : prevGap + 2;
+  const nextGap = markdown.indexOf("\n\n", start);
+  const end = nextGap === -1 ? markdown.length : nextGap;
+  if (pos < start || pos > end) return null;
+  const nameEnd = markdown.indexOf("\n", start);
+  const named =
+    nameEnd !== -1 && nameEnd < end && TABLE_NAME_LINE.test(markdown.slice(start, nameEnd));
+  const rowsStart = named ? nameEnd + 1 : start;
+  const firstNl = markdown.indexOf("\n", rowsStart);
+  if (firstNl === -1 || firstNl >= end) return null;
+  const secondNl = markdown.indexOf("\n", firstNl + 1);
+  const headerEnd = secondNl === -1 || secondNl > end ? end : secondNl;
+  const firstLine = markdown.slice(rowsStart, firstNl);
+  const secondLine = markdown.slice(firstNl + 1, headerEnd);
+  if (!firstLine.startsWith("|") || !PIPE_TABLE_SEP.test(secondLine)) return null;
+  return {
+    start,
+    end,
+    headerEnd,
+    header: markdown.slice(start, headerEnd),
+    name: named ? markdown.slice(start, nameEnd) : "",
+  };
+}
+
 export function createNotePaging(
   base: AccessStage3,
   callFormatMod: ReturnType<typeof createCallFormat>,
@@ -104,37 +137,6 @@ export function createNotePaging(
     const folder = folders.find((each) => each.id === folderId);
     if (!folder) throw new AgentRefusedError("outside-scope", t("agents.problem.outside-scope"));
     return folder;
-  };
-  const PIPE_TABLE_SEP = /^\|(?:\s*:?-{3,}:?\s*\|)+\s*$/;
-  // A table's own name, and its status, on the line before its rows (#3958).
-  const TABLE_NAME_LINE = /^¶\d+[✓✗]?(?: .*)?$/;
-  const pipeTableAt = (
-    markdown: string,
-    pos: number,
-  ): { start: number; end: number; headerEnd: number; header: string; name: string } | null => {
-    const prevGap = markdown.lastIndexOf("\n\n", Math.max(0, pos - 1));
-    const start = prevGap === -1 ? 0 : prevGap + 2;
-    const nextGap = markdown.indexOf("\n\n", start);
-    const end = nextGap === -1 ? markdown.length : nextGap;
-    if (pos < start || pos > end) return null;
-    const nameEnd = markdown.indexOf("\n", start);
-    const named =
-      nameEnd !== -1 && nameEnd < end && TABLE_NAME_LINE.test(markdown.slice(start, nameEnd));
-    const rowsStart = named ? nameEnd + 1 : start;
-    const firstNl = markdown.indexOf("\n", rowsStart);
-    if (firstNl === -1 || firstNl >= end) return null;
-    const secondNl = markdown.indexOf("\n", firstNl + 1);
-    const headerEnd = secondNl === -1 || secondNl > end ? end : secondNl;
-    const firstLine = markdown.slice(rowsStart, firstNl);
-    const secondLine = markdown.slice(firstNl + 1, headerEnd);
-    if (!firstLine.startsWith("|") || !PIPE_TABLE_SEP.test(secondLine)) return null;
-    return {
-      start,
-      end,
-      headerEnd,
-      header: markdown.slice(start, headerEnd),
-      name: named ? markdown.slice(start, nameEnd) : "",
-    };
   };
   /**
    * One page of a Mind's text from `offset`, ending at a paragraph or complete table row, never

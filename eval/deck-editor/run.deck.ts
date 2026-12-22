@@ -173,7 +173,7 @@ async function personCheck(): Promise<void> {
       rows.push(`| ${prefix}-edited.pptx | | | |`);
     }
   } finally {
-    core.close();
+    await core.close();
   }
   const check = [
     "# Decks edited by hand: PowerPoint, WPS and an input method",
