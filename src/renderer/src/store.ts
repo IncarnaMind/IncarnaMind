@@ -61,7 +61,7 @@ import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
 import { applyAssignments, applyDocumentChanges, createDocumentUpdates } from "./documentUpdates";
 import { describeError, errorMessage } from "./errors";
-import { newestSettings, readSettings } from "./i18n";
+import { newestSettings, readSettings } from "./i18nLanguage";
 import {
   activeTabOf,
   createLayoutSlice,
