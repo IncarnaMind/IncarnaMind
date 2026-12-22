@@ -2,7 +2,6 @@ import type { Editor } from "@tiptap/core";
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
 import type * as Y from "yjs";
 import { hasSearchScope, mindSearchScope } from "../../../shared/searchScope";
-import { ClaimMarkIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
 import { useMindScope } from "../keptScope";
 import {
@@ -15,6 +14,7 @@ import { useAppStore } from "../store";
 import { Counted } from "./Counted";
 import { type CardStage, cardHeadWords } from "./checkCardStage";
 import { type ShownClaim, shownClaims } from "./claimChecks";
+import { CardHeadMark } from "./HealthCardBody";
 import type { CheckRow } from "./healthCounts";
 
 /**
@@ -64,9 +64,7 @@ export function CheckCardHead({
     <div ref={top} className="check-card-top" data-testid="check-card-top">
       <div className="check-card-head" data-testid="check-card-head" data-stage={stage.kind}>
         <span className="check-card-head-mark" aria-hidden="true">
-          {stage.kind === "not-checked" && <ClaimMarkIcon state="not-checked" />}
-          {stage.kind === "checking" && <span className="check-card-head-dot" />}
-          {stage.kind === "clean" && <ClaimMarkIcon state="supported" />}
+          <CardHeadMark stage={stage} />
         </span>
         <span className="check-card-head-words">{words}</span>
         {aside !== null && (

@@ -7,12 +7,14 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
+import { useChecks } from "../checks";
 import { buttonStyle } from "../components/ui";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
-import { type CardNeedsAi, type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
+import { useCardPlace } from "../editor/checkPlace";
+import { HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
@@ -22,20 +24,21 @@ import type { FileCheckView } from "../fileCheck";
 import {
   type CheckedItem,
   readCheckDocNow,
+  readWaitingCheckDoc,
   useCheckDocUnreadable,
   useItemTarget,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
 import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
-import { dismissItemOutcome, itemKey, stopItemCheck, useItemChecks } from "../itemCheck";
+import { itemKey, stopItemCheck, useItemChecks } from "../itemCheck";
 import { differsOf } from "../noteState";
 import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
-import { claudeSignIn } from "./claudeSignIn";
 import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
+import { useItemCardProblem } from "./useItemCardProblem";
 
 export function ItemCheckButton({
   place,
@@ -83,6 +86,13 @@ export function ItemCheckButton({
   });
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
+  const tab = useCardPlace(targetId ?? key);
+  const sentenceCard = useChecks((state) => state.openClaim[tab] ?? null);
+  const cardOpen = open ? key : sentenceCard;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read each time another card opens, not for each new object of the same item
+  useEffect(() => {
+    if (cardOpen !== null) readWaitingCheckDoc(versionedItem);
+  }, [cardOpen]);
   const [retryingRead, setRetryingRead] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const lastShown = useRef<{ row: CheckRow; place: number } | null>(null);
@@ -166,11 +176,15 @@ export function ItemCheckButton({
   const unfinished =
     health !== null && health.toCheck.length > health.failed.length + health.recheck.length;
 
-  const runCheck = (again = false) => {
+  // With nothing left to ask, the check that broke was of all of it again.
+  const asksAll = askedFailed && health !== null && health.toCheck.length === 0;
+
+  const runCheck = (again = false, pairingId?: string) => {
     setOpen(false);
     void (async () => {
       const page = file === null && readPage ? await readPage() : undefined;
-      if (page !== null) await pressCheckFrom(item, page, { again });
+      if (page !== null)
+        await pressCheckFrom(item, page, { again, ...(pairingId !== undefined && { pairingId }) });
     })();
   };
   const checkNewVersion = () => {
@@ -212,73 +226,20 @@ export function ItemCheckButton({
           problem: problem !== null || askedFailed,
         })
       : null;
-  const before = claudeSignIn(asked?.asked ?? null, outcome, t("noteAsk.signIn"));
-  const closeProblem = () => {
-    dismissItemOutcome(item);
-    setOpen(false);
-  };
-  const cardProblem: CardProblem | CardNeedsAi | null = problem
-    ? problem.next === "connect"
-      ? { needsAi: true, onLeave: closeProblem, onClose: closeProblem }
-      : {
-          text: problem.words,
-          before,
-          action:
-            problem.next === "again"
-              ? {
-                  label: t("checks.tryAgain"),
-                  testId: "file-check-try-again",
-                  onClick: readProblem ? retryRead : () => runCheck(),
-                }
-              : problem.next === "add-documents"
-                ? {
-                    label: t("sidebar.plus.addDocuments"),
-                    testId: "file-check-add-documents",
-                    onClick: () => {
-                      dismissItemOutcome(item);
-                      setOpen(false);
-                      const { folderId } = problem;
-                      const store = useAppStore.getState();
-                      void (folderId
-                        ? store.pickDocumentsIntoFolder(folderId)
-                        : store.pickDocuments());
-                    },
-                  }
-                : {
-                    label: t("agents.ownCheck.openSettings"),
-                    testId: "file-check-open-settings",
-                    onClick: () => {
-                      setOpen(false);
-                      useAppStore.getState().openSettings("ai");
-                    },
-                  },
-          onClose: closeProblem,
-        }
-    : askedFailed && asked
-      ? {
-          text: asked.words,
-          before,
-          action: {
-            label: t("checks.tryAgain"),
-            testId: "file-check-try-again",
-            onClick: () => runCheck(),
-          },
-          onClose: () => setOpen(false),
-        }
-      : changed
-        ? {
-            text: t("checks.file.changed", { name: wordFile ?? "" }),
-            action: {
-              label: t("checks.file.checkNew"),
-              testId: "file-check-new-version",
-              onClick: checkNewVersion,
-            },
-            onClose: () => {
-              forgetFileChanged(key);
-              setOpen(false);
-            },
-          }
-        : null;
+  const cardProblem = useItemCardProblem({
+    item,
+    targetId,
+    outcome,
+    problem,
+    asked: askedFailed ? asked : null,
+    rest: stage?.kind === "partly-checked",
+    onTryAgain: readProblem ? retryRead : () => runCheck(asksAll),
+    onCheckWith: ({ id }) => runCheck(asksAll, id),
+    changed: changed
+      ? { text: t("checks.file.changed", { name: wordFile ?? "" }), onCheck: checkNewVersion }
+      : null,
+    onClose: () => setOpen(false),
+  });
   const running = progress !== null;
   const markAt = (place: number) => {
     const claim = evaluation?.claims.find(
@@ -326,6 +287,7 @@ export function ItemCheckButton({
             onRow={listKind ? null : goToNext}
             canGo={(places) => places.some((place) => markAt(place) !== undefined)}
             problem={cardProblem}
+            silent={asked?.silent}
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
             onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
           >

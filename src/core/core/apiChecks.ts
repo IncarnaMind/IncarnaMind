@@ -24,6 +24,7 @@ export function apiChecks(
   | "chooseRecordCiteSource"
   | "checkItem"
   | "stopItemCheck"
+  | "listItemCheckers"
   | "checkStates"
   | "readCheckDoc"
   | "editFileAsNote"
@@ -108,6 +109,7 @@ export function apiChecks(
       inFlow("check-claim", () => checks.chooseRecordCiteSource(input)),
     checkItem: (input) => inFlow("verify", () => checkItems.checkItem(input)),
     stopItemCheck: async (item) => checkItems.stopItemCheck(item),
+    listItemCheckers: (item) => checkItems.itemCheckers(item),
     checkStates: async (items) => checkItems.checkStates(items),
     readCheckDoc: async (item) => checkItems.readCheckDoc(item),
     editFileAsNote: (item) => fileNotes.edit(item),

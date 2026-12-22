@@ -202,6 +202,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       done: marks.judged,
       look,
       checkedAt: marks.at,
+      ...(marks.partly && { partly: true as const }),
     };
   };
 
@@ -288,6 +289,12 @@ export function createCheckItems(options: CheckItemsOptions) {
     /** Stops every run a press started: the core is closing. */
     close(): void {
       for (const press of presses.values()) press.stop.abort();
+    },
+
+    /** The User's programs that can check the item now; none for one with no check made yet. */
+    async itemCheckers(given: unknown) {
+      const targetId = targetOf(parseItem(given));
+      return targetId === null ? [] : options.checkers(targetId);
     },
 
     /** Where each item's check stands, the one count every list shows. */

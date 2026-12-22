@@ -18,7 +18,13 @@ import { forgetAsked, heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
 import { core } from "./core";
-import { type CheckedItem, getItemTarget, noteItemTarget, readCheckDocNow } from "./fileCheckStore";
+import {
+  type CheckedItem,
+  getItemTarget,
+  noteItemTarget,
+  readCheckDocNow,
+  readWaitingCheckDoc,
+} from "./fileCheckStore";
 import { translateNow } from "./i18n";
 import { startCheckAsking } from "./mindCheck";
 import { type OwnAiRefusal, ownAiRefusalOf } from "./ownAiRefusals";
@@ -260,7 +266,10 @@ export async function pressCheck(
     useAppStore.getState().reportError(error);
     return false;
   } finally {
-    if (runs) setRunning(key, false);
+    if (runs) {
+      readWaitingCheckDoc(versionedOf(item, startHash));
+      setRunning(key, false);
+    }
   }
 }
 
@@ -310,9 +319,13 @@ export async function addedFilesRead(
  * Checks the item on that AI of the User's in the background (#3606): true when it started, or
  * when that AI can't run it now and the line says why; false when it can only be asked by its link.
  */
-export async function checkInBackground(item: CheckItem, pairingId: string): Promise<boolean> {
+export async function checkInBackground(
+  item: CheckItem,
+  pairingId: string,
+  { again = false }: { again?: boolean } = {},
+): Promise<boolean> {
   const startHash = currentHashOf(item);
-  const start = await core.checkItem({ item, pairingId });
+  const start = await core.checkItem({ item, pairingId, ...(again && { again: true }) });
   if (start.kind === "refused") {
     useAppStore.getState().reportError(new Error(refusalWords(start.made)));
     return true;
@@ -331,6 +344,7 @@ export async function stopItemCheck(item: CheckItem): Promise<void> {
   if (item.kind === "note") stopCheck(item.mindId);
   try {
     await core.stopItemCheck(item);
+    if (item.kind === "file" || item.kind === "canvas") readWaitingCheckDoc(item);
   } catch (error) {
     useAppStore.getState().reportError(error);
   }

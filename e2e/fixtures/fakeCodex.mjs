@@ -31,6 +31,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { LIMIT_WORDS } from "./codexLimitWords.mjs";
 
 const args = process.argv.slice(2);
 /** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
@@ -420,8 +421,8 @@ if (mode.startsWith("check-call:")) {
     100,
   );
 } else if (mode === "limit") {
-  say({ type: "error", message: "You’ve hit your usage limit. Try again later." });
-  say({ type: "turn.failed", error: { message: "You’ve hit your usage limit. Try again later." } });
+  say({ type: "error", message: LIMIT_WORDS });
+  say({ type: "turn.failed", error: { message: LIMIT_WORDS } });
   started.close();
 } else {
   const mindId = prompt.match(/mindId: ([^)]+)\)/)?.[1];
