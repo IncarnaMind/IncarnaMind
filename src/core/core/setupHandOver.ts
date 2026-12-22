@@ -6,6 +6,7 @@ import { createHandOver } from "../agentFiles/handOver";
 import { dropTakenBackCopies } from "../agentFiles/kept";
 import { createOwnChanges } from "../agents/ownChanges";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
+import { createKeptResults } from "../answers/checks/keptResults";
 import { keepsAView } from "../answers/checks/sentences";
 import { createKeptDecks } from "../decks/kept";
 import { createNodeDeckFiles } from "../decks/places";
@@ -50,6 +51,13 @@ export function setupHandOver(ctx: Stage27) {
     if (!lifetime.signal.aborted) lastLanguage = settings.get().language;
     return lastLanguage;
   };
+  const log = adapters.log ?? silentLogger;
+  const keepResults = createKeptResults({
+    fileChecks,
+    checks,
+    document: (documentId) => documents.get(documentId),
+    log,
+  });
   const handOver = createHandOver({
     store: handedFiles,
     dataDir,
@@ -149,6 +157,10 @@ export function setupHandOver(ctx: Stage27) {
     existingCheck: (documentId, contentHash) =>
       fileChecks.find(documentId, contentHash)?.targetId ?? null,
     makeCheck: async (input) => {
+      // With nothing checked as it lands, the version waits on what still stands of the one before.
+      if (input.contentHash !== undefined && !settings.get().user.checkAssistantWrites) {
+        await keepResults(input.documentId, input.contentHash);
+      }
       const made = await inFlow("verify", () => checks.makeCheck(input));
       if (made.ok) fileChecks.used(made.targetId);
       return made;
@@ -187,7 +199,7 @@ export function setupHandOver(ctx: Stage27) {
     language: languageNow,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     checksWritten: () => settings.get().user.checkAssistantWrites,
-    log: adapters.log ?? silentLogger,
+    log,
   });
   const keptDecks = createKeptDecks({ db, dataDir, now });
   const documentLive = (documentId: string) =>
@@ -251,6 +263,7 @@ export function setupHandOver(ctx: Stage27) {
     handOver,
     home,
     isAppOwnDeckChange,
+    keepResults,
     keptDecks,
     recordAppDeckWrite,
   };

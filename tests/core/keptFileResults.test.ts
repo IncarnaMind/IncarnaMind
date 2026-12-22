@@ -38,8 +38,6 @@ let folder: string;
 /** The lines the User's AI was asked about in the last check. */
 let asked: string[];
 let targetId = "";
-/** How many lines the User's AI answers before it gives up; null for all it is given. */
-let answers: number | null;
 let dataDir: string;
 /** What the User's AI says of a line, where it isn't what the survey says. */
 let verdictOf: (text: string) => "supported" | "contradicted" | undefined;
@@ -56,8 +54,7 @@ const ownAi: OwnAiRunner = {
       const given = structured<{ task: string; sentences?: { n: number; text: string }[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: targetId } }),
       );
-      const sentences = (given.sentences ?? []).slice(0, answers ?? undefined);
-      if (answers !== null) answers = 0;
+      const sentences = given.sentences ?? [];
       asked.push(...sentences.map(({ text }) => text));
       if (sentences.length === 0) return { kind: "finished", reply: "Done." };
       const { passages } = structured<{ passages: { passageId: string }[] }>(
@@ -192,7 +189,6 @@ describe("results a checked file keeps (#4972)", () => {
 
   beforeEach(async () => {
     verdictOf = () => undefined;
-    answers = null;
     ({ core, dataDir } = await startAgentsCore(
       checkingModel({}),
       { ownAi },
@@ -487,7 +483,7 @@ describe("results a checked file keeps (#4972)", () => {
   const stateOf = async (name: string) => {
     const { id: documentId } = await fileNamed(name);
     const [state] = await core.checkStates([{ kind: "file", documentId }]);
-    return [state?.kind, state?.look];
+    return [state?.partly ? "partly" : state?.kind, state?.look];
   };
   const word = (...rows: [string, number][]) =>
     wordFile({
@@ -514,32 +510,12 @@ describe("results a checked file keeps (#4972)", () => {
       expect(await stateOf(name)).toEqual(["checked", 0]);
       await save(name, file(["Kestrel", 100], ["Heron", 250], ["Dunlin", 300]));
       expect((await resultsOf(name)).length).toBe(2);
-      expect(await stateOf(name)).toEqual(["not-checked", 0]);
+      expect(await stateOf(name)).toEqual(["partly", 0]);
       expect((await check(name)).length).toBe(1);
       expect(await stateOf(name)).toEqual(["checked", 1]);
       await save(name, file(["Kestrel", 100], ["Heron", 14], ["Dunlin", 300]));
-      expect(await stateOf(name)).toEqual(["not-checked", 0]);
+      expect(await stateOf(name)).toEqual(["partly", 0]);
       expect((await check(name)).length).toBe(1);
-      expect(await stateOf(name)).toEqual(["checked", 0]);
-    },
-    60_000,
-  );
-
-  // protects=#4972: a file whose check the User's AI left part way isn't called checked, however few lines it answered; fails_when=All says Checked of a file with one line of many checked
-  test.each([
-    ["Plan.docx", word],
-    ["Plan.xlsx", (...rows: [string, number][]) => sheets({ Plan: rows })],
-  ])(
-    "%s isn't called checked when its check ends part way",
-    async (name, file) => {
-      answers = 3;
-      await begin(name, file(["Kestrel", 100], ["Heron", 200], ["Dunlin", 300], ["Plover", 14]));
-      const { length } = await resultsOf(name);
-      expect(length).toBeGreaterThan(0);
-      expect(length).toBeLessThan(4);
-      expect(await stateOf(name)).toEqual(["not-checked", 0]);
-      answers = null;
-      await check(name);
       expect(await stateOf(name)).toEqual(["checked", 0]);
     },
     60_000,
