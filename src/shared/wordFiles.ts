@@ -131,7 +131,10 @@ export function wordAtomInSentence(attributes: Record<string, unknown>): string 
   if (atom.kind === "deletion") return "";
   if (atom.kind !== "control" && atom.kind !== "insertion" && atom.kind !== "field") return null;
   const words = wordAtomText(atom);
-  if (atom.info?.field === "TOC" || showsPrompt(atom) || words.trim() === "") return null;
+  if (atom.info?.field === "TOC" || showsPrompt(atom)) return null;
+  // Word keeps an insertion someone else then deleted as an insertion with no words left.
+  if (atom.kind === "insertion") return words;
+  if (words.trim() === "") return null;
   return atom.kind === "control" && !/[\p{L}\p{N}]/u.test(words) ? null : words;
 }
 
