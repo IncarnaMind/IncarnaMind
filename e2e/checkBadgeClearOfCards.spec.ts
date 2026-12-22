@@ -10,7 +10,7 @@
  * on some on the way, and the card one opens would take the press. Test data only: Kestrel Bay.
  */
 import { randomUUID } from "node:crypto";
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -30,6 +30,7 @@ import {
   setWindowSize,
   toggleConversationFromPageMenu,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 const PHRASES = [
   "The early ferry from Kestrel Bay runs late",
@@ -82,11 +83,7 @@ test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, home, bin]) await removeDataFolder(folder);
@@ -377,7 +374,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await writeFile(join(bin, "mode"), "explain");
     const { app, window } = await launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
     await acceptPlainTextKeys(window);

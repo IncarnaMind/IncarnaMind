@@ -1,4 +1,4 @@
-import { chmod, realpath, rm, writeFile } from "node:fs/promises";
+import { realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -20,6 +20,7 @@ import {
   setWindowSize,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 /*
  * A request to the User's own Claude Code that fails while the computer has no network connection
@@ -28,8 +29,6 @@ import {
  */
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
-
 const OFFLINE_EN = "Claude Code couldn’t connect. Check your internet connection.";
 const OFFLINE_ZH = "Claude Code 无法连接。请检查网络连接。";
 
@@ -42,11 +41,7 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
@@ -99,7 +94,7 @@ test("a request that fails while the computer is offline says to check the conne
   await claudeCodeInHome(home);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
       INCARNAMIND_TEST_OFFLINE_FILE: join(bin, "offline"),
@@ -168,7 +163,7 @@ test("a program that quits during a request shows stopped before it finished wit
   await claudeCodeInHome(home);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },

@@ -1,4 +1,4 @@
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
@@ -29,6 +29,7 @@ import {
   showSettingsPage,
 } from "./app";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -636,19 +637,14 @@ test("Home beside a Mind follows it as it is saved, and tabs opened behind Home 
 for (const language of ["en", "zh-CN"] as const) {
   // protects=Home's one input asks the User's own AI and the answer lands in a new Note in this window, with Add files…, Link a folder… and New note under it (#3791); fails_when=Home has no input with an AI connected, asking opens another app, or the answer isn't in a Note
   test(`Home's input asks the User's AI and starts a Note with the answer in it (${language})`, async () => {
-    test.skip(
-      process.platform === "win32",
-      "The stand-in for Claude Code starts from a shell script.",
-    );
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
     const bin = await realpath(await createDataFolder());
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+    await installProgram(
+      programAt(bin, "claude"),
+      join(__dirname, "fixtures", "fakeClaudeCode.mjs"),
     );
-    await chmod(join(bin, "claude"), 0o755);
     const { app, window } = await launchApp(dataDir, {
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
     try {
@@ -713,18 +709,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
 // protects=Home never loses a question: with an AI that reads chosen Folders only, Home says it can't read a new note instead of offering an input, and an ask that fails keeps the words and makes no empty Note; fails_when=the words are cleared before the ask went, an empty Note is left behind, or a question is typed where no AI can read it
 test("Home's input keeps the question: no AI to read a new note is said, and a failed ask keeps the words", async () => {
-  test.skip(
-    process.platform === "win32",
-    "The stand-in for Claude Code starts from a shell script.",
-  );
   const bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
   const { app, window } = await launchApp(dataDir, {
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
@@ -805,22 +793,14 @@ test("Home's input keeps the question: no AI to read a new note is said, and a f
 
 // protects=switching on a hosted command-line AI later from Settings › AI immediately enables Home's input and clears Note readiness/no-AI notices while leaving Settings › Meetings on its outside-only read; fails_when=Home or Note readers stay behind external-only useAgentsToAskRead (#4239)
 test("connecting a hosted AI later from Settings › AI enables Home's input and clears Note notices immediately (#4239)", async () => {
-  test.skip(
-    process.platform === "win32",
-    "The stand-in for Claude Code starts from a shell script.",
-  );
   const home = await realpath(await createDataFolder());
   const bin = await realpath(await createDataFolder());
   await writeFile(join(home, ".claude.json"), "{}\n");
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
   const { app, window } = await launchApp(dataDir, {
     home,
     agentApps: [bin],
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: {
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),

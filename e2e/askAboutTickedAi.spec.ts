@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
@@ -25,6 +25,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 const STILLS_DIR = process.env.INCARNAMIND_STILLS_DIR;
 
@@ -89,11 +90,10 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
   const bin = await realpath(await createDataFolder());
   const modeFile = join(bin, "mode");
   try {
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+    await installProgram(
+      programAt(bin, "claude"),
+      join(__dirname, "fixtures", "fakeClaudeCode.mjs"),
     );
-    await chmod(join(bin, "claude"), 0o755);
     await writeFile(modeFile, "summary");
 
     const harbourFile = join(sources, "Harbour.txt");
@@ -107,7 +107,7 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
     await writeFile(desertFile, "The desert beacon runs on solar panels year round.\n");
 
     const launched = await launchApp(dataDir, {
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile },
     });
     app = launched.app;
@@ -380,11 +380,10 @@ test("deleted scope chips, unfiled-only AI cant-read before typing, and paused N
   const bin = await realpath(await createDataFolder());
   const modeFile = join(bin, "mode");
   try {
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+    await installProgram(
+      programAt(bin, "claude"),
+      join(__dirname, "fixtures", "fakeClaudeCode.mjs"),
     );
-    await chmod(join(bin, "claude"), 0o755);
     await writeFile(modeFile, "explain");
 
     const harbourFile = join(sources, "Harbour.txt");
@@ -395,7 +394,7 @@ test("deleted scope chips, unfiled-only AI cant-read before typing, and paused N
     await writeFile(looseFile, "Loose unfiled memo about quay repairs.\n");
 
     const launched = await launchApp(dataDir, {
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile },
     });
     app = launched.app;
@@ -548,9 +547,9 @@ test("deleted scope chips, unfiled-only AI cant-read before typing, and paused N
     });
     await launched.app.close();
     app = null;
-    await rm(join(bin, "claude"), { force: true });
+    await rm(programAt(bin, "claude"), { force: true });
     const relaunched = await launchApp(dataDir, {
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile },
     });
     app = relaunched.app;
