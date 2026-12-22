@@ -21,6 +21,7 @@ import {
 } from "../../src/core";
 import { elements, parseXml, type XmlElement } from "../../src/core/documents/formats/xml";
 import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
+import { pendingPart } from "../../src/shared/claimParts";
 import { quitCopyOptions } from "../../src/shared/exportOptions";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -461,6 +462,36 @@ describe("the User's edits as tracked changes (#107)", () => {
     expect(plain.document).not.toMatch(/<w:(ins|del) /);
   });
 
+  // protects=#4956: the export says the User's edits are tracked only when the file holds one of theirs, a change of look included; fails_when=the Saved line says so for an untouched file, one saved with tracking off, or only a change IncarnaMind proposed
+  test("says whether the User's own edits are in the file as tracked changes", async () => {
+    const { core, mindId, client } = await setUp({ body: paragraph("Rent is due monthly.") });
+    const says = async (options: Parameters<Core["exportMind"]>[1] = tracking) =>
+      (await core.exportMind(mindId, options)).word?.editsTracked;
+    expect(await says()).toBeUndefined();
+
+    editMind(client, (blocks) => [
+      ...blocks,
+      {
+        type: "paragraph",
+        attrs: { proposal: { id: "c1", request: "r1", kind: "insert" } },
+        content: [text("Proposed.")],
+      },
+    ]);
+    await client.settled();
+    expect(await says()).toBeUndefined();
+
+    editMind(client, ([first]) => [
+      { ...first, content: [text("Rent is due "), text("monthly", "bold"), text(".")] },
+    ]);
+    await client.settled();
+    expect(await says()).toBe(true);
+    expect(await says({ format: "docx", trackChanges: false })).toBeUndefined();
+
+    editText(client, (value) => value.replace("monthly", "weekly"));
+    await client.settled();
+    expect(await says()).toBe(true);
+  });
+
   test("a deleted paragraph stays as the User's deletion, someone's comment on it with it, and nothing is lost", async () => {
     const remark = commented(0, "Lars Eklund", "Check the date.", run("Due in May."));
     const { core, mindId, client } = await setUp({
@@ -741,6 +772,79 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       expect(comments).toContain(own);
     },
   );
+
+  // protects=#4956: a comment gives the sentence its card's own word (Overstated), why, and the Passage it was judged on wherever the check keeps it; fails_when=the card says Overstated and the Word comment Unsupported, or the quote is missing because only a part holds it
+  test.each([
+    {
+      language: "en" as const,
+      whole:
+        "Overstated: Tides says new moon, not every night (“Spring tides happen at new moon.”, ",
+      covered:
+        "Partly supported: Your Documents support new moon, not the parts about full moon (“Spring tides happen at new moon.”, ",
+    },
+    {
+      language: "zh-CN" as const,
+      whole: "夸大：Tides says new moon, not every night（“Spring tides happen at new moon.”，",
+      covered:
+        "部分有依据：你的文档支持new moon，但不支持full moon的部分（“Spring tides happen at new moon.”，",
+    },
+  ])("$language: a comment says the card's own word with the quote", async (words) => {
+    const overstated = "Spring tides happen every night.";
+    const partly = "Spring tides happen at new moon and at full moon.";
+    const { core, mindId, client } = await setUp({
+      body: paragraph(overstated) + paragraph(partly),
+    });
+    const tides = await tidesDocument(core);
+    await core.updateSettings({ user: { language: words.language } });
+    const passage = {
+      ...citation(tides).attrs,
+      pageFrom: null,
+      pageTo: null,
+      location: null,
+      checkReason: null,
+    } as unknown as CitationAttributes;
+    const why: UnsupportedReason = {
+      word: "overstated",
+      reason: "Tides says new moon, not every night.",
+      covered: null,
+      uncovered: null,
+    };
+    editMind(client, ([first, second]) => [
+      {
+        ...(first as JSONContent),
+        content: [
+          checked(overstated, "unsupported", null, why, {
+            parts: [
+              {
+                ...pendingPart({ span: { start: 0, end: overstated.length }, kind: "fact" }),
+                verdict: "unsupported",
+                evidence: [passage],
+                unsupported: why,
+              },
+            ],
+          }),
+        ],
+      },
+      {
+        ...(second as JSONContent),
+        content: [
+          checked(partly, "unsupported", null, {
+            word: "partly-supported",
+            reason: null,
+            covered: "new moon",
+            uncovered: "full moon",
+            quoted: passage,
+          }),
+        ],
+      },
+    ]);
+    await client.settled();
+
+    const { data } = await core.exportMind(mindId, { format: "docx", commentFailedChecks: true });
+    const comments = textOf(unzip(data).get("word/comments.xml")?.toString("utf8") ?? "");
+    expect(comments).toContain(words.whole);
+    expect(comments).toContain(words.covered);
+  });
 
   test.each([
     {

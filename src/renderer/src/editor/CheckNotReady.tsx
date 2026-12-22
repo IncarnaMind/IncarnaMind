@@ -2,11 +2,7 @@ import type { AgentPairing, ChatReadiness } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
 import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
 import { dismissCheckProblem } from "../checks";
-import {
-  installClaudeCodeFromEntry,
-  openClaudeCodeSignIn,
-  useClaudeCodeInstallAvailability,
-} from "../claudeCodeInstall";
+import { openClaudeCodeSignIn } from "../claudeCodeInstall";
 import { AskAgentLine } from "../components/AskAgentLine";
 import { NoteCantReadLine } from "../components/noteAsk/NoteCantReadLine";
 import { ProblemLine } from "../components/ProblemLine";
@@ -15,12 +11,12 @@ import {
   readinessAction,
   readinessAlso,
 } from "../components/providers/ChatReadinessNotice";
-import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
 import { checkInBackground } from "../itemCheck";
 import { noModelSetUp } from "../noModelSetUp";
 import { useNoteAskShown } from "../ownAiInNote";
 import { useAppStore } from "../store";
+import { ConnectAiLine } from "./ConnectAiLine";
 
 /**
  * Why a Check gave no marks while no model can run it, in the Note's card, which every Check
@@ -42,7 +38,6 @@ export function CheckNotReady({
   const agents = useConnectedAgentsRead(mindId);
   const noteAgents = useNoteAgents(mindId);
   const connected = useConnectedAgentsRead(null);
-  const installAvailability = useClaudeCodeInstallAvailability();
   const inNote = useNoteAskShown(mindId);
   const dismiss = () => dismissCheckProblem(mindId);
   const setUp = readinessAction(readiness, t, openSettings, t("question.setUp"), dismiss);
@@ -86,56 +81,7 @@ export function CheckNotReady({
       />
     );
   }
-  if (noModel) {
-    const offerInstall =
-      installAvailability?.supported === true && !installAvailability.cliAgentPresent;
-    const connectAi = {
-      label: t("agents.install.connectYourAi"),
-      testId: "checks-connect-ai",
-      onClick: () => {
-        dismiss();
-        openSettings("ai");
-      },
-    };
-    if (!offerInstall) {
-      return (
-        <ProblemLine testId="checks-problem" className="mind-health-line" action={connectAi}>
-          {t("checks.problem.no-provider")}
-        </ProblemLine>
-      );
-    }
-    return (
-      <div
-        data-testid="checks-problem"
-        role="status"
-        className="mind-health-line flex flex-col gap-2"
-      >
-        <p className="text-ink">{t("checks.problem.no-provider")}</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="checks-install-claude-code"
-            onClick={() => {
-              dismiss();
-              installClaudeCodeFromEntry();
-            }}
-            className={buttonStyle("primary", "sm")}
-          >
-            {t("agents.install.action")}
-          </button>
-          <button
-            type="button"
-            data-testid="checks-connect-ai"
-            onClick={connectAi.onClick}
-            className={buttonStyle("secondary", "sm")}
-          >
-            {connectAi.label}
-          </button>
-        </div>
-        <p className="text-small leading-4 text-ink-meta">{t("agents.install.disclosure")}</p>
-      </div>
-    );
-  }
+  if (noModel) return <ConnectAiLine testId="checks-problem" onLeave={dismiss} />;
   return (
     <ProblemLine
       testId="checks-problem"

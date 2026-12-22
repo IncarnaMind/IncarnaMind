@@ -51,5 +51,6 @@ export const messages = {
     "无依据：有段落的说法可能与此不同，但核对未能确认。{reason}",
   "export.comment.sentence.unsupported.plain": "无依据。",
   "export.comment.sentence.unsupported.reason": "无依据：{reason}",
+  "export.comment.sentence.verdict": "{verdict}：{reason}",
   "export.comment.unsupported": "核对的文档中无依据（{source}）",
 } satisfies Record<keyof typeof english, string>;

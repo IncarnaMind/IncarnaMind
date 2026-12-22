@@ -218,6 +218,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       waiting,
       justChecked,
       wholeCheck,
+      ranToEnd: checkedAll?.stop === null,
     },
     t,
     language,

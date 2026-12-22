@@ -176,14 +176,14 @@ const shownIn = () => ({
 describe.each([
   {
     language: "en",
-    reason: "“Northwind Retail · Q3 2026 results” is outside this note’s Search scope.",
+    reason: "“Northwind Retail · Q3 2026 results” is outside the Search scope.",
     searchAll: "Search all Documents",
     checkAgain: "Check again",
     kept: "Kept inside Client A",
   },
   {
     language: "zh-CN",
-    reason: "“Northwind Retail · Q3 2026 results”不在这篇笔记的搜索范围内。",
+    reason: "“Northwind Retail · Q3 2026 results”不在搜索范围内。",
     searchAll: "搜索全部文档",
     checkAgain: "重新核对",
     kept: "仅在“Client A”内使用",

@@ -100,6 +100,7 @@ import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
 import { layout } from "../proposals/write";
 import { skippedIn } from "../referenceChecks/list";
+import { asRecorded, foundAgainst } from "./keptSentences";
 import { markReadSet } from "./markReadSet";
 import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
 import { gateReplacedQuotes } from "./replacedWall";
@@ -175,6 +176,8 @@ export type SentenceItem = RecordItemFields & {
   result: SentenceResult;
   /** The check's specific head verdict word when the card names one ("overstated", "partly-supported", or "units-may-differ"). */
   verdictWord?: HeadVerdictWord;
+  /** The User kept the sentence as it is against this result (`RecordSources.listKept`). */
+  kept?: true;
   /** Why no verdict shows, for a sentence that is Not checked. */
   reason: ClaimCheckFailure | null;
   /** The row of the Note's check card that counts it (#3453), by the rule its page counts by; null when none does. */
@@ -253,6 +256,8 @@ export interface RecordSources {
   language: Language;
   documents: readonly CheckRecordDocument[];
   kept: readonly KeptCitationText[];
+  /** Lists a sentence the User kept against what its check found, as their own export does (#4956). */
+  listKept?: boolean;
   folderId: string | null;
   /** The Mind's own title (`TITLE_FRAMES`). */
   title: string;
@@ -634,19 +639,15 @@ export function readRecord(sources: RecordSources): {
     noteText,
     ...marked
   } of checked) {
-    const check = withPageConfirmed(marked.check);
-    requests.push(check.request);
-    const shown = reading.ofMarked(
-      {
-        sentence,
-        citations,
-        place,
-        ...(noteText !== undefined && { noteText }),
-      },
-      check,
+    const at = { sentence, citations, place, ...(noteText !== undefined && { noteText }) };
+    const { check, shown, kept } = asRecorded(
+      withPageConfirmed(marked.check),
+      (each) => reading.ofMarked(at, each),
+      sources.listKept,
     );
+    requests.push(check.request);
     const result = sentenceResultOf(shown, check, cited.length);
-    if (!result) continue;
+    if (!result || (kept && !foundAgainst(check, result))) continue;
     const chart = element.nodeName === CHART_NODE ? ({ kind: "chart" } as const) : {};
     const origin =
       blockOrigin(fragment, topOf(fragment, element)) ??
@@ -867,6 +868,7 @@ export function readRecord(sources: RecordSources): {
       text: recordSentence(sentence),
       result,
       ...(verdictWord && { verdictWord }),
+      ...(kept && { kept: true as const }),
       reason: shown.state === "not-checked" ? shown.reason : null,
       scope: check.scope,
       ...(isUserLibraryCheck(check) && { userLibrary: true as const }),

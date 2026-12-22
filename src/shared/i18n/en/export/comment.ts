@@ -55,5 +55,6 @@ export const messages = {
     "Unsupported: a passage may say otherwise, but the check couldn’t confirm it. {reason}",
   "export.comment.sentence.unsupported.plain": "Unsupported by your Documents.",
   "export.comment.sentence.unsupported.reason": "Unsupported: {reason}",
+  "export.comment.sentence.verdict": "{verdict}: {reason}",
   "export.comment.unsupported": "Unsupported by the Documents checked ({source})",
 } as const satisfies Record<string, string>;
