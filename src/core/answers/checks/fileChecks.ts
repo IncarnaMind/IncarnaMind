@@ -12,6 +12,7 @@ import type { MindContent } from "../../mindContent";
 import type { Database } from "../../storage/database";
 import { createYjsUpdateStore } from "../../storage/yjsUpdates";
 import { createFileCheckDocs, EMPTY_CHECK_DOC, KEPT_CHECK_DOCS } from "./fileCheckDocs";
+import { changing, isUntouched, setUntouched } from "./untouchedCheck";
 
 export const fileTargetId = (checkId: string): string => `${FILE_CHECK_PREFIX}${checkId}`;
 
@@ -78,6 +79,8 @@ export function createFileChecks(options: FileChecksOptions) {
     newId: options.newId,
   });
   const meta = new Map<string, FileCheck>();
+  /** The checks used since the app started, one of them perhaps before its results were kept. */
+  const inUse = new Set<string>();
 
   const keepMeta = (check: FileCheck): FileCheck => {
     meta.delete(check.id);
@@ -113,6 +116,7 @@ export function createFileChecks(options: FileChecksOptions) {
     now: options.now,
     required,
     idOf: fileCheckIdOf,
+    itemOf: (check) => `${check.kind}:${check.itemId}`,
     onSaved(check, at) {
       const updated = keepMeta({ ...check, updatedAt: at });
       options.changed?.(updated);
@@ -125,11 +129,34 @@ export function createFileChecks(options: FileChecksOptions) {
   const content: CheckContent = {
     read: (targetId, look) => look(docs.docOf(targetId).getXmlFragment(MIND_CONTENT_FIELD)),
     edit: (targetId, change) =>
-      docs.edit(targetId, (doc) => change(doc.getXmlFragment(MIND_CONTENT_FIELD))),
+      docs.edit(
+        targetId,
+        changing((doc) => change(doc.getXmlFragment(MIND_CONTENT_FIELD))),
+      ),
     readSettings: (targetId, look) => look(docs.docOf(targetId).getMap(MIND_SETTINGS_FIELD)),
     editSettings: (targetId, change) =>
-      docs.edit(targetId, (doc) => change(doc.getMap(MIND_SETTINGS_FIELD))),
+      docs.edit(
+        targetId,
+        changing((doc) => change(doc.getMap(MIND_SETTINGS_FIELD))),
+      ),
     batch: docs.batch,
+  };
+
+  const takeAway = (targetId: string, rowsOf: (checkId: string, at: string) => void): void => {
+    const id = fileCheckIdOf(targetId);
+    const check = id === null ? null : byId(id);
+    if (!check) return;
+    const at = options.now();
+    db.transaction(() => {
+      rowsOf(check.id, at);
+      db.run("UPDATE file_checks SET deleted_at = ?, updated_at = ? WHERE id = ?", [
+        at,
+        at,
+        check.id,
+      ]);
+    });
+    meta.delete(check.id);
+    docs.drop(check.id);
   };
 
   return {
@@ -211,20 +238,27 @@ export function createFileChecks(options: FileChecksOptions) {
 
     /** Takes back a check that never got its lines, so none stays half made. */
     discard(targetId: string): void {
-      const check = this.ofTarget(targetId);
-      if (!check) return;
-      const at = options.now();
-      db.transaction(() => {
-        updateStore.softDelete(check.id, at);
-        db.run("UPDATE file_checks SET deleted_at = ?, updated_at = ? WHERE id = ?", [
-          at,
-          at,
-          check.id,
-        ]);
-      });
-      meta.delete(check.id);
-      docs.drop(check.id);
+      takeAway(targetId, (id, at) => updateStore.softDelete(id, at));
     },
+
+    /** Whether nothing was done with this check since its results were kept from another (#4972). */
+    isUntouched: (targetId: string): boolean => isUntouched(docs.docOf(targetId)),
+    /** Marks a check as made only by keeping results, until its next change or `used`. */
+    setUntouched(targetId: string): void {
+      if (!inUse.has(targetId)) docs.edit(targetId, (doc) => setUntouched(doc));
+    },
+    /** Someone uses this check: it stays, as one the User ran does. */
+    used(targetId: string): void {
+      if (fileCheckIdOf(targetId) === null) return;
+      inUse.add(targetId);
+      if (!isUntouched(docs.docOf(targetId))) return;
+      docs.edit(targetId, (doc) => setUntouched(doc, false));
+    },
+    /** Removes an untouched check, its stored results too: each is a copy of one that stays. */
+    removeUntouched(targetId: string): void {
+      takeAway(targetId, (id) => updateStore.dropLive(id));
+    },
+    hold: docs.hold,
 
     close(): void {
       meta.clear();
