@@ -148,7 +148,7 @@ describe("the Esc rule on a native dialog", () => {
     stop();
   });
 
-  // protects=useModal calls showModal and attaches the Esc listener synchronously on commit (useLayoutEffect) so an Escape pressed immediately after Settings or any modal dialog renders is never lost before passive effects run (#1741); fails_when=showModal runs in useEffect after paint and the dialog is not yet open when Escape arrives
+  // protects=useModal calls showModal and attaches the Esc listener synchronously on commit (useLayoutEffect) so an Escape pressed immediately after Settings or any modal dialog renders is never lost before passive effects run (#1741); fails_when=showModal runs in useEffect after paint and the dialog is not yet open when Escape arrives; no_claim=the focus on closing, which e2e/addCommands.spec.ts follows in the app
   test("useModal opens the native dialog and watches Esc synchronously on commit, before passive effects run (#1741)", async () => {
     const dom = new DOMParser().parseFromString(
       "<!doctype html><html><head></head><body></body></html>",

@@ -123,7 +123,9 @@ export function useModal(
 ) {
   const dialog = useRef<HTMLDialogElement>(null);
   const focus = useFocusReturn();
-  useLayoutEffect(() => {
+  // Not a layout effect: its cleanup runs while the modal is still on the page, where what
+  // it opened from is inert and can't take the focus.
+  useEffect(() => {
     const element = dialog.current;
     if (!element) return;
     // Gone with the thing that showed it, before React takes it off the page: whatever takes
