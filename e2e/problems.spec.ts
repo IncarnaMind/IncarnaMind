@@ -202,6 +202,8 @@ async function cancelPicker(app: ElectronApplication, control: Locator) {
 }
 
 test("an export that can't be saved says why in the Mind, and Change output location… saves it elsewhere; then Saved … shows it in the file manager", async () => {
+  // Windows has no write bit on a folder, and its runner may write even where everyone is denied.
+  test.skip(process.platform === "win32", "No folder can be made read-only here.");
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await newMind(window);

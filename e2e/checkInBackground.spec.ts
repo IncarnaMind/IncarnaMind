@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -30,10 +30,9 @@ import {
   urlsOpened,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
-
 /*
  * A Check pressed with no model set up runs on the User's own Claude Code in the background (#3606).
  * A Node script stands in for `claude`: the app starts it as it would start Claude Code, and it
@@ -52,16 +51,8 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
-  await writeFile(
-    join(bin, "codex"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCodex.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "codex"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
+  await installProgram(programAt(bin, "codex"), join(__dirname, "fixtures", "fakeCodex.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
@@ -152,7 +143,7 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
   await claudeCodeInHome(home);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -349,8 +340,8 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
 test("with no model, a press checks the Note on the User's own Codex in the background; Stop ends it and the server it started; a stopped or failed run says why; a Codex that can't run here keeps the link; connecting it says what it reads", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
-    ownCodex: join(bin, "codex"),
+    ownAi: programAt(bin, "claude"),
+    ownCodex: programAt(bin, "codex"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);

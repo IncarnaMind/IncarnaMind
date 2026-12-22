@@ -1,4 +1,4 @@
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -32,7 +32,9 @@ import {
   toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
+import { callTool } from "./canvases";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 
 /*
  * Cmd+Z and History on AI writes into a Note (#3839):
@@ -56,11 +58,7 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 
 test.afterEach(async () => {
@@ -117,11 +115,6 @@ async function openVersionsFor(window: Page, mindId: string) {
 
 test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
   test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-  test.skip(
-    process.platform === "win32",
-    "The stand-in for Claude Code starts from a shell script.",
-  );
-
   for (const language of ["en", "zh-CN"] as const) {
     test(`empty Note input sends Cmd+Z and Cmd+Shift+Z to the Note, keeps input undo & IME safe, isolates adjacent typing, and saves History (${language})`, async () => {
       test.setTimeout(120_000);
@@ -148,7 +141,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
 
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
       });
       await acceptPlainTextKeys(window);
@@ -297,7 +290,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
     test.setTimeout(120_000);
     const { app, window } = await launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
     await acceptPlainTextKeys(window);
@@ -376,7 +369,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
     test.setTimeout(120_000);
     const { app, window } = await launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
     await acceptPlainTextKeys(window);
@@ -439,20 +432,15 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await window.keyboard.type("User typed before MCP edit.");
         await expect(frontMind(window)).toContainText("User typed before MCP edit.");
 
-        const read = (
-          (await agent.callTool({
-            name: "read_mind",
-            arguments: { mindId: ownMindId, named: true },
-          })) as { structuredContent?: { version: string; markdown: string } }
-        ).structuredContent;
-        const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((m) => Number(m[1]));
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId: ownMindId,
-            version: read?.version,
-            changes: [{ paragraph: `¶${Math.max(...names)}+`, text: "Outside MCP appended line." }],
-          },
+        const read = await callTool<{ version: string; markdown: string }>(agent, "read_mind", {
+          mindId: ownMindId,
+          named: true,
+        });
+        const names = [...read.markdown.matchAll(/^¶(\d+)/gm)].map((m) => Number(m[1]));
+        await callTool(agent, "propose_changes", {
+          mindId: ownMindId,
+          version: read.version,
+          changes: [{ paragraph: `¶${Math.max(...names)}+`, text: "Outside MCP appended line." }],
         });
         await expect(frontMind(window)).toContainText("Outside MCP appended line.");
 
@@ -508,7 +496,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
 
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
       });
       await acceptPlainTextKeys(window);
@@ -576,7 +564,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
             };
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
       });
       await acceptPlainTextKeys(window);
@@ -652,7 +640,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
             };
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
       });
       await acceptPlainTextKeys(window);
