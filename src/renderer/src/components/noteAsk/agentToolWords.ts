@@ -57,7 +57,7 @@ export const AGENT_DID: Record<AgentToolName, MessageKey> = {
   propose_changes: "noteAsk.did.propose_changes",
   create_mind: "noteAsk.did.create_mind",
   check_mind: "noteAsk.did.check_mind",
-  check_this_note: "noteAsk.did.check_this_note",
+  check_this_note: "noteAsk.did.check_mind",
   check_mind_yourself: "noteAsk.did.check_mind",
   report_check: "noteAsk.did.report_check",
   calculate: "noteAsk.did.run_analysis",

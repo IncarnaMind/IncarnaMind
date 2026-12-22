@@ -8421,7 +8421,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             checked?: { supported: number; needLook: number; notChecked: number };
           }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }));
           expect(after.sentences).toEqual([]);
-          expect(after.checked).toMatchObject({ supported: 0, needLook: 0, notChecked: 1 });
+          expect(after.checked).toMatchObject({ notChecked: 1 });
+          expect(after.checked?.supported).toBeUndefined();
+          expect(after.checked?.needLook).toBeUndefined();
           return { kind: "finished", reply: "Created and checked." };
         }
         if (request.prompt.includes("add-second-sentence")) {

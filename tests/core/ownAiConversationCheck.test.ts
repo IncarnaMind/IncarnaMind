@@ -708,7 +708,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         expect((lastReport?.counts?.supported ?? 0) + (lastReport?.counts?.canBeCited ?? 0)).toBe(
           30,
         );
-        expect(lastReport?.counts?.notChecked).toBe(0);
+        expect(lastReport?.counts?.notChecked).toBeUndefined();
         expect(lastReport?.next).toContain("This check is done:");
         // One more check_mind_yourself once everything is judged returns the checked summary cleanly.
         const done = structured<DrawnTaskResult>(
@@ -717,8 +717,8 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         expect(done.sentences).toHaveLength(0);
         expect(done.checked).toBeDefined();
         expect((done.checked?.supported ?? 0) + (done.checked?.canBeCited ?? 0)).toBe(30);
-        expect(done.checked?.needLook).toBe(0);
-        expect(done.checked?.notChecked).toBe(0);
+        expect(done.checked?.needLook).toBeUndefined();
+        expect(done.checked?.notChecked).toBeUndefined();
         return { kind: "finished", reply: "All 30 sentences landed." };
       });
       const { core, mindId, ended, counts, cleanup } = await setupNote(adapter, {
@@ -1387,7 +1387,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         expect((finalReport?.counts?.supported ?? 0) + (finalReport?.counts?.canBeCited ?? 0)).toBe(
           500,
         );
-        expect(finalReport?.counts?.notChecked).toBe(0);
+        expect(finalReport?.counts?.notChecked).toBeUndefined();
         expect(finalReport?.next).toContain("This check is done:");
         expect(finalReport?.next).toContain("Every result of this check stands");
 
@@ -1913,7 +1913,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         expect(rep2.unconfirmed).toEqual([]);
         expect(rep2.unreported).toEqual([]);
         expect((rep2.counts?.supported ?? 0) + (rep2.counts?.canBeCited ?? 0)).toBe(10);
-        expect(rep2.counts?.notChecked).toBe(0);
+        expect(rep2.counts?.notChecked).toBeUndefined();
         return { kind: "finished", reply: "All 10 landed after redo." };
       });
 
@@ -3964,7 +3964,10 @@ describe("Whole-Note Check from the conversation (#4036)", () => {
           const result = structured<AgentThisNoteCheck>(results[0]);
           expect(result).toMatchObject({
             status: "checked",
-            counts: { supported: 8, notChecked: 0, needLook: 0 },
+            counts: { canBeCited: 8 },
+          });
+          expect(result.status === "checked" ? result.counts : undefined).toEqual({
+            canBeCited: 8,
           });
           expect(structured<AgentThisNoteCheck>(results[1])).toEqual(result);
           expect(structured<AgentThisNoteCheck>(results[2])).toEqual(result);
@@ -4070,9 +4073,9 @@ describe("Whole-Note Check from the conversation (#4036)", () => {
         firstCheck.open();
         expect((await ended(2))?.state).toBe("landed");
         expect(checked).toMatchObject(
-          (additions ? [8, 9, 10] : [8, 8]).map((supported) => ({
+          (additions ? [8, 9, 10] : [8, 8]).map((canBeCited) => ({
             status: "checked",
-            counts: { supported, notChecked: 0, needLook: 0 },
+            counts: { canBeCited },
           })),
         );
         expect(sealedRuns).toBe(1 + additions);
