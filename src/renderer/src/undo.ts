@@ -525,13 +525,17 @@ const NOT_TEXT = new Set([
 
 /**
  * Says a change is being made now, before it starts, so a long one shows at once; the line goes
- * when `done` is called, unless something else has said since.
+ * when `done` is called, unless something else has said since. A line it covered comes back while
+ * its change still stands: one shown before the core answers says what it did (#231).
  */
 export function showWorking(said: Words): () => void {
+  const covered = useUndo.getState().line;
   const shown = ++lines;
   useUndo.setState({ line: { id: shown, note: said, busy: true } });
   return () => {
-    if (useUndo.getState().line?.id === shown) useUndo.setState({ line: null });
+    const { line, done } = useUndo.getState();
+    const stands = done.some((change) => change === covered?.change);
+    if (line?.id === shown) useUndo.setState({ line: stands ? covered : null });
   };
 }
 
@@ -540,15 +544,12 @@ export function showWorking(said: Words): () => void {
  * where what it did shows next, until it is done.
  */
 export async function sayWhileSlow<T>(said: Words, work: () => Promise<T>): Promise<T> {
-  let shown: number | null = null;
+  let end = () => {};
   const timer = setTimeout(() => {
-    shown = ++lines;
-    useUndo.setState({ line: { id: shown, note: said, busy: true } });
+    end = showWorking(said);
   }, SLOW_CHANGE_MS);
-  try {
-    return await work();
-  } finally {
+  return work().finally(() => {
     clearTimeout(timer);
-    if (shown !== null && useUndo.getState().line?.id === shown) useUndo.setState({ line: null });
-  }
+    end();
+  });
 }
