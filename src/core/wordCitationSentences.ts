@@ -40,7 +40,7 @@ function waitingOn(node: NodeJSON): "insert" | "delete" | null {
 const shownText = (node: NodeJSON): string => {
   if (node.type === WORD_ATOM_NODE) {
     const atom = readWordAtom(node.attrs ?? {});
-    return atom.kind === "deletion" ? atom.text : wordAtomText(atom);
+    return atom.kind === "deletion" ? atom.text || atom.label : wordAtomText(atom);
   }
   return typeof node.attrs?.latex === "string" ? node.attrs.latex : "";
 };
@@ -74,21 +74,24 @@ function sentenceReader(content: readonly NodeJSON[], leftOut: "insert" | "delet
 const digest = (words: string): string =>
   createHash("sha256").update(words).digest("hex").slice(0, 32);
 
+/** Both readings of a text with someone's changes waiting, or its one reading. */
+const bothReadings = (accepted: string, rejected: string): string =>
+  accepted === rejected ? accepted : `${accepted}\0${rejected}`;
+
 /** The words of a table row's cells, or of any Block, as one text. */
-function wordsWithin(node: NodeJSON): string {
-  const textOf = (each: NodeJSON): string => {
-    const waiting = waitingOn(each);
-    return waiting ? `\0${waiting}\0${each.text ?? ""}\0` : (each.text ?? "");
+function wordsWithin(block: NodeJSON): string {
+  const without = (leftOut: "insert" | "delete"): string => {
+    const of = (node: NodeJSON): string => {
+      if (waitingOn(node) === leftOut) return "";
+      if (node.type === "text") return node.text ?? "";
+      if (isBesideWords(node)) return "";
+      return node.content
+        ? node.content.map(of).join(node.type === "paragraph" ? "" : "\n")
+        : shownText(node);
+    };
+    return comparableCheckSentence(of(block));
   };
-  const of = (each: NodeJSON): string =>
-    each.type === "text"
-      ? textOf(each)
-      : each.content && each.type !== FOOTNOTE_NODE
-        ? each.content.map(of).join(each.type === "paragraph" ? "" : "\n")
-        : isBesideWords(each)
-          ? ""
-          : shownText(each);
-  return comparableCheckSentence(of(node));
+  return bothReadings(without("delete"), without("insert"));
 }
 
 /**
@@ -112,10 +115,7 @@ export function sentenceWords() {
     const before = content.some((node) => waitingOn(node) !== null)
       ? sentenceReader(content, "insert")
       : after;
-    const read = (node: NodeJSON) => {
-      const [accepted, rejected] = [after(node), before(node)];
-      return accepted === rejected ? accepted : `${accepted}\0${rejected}`;
-    };
+    const read = (node: NodeJSON) => bothReadings(after(node), before(node));
     readers.set(paragraph, read);
     return read;
   };

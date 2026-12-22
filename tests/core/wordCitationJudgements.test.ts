@@ -138,6 +138,15 @@ describe("A judgement comes back only with the sentence it was made on (#4949)",
       dropped,
     ],
     [
+      "a link struck out with changes tracked",
+      (xml) =>
+        xml.replace(
+          /<w:r>(?:(?!<\/w:r>).)*<w:t[^>]*>The harbour is old\. The ledger shows 9,000 crowns\.<\/w:t><\/w:r>/s,
+          `<w:r><w:t xml:space="preserve">The harbour is old. The ledger </w:t></w:r>${tracked("del", '<w:hyperlink w:anchor="note"><w:r><w:delText xml:space="preserve">never </w:delText></w:r></w:hyperlink>')}<w:r><w:t>shows 9,000 crowns.</w:t></w:r>`,
+        ),
+      dropped,
+    ],
+    [
       "another sentence changed with changes tracked",
       (xml) =>
         xml.replace(
@@ -192,6 +201,38 @@ describe("A judgement comes back only with the sentence it was made on (#4949)",
         ],
       },
     ]);
+    const { client } = await reopened(inDocument(bytes, edit));
+    expect(judgement(citations(client)[0])).toMatchObject(expected);
+    await core.close();
+  });
+
+  test.each<[string, (xml: string) => string, object]>([
+    [
+      "a word of it made bold",
+      (xml) =>
+        xml.replace(
+          "Quay dues",
+          'Quay </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">dues',
+        ),
+      kept,
+    ],
+    ["it rewritten", (xml) => xml.replace("Quay dues", "Harbour dues"), dropped],
+  ])("in a cell whose row's name is a change that waits, %s", async (_, edit, expected) => {
+    const { core, contradicted, saved, reopened } = await setup();
+    const waits = [{ type: "proposalInsert", attrs: { id: "c1", request: "r1" } }];
+    const { bytes } = await saved([
+      {
+        type: "table",
+        content: [
+          row(cell("tableHeader", text("Income")), cell("tableHeader", text("In 1891"))),
+          row(
+            cell("tableCell", { ...text("Quay dues"), marks: waits }),
+            cell("tableCell", text("9,000"), contradicted),
+          ),
+        ],
+      },
+    ]);
+    expect(part(unzip(bytes), DOCUMENT)).toMatch(/<w:ins [^>]*>.*Quay dues.*<\/w:ins>/s);
     const { client } = await reopened(inDocument(bytes, edit));
     expect(judgement(citations(client)[0])).toMatchObject(expected);
     await core.close();
