@@ -433,26 +433,47 @@ describe("Change to… replaces the words and checks the sentence again", () => 
     const beside = shownWith(check("one", text, "40%"));
     expect(correctionsFor(beside.editor, beside.shown)).toHaveLength(1);
 
-    const figured = (stated: string): ClaimCheckAttributes => ({
-      ...check("one", text),
-      calculation: {
-        agrees: false,
-        stated,
-        figure: {
-          label: "Rate",
-          formula: "n1 / n2",
-          inputs: [],
-          value: 0.386,
-          unit: { kind: "percent" },
-          approximate: false,
-          shown: "38.6%",
-          show: { language: "en", as: "percent", decimals: null, scale: null },
-          literals: [],
-          engine: 1,
-          written: null,
-        },
-      },
-    });
+    const figured = (stated: string): ClaimCheckAttributes =>
+      checkWithParts(basis("one", text), [
+        part(0, text.length, "contradicted", {
+          calculation: {
+            agrees: false,
+            stated,
+            figure: {
+              label: "Rate",
+              formula: "n1",
+              inputs: [
+                {
+                  name: "n1",
+                  label: "Rate",
+                  citation: evidence(),
+                  number: {
+                    chars: "38.6%",
+                    at: 12,
+                    value: 0.386,
+                    scale: 1,
+                    scaleWord: null,
+                    unit: { kind: "percent" },
+                    decimals: 1,
+                    approximate: false,
+                    reading: null,
+                  },
+                  cell: null,
+                  unitStatement: null,
+                },
+              ],
+              value: 0.386,
+              unit: { kind: "percent" },
+              approximate: false,
+              shown: "38.6%",
+              show: { language: "en", as: "percent", decimals: null, scale: null },
+              literals: [],
+              engine: 1,
+              written: null,
+            },
+          },
+        }),
+      ]);
     const figure = shownWith(figured("36.8%"));
     expect(offersUseFigure(figure.editor, figure.shown)).toBe(false);
     const other = shownWith(figured("40%"));

@@ -24,7 +24,16 @@ import { namesASource, saidIn } from "./saidIn";
 import { sentenceSpans } from "./sentences";
 import { readWordAtom, WORD_PLACEHOLDER, wordAtomInSentence } from "./wordFiles";
 
-const KINDS = ["textBox", "control", "table", "change", "field", "footnote", "endnote"] as const;
+const KINDS = [
+  "textBox",
+  "control",
+  "table",
+  "change",
+  "equation",
+  "field",
+  "footnote",
+  "endnote",
+] as const;
 
 export type UnreadPlaceKind = (typeof KINDS)[number];
 
@@ -110,13 +119,13 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
 
 /**
  * Of a paragraph: the Word atoms whose words a check reads in the sentence around them, the sentences
- * the others break, and those it leaves out for a tracked change, each at that change, its longest
- * words to find it by.
+ * the others break, and those it leaves out for a tracked change or an equation, each at that, its
+ * longest words to find it by.
  */
 function readInSentences(children: readonly PlaceNode[]): {
   read: ReadonlySet<PlaceNode>;
   around: ReadonlyMap<PlaceNode, string>;
-  changed: UnreadPlace[];
+  leftOut: UnreadPlace[];
 } {
   let end = 0;
   const placed = children.map((node) => {
@@ -130,17 +139,23 @@ function readInSentences(children: readonly PlaceNode[]): {
           : nodePiece(node.name, node.attributes, place);
     return { node, piece };
   });
-  if (!placed.some(({ node, piece }) => node.change || (piece.kind === "atom" && piece.word)))
-    return { read: new Set(), around: new Map(), changed: [] };
-  const { spans, projection } = claimSentenceFrame(
+  if (
+    !placed.some(
+      ({ node, piece }) => node.change || (piece.kind === "atom" && (piece.word || piece.hole)),
+    )
+  )
+    return { read: new Set(), around: new Map(), leftOut: [] };
+  const { spans, holed, projection } = claimSentenceFrame(
     placed.map(({ piece }) => piece),
     { waitingProposals: placed.flatMap(({ node, piece }) => (node.change ? [piece] : [])) },
   );
-  const changed = spans.flatMap((span): UnreadPlace[] => {
-    const at = placed.find(
-      ({ node, piece }) => node.change && piece.from < span.extent && piece.to > span.from,
-    )?.node.at;
-    if (at === undefined || saidIn(span.text) === null) return [];
+  const leftOutAt = (
+    kind: UnreadPlaceKind,
+    at: number | undefined,
+    span: { from: number; to: number; text: string },
+  ): UnreadPlace[] => {
+    // A check asks a line that no full stop ends, as an equation often does.
+    if (at === undefined || saidIn(`${span.text.trim()}.`) === null) return [];
     const words = placed.flatMap(({ piece }) =>
       piece.kind === "text"
         ? [piece.text.slice(Math.max(0, span.from - piece.from), Math.max(0, span.to - piece.from))]
@@ -148,12 +163,26 @@ function readInSentences(children: readonly PlaceNode[]): {
     );
     return [
       {
-        kind: "change",
+        kind,
         at,
-        words: words.reduce((most, each) => (each.length > most.length ? each : most)).trim(),
+        words: words.reduce((most, each) => (each.length > most.length ? each : most), "").trim(),
       },
     ];
-  });
+  };
+  const leftOut = [
+    ...spans.flatMap((span) =>
+      leftOutAt(
+        "change",
+        placed.find(
+          ({ node, piece }) => node.change && piece.from < span.extent && piece.to > span.from,
+        )?.node.at,
+        span,
+      ),
+    ),
+    ...holed.flatMap((span) =>
+      leftOutAt("equation", placed.find(({ piece }) => piece.from === span.hole)?.node.at, span),
+    ),
+  ];
   const whole = sentenceSpans(projection.text);
   const read = new Set<PlaceNode>();
   const around = new Map<PlaceNode, string>();
@@ -170,7 +199,7 @@ function readInSentences(children: readonly PlaceNode[]): {
         .join("\n"),
     );
   }
-  return { read, around, changed };
+  return { read, around, leftOut };
 }
 
 /** A row is asked whole, so a value alone in its cell is read with the cells beside it. */
@@ -183,18 +212,20 @@ function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[
   if (place) return [place];
   const children = node.text === null ? node.children() : [];
   if (!children.some((child) => child.text === null || child.change)) return [];
-  const { read, around: broken, changed } = readInSentences(children);
+  const { read, around: broken, leftOut } = readInSentences(children);
   const asked = inRow || isAskedWhole(node, children);
-  const within = children.flatMap((child) =>
-    read.has(child) ||
-    (asked && child.name === WORD_ATOM_NODE && wordAtomInSentence(child.attributes) !== null)
-      ? []
-      : placesIn(child, asked && child.name !== FOOTNOTE_NODE, broken.get(child)),
+  const within = children.flatMap((child): UnreadPlace[] =>
+    asked && child.name === WORD_ATOM_NODE && readWordAtom(child.attributes).kind === "equation"
+      ? [{ kind: "equation", at: child.at, words: textOf(node).trim() }]
+      : read.has(child) ||
+          (asked && child.name === WORD_ATOM_NODE && wordAtomInSentence(child.attributes) !== null)
+        ? []
+        : placesIn(child, asked && child.name !== FOOTNOTE_NODE, broken.get(child)),
   );
   // No check reads a heading, changed or not.
-  return node.name === "heading" || changed.length === 0
+  return node.name === "heading" || leftOut.length === 0
     ? within
-    : [...within, ...changed].sort((a, b) => a.at - b.at);
+    : [...within, ...leftOut].sort((a, b) => a.at - b.at);
 }
 
 interface WindowNode {

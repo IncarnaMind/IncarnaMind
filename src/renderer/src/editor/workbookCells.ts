@@ -3,13 +3,8 @@
  * the reader the core's check uses (`workbookCellLines`, #4021).
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import {
-  CALCULATED_FIGURE_NODE,
-  CITATION_NODE,
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_INSERT_MARK,
-} from "../../../core/api";
-import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
+import { CITATION_NODE, PROPOSAL_ATTRIBUTE, PROPOSAL_INSERT_MARK } from "../../../core/api";
+import { atomPiece } from "../../../shared/inlineText";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE } from "../../../shared/sentences";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
@@ -42,11 +37,7 @@ export function cellRawWords(paragraph: ProseMirrorNode): string {
     if (child.isText) out += child.text ?? "";
     else if (child.type.name === CITATION_NODE) return;
     else if (child.type.name === "hardBreak") out += "\n";
-    else if (child.type.name === CALCULATED_FIGURE_NODE) {
-      out += readCalculatedFigureEvidence(child.attrs)?.figure.shown ?? INLINE_NODE;
-    } else {
-      out += INLINE_NODE;
-    }
+    else out += atomPiece(child.type.name, child.attrs, { from: 0, to: 1 }).shown ?? INLINE_NODE;
   });
   return out;
 }

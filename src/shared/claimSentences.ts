@@ -6,7 +6,8 @@ import {
   projectInlineText,
   sliceInlineText,
 } from "./inlineText";
-import { sentenceSpans } from "./sentences";
+import { ENDS_A_SENTENCE } from "./saidIn";
+import { INLINE_NODE, sentenceSpans } from "./sentences";
 import { workbookCellSpans } from "./workbookTable";
 
 export interface WaitingProposalRange {
@@ -31,6 +32,38 @@ export interface ClaimSentenceFrame {
   pieces: readonly InlineTextPiece[];
   projection: InlineTextProjection;
   spans: ClaimSentenceSpan[];
+  /** The sentences left out of `spans` for a hole in them, each with where its first one is. */
+  holed: { from: number; to: number; text: string; hole: number }[];
+}
+
+/**
+ * The sentence each hole of a text is in: one a hole starts begins after it for `sentenceSpans`,
+ * and one that ended before it isn't it.
+ */
+function holesOf(
+  { starts, text }: InlineTextProjection,
+  pieces: readonly InlineTextPiece[],
+  spans: readonly { from: number; to: number }[],
+): Map<number, number> {
+  const found = new Map<number, number>();
+  const blank = (from: number, to: number) =>
+    text.slice(from, to).replaceAll(INLINE_NODE, "").trim() === "";
+  for (const piece of pieces) {
+    if (piece.kind !== "atom" || !piece.hole) continue;
+    const at = starts.indexOf(piece.from);
+    const starting = spans.findIndex(({ from }) => from > at && blank(at, from));
+    const index =
+      starting >= 0
+        ? starting
+        : spans.findIndex(
+            ({ from, to }) =>
+              from <= at &&
+              at < to &&
+              !(blank(at, to) && ENDS_A_SENTENCE.test(text.slice(from, at).trimEnd())),
+          );
+    if (index >= 0 && !found.has(index)) found.set(index, piece.from);
+  }
+  return found;
 }
 
 /**
@@ -52,12 +85,19 @@ export function claimSentenceFrame(
   const { text } = projection;
   const citations = pieces.filter((piece) => piece.kind === "citation");
   const rawSpans = workbookCell ? workbookCellSpans(text) : sentenceSpans(text);
+  const holes = holesOf(projection, pieces, rawSpans);
+  const holed: ClaimSentenceFrame["holed"] = [];
   const occurrences = new Map<string, number>();
   const spans = rawSpans.flatMap((span, index, all) => {
     const range = inlineRange(projection, span.from, span.to);
     const sliced = sliceInlineText(projection, span.from, span.to);
     if (!range || !sliced || !holdsMark(projection, pieces, span.from, span.to)) return [];
     const { from, to } = range;
+    const hole = holes.get(index);
+    if (hole !== undefined) {
+      holed.push({ from, to, text: sliced.text, hole });
+      return [];
+    }
     const next = projection.starts[all[index + 1]?.from ?? text.length] ?? Infinity;
     const extent = citations
       .filter((cite) => cite.from >= to && cite.to <= next)
@@ -81,7 +121,7 @@ export function claimSentenceFrame(
       },
     ];
   });
-  return { text, pieces, projection, spans };
+  return { text, pieces, projection, spans, holed };
 }
 
 /** The sentence spans of `frame` that hold no waiting proposal. */
