@@ -8375,6 +8375,32 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     }) => {
       let noteId = "";
       let createNext: string | null = null;
+      let firstGiven: { task: string; sentences: { n: number; text: string }[] } | undefined;
+      let firstReported:
+        | {
+            marked: number;
+            unconfirmed: number[];
+            unreported: number[];
+            counts?: Record<string, number>;
+            next: string | null;
+          }
+        | undefined;
+      let firstAfter:
+        | {
+            sentences: unknown[];
+            checked?: { supported?: number; needLook?: number; notChecked?: number };
+          }
+        | undefined;
+      let secondGiven: { task: string; sentences: { n: number; text: string }[] } | undefined;
+      let secondReported:
+        | {
+            marked: number;
+            unconfirmed: number[];
+            unreported: number[];
+            counts?: Record<string, number>;
+            next: string | null;
+          }
+        | undefined;
       const run = runner(async (agent, request) => {
         if (request.prompt.includes("create-library-note")) {
           const made = structured<{ mindId: string; next: string | null }>(
@@ -8388,8 +8414,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
           );
-          expect(given.sentences).toEqual([{ n: 1, text: firstSentence }]);
-          const reported = structured<{
+          firstGiven = given;
+          firstReported = structured<{
             marked: number;
             unconfirmed: number[];
             unreported: number[];
@@ -8410,20 +8436,10 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               },
             }),
           );
-          expect(reported).toMatchObject({
-            marked: 1,
-            unconfirmed: [],
-            unreported: [],
-            next: null,
-          });
-          const after = structured<{
+          firstAfter = structured<{
             sentences: unknown[];
-            checked?: { supported: number; needLook: number; notChecked: number };
+            checked?: { supported?: number; needLook?: number; notChecked?: number };
           }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }));
-          expect(after.sentences).toEqual([]);
-          expect(after.checked).toMatchObject({ notChecked: 1 });
-          expect(after.checked?.supported).toBeUndefined();
-          expect(after.checked?.needLook).toBeUndefined();
           return { kind: "finished", reply: "Created and checked." };
         }
         if (request.prompt.includes("add-second-sentence")) {
@@ -8445,8 +8461,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
         );
-        expect(given.sentences).toEqual([{ n: 2, text: secondSentence }]);
-        const reported = structured<{
+        secondGiven = given;
+        secondReported = structured<{
           marked: number;
           unconfirmed: number[];
           unreported: number[];
@@ -8467,24 +8483,30 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             },
           }),
         );
-        expect(reported).toMatchObject({
-          marked: 1,
-          unconfirmed: [],
-          unreported: [],
-          next: null,
-        });
         return { kind: "finished", reply: "Checked second sentence." };
       });
 
       const { core, sources, mindId, ended } = await written(run.adapter);
       await core.updateSettings({ user: { checkAssistantWrites: true, language } });
 
+      const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
       await core.askInNote({ mindId, words: "create-library-note" });
-      await ended(1);
+      expect(await ended(1)).toMatchObject({ state: "landed", reply: "Created and checked." });
       expect(createNext).toEqual(expect.any(String));
+      expect(firstGiven?.sentences).toEqual([{ n: 1, text: firstSentence }]);
+      expect(firstReported).toMatchObject({
+        marked: 1,
+        unconfirmed: [],
+        unreported: [],
+        counts: { notChecked: 1 },
+        next: t("agents.check.counted"),
+      });
+      expect(firstAfter?.sentences).toEqual([]);
+      expect(firstAfter?.checked).toMatchObject({ notChecked: 1 });
+      expect(firstAfter?.checked?.supported).toBeUndefined();
+      expect(firstAfter?.checked?.needLook).toBeUndefined();
 
       const view = await noteCheckView(core, noteId, language);
-      const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
       const shownNow = async () => {
         await view.client.settled();
         const versions = versionsWithLibrary(
@@ -8536,13 +8558,21 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(view.button?.mark).toBe("notChecked");
 
       await core.askInNote({ mindId, words: "add-second-sentence" });
-      await ended(2);
+      expect(await ended(2)).toMatchObject({ state: "landed", reply: "Added second sentence." });
       const midView = await noteCheckView(core, noteId, language);
       expect(midView.run?.uncheckedBlocks?.length).toBeGreaterThan(0);
       expect(midView.health.unchecked).toHaveLength(1);
 
       await core.askInNote({ mindId, words: "check-second-sentence" });
-      await ended(3);
+      expect(await ended(3)).toMatchObject({ state: "landed", reply: "Checked second sentence." });
+      expect(secondGiven?.sentences).toEqual([{ n: 2, text: secondSentence }]);
+      expect(secondReported).toMatchObject({
+        marked: 1,
+        unconfirmed: [],
+        unreported: [],
+        counts: { notChecked: 2 },
+        next: t("agents.check.counted"),
+      });
       const settledView = await noteCheckView(core, noteId, language);
       expect(settledView.run?.unchecked).toBeUndefined();
       expect(settledView.run?.uncheckedBlocks).toBeUndefined();
