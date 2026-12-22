@@ -1,3 +1,4 @@
+import { sumComment } from "../../shared/checkedSums";
 import { formatDate } from "../../shared/dates";
 import { translate } from "../../shared/i18n";
 import { listOf } from "../../shared/i18n/join";
@@ -132,10 +133,14 @@ export function exportLabels(language: Language): ExportLabels {
         return lines.join("\n");
       };
       const done = (overall: string) =>
-        [overall, ...(sentence.recordCites ?? []).map(citeText)]
+        [
+          sentence.sums ? sumComment(t, sentence) : "",
+          overall,
+          ...(sentence.recordCites ?? []).map(citeText),
+        ]
           .filter((text) => text !== "")
           .join("\n");
-      if (sentence.check === "record-cites") return done("");
+      if (sentence.check === "record-cites" || sentence.check === "sums") return done("");
       if (sentence.check === "needs-recheck") {
         return done(t(`export.comment.sentence.needs-recheck.${sentence.why}`));
       }

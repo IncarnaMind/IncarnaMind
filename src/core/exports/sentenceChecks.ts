@@ -1,5 +1,6 @@
 import * as Y from "yjs";
-import { checkedScope, coveredPart, saysNotFound } from "../../shared/claimChecks";
+import { doesntAddUp } from "../../shared/checkedSums";
+import { checkedScope, claimMarkState, coveredPart, saysNotFound } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
 import { type ScopeKind, scopeName } from "../../shared/searchScope";
 import type { SourceDocument } from "../../shared/sources";
@@ -186,6 +187,10 @@ export function failedSentences(
       const existing = failed.get(id);
       if (existing) failed.set(id, { ...existing, recordCites });
       else failed.set(id, { id, check: "record-cites", recordCites });
+    }
+    if (claimMarkState(shown.state, check) === "unsupported" && doesntAddUp(check)) {
+      const { sums } = check;
+      failed.set(id, { ...(failed.get(id) ?? { id, check: "sums" }), sums });
     }
     const found = failed.get(id);
     if (found && rowClaims && inTableCell(marked.element)) failed.set(id, { ...found, row: true });

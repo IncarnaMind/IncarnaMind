@@ -31,6 +31,7 @@ const HEAD_WORDS: Readonly<Record<HeadVerdictWord, MessageKey>> = {
   overstated: "claim.why.overstated",
   "partly-supported": "claim.why.partly-supported",
   "units-may-differ": "claim.why.unitsMayDiffer",
+  "doesnt-add-up": "claim.why.doesntAddUp",
 };
 
 /** A result's words match the card's own verdict words, from existing strings. */

@@ -8,6 +8,7 @@ import {
 import type { NodeJSON } from "../shared/blockJson";
 import { MAX_INPUTS_PER_FIGURE } from "../shared/calculatedFigures";
 import { gridOfTable, readChart, type SourceGrid, valueCitations } from "../shared/charts";
+import { doesntAddUp } from "../shared/checkedSums";
 import {
   analysisFigureShown,
   type ClaimCheckNow,
@@ -1030,7 +1031,13 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
   const rows = occurrences.map((occurrence, index): FigureScheduleRow => {
     const state = states[index];
     const existing = state?.finding ?? emptyFinding(occurrence);
-    const footing = live.get(occurrence.id)?.footing ?? [];
+    // A gap the arithmetic leaves open is one once the User's own AI said so (#2994).
+    const said = state?.owner && doesntAddUp(state.owner.check);
+    const footing = (live.get(occurrence.id)?.footing ?? []).map((each) =>
+      said && each.axis === "row" && each.agrees === null && each.sum !== null
+        ? { ...each, agrees: false }
+        : each,
+    );
     const finding = {
       ...existing,
       footing,

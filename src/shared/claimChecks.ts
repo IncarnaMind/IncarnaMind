@@ -30,6 +30,7 @@ import {
 } from "../core/api";
 import { type RecordCiteNote, shortFormsThrough } from "../core/recordCites/referents";
 import { citedInputs } from "./calculatedFigures";
+import { readCheckedSums } from "./checkedSums";
 import { asCitedNow, citesPassage, type HeldCitation, partToCite } from "./citedNow";
 import { readClaimChange } from "./claimChange";
 import {
@@ -58,6 +59,7 @@ import {
   readLibraryVersion,
 } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { missesOfItsOwn } from "./ownMisses";
 import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
@@ -269,6 +271,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
         (item): item is CitationAttributes => isRecord(item) && typeof item.documentId === "string",
       )
     : [];
+  const sums = readCheckedSums(value.sums);
   const judgedWith = readJudgedWith(value.judgedWith);
   const judgedRows = text(value.judgedRows);
   const readBeyondEvidence =
@@ -296,6 +299,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(otherwise.length > 0 && { otherwise }),
     ...(replaced.length > 0 && { replaced }),
     ...keepScanFields({ state, reason: value.reason }, readScanFields(value)),
+    ...(sums.length > 0 && { sums }),
     says: text(value.says),
     unsupported: readUnsupportedReason(value.unsupported),
     calculation: readClaimCalculation(value.calculation),
@@ -845,13 +849,6 @@ function basisShown(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">)
   return { state: check.state };
 }
 
-/** A sentence's own record cite that doesn't back it where it points (#1709). */
-const RECORD_MISSES: ReadonlySet<RecordCiteResult["outcome"]> = new Set([
-  "unsupported",
-  "not-found",
-  "choose",
-]);
-
 /**
  * Whether every Document that supports the sentence is one of the User's own notes (#335):
  * its own evidence and the evidence of each supported part, with nothing read whole behind it.
@@ -874,16 +871,14 @@ export function supportedByOwnNotesOnly(check: {
 
 /**
  * What a check's margin glyph shows: its sentence's state, but Unsupported rather than Supported
- * while one of the sentence's own record cites is Unsupported, Not found or Choose (#1709).
+ * while one of the sentence's own record cites is Unsupported, Not found or Choose (#1709), or a
+ * total it states isn't what its rows add to (#2994).
  */
 export function claimMarkState<State extends ClaimCheckShown["state"]>(
   state: State,
-  check: Pick<ClaimCheckAttributes, "recordCites">,
+  check: Pick<ClaimCheckAttributes, "recordCites" | "sums">,
 ): State | "unsupported" {
-  return state === "supported" &&
-    (check.recordCites ?? []).some((cite) => RECORD_MISSES.has(cite.outcome))
-    ? "unsupported"
-    : state;
+  return state === "supported" && missesOfItsOwn(check) ? "unsupported" : state;
 }
 
 /**

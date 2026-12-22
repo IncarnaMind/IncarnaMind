@@ -62,6 +62,7 @@ import {
   cachedPerVerification,
   createWorkbookBasisCache,
 } from "./standingCache";
+import { sumsReadNow } from "./tableTotals";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
 import { cellBlockIdOf, cellTree } from "./workbookCellTree";
 
@@ -555,6 +556,7 @@ function* judgedEach(
   if (marks.length === 0) return;
   const framing = framingPartsReader(title);
   let fileOf: ((mark: (typeof marks)[number], recorded: JudgedWith) => JudgedWith) | undefined;
+  let sumsNow: ((element: Y.XmlElement) => string) | undefined;
   const fileReader = () => {
     const verification = verificationIn(blocks);
     const skipped = skippedOverride ?? skippedIn(blocks);
@@ -588,6 +590,10 @@ function* judgedEach(
       Object.assign(now, fileOf(mark, check.judgedWith));
     }
     Object.assign(now, framingNowFor(check.judgedWith, mark.element, framing));
+    if (check.judgedWith.sum !== undefined) {
+      sumsNow ??= sumsReadNow(verificationIn(blocks));
+      now.sum = sumsNow(mark.element);
+    }
     if (Object.keys(now).length > 0) {
       seen.add(check.id);
       yield { id: check.id, recorded: check.judgedWith, now };
@@ -645,6 +651,7 @@ export function readingOf(
   };
   let judged: Map<string, JudgedWith> | undefined;
   const framing = framingPartsReader(reader.title);
+  const sumsNow = sumsReadNow(verification);
   const now = {
     footing: reader.footing ?? NO_FOOTING,
     versions: reader.versions,
@@ -666,6 +673,7 @@ export function readingOf(
           ...(check.judgedWith &&
             fileNow(sentence, check.judgedWith, verification, skipped, basis(), tableCache)),
           ...framingNowFor(check.judgedWith, sentence.element, framing),
+          ...(check.judgedWith?.sum !== undefined && { sum: sumsNow(sentence.element) }),
         }),
       }),
     /** A result at its mark, read with the sentences its mark is in. */

@@ -134,9 +134,9 @@ export interface ClaimCheckScope {
  * as given and the rows of its sheets without figures that apply to it, as the agent that checked
  * it said (`workbookReadBy`, #3986). A result that has it keeps "file" too, which a reading that
  * knows "rows" leaves aside, and a build before it reads as before: every unit, note or heading
- * row of the workbook.
+ * row of the workbook. "sum" is of what the rows above its totals add to (#2994).
  */
-export type JudgedWithKind = "file" | "framing" | "frame" | "opening" | "rows";
+export type JudgedWithKind = "file" | "framing" | "frame" | "opening" | "rows" | "sum";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
 export type JudgedWith = Partial<Record<JudgedWithKind, string>>;

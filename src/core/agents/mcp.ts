@@ -159,6 +159,18 @@ const checkSentence = z.object({
     .string()
     .optional()
     .describe("The cell's own row with its column headings and values."),
+  sums: z
+    .array(
+      z.object({
+        id: z.number(),
+        column: z.string().optional(),
+        total: z.string(),
+        rows: z.array(z.string()),
+        addsTo: z.string(),
+      }),
+    )
+    .optional()
+    .describe("Totals it states, the rows above each and what those add to."),
   passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
   cited: z
     .array(z.string())
@@ -207,6 +219,7 @@ const claimResult = z.enum([
   "overstated",
   "partly-supported",
   "units-may-differ",
+  "doesnt-add-up",
   "contradicted",
   "not-found",
   "not-checked",

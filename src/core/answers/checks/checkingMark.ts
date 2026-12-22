@@ -13,6 +13,7 @@ type CheckingInput = Pick<
   | "agent"
   | "outside"
   | "judgedWith"
+  | "sums"
 >;
 
 export function checkingMark({

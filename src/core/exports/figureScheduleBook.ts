@@ -72,7 +72,10 @@ export function figureReason(row: FigureScheduleRow, language: Language): string
     ...(key ? [t(key)] : []),
     ...footingNotes(row).flatMap((note) => [
       ...(note.agrees ? [t("figures.foot.agrees")] : []),
-      t(note.axis === "row" ? "figures.foot.rows" : "figures.foot.columns", { value: note.sum }),
+      t(note.axis === "row" ? "figures.foot.rowsNotTotal" : "figures.foot.columnsNotTotal", {
+        value: note.sum,
+        total: row.reading.chars,
+      }),
       ...(note.omitted.length > 0
         ? [
             t(note.omitted.length > 1 ? "figures.foot.omitted.many" : "figures.foot.omitted", {

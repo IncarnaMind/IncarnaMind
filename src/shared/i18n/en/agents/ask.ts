@@ -179,6 +179,7 @@ export const messages = {
   "agents.ask.selection.translateAny":
     "Translate them into the language my message names; if it names none, ask me which. {how}",
   "agents.ask.verdict.contradicted": "is contradicted by my Documents",
+  "agents.ask.verdict.doesnt-add-up": "has a total that isn’t what its rows add to",
   "agents.ask.verdict.not-found": "isn’t found in my Documents",
   "agents.ask.verdict.overstated": "is overstated",
   "agents.ask.verdict.partly-supported": "is only partly supported",

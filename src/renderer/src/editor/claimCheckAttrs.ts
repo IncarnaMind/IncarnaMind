@@ -30,6 +30,7 @@ export const CLAIM_CHECK_ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
   "excluded",
   "readDocuments",
   "recordCites",
+  "sums",
   "checkedAt",
   "kept",
   "read",
@@ -58,4 +59,5 @@ export const CLAIM_CHECK_UNDEFINED_DEFAULT = new Set<keyof StoredClaimCheck>([
   "replaced",
   "given",
   "scanQuotes",
+  "sums",
 ]);
