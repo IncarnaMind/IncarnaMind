@@ -14,7 +14,8 @@ import type { HandedFileAsked } from "../agents/ask";
 import { withTabFences } from "../agents/tabs";
 import { textTitleOf, wordItemOf } from "../agents/wordFiles";
 import { type ExportFile, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE } from "../api";
-import { createWallGate, isWallBlocked, withheldDocumentLabel } from "../checkRecord/wallGate";
+import { createWallGate } from "../checkRecord/wallGate";
+import { wallWording, withheldChipText } from "../checkRecord/wallWording";
 import { NotFoundError } from "../errors";
 import { createExports, ExportChangedError } from "../exports";
 import { createAgentWordFiles } from "../exports/agentWordFiles";
@@ -82,8 +83,7 @@ export function setupOutputFiles(ctx: Stage13) {
               mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? ""),
             hasWall: true,
           }),
-          withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-          partsSeparator: t("export.parts.separator"),
+          ...wallWording(t),
         }
       : null;
     // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
@@ -99,7 +99,9 @@ export function setupOutputFiles(ctx: Stage13) {
           (wallWriting
             ? mind.autoTitle !== ""
               ? firstLineOf(fragment, {
-                  figureText: (element) => gatedFigureText(element, wallWriting),
+                  figureText: (element) => gatedFigureText(element, wallWriting, true),
+                  withheldDocumentChip: (element) =>
+                    withheldChipText(element, wallWriting.gate, wallWriting),
                 })
               : ""
             : mind.autoTitle);
@@ -109,14 +111,8 @@ export function setupOutputFiles(ctx: Stage13) {
           footnote,
           ...(wallWriting && {
             withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
-            withheldDocumentChip: (element) => {
-              const docId = element.getAttribute("documentId");
-              const res =
-                typeof docId === "string" && docId !== "" ? wallWriting.gate.checkId(docId) : null;
-              return res && isWallBlocked(res)
-                ? wallWriting.withheldLabel(res.walledFolder ?? "")
-                : null;
-            },
+            withheldDocumentChip: (element) =>
+              withheldChipText(element, wallWriting.gate, wallWriting),
           }),
           trimBeforeCitation: true,
           ...(withRanges && { blockIds: true }),
@@ -169,11 +165,23 @@ export function setupOutputFiles(ctx: Stage13) {
       })),
     wordOf: async (notes, mindId, options, at) => {
       const named = new Set<string>();
+      const dependencies = exportDependenciesOf(notes);
+      let keepMarks = () => {};
       const exported = await createExports({
-        ...exportDependenciesOf(notes),
+        ...dependencies,
+        wordCitationTracker: (id, reserved) => {
+          const tracker = dependencies.wordCitationTracker?.(id, reserved);
+          if (!tracker) return null;
+          return {
+            ...tracker,
+            commit: () => {
+              keepMarks = tracker.commit;
+            },
+          };
+        },
         now: () => at,
       }).export(mindId, options, false, named);
-      return { exported, named: [...named] };
+      return { exported, named: [...named], keepMarks };
     },
     isDocument: (documentId) => liveDocument(documentId) !== undefined,
     wordChoices: () => optionsFor("docx", settings.get().user.exportOptions),

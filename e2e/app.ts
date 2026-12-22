@@ -3218,6 +3218,16 @@ export async function checkChanged(window: Page): Promise<Locator> {
   return card;
 }
 
+/** The User's own AI's steps in `scope`, in words: a row also shows its time once it took a second (#1741). */
+export const ownStepWords = (scope: Locator): Promise<string[]> =>
+  scope.getByTestId("own-step").evaluateAll((steps) =>
+    steps.map((step) => {
+      const words = step.cloneNode(true) as Element;
+      words.querySelector(".note-column-step-duration")?.remove();
+      return words.textContent ?? "";
+    }),
+  );
+
 /**
  * A Mind's Checks card (#909): open already, as a question opens it, or opened from ⌘K's Checks
  * once a run in `scope` has ended. Not from the Check button while its Note is in front: its press

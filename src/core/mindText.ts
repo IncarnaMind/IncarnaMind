@@ -98,6 +98,7 @@ import {
   CHART_NODE,
   CITATION_NODE,
   type Citation,
+  type CitationAttributes,
   type CitedWork,
   type ClaimCalculation,
   COMMENT_MARK,
@@ -304,7 +305,7 @@ export type Inline = (
   | { kind: "break" }
   /** A page break (#746): where the text after it starts a new page, in a writer with pages. */
   | { kind: "pageBreak" }
-  | { kind: "citation"; footnote: Footnote; work: CitedWork }
+  | { kind: "citation"; footnote: Footnote; work: CitedWork; citation?: CitationAttributes }
   /**
    * A calculated figure (ADR-0021), written as `figure.shown` where a writer has nothing more to
    * show; `analysis` is the title of the saved Analysis it came from (#447). Its sources are null
@@ -345,6 +346,8 @@ export type Inline = (
       failed?: Footnote[];
       /** As a note: its Citations' people's checks (`Footnote.checked`). */
       checked?: readonly string[];
+      /** As a note: the Citations this note stands for, for Word bookmark round-trip (#109). */
+      citations?: readonly CitationAttributes[];
     }
 ) &
   Pendings;
@@ -651,6 +654,8 @@ export function readBlock(element: Y.XmlElement, options: ReadOptions): Block[] 
 export interface PlainTextOptions {
   /** Optional wall-gated text for a `CALCULATED_FIGURE_NODE` (#4059). */
   figureText?(element: Y.XmlElement): string;
+  /** Wall-gated replacement for a `DOCUMENT_CHIP_NODE`'s name; null shows the name (#4936). */
+  withheldDocumentChip?(element: Y.XmlElement): string | null;
 }
 
 const hasTextChild = (children: readonly unknown[]): boolean =>
@@ -1351,10 +1356,12 @@ function readInlineElement(
     case CITATION_NODE: {
       if (options.trimBeforeCitation && !inFootnote) trimTrailingSpace(content);
       const attributes = child.getAttributes() as Record<string, unknown>;
+      const work = options.citedWork ? options.citedWork(attributes) : citedWork(attributes);
       add({
         kind: "citation",
         footnote: options.footnote(attributes),
-        work: options.citedWork ? options.citedWork(attributes) : citedWork(attributes),
+        work,
+        ...(work.documentId !== null && { citation: attributes as unknown as CitationAttributes }),
       });
       break;
     }
@@ -1562,7 +1569,8 @@ export function plainText(
     return wordAtomText(readWordAtom(element.getAttributes() as Record<string, unknown>));
   }
   // A Document chip is the User's words for a Document: its name is part of the line.
-  if (element.nodeName === DOCUMENT_CHIP_NODE) return stringAttribute(element, "name");
+  if (element.nodeName === DOCUMENT_CHIP_NODE)
+    return options?.withheldDocumentChip?.(element) ?? stringAttribute(element, "name");
   return element
     .toArray()
     .map((child) =>

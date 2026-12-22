@@ -175,7 +175,7 @@ test("Get info shows what is known of a PDF, a Word file, a spreadsheet, a deck 
     }
     // Esc closes it, and the focus is back on the row.
     await window.keyboard.press("Escape");
-    await expect(panel).toBeHidden();
+    await expect(panel).toHaveCount(0);
     await expect(row.getByTestId("all-open")).toBeFocused();
   }
 
@@ -195,7 +195,7 @@ test("Get info shows what is known of a PDF, a Word file, a spreadsheet, a deck 
   expect(beside.x + beside.width).toBeLessThanOrEqual(viewport.width);
   expect(beside.y + beside.height).toBeLessThanOrEqual(viewport.height);
   await window.keyboard.press("Escape");
-  await expect(panel).toBeHidden();
+  await expect(panel).toHaveCount(0);
   await app.close();
 });
 
@@ -322,7 +322,9 @@ test("Get info on a file that is missing says so, and a long path and Chinese na
   );
   await expect(panel.getByTestId("info-show")).toHaveCount(0);
   await expect(panel.getByTestId("info-copy-path")).toBeVisible();
+  // A closed panel stays on the page a moment, where the next one could be taken for it.
   await window.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
 
   const chinese = documentInAll(window, "季度报告");
   for (const language of ["en", "zh-CN"] as const) {
@@ -348,7 +350,7 @@ test("Get info on a file that is missing says so, and a long path and Chinese na
     }
     await screenshot(window, `get-info-narrow-${language}`);
     await window.keyboard.press("Escape");
-    await expect(panel).toBeHidden();
+    await expect(panel).toHaveCount(0);
   }
   await app.close();
 });

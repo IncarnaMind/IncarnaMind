@@ -21,6 +21,7 @@ import {
   type StyledRun,
 } from "../api";
 import { gateCitation, isWallBlocked, type WallGate } from "../checkRecord/wallGate";
+import { withheldChipText } from "../checkRecord/wallWording";
 import {
   citedWork,
   type FigureSource,
@@ -39,6 +40,7 @@ export interface FigureWriting {
   labels: ExportLabels;
   gate?: WallGate;
   withheldLabel?: (folder: string) => string;
+  deletedLabel?: string;
   partsSeparator?: string;
 }
 
@@ -100,10 +102,12 @@ function figureInlineOf(attributes: CalculatedFigureAttributes, doc: Y.Doc | nul
 /**
  * Plain text for a `CALCULATED_FIGURE_NODE` in titles and summaries: withholds walled workbook
  * text figures the same way body exports do while leaving open and numeric figures unchanged (#4059).
+ * With `allFigures`, a walled numeric figure is withheld too, as in the text an agent reads (#4915).
  */
 export function gatedFigureText(
   element: Y.XmlElement,
   writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
+  allFigures = false,
 ): string {
   const raw = element.getAttributes() as Record<string, unknown>;
   if (!writing.gate || writing.gate.seesAllDocuments || !writing.withheldLabel) {
@@ -111,7 +115,7 @@ export function gatedFigureText(
   }
   const attributes = readCalculatedFigureAttributes(raw);
   if (!attributes) return writing.withheldLabel("");
-  if (!isWorkbookTextFigure(attributes.figure)) return attributes.figure.shown;
+  if (!allFigures && !isWorkbookTextFigure(attributes.figure)) return attributes.figure.shown;
   return (
     figureWithheldText(figureInlineOf(attributes, element.doc), writing) ?? attributes.figure.shown
   );
@@ -123,9 +127,9 @@ export function gatedFigureText(
  */
 export function withheldFootnoteText(
   element: Y.XmlElement,
-  writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
+  writing: Pick<FigureWriting, "gate" | "withheldLabel" | "deletedLabel" | "partsSeparator">,
 ): string | null {
-  const { gate, withheldLabel } = writing;
+  const { gate, withheldLabel, deletedLabel } = writing;
   if (!gate || gate.seesAllDocuments || !withheldLabel) return null;
   const labels = new Set<string>();
   let blocked = false;
@@ -168,13 +172,10 @@ export function withheldFootnoteText(
           }
         }
       } else if (child.nodeName === DOCUMENT_CHIP_NODE) {
-        const docId = child.getAttribute("documentId");
-        if (typeof docId === "string" && docId !== "") {
-          const outcome = gate.checkId(docId);
-          if (isWallBlocked(outcome)) {
-            blocked = true;
-            labels.add(withheldLabel(outcome.walledFolder ?? ""));
-          }
+        const withheld = withheldChipText(child, gate, { withheldLabel, deletedLabel });
+        if (withheld !== null) {
+          blocked = true;
+          labels.add(withheld);
         }
       } else {
         visit(child);
