@@ -46,7 +46,7 @@ function chartFiles(input: {
   const rows = NAMES.map(
     (name, row) =>
       `<row r="${row + 1}"><c r="A${row + 1}" t="inlineStr"><is><t>${name}</t></is></c>${input.series
-        .map((each, at) => `<c r="${COLUMNS[at]}${row + 1}"><v>${each.values[row]}</v></c>`)
+        .map((each, at) => `<c r="${COLUMNS[at]}${row + 1}"><v>${each.values[row] ?? ""}</v></c>`)
         .join("")}</row>`,
   ).join("");
   return {
@@ -160,6 +160,24 @@ describe("small gaps in chart axes (#4925)", () => {
         expect(at.length, where).toBeGreaterThanOrEqual(3);
         for (const [index, y] of at.slice(1).entries()) {
           expect((at[index] ?? 0) - y, `${where} at ${height}`).toBeGreaterThanOrEqual(size);
+        }
+      }
+    }
+  });
+
+  test("a step no axis can be read by leaves the axis its own", async () => {
+    for (const values of [[12, 47, 88], [40], [40, 40, 40], [0, 0, 0]]) {
+      const input = (valueAxis: string) => ({
+        series: [{ values, colour: "aa0000" }],
+        groups: (ser: (at: number) => string) => bars("clustered", ser(0)),
+        valueAxis,
+      });
+      const own = await drawn(input(""));
+      for (const step of [1e-300, 1e-20, Number.MAX_VALUE]) {
+        for (const [at, [where, svg]] of (
+          await drawn(input(`<c:majorUnit val="${step}"/>`))
+        ).entries()) {
+          expect(stripClipIds(svg), `${where}, ${step}`).toBe(stripClipIds(own[at]?.[1] ?? ""));
         }
       }
     }

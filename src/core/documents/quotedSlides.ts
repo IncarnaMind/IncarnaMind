@@ -9,10 +9,10 @@ import type { ProcessingResult } from "./processing";
 export function quotedSlideChanges(
   db: Database,
   document: { id: string; kind: string },
-  read: Extract<ProcessingResult, { outcome: "ready" }>,
+  read: ProcessingResult,
   citedUnits: ((documentIds: readonly string[]) => CitedUnits[]) | undefined,
 ): boolean {
-  if (document.kind !== "pptx") return false;
+  if (document.kind !== "pptx" || read.outcome !== "ready") return false;
   const now = new Map<number | null, string>(read.pages.map((slide) => [slide.page, slide.text]));
   const changed = db
     .all<{ page: number | null; text: string }>(
@@ -27,5 +27,26 @@ export function quotedSlideChanges(
     (cited) =>
       (cited.contentHash ?? read.contentHash) === read.contentHash &&
       changed.some((page) => page >= (cited.pageFrom ?? 0) && page <= (cited.pageTo ?? page)),
+  );
+}
+
+/**
+ * Takes up again the Passages of a version that comes back, as they were when another took its
+ * place, so that they still read as its kept slides do. Returns whether it had any. Run in a
+ * transaction, once the other version's Passages are deleted.
+ */
+export function reviveVersionPassages(
+  db: Database,
+  version: { documentId: string; contentHash: string },
+  at: string,
+): boolean {
+  return (
+    db.all(
+      `UPDATE passages SET deleted_at = NULL, updated_at = ?
+       WHERE document_id = ? AND content_hash = ? AND deleted_at = (
+         SELECT MAX(deleted_at) FROM passages WHERE document_id = ? AND content_hash = ?)
+       RETURNING seq`,
+      [at, version.documentId, version.contentHash, version.documentId, version.contentHash],
+    ).length > 0
   );
 }

@@ -13,6 +13,8 @@ const MS_PER_DAY = 86_400_000;
 /** Dates at least this far apart are one to a month, so their labels step by months. */
 const SHORTEST_MONTH = 28;
 const MONTH_STEPS = [1, 2, 3, 6, 12, 24, 36, 60, 120, 240, 600, 1200];
+/** How far past the axis' last day a date still counts as on it. */
+const DAY_SLACK = 1e-6;
 const MULTIPLES = [1, 2, 3, 4, 5, 6, 10, 12, 20, 50, 100, 200, 500, 1000];
 
 function epochMs(date1904: boolean): number {
@@ -97,7 +99,7 @@ function firstOfMonthTicks(
 
 function dayTicks(from: number, maxSerial: number, step: number): number[] {
   const out: number[] = [];
-  for (let t = from; t <= maxSerial + 1e-6; t += step) out.push(t);
+  for (let t = from; t <= maxSerial + DAY_SLACK; t += step) out.push(t);
   return out;
 }
 
@@ -158,16 +160,24 @@ function* tickChoices(input: {
 
   const majorTimeUnit = dateAxis.majorTimeUnit ?? base;
   if (dateAxis.majorUnit !== undefined && (majorTimeUnit !== "days" || base === "days")) {
+    let named = false;
     for (const multiple of MULTIPLES) {
       const step = dateAxis.majorUnit * multiple;
-      if (majorTimeUnit === "days") {
-        if ((max - min) / step <= most) yield dayTicks(min, max, step);
-      } else {
-        const inMonths = Math.max(1, Math.round(majorTimeUnit === "years" ? step * 12 : step));
-        if (months / inMonths <= most) yield monthTicks(anchor, inMonths, range, ownDates);
-      }
+      const inMonths = Math.round(majorTimeUnit === "years" ? step * 12 : step);
+      const inDays = majorTimeUnit === "days";
+      const steps = inDays ? (max - min + DAY_SLACK) / step : months / inMonths;
+      if (!(steps <= most)) continue;
+      const ticks = inDays
+        ? dayTicks(min, max, step)
+        : monthTicks(anchor, inMonths, range, ownDates);
+      if (ticks.length === 0) continue;
+      named = true;
+      yield ticks;
     }
-  } else if (spacing > 1 && (!onePerMonth || spacing === SHORTEST_MONTH)) {
+    // A file's step too small or too large to name a date by leaves the choice to us.
+    if (named) return;
+  }
+  if (spacing > 1 && (!onePerMonth || spacing === SHORTEST_MONTH)) {
     // Steps of the points' own spacing, such as a week, keep each label under a point.
     const first = dates[0] ?? min;
     for (const multiple of MULTIPLES) {
@@ -294,7 +304,7 @@ export function planDateAxis(input: {
     dateAxis,
     dates,
     range: { min: minSerial, max: maxSerial, date1904, place },
-    most: plotSpan / fontSize,
+    most: plotSpan / Math.max(1, fontSize),
   })) {
     if (serials.length === 0) continue;
     ticks = ticksAt(serials);
@@ -306,11 +316,10 @@ export function planDateAxis(input: {
   const stepPx = dates.length >= 2 ? (minStep / (domainMax - domainMin)) * plotSpan : plotSpan / 3;
   const barWidthFor = (columnCount: number, stacked: boolean): number => {
     const count = Math.max(1, columnCount);
-    if (stacked) {
-      return Math.min(plotSpan / 6, Math.max(1, stepPx * 0.7));
-    }
-    const maxCluster = Math.min(plotSpan / 4, Math.max(count, stepPx * 0.8));
-    return maxCluster / count;
+    // Narrower than a day's room, unless a few far-apart days would then be too thin to see.
+    const visible = Math.min(1, plotSpan / dates.length);
+    if (stacked) return Math.min(plotSpan / 6, Math.max(visible, stepPx) * 0.7);
+    return Math.min(plotSpan / 4, Math.max(visible, stepPx) * 0.8) / count;
   };
 
   return { stepPx, orderedIndices, posForDate, ticks: shown, barWidthFor };

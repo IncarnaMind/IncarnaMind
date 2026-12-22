@@ -54,6 +54,13 @@ export function effectiveSeriesGrouping(
   return series.grouping ?? chart.grouping;
 }
 
+const isStacked = (entry: AxisSeriesEntry): boolean =>
+  entry.grouping === "stacked" || entry.grouping === "percentStacked";
+
+/** Which stack a series stands in: shares of a whole and plain amounts never share one. */
+export const stackOf = (entry: AxisSeriesEntry): string =>
+  `${entry.kind}:${entry.axis}:${entry.grouping}`;
+
 /** Computes per-category stack totals for each `(kind, axis, percentStacked)` group. */
 export function buildPercentTotals(
   entries: readonly AxisSeriesEntry[],
@@ -62,7 +69,7 @@ export function buildPercentTotals(
   const totals = new Map<string, number[]>();
   for (const entry of entries) {
     if (entry.grouping !== "percentStacked") continue;
-    const key = `${entry.kind}:${entry.axis}`;
+    const key = stackOf(entry);
     const arr = totals.get(key) ?? Array.from({ length: count }, () => 0);
     for (let at = 0; at < count; at++) {
       arr[at] = (arr[at] ?? 0) + Math.abs(entry.series.values[at] ?? 0);
@@ -81,7 +88,7 @@ export function seriesValueAt(
   const raw = entry.series.values[at] ?? null;
   if (raw === null) return blanks === "zero" || blanks === undefined ? 0 : null;
   if (entry.grouping === "percentStacked") {
-    const total = percentTotals.get(`${entry.kind}:${entry.axis}`)?.[at] ?? 0;
+    const total = percentTotals.get(stackOf(entry))?.[at] ?? 0;
     return total ? raw / total : 0;
   }
   return raw;
@@ -155,11 +162,11 @@ export function plotAxisSeries(input: {
   /** A line's or an area's points in order, stacked on the series before it, split where a blank leaves a gap. */
   const segmentsOf = (entry: AxisSeriesEntry, stacks: Map<string, number[]>): PlottedPoint[][] => {
     const geom = axisFor(entry);
-    const stacked = entry.grouping === "stacked" || entry.grouping === "percentStacked";
+    const stacked = isStacked(entry);
     const running = stacked
-      ? (stacks.get(entry.axis) ?? Array.from({ length: count }, () => 0))
+      ? (stacks.get(stackOf(entry)) ?? Array.from({ length: count }, () => 0))
       : null;
-    if (running) stacks.set(entry.axis, running);
+    if (running) stacks.set(stackOf(entry), running);
     const segments: PlottedPoint[][] = [];
     let current: PlottedPoint[] = [];
     for (const at of orderedIndicesFor(entry.series, count, dateLayout, chart.dateAxis?.dates)) {
@@ -227,9 +234,6 @@ export function plotAxisSeries(input: {
   // Layer 2: Columns / Bars
   const barEntries = entries.filter((e) => e.kind === "column" || e.kind === "bar");
   if (barEntries.length > 0) {
-    const isStacked = (entry: AxisSeriesEntry) =>
-      entry.grouping === "stacked" || entry.grouping === "percentStacked";
-    const stackOf = (entry: AxisSeriesEntry) => `${entry.kind}:${entry.axis}`;
     const allStacked = barEntries.every(isStacked);
     // Beside clustered columns a whole stack takes the place of one column (#4925).
     const slots = [

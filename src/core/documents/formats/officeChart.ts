@@ -30,6 +30,7 @@ import {
 } from "./officeChartTypes";
 import {
   boolElementOn,
+  categoryAxisOf,
   chartKindName,
   chartTitleOf,
   defaultTextColour,
@@ -131,7 +132,7 @@ export function readChartWithFallback(
       initialSource: sourceRange,
       axisOwnFormat: ownFormat(grp.valAxisEl),
       axisSourceLinked: isSourceLinked(grp.valAxisEl, isWorkbook),
-      categoryAxisEl,
+      categoryAxisEl: categoryAxisOf(grp.element, plot, categoryAxisEl),
       seriesIndexOffset: series.length,
       priorPoints: totalPoints,
       ...(isCombo && {
@@ -156,6 +157,8 @@ export function readChartWithFallback(
     ) {
       for (const s of read.series) s.dates = read.dateSerials;
     }
+    // A group whose series are all hidden shows no numbers to format the axis by.
+    if (read.series.length === 0) continue;
     if (grp.axisRole === "secondary") {
       if (!hasSecondaryFmt) {
         secondaryAxisFormat = read.axisFormat;

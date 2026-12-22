@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef, useSyncExternalStore } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { endLeavingCopies } from "../motion";
 import { useFocusReturn } from "./useFocusReturn";
@@ -123,6 +123,8 @@ export function useModal(
 ) {
   const dialog = useRef<HTMLDialogElement>(null);
   const focus = useFocusReturn();
+  // Not a layout effect: its cleanup runs while the modal is still on the page, where what
+  // it opened from is inert and can't take the focus.
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -134,12 +136,12 @@ export function useModal(
       focus.giveBack(element);
     };
   }, [focus]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     return watchEscClose(element, () => focus.giveBack(element));
   }, [focus]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {

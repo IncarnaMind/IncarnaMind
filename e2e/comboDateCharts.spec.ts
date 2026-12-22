@@ -35,13 +35,7 @@ async function setAppearance(window: Page, appearance: "light" | "dark"): Promis
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     await bridge.updateSettings({ device: { appearance: value } });
   }, appearance);
-  await expect
-    .poll(() =>
-      window.evaluate(
-        () => document.documentElement.dataset.theme ?? document.documentElement.className,
-      ),
-    )
-    .toContain(appearance === "dark" ? "dark" : "");
+  await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
   await motionSettled(window);
 }
 

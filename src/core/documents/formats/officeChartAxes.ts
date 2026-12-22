@@ -273,7 +273,7 @@ export function buildDateAxis(
     ) ?? null;
   const baseUnit = parseTimeUnit(child(axisEl, "baseTimeUnit")?.attrs.val);
   const majorRaw = Number(child(axisEl, "majorUnit")?.attrs.val);
-  const majorUnit = Number.isFinite(majorRaw) && majorRaw > 0 ? majorRaw : undefined;
+  const majorUnit = majorRaw > 0 && isDaySerial(majorRaw) ? majorRaw : undefined;
   const majorTimeUnit = parseTimeUnit(child(axisEl, "majorTimeUnit")?.attrs.val);
   return {
     dates,

@@ -153,6 +153,45 @@ describe("combo charts and dual value axes (#4908)", () => {
     expect(svg).toContain(">Baseline<");
   });
 
+  // protects=stacked amounts and shares of a whole on one axis each stand on the axis; fails_when=the shares are drawn on top of the amounts
+  test.each(["column", "area", "line"] as const)(
+    "%s groups stacked by amount and by share stay apart",
+    (kind) => {
+      const series = (name: string, grouping: "stacked" | "percentStacked") => ({
+        name,
+        kind,
+        grouping,
+        axis: "primary" as const,
+        values: [100, 100],
+        colour: "#4472C4",
+        pointColours: [null, null],
+        dataLabels: true,
+      });
+      const chart = baseCombo({
+        categories: ["Q1", "Q2"],
+        series: [series("Amount", "stacked"), series("Share", "percentStacked")],
+        axisFormat: null,
+        valueAxis: undefined,
+        secondaryAxis: undefined,
+      });
+      const svg = renderToStaticMarkup(
+        createElement(OfficeChartView, { chart, width: 600, height: 320 }),
+      );
+      const plot = parsePlotBox(svg);
+      const ticks = [...svg.matchAll(/data-axis="primary">([\d.]+)</g)].map((m) => Number(m[1]));
+      expect(Math.max(...ticks)).toBe(100);
+      const lowest =
+        kind === "column"
+          ? parseNums(svg, /<rect[^>]*data-series-kind="column"[^>]*>/g).slice(2)
+          : [...svg.matchAll(/<path d="M[\d.]+ ([\d.]+)/g)]
+              .slice(1)
+              .map((m) => ({ y: Number(m[1]) }));
+      expect(lowest.length).toBeGreaterThan(0);
+      for (const { y } of lowest)
+        expect(plot.bottom - (y ?? 0)).toBeCloseTo((plot.bottom - plot.top) / 100, 1);
+    },
+  );
+
   // protects=SheetChartDrawing renders combo charts with localized English and Chinese aria-labels; fails_when=combo kind lacks i18n text
   test("SheetChartDrawing labels combo charts in English and Chinese", () => {
     const drawing = {
@@ -303,5 +342,38 @@ describe("time axis (c:dateAx) geometry (#4908)", () => {
     const gap1 = b1.x - b0.x;
     const gap2 = b2.x - b1.x;
     expect(gap2 / gap1).toBeCloseTo(59, 0);
+  });
+
+  // protects=columns of days closer than a pixel keep to their own day, and far-apart ones can still be seen; fails_when=a day's columns cover the days beside it, or are too thin to see
+  test("columns of close days stay within a pixel or their day", () => {
+    const columns = (dates: number[], names: string[]) => {
+      const chart: ChartData = {
+        ...baseCombo(),
+        kind: "column",
+        categories: dates.map(String),
+        series: names.map((name) => ({
+          name,
+          values: dates.map(() => 10),
+          colour: "#4472C4",
+          pointColours: dates.map(() => null),
+        })),
+        secondaryAxis: undefined,
+        dateAxis: { dates, format: "yyyy-mm-dd" },
+      };
+      const svg = renderToStaticMarkup(
+        createElement(OfficeChartView, { chart, width: 640, height: 320 }),
+      );
+      const plot = parsePlotBox(svg);
+      const width = parseNums(svg, /<rect[^>]*data-series-kind="column"[^>]*>/g)[0]?.width ?? 0;
+      return { together: width * names.length, day: (plot.right - plot.left) / dates.length };
+    };
+    const daily = columns(
+      Array.from({ length: 1000 }, (_, at) => 45292 + at),
+      ["East", "West", "North"],
+    );
+    expect(daily.together).toBeLessThan(daily.day);
+    const sparse = columns([45292, 45293, 48945], ["East", "West"]);
+    expect(sparse.together).toBeGreaterThan(0.5);
+    expect(sparse.together).toBeLessThanOrEqual(1);
   });
 });

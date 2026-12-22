@@ -18,6 +18,7 @@ import {
   cached,
   cachedCategoryFormat,
   cachedEntries,
+  categoryAxisOf,
   chartTitleOf,
   completeCachedStrings,
   directChartGroups,
@@ -228,7 +229,7 @@ function readSeriesLines(xml: string): {
   const plot = child(chart, "plotArea");
   if (!plot) return { title, axisTitles: [], series: [] };
   const date1904 = boolElementOn(child(root, "date1904"));
-  const dateAxisEl = elements(plot).find((each) => local(each.name) === "dateAx");
+  const firstDateAxis = elements(plot).find((each) => local(each.name) === "dateAx");
   const axisTitles = elements(plot)
     .filter((each) => /Ax$/.test(local(each.name)))
     .flatMap((axis) => chartTitleOf(axis) ?? []);
@@ -236,6 +237,8 @@ function readSeriesLines(xml: string): {
   const series: { name: string; pairs: string; levels: string }[] = [];
   let levelsSaid = "";
   for (const group of directChartGroups(plot)) {
+    const axis = categoryAxisOf(group, plot, firstDateAxis);
+    const dateAxisEl = axis && local(axis.name) === "dateAx" ? axis : undefined;
     for (const ser of directSeries(group)) {
       const tx = child(ser, "tx");
       const name = tx ? (cached(tx)[0] ?? textOf(child(tx, "v") ?? "")).trim() : "";
@@ -252,9 +255,12 @@ function readSeriesLines(xml: string): {
       if (firstLabels.length === 0 && ownLabels.length > 0) firstLabels = ownLabels;
       const labels = ownLabels.length > 0 ? ownLabels : firstLabels;
       const numbers = cached(child(ser, "val") ?? child(ser, "yVal"));
-      const pairs = numbers
-        .map((number, at) => (labels[at] ? `${labels[at]}: ${number}` : number))
-        .join(", ");
+      // A category the chart saves no value for is on the slide all the same.
+      const valueless = ownLabels.slice(numbers.length).filter(Boolean);
+      const pairs = [
+        ...numbers.map((number, at) => (labels[at] ? `${labels[at]}: ${number}` : number)),
+        ...valueless.map((label) => `${label}: `),
+      ].join(", ");
       const outer = catEl ? outerLevels(catEl) : "";
       if (name || pairs) series.push({ name, pairs, levels: outer === levelsSaid ? "" : outer });
       if (outer) levelsSaid = outer;

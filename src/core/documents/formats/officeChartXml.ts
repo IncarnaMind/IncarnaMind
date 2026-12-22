@@ -85,6 +85,25 @@ export function directSeries(group: XmlElement): XmlElement[] {
   return elements(group).filter((each) => local(each.name) === "ser");
 }
 
+/** The category axis a chart group names, or the plot's `other` when the file ties them by no id. */
+export function categoryAxisOf(
+  group: XmlElement,
+  plot: XmlElement,
+  other: XmlElement | undefined,
+): XmlElement | undefined {
+  const ids = new Set(
+    elements(group)
+      .filter((each) => local(each.name) === "axId")
+      .map((each) => each.attrs.val),
+  );
+  return (
+    elements(plot).find((axis) => {
+      const id = child(axis, "axId")?.attrs.val;
+      return /^(cat|date)Ax$/.test(local(axis.name)) && id !== undefined && ids.has(id);
+    }) ?? other
+  );
+}
+
 function refOrSelf(element: XmlElement): XmlElement {
   return (
     child(element, "numRef") ??

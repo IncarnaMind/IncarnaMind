@@ -59,6 +59,18 @@ function niceMultiple(least: number): number {
   return ([1, 2, 5].find((each) => each * magnitude >= least - 1e-9) ?? 10) * magnitude;
 }
 
+/** The file's own step, unless it is so small or so large beside the values that no axis is read by it. */
+function usableStep(
+  explicit: ChartAxisScale | undefined,
+  lowest: number,
+  highest: number,
+): number | undefined {
+  const step = explicit?.majorUnit;
+  if (step === undefined) return undefined;
+  const steps = ((explicit?.max ?? highest) - (explicit?.min ?? lowest) || 1) / step;
+  return steps >= 1e-3 && steps <= 1e3 * MOST_TICKS ? step : undefined;
+}
+
 export interface AxisTicks {
   min: number;
   max: number;
@@ -98,7 +110,7 @@ export function axisScaleFor(
   }
 
   const minStep = minExactStepForFormat(axisFormat, percentStacked);
-  const own = explicit?.majorUnit;
+  const own = usableStep(explicit, lowest, highest);
   const auto = own
     ? {
         min: Math.floor(lowest / own + 1e-9) * own,

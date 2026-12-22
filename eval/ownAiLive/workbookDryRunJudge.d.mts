@@ -1,5 +1,7 @@
+import type { DryRunExtractedHandle } from "./shapeRegistry";
+
 export interface WorkbookDryRunEntry {
-  handle: string;
+  handle: DryRunExtractedHandle["token"];
   line: string;
 }
 
@@ -8,10 +10,13 @@ export function extractWorkbookHandles(
   preferredRefs?: readonly string[],
 ): WorkbookDryRunEntry[];
 
+export function cacheLibraryRows(
+  handles: readonly DryRunExtractedHandle[],
+  rowCache: Map<string, WorkbookDryRunEntry>,
+): void;
+
 export function judgeWorkbookCell(
   sentence: Record<string, unknown>,
   batchPassages: readonly unknown[],
   rowCache: Map<string, WorkbookDryRunEntry>,
-  searchFn?: (query: string) => Promise<Record<string, unknown> | null>,
-  readPassageFn?: (passageId: string) => Promise<Record<string, unknown> | null>,
-): Promise<Record<string, unknown>>;
+): Record<string, unknown>;
