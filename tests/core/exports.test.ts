@@ -421,7 +421,7 @@ describe("exporting a Mind", () => {
     // The .docx's compressed bytes depend on zlib's build, so they are checked against this
     // Node's deflate, and the rest is pinned (see `zipFingerprint`).
     expect(zipFingerprint(await exported("docx"))).toBe(
-      "7950f3f2152755276f4ffb0fdbf4ac368b3e58d5f9cfc07926dbc3ab653f8485",
+      "f0e87db90f83c51c2b039dda3339576779f831299af7a8cfb2147b5169deddcb",
     );
   });
 
@@ -430,19 +430,19 @@ describe("exporting a Mind", () => {
       "the sample, with its Question",
       "sample",
       { includeQuestions: true },
-      "281383d7d7b8f55bcdcf8cbbccc8cce5682ef47f2da27e31aded8d587d3c62e0",
+      "4af8086b37c0106b92612b5d0f67a43137165eea224f7af89ad832f5271f0687",
     ],
     [
       "the sample, in Chinese, on a computer in China (A4)",
       "sample",
       { language: "zh-CN", region: "CN" },
-      "655883665dcd706b53c401dc1f4e0cd74763682bc529cf2d6ffc43cba58632b1",
+      "def21976594933bb0b06ddc6915bd15e731b8659ba83a8b1fa9db927f5050592",
     ],
     [
       "quotes, rules, links, marks, breaks, tables, images and Locations",
       "rest",
       {},
-      "f7ea29760d4a62c9e5db94af72ddbc0e26c3c73c356cd8fd9c1dec4ad4743c6c",
+      "69e5b51f66aba3b51c604a5b0b9eacdb513ccf90a97c2713b5fe53c851bc41a2",
     ],
   ] as const)(
     "the bytes of a .docx export don't change either: %s",
@@ -1200,7 +1200,7 @@ describe("exporting a Mind", () => {
       "2": "Tides, p. 2 [unverified]",
     });
     expect(zipFingerprint(exported.data)).toBe(
-      "38133f61b95b0bfdf08f11fbfaa9338897d55f84a4e15889d6e256fa51257354",
+      "14fbbf54f706acb3dbf187dbf6626d46f1694857ea3c50c6834cc24775b70546",
     );
   });
 
