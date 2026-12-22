@@ -1,7 +1,6 @@
 import { citedLocation, type LiveDocument } from "../../shared/citations";
 import { differenceText, figurePlaceText, sourceValueText } from "../../shared/figureSchedule";
 import { translate } from "../../shared/i18n";
-import { unreadRecordLines } from "../../shared/unreadFiles";
 import { escapeHtml } from "../exports/escapeHtml";
 import { figureReason, statusWord } from "../exports/figureScheduleBook";
 import type { Language } from "../language";
@@ -23,6 +22,7 @@ import {
 import type { RecordCiteItem, RecordDocument, RecordItem, SentencePartItem } from "./read";
 import { shapeOf } from "./shapes";
 import { recordCiteTranslatorFor } from "./strings";
+import { unreadRows } from "./unread";
 import type { RecordFigureRow } from "./wallGate";
 
 const shortHash = (sha256: string) => `${sha256.slice(0, 4)}…${sha256.slice(-4)}`;
@@ -128,14 +128,7 @@ export function renderRecordHtml(record: CheckRecord): string {
       [t(record.localMode ? "checkRecord.summary.on" : "checkRecord.summary.off")],
     ],
     [t("checkRecord.summary.models"), lines(record.models)],
-    ...(record.unread.length + (record.unreadUnnamed ?? 0) === 0
-      ? []
-      : [
-          [t("unread.heading"), unreadRecordLines(record.unread, t, record.unreadUnnamed ?? 0)] as [
-            string,
-            readonly string[],
-          ],
-        ]),
+    ...unreadRows(record, t),
     [t("checkRecord.summary.sentences"), [count(record.sentences)]],
     [t("checkRecord.summary.citations"), [count(record.citations)]],
     ...(record.recordCites.length === 0

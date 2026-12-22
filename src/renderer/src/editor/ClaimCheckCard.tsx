@@ -100,6 +100,7 @@ import { useObjectMenu } from "../components/ObjectMenu";
 import { LineAction } from "../components/ProblemLine";
 import { applyCorrection, correctionsFor, type PartCorrection } from "../correctionFixes";
 import { reasonText, sentenceReasonText } from "../cost";
+import { offersCut } from "../cutPart";
 import { useEdits } from "../editWithAi";
 import { openFigureSchedule } from "../figures";
 import { useFindSources } from "../findSources";
@@ -134,7 +135,6 @@ import {
   offersUseFigure,
   searchedLess,
   sentenceOf,
-  uncoveredOf,
 } from "../unsupportedFixes";
 import { recordUsage } from "../usage";
 import {
@@ -233,6 +233,7 @@ import {
   usePersonId,
 } from "./signOffActions";
 import { CitationChip, OpenCitation, UnsupportedCited } from "./UnsupportedCited";
+import { holdsWordValue } from "./wordValues";
 
 /** How long a pointer rests on a mark before its card shows, and how long it may leave before it goes. */
 const SHOW_MS = 120;
@@ -744,10 +745,14 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             onCheckAgain={(allDocuments) => {
               void checkAgain(editor, mindId, doc, currentClaim(), allDocuments, place);
             }}
-            onUseWording={(part) => {
-              applyDocumentWording(editor, currentClaim(), part);
-              done(true);
-            }}
+            onUseWording={
+              holdsWordValue(editor.state.doc, claim.sentence)
+                ? undefined
+                : (part) => {
+                    applyDocumentWording(editor, currentClaim(), part);
+                    done(true);
+                  }
+            }
             onCheckPart={(span) => {
               const now = currentClaim();
               const opinion = opinionChecks(editor, doc).find(
@@ -1583,7 +1588,7 @@ export function ClaimCard({
   partCitations: PartCitations;
   onCheckAgain(allDocuments?: boolean): void;
   onCheckPart(span: ClaimPartSpan): void;
-  onUseWording(part: ClaimCheckPart): void;
+  onUseWording?: ((part: ClaimCheckPart) => void) | undefined;
   onOpen(): void;
   /** Whether Fix the sentence can have the model rewrite it to what its check's quote says (#3383). */
   fixable: boolean;
@@ -1765,7 +1770,7 @@ export function ClaimCard({
   const findSourcesOffered = offersFindSources(editor, claim);
   const objectMenu = useObjectMenu({ kind: "check", id: check.id });
   const checkedIn = decided || awaiting || ownView || state === "unsupported";
-  const cuttable = fixes && uncoveredOf(claim) !== null;
+  const cuttable = fixes && offersCut(editor, claim);
   const pastCap = shown.state === "not-checked" && shown.reason === "too-many";
   // Review… is the Check, which asks the User to allow what checks send now (#2525); allowed
   // since, the sentence is only not checked.
