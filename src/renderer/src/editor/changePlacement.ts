@@ -19,7 +19,7 @@ import { placeInSentence, type ShownClaim } from "./claimChecks";
  * Whether a change waiting for review covers these words: someone's tracked change from Word, or
  * one asked for. Writing over it would drop it unreviewed.
  */
-export function underReview(state: EditorState, from: number, to: number): boolean {
+export function underReview(state: Pick<EditorState, "doc">, from: number, to: number): boolean {
   const $from = state.doc.resolve(from);
   for (let depth = $from.depth; depth > 0; depth--) {
     if (readProposalAttribute($from.node(depth).attrs[PROPOSAL_ATTRIBUTE])) return true;

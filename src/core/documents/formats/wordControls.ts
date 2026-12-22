@@ -46,8 +46,10 @@ export const closedControl = (sdt: XmlElement): XmlElement | null =>
 export const takesOneParagraph = (sdt: XmlElement): boolean =>
   sdt.name === "w:sdt" && propertiesOf(sdt).some(({ name }) => name === "w:text");
 
+export type ClosedControls = Pick<ReadonlySet<string>, "has">;
+
 /** The controls a Note holds as kept-as-is Blocks, by place: one imported before they opened keeps them so. */
-export function closedControlsIn(blocks: Y.XmlFragment): ReadonlySet<string> {
+export function closedControlsIn(blocks: Y.XmlFragment): ClosedControls {
   const closed = new Set<string>();
   const visit = (node: Y.XmlFragment) => {
     for (const each of node.toArray()) {

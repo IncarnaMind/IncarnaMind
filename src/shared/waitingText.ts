@@ -10,12 +10,13 @@ import { readProposalAttribute, readProposalRef } from "./proposals";
 
 /**
  * Text still waiting to be accepted isn't the User's yet, but read as the change `drawnWith`
- * leaves it: a chart that change adds is drawn from it (#3429). A Word file's own tracked changes
- * are read as if accepted (#4978).
+ * leaves it: a chart that change adds is drawn from it (#3429), and a check reads a Word file's own
+ * tracked changes as if accepted, by `WORD_CHANGE_ID` (#4978).
  */
 export function waits(node: NodeJSON, drawnWith: string | null): boolean {
   const mine = (ref: ProposalRef | null) =>
-    ref !== null && (ref.id.startsWith(WORD_CHANGE_ID) || ref.request === drawnWith);
+    ref !== null &&
+    (drawnWith === WORD_CHANGE_ID ? ref.id.startsWith(WORD_CHANGE_ID) : ref.request === drawnWith);
   const whole = readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE]);
   if (whole && (whole.kind === "insert" ? !mine(whole) : mine(whole))) return true;
   return (node.marks ?? []).some((mark) =>

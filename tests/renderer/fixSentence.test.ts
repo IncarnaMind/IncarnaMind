@@ -10,6 +10,9 @@ import {
   type ClaimCheckAttributes,
   type ClaimCheckPart,
   MIND_CONTENT_FIELD,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
 } from "../../src/core/api";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
 import { ClaimChecks, shownClaims } from "../../src/renderer/src/editor/claimChecks";
@@ -22,7 +25,7 @@ import {
   offersFixSentence,
 } from "../../src/renderer/src/fixSentence";
 import { useNotices } from "../../src/renderer/src/notices";
-import { askedSentenceOf } from "../../src/renderer/src/unsupportedFixes";
+import { askedSentenceOf, askVerdictOf } from "../../src/renderer/src/unsupportedFixes";
 import { checkWithParts } from "../../src/shared/claimParts";
 
 /*
@@ -281,6 +284,33 @@ describe("Fix the sentence", () => {
     expect(fixableAt(editor)?.check.id).toBe("late");
     editor.commands.setTextSelection(LATE.length + 6);
     expect(fixableAt(editor)).toBeNull();
+  });
+
+  // protects=a sentence with a tracked change from Word in it, or in a paragraph Word added whole, offers no rewrite and no fix by the User's AI (#4978); fails_when=an offer on the card would write over a change nobody has accepted or rejected
+  test("is not offered over a change from Word", () => {
+    const id = `${WORD_CHANGE_ID}w:ins#0`;
+    const change = { id, request: id, target: "" };
+    const text = marked(LATE, contradicted("late", LATE));
+    const inserted = { type: PROPOSAL_INSERT_MARK, attrs: change };
+    const paragraphs: JSONContent[] = [
+      { type: "paragraph", content: [text] },
+      { type: "paragraph", content: [{ ...text, marks: [...(text.marks ?? []), inserted] }] },
+      {
+        type: "paragraph",
+        attrs: { [PROPOSAL_ATTRIBUTE]: { ...change, kind: "insert" } },
+        content: [text],
+      },
+    ];
+    const offered = paragraphs.map((paragraph) => {
+      const { editor } = editorWith([paragraph]);
+      const late = claim(editor, "late");
+      return [offersFixSentence(editor, late), askVerdictOf(editor, late) !== null];
+    });
+    expect(offered).toEqual([
+      [true, true],
+      [false, false],
+      [false, false],
+    ]);
   });
 
   test("asks with the quote, what the check said and its own words as a hint, never splicing them in", () => {

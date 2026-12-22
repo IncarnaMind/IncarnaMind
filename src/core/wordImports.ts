@@ -40,7 +40,7 @@ import {
   startWordImport,
   wordFileOf,
   wordFingerprint,
-  wordImportDone,
+  wordImportCounts,
   wordImportProgressOf,
   wordOriginOf,
 } from "../shared/wordFiles";
@@ -74,6 +74,7 @@ import {
 } from "./documents/formats/docxPackage";
 import { ExtractionError } from "./documents/formats/errors";
 import { closedControlsIn } from "./documents/formats/wordControls";
+import { readToResume } from "./documents/formats/wordResume";
 import { packageSizeError } from "./documents/formats/zip";
 import { InvalidInputError, isRecord, MindReadOnlyError, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
@@ -621,13 +622,14 @@ export function createWordImports(options: WordImportsOptions) {
       for (const { mind_id: mindId, sha256 } of unfinished) {
         const resumed = (async () => {
           const bytes = await readFile(packagePath(sha256));
-          const wordDoc = await readFor(mindId, bytes);
-          const citations = await restoreCitations(wordDoc, bytes, mindId);
-          const { structure } = wordDoc;
-          const { done, origin } = content.peek(mindId, (blocks) => ({
-            done: blocks.doc ? wordImportDone(blocks.doc) : 0,
+          const { done, total, closed, origin } = content.peek(mindId, (blocks) => ({
+            ...wordImportCounts(blocks.doc),
+            closed: closedControlsIn(blocks),
             origin: (blocks.doc && wordOriginOf(blocks.doc)) ?? "own",
           }));
+          const wordDoc = await readToResume(bytes, closed, total);
+          const { structure } = wordDoc;
+          const citations = await restoreCitations(wordDoc, bytes, mindId);
           return start(mindId, structure, citations, origin, done);
         })();
         until(

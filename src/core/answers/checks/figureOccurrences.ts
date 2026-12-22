@@ -45,6 +45,7 @@ import {
   CITATION_NODE,
   INCLUDE_IN_CONTEXT_ATTRIBUTE,
   type TextStretch,
+  WORD_CHANGE_ID,
 } from "../../api";
 import { layout, textBlocksOf } from "../../proposals/write";
 import { recordCiteSpans } from "../../recordCites/parser";
@@ -224,7 +225,7 @@ interface TableStructure {
 
 /** A top-level table's own grid and row metadata, built once until the table changes (#2512, #2523). */
 const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
-  const grid = gridOfTable(nodeOf(table));
+  const grid = gridOfTable(nodeOf(table), WORD_CHANGE_ID);
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
   const columns = grid.reduce((most, slots) => Math.max(most, slots.length), 0);
   // Each cell's read counts this once, not once for each cell (#2523).

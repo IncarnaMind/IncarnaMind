@@ -97,7 +97,7 @@ import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
 import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
-import { opensControl } from "./wordControls";
+import { type ClosedControls, opensControl } from "./wordControls";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -284,7 +284,7 @@ export function kindAt(file: PlaceFile, source: string, kind: WordAtomKind): boo
 export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
-  closed: ReadonlySet<string> = new Set(),
+  closed: ClosedControls = new Set(),
 ): Promise<WordDocument> {
   try {
     const reader = await Reader.open(pkg, review);
@@ -677,7 +677,7 @@ class Reader {
   /** Each element name's elements, in document order: a place's element is at its number. */
   private readonly byName = new Map<string, XmlElement[]>();
   readonly origins = new Map<NodeJSON, XmlElement>();
-  closedControls: ReadonlySet<string> = new Set();
+  closedControls: ClosedControls = new Set();
   private readonly merged = new Map<NodeJSON, XmlElement[]>();
   /** The run whose content is being read. */
   private currentRun: XmlElement | null = null;
