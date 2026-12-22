@@ -2,7 +2,7 @@ import { CALCULATED_FIGURE_NODE, CITATION_NODE, WORD_ATOM_NODE } from "../core/a
 import type { NodeJSON } from "./blockJson";
 import { readCalculatedFigureEvidence } from "./calculatedFigures";
 import { INLINE_NODE } from "./sentences";
-import { readWordAtom, wordAtomInSentence } from "./wordFiles";
+import { readWordAtom, showsPrompt, wordAtomInSentence } from "./wordFiles";
 
 export interface InlineAtom {
   kind: "atom";
@@ -37,7 +37,8 @@ export function atomPiece(
     return { kind: "atom", ...place, shown: latex && `$${latex}$`, word: true };
   }
   if (name !== WORD_ATOM_NODE) return { kind: "atom", ...place };
-  if (readWordAtom(attributes).kind === "equation") return { kind: "atom", ...place, hole: true };
+  const atom = readWordAtom(attributes);
+  if (atom.kind === "equation" || showsPrompt(atom)) return { kind: "atom", ...place, hole: true };
   const words = wordAtomInSentence(attributes);
   return { kind: "atom", ...place, ...(words !== null && { shown: words, word: true }) };
 }
@@ -228,7 +229,7 @@ export function projectedContent(content: readonly NodeJSON[]) {
   return { pieces, projection: projectInlineText(pieces) };
 }
 
-const SAYS = /[\p{L}\p{N}]/u;
+export const SAYS = /[\p{L}\p{N}]/u;
 
 /** Whether a check can put its result on the words from `start` to `end`: not where a Word atom says them all. */
 export function holdsMark(

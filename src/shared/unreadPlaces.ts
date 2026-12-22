@@ -10,29 +10,16 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   WORD_ATOM_NODE,
-  WORD_BLOCK_NODE,
   WORD_CHANGE_ID,
 } from "../core/api";
 import { claimSentenceFrame } from "./claimSentences";
-import { type InlineTextPiece, nodePiece } from "./inlineText";
+import { type InlineTextPiece, nodePiece, SAYS } from "./inlineText";
 import { markValueOf } from "./markKeys";
 import { readProposalAttribute, readProposalRef } from "./proposals";
 import { namesASource, saidIn } from "./saidIn";
 import { sentenceSpans } from "./sentences";
-import { readWordAtom, WORD_PLACEHOLDER, wordAtomInSentence } from "./wordFiles";
-
-export const UNREAD_KINDS = [
-  "textBox",
-  "control",
-  "table",
-  "change",
-  "equation",
-  "field",
-  "footnote",
-  "endnote",
-] as const;
-
-export type UnreadPlaceKind = (typeof UNREAD_KINDS)[number];
+import { type UnreadPlaceKind, unreadKindOf } from "./unreadKinds";
+import { readWordAtom, showsPrompt, wordAtomInSentence } from "./wordFiles";
 
 export interface UnreadPlace {
   kind: UnreadPlaceKind;
@@ -41,28 +28,6 @@ export interface UnreadPlace {
   /** The first of its words that say something, to find it by. */
   words: string;
 }
-
-/** Fields that show what the writer put in, not a number, a date or a reference Word fills in. */
-const WRITTEN_FIELDS: ReadonlySet<string> = new Set([
-  "=",
-  "DOCPROPERTY",
-  "DOCVARIABLE",
-  "FILLIN",
-  "FORMTEXT",
-  "IF",
-  "MERGEFIELD",
-  "QUOTE",
-]);
-
-const CLOSED: Partial<Record<string, UnreadPlaceKind>> = {
-  textBox: "textBox",
-  shape: "textBox",
-  control: "control",
-  table: "table",
-  insertion: "change",
-  footnote: "footnote",
-  endnote: "endnote",
-};
 
 /** A node of either document: a text node is a stretch of text of the same tracked change, or of none. */
 interface PlaceNode {
@@ -75,7 +40,15 @@ interface PlaceNode {
   children(): PlaceNode[];
 }
 
-const textOf = (node: PlaceNode): string => node.text ?? node.children().map(textOf).join("");
+/** What a node says, with the words a check reads for a Word atom. */
+const textOf = (node: PlaceNode): string => {
+  if (node.text !== null) return node.text;
+  if (node.name === WORD_ATOM_NODE) return wordAtomInSentence(node.attributes) ?? "";
+  return node.children().map(textOf).join("");
+};
+
+const longest = (words: readonly string[]): string =>
+  words.reduce((most, each) => (each.length > most.length ? each : most), "").trim();
 
 /** What a Block or a break of a tracked change of the Word file does; undefined for a change made in the app. */
 function changeOf(attribute: unknown): "insert" | "delete" | undefined {
@@ -99,20 +72,14 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
       ? null
       : { kind: attributes.endnote === true ? "endnote" : "footnote", at, words };
   }
-  if (name !== WORD_ATOM_NODE && name !== WORD_BLOCK_NODE) return null;
+  const kind = unreadKindOf(name, attributes);
+  if (kind === null) return null;
+  if (kind === "equation" || kind === "chart" || kind === "diagram") return { kind, at, words: "" };
   const atom = readWordAtom(attributes);
-  const field = atom.info?.field;
-  if (field === "TOC") return null;
-  const kind =
-    atom.kind === "field" && field !== undefined && WRITTEN_FIELDS.has(field)
-      ? "field"
-      : CLOSED[atom.kind];
-  if (!kind) return null;
   // A drawing's label is its alt text, which isn't on the page, and a note's is its number.
   const isNote = kind === "footnote" || kind === "endnote";
   const own = kind === "textBox" || isNote ? atom.text : atom.text || atom.label;
-  if (WORD_PLACEHOLDER.test(own)) return null;
-  if (isNote && namesASource(own)) return null;
+  if (showsPrompt(atom) || (isNote && namesASource(own))) return null;
   const words =
     saidIn(own) ?? (around !== undefined && saidIn(around) !== null ? own.trim() : null);
   return words === null ? null : { kind, at, words };
@@ -120,13 +87,14 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
 
 /**
  * Of a paragraph: the Word atoms whose words a check reads in the sentence around them, the sentences
- * the others break, and those it leaves out for a tracked change or an equation, each at that, its
- * longest words to find it by.
+ * the others break, the holes a sentence isn't asked for, and the sentences left out for a tracked
+ * change, each at that; each place with its sentence's longest words to find it by.
  */
 function readInSentences(children: readonly PlaceNode[]): {
   read: ReadonlySet<PlaceNode>;
   around: ReadonlyMap<PlaceNode, string>;
-  leftOut: UnreadPlace[];
+  holes: ReadonlyMap<PlaceNode, UnreadPlace>;
+  changed: UnreadPlace[];
 } {
   let end = 0;
   const placed = children.map((node) => {
@@ -145,45 +113,40 @@ function readInSentences(children: readonly PlaceNode[]): {
       ({ node, piece }) => node.change || (piece.kind === "atom" && (piece.word || piece.hole)),
     )
   )
-    return { read: new Set(), around: new Map(), leftOut: [] };
+    return { read: new Set(), around: new Map(), holes: new Map(), changed: [] };
   const { spans, holed, projection } = claimSentenceFrame(
     placed.map(({ piece }) => piece),
     { waitingProposals: placed.flatMap(({ node, piece }) => (node.change ? [piece] : [])) },
   );
-  const leftOutAt = (
-    kind: UnreadPlaceKind,
-    at: number | undefined,
-    span: { from: number; to: number; text: string },
-  ): UnreadPlace[] => {
-    // A check asks a line that no full stop ends, as an equation often does.
-    if (at === undefined || saidIn(`${span.text.trim()}.`) === null) return [];
-    const words = placed.flatMap(({ piece }) =>
-      piece.kind === "text"
-        ? [piece.text.slice(Math.max(0, span.from - piece.from), Math.max(0, span.to - piece.from))]
-        : [],
-    );
-    return [
-      {
-        kind,
-        at,
-        words: words.reduce((most, each) => (each.length > most.length ? each : most), "").trim(),
-      },
-    ];
-  };
-  const leftOut = [
-    ...spans.flatMap((span) =>
-      leftOutAt(
-        "change",
-        placed.find(
-          ({ node, piece }) => node.change && piece.from < span.extent && piece.to > span.from,
-        )?.node.at,
-        span,
+  const wordsIn = (span: { from: number; to: number }) =>
+    longest(
+      placed.flatMap(({ piece }) =>
+        piece.kind === "text"
+          ? [
+              piece.text.slice(
+                Math.max(0, span.from - piece.from),
+                Math.max(0, span.to - piece.from),
+              ),
+            ]
+          : [],
       ),
-    ),
-    ...holed.flatMap((span) =>
-      leftOutAt("equation", placed.find(({ piece }) => piece.from === span.hole)?.node.at, span),
-    ),
-  ];
+    );
+  const changed = spans.flatMap((span): UnreadPlace[] => {
+    const change = placed.find(
+      ({ node, piece }) => node.change && piece.from < span.extent && piece.to > span.from,
+    );
+    return !change || saidIn(span.text) === null
+      ? []
+      : [{ kind: "change", at: change.node.at, words: wordsIn(span) }];
+  });
+  const holes = new Map<PlaceNode, UnreadPlace>();
+  for (const span of holed) {
+    if (!SAYS.test(span.text)) continue;
+    for (const { node, piece } of placed) {
+      const kind = span.holes.includes(piece.from) && unreadKindOf(node.name, node.attributes);
+      if (kind) holes.set(node, { kind, at: node.at, words: wordsIn(span) });
+    }
+  }
   const whole = sentenceSpans(projection.text);
   const read = new Set<PlaceNode>();
   const around = new Map<PlaceNode, string>();
@@ -200,7 +163,7 @@ function readInSentences(children: readonly PlaceNode[]): {
         .join("\n"),
     );
   }
-  return { read, around, leftOut };
+  return { read, around, holes, changed };
 }
 
 /** A row is asked whole, so a value alone in its cell is read with the cells beside it. */
@@ -213,20 +176,24 @@ function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[
   if (place) return [place];
   const children = node.text === null ? node.children() : [];
   if (!children.some((child) => child.text === null || child.change)) return [];
-  const { read, around: broken, leftOut } = readInSentences(children);
+  const { read, around: broken, holes, changed } = readInSentences(children);
   const asked = inRow || isAskedWhole(node, children);
-  const within = children.flatMap((child): UnreadPlace[] =>
-    asked && child.name === WORD_ATOM_NODE && readWordAtom(child.attributes).kind === "equation"
-      ? [{ kind: "equation", at: child.at, words: textOf(node).trim() }]
-      : read.has(child) ||
-          (asked && child.name === WORD_ATOM_NODE && wordAtomInSentence(child.attributes) !== null)
-        ? []
-        : placesIn(child, asked && child.name !== FOOTNOTE_NODE, broken.get(child)),
-  );
-  // No check reads a heading, changed or not.
-  return node.name === "heading" || leftOut.length === 0
+  const within = children.flatMap((child): UnreadPlace[] => {
+    if (read.has(child)) return [];
+    const hole = holes.get(child);
+    if (hole) return [hole];
+    if (asked && child.text === null) {
+      const piece = nodePiece(child.name, child.attributes, { from: 0, to: 1 });
+      const kind = unreadKindOf(child.name, child.attributes);
+      if (piece.kind === "atom" && piece.word) return [];
+      if (piece.kind === "atom" && piece.hole && kind) return [{ kind, at: child.at, words: "" }];
+    }
+    return placesIn(child, asked && child.name !== FOOTNOTE_NODE, broken.get(child));
+  });
+  // No check of a Note reads its headings, changed or not.
+  return node.name === "heading" || changed.length === 0
     ? within
-    : [...within, ...leftOut].sort((a, b) => a.at - b.at);
+    : [...within, ...changed].sort((a, b) => a.at - b.at);
 }
 
 interface WindowNode {
@@ -234,7 +201,7 @@ interface WindowNode {
   attrs: Record<string, unknown>;
   text?: string | undefined;
   marks: readonly { type: { name: string }; attrs: Record<string, unknown> }[];
-  forEach(visit: (child: WindowNode, offset: number) => void): void;
+  forEach(visit: (child: WindowNode, offset: number, index: number) => void): void;
 }
 
 function windowNode(node: WindowNode, at: number): PlaceNode {
@@ -265,16 +232,35 @@ function windowNode(node: WindowNode, at: number): PlaceNode {
 // The window reads its places after every key; a Block a change leaves alone is the same node.
 const placesOfBlock = new WeakMap<WindowNode, readonly UnreadPlace[]>();
 
+/** Words to find a place by that has none a page shows: its own Block's, or the nearest one's. */
+function nearestWords(blocks: readonly WindowNode[], index: number): string {
+  const near = [...blocks.slice(0, index + 1).reverse(), ...blocks.slice(index + 1)];
+  for (const block of near) {
+    const words: string[] = [];
+    const collect = (node: WindowNode) =>
+      node.text === undefined ? node.forEach(collect) : words.push(node.text);
+    collect(block);
+    const found = longest(words);
+    if (found) return found;
+  }
+  return "";
+}
+
 /** The unread places of the window's document, in order. */
 export function unreadPlacesOf(doc: WindowNode): UnreadPlace[] {
   const places: UnreadPlace[] = [];
-  doc.forEach((block, offset) => {
+  const blocks: WindowNode[] = [];
+  doc.forEach((block) => {
+    blocks.push(block);
+  });
+  doc.forEach((block, offset, index) => {
     let known = placesOfBlock.get(block);
     if (!known) {
       known = placesIn(windowNode(block, 0));
       placesOfBlock.set(block, known);
     }
-    for (const place of known) places.push({ ...place, at: offset + place.at });
+    for (const { kind, at, words } of known)
+      places.push({ kind, at: offset + at, words: words || nearestWords(blocks, index) });
   });
   return places;
 }

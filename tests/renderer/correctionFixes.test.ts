@@ -24,6 +24,7 @@ import {
   correctContradictions,
   correctionsFor,
 } from "../../src/renderer/src/correctionFixes";
+import { offersCut } from "../../src/renderer/src/cutPart";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
 import {
   ClaimChecks,
@@ -478,6 +479,38 @@ describe("Change to… replaces the words and checks the sentence again", () => 
     expect(offersUseFigure(figure.editor, figure.shown)).toBe(false);
     const other = shownWith(figured("40%"));
     expect(offersUseFigure(other.editor, other.shown)).toBe(true);
+  });
+
+  // protects=Cut the unsupported part has the whole sentence written again, so it is offered only where no value of the Word file would be lost with it (#4978); fails_when=the sentence with a control offers it, or the same sentence in plain words doesn't
+  test("offers no cut of a sentence that holds a Word control's value", () => {
+    const words = "The rate is 36.8% of sales";
+    const attrs = checkWithParts(basis("one", `${words}.`), [
+      part(0, words.length + 1, "unsupported", {
+        unsupported: { reason: null, covered: "The rate is 36.8%", uncovered: "of sales" },
+      }),
+    ]);
+    const control = {
+      type: WORD_ATOM_NODE,
+      attrs: {
+        kind: "control",
+        label: "36.8%",
+        text: "",
+        source: "w:sdt#0",
+        hash: "h",
+        info: null,
+      },
+    };
+    const offered = (...content: JSONContent[]) => {
+      const { editor } = editorWith([
+        {
+          type: "paragraph",
+          content: [...content, citation(evidence()), marked(".", attrs)],
+        },
+      ]);
+      return offersCut(editor, claim(editor, "one"));
+    };
+    expect(offered(marked(words, attrs))).toBe(true);
+    expect(offered(marked("The rate is ", attrs), control, marked(" of sales", attrs))).toBe(false);
   });
 
   test("uses the first, newest Document's choice when two Documents disagree", () => {
