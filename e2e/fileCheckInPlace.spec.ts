@@ -366,3 +366,61 @@ for (const [name, bytes] of [
     }
   });
 }
+
+const berths = (rows: readonly string[]) => {
+  const book = new WorkbookBuilder();
+  const sheet = book.sheet("Berths");
+  rows.forEach((words, at) => {
+    sheet.text(`A${at + 1}`, words);
+  });
+  return book.xlsx();
+};
+
+// protects=a workbook changed on disk shows the results of the lines that read the same at once, at their new cells, and its next check asks about the others alone (#4972); fails_when=the results are gone until a check, one stands on another line, or an unchanged line is asked about again
+test("a workbook changed in Excel keeps the results of its unchanged lines", async () => {
+  const [, sources = "", , scenarioDir = ""] = folders;
+  const logFile = join(scenarioDir, "asked.jsonl");
+  const kept = "The north berth is wrong.";
+  const { app, window } = await checked(
+    "Berths.xlsx",
+    berths(["Berths", kept, "The south berth is wrong."]),
+    "en",
+  );
+  try {
+    const marked = window.locator('td[data-check="look"]');
+    await expect(marked).toHaveText([kept, "The south berth is wrong."]);
+    await writeOwnAiCheckConfig(scenarioDir, { truth: TRUTH, logFile });
+    await writeFile(
+      join(sources, "Berths.xlsx"),
+      berths(["Berths", "The east berth is wrong.", kept, "The south berth is dry."]),
+    );
+    await expect(window.getByText("The south berth is dry.")).toBeVisible();
+    await expect(marked).toHaveText([kept]);
+    await screenshot(window, "kept-sheet");
+    const check = window.getByTestId("file-check").getByTestId("note-check");
+    await pointAndClick(window, check);
+    await screenshot(window, "kept-sheet-card");
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a deck whose text is changed here keeps the results of its other lines without a check (#4972); fails_when=an edit on a slide takes the marks off every slide, or the changed line keeps its own
+test("a deck edited here keeps the results of its other lines", async () => {
+  const { app, window } = await checked("Harbour plan.pptx", markedDeck(), "en");
+  try {
+    const slide = (number: number) =>
+      window.locator(`[data-testid="viewer-slide"][data-slide="${number}"]`);
+    await slide(3).getByText(GROUPED).dblclick();
+    await expect(slide(3).locator('[contenteditable="true"]')).toBeVisible();
+    await window.keyboard.press("ControlOrMeta+A");
+    await window.keyboard.type("The grouped crane is new.");
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("undo-line")).toBeVisible();
+    await screenshot(window, "kept-deck");
+    await expect(slide(2).locator(".claim-wash--unsupported")).toHaveText([TWICE, TWICE]);
+    await expect(slide(3).locator(".claim-wash--unsupported")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
