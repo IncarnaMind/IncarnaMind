@@ -84,7 +84,7 @@ node scripts/run-specs.mjs --os macos --repeat 3 e2e/undoPill.spec.ts e2e/scans.
   - On a failure it downloads the results to `test-results/specs-<os>-<run>/`. Read them before your next local Playwright run, which clears `test-results/`.
   - Every test's trace, video and window picture is kept, passed or not, in the `specs-<os>-<run id>` artifact for 7 days: `npx playwright show-trace <trace-….zip>`.
   - The recording slows the app a little, so a feel check time that fails only here is worth one run in CI before you chase it.
-- **Limits:** one run per branch and system at a time; a new dispatch cancels the one still going. macOS runners are few and the Nightly shares them, so ask for macOS only for what needs it. A run stops after 45 minutes. A green run here doesn't replace the pull request's checks.
+- **Limits:** one run per branch and system at a time; a new dispatch cancels the one still going. macOS runners are few and the Nightly shares them, so ask for macOS only for what needs it. A run stops after 70 minutes: on Windows `noteQuestions.spec.ts` alone takes about 47. A green run here doesn't replace the pull request's checks.
 
 A spec, here or on your computer, runs only on a test build made in your own worktree right before the run (`npx electron-vite build --mode test`), never on an `out/` you didn't just build. Any other build ignores the fakes, so a Meeting would record with the real microphone and download the real speech model; the launchers refuse to start one (#2941).
 

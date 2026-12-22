@@ -64,7 +64,7 @@ jobs:
   specs:
     name: Specs on ${{ inputs.os }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os] }}
-    timeout-minutes: 45
+    timeout-minutes: 70
     # The inputs reach the steps only as environment variables, never inside a script's text.
     env:
       SPECS: ${{ inputs.specs }}
