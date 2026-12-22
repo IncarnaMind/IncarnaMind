@@ -44,7 +44,7 @@ function isWatching(item: CheckedItem): boolean {
 export async function pressCheckFrom(
   item: CheckedItem,
   page?: CanvasPageText,
-  options?: { again?: boolean },
+  { pairingId, ...options }: { again?: boolean; pairingId?: string } = {},
 ): Promise<void> {
   const target = checkTargetOf(item);
   const openResults = () => {
@@ -55,7 +55,7 @@ export async function pressCheckFrom(
     off();
     if (end.outcome !== "stopped") openResults();
   });
-  const started = await pressCheck(item, undefined, page, options);
+  const started = await pressCheck(item, pairingId, page, options);
   const outcome = useItemChecks.getState().outcomes[itemKey(item)];
   if (outcome || !started || !checkAsked(target() ?? "")) off();
   if (outcome?.kind === "checked") openResults();

@@ -26,19 +26,11 @@ import type {
 import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { optionalText, parseItem, parseModel } from "./checkItemInput";
+import type { CheckMarks } from "./checkMarks";
 import type { FileChecks } from "./fileChecks";
 import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
 import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
 import { publicFileCheckMade } from "./verifyUnits";
-
-/** What the marks of a check's document count. */
-export interface CheckMarks {
-  checking: number;
-  judged: number;
-  look: number;
-  /** The newest result's time. */
-  at: string | null;
-}
 
 export interface CheckItemsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content">;
@@ -237,6 +229,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       done: marks.judged,
       look,
       checkedAt: marks.at,
+      ...(marks.partly && { partly: true as const }),
     };
   };
 

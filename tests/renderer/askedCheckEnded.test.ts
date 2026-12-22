@@ -95,7 +95,7 @@ setMotionPreference("off");
 
 const editor = "../../src/renderer/src/editor";
 const { AskedCheckLine }: { AskedCheckLine: ComponentType<{ mindId: string }> } = await import(
-  `${editor}/CheckNotReady.tsx`
+  `${editor}/AskedCheckLine.tsx`
 );
 
 let unmount: (() => Promise<void>) | null = null;

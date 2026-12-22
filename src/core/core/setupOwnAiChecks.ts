@@ -20,10 +20,9 @@ import { noteTitles } from "../agents/noteTitles";
 import { ownCheckCoreFeedback } from "../agents/ownCheckFeedback";
 import { createOwnAiChecks } from "../agents/ownRun";
 import { createCheckItems } from "../answers/checks/checkItems";
+import { createCheckMarks } from "../answers/checks/checkMarks";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
-import { checkedSentences } from "../answers/checks/sentences";
 import { type AgentPairing, CONTENT_SCHEMA_VERSION } from "../api";
-import { NotFoundError } from "../errors";
 import { meetingRecord } from "../meetings";
 import type { Stage33 } from "./setupMeetingBriefs";
 
@@ -189,24 +188,11 @@ export function setupOwnAiChecks(ctx: Stage33) {
       consent,
       inConversation: async (mindId) => (await late.acpNarrowChecks?.checkers(mindId)) ?? [],
     }),
-    marksOf: (targetId) => {
-      try {
-        const marks = handedMarks(targetId, null);
-        const at = checkTargets.peek(targetId, (fragment) =>
-          checkedSentences(fragment).reduce<string | null>(
-            (newest, { check }) =>
-              check.state !== "checking" && (newest === null || check.checkedAt > newest)
-                ? check.checkedAt
-                : newest,
-            null,
-          ),
-        );
-        return { checking: marks.checking, judged: marks.judged, look: marks.needLook.length, at };
-      } catch (error) {
-        if (error instanceof NotFoundError) return null;
-        throw error;
-      }
-    },
+    marksOf: createCheckMarks({
+      marked: (targetId) => handedMarks(targetId, null),
+      peek: checkTargets.peek,
+      unmarked: (targetId) => checks.unmarkedIn(targetId),
+    }),
     noteOfVersion: (documentId, contentHash) => {
       const mindId = checkNoteOfVersion(db, documentId, contentHash);
       return mindId !== null && mindExists(mindId) ? mindId : null;

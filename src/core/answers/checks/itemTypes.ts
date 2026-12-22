@@ -138,6 +138,8 @@ export interface CheckItemState {
   look: number;
   /** The newest result's time, ISO 8601 UTC. */
   checkedAt: string | null;
+  /** Checked in part: sentences still wait for a check that reads them all (#4995). */
+  partly?: true;
 }
 
 /** A file's or a Canvas's version's check document (#4170). */

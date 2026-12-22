@@ -81,6 +81,9 @@ const bridge = {
       ? { kind: "ask", targetId: item.mindId }
       : { kind: "own-ai", targetId: item.mindId, start };
   },
+  /** The programs that can check the item, as the core finds them (#4995). */
+  checkers: [] as AgentPairing[],
+  listItemCheckers: async () => bridge.checkers,
   stopped: [] as string[],
   stopItemCheck: async (item: CheckItem) => {
     if (item.kind === "note") bridge.stopped.push(item.mindId);
@@ -207,6 +210,7 @@ const { useHomeView } = await import("../../src/renderer/src/home");
 const { useOwnAiPillAt, useOwnAiRead } = await import("../../src/renderer/src/ownAiPanel");
 // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
 const checkNotReadyPath = "../../src/renderer/src/editor/CheckNotReady.tsx";
+const askedCheckLinePath = "../../src/renderer/src/editor/AskedCheckLine.tsx";
 const {
   CheckNotReady,
 }: {
@@ -216,9 +220,11 @@ const {
   }>;
 } = await import(checkNotReadyPath);
 const { setCheckProblem, useChecks } = await import("../../src/renderer/src/checks");
-const { AskedCheckLine }: { AskedCheckLine: ComponentType<{ mindId: string }> } = await import(
-  checkNotReadyPath
-);
+const {
+  AskedCheckLine,
+}: {
+  AskedCheckLine: ComponentType<{ mindId: string; waiting?: "rest" | "none" | null }>;
+} = await import(askedCheckLinePath);
 const { checkButtonOf } = await import("../../src/renderer/src/editor/checkButtonState");
 const { translate } = await import("../../src/shared/i18n");
 const { QUIET_AFTER_MS, useAgentAsked } = await import("../../src/renderer/src/askedAgent");
@@ -1276,12 +1282,12 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
   test.each([
     [
       "en",
-      "Claude Code wrote more than IncarnaMind keeps for one check, so the check stopped. Try again. The sentences it checked keep their marks.",
+      "Claude Code wrote more than IncarnaMind keeps for one check, so the check stopped. Try again. What it checked keeps its result.",
       "Check again",
     ],
     [
       "zh-CN",
-      "Claude Code 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。已核对的句子保留标记。",
+      "Claude Code 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。已核对的内容保留结果。",
       "重新核对",
     ],
   ] as const)(

@@ -239,6 +239,7 @@ describe("file check counts at start and end (#4374)", () => {
       readCheckDoc: (item: CheckItem) => readCheckDocImpl(item),
       checkItem: (input: { item: CheckItem }) => checkItemImpl(input),
       listAgentPairings: async () => [CLAUDE_PAIRING],
+      listItemCheckers: async () => [],
     });
     vi.stubGlobal("navigator", {
       platform: "Linux",
@@ -845,7 +846,7 @@ describe("file check counts at start and end (#4374)", () => {
       return {
         kind: "own-ai",
         targetId: "file:again",
-        start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: "signed-out" },
+        start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: "unreachable" },
       };
     };
     const ui = await mountButton("en", doc);
@@ -855,7 +856,7 @@ describe("file check counts at start and end (#4374)", () => {
     await act(() => ui.button()?.click());
     await flushMicrotasks();
     expect(presses).toBe(2);
-    expect(ui.card()?.textContent).toContain("Claude Code isn’t signed in on this computer.");
+    expect(ui.card()?.textContent).toContain("Claude Code can’t be reached right now.");
     const close = [...(ui.card()?.querySelectorAll("button") ?? [])].find(
       (each) => each.textContent === "Close",
     );

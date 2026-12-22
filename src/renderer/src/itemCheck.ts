@@ -310,9 +310,13 @@ export async function addedFilesRead(
  * Checks the item on that AI of the User's in the background (#3606): true when it started, or
  * when that AI can't run it now and the line says why; false when it can only be asked by its link.
  */
-export async function checkInBackground(item: CheckItem, pairingId: string): Promise<boolean> {
+export async function checkInBackground(
+  item: CheckItem,
+  pairingId: string,
+  { again = false }: { again?: boolean } = {},
+): Promise<boolean> {
   const startHash = currentHashOf(item);
-  const start = await core.checkItem({ item, pairingId });
+  const start = await core.checkItem({ item, pairingId, ...(again && { again: true }) });
   if (start.kind === "refused") {
     useAppStore.getState().reportError(new Error(refusalWords(start.made)));
     return true;
