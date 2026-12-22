@@ -7,6 +7,7 @@ import type {
 } from "../../api";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
 import { checkingMark } from "./checkingMark";
+import { sumsDigest } from "./standing";
 import type { KeptSums } from "./tableTotals";
 
 export interface OutsidePendingMarkInput {
@@ -26,7 +27,7 @@ export interface OutsidePendingMarkInput {
 export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAttributes {
   const cleanModel = input.modelId?.trim() || null;
   const { sums } = input;
-  const judgedWith = sums ? { ...input.judgedWith, sum: sums.read } : input.judgedWith;
+  const judgedWith = sums ? { ...input.judgedWith, sum: sumsDigest(sums.read) } : input.judgedWith;
   return checkingMark({
     id: input.id,
     request: input.request,

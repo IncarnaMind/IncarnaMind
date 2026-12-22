@@ -402,6 +402,10 @@ export function standsOn(
 export const fingerprintOf = ({ claim, context }: { claim: string; context: string }): string =>
   createHash("sha256").update(`${claim}\n\n${context}`).digest("base64url").slice(0, 22);
 
+/** The digest of what a line's totals add up (`KeptSums.read`), and nothing where it has none (#2994). */
+export const sumsDigest = (read: string): string =>
+  read && fingerprintOf({ claim: "sums:v1", context: read.normalize("NFC") });
+
 /**
  * Whether the Note's title, as the sidebar and its tab name it, frames its sentences (#3986). Not
  * yet: renaming a Note asks for no new check of them, while a "# Title" heading in its text frames
@@ -592,7 +596,7 @@ function* judgedEach(
     Object.assign(now, framingNowFor(check.judgedWith, mark.element, framing));
     if (check.judgedWith.sum !== undefined) {
       sumsNow ??= sumsReadNow(verificationIn(blocks));
-      now.sum = sumsNow(mark.element);
+      now.sum = sumsDigest(sumsNow(mark.element));
     }
     if (Object.keys(now).length > 0) {
       seen.add(check.id);
@@ -673,7 +677,9 @@ export function readingOf(
           ...(check.judgedWith &&
             fileNow(sentence, check.judgedWith, verification, skipped, basis(), tableCache)),
           ...framingNowFor(check.judgedWith, sentence.element, framing),
-          ...(check.judgedWith?.sum !== undefined && { sum: sumsNow(sentence.element) }),
+          ...(check.judgedWith?.sum !== undefined && {
+            sum: sumsDigest(sumsNow(sentence.element)),
+          }),
         }),
       }),
     /** A result at its mark, read with the sentences its mark is in. */

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { perBlockText } from "../../../shared/memo";
 import { type TotalRow, type TotalSlot, type TotalSum, totalSums } from "../../../shared/totalSum";
@@ -169,23 +168,18 @@ export function lineSumsReader(
             adds,
             ...(!agrees && { differs: true as const }),
           })),
-          read: digestOf(
-            JSON.stringify(
-              sums.map(({ says, heading, rows }) => [
-                says,
-                heading,
-                ...rows.map(({ label, figure }) => [label, figure]),
-              ]),
-            ),
+          read: JSON.stringify(
+            sums.map(({ says, heading, rows }) => [
+              says,
+              heading,
+              ...rows.map(({ label, figure }) => [label, figure]),
+            ]),
           ),
         };
       },
     };
   };
 }
-
-const digestOf = (text: string): string =>
-  createHash("sha256").update(text.normalize("NFC")).digest("base64url").slice(0, 22);
 
 /** What a line's totals add up now (`KeptSums.read`). */
 export function sumsReadNow(verification: Verification | null): (element: Y.XmlElement) => string {
