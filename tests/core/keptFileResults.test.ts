@@ -6,9 +6,12 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import type { Core } from "../../src/core";
+import type * as Y from "yjs";
+import { type Core, DATABASE_FILE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import { carryChecks } from "../../src/core/answers/checks/carryChecks";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
+import { openDatabase } from "../../src/core/storage";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { structured } from "../helpers/checkInConversation";
 import { checkingModel } from "../helpers/checks";
@@ -33,6 +36,9 @@ let folder: string;
 /** The lines the User's AI was asked about in the last check. */
 let asked: string[];
 let targetId = "";
+let dataDir: string;
+/** What the User's AI says of a line, where it isn't what the survey says. */
+let verdictOf: (text: string) => "supported" | "contradicted" | undefined;
 
 const ownAi: OwnAiRunner = {
   installed: async () => true,
@@ -65,9 +71,12 @@ const ownAi: OwnAiRunner = {
           mindId: targetId,
           task: given.task,
           results: sentences.map(({ n, text }) => {
-            const figure = figureOf(text);
-            if (!figure) return { n, verdict: "nothing to check" };
-            if (SOURCE.includes(figure)) return { n, verdict: "supported", cites: [cite] };
+            const said = verdictOf(text);
+            if (said === "supported") return { n, verdict: said, cites: [cite] };
+            const figure = said ? undefined : figureOf(text);
+            if (!said && !figure) return { n, verdict: "nothing to check" };
+            if (figure && SOURCE.includes(figure))
+              return { n, verdict: "supported", cites: [cite] };
             return { n, verdict: "contradicted", cites: [cite], explanation: "It says otherwise." };
           }),
         },
@@ -114,7 +123,29 @@ async function save(name: string, contents: Buffer): Promise<void> {
   await new Promise(setImmediate);
 }
 
-async function check(name: string): Promise<string[]> {
+/** Saves a version that was checked before: its own check shows, and nothing is kept. */
+async function putBack(name: string, contents: Buffer): Promise<void> {
+  const { id } = await fileNamed(name);
+  await writeFile(join(folder, name), contents);
+  await core.reconcileDocuments();
+  await waitForProcessing(core, [id]);
+}
+
+/** The file's checks as they are stored, removed ones left out. */
+function storedChecks(): { version: string; bytes: number }[] {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    return db.all<{ version: string; bytes: number }>(
+      `SELECT c.version, (SELECT coalesce(sum(length(u.data)), 0) FROM file_check_updates u
+         WHERE u.check_id = c.id) AS bytes
+       FROM file_checks c WHERE c.deleted_at IS NULL OR bytes > 0 ORDER BY c.rowid`,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+async function check(name: string, again = false): Promise<string[]> {
   asked = [];
   const { id: documentId } = await fileNamed(name);
   const ended = new Promise<void>((resolve) => {
@@ -123,7 +154,7 @@ async function check(name: string): Promise<string[]> {
       resolve();
     });
   });
-  const started = await core.checkItem({ item: { kind: "file", documentId } });
+  const started = await core.checkItem({ item: { kind: "file", documentId }, again });
   if (started.kind !== "own-ai") throw new Error(`Not checked: ${JSON.stringify(started)}`);
   targetId = started.targetId;
   await ended;
@@ -155,7 +186,12 @@ describe("results a checked file keeps (#4972)", () => {
   }, 60_000);
 
   beforeEach(async () => {
-    ({ core } = await startAgentsCore(checkingModel({}), { ownAi }, { modelSetUp: false }));
+    verdictOf = () => undefined;
+    ({ core, dataDir } = await startAgentsCore(
+      checkingModel({}),
+      { ownAi },
+      { modelSetUp: false },
+    ));
     folder = await createSourceFolder();
   });
 
@@ -177,6 +213,23 @@ describe("results a checked file keeps (#4972)", () => {
       if (typeof row === "string") sheet.text(`A${at + 2}`, row);
       else sheet.text(`A${at + 2}`, row[0]).number(`B${at + 2}`, row[1]);
     });
+    return made.xlsx();
+  };
+
+  const ROWS: [string, number][] = [
+    ["Kestrel", 100],
+    ["Heron", 200],
+    ["Dunlin", 999],
+  ];
+  /** Sheets laid out alike, each with its own rows. */
+  const sheets = (rows: Record<string, readonly [string, number][]>): Buffer => {
+    const made = new WorkbookBuilder();
+    for (const [name, each] of Object.entries(rows)) {
+      const sheet = made.sheet(name).text("A1", "Ferry").text("B1", "Trips");
+      each.forEach(([ferry, trips], at) => {
+        sheet.text(`A${at + 2}`, ferry).number(`B${at + 2}`, trips);
+      });
+    }
     return made.xlsx();
   };
 
@@ -224,13 +277,20 @@ describe("results a checked file keeps (#4972)", () => {
       what: "a renamed column",
       after: book((sheet) => sheet.text("B1", "Cars")),
       kept: [],
-      asked: ALL,
+      asked: ["Plan", ...ALL],
     },
     {
       what: "a renamed row",
       after: book((sheet) => sheet.text("A2", "Tern")),
       kept: ["200", "999"],
       asked: ["100"],
+    },
+    {
+      what: "a row moved to another sheet",
+      before: sheets({ Plan: ROWS, Other: [["Tern", 14]] }),
+      after: sheets({ Plan: ROWS.slice(0, 2), Other: [["Tern", 14], ...ROWS.slice(2)] }),
+      kept: ["100", "200", "14"],
+      asked: ["999"],
     },
     {
       what: "a row moved under another section",
@@ -252,7 +312,7 @@ describe("results a checked file keeps (#4972)", () => {
         ["Dunlin", 999],
       ]),
       kept: [],
-      asked: ["North", "300", "East", "100", "200", "West", "999"],
+      asked: ["Plan", "North", "300", "East", "100", "200", "West", "999"],
     },
     {
       what: "a row that may state a unit put in above",
@@ -263,7 +323,7 @@ describe("results a checked file keeps (#4972)", () => {
         sheet.text("A5", "Dunlin").number("B5", 999);
       }),
       kept: [],
-      asked: ["Trips in thousands", ...ALL],
+      asked: ["Plan", "Trips in thousands", ...ALL],
     },
     {
       what: "a renamed sheet",
@@ -275,7 +335,7 @@ describe("results a checked file keeps (#4972)", () => {
       what: "a unit line added",
       after: book((sheet) => sheet.text("C1", "(thousands)")),
       kept: [],
-      asked: ALL,
+      asked: ["Plan", ...ALL],
     },
     {
       what: "a formula whose result another cell changed",
@@ -327,7 +387,7 @@ describe("results a checked file keeps (#4972)", () => {
       what: "an edited line",
       after: [{ ...trips, lines: [KESTREL, "Heron made 300 trips."] }, harbour],
       kept: [BERTHS],
-      asked: [KESTREL, "Heron made 300 trips."],
+      asked: ["Trips", KESTREL, "Heron made 300 trips."],
     },
     {
       what: "a line moved to another slide",
@@ -336,7 +396,7 @@ describe("results a checked file keeps (#4972)", () => {
         { ...harbour, lines: [BERTHS, KESTREL] },
       ],
       kept: [],
-      asked: [HERON, BERTHS, KESTREL],
+      asked: ["Trips", HERON, "Harbour", BERTHS, KESTREL],
     },
     {
       what: "a slide added above and the others swapped",
@@ -354,7 +414,7 @@ describe("results a checked file keeps (#4972)", () => {
       what: "speaker notes added",
       after: [trips, { ...harbour, notes: ["Said twice."] }],
       kept: [KESTREL, HERON],
-      asked: [BERTHS, "Said twice."],
+      asked: ["Harbour", BERTHS, "Said twice."],
     },
     {
       what: "a slide copied",
@@ -434,6 +494,228 @@ describe("results a checked file keeps (#4972)", () => {
       "200: supported",
       "300: supported",
     ]);
+  }, 60_000);
+
+  // protects=#4972: a new version takes the newest results the file has, whichever version they were checked on; fails_when=a result kept earlier is put over one the User's AI gave since
+  test("a version put back and checked again gives the next one its results", async () => {
+    const first = sheets({ Plan: ROWS });
+    await begin("Plan.xlsx", first);
+    await save("Plan.xlsx", sheets({ Plan: [...ROWS.slice(0, 2), ["Dunlin", 998]] }));
+    expect(await resultsOf("Plan.xlsx")).toEqual(["100: supported", "200: supported"]);
+    await putBack("Plan.xlsx", first);
+    verdictOf = (text) => (text === "200" ? "contradicted" : undefined);
+    await check("Plan.xlsx", true);
+    verdictOf = () => undefined;
+    await save("Plan.xlsx", sheets({ Plan: [["Kestrel", 101], ...ROWS.slice(1)] }));
+    expect(await resultsOf("Plan.xlsx")).toEqual(["200: contradicted", "999: contradicted"]);
+    expect(await check("Plan.xlsx")).toEqual(["101"]);
+  }, 60_000);
+
+  const wordPage = (...lines: string[]) =>
+    wordFile({
+      body: lines
+        .map((each) =>
+          each.startsWith("# ") ? paragraph(each.slice(2), { style: "Heading1" }) : paragraph(each),
+        )
+        .join(""),
+    });
+
+  // protects=#4972: a line found to make no claim is asked about again once what it is read with changes, as a result is; fails_when=a line that says something else now, by its slide, its heading or the line above it, stays left out unasked
+  test.each<{ what: string; name: string; before: Buffer; after: Buffer; asked: string[] }>([
+    {
+      what: "a slide's title",
+      name: "Deck.pptx",
+      before: plainDeck([
+        { title: "Notes", lines: ["It rose sharply.", "Kestrel made 100 trips."] },
+      ]),
+      after: plainDeck([
+        {
+          title: "Trips rose from 100 to 200",
+          lines: ["It rose sharply.", "Kestrel made 100 trips."],
+        },
+      ]),
+      asked: ["Trips rose from 100 to 200", "It rose sharply.", "Kestrel made 100 trips."],
+    },
+    {
+      what: "the sentence before it",
+      name: "Plan.docx",
+      before: wordPage("Kestrel ran 100 trips. That is half the figure above."),
+      after: wordPage("Kestrel ran 300 trips. That is half the figure above."),
+      asked: ["Kestrel ran 300 trips.", "That is half the figure above."],
+    },
+    {
+      what: "the paragraph above it",
+      name: "Plan.docx",
+      before: wordPage("Kestrel ran 100 trips.", "That is half the figure above.", "A quiet year."),
+      after: wordPage("Kestrel ran 300 trips.", "That is half the figure above.", "A quiet year."),
+      asked: ["Kestrel ran 300 trips.", "That is half the figure above."],
+    },
+    {
+      what: "the heading of one of two that say the same",
+      name: "Plan.docx",
+      before: wordPage("# 2024", "It rose.", "# 2025", "It rose.", "A quiet year."),
+      after: wordPage("# 2024", "It rose.", "# 2026", "It rose.", "A quiet year."),
+      asked: ["It rose.", "2026", "A quiet year."],
+    },
+  ])(
+    "a line left out, and $what changed",
+    async ({ name, before, after, asked }) => {
+      await begin(name, before);
+      await save(name, after);
+      expect(await check(name)).toEqual(asked);
+    },
+    60_000,
+  );
+
+  const TWINS: [string, number][] = [
+    ["Heron", 200],
+    ["Kestrel", 100],
+    ["Heron", 200],
+  ];
+  // protects=#4972: of rows that read the same with different results, none takes another's once one of them is gone or moved; fails_when=the row left over shows the result of the one deleted
+  test.each<{
+    what: string;
+    before: [string, number][];
+    after: [string, number][];
+    kept: string[];
+  }>([
+    {
+      what: "the first gone",
+      before: TWINS,
+      after: TWINS.slice(1),
+      kept: ["100: supported"],
+    },
+    {
+      what: "the first gone, right above the other",
+      before: [["Heron", 200], ...ROWS.slice(1, 2), ["Kestrel", 100]],
+      after: [
+        ["Heron", 200],
+        ["Kestrel", 100],
+      ],
+      kept: ["100: supported"],
+    },
+    {
+      what: "both where they were",
+      before: TWINS,
+      after: [
+        ["Heron", 200],
+        ["Kestrel", 101],
+        ["Heron", 200],
+      ],
+      kept: ["200: contradicted", "200: supported"],
+    },
+  ])(
+    "two rows that read the same, $what",
+    async ({ before, after, kept }) => {
+      let heard = 0;
+      verdictOf = (text) => {
+        if (text !== "200") return undefined;
+        return heard++ === 0 ? "contradicted" : "supported";
+      };
+      await begin("Plan.xlsx", sheets({ Plan: before }));
+      expect((await resultsOf("Plan.xlsx")).filter((each) => each.startsWith("200"))).toEqual([
+        "200: contradicted",
+        "200: supported",
+      ]);
+      await save("Plan.xlsx", sheets({ Plan: after }));
+      expect(await resultsOf("Plan.xlsx")).toEqual(kept);
+    },
+    60_000,
+  );
+
+  // protects=#4972: of the checks a look at an edited file makes, only the newest version's is stored, beside each the User ran; fails_when=every save of a large sheet adds a whole check to the disk, or one the User ran is removed
+  test("a file edited many times stores one check more than the User ran", async () => {
+    const version = (trips: number) =>
+      sheets({
+        Plan: [
+          ["Kestrel", 100],
+          ["Heron", trips],
+        ],
+      });
+    await begin("Plan.xlsx", version(200));
+    const [ran] = storedChecks();
+    for (const trips of [201, 202, 203]) await save("Plan.xlsx", version(trips));
+    const now = (await fileNamed("Plan.xlsx")).contentHash;
+    expect(storedChecks()).toEqual([ran, { version: now, bytes: expect.any(Number) }]);
+    expect(await resultsOf("Plan.xlsx")).toEqual(["100: supported"]);
+
+    expect(await check("Plan.xlsx")).toEqual(["203"]);
+    await save("Plan.xlsx", version(204));
+    await save("Plan.xlsx", version(205));
+    expect(storedChecks().map(({ version }) => version)).toEqual([
+      ran?.version,
+      now,
+      (await fileNamed("Plan.xlsx")).contentHash,
+    ]);
+    expect(await resultsOf("Plan.xlsx")).toEqual(["100: supported"]);
+  }, 60_000);
+
+  // protects=#4972: a version with nothing left to ask still counts as checked by the User once they press Check on it; fails_when=the check they pressed is removed when the file changes again
+  test("a kept check the User pressed Check on stays", async () => {
+    await begin("Plan.xlsx", sheets({ Plan: ROWS }));
+    await save("Plan.xlsx", sheets({ Plan: ROWS.slice(0, 2) }));
+    const pressed = (await fileNamed("Plan.xlsx")).contentHash;
+    expect(await check("Plan.xlsx")).toEqual([]);
+    await save("Plan.xlsx", sheets({ Plan: ROWS.slice(0, 1) }));
+    expect(storedChecks().map(({ version }) => version)).toContain(pressed);
+  }, 60_000);
+
+  // protects=#4972: a line that has a result keeps its own, also where an older one would reach it by how its row reads; fails_when=results carried from an earlier version replace newer ones
+  test("a line's own result is never replaced by a carried one", async () => {
+    await begin("Plan.xlsx", sheets({ Plan: ROWS }));
+    const { id } = await fileNamed("Plan.xlsx");
+    const older = await connectToFileCheck(core, id);
+    verdictOf = (text) => (text === "200" ? "contradicted" : undefined);
+    await save("Plan.xlsx", sheets({ Plan: [["Puffin", 300], ...ROWS] }));
+    await check("Plan.xlsx", true);
+    const newer = await connectToFileCheck(core, id);
+    const docs = new Map([older, newer].map((each) => [each.targetId, each.doc]));
+    const docOf = (target: string) => {
+      const doc = docs.get(target);
+      if (!doc) throw new Error(`No ${target}.`);
+      return doc;
+    };
+    const read = <T>(target: string, look: (blocks: Y.XmlFragment) => T) =>
+      look(docOf(target).getXmlFragment(MIND_CONTENT_FIELD));
+    const readSettings = <T>(target: string, look: (settings: Y.Map<unknown>) => T) =>
+      look(docOf(target).getMap(MIND_SETTINGS_FIELD));
+    const states = () => markedSentences(newer.blocks).map(({ check }) => check.state);
+    const own = states();
+    expect(own).toEqual(["supported", "supported", "contradicted", "contradicted"]);
+    carryChecks(
+      {
+        content: { read, edit: read, readSettings, editSettings: readSettings },
+        now: () => new Date(),
+      },
+      older.targetId,
+      newer.targetId,
+    );
+    expect(states()).toEqual(own);
+  }, 60_000);
+
+  // protects=#4972: a file changed again while a version is looked at keeps results on the newest alone; fails_when=a look at a version the Library no longer holds makes it a check
+  test("a version that is no longer the file's keeps nothing", async () => {
+    await begin("Plan.xlsx", sheets({ Plan: ROWS }));
+    const { id } = await fileNamed("Plan.xlsx");
+    const version = async (trips: number) => {
+      await putBack(
+        "Plan.xlsx",
+        sheets({
+          Plan: [
+            ["Kestrel", 100],
+            ["Heron", trips],
+          ],
+        }),
+      );
+      return (await fileNamed("Plan.xlsx")).contentHash;
+    };
+    const passed = await version(201);
+    await version(202);
+    const item = { kind: "file", documentId: id, contentHash: passed } as const;
+    expect(await core.readCheckDoc(item)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await core.readCheckDoc(item)).toBeNull();
+    expect(storedChecks()).toHaveLength(1);
   }, 60_000);
 
   // protects=#4972: a file never checked has no check until the User asks for one; fails_when=looking at a file makes its check

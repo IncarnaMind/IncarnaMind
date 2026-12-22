@@ -32,9 +32,10 @@ import * as inConversation from "./askedInConversation";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
 import { hydrateEarlyCheck } from "./earlyChecks";
-import { afterCheckDocRefresh, notifyOwnCheckSettled } from "./fileCheckStore";
+import { afterCheckDocRefresh } from "./fileCheckStore";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
+import { notifyOwnCheckSettled } from "./ownCheckSettled";
 import { useEmptyScopeLine } from "./scopeDocuments";
 import { useAppStore } from "./store";
 
@@ -195,6 +196,17 @@ function forgetChecks({ chatReadiness }: { chatReadiness: ChatReadiness | null }
   }
 }
 
+/** The run `now` was when it started, as it is by now; null once another took its place. */
+const sameRun = (key: string, now: AgentAsked) => (): AgentAsked | null => {
+  const current = useAgentAsked.getState().byKey[key];
+  return current &&
+    current.background === now.background &&
+    current.agent.id === now.agent.id &&
+    current.at === now.at
+    ? current
+    : null;
+};
+
 /** A check run in the background ended: landed or stopped, the line goes; unkept or failed, it says why. */
 function ended(end: OwnAiCheckEnd): void {
   ownCheckEventSeq += 1;
@@ -205,15 +217,7 @@ function ended(end: OwnAiCheckEnd): void {
     afterCheckDocRefresh(end.mindId, () => {});
     return;
   }
-  const currentRun = () => {
-    const current = useAgentAsked.getState().byKey[key];
-    return current &&
-      current.background === true &&
-      current.agent.id === end.pairingId &&
-      current.at === now.at
-      ? current
-      : null;
-  };
+  const currentRun = sameRun(key, now);
   afterCheckDocRefresh(
     end.mindId,
     () => {
@@ -241,16 +245,11 @@ function ended(end: OwnAiCheckEnd): void {
 function heardAskedCheckEnded(end: AskedCheckEnd): void {
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
-  if (!now || now.background || now.agent.id !== end.pairingId) return;
-  const currentRun = () => {
-    const current = useAgentAsked.getState().byKey[key];
-    return current &&
-      !current.background &&
-      current.agent.id === end.pairingId &&
-      current.at === now.at
-      ? current
-      : null;
-  };
+  if (!now || now.background || now.agent.id !== end.pairingId) {
+    afterCheckDocRefresh(end.mindId, () => {});
+    return;
+  }
+  const currentRun = sameRun(key, now);
   afterCheckDocRefresh(
     end.mindId,
     () => {

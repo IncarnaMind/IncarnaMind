@@ -1454,32 +1454,37 @@ export const workbookReadByRows = (record: string): string[] =>
     .slice(1)
     .filter((row) => row !== "");
 
-function rowNeighboursFor(item: IndexedItem): string {
+/** Which cells of a row are given beside one of its figures: its words, and what period or scale it is in. */
+function cellsBesideFigure({ cells }: WorkbookRowInput, headings: readonly string[]): boolean[] {
+  const headerless = headings.every((heading) => heading.trim() === "");
+  return cells.map(
+    (each, col) =>
+      headerless ||
+      col === 0 ||
+      !isNumericCell(each) ||
+      isWorkbookPeriodOrScaleCell(each.text, headings[col] ?? ""),
+  );
+}
+
+function rowNeighboursFor(item: IndexedItem, besideFigure: readonly boolean[]): string {
   const selfNumeric = isNumericCell(item.cell);
-  const headerless = item.table.headings.every((heading) => heading.trim() === "");
   const parts: string[] = [];
   item.row.cells.forEach((each, col) => {
     if (col === item.column || each.text === "") return;
+    if (selfNumeric && !besideFigure[col]) return;
     const heading = item.table.headings[col] ?? "";
-    if (!headerless && selfNumeric && isNumericCell(each) && col !== 0) {
-      if (!isWorkbookPeriodOrScaleCell(each.text, heading)) return;
-    }
     parts.push(`${col}:${heading}=${each.text}`);
   });
   return truncateUtf8Bytes(parts.join(" | "), MAX_ROW_UTF8_BYTES);
 }
 
-function rowTextFor(item: IndexedItem): string {
+function rowTextFor(item: IndexedItem, besideFigure: readonly boolean[]): string {
   const selfNumeric = isNumericCell(item.cell);
-  const headerless = item.table.headings.every((heading) => heading.trim() === "");
   const parts: string[] = [];
   item.row.cells.forEach((each, col) => {
     if (each.text === "") return;
-    const rawHeading = item.table.headings[col] ?? "";
-    if (col !== item.column && !headerless && selfNumeric && isNumericCell(each) && col !== 0) {
-      if (!isWorkbookPeriodOrScaleCell(each.text, rawHeading)) return;
-    }
-    const heading = formatWorkbookColumnHeading(rawHeading);
+    if (col !== item.column && selfNumeric && !besideFigure[col]) return;
+    const heading = formatWorkbookColumnHeading(item.table.headings[col] ?? "");
     parts.push(heading ? `${heading}: ${each.text}` : each.text);
   });
   const body = parts.join(" | ");
@@ -1570,6 +1575,7 @@ function buildSheetFramingIndex(
 
 function computeItemBasis(
   item: IndexedItem,
+  besideFigure: readonly boolean[],
   ownFramingHash: string,
   coverHash: string,
 ): { claim: string; localContext: string; basisHash: string; rowText: string } {
@@ -1579,10 +1585,10 @@ function computeItemBasis(
   const fullCellText = item.cell.text;
   const cellLine = fullCellText !== trimmedSentence ? `Cell: ${fullCellText}` : "";
   const occLine = item.sentenceIndex > 0 ? `#${item.sentenceIndex}` : "";
-  const neighbours = rowNeighboursFor(item);
+  const neighbours = rowNeighboursFor(item, besideFigure);
   const localContext = [cellLine, occLine, item.frame, neighbours].filter(Boolean).join("\n\n");
   // The row as the agent is given it: each is cut to the row budget at its own place (#3974).
-  const rowText = rowTextFor(item);
+  const rowText = rowTextFor(item, besideFigure);
   const basisHash = workbookFingerprint(
     claim,
     [localContext, rowText, ownFramingHash, coverHash].filter(Boolean).join("\n\n"),
@@ -1594,7 +1600,7 @@ function computeItemBasis(
 type SkipMatcher = (basis: ItemBasis) => readonly string[];
 
 /** A sheet's lines without what a row put in or taken out elsewhere on it changes. */
-const unnumbered = (text: string): string =>
+export const unnumbered = (text: string): string =>
   text
     .split("\n")
     .filter((line) => !OMITTED_ROWS_FOOTER.test(line))
@@ -1660,10 +1666,12 @@ export function workbookBases(
             )
           : framingIndex.allHash;
       const excludedRow = indexedRow.isFramingRow ? indexedRow : null;
+      const besideFigure = cellsBesideFigure(indexedRow.row, tableInfo.table.headings);
 
       for (const item of indexedRow.items) {
         const { claim, localContext, basisHash, rowText } = computeItemBasis(
           item,
+          besideFigure,
           ownFramingHash,
           coverHash,
         );

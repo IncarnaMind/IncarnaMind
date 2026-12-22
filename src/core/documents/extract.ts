@@ -388,9 +388,9 @@ async function readFigure(
 const MAX_PICTURE_PIXELS = 50_000_000;
 
 /** A footnote's mark is set clearly smaller than its line, and raised above its baseline (#2474). */
-const MARK_SIZE = 0.85;
+const MARK_SIZE = 0.8;
 const MARK_RAISE = 0.25;
-const MARK_FOLLOWS = /[\p{Nd})）%.!?。！？]["'”’」』]?$/u;
+const MARK_AFTER_NUMBER = /[\p{Nd})）%]$/u;
 const ALL_DIGITS = /^\d+$/;
 
 function printedLines(items: readonly object[]): PrintedLine[] {
@@ -429,7 +429,7 @@ function printedLines(items: readonly object[]): PrintedLine[] {
       ALL_DIGITS.test(placed.str.trim()) &&
       placed.fontSize <= size * MARK_SIZE &&
       placed.baseline - baseline >= placed.size * MARK_RAISE &&
-      MARK_FOLLOWS.test(text);
+      MARK_AFTER_NUMBER.test(text);
     text += mark ? shiftedDigits(read, true) : read;
     // A line set at an angle has no edges to compare, but its size still tells a heading from the
     // text under it, so only the edges are left out.

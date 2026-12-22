@@ -9,11 +9,15 @@ import { COMPACT_AFTER_UPDATES, type YjsUpdateStore } from "../../storage/yjsUpd
 
 export const EMPTY_CHECK_DOC = new Uint8Array(0);
 
-/** How many check documents stay decoded in memory between reads. */
+/**
+ * How many check documents stay decoded in memory between reads: one per item, the version read
+ * last, as a large sheet's takes hundreds of MB (#4972).
+ */
 export const KEPT_CHECK_DOCS = 16;
 
 interface LoadedCheck {
   doc: Y.Doc;
+  item: string;
   storedRows: number;
   hasLegacyDoc: boolean;
   pending: Uint8Array[];
@@ -25,6 +29,8 @@ export interface FileCheckDocStoreOptions<Check extends { id: string }> {
   now(): string;
   required(targetId: string): Check;
   idOf(targetId: string): string | null;
+  /** What the check is a version's of. */
+  itemOf(check: Check): string;
   onSaved(check: Check, at: string): void;
   onGone(checkId: string): void;
 }
@@ -39,6 +45,9 @@ export function createFileCheckDocs<Check extends { id: string }>(
     { depth: number; dirty: { check: Check; entry: LoadedCheck } | null }
   >();
 
+  /** Checks kept decoded beside a newer version's, by how many hold each. */
+  const held = new Map<string, number>();
+
   const drop = (id: string) => {
     const open = batches.get(id);
     if (open) open.dirty = null;
@@ -47,9 +56,10 @@ export function createFileCheckDocs<Check extends { id: string }>(
   };
 
   const evict = () => {
+    const lastRead = new Map([...docs].map(([id, { item }]) => [item, id]));
     for (const [id, old] of docs) {
-      if (docs.size <= KEPT_CHECK_DOCS) break;
-      if (batches.has(id)) continue;
+      if (docs.size <= KEPT_CHECK_DOCS && lastRead.get(old.item) === id) continue;
+      if (batches.has(id) || held.has(id)) continue;
       old.doc.destroy();
       docs.delete(id);
     }
@@ -67,6 +77,7 @@ export function createFileCheckDocs<Check extends { id: string }>(
     const { doc, rows } = updateStore.load(check.id, { baseline: legacy });
     const entry: LoadedCheck = {
       doc,
+      item: options.itemOf(check),
       storedRows: rows,
       hasLegacyDoc: legacy !== null,
       pending: [],
@@ -134,13 +145,13 @@ export function createFileCheckDocs<Check extends { id: string }>(
   return {
     docOf: (targetId: string): Y.Doc => load(options.required(targetId)).doc,
 
-    edit<T>(targetId: string, change: (doc: Y.Doc) => T): T {
+    edit<T>(targetId: string, change: (doc: Y.Doc, transaction: Y.Transaction) => T): T {
       const check = options.required(targetId);
       const entry = load(check);
       const before = entry.pending.length;
       let result: T;
       try {
-        result = entry.doc.transact(() => change(entry.doc));
+        result = entry.doc.transact((transaction) => change(entry.doc, transaction));
       } catch (error) {
         if (entry.pending.length > before) drop(check.id);
         throw error;
@@ -187,6 +198,22 @@ export function createFileCheckDocs<Check extends { id: string }>(
     },
 
     drop,
+
+    /** Keeps a check decoded, whichever version of its item is read meanwhile, until released. */
+    hold(targetId: string): () => void {
+      const id = options.idOf(targetId);
+      if (id === null) return () => {};
+      held.set(id, (held.get(id) ?? 0) + 1);
+      let holding = true;
+      return () => {
+        if (!holding) return;
+        holding = false;
+        const others = (held.get(id) ?? 1) - 1;
+        if (others > 0) held.set(id, others);
+        else held.delete(id);
+        evict();
+      };
+    },
 
     close() {
       for (const entry of docs.values()) entry.doc.destroy();

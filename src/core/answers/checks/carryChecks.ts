@@ -43,6 +43,18 @@ function marksByElement(blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, Mark[]
 const markOn = (marks: ReadonlyMap<Y.XmlElement, Mark[]>, line: SelectedSentence) =>
   marks.get(line.element)?.find((mark) => mark.from < line.to && mark.to > line.from);
 
+/** Whether what reads the same was found the same: else which line had which is not known for sure. */
+const agree = (checks: readonly ClaimCheckAttributes[]): boolean =>
+  checks.every(({ state }) => state === checks[0]?.state);
+
+const counted = (values: Iterable<string | undefined>): ReadonlyMap<string, number> => {
+  const counts = new Map<string, number>();
+  for (const value of values) {
+    if (value !== undefined) counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return counts;
+};
+
 const itemKeyOf = ({ blockId, occurrence, text }: SelectedSentence) =>
   workbookItemKey(blockId, occurrence, text);
 
@@ -52,7 +64,7 @@ function readingsOf(blocks: Y.XmlFragment, verification: Verification) {
   const marks = marksByElement(blocks);
   const landed = new Map<string, ClaimCheckAttributes[]>();
   const skipped = new Set<string>();
-  for (const sentence of everySentence(blocks, { headings: true })) {
+  for (const sentence of everySentence(blocks, { headings: true, figures: false })) {
     const item = basis.items.get(itemKeyOf(sentence));
     if (!item) continue;
     if (item.skipped) skipped.add(item.readsAs());
@@ -73,7 +85,8 @@ function readingsOf(blocks: Y.XmlFragment, verification: Verification) {
  * again. Whether each result still stands is the check's to decide (`readingOf`), as it decides
  * for Check this Note. A line that has a result keeps its own. A workbook's figure whose row has
  * moved takes its result by how it reads (`readsAs`, #4972), and then stands on the sheet as the new
- * version has it. Returns how many took one.
+ * version has it. Lines that read the same with different results keep them only where they are,
+ * all of them still there. Returns how many took one.
  */
 export function carryChecks(
   { content, now }: CarryOptions,
@@ -141,17 +154,48 @@ export function carryChecks(
       markSentence(sentence.element, sentence.from, sentence.to, { ...check, id: randomUUID() });
       count++;
     };
-    for (const sentence of everySentence(blocks, { headings: true })) {
-      const judged = judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
+    const lines = everySentence(blocks, { headings: true, figures: !resolvedTo }).map(
+      (sentence) => ({
+        sentence,
+        judged: judgedWithOf(sentence, to, undefined, resolvedTo, tableCache),
+      }),
+    );
+    const readingOf = (sentence: SelectedSentence) =>
+      resolvedTo?.items.get(itemKeyOf(sentence))?.readsAs();
+    const unsure = [...(byReading?.landed ?? [])].filter(([, checks]) => !agree(checks));
+    const readings = new Map(
+      unsure.length > 0
+        ? lines.map(({ sentence }) => [sentence, readingOf(sentence)] as const)
+        : [],
+    );
+    const now = counted(readings.values());
+    const inPlace = counted(
+      lines.map(({ sentence, judged }) =>
+        landed.has(judged) ? readings.get(sentence) : undefined,
+      ),
+    );
+    const mixedUp = new Set(
+      unsure.flatMap(([reading, { length }]) =>
+        now.get(reading) === length && inPlace.get(reading) === length ? [] : [reading],
+      ),
+    );
+    const framed = counted(lines.map(({ judged }) => judged));
+    for (const { sentence, judged } of lines) {
       const at = taken.get(judged) ?? 0;
-      const check = landed.get(judged)?.[at];
-      if (check) {
+      const checks = landed.get(judged) ?? [];
+      const check = checks[at];
+      const reading = readings.get(sentence);
+      const sure =
+        (agree(checks) || framed.get(judged) === checks.length) &&
+        (reading === undefined || !mixedUp.has(reading));
+      if (check && sure) {
         taken.set(judged, at + 1);
         take(sentence, check);
       } else unmatched.push(sentence);
     }
     const moved = new Map<string, ClaimCheckAttributes[]>();
     for (const [reading, checks] of byReading?.landed ?? []) {
+      if (!agree(checks)) continue;
       const left = checks.filter(({ id }) => !passedOver.has(id));
       if (left.length > 0) moved.set(reading, left);
     }

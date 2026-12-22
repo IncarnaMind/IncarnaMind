@@ -5,14 +5,8 @@ import type { PagePart } from "../../documents/extract";
 import { findTables, scannedRows, type TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
 import { type DocumentPage, type PageParagraph, pageParagraphs } from "./claims";
-import {
-  contentsLines,
-  lastOfText,
-  overPage,
-  runningLines,
-  withoutContents,
-  withoutPageLines,
-} from "./pdfLines";
+import { withoutContents } from "./pdfContents";
+import { lastOfText, overPage, runningLines, withoutPageLines } from "./pdfLines";
 import { tableNode } from "./verifyTables";
 
 /** A Block the PDF's text makes, with the page of each of its rows (one for a paragraph). */
@@ -56,15 +50,16 @@ export function documentBlocks(
   scanned: ScannedText["pages"],
 ): DocumentBlock[] {
   const blocks: ReadBlock[] = [];
-  const listed = contentsLines(pages);
   const running = runningLines(pages);
-  for (const unit of pages) {
+  const read = pages.map((unit) => {
     const scan = scanned.find((each) => each.page === unit.page);
-    const read = tables.get(unit.page) ??
+    const parts = tables.get(unit.page) ??
       (scan && scannedParts(scan)) ?? [{ kind: "text" as const, text: unit.text }];
-    const parts = withoutPageLines(read, unit, running).flatMap(
-      (part) => withoutContents(part, unit, listed) ?? [],
-    );
+    return withoutPageLines(parts, unit, running);
+  });
+  const partsOf = withoutContents(pages, read);
+  for (const [at, unit] of pages.entries()) {
+    const parts = partsOf[at] ?? [];
     const whole = parts.flatMap((part) => (part.kind === "text" ? [part.text] : [])).join("\n");
     const startsAt = blocks.length;
     parts.forEach((part, index) => {

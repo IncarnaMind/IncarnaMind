@@ -220,6 +220,7 @@ const {
     ask: { agent: AgentPairing; count: number };
     primary: boolean;
     disabled: boolean;
+    corrections?: boolean;
     onAsked(): void;
   }>;
   useAskAll(

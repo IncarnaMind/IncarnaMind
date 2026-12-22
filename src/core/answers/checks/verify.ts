@@ -115,7 +115,6 @@ import {
   type VerifyUnitsOptions,
 } from "./verifyUnits";
 import {
-  cellBlockId,
   checkFormulas,
   type FormulaCheck,
   parseRange,
@@ -127,6 +126,7 @@ import {
   type TableRow,
   workbookOf,
 } from "./verifyWorkbook";
+import { cellBlockIds } from "./workbookCellIds";
 import { formulasToLookAt } from "./workbookFormulas";
 
 export type { MakeFileCheckInput, MakeFileCheckResult } from "./verifyUnits";
@@ -793,16 +793,15 @@ export function createVerify(options: VerifyOptions) {
       for (const { sheet, formulas, table } of checked) {
         const page = units.find((unit) => unit.label?.sheet === sheet.name)?.page ?? 1;
         sheetTexts[String(page)] = sheetText(sheet, range, formulas.worked);
-        const elements = [
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [
-              { type: "text", text: range ? `${sheet.name}!${rangeName(range)}` : sheet.name },
-            ],
-          },
-          table.node,
-        ].map((node) => createElement(node));
+        const heading = createElement({
+          type: "heading",
+          attrs: { level: 2 },
+          content: [
+            { type: "text", text: range ? `${sheet.name}!${rangeName(range)}` : sheet.name },
+          ],
+        });
+        const grid = createElement(table.node);
+        const elements = [heading, grid];
         blocks.insert(blocks.length, elements);
         for (const element of elements) {
           for (const each of [element, ...element.createTreeWalker(() => true)]) {
@@ -810,37 +809,31 @@ export function createVerify(options: VerifyOptions) {
             if (typeof id === "string") pages[id] = page;
           }
         }
-        const grid = elements[1];
+        const ids = cellBlockIds(grid, table);
         const idsOf = (pick: (row: TableRow) => number[]) =>
           table.rows.flatMap((row, at) =>
             pick(row).flatMap((column) => {
-              const id = grid && cellBlockId(grid, table, at, column);
+              const id = ids.cell(at, column);
               return id ? [id] : [];
             }),
           );
         formulaBlocks.push(...idsOf((row) => row.formulas));
         typedBlocks.push(...idsOf((row) => row.typed));
-        if (grid && table.headed && table.headerRow !== undefined) {
-          const headerRowEl = grid.toArray()[table.headerRowIndex ?? 0];
-          if (headerRowEl instanceof Y.XmlElement) {
-            const excelRow = table.headerRow;
-            table.columns.forEach((column, colIndex) => {
-              const cellEl = headerRowEl.toArray()[colIndex];
-              const para = cellEl instanceof Y.XmlElement ? cellEl.toArray()[0] : null;
-              const id =
-                para instanceof Y.XmlElement ? para.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-              if (typeof id === "string") cells[id] = `${sheet.name}!${cellName(excelRow, column)}`;
-            });
-          }
+        if (table.headed && table.headerRow !== undefined) {
+          const excelRow = table.headerRow;
+          table.columns.forEach((column, colIndex) => {
+            const id = ids.heading(colIndex);
+            if (id) cells[id] = `${sheet.name}!${cellName(excelRow, column)}`;
+          });
         }
         table.rows.forEach((row, at) => {
           table.columns.forEach((column, colIndex) => {
-            const id = grid && cellBlockId(grid, table, at, colIndex);
+            const id = ids.cell(at, colIndex);
             if (id) cells[id] = `${sheet.name}!${cellName(row.row, column)}`;
           });
         });
         const toLookAt = formulasToLookAt(
-          grid instanceof Y.XmlElement ? grid : undefined,
+          ids.cell,
           { sheet, table, formulas },
           leftOut,
           chosen.allSheets,

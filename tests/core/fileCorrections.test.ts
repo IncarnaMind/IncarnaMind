@@ -13,6 +13,12 @@ const WORDS = {
     wrong: "The ferry carried 421,000 passengers in 2025.",
     change: { replace: "421,000", with: "412,000" },
     missing: "Every freight van used the north ramp.",
+    broken: [
+      "Every freight van that crossed the river in the winter used the",
+      "north ramp, and the council paid for its repairs.",
+    ],
+    whole:
+      "1. Page 1\nNow: Every freight van that crossed the river in the winter used the north ramp, and the council paid for its repairs.\nNot found",
     right: "The harbour has 42 moorings.",
     facts: "The ferry carried 412,000 passengers in 2025. The harbour has 42 moorings.",
     heading: "Traffic",
@@ -39,6 +45,9 @@ const WORDS = {
     wrong: "2025年渡轮共运送旅客42.1万人次。",
     change: { replace: "42.1万", with: "41.2万" },
     missing: "所有货车都使用北侧坡道。",
+    broken: ["所有货车在整个冬季都使用北侧坡道，市政府在三月份", "支付了坡道的全部维修费用。"],
+    whole:
+      "1. 第 1 页\n原文：所有货车在整个冬季都使用北侧坡道，市政府在三月份支付了坡道的全部维修费用。\n未找到",
     right: "港口共有42个泊位。",
     facts: "2025年渡轮共运送旅客41.2万人次。港口共有42个泊位。",
     heading: "客运情况",
@@ -101,6 +110,15 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
     );
     const [first, second] = words.places.pdf;
     expect(text).toBe(words.corrections([first, second], words.notRead));
+  });
+
+  // protects=#4992: a sentence that runs over a page's end is copied whole, with the page it begins on; fails_when=half of it is copied, or the next page is named
+  test("a sentence over two pages stands whole, with its first page", async () => {
+    const pages = words.broken.map((line) =>
+      language === "en" ? { lines: [line] } : { chineseLines: [line] },
+    );
+    const text = await correctionsOf("Report.pdf", buildPdf(pages));
+    expect(text.split("\n\n").slice(1)).toEqual([words.whole]);
   });
 
   // protects=#4992: a deck's lines are found by their slide and a Word file's by the heading above; fails_when=a slide or a heading is missing or another's

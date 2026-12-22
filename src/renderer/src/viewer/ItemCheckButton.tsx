@@ -7,6 +7,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
+import { useChecks } from "../checks";
 import { buttonStyle } from "../components/ui";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
@@ -23,6 +24,7 @@ import type { FileCheckView } from "../fileCheck";
 import {
   type CheckedItem,
   readCheckDocNow,
+  readWaitingCheckDoc,
   useCheckDocUnreadable,
   useItemTarget,
 } from "../fileCheckStore";
@@ -86,6 +88,13 @@ export function ItemCheckButton({
   });
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
+  const tab = useCardPlace(targetId ?? key);
+  const sentenceCard = useChecks((state) => state.openClaim[tab] ?? null);
+  const cardOpen = open ? key : sentenceCard;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read each time another card opens, not for each new object of the same item
+  useEffect(() => {
+    if (cardOpen !== null) readWaitingCheckDoc(versionedItem);
+  }, [cardOpen]);
   const [retryingRead, setRetryingRead] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const lastShown = useRef<{ row: CheckRow; place: number } | null>(null);
@@ -289,7 +298,6 @@ export function ItemCheckButton({
     );
     return claim && counted.find((each) => each.checkId === claim.check.id);
   };
-  const tab = useCardPlace(targetId ?? key);
   const first = file && !unreadable ? firstToLook(file, t, language) : null;
   const openFirst = () => {
     if (!file || !first) return;

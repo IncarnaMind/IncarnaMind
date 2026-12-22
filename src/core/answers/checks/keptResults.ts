@@ -3,27 +3,25 @@
  * an edit doesn't touch: the check of the new version is made from its text, and each line that
  * reads as it did, with what it was checked with, takes its result over (`carryChecks`). Nothing is
  * asked of an AI; the next check asks about the rest.
+ *
+ * One such check is stored per file beside those the User ran, the newest version's: a large
+ * sheet's takes tens of MB, and all it holds is copied from a check that stays.
  */
-import type * as Y from "yjs";
-import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
-import { verificationOf } from "../../../shared/verification";
-import {
-  type Document,
-  MIND_CHECK_READ_FIELD,
-  MIND_CHECK_UNREAD_FIELD,
-  MIND_SETTINGS_FIELD,
-} from "../../api";
+import type { Document } from "../../api";
 import { NotFoundError } from "../../errors";
 import type { Logger } from "../../logger";
 import { LANDED } from "./carryChecks";
-import type { CheckContent, FileChecks } from "./fileChecks";
-import { markedSentences } from "./sentences";
-import { fileCheckLines } from "./standing";
+import { carryRun } from "./carryRun";
+import type { FileCheck, FileChecks } from "./fileChecks";
+import { newestCheckedAt } from "./newestCheck";
 import type { MakeFileCheckInput, MakeFileCheckResult } from "./verify";
 
 export interface KeptResultsOptions {
-  fileChecks: Pick<FileChecks, "find" | "ofDocuments" | "content">;
-  document(documentId: string): Document;
+  fileChecks: Pick<
+    FileChecks,
+    "find" | "ofDocuments" | "content" | "hold" | "isUntouched" | "setUntouched" | "removeUntouched"
+  >;
+  document(documentId: string): Pick<Document, "contentHash" | "kind">;
   checks: {
     makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
     /** Copies the results of one check's lines onto the lines of another that read the same. */
@@ -32,73 +30,74 @@ export interface KeptResultsOptions {
   log: Pick<Logger, "warn">;
 }
 
-/** The last run as the new version's: when it was, and what it found to make no claim or left out. */
-function carryRun(content: CheckContent, from: string, to: string): void {
-  const { run, records } = content.readSettings(from, (settings) => ({
-    run: readMindCheck(settings),
-    records: [MIND_CHECK_READ_FIELD, MIND_CHECK_UNREAD_FIELD].map(
-      (field) => [field, settings.doc?.getMap(field).toJSON() ?? {}] as const,
-    ),
-  }));
-  content.edit(to, (blocks: Y.XmlFragment) => {
-    const { doc } = blocks;
-    const verification = doc && verificationOf(doc);
-    if (!doc || !verification) return;
-    for (const [field, entries] of records) {
-      const map = doc.getMap(field);
-      for (const [key, value] of Object.entries(entries)) if (!map.has(key)) map.set(key, value);
-    }
-    if (!run) return;
-    const keys = new Set(
-      fileCheckLines(blocks, verification).flatMap(({ text, said }) => [
-        sentenceKey(text),
-        sentenceKey(said),
-      ]),
-    );
-    const here = (each: readonly string[] | undefined) =>
-      (each ?? []).filter((key) => keys.has(key));
-    const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
-    writeMindCheck(settings, {
-      ...run,
-      skipped: [...new Set([...(readMindCheck(settings)?.skipped ?? []), ...here(run.skipped)])],
-      unexamined: here(run.unexamined),
-      unchecked: here(run.unchecked),
-      uncheckedBlocks: [],
-    });
-  });
-}
-
 export function createKeptResults(options: KeptResultsOptions) {
   const { fileChecks } = options;
   const { content } = fileChecks;
   const going = new Map<string, Promise<void>>();
+  /** When each check's newest result landed, null with none, so its document is decoded once. */
+  const newestResults = new Map<string, { updatedAt: string; at: string | null }>();
 
-  const holdsResults = (targetId: string): boolean =>
-    content.read(targetId, (blocks) =>
-      markedSentences(blocks).some(
-        ({ check }) => LANDED.has(check.state) && check.judgedWith?.file !== undefined,
+  const newestResultOf = ({ targetId, updatedAt }: FileCheck): string | null => {
+    const known = newestResults.get(targetId);
+    if (known?.updatedAt === updatedAt) return known.at;
+    const at = content.read(targetId, (blocks) =>
+      newestCheckedAt(
+        blocks,
+        ({ state, judgedWith }) => LANDED.has(state) && judgedWith?.file !== undefined,
       ),
     );
+    newestResults.set(targetId, { updatedAt, at });
+    return at;
+  };
+
+  /** The check whose results are the newest; of two with the same, the one made last. */
+  const newestCheckOf = (checks: readonly FileCheck[]): FileCheck | null => {
+    let newest: { check: FileCheck; at: string; order: number } | null = null;
+    const bySaved = checks
+      .map((check, order) => ({ check, order }))
+      .sort((a, b) => (a.check.updatedAt < b.check.updatedAt ? 1 : -1));
+    for (const { check, order } of bySaved) {
+      // A result is saved no earlier than it landed, so no check saved before this one is newer.
+      if (newest && check.updatedAt < newest.at) break;
+      const at = newestResultOf(check);
+      if (at === null) continue;
+      if (!newest || at > newest.at || (at === newest.at && order < newest.order)) {
+        newest = { check, at, order };
+      }
+    }
+    return newest?.check ?? null;
+  };
 
   async function keep(documentId: string, contentHash: string): Promise<void> {
     const document = options.document(documentId);
     if (document.contentHash !== contentHash) return;
-    const before = fileChecks
-      .ofDocuments([documentId])
-      .find(({ targetId }) => holdsResults(targetId));
+    const earlier = fileChecks.ofDocuments([documentId]);
+    const before = newestCheckOf(earlier);
     if (!before) return;
-    const made = await options.checks.makeCheck({
-      documentId,
-      contentHash,
-      ...(document.kind === "xlsx" && { allSheets: true }),
-    });
-    if (!made.ok) return;
-    const carry = () => {
-      options.checks.carryChecks(before.targetId, made.targetId);
-      carryRun(content, before.targetId, made.targetId);
-    };
-    if (content.batch) content.batch(made.targetId, carry);
-    else carry();
+    const release = fileChecks.hold(before.targetId);
+    try {
+      const made = await options.checks.makeCheck({
+        documentId,
+        contentHash,
+        ...(document.kind === "xlsx" && { allSheets: true }),
+      });
+      if (!made.ok) return;
+      const carry = () => {
+        options.checks.carryChecks(before.targetId, made.targetId);
+        carryRun(content, before.targetId, made.targetId);
+        if (!made.adopted) fileChecks.setUntouched(made.targetId);
+      };
+      if (content.batch) content.batch(made.targetId, carry);
+      else carry();
+      // Each keep removes the one before, so only the check made last can still be one.
+      const last = earlier[0];
+      if (last && fileChecks.isUntouched(last.targetId)) {
+        fileChecks.removeUntouched(last.targetId);
+        newestResults.delete(last.targetId);
+      }
+    } finally {
+      release();
+    }
   }
 
   /**
