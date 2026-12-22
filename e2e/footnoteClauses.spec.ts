@@ -30,6 +30,9 @@ async function screenshot(target: Page | Locator, name: string): Promise<void> {
 const paragraph = (...children: MindChild[]) =>
   mindNode("paragraph", { id: randomUUID() }, children);
 
+const footnoteNode = (body: string) =>
+  mindNode("footnote", { id: randomUUID(), endnote: false }, [body]);
+
 const CONTRACT = "软件开发服务合同";
 const CONTRACT_FILE = resolve(__dirname, `../resources/examples/contracts/zh-CN/${CONTRACT}.docx`);
 
@@ -92,7 +95,8 @@ test("two clauses of a Word contract, one cited twice, are two footnotes in the 
     const update = blocksUpdate([
       paragraph("乙方开发门店订货小程序", citation(cited.scope), "。"),
       paragraph("双方负有保密义务", citation(cited.secrecy), "。"),
-      paragraph("软件包括三个模块", citation(cited.scope), "。"),
+      // The Note lists its Citations at its foot once it holds a footnote of the User's own.
+      paragraph("软件包括三个模块", citation(cited.scope), footnoteNode("已与法务核对。"), "。"),
     ]);
     await window.evaluate(
       ([id, bytes]) =>
