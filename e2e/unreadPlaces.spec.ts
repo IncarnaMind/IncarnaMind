@@ -31,7 +31,9 @@ const CASES = [
     after: " passengers in 2025.",
     filler: "The harbour office is open on weekdays.",
     box: "Tolls rose 3% in May.",
+    form: "The harbour master is ",
     prompt: "[name]",
+    stop: ".",
     places: "1 text box and 1 content control",
   },
   {
@@ -41,7 +43,9 @@ const CASES = [
     after: "人次。",
     filler: "港务处工作日照常办公。",
     box: "5月过路费上涨3%。",
+    form: "港务长是",
     prompt: "［姓名］",
+    stop: "。",
     places: "1 个文本框和 1 个内容控件",
   },
 ] as const;
@@ -84,7 +88,7 @@ for (const words of CASES) {
           ...Array.from({ length: 60 }, () => paragraph(words.filler)),
           paragraph(textBox([words.box])),
           paragraph(
-            `<w:sdt><w:sdtPr><w:showingPlcHdr/><w:text/></w:sdtPr><w:sdtContent>${run(words.prompt)}</w:sdtContent></w:sdt>`,
+            `${run(words.form)}<w:sdt><w:sdtPr><w:showingPlcHdr/><w:text/></w:sdtPr><w:sdtContent>${run(words.prompt)}</w:sdtContent></w:sdt>${run(words.stop)}`,
           ),
         ].join(""),
       }),
