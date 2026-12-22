@@ -1,6 +1,6 @@
 /**
- * A check reads a Word file's tracked changes as if accepted (#4978): inserted words in, deleted
- * words out, in the file and in the Note made from it, with each result and comment on its sentence.
+ * A check reads a Word file's tracked changes as if accepted, and what its content controls hold
+ * (#4978): in the file and in the Note made from it, each result and comment on its sentence.
  */
 import { beforeAll, describe, expect, test } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
@@ -23,12 +23,15 @@ const CASES = {
     added: "Two more piers open next year.",
     kept: "The quay was rebuilt in 2024.",
     row: ["Spring", "120", "142"],
+    held: ["The harbour office answers within 5 days.", "Letters are kept for a year."],
     sentences: [
       "Dredging took 38.6% of annual spend.",
       "Tolls rose in May by 3% The pier stays open.",
       "Two more piers open next year.",
       "The quay was rebuilt in 2024.",
       "Spring — 142",
+      "The harbour office answers within 5 days.",
+      "Letters are kept for a year.",
     ],
   },
   "zh-CN": {
@@ -38,12 +41,15 @@ const CASES = {
     added: "明年还将新开两座码头。",
     kept: "码头于2024年重建。",
     row: ["春季", "120", "142"],
+    held: ["港务处在5天内答复来信。", "信件保存一年。"],
     sentences: [
       "疏浚占年度支出的38.6%。",
       "过路费五月上涨3%，码头照常开放。",
       "明年还将新开两座码头。",
       "码头于2024年重建。",
       "春季 — 142",
+      "港务处在5天内答复来信。",
+      "信件保存一年。",
     ],
   },
 } as const;
@@ -55,7 +61,7 @@ describe("a check of a Word file with tracked changes", () => {
 
   // protects=a sentence is asked, counted and commented on as it reads with the file's tracked changes accepted, a figure or a full stop they change included, in the file and in the Note made from it (#4978); fails_when=deleted words are asked, a sentence is cut where a change starts, the Note's results differ from the file's, or a comment stands on other words
   test.each(["en", "zh-CN"] as const)("reads them as accepted, %s", async (language) => {
-    const { figure, joined, gone, added, kept, row, sentences } = CASES[language];
+    const { figure, joined, gone, added, kept, row, held, sentences } = CASES[language];
     const { core, files, coast, checked, asked } = await checkedFilesCore(
       sentences.join("\n\n"),
       () => "contradicted",
@@ -73,6 +79,7 @@ describe("a check of a Word file with tracked changes", () => {
             wholeParagraph("ins", 7, added),
             paragraph(`${del(9, gone)}${run(kept)}`),
             table([[row[0], `${del(10, row[1])}${ins(11, row[2])}`]]),
+            `<w:sdt><w:sdtPr/><w:sdtContent>${paragraph(held[0])}${paragraph(held[1])}</w:sdtContent></w:sdt>`,
           ].join(""),
         }),
       ),
@@ -101,6 +108,8 @@ describe("a check of a Word file with tracked changes", () => {
       [...on.matchAll(/<w:t[ >][^<]*?>?([^<>]*)<\/w:t>/gu)].map((m) => m[1]).join(""),
     );
     expect(commented).toEqual(sentences.map((text) => text.replace(" — ", "")));
+    const [, inControl = ""] = /<w:sdtContent>(.*)<\/w:sdtContent>/su.exec(xml) ?? [];
+    expect(inControl.match(/<w:commentRange(?:Start|End) /gu)).toHaveLength(4);
     expect(xml.match(/<w:ins /gu)).toHaveLength(5);
     expect(xml.match(/<w:del /gu)).toHaveLength(6);
   });

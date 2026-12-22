@@ -35,7 +35,8 @@ import {
   wordFile,
 } from "../helpers/word";
 
-const control = (content: string) => `<w:sdt><w:sdtContent>${content}</w:sdtContent></w:sdt>`;
+const control = (content: string, properties = "") =>
+  `<w:sdt><w:sdtPr>${properties}</w:sdtPr><w:sdtContent>${content}</w:sdtContent></w:sdt>`;
 
 interface Words {
   language: Language;
@@ -101,8 +102,8 @@ const reportOf = (words: Words) =>
       ),
       paragraph(tracked("ins", 10, "Mira", words.added)),
       paragraph(textBox([words.box])),
-      control(paragraph(words.section)),
-      control(paragraph(words.placeholder)),
+      control(paragraph(words.section), '<w:dataBinding w:xpath="/a" w:storeItemID="{1}"/>'),
+      control(paragraph(words.placeholder), "<w:showingPlcHdr/>"),
       table([[words.row[0], control(run(words.row[1]))]]),
       paragraph(""),
       table([["A", paragraph("B") + table([[words.inner]]) + paragraph("")]]),
