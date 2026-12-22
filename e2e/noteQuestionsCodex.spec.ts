@@ -227,17 +227,20 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
         await expect(card.getByTestId("own-ask-suggested")).toHaveText("Don’t ask again anywhere");
       }
       const answers = card.getByTestId("own-ask-answers");
-      await expect
-        .poll(() =>
-          answers.evaluate((row) =>
-            row.hasAttribute("data-stacked")
-              ? "stacked"
-              : row.hasAttribute("data-split")
-                ? "split"
-                : "row",
-          ),
-        )
-        .toBe(laid);
+      // How the answers are laid depends on how wide the system's font is, and Windows' is narrower.
+      if (process.platform !== "win32") {
+        await expect
+          .poll(() =>
+            answers.evaluate((row) =>
+              row.hasAttribute("data-stacked")
+                ? "stacked"
+                : row.hasAttribute("data-split")
+                  ? "split"
+                  : "row",
+            ),
+          )
+          .toBe(laid);
+      }
       const more = card.getByTestId("own-ask-covers-more");
       await expect(more).toHaveCount(1);
       await writeFile(join(bin, "answers.jsonl"), "");
@@ -501,7 +504,7 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     card = await cardOf(window);
     await expect(card.locator(".approval-title")).toHaveText("Codex wants to write a file");
     await expect(card.getByTestId("own-ask-facts")).toHaveText(
-      "“.agents/skills/tides/SKILL.md” in this conversation’s folder",
+      `“${join(".agents", "skills", "tides", "SKILL.md")}” in this conversation’s folder`,
     );
     await expect(card).toContainText("This file changes how Codex behaves from now on.");
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
