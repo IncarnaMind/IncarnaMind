@@ -489,11 +489,11 @@ function fits(row: Row, rows: readonly Row[]): boolean {
   if (pitch !== undefined && gap > pitch * 1.8 + size * 0.2) return false;
   const before = spansOf(rows.map((each) => each.fragments));
   const [lone] = row.fragments;
-  if (row.fragments.length === 1 && lone) {
-    if (isCaption(lone.text) || overlapping(lone, before).length !== 1) return false;
-    // A section's name, or a cell that wrapped onto a line close under its row.
-    return /[:：]$/.test(lone.text) || gap <= size * 1.5;
-  }
+  const columns = new Set(row.fragments.flatMap((each) => overlapping(each, before))).size;
+  if (columns <= 1 && isCaption(lone?.text ?? "")) return false;
+  // Alone, a section's name, or a cell that wrapped onto a line close under its row.
+  if (row.fragments.length === 1 && lone)
+    return columns === 1 && (/[:：]$/.test(lone.text) || gap <= size * 1.5);
   // A row that joins two columns into one is no row of theirs.
   return spansOf([...rows.map((each) => each.fragments), row.fragments]).length >= before.length;
 }
