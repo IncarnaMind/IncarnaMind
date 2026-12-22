@@ -24,9 +24,9 @@ import type { FileCheckView } from "../fileCheck";
 import {
   type CheckedItem,
   readCheckDocNow,
+  readWaitingCheckDoc,
   useCheckDocUnreadable,
   useItemTarget,
-  useReadWithCard,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
 import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
@@ -88,7 +88,11 @@ export function ItemCheckButton({
   const [open, setOpen] = useState(false);
   const tab = useCardPlace(targetId ?? key);
   const sentenceCard = useChecks((state) => state.openClaim[tab] ?? null);
-  useReadWithCard(versionedItem, open ? key : sentenceCard);
+  const cardOpen = open ? key : sentenceCard;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read each time another card opens, not for each new object of the same item
+  useEffect(() => {
+    if (cardOpen !== null) readWaitingCheckDoc(versionedItem);
+  }, [cardOpen]);
   const [retryingRead, setRetryingRead] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const lastShown = useRef<{ row: CheckRow; place: number } | null>(null);

@@ -178,16 +178,11 @@ interface TableRowLayout {
   section: string;
 }
 
-export interface TableLayout {
-  grid: SourceGrid;
+export interface TableLayout extends TableStructure {
   caption: string;
   captionFromHeading: boolean;
   /** The caption's stated units, read once for the table (#2523). */
   captionRead?: HeaderRead;
-  rows: TableRowLayout[];
-  rowIndex: Map<Y.XmlElement, number>;
-  /** Where each cell stands in its row: its row is read once, not once for each of its cells (#4972). */
-  cellIndex: Map<Y.XmlElement, number>;
   headerReads: Map<number, { row: HeaderRow; under: Map<string, HeaderRead> }>;
 }
 
@@ -229,6 +224,7 @@ interface TableStructure {
   grid: SourceGrid;
   rows: TableRowLayout[];
   rowIndex: Map<Y.XmlElement, number>;
+  /** Where each cell stands in its row: its row is read once, not once for each of its cells (#4972). */
   cellIndex: Map<Y.XmlElement, number>;
 }
 
@@ -273,18 +269,14 @@ const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
 function tableLayout(table: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout>): TableLayout {
   const known = layouts.get(table);
   if (known) return known;
-  const { grid, rows, rowIndex, cellIndex } = tableStructureOf(table);
   const before = table.prevSibling;
   const caption =
     before instanceof Y.XmlElement && before.nodeName !== "table" ? plainText(before) : "";
   countFigureSteps(caption.length);
   const layout: TableLayout = {
-    grid,
+    ...tableStructureOf(table),
     caption,
     captionFromHeading: before instanceof Y.XmlElement && before.nodeName === "heading",
-    rows,
-    rowIndex,
-    cellIndex,
     headerReads: new Map(),
   };
   layouts.set(table, layout);

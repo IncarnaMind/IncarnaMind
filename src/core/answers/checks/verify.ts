@@ -115,7 +115,6 @@ import {
   type VerifyUnitsOptions,
 } from "./verifyUnits";
 import {
-  cellBlockIds,
   checkFormulas,
   type FormulaCheck,
   parseRange,
@@ -127,6 +126,7 @@ import {
   type TableRow,
   workbookOf,
 } from "./verifyWorkbook";
+import { cellBlockIds } from "./workbookCellIds";
 import { formulasToLookAt } from "./workbookFormulas";
 
 export type { MakeFileCheckInput, MakeFileCheckResult } from "./verifyUnits";
