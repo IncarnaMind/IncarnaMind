@@ -7,11 +7,13 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
+import { useChecks } from "../checks";
 import { buttonStyle } from "../components/ui";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
+import { useCardPlace } from "../editor/checkPlace";
 import { type CardNeedsAi, type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
@@ -24,6 +26,7 @@ import {
   readCheckDocNow,
   useCheckDocUnreadable,
   useItemTarget,
+  useReadWithCard,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
 import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
@@ -83,6 +86,9 @@ export function ItemCheckButton({
   });
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
+  const tab = useCardPlace(targetId ?? key);
+  const sentenceCard = useChecks((state) => state.openClaim[tab] ?? null);
+  useReadWithCard(versionedItem, open ? key : sentenceCard);
   const [retryingRead, setRetryingRead] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const lastShown = useRef<{ row: CheckRow; place: number } | null>(null);

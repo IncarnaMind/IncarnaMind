@@ -241,7 +241,10 @@ function ended(end: OwnAiCheckEnd): void {
 function heardAskedCheckEnded(end: AskedCheckEnd): void {
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
-  if (!now || now.background || now.agent.id !== end.pairingId) return;
+  if (!now || now.background || now.agent.id !== end.pairingId) {
+    afterCheckDocRefresh(end.mindId, () => {});
+    return;
+  }
   const currentRun = () => {
     const current = useAgentAsked.getState().byKey[key];
     return current &&
