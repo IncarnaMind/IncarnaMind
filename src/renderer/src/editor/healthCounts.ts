@@ -26,7 +26,6 @@ import {
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
 import { isAppRecordLine } from "../../../shared/appRecordLines";
-import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import {
   chartCheckText,
   chartPoints,
@@ -49,7 +48,7 @@ import {
 } from "../../../shared/claimSentences";
 import { readTableBinding } from "../../../shared/figureRuns";
 import { holdsFigures } from "../../../shared/figures";
-import type { InlineTextPiece } from "../../../shared/inlineText";
+import { atomPiece, type InlineTextPiece } from "../../../shared/inlineText";
 import { memoized } from "../../../shared/memo";
 import { isSkippedLine, sentenceKey } from "../../../shared/mindCheck";
 import {
@@ -59,8 +58,10 @@ import {
   type NoteHealth,
 } from "../../../shared/noteHealth";
 import { readProposalAttribute } from "../../../shared/proposals";
+import { isLabelAlone } from "../../../shared/rowResults";
 import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
+import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
 import {
   importedSheetPages,
@@ -273,11 +274,10 @@ function readParagraphSentences(
       projectedAt += 1;
       return;
     }
-    const figure =
-      type === CALCULATED_FIGURE_NODE ? readCalculatedFigureEvidence(child.attrs) : null;
     if (type === CALCULATED_FIGURE_NODE) figures.push({ from, to });
-    pieces.push({ kind: "atom", from, to, ...(figure && { shown: figure.figure.shown }) });
-    projectedAt += (figure?.figure.shown ?? INLINE_NODE).length;
+    const piece = atomPiece(type, child.attrs, { from, to });
+    pieces.push(piece);
+    projectedAt += (piece.shown ?? INLINE_NODE).length;
   });
   const frame = claimSentenceFrame(pieces, { waitingProposals, workbookCell: inWorkbookCell });
   return checkableSentenceSpans(frame).flatMap((span) => {
@@ -477,7 +477,8 @@ function eachSentence(
         cells.push({ at, words: cellText(cell), claimed });
       });
       const claimed = cells.some((cell) => cell.claimed);
-      if (!claimed && isWorkbookSectionRow(cells.map((cell) => cell.words))) return;
+      const words = cells.map((cell) => cell.words);
+      if (!claimed && (isWorkbookSectionRow(words) || isLabelAlone(words))) return;
       if (!claimed && rowLeftOut(node, skipped)) return;
       const first = cells.find((cell) => cell.words !== "");
       for (const cell of cells) if (cell !== first && !cell.claimed) skippedCells.add(cell.at);
@@ -638,6 +639,7 @@ export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHe
     },
   );
   health.lookClaims.sort((a, b) => a - b);
+  health.unreadPlaces = unreadPlacesOf(doc);
   return health;
 }
 
@@ -686,7 +688,7 @@ export function healthSummary(
   // A supported sentence counts as done: finding a Citation for it is the check's job (#2831).
   const left = summary.look.claims + summary.toCheck + summary.notYetCited;
   if (left > 0) return { kind: "left", summary };
-  return unread > 0 ? null : { kind: "all" };
+  return unread > 0 || health.unreadPlaces?.length ? null : { kind: "all" };
 }
 
 /**

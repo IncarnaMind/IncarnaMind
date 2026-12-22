@@ -43,6 +43,7 @@ import {
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { sentenceFigureContext, writeSentenceCheck } from "./editor/figurePlaces";
 import { checkedRowWords } from "./editor/rowResults";
+import { holdsWordValue } from "./editor/wordValues";
 import { requestEdit } from "./editWithAi";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
@@ -206,13 +207,11 @@ export function figureFix(
 
 /** Whether the card offers Use {figure}: a figure worked out that disagrees with the sentence (#1247). */
 export function offersUseFigure(editor: Editor, claim: ShownClaim): boolean {
-  const { shown } = claim;
-  return (
-    claim.kind !== "chart" &&
-    editor.isEditable &&
-    (shown.state === "supported" || shown.state === "contradicted") &&
-    figureFix(claim.check.calculation, claim.sentence.text) !== null
-  );
+  if (claim.kind === "chart" || !editor.isEditable) return false;
+  if (claim.shown.state !== "supported" && claim.shown.state !== "contradicted") return false;
+  const fix = figureFix(claim.check.calculation, claim.sentence.text);
+  const place = fix && placeInSentence(editor.state, claim, fix);
+  return place !== null && !holdsWordValue(editor.state.doc, place);
 }
 
 const claimAt = (editor: Editor, offered: (editor: Editor, claim: ShownClaim) => boolean) => {
@@ -501,7 +500,8 @@ export function documentWordingAt(editor: Editor) {
         place &&
         place.from <= selection.from &&
         selection.to <= place.to &&
-        selection.from < place.to
+        selection.from < place.to &&
+        !holdsWordValue(editor.state.doc, place)
       )
         return { claim, part };
     }
