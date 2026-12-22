@@ -22,7 +22,7 @@ const SOURCE =
   /https?:|\bdoi\b|\bibid\b|\bpp?\.\s?\d|\(\d{4}[a-z]?\)|\[[A-Z](?:\/OL)?\]|\.(?:pdf|docx?|pptx?|xlsx?)\b/i;
 /** The numbers a source is found by: its address, date, page and number. */
 const OF_A_SOURCE = new RegExp(
-  `https?:\\S+|\\bdoi:?\\s*\\S+|${DATE}|${PAGE}|(?:\\bno\\.|\\breport)\\s*\\d+|(?<![\\p{L}\\d])\\p{L}+-?\\d[\\p{L}\\d-]*`,
+  `https?:\\S+|\\bdoi:?\\s*\\S+|${DATE}|${PAGE}|(?:\\bno\\.|\\breport)\\s*\\d+|(?<![\\p{Script=Latin}\\d])\\p{Script=Latin}+-?\\d[\\p{Script=Latin}\\d-]*`,
   "giu",
 );
 export const ENDS_A_SENTENCE = /[.!?。！？؟।…]["'”’»)\]」』】]*$/u;
