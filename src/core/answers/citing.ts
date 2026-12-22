@@ -29,7 +29,6 @@ import {
   matchingOf,
   type PageRange,
 } from "./citations";
-import { createVersionCache } from "./documentVersionCache";
 import { nearIn, nearPassage } from "./longUnitPlace";
 import { quoteAsIn } from "./quoteAsIn";
 
@@ -185,9 +184,23 @@ function spanInUnits(
 }
 
 export function createCiting(documents: CitingDocuments): Citing {
-  const versions = createVersionCache(documents, matchingOf, MATCHINGS_KEPT);
-  const matchingFor = versions.matchingFor;
-  const sectionsFor = versions.sectionsFor;
+  const matchings = new Map<string, ReturnType<typeof matchingOf>>();
+  /** How quotes are matched in a Document version's text: worked out once from all of it. */
+  const keep = (key: string, matching: Matching) => {
+    matchings.delete(key);
+    matchings.set(key, matching);
+    const oldest = matchings.keys().next().value;
+    if (matchings.size > MATCHINGS_KEPT && oldest !== undefined) matchings.delete(oldest);
+    return matching;
+  };
+  const matchingFor = (source: Pick<CitationSource, "documentId" | "contentHash">) => {
+    const key = `${source.documentId}\n${source.contentHash}`;
+    return keep(
+      key,
+      matchings.get(key) ??
+        matchingOf(documents.pageTexts(source.documentId, source.contentHash, null, null)),
+    );
+  };
 
   /** The stored text of these Units of the Passage's version: every Unit when the range is null. */
   const unitsOf = (source: CitationSource, range: PageRange) =>
@@ -215,23 +228,16 @@ export function createCiting(documents: CitingDocuments): Citing {
     const location: CitationLocation | null = !hasUnits
       ? null
       : pages.length > 0
-        ? locationOf(
-            pages,
-            held ? quotePlace(pages, quote, matching) : null,
-            null,
-            sectionsFor(source),
-          )
+        ? locationOf(pages, held ? quotePlace(pages, quote, matching) : null)
         : source.documentKind === "pdf" && range.pageFrom !== null && range.pageTo !== null
           ? { kind: "page", from: range.pageFrom, to: range.pageTo }
           : null;
     return citationObject(source, range, quote, result, location);
   };
 
-  /** Where the quote is; on PDF pages locate the actual quote so section lookup doesn't use the search envelope. */
+  /** Where the quote is; looked for near a place, that place: the Unit's Location is the same anywhere. */
   const quotePlace = (pages: PageText[], quote: string, matching: Matching) =>
-    matching.near && pages[0]?.kind !== "page"
-      ? [matching.near]
-      : quoteInUnits(pages, quote, matching);
+    matching.near ? [matching.near] : quoteInUnits(pages, quote, matching);
 
   const citationObject = (
     source: CitationSource,
@@ -294,14 +300,13 @@ export function createCiting(documents: CitingDocuments): Citing {
     const checked = holds
       ? result
       : { check: "not-found" as const, checkReason: "quote-not-on-pages" as const };
-    const location =
-      checked.check === "found" ? locationOf(pages, [at], null, sectionsFor(source)) : null;
+    const location = checked.check === "found" ? locationOf(pages, [at]) : null;
     return citationObject(source, { pageFrom: page, pageTo: page }, quote, checked, location);
   };
 
   return {
     keepMatching(documentId, contentHash, matching) {
-      versions.keepMatching(documentId, contentHash, matching);
+      keep(`${documentId}\n${contentHash}`, matching);
     },
 
     async findPassages(text, documentIds, signal, background = false) {

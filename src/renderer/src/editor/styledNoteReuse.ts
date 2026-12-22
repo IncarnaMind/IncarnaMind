@@ -19,7 +19,8 @@ import {
   shownDocumentName,
 } from "../../../shared/citations";
 import type { FootnoteNumbering } from "../../../shared/footnoteNumbers";
-import { citationLocation, locationForDocument } from "../../../shared/locations";
+import { citationLocation } from "../../../shared/locations";
+import { locationForDocument } from "../../../shared/sectionLabels";
 import { type CitationCluster, citationClusters } from "./citationClusters";
 import { citationLiveOf, setStyledNoteTexts } from "./citationNumbers";
 

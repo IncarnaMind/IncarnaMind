@@ -51,7 +51,7 @@ const CASES = {
     badge: "Check the page",
     matches: "Matches the page",
     checked: "Checked on the page by you",
-    where: "(scan), § 9.1, p. 1",
+    where: "(scan), p. 1",
   },
   "zh-CN": {
     pages: ["zh-clean", "zh-noisy"],

@@ -30,14 +30,12 @@ import {
   englishPrintedLocation,
   formatLocation,
   isTranscriptLocation,
-  locationForDocument,
   parseLocation,
   readsIn,
-  resolveTimeLocation,
   type Translate,
-  withoutPageSection,
 } from "./locations";
 import { findQuote } from "./quoteMatch";
+import { locationForDocument, resolveTimeLocation } from "./sectionLabels";
 
 export { citationReference } from "./sectionLabels";
 
@@ -359,8 +357,7 @@ export function quoteStanding(
   // The same Units, but a sheet's rows or a Word section's paragraphs can narrow to
   // another place inside them, which the Citation's own label names.
   if (cited.location && recheck.location) {
-    return englishPrintedLocation(withoutPageSection(cited.location)) ===
-      englishPrintedLocation(withoutPageSection(recheck.location))
+    return englishPrintedLocation(cited.location) === englishPrintedLocation(recheck.location)
       ? "found"
       : "moved";
   }

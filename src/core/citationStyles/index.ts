@@ -6,8 +6,8 @@
 import { join } from "node:path";
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import { displayName, titleWithoutSite } from "../../shared/documentNames";
-import { locationForDocument } from "../../shared/locations";
 import { missingDetails } from "../../shared/references";
+import { locationForDocument } from "../../shared/sectionLabels";
 import type {
   BibliographyEntry,
   CitationFormatRequest,

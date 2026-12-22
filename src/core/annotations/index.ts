@@ -14,7 +14,6 @@ import { randomUUID } from "node:crypto";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { translate } from "../../shared/i18n";
 import { formatLocation, parseCitedArea, parseLocation } from "../../shared/locations";
-import { sameStoredPageLocation } from "../../shared/sectionLabels";
 import { readStoredSpeakers } from "../../shared/speakers";
 import type {
   Annotation,
@@ -935,6 +934,7 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
                 ? (cited?.checkReason ?? null)
                 : "quote-not-on-pages";
           const missing = annotation.kind === "highlight" && !there;
+          const locationText = JSON.stringify(location);
           const anchorText = anchorOf(mark);
           const fileOrder = annotation.order;
           const unchanged =
@@ -949,7 +949,7 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
             row.file_order === fileOrder &&
             row.page_from === pageFrom &&
             row.page_to === pageTo &&
-            sameStoredPageLocation(row.location, location, row.content_hash === contentHash) &&
+            row.location === locationText &&
             row.check_state === check &&
             row.check_reason === checkReason &&
             row.missing === (missing ? 1 : 0) &&
@@ -975,7 +975,7 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
               fileOrder,
               pageFrom,
               pageTo,
-              JSON.stringify(location),
+              locationText,
               check,
               checkReason,
               missing ? 1 : 0,

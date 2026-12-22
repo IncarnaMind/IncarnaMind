@@ -3,7 +3,7 @@
  * JSON item, and each Citation's Location as a CSL locator.
  */
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
-import { formatLocation, formatSectionHeading } from "../../shared/locations";
+import { formatLocation } from "../../shared/locations";
 import { CJK } from "../../shared/text";
 import type { CitationLocation, ReferenceFields, ReferenceName } from "../api";
 import type { Language } from "../language";
@@ -101,18 +101,6 @@ export function locatorOf(
     const from = location.printed?.from ?? String(location.from);
     const to = location.printed?.to ?? String(location.to);
     const single = from === to;
-    if (location.section && !raised) {
-      const page = single
-        ? t("location.page", { range: from })
-        : t("location.pages", { range: `${from}–${to}` });
-      return {
-        locator: t("location.sectionPage", {
-          section: formatSectionHeading(location.section, t),
-          page,
-        }),
-        label: "custom",
-      };
-    }
     const plain = single ? !RANGE_MARK.test(from) : /^\d+$/.test(from) && /^\d+$/.test(to);
     if (plain) return { locator: single ? from : `${from}-${to}`, label: "page" };
     return {

@@ -19,7 +19,6 @@ export const messages = {
 
   "location.screen": "共享屏幕 {time}",
   "location.section": "§ {heading}",
-  "location.sectionPage": "{section}，{page}",
   "location.section.comment": "{section}，{author} 的批注",
   "location.section.comment.anonymous": "{section}，批注",
   "location.section.figure": "{section}，图 {number}",

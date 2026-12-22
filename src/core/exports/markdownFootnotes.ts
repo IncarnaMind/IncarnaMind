@@ -4,7 +4,7 @@
  */
 import { citedSpeakers, footnoteSubjectKey, type LiveDocument } from "../../shared/citations";
 import { FootnoteNumbering } from "../../shared/footnoteNumbers";
-import { resolveTimeLocation } from "../../shared/locations";
+import { resolveTimeLocation } from "../../shared/sectionLabels";
 import type { CitationAttributes, CitedWork } from "../api";
 import { type Block, citedWork as defaultCitedWork, type Footnote, type Inline } from "../mindText";
 import type { ExportLabels } from "./labels";

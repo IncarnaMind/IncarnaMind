@@ -1,8 +1,8 @@
 /**
  * Verifies CitationCard badge and source lines across every kind of source (#1381):
  * User's own Note (with matching heading, subheading, or no heading), Transcript, web page,
- * sheet (matching and distinct sheet names), slide, picture, file that is gone, PDF with clause,
- * and Markdown whose heading matches the Document name.
+ * sheet (matching and distinct sheet names), slide, picture, file that is gone and
+ * Markdown whose heading matches the Document name.
  */
 import { getSchema } from "@tiptap/core";
 import { act, type ComponentType, createElement, type ReactNode } from "react";
@@ -258,21 +258,4 @@ test("CitationCard shows the right badge and source for every source kind (#1381
   });
   expect(gone.badge).toBe("Can’t check");
   expect(gone.source).toBe("Quay notes");
-
-  // 8. PDF with clause: shows clause and page in badge and PDF name in source.
-  const pdfClause = await openCard({
-    documents: [{ id: "pdf-1", name: "Mutual NDA", contentHash: hash }],
-    attrs: {
-      documentId: "pdf-1",
-      documentName: "Mutual NDA",
-      contentHash: hash,
-      pageFrom: 1,
-      pageTo: 1,
-      location: { kind: "page", from: 1, to: 1, section: "4. Confidentiality" },
-      quote: "Recipient shall hold confidential information.",
-      check: "found",
-    },
-  });
-  expect(pdfClause.badge).toBe("Quote found on § 4. Confidentiality, p. 1");
-  expect(pdfClause.source).toBe("Mutual NDA");
 });

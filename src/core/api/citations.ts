@@ -278,8 +278,6 @@ export type CitationLocation =
       printed?: { from: string; to: string };
       /** The printed line on the first printed page and on the last (#1709). */
       lines?: { from: number; to: number };
-      /** The nearest numbered clause, section, article, item or note at or before the quote (#1381). */
-      section?: string;
     } & MaybeArea)
   | ({ kind: "slide"; from: number; to: number } & MaybeArea)
   | (RowLocation & MaybeArea)
