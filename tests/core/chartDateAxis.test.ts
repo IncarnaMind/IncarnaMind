@@ -170,7 +170,59 @@ describe("a time axis names each point as its cell does (#4908)", () => {
       { categories: MONTH_ENDS.slice(0, 3), format: "yyyy-mm-dd", axis: MONTHS },
       ["2024-01-31", "2024-02-29", "2024-03-31"],
     ],
+    [
+      "last working days counted in days",
+      { categories: [45322, 45351, 45380, 45412], format: "d-mmm" },
+      ["31-Jan", "29-Feb", "29-Mar", "30-Apr"],
+    ],
+    [
+      "month ends counted in days, the last on 28 June",
+      { categories: [...MONTH_ENDS.slice(0, 5), 45471], format: "d-mmm" },
+      ["31-Jan", "29-Feb", "31-Mar", "30-Apr", "31-May", "28-Jun"],
+    ],
+    [
+      "three times within a day",
+      { categories: [45292.25, 45292.5, 45292.75], format: "h:mm" },
+      ["6:00", "12:00", "18:00"],
+    ],
   ])("%s", (_, chart, labels) => expectNamed(chart, labels));
+
+  // protects=weekly and fortnightly points are named by their own dates, however long the chart; fails_when=10 weekly columns read only "1-Feb" and "1-Mar", or a label stands between two columns
+  test.each([
+    { count: 4, apart: 7, column: 1, line: 1 },
+    { count: 8, apart: 7, column: 1, line: 1 },
+    { count: 10, apart: 7, column: 1, line: 1 },
+    { count: 13, apart: 7, column: 2, line: 1 },
+    { count: 26, apart: 7, column: 3, line: 2 },
+    { count: 40, apart: 7, column: 4, line: 4 },
+    { count: 8, apart: 14, column: 1, line: 1 },
+    { count: 10, apart: 14, column: 1, line: 1 },
+    { count: 13, apart: 28, column: 2, line: 1 },
+  ])(
+    "$count points $apart days apart: columns name one in $column, a line one in $line",
+    async (chart) => {
+      const { count, apart } = chart;
+      const categories = Array.from({ length: count }, (_, at) => 45292 + at * apart);
+      const dayOf = (serial: number) => {
+        const day = new Date(Date.UTC(1899, 11, 30) + serial * 86_400_000);
+        return `${day.getUTCDate()}-${day.toLocaleString("en-US", { month: "short", timeZone: "UTC" })}`;
+      };
+      for (const kind of ["column", "line"] as const) {
+        const svgs = await drawn({ categories, format: "d-mmm", kind });
+        const wanted = categories.flatMap((date, at) =>
+          at % chart[kind] === 0 ? [{ at, date }] : [],
+        );
+        for (const svg of [svgs.slide, svgs.sheet]) {
+          const { labels, middles } = marks(svg);
+          expect(labels.map((label) => label.text)).toEqual(wanted.map(({ date }) => dayOf(date)));
+          labels.forEach((label, index) => {
+            const point = middles[wanted[index]?.at ?? -1] ?? Number.NaN;
+            expect(Math.abs(label.x - point)).toBeLessThan(kind === "line" ? 14 : 1);
+          });
+        }
+      }
+    },
+  );
 
   // protects=the file's own step of a month from a month's end names every month, its last day; fails_when=adding a month to 31 January gives 2 March and February is skipped
   test.each<[string, string, number[], string[]]>([
@@ -209,27 +261,6 @@ describe("a time axis names each point as its cell does (#4908)", () => {
   });
 
   // protects=a month's column stands whole inside the axis' own limits; fails_when=the column at the axis' first month is cut in half
-  test("columns an even number of days apart have their labels under them (#4925)", async () => {
-    for (const [apart, count] of [
-      [7, 4],
-      [7, 12],
-      [7, 60],
-      [14, 8],
-      [28, 14],
-    ] as const) {
-      const categories = Array.from({ length: count }, (_, at) => 45292 + at * apart);
-      const svgs = await drawn({ categories, format: "yyyy-mm-dd" });
-      for (const svg of [svgs.slide, svgs.sheet]) {
-        const { labels, middles } = marks(svg);
-        expect(labels.length).toBeGreaterThanOrEqual(3);
-        for (const { x, text } of labels) {
-          const off = Math.min(...middles.map((middle) => Math.abs(middle - x)));
-          expect(off, `${text}, ${count} columns ${apart} days apart`).toBeLessThan(1);
-        }
-      }
-    }
-  });
-
   test("the axis' own limits keep the first and last month's columns whole", async () => {
     const chart = { categories: MONTH_ENDS, format: "mmm-yy", axis: MONTHS };
     const free = await drawn(chart);
