@@ -165,6 +165,7 @@ export interface SentencePlace {
   blockId: unknown;
   /** It is in a table cell. */
   inTable: boolean;
+  heading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
@@ -596,6 +597,7 @@ function eachSentence(
         citations: sentence.cited.map((each) => ({ ...each, pos: pos + each.pos })),
         blockId,
         inTable: table,
+        ...(isHeading && { heading: true }),
         state,
         ...(inUncheckedBlock && { inUncheckedBlock: true }),
         ...(skippedByWorkbook && { skippedByCheck: true }),

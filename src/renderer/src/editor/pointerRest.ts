@@ -1,8 +1,8 @@
 /**
  * Who holds a card, the keyboard or the pointer: the latest input wins (#3102). A pointer that is
  * moving or pressed keeps the card it holds. One at rest loses it when the keyboard's focus goes to
- * a control, and the browser's re-sending of events to a pointer that hasn't moved (when a card
- * lands under it or leaves from under it) doesn't give it back: only a move does.
+ * a control, or Esc closes a card. The browser's re-sending of events to a pointer that hasn't
+ * moved (when a card lands under it or leaves from under it) doesn't give it back: only a move does.
  */
 
 /** A move this recent is a pointer in use; the keyboard doesn't take its card. */
@@ -64,6 +64,15 @@ export function keyboardTakesOver(taker: unknown, now = performance.now()): void
   if (pressed || now - movedAt < MOVING_MS) return;
   heldBack = true;
   for (const drop of droppers) drop(taker);
+}
+
+/**
+ * Esc closed what was open: a pointer at rest asks for nothing until it moves, or the browser's
+ * re-sent event to a mark the card was covering would open that mark's card at once (#4977).
+ */
+export function escapeTakesOver(): void {
+  ensureListening();
+  heldBack = true;
 }
 
 /** Registers a card's owner, which lets go of what the pointer holds when another control takes over. */

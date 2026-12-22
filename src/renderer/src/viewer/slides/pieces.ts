@@ -22,6 +22,9 @@ export const cellPath = (path: string, row: number, column: number): string =>
 /** A group's child's path, under its group's. */
 export const childPath = (path: string, index: number): string => `${path}.${index}`;
 
+/** Where a line of a slide's speaker notes is drawn. */
+export const notesKey = (index: number): string => `notes${index}`;
+
 interface KeyedPiece extends TextPiece {
   key: string;
 }

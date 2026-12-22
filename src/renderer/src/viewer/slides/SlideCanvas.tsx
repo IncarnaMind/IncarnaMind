@@ -16,10 +16,10 @@ import type {
   TableItem,
   TextBody,
 } from "../../../../core/documents/formats/pptxDrawing";
-import type { TextRange } from "../../../../shared/quoteMatch";
 import { useT } from "../../i18n";
 import { OfficeChartView } from "../charts/OfficeChartView";
 import { HighlightedText } from "../highlightedText";
+import type { QuoteRange } from "../quoteSteps";
 import { editedParagraphs, type TextEditing } from "./editedText";
 import { geometryPaths, isLine, isRectangle, textInsets } from "./geometry";
 import { cellPath, childPath, runKey } from "./pieces";
@@ -29,7 +29,7 @@ import "./slides.css";
 /** What drawing a slide needs besides the slide: its pictures, and the quote's parts. */
 interface Context {
   images: ReadonlyMap<string, string | null>;
-  ranges: ReadonlyMap<string, TextRange[]> | null;
+  ranges: ReadonlyMap<string, QuoteRange[]> | null;
   editing: TextEditing | null;
 }
 
@@ -76,7 +76,7 @@ export function SlideCanvas({
   width: number;
   height: number;
   images: ReadonlyMap<string, string | null>;
-  ranges: ReadonlyMap<string, TextRange[]> | null;
+  ranges: ReadonlyMap<string, QuoteRange[]> | null;
   /** The text shape open for typing, drawn as the others are, in an editable box. */
   editing?: TextEditing | null;
   /** Shape ids touched by a waiting AI Proposal, outlined live on the slide (#149 part 2). */
@@ -168,7 +168,7 @@ function ItemView({ item, path, context }: { item: Item; path: string; context: 
     case "table":
       return <TableView item={item} path={path} context={context} />;
     case "chart":
-      return <ChartFrame item={item} />;
+      return <ChartFrame item={item} path={path} />;
   }
 }
 
@@ -507,10 +507,10 @@ function TableView({ item, path, context }: { item: TableItem; path: string; con
   );
 }
 
-function ChartFrame({ item }: { item: ChartItem }) {
+function ChartFrame({ item, path }: { item: ChartItem; path: string }) {
   const t = useT();
   return (
-    <div style={boxStyle(item.box)}>
+    <div data-chart-path={path} style={boxStyle(item.box)}>
       {item.chart ? (
         <OfficeChartView chart={item.chart} width={item.box.w} height={item.box.h} />
       ) : (
@@ -810,7 +810,7 @@ function RunView({
   source,
 }: {
   run: Run;
-  ranges: TextRange[] | undefined;
+  ranges: QuoteRange[] | undefined;
   /** "paragraph.run", while the text is open for typing. */
   source?: string;
 }) {

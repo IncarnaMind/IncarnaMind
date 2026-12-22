@@ -498,10 +498,10 @@
   .document-markdown {
     @apply font-serif text-body break-words text-ink;
 
-    :is(blockquote, li) > * + * {
+    :is(blockquote, li) > :where(:not(:first-child)) {
       margin-top: 16px;
     }
-    > * + * {
+    > :where(:not(:first-child)) {
       margin-top: 16px;
     }
     /* A list inside an item sits close under it. */
@@ -788,7 +788,7 @@
   .viewer-slide-body {
     @apply mt-3 font-serif text-body leading-[26px] whitespace-pre-line text-ink;
 
-    > * + * {
+    > :where(:not(:first-child)) {
       margin-top: 12px;
     }
     ul {
@@ -852,6 +852,11 @@
     --grid-freeze: var(--color-ink-placeholder);
     /* The quote's wash over a cell's own fill. */
     --quote-overlay: color-mix(in srgb, var(--quote-wash) 70%, transparent);
+    /* A check's, on a frozen cell and over a cell's own fill. */
+    --check-wash-unsupported: var(--color-warning-wash);
+    --check-wash-contradicted: var(--color-danger-wash);
+    --check-overlay-unsupported: color-mix(in srgb, var(--color-warning-wash) 70%, transparent);
+    --check-overlay-contradicted: color-mix(in srgb, var(--color-danger-wash) 70%, transparent);
   }
   .viewer-grid-scroll {
     @apply bg-sheet;
@@ -900,6 +905,17 @@
     td.viewer-cell--quote.quote-highlight--other {
       background: color-mix(in srgb, var(--quote-wash) 30%, transparent);
     }
+    /* A cell its check marked (#4972), washed and outlined as a file's sentence is. */
+    td.claim-wash--contradicted {
+      outline: 1.5px solid var(--color-danger);
+      outline-offset: -1.5px;
+    }
+    td.viewer-cell--check {
+      --check-line: var(--color-ink-placeholder);
+    }
+    td.viewer-cell--check[data-check="supported"] {
+      --check-line: var(--color-success);
+    }
     td.viewer-grid-corner {
       @apply sticky top-0 left-0 z-[10] bg-frame p-0;
     }
@@ -923,6 +939,32 @@
     @apply relative p-0 text-clip;
     color: #000;
     line-height: 1.2;
+  }
+  /* The mark's icon, at the side of the cell its text leaves free. */
+  .viewer-cell-check {
+    @apply pointer-events-none absolute inset-y-0 my-auto flex size-[15px] items-center justify-center rounded-sm;
+    background: color-mix(in srgb, var(--color-sheet) 80%, transparent);
+    color: var(--color-ink-meta);
+
+    &[data-side="left"] {
+      left: 2px;
+    }
+    &[data-side="right"] {
+      right: 2px;
+    }
+    [data-check="supported"] > & {
+      color: var(--color-success);
+    }
+    [data-check="look"] > & {
+      color: var(--color-warning);
+    }
+    [data-check="contradicted"] > & {
+      color: var(--color-danger);
+    }
+  }
+  /* The open cell's outline, over the cells and under the headers. */
+  .viewer-cell-claim {
+    @apply pointer-events-none absolute inset-0 z-[5];
   }
   .viewer-cell-box {
     @apply flex flex-col overflow-hidden;

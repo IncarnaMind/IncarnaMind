@@ -4104,7 +4104,7 @@
       font-family: var(--font-sans);
       font-size: inherit;
       line-height: inherit;
-      > * + * {
+      > :where(:not(:first-child)) {
         margin-top: 8px;
       }
       > :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
@@ -6243,7 +6243,7 @@
       margin-block: 0;
       margin-top: var(--block-gap);
     }
-    > * + * {
+    > :where(:not(:first-child)) {
       --block-gap: 16px;
     }
     > * + :is(h1, h2, h3, h4, h5, h6) {
@@ -6363,7 +6363,7 @@
     :where(li > *) {
       margin: 0;
     }
-    :where(li > * + *) {
+    :where(li > :where(:not(:first-child))) {
       margin-top: 4px;
     }
     :where(li ul, li ol) {
@@ -6483,7 +6483,7 @@
       border-left: 2px solid var(--color-rule-strong);
       color: var(--color-ink-secondary);
     }
-    :where(blockquote > * + *) {
+    :where(blockquote > :where(:not(:first-child))) {
       margin-top: 16px;
     }
 
@@ -6650,7 +6650,7 @@
     :where(tr:last-child > :last-child) {
       border-bottom-right-radius: 7px;
     }
-    :where(th > * + *, td > * + *) {
+    :where(th > :where(:not(:first-child)), td > :where(:not(:first-child))) {
       margin-top: 8px;
     }
     /* Cells selected together (a drag across cells, or Shift and the arrows), as a sheet's are: see-through, not multiplied, which would darken light words in dark. */
@@ -6992,7 +6992,7 @@
     margin-block: 0;
     margin-top: var(--block-gap);
   }
-  :where(.mind-editor > .mind-streamed-draft) > * + * {
+  :where(.mind-editor > .mind-streamed-draft) > :where(:not(:first-child)) {
     --block-gap: 16px;
   }
   :where(.mind-editor > .mind-streamed-draft) > * + :is(h1, h2, h3, h4, h5, h6) {
@@ -7104,7 +7104,7 @@
       color: var(--color-ink);
     }
 
-    :where([data-node-view-content-react] > * + *) {
+    :where([data-node-view-content-react] > :where(:not(:first-child))) {
       margin-top: 12px;
     }
     :where([data-node-view-content-react] > * + :is(h1, h2, h3, h4, h5, h6)) {
@@ -11684,7 +11684,7 @@
     color: var(--color-ink-answer);
     cursor: text;
 
-    > * + * {
+    > :where(:not(:first-child)) {
       margin-top: 8px;
     }
     > * + :is(h1, h2, h3, h4, h5, h6) {
@@ -13106,7 +13106,7 @@
     line-height: 24px;
     color: var(--color-ink);
 
-    > .comparison-cell-content > * + * {
+    > .comparison-cell-content > :where(:not(:first-child)) {
       margin-top: 6px;
     }
     > .comparison-cell-content p {

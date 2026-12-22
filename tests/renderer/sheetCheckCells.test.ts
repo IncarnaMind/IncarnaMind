@@ -1,0 +1,78 @@
+import { describe, expect, test } from "vitest";
+import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
+import type { FileCheckMark, FileCheckView } from "../../src/renderer/src/fileCheck";
+import { cellBox, cellMarksOf, placeOfAddress } from "../../src/renderer/src/viewer/sheetCells";
+
+const mark = (checkId: string, rest: Partial<FileCheckMark> = {}): FileCheckMark => ({
+  checkId,
+  blockId: checkId,
+  text: checkId,
+  state: "look",
+  page: 1,
+  heading: "claim.why.unsupported",
+  quiet: false,
+  wash: "unsupported",
+  ...rest,
+});
+const axis = (sizes: number[]) => ({
+  first: 1,
+  last: sizes.length,
+  size: (at: number) => sizes[at - 1] ?? 0,
+  start: (at: number) => sizes.slice(0, at - 1).reduce((sum, each) => sum + each, 0),
+});
+
+describe("a workbook's check on its cells (#4972)", () => {
+  test("a cell's address names its sheet, one with a ! in its name too", () => {
+    expect(placeOfAddress("Budget!B7")).toMatchObject({ sheet: "Budget" });
+    expect(placeOfAddress("Wow! Costs!C3")).toMatchObject({ sheet: "Wow! Costs" });
+    expect(placeOfAddress("B7")).toBeNull();
+  });
+
+  // protects=a cell shows the result that most needs a look, and a quiet one only with every result shown; fails_when=a supported mark hides a contradicted one, or a ✓ is drawn unasked
+  test("one mark a cell, the one that most needs a look", () => {
+    const file = {
+      marks: [
+        mark("fine", { state: "supported", quiet: true, wash: null }),
+        mark("wrong", { state: "contradicted", wash: "contradicted" }),
+        mark("quiet", { state: "supported", quiet: true, wash: null }),
+      ],
+      verification: {
+        workbook: {
+          cells: { fine: "Trips!B4", wrong: "Trips!B4", quiet: "Trips!B5" },
+          differs: [],
+        },
+      },
+    } as unknown as FileCheckView;
+    const at = (every: boolean) => cellMarksOf(file, every, String, String).marks.get("Trips");
+    const b4 = placeOfAddress("Trips!B4");
+    const b5 = placeOfAddress("Trips!B5");
+    if (!b4 || !b5) throw new Error("no cell");
+    expect(at(false)?.get(cellIndex(b4.row, b4.column))?.checkId).toBe("wrong");
+    expect(at(true)?.get(cellIndex(b4.row, b4.column))?.checkId).toBe("wrong");
+    expect(at(false)?.get(cellIndex(b5.row, b5.column))).toBeUndefined();
+    expect(at(true)?.get(cellIndex(b5.row, b5.column))?.checkId).toBe("quiet");
+  });
+
+  const axes = { rows: axis([20, 20, 0, 20, 20, 20]), columns: axis([50, 50, 50, 50]) };
+  const headers = { width: 40, height: 20 };
+  const view = (top: number, left: number) => ({ top, left, width: 140, height: 80 });
+
+  // protects=a card stands at the part of its cell that shows; fails_when=a cell scrolled under a frozen row still has a card, or a hidden row's has none
+  test("what shows of a cell: frozen, scrolled away, at the edge, hidden, merged", () => {
+    const box = (row: number, column: number, top: number, left: number, merge?: object) =>
+      cellBox(
+        { row, column },
+        merge as never,
+        axes as never,
+        { rows: 1, columns: 0 },
+        view(top, left),
+        headers,
+      );
+    expect(box(1, 1, 60, 0)).toEqual({ top: 80, left: 40, width: 50, height: 20 });
+    expect(box(2, 1, 60, 0)).toBeNull();
+    expect(box(1, 3, 0, 0)).toBeNull();
+    expect(box(1, 2, 0, 0)).toMatchObject({ left: 90, width: 50 });
+    expect(box(3, 1, 0, 0)).toEqual(box(4, 1, 0, 0));
+    expect(box(1, 1, 0, 0, { top: 1, bottom: 1, left: 1, right: 2 })).toMatchObject({ width: 100 });
+  });
+});
