@@ -137,6 +137,15 @@ describe("A judgement comes back only with the sentence it was made on (#4949)",
         ),
       dropped,
     ],
+    [
+      "another sentence changed with changes tracked",
+      (xml) =>
+        xml.replace(
+          "The harbour is old.",
+          `The harbour is </w:t></w:r>${tracked("del", '<w:r><w:delText xml:space="preserve">very </w:delText></w:r>')}<w:r><w:t xml:space="preserve">old.`,
+        ),
+      kept,
+    ],
     ["another sentence rewritten", (xml) => xml.replace("harbour is old", "quay is new"), kept],
     [
       "the same words in several runs",
@@ -161,8 +170,17 @@ describe("A judgement comes back only with the sentence it was made on (#4949)",
   test.each<[string, (xml: string) => string, object]>([
     ["its row's name", (xml) => xml.replace("Quay dues", "Harbour dues"), dropped],
     ["its column's name", (xml) => xml.replace("In 1891", "In 1892"), dropped],
+    [
+      "nothing, a word of its row's name made bold",
+      (xml) =>
+        xml.replace(
+          "Quay dues",
+          'Quay </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">dues',
+        ),
+      kept,
+    ],
     ["another row", (xml) => xml.replace("Rents", "Leases"), kept],
-  ])("in a table's cell, with %s rewritten", async (_, edit, expected) => {
+  ])("in a table's cell, rewritten: %s", async (_, edit, expected) => {
     const { core, contradicted, saved, reopened } = await setup();
     const { bytes } = await saved([
       {
