@@ -373,7 +373,7 @@ test("Add to note puts the range in the note as a table, and Copy gives TSV with
       "99\t97\t92\t288",
     ]);
     expect(lines).toContain("Sources");
-    expect(lines.at(-1)).toMatch(/\[1\] Revenue, Revenue, rows 12–14/);
+    expect(lines.at(-1)).toMatch(/\[1\] Revenue, rows 12–14/);
   } finally {
     await app.close();
   }

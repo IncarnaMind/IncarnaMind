@@ -139,6 +139,7 @@ async function exportOf(
     formatCitations: () => Promise.reject(new Error("Numbered needs no formatting.")),
     withPictures: async (written) => written,
     review,
+    bodiesOpen: true,
   });
 }
 

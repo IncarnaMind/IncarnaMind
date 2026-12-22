@@ -89,7 +89,6 @@ import type { Language } from "../language";
 import {
   type Block,
   countQuestions,
-  citedWork as defaultCitedWork,
   type FailedCheck,
   type FailedSentence,
   type Footnote,
@@ -106,7 +105,8 @@ import { type CitationCard, citationCard } from "./citationCards";
 import { addSources, listCitations, styleCitations, withFigureNotes } from "./citations";
 import { gatedFigureText, withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
-import { picturesBeside, renderMarkdown } from "./markdown";
+import { picturesBeside } from "./markdown";
+import { encodeMarkdownExport, resolvedCitedWork } from "./markdownFootnotes";
 import { piecesOf } from "./pieces";
 import { printedPdf } from "./printedPdf";
 import { failedSentences, type ParsedExportOptions } from "./sentenceChecks";
@@ -336,7 +336,7 @@ export function createExports(deps: ExportsDependencies) {
             contentHash: null,
           };
         }
-        return defaultCitedWork(attributes);
+        return resolvedCitedWork(attributes, documents);
       },
       ...(!gate.seesAllDocuments && {
         withheldFootnote: (element) => withheldFootnoteText(element, wallFigureWriting),
@@ -917,7 +917,7 @@ export function createExports(deps: ExportsDependencies) {
         documents,
       );
       if (format === "docx" && prepared.word) {
-        return exportIntoWord(prepared, prepared.word, thin);
+        return exportIntoWord(prepared, prepared.word, thin, named !== undefined);
       }
       if (format === "share-page" && prepared.options.citationCards) {
         return {
@@ -939,9 +939,7 @@ export function createExports(deps: ExportsDependencies) {
       /** Comments a new .docx has no words for, told before saving like a Word file's losses (#328). */
       let lostComments: MindComment[] = [];
       if (format === "markdown") {
-        const written = renderMarkdown("", blocks, labels);
-        data = new TextEncoder().encode(written.text);
-        files = written.pictures.map(({ name, data: bytes }) => ({ name, data: bytes }));
+        ({ data, files, footnotes } = encodeMarkdownExport(blocks, labels));
       } else if (format === "docx") {
         const [{ renderDocx }, drawn] = await Promise.all([
           import("./docx"),
@@ -1056,6 +1054,8 @@ export function createExports(deps: ExportsDependencies) {
     prepared: Prepared,
     word: NonNullable<Prepared["word"]>,
     thin: ThinEntries,
+    /** An agent was given the Note's words, and nothing the User took out of it. */
+    forAgent: boolean,
   ): Promise<MindExport> {
     if (word.importing) throw new TranslatableError({ key: "error.export.wordImporting" });
     const { language, style, documents } = prepared;
@@ -1084,6 +1084,7 @@ export function createExports(deps: ExportsDependencies) {
           review: reviewChoices(prepared, true),
           comments: prepared.comments,
           marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
+          bodiesOpen: !prepared.gate.hidesUnknownReads && !forAgent,
           citationMarks: (reserved) =>
             deps.wordCitationTracker?.(prepared.mindId, reserved) ?? null,
         });
@@ -1343,7 +1344,7 @@ export function footnoteOf(
       t,
       language,
     ) || t("export.unnamedDocument");
-  const location = citedLocation(attributes, t, documents);
+  const location = citedLocation(attributes, t, documents, true);
   const web = documents.find((each) => each.id === state.documentId)?.web;
   if (!web) {
     return {

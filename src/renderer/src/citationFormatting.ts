@@ -6,7 +6,6 @@
  * answer meanwhile.
  */
 import type { Editor } from "@tiptap/core";
-import type { EditorState } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
@@ -17,7 +16,6 @@ import {
   type FormattedCluster,
   MIND_FIGURE_RUNS_FIELD,
   MIND_SETTINGS_FIELD,
-  type StyledRun,
 } from "../../core/api";
 import type { Language } from "../../core/language";
 import {
@@ -35,6 +33,15 @@ import {
 import { isPaperOrBook } from "../../shared/references";
 import { core } from "./core";
 import { citationClusters, formattingClusters } from "./editor/citationClusters";
+import {
+  initialFormatProgress,
+  noteOfCitation,
+  recordFormattedSync,
+  resyncMovedClusters,
+} from "./editor/styledNoteReuse";
+
+export { noteOfCitation };
+
 import { errorMessage } from "./errors";
 import { translateNow, useLanguage } from "./i18n";
 import { mindTextLanguageOf } from "./mindTextLanguage";
@@ -206,7 +213,7 @@ export function useCitationFormattingFor(
 ): void {
   const documents = useAppStore((state) => state.documents);
   /** What was asked last, kept across the effect's runs (Documents change often). */
-  const last = useRef({ asked: "", latest: 0 });
+  const last = useRef(initialFormatProgress());
 
   useEffect(() => {
     const progress = last.current;
@@ -230,6 +237,7 @@ export function useCitationFormattingFor(
           pending: false,
           problem: null,
         });
+        recordFormattedSync(progress, editor, null, []);
         return;
       }
       const clusters = citationClusters(editor.state);
@@ -263,9 +271,14 @@ export function useCitationFormattingFor(
         cluster.works.map((work) => (work.documentId ? (records.get(work.documentId) ?? "-") : "")),
       );
       const key = JSON.stringify([request, cited]);
-      if (key === progress.asked) return;
-      progress.asked = key;
       const signatures = clusters.map((cluster) => cluster.signature);
+      if (key === progress.asked) {
+        resyncMovedClusters(progress, editor, signatures, () =>
+          update(mindId, { style, signatures }),
+        );
+        return;
+      }
+      progress.asked = key;
       const id = ++progress.latest;
       update(mindId, { style, pending: true });
       core.formatCitations(request).then(
@@ -279,14 +292,16 @@ export function useCitationFormattingFor(
             if (item.figure !== null) figures[item.figure] = { signature: item.signature, cluster };
             if (item.citation !== null) ordinary[item.citation] = cluster;
           });
+          const next = { ...formatted, clusters: ordinary };
           update(mindId, {
             style,
-            formatted: { ...formatted, clusters: ordinary },
+            formatted: next,
             figures,
             signatures,
             pending: false,
             problem: null,
           });
+          recordFormattedSync(progress, editor, next, signatures);
         },
         (error: unknown) => {
           if (id !== progress.latest) return;
@@ -343,25 +358,6 @@ export function useCitationFormattingFor(
 
 /** How many editors keep each Mind's formatting: one Mind can be open in two tabs. */
 const holders = new Map<string, number>();
-
-/**
- * In a note style, the note a Citation's cluster is written as, by the key of the cluster's
- * first Citation (`NumberedCitation.key`), once it is formatted as it is now; null otherwise.
- */
-export function noteOfCitation(
-  state: EditorState,
-  formatting: MindFormatting | undefined,
-  key: string,
-): StyledRun[] | null {
-  if (!formatting) return null;
-  const { formatted } = formatting;
-  if (formatted?.form !== "note") return null;
-  const clusters = citationClusters(state);
-  const index = clusters.findIndex((cluster) => cluster.members[0]?.key === key);
-  const cluster = clusters[index];
-  if (!cluster || formatting.signatures[index] !== cluster.signature) return null;
-  return (formatted.clusters[index]?.runs ?? []).map(({ work: _, ...run }) => run);
-}
 
 /** How each editor of an open Mind asks again, for its problem line's Try again. */
 const retries = new Map<string, Set<() => void>>();
