@@ -17,27 +17,12 @@ import {
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { workbookCellsOf } from "../../src/core/answers/checks/standing";
 import { createTableCache, workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
-import {
-  type AgentClientId,
-  MIND_CONTENT_FIELD,
-  type NoteTurnEvent,
-  type OwnAiCheckEnd,
-} from "../../src/core/api";
+import { type AgentClientId, MIND_CONTENT_FIELD, type OwnAiCheckEnd } from "../../src/core/api";
 import { verificationOf } from "../../src/shared/verification";
-import {
-  CANCEL_GRACE_MS,
-  chooseAllowOnce,
-  delay,
-  waitForDocumentsReady,
-  waitWithTimeout,
-} from "./checkOne";
+import { connectForAskCheck, runAskFileCheck } from "./askFileCheck";
+import { CANCEL_GRACE_MS, delay, waitForDocumentsReady, waitWithTimeout } from "./checkOne";
 import type { LiveProgramId, PromptLang } from "./fixtures";
-import {
-  applyVerifiedNoteMode,
-  type LiveConversationMode,
-  type LiveCoreHost,
-  toNoteMode,
-} from "./hostTypes";
+import type { LiveConversationMode, LiveCoreHost } from "./hostTypes";
 import {
   buildWorkbookCheckFixture,
   DEFAULT_WORKBOOK_COLS,
@@ -409,16 +394,9 @@ export async function runWorkbookCheckCase(options: {
 
   await host.setAgentsEnabled(true);
   const folderId = await host.createFolder(fixture.folderName);
-  let nonSealedPairingId: string | null = null;
-  if (!sealedCheck && host.connectAgent) {
-    const connected = await host.connectAgent({
-      name: programId,
-      client: programId as AgentClientId,
-      folderIds: [folderId],
-      propose: true,
-    });
-    nonSealedPairingId = connected.pairing.id;
-  }
+  const nonSealedPairingId = !sealedCheck
+    ? await connectForAskCheck(host, programId, [folderId])
+    : null;
   await host.setOwnAiProgram(programId as AgentClientId, true);
 
   const addedIds = await host.addDocuments(filePaths);
@@ -479,130 +457,22 @@ export async function runWorkbookCheckCase(options: {
       endStatus = "failed";
       endDetail = `Expected ask target for non-sealed program ${programId}, got ${start.kind}`;
       errors.push(endDetail);
-    } else if (!host.askAgent) {
-      endStatus = "failed";
-      endDetail = "LiveCoreHost does not expose askAgent (source mode required)";
-      errors.push(endDetail);
     } else {
-      const targetId = start.targetId;
-      const scratchMindId = await host.createMind(
-        lang === "zh" ? `工作簿核对-${cellCount}` : `Workbook Check ${cellCount}`,
+      const asked = await runAskFileCheck({
+        host,
+        programId,
+        targetId: start.targetId,
         folderId,
-      );
-      const agents = await host.listNoteAgents(scratchMindId);
-      const pairing =
-        (nonSealedPairingId ? agents.find((a) => a.id === nonSealedPairingId) : undefined) ??
-        agents.find((a) => String(a.client) === programId) ??
-        agents[0];
-      if (!pairing) {
-        endStatus = "failed";
-        endDetail = `No hosted agent pairing found for ${programId}`;
-        errors.push(endDetail);
-      } else {
-        await host.askAgent({
-          pairingId: pairing.id,
-          mindId: targetId,
-          ask: { kind: "check" },
-        });
-        const noteMode = options.mode ? toNoteMode(options.mode) : undefined;
-        let requestModel: string | undefined;
-        const modelInfo = await host.noteModels(scratchMindId, null);
-        if (noteMode !== undefined && options.mode !== undefined) {
-          await applyVerifiedNoteMode(
-            host,
-            scratchMindId,
-            programId,
-            options.mode,
-            noteMode,
-            modelInfo,
-          );
-        }
-        if (options.model && programId !== "goose") {
-          const matched = modelInfo.models.find(
-            (m) => m.value === options.model || m.resolvedModel === options.model,
-          );
-          if (matched) requestModel = matched.value;
-        }
-
-        let activeConversationId: string | null = null;
-        let activeTurnId: string | null = null;
-        const answeredIds = new Set<string>();
-        const buffered: NoteTurnEvent[] = [];
-        let resolveDone!: (ev: NoteTurnEvent) => void;
-        const donePromise = new Promise<NoteTurnEvent>((resolve) => {
-          resolveDone = resolve;
-        });
-
-        const answerQuestions = (ev: NoteTurnEvent) => {
-          for (const q of ev.questions) {
-            if (answeredIds.has(q.id)) continue;
-            answeredIds.add(q.id);
-            const chosen = chooseAllowOnce(q);
-            void host.answerInNote(ev.conversationId, q.id, chosen).catch((err) => {
-              errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
-            });
-          }
-        };
-        const processEv = (ev: NoteTurnEvent) => {
-          if (ev.turnId !== activeTurnId) return;
-          answerQuestions(ev);
-          if (ev.state !== "working") resolveDone(ev);
-        };
-        const unsub = await host.onNoteTurn((ev) => {
-          if (!activeTurnId) {
-            if (!activeConversationId || ev.conversationId === activeConversationId) {
-              answerQuestions(ev);
-            }
-            buffered.push(ev);
-            return;
-          }
-          processEv(ev);
-        });
-        try {
-          const asked = await host.askInNote({
-            mindId: scratchMindId,
-            words: acpWorkbookCheckPrompt(targetId, fixture.workbookFilename, lang),
-            pairingId: pairing.id,
-            conversationId: null,
-            ...(noteMode !== undefined && { mode: noteMode }),
-            ...(requestModel && { model: requestModel }),
-          });
-          if (asked.kind !== "started") {
-            endStatus = "failed";
-            endDetail = `askInNote=${asked.kind}`;
-            errors.push(endDetail);
-          } else {
-            activeConversationId = asked.conversationId;
-            activeTurnId = asked.turnId;
-            for (const ev of buffered) processEv(ev);
-            buffered.length = 0;
-            const nowEv = await host.noteTurnNow(asked.conversationId);
-            if (nowEv) processEv(nowEv);
-            const waited = await waitWithTimeout(donePromise, options.timeoutMs);
-            if (waited.status === "timeout") {
-              endStatus = "time-limit";
-              endDetail = `eval timeout after ${Math.round(options.timeoutMs / 1000)}s`;
-              await host.stopInNote(asked.conversationId).catch(() => undefined);
-              await waitWithTimeout(donePromise, CANCEL_GRACE_MS);
-            } else if (waited.value.state === "landed") {
-              endStatus = "ended";
-              endDetail = null;
-            } else if (waited.value.problem === "timeout") {
-              endStatus = "time-limit";
-              endDetail = "conversation run time limit";
-            } else if (waited.value.state === "stopped") {
-              endStatus = "stopped";
-              endDetail = waited.value.problem;
-            } else {
-              endStatus = "failed";
-              endDetail = `${waited.value.state}: ${waited.value.problem ?? "unknown"}`;
-              errors.push(`ACP workbook check failed: ${endDetail}`);
-            }
-          }
-        } finally {
-          unsub();
-        }
-      }
+        scratchTitle: lang === "zh" ? `工作簿核对-${cellCount}` : `Workbook Check ${cellCount}`,
+        prompt: acpWorkbookCheckPrompt(start.targetId, fixture.workbookFilename, lang),
+        pairingId: nonSealedPairingId,
+        ...(options.mode && { mode: options.mode }),
+        ...(options.model && { model: options.model }),
+        timeoutMs: options.timeoutMs,
+      });
+      endStatus = asked.status;
+      endDetail = asked.detail;
+      errors.push(...asked.errors);
     }
   }
 

@@ -144,6 +144,13 @@ export interface DryRunHelpers {
   isChinese: (text: string) => boolean;
   extractHandles: (passages: readonly Record<string, unknown>[]) => DryRunExtractedHandle[];
   findHandle: (handles: readonly DryRunExtractedHandle[], needle: string) => string;
+  judgeSentence: (
+    sentenceText: string,
+    handles: readonly DryRunExtractedHandle[],
+    includeReplacedInCites?: boolean,
+    forceJudge?: boolean,
+  ) => Record<string, unknown>;
+  selectReferenceEntries: (references: unknown) => number[] | undefined;
   scopedSearch: (
     session: DryRunSession,
     query: string,
