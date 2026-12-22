@@ -191,10 +191,10 @@ export const replaceStageOf = (error: unknown): ReplaceFileStage | undefined =>
     ? replaceStages.get(error)
     : undefined;
 
-/** What Windows answers while any program, this one too, has the file to replace open. */
+/** What Windows answers while another reader, our own window too, holds the file to replace. */
 const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
 
-/** How long a reader (our own after the last write, a virus scan) gets to finish with the file. */
+/** How long a reader (the window after the last write, a virus scan) gets to finish with the file. */
 const HELD_WAIT_MS = 2_000;
 const HELD_AGAIN_MS = 50;
 

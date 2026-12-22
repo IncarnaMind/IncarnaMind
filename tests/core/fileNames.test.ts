@@ -205,7 +205,7 @@ describe("Replacing a file another reader holds open, as Windows refuses (#1741)
     }
   };
 
-  // protects=a save that meets a reader of the file (IncarnaMind's own after the last save, a virus scan) waits for it and lands; fails_when=the first refusal is taken for another app's hold
+  // protects=a save that meets a reader of the file (the window's own after the last save, a virus scan) waits for it and lands; fails_when=the first refusal is taken for another app's hold
   test.each(["EPERM", "EACCES", "EBUSY"])("a short hold (%s) is waited for", async (code) => {
     expect(await replacing(3, code)).toEqual({ result: true, on: "after", names: ["Plan.pptx"] });
     expect(held.asked).toBe(4);

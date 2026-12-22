@@ -6,6 +6,8 @@
  * the edit for a copy beside it, and the deck is put back as it was in one step. English and
  * Chinese. Set INCARNAMIND_SCREENSHOTS to a folder to keep a picture of each state.
  */
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmod, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -636,15 +638,39 @@ test("a deck another app has open waits, and Try again writes it once that app l
   }
 });
 
-// protects=a change made while something reads the deck for a moment (IncarnaMind's own reading after the last save, a virus scan) is saved when it is done, with no line about another app (#1741); fails_when=Windows' refusal to replace a file being read is taken for an app that has it open
+/** Holds the file open as a window reading it does: Windows then refuses to replace it. */
+async function heldOpen(path: string): Promise<() => Promise<void>> {
+  if (process.platform !== "win32") {
+    const file = await open(path, "r");
+    return () => file.close();
+  }
+  const holder = spawn(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'ReadWrite'); [Console]::Out.WriteLine('open'); [Console]::In.ReadLine(); $f.Close()",
+    ],
+    { env: { ...process.env, HELD: path }, stdio: ["pipe", "pipe", "inherit"], windowsHide: true },
+  );
+  await once(holder.stdout, "data");
+  return async () => {
+    const ended = once(holder, "exit");
+    holder.stdin.end("\n");
+    await ended;
+  };
+}
+
+// protects=a change made while the deck is read for a moment (the window's own reading after the last save, a virus scan) is saved when that ends, with no line about another app (#1741); fails_when=Windows' refusal to replace a file being read is taken at once for an app that has it open
 test("a change made while the deck is being read is saved once the reading ends", async () => {
   const { app, window, path, first } = await opened();
+  const letGo = await heldOpen(path);
   try {
     await first.locator('[data-shape-id="4"]').click();
-    const reading = await open(path, "r");
     await window.keyboard.press("Shift+ArrowDown");
     await window.waitForTimeout(800);
-    await reading.close();
+    await letGo();
     await expect
       .poll(async () => placeOf(await slideOnDisk(path, 1), 4).y)
       .toBe(placeOf(SLIDE_ONE, 4).y + 10 * 9525);
