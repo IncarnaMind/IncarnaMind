@@ -39,6 +39,7 @@ import { nodesByPlace, noteXmlIn, readWordDocument } from "../../documents/forma
 import { WORD_LOOK_VERSION } from "../../documents/formats/docxLook";
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { relationshipsOf } from "../../documents/formats/officePackage";
+import { closedControlsIn } from "../../documents/formats/wordControls";
 import { listOfParagraph, readWordNumbering } from "../../documents/formats/wordNumbering";
 import { readStyleTable } from "../../documents/formats/wordStyleTable";
 import {
@@ -166,7 +167,7 @@ const DEFAULT_WIDTH = 9360;
 
 export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchResult> {
   const pkg = await openWordPackage(input.bytes);
-  const base = await readWordDocument(pkg, await reviewOf(pkg));
+  const base = await readWordDocument(pkg, await reviewOf(pkg), closedControlsIn(input.blocks));
   const writer = new PackageWriter(pkg.zip);
   // Checks the part can be spliced: it encodes back to the same bytes.
   await writer.text(pkg.part);

@@ -8,6 +8,10 @@ import {
   type ClaimCheckPart,
   FOOTNOTE_NODE,
   GENERATED_MARK,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+  WORD_ATOM_NODE,
+  WORD_CHANGE_ID,
 } from "../../src/core/api";
 import { sentenceReasonText } from "../../src/renderer/src/cost";
 import { citationNumbersPlugin } from "../../src/renderer/src/editor/citationNumbers";
@@ -52,6 +56,7 @@ const {
   searchedLess,
   sentenceOf,
 } = await import("../../src/renderer/src/unsupportedFixes");
+const { offersCutSentence } = await import("../../src/renderer/src/cutPart");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useUndo } = await import("../../src/renderer/src/undo");
 
@@ -167,6 +172,30 @@ function claimOn(
 const textsOf = (editor: Editor) => editor.state.doc.children.map((each) => each.textContent);
 
 describe("Cut it", () => {
+  // protects=a sentence that holds someone's tracked change or a Word control's words is never removed whole, on the card or in ⌘K, and a Citation can still be chosen for it (#4978); fails_when=Remove sentence is offered there, so a colleague's change goes with it, or Choose a source is not
+  test("is not offered over a change or a control from Word", () => {
+    const change = (type: string, text: string): JSONContent => {
+      const id = `${WORD_CHANGE_ID}w:ins#0`;
+      return { type: "text", text, marks: [{ type, attrs: { id, request: id, target: "" } }] };
+    };
+    const control = { type: WORD_ATOM_NODE, attrs: { kind: "control", label: "14", text: "" } };
+    const end = { type: "text", text: " million. One cat." };
+    const { editor } = editorHolding([
+      paragraph("Revenue rose to ", change(PROPOSAL_INSERT_MARK, "14"), end),
+      paragraph("Revenue rose to 14", change(PROPOSAL_DELETE_MARK, "12"), end),
+      paragraph("Revenue rose to ", control, end),
+    ]);
+    for (const block of [0, 1, 2]) {
+      const [held, plain] = [claimOn(editor, block, 0), claimOn(editor, block, 1)];
+      expect(held.sentence.text).toBe("Revenue rose to 14 million.");
+      expect([offersNotFound(editor, held), offersCutSentence(editor, held)]).toEqual([
+        true,
+        false,
+      ]);
+      expect(offersCutSentence(editor, plain)).toBe(true);
+    }
+  });
+
   test.each(["inside", "end"])(
     "uses the canonical cited sentence for searches and Cut it (%s)",
     (place) => {

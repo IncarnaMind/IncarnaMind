@@ -148,7 +148,11 @@ export function setupHandOver(ctx: Stage27) {
     assign: (documentId, folderId) => void library.assign(documentId, folderId),
     existingCheck: (documentId, contentHash) =>
       fileChecks.find(documentId, contentHash)?.targetId ?? null,
-    makeCheck: (input) => inFlow("verify", () => checks.makeCheck(input)),
+    makeCheck: async (input) => {
+      const made = await inFlow("verify", () => checks.makeCheck(input));
+      if (made.ok) fileChecks.used(made.targetId);
+      return made;
+    },
     checkUnasked: (mindId, options) => inFlow("verify", () => checks.checkUnasked(mindId, options)),
     mindTitle: (mindId) => (fileCheckIdOf(mindId) === null ? minds.get(mindId).title : ""),
     noteAt: (mindId) => {

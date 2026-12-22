@@ -19,8 +19,9 @@ import { ownCheckCoreFeedback } from "../agents/ownCheckFeedback";
 import { createOwnAiChecks } from "../agents/ownRun";
 import { createCheckItems } from "../answers/checks/checkItems";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
+import { holdWhileChecked } from "../answers/checks/heldWhileChecked";
 import { createKeptResults } from "../answers/checks/keptResults";
-import { checkedSentences } from "../answers/checks/sentences";
+import { newestCheckedAt } from "../answers/checks/newestCheck";
 import { type AgentPairing, CONTENT_SCHEMA_VERSION, type DataKind } from "../api";
 import { ConsentDeclinedError, NotFoundError } from "../errors";
 import { meetingRecord } from "../meetings";
@@ -177,8 +178,9 @@ export function setupOwnAiChecks(ctx: Stage33) {
     makeCheck: (input) => checks.makeCheck(input),
     keepResults: createKeptResults({ fileChecks, checks, document, log }),
     canvas: (canvasId) => canvases.get(canvasId),
-    checkTarget: (request, signal, keep) =>
+    checkTarget: holdWhileChecked(fileChecks, events.on, (request, signal, keep) =>
       withWholeTableRelease(() => checks.checkTarget(request, { signal, keep })),
+    ),
     noModelSetUp: noModelForChecks,
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
@@ -196,13 +198,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
       try {
         const marks = handedMarks(targetId, null);
         const at = checkTargets.peek(targetId, (fragment) =>
-          checkedSentences(fragment).reduce<string | null>(
-            (newest, { check }) =>
-              check.state !== "checking" && (newest === null || check.checkedAt > newest)
-                ? check.checkedAt
-                : newest,
-            null,
-          ),
+          newestCheckedAt(fragment, ({ state }) => state !== "checking"),
         );
         return { checking: marks.checking, judged: marks.judged, look: marks.needLook.length, at };
       } catch (error) {

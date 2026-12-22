@@ -17,12 +17,9 @@ import {
 import { useChecks } from "../../src/renderer/src/checks";
 import { placeChange } from "../../src/renderer/src/editor/changePlacement";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
-import {
-  ClaimChecks,
-  paragraphPlaces,
-  shownClaims,
-} from "../../src/renderer/src/editor/claimChecks";
+import { ClaimChecks, shownClaims } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
 import { useNotices } from "../../src/renderer/src/notices";
 import { acceptChange, changeAt, changeToMake } from "../../src/renderer/src/ownChange";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";

@@ -92,6 +92,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       if (!made.ok) return { kind: "refused", made: publicFileCheckMade(made) };
       targetId = made.targetId;
     }
+    fileChecks.used(targetId);
     return checkWhole(targetId, input, pairingId, stop);
   }
 
@@ -205,8 +206,12 @@ export function createCheckItems(options: CheckItemsOptions) {
   };
 
   return {
-    /** Where the check of a file's version is kept; null when it was never checked. */
-    targetOf: (given: unknown): string | null => targetOf(parseItem(given)),
+    /** The check of a file's version, to make something of; null when it was never checked. */
+    useCheckOf(given: unknown): string | null {
+      const targetId = targetOf(parseItem(given));
+      if (targetId !== null) fileChecks.used(targetId);
+      return targetId;
+    },
 
     /** The one Check of an item: who checks it, and where its result is kept. */
     async checkItem(given: unknown): Promise<CheckItemStart> {

@@ -6,6 +6,7 @@ import { exportMind, useExports } from "../../exports";
 import type { HomeNextStep as Step } from "../../homeNextStep";
 import { useLanguage, useT } from "../../i18n";
 import { pressCheckFrom } from "../../itemCard";
+import { addedFilesRead } from "../../itemCheck";
 import { showCheckCard, startCheckAsking } from "../../mindCheck";
 import { useAppStore } from "../../store";
 import { buttonStyle } from "../ui";
@@ -93,8 +94,10 @@ export function HomeNextStep({ step }: { step: Step }) {
       switch (step.kind) {
         case "check":
           if ("file" in step) {
-            await openFileInPlace(step.file.documentId);
-            await pressCheckFrom({ kind: "file", documentId: step.file.documentId });
+            const { documentId, addedWith } = step.file;
+            const item = { kind: "file", documentId } as const;
+            await openFileInPlace(documentId);
+            if (!addedWith || (await addedFilesRead(item, addedWith))) await pressCheckFrom(item);
           } else await startCheckAsking(step.note.mind.id);
           break;
         case "look":
