@@ -71,7 +71,7 @@ describe("check-totals", () => {
       expect(countTotals(totals)).toEqual({
         wrong: 22,
         caught: 22,
-        right: 30,
+        right: 31,
         rightAsked: 22,
         calledWrong: 0,
       });

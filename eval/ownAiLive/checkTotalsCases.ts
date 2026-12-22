@@ -94,6 +94,7 @@ Loans by type. | Type = Loans | Homes = 760 | of which new = 210 | Cars = 340 | 
 Share of spending. | Area = Share | Roads = 33.3 | Schools = 33.3 | Parks = 33.3 | Total = 100.0
 Orders in two currencies. | Order = Value | First = $700 | Second = €650 | Total = $1,420
 Sales by region and country. | Region = Sales | Europe = 3,600 | France = 1,900 | Germany = 1,700 | Asia = 2,050 | Total = 5,650
+Hours by shift. | Shift = Hours | Days = 160 | Nights = 95 | Subtotal = 255 | Weekends = 48 | Holidays = 22 | Subtotal = 70 | Grand total = 325
 `,
     ),
   ],
@@ -163,6 +164,7 @@ Sales by region and country. | Region = Sales | Europe = 3,600 | France = 1,900 
 支出占比。 | 领域 = 占比 | 道路 = 33.3 | 学校 = 33.3 | 公园 = 33.3 | 合计 = 100.0
 两种货币的订单。 | 订单 = 金额 | 甲单 = $700 | 乙单 = €650 | 合计 = $1,420
 各地区和国家的销售额。 | 地区 = 销售额 | 欧洲 = 3,600 | 法国 = 1,900 | 德国 = 1,700 | 亚洲 = 2,050 | 合计 = 5,650
+各班次工时。 | 班次 = 工时 | 白班 = 160 | 夜班 = 95 | 小计 = 255 | 周末 = 48 | 节假日 = 22 | 小计 = 70 | 总计 = 325
 `,
     ),
   ],
