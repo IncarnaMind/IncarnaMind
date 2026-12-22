@@ -163,9 +163,11 @@ export interface EmbeddingRebuild {
   done: number;
   /**
    * The model still answering searches while the new one builds (#2879). Absent on first turn-on,
-   * or when the previous model can no longer be used (Local mode, removed key).
+   * or when the previous model can no longer be used (Local mode, removed key, permission taken back).
    */
   previous?: EmbeddingProvider | null;
+  /** Names this switch, for `cancelEmbeddingSwitch`. */
+  switchId?: string;
   /** Whether the User can go back to `previous` without re-embedding existing Documents. */
   canRevert?: boolean;
 }

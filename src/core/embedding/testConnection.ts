@@ -47,7 +47,8 @@ export async function resolveEmbeddingApiKey(
 }
 
 const TEST_TIMEOUT_MS = 30_000;
-const TEST_TEXT = "IncarnaMind is checking that it can reach this embedding model.";
+/** Nothing of the User's, so any provider they chose may be sent it. */
+export const TEST_TEXT = "IncarnaMind is checking that it can reach this embedding model.";
 
 export interface ResolvedEmbeddingInput {
   targetStored: {

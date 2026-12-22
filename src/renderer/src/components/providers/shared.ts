@@ -157,16 +157,8 @@ export function embeddingProviderLabel(provider: EmbeddingProvider, t: Translate
   return `${named} · ${provider.modelId}`;
 }
 
-/** Rebuilds the `saveEmbeddingProvider` input needed to switch back to `provider`. */
-export function embeddingProviderInput(provider: EmbeddingProvider): SaveEmbeddingProviderInput {
-  if (provider.kind === "built-in") return { kind: "built-in" };
-  if (provider.kind === "off") return { kind: "off" };
-  return {
-    kind: provider.kind,
-    modelId: provider.modelId,
-    ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
-  };
-}
+/** Ollama's address when none is given. */
+export const OLLAMA_URL = "http://127.0.0.1:11434";
 
 /** Whether a picker option points to the same model as `previous` (so reverting needs no confirm). */
 export function sameEmbeddingInput(
@@ -175,7 +167,8 @@ export function sameEmbeddingInput(
 ): boolean {
   if (input.kind !== previous.kind) return false;
   if (input.kind === "built-in" || input.kind === "off") return true;
-  return (input.modelId ?? "") === previous.modelId && (input.baseUrl ?? null) === previous.baseUrl;
+  const baseUrl = input.baseUrl ?? (input.kind === "ollama" ? OLLAMA_URL : null);
+  return (input.modelId ?? "") === previous.modelId && baseUrl === previous.baseUrl;
 }
 
 /** Tooltip body for a Document search rebuild row in the sidebar. */

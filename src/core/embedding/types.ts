@@ -52,9 +52,15 @@ export interface SearchEmbedder {
   embedPassages(documentName: string, texts: readonly string[]): Promise<Float32Array[]>;
   embedQuery(query: string, background?: boolean): Promise<Float32Array>;
   notReadyError(): Error;
-  completeSwitch?(): Promise<boolean>;
+  /**
+   * Makes the building model answer searches, if it can be used and `isFinished` still says so once
+   * the changes before it are done. With `nothingToSearch`, whether it can be used doesn't matter.
+   */
+  completeSwitch?(isFinished: () => boolean, nothingToSearch: boolean): Promise<boolean>;
   drainSlot?(): EmbeddingSlot | null;
   clearDrainSlot?(slot: EmbeddingSlot): void;
+  fullScanOwed?(): boolean;
+  fullScanDone?(): void;
   onReady(listener: () => void): void;
   onSwitch(listener: (kind?: EmbeddingSwitchEvent) => void): void;
 }
@@ -79,6 +85,7 @@ export interface StoredProvider extends ApiEmbeddingChoice {
 
 /** Persisted state for the model being built in the inactive slot during a switch (#2879). */
 export interface StoredBuilding {
+  id: string;
   provider: StoredProvider | null;
   reason: EmbeddingRebuild["reason"];
   inUseUnusable?: boolean;
@@ -102,14 +109,15 @@ export const isRebuildReason = (value: unknown): value is EmbeddingRebuild["reas
 
 export function parseStoredBuilding(value: unknown): StoredBuilding | null {
   if (!value || typeof value !== "object") return null;
-  const record = value as { provider?: unknown; reason?: unknown; inUseUnusable?: unknown };
-  if (!isRebuildReason(record.reason)) return null;
+  const record = value as Partial<Record<keyof StoredBuilding, unknown>>;
+  if (typeof record.id !== "string" || !isRebuildReason(record.reason)) return null;
   const provider =
     record.provider === null || record.provider === undefined
       ? null
       : parseStoredProvider(record.provider);
   if (record.provider !== null && record.provider !== undefined && provider === null) return null;
   return {
+    id: record.id,
     provider,
     reason: record.reason,
     ...(record.inUseUnusable === true ? { inUseUnusable: true } : {}),

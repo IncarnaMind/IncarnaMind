@@ -6,12 +6,10 @@ import { APICallError } from "ai";
 import { MockEmbeddingModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
 import {
-  type Core,
   type CoreAdapters,
   DATABASE_FILE,
   type Document,
   type EmbeddingModelFactory,
-  type EmbeddingSettings,
 } from "../../src/core";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { createVectorIndex, encodeVector } from "../../src/core/documents/vectors";
@@ -26,75 +24,18 @@ import {
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { createControlledEmbedder, turnOnEmbeddings } from "../helpers/embedding";
 import { mockEmbeddingModels } from "../helpers/embeddingProviders";
+import {
+  LOCAL_SERVER_A,
+  LOCAL_SERVER_B,
+  MARKETS,
+  PLANTS,
+  rebuildFinished,
+  setUp,
+  waitForDone,
+} from "../helpers/embeddingSwitch";
 
-const PLANTS = `Photosynthesis converts light energy into chemical energy stored in glucose.
-
-Chlorophyll absorbs mostly blue and red light.`;
-
-const MARKETS = `The central bank raised interest rates to fight inflation.
-
-Bond yields rose after the announcement.`;
-
-const LOCAL_SERVER_A = "http://127.0.0.1:10/v1";
-const LOCAL_SERVER_B = "http://127.0.0.1:11/v1";
 const OPENAI = { id: "https://api.openai.com", name: "OpenAI" };
 const GOOGLE = { id: "https://generativelanguage.googleapis.com", name: "Google" };
-
-async function setUp(options: { dimensions?: number; overrides?: Partial<CoreAdapters> } = {}) {
-  const dataDir = await createTempDataFolder();
-  const sources = await createTempDataFolder();
-  const embeddings = mockEmbeddingModels({ dimensions: options.dimensions });
-  const embedder = createControlledEmbedder();
-  const keychain = createMemoryKeychain();
-  const start = () =>
-    startCore(dataDir, {
-      embedder,
-      keychain,
-      createEmbeddingModel: embeddings.createEmbeddingModel,
-      ...options.overrides,
-    });
-  const core = start();
-  await turnOnEmbeddings(core);
-  const [plants, markets] = await addAndProcess(core, [
-    await writeSourceFile(sources, "Plants.md", PLANTS),
-    await writeSourceFile(sources, "Markets.md", MARKETS),
-  ]);
-  if (!plants || !markets) throw new Error("Nothing was added.");
-  return { core, dataDir, sources, embeddings, embedder, keychain, plants, markets, start };
-}
-
-function rebuildFinished(core: Core, timeout = 10_000): Promise<EmbeddingSettings> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      stop();
-      reject(new Error("The rebuild didn't finish."));
-    }, timeout);
-    const stop = core.on("embedding.changed", (settings) => {
-      if (settings.rebuild !== null) return;
-      clearTimeout(timer);
-      stop();
-      resolve(settings);
-    });
-  });
-}
-
-function waitForDone(core: Core, target: number, timeout = 10_000): Promise<EmbeddingSettings> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      stop();
-      reject(new Error(`Rebuild didn't reach done=${target}.`));
-    }, timeout);
-    const check = (settings: EmbeddingSettings) => {
-      if (settings.rebuild && settings.rebuild.done >= target) {
-        clearTimeout(timer);
-        stop();
-        resolve(settings);
-      }
-    };
-    const stop = core.on("embedding.changed", check);
-    void core.getEmbeddingSettings().then(check);
-  });
-}
 
 const slotCounts = (dataDir: string) =>
   queryDatabase<{

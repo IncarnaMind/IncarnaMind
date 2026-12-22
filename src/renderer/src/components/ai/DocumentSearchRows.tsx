@@ -3,6 +3,7 @@ import {
   type ChatProvider,
   DEFAULT_RERANK_MODELS,
   type EmbeddingProviderKind,
+  type EmbeddingSettings,
   type RerankServiceKind,
   type RerankSettings,
   type SaveEmbeddingProviderInput,
@@ -17,7 +18,7 @@ import {
   SwitchConfirmation,
 } from "../providers/EmbeddingSettings";
 import { BuiltInModelState, RerankKeyForm } from "../providers/RerankSettings";
-import { embeddingProviderInput, sameEmbeddingInput } from "../providers/shared";
+import { sameEmbeddingInput } from "../providers/shared";
 import { PopUpSelect } from "../settings/PopUpButton";
 import { SettingsRow } from "../settings/SettingsGroup";
 import { buttonStyle, noticeClass } from "../ui";
@@ -118,20 +119,21 @@ export function DocumentSearchRows({
   const own = provider.kind === "openai-compatible";
   const value = off ? OFF : own ? CURRENT : provider.kind;
 
-  const saveProvider = async (input: SaveEmbeddingProviderInput) => {
+  const apply = async (change: () => Promise<EmbeddingSettings>) => {
     setAsking(null);
     try {
-      useAppStore.setState({
-        embedding: await core.saveEmbeddingProvider(input),
-      });
+      useAppStore.setState({ embedding: await change() });
     } catch (failure) {
       useAppStore.getState().reportError(failure);
     }
   };
   const switchTo = (choice: SearchChoice | "off") =>
-    saveProvider(choice === "off" ? { kind: "off" } : choice.input);
-  const previous = rebuild?.previous ?? null;
-  const canRevert = Boolean(rebuild?.canRevert && previous);
+    apply(() => core.saveEmbeddingProvider(choice === "off" ? { kind: "off" } : choice.input));
+  const kept = rebuild?.canRevert ? rebuild.previous : null;
+  const keepPrevious = () => {
+    const switchId = rebuild?.switchId;
+    if (switchId) void apply(() => core.cancelEmbeddingSwitch(switchId));
+  };
   const asked = asking === null || asking === "off" ? null : asking;
   const keys = offered.filter((each) => each.where === "keys");
   const local = offered.filter((each) => each.where === "local");
@@ -152,7 +154,7 @@ export function DocumentSearchRows({
             provider={provider}
             rebuild={rebuild}
             error={error}
-            onRevert={(target) => void saveProvider(embeddingProviderInput(target))}
+            onRevert={keepPrevious}
           />
         }
         control={
@@ -190,11 +192,8 @@ export function DocumentSearchRows({
                   else {
                     const choice = offered.find((each) => each.value === next);
                     if (choice) {
-                      if (canRevert && previous && sameEmbeddingInput(choice.input, previous)) {
-                        void saveProvider(choice.input);
-                      } else {
-                        setAsking(choice);
-                      }
+                      if (kept && sameEmbeddingInput(choice.input, kept)) keepPrevious();
+                      else setAsking(choice);
                     }
                   }
                 }}

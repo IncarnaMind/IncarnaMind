@@ -63,22 +63,36 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
     return { total: Number(row?.total ?? 0), done: Number(row?.done ?? 0) };
   };
 
+  const isFinished = () => {
+    const { total, done } = embeddingProgress();
+    return done >= total;
+  };
+
+  /** Lets the new model answer searches once every Document it can embed is done, and says whether it does now. */
+  const finishSwitch = async (): Promise<boolean> => {
+    if (deps.isClosed() || !model.isSwitching?.() || !isFinished()) return false;
+    const nothingToSearch = !db.get(
+      `SELECT 1 FROM documents
+       WHERE deleted_at IS NULL AND status IN ('ready', 'embedding', 'waiting-for-model') LIMIT 1`,
+    );
+    try {
+      return (
+        (await model.completeSwitch?.(() => !deps.isClosed() && isFinished(), nothingToSearch)) ===
+        true
+      );
+    } catch (error) {
+      reportError(error);
+      return false;
+    }
+  };
+
   const onRebuildProgress = () => {
     if (deps.isClosed()) return;
-    if (model.isSwitching?.()) {
-      const { total, done } = embeddingProgress();
-      if (done >= total) {
-        void model
-          .completeSwitch?.()
-          .catch((error: unknown) => {
-            reportError(error);
-            return false;
-          })
-          .then((flipped) => {
-            if (!flipped && !deps.isClosed()) deps.onRebuildProgress?.();
-          });
-        return;
-      }
+    if (model.isSwitching?.() && isFinished()) {
+      void finishSwitch().then((flipped) => {
+        if (!flipped && !deps.isClosed()) deps.onRebuildProgress?.();
+      });
+      return;
     }
     deps.onRebuildProgress?.();
   };
@@ -172,6 +186,7 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
         return true;
       });
     });
+    if (thorough && only === undefined) model.fullScanDone?.();
     if (ready) {
       const embeddingRows = db.all<{ id: string }>(
         `SELECT id FROM documents WHERE deleted_at IS NULL AND status = 'embedding'
@@ -213,11 +228,12 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
 
   return {
     embeddingProgress,
+    finishSwitch,
     onRebuildProgress,
     onSwitchDocumentFailed,
     embedWithCurrentModel,
     start() {
-      embedWithCurrentModel(model.isSwitching?.() === true);
+      embedWithCurrentModel(model.isSwitching?.() === true || model.fullScanOwed?.() === true);
       slotDrainer.start();
       model.onReady(() => embedding.resumeWaiting());
       model.onSwitch(handleSwitch);

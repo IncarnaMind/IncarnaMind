@@ -3010,6 +3010,7 @@ export function createDocuments(options: DocumentsOptions) {
      * embedded with it.
      */
     embeddingProgress: coordinator.embeddingProgress,
+    finishEmbeddingSwitch: coordinator.finishSwitch,
 
     /** How many live Documents have Passages to search: of all of them, or only of these. */
     searchableCount,

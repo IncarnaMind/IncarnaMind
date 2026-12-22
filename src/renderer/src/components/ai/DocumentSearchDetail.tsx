@@ -16,12 +16,11 @@ export function DocumentSearchDetail({
   provider: EmbeddingProvider;
   rebuild: EmbeddingRebuild | null;
   error: ProviderError | null;
-  onRevert(previous: EmbeddingProvider): void;
+  onRevert(): void;
 }) {
   const t = useT();
   const previous = rebuild?.previous ?? null;
   const previousLabel = previous ? embeddingProviderLabel(previous, t) : null;
-  const canRevert = Boolean(rebuild?.canRevert && previous && previousLabel);
 
   return (
     <>
@@ -47,12 +46,12 @@ export function DocumentSearchDetail({
           {t("embeddingProviders.rebuild.keyRemoved")}
         </span>
       )}
-      {canRevert && previous && previousLabel && (
+      {rebuild?.canRevert && previousLabel && (
         <span className="mt-1.5 block">
           <button
             type="button"
             data-testid="embedding-rebuild-revert"
-            onClick={() => onRevert(previous)}
+            onClick={onRevert}
             className={buttonStyle("secondary", "sm")}
           >
             {t("embeddingProviders.rebuild.revert", { provider: previousLabel })}

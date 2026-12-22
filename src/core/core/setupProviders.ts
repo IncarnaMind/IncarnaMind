@@ -3,6 +3,7 @@ import type { EmbeddingSettings } from "../api";
 import { createMeter } from "../cost/meter";
 import { LocalModeError } from "../errors";
 import { createFileLock } from "../fileLock";
+import { newestReads, readNewest } from "../newest";
 import { createChat } from "../providers/chat";
 import { CHATGPT_PLAN_ENDPOINTS, createChatGptPlan } from "../providers/chatgpt/plan";
 import { createClaudeAccount } from "../providers/claudeAccount/account";
@@ -41,35 +42,22 @@ export function setupProviders(ctx: Stage4) {
   } = ctx;
   /** The embedding settings, with the rebuild's progress; a rebuild that has finished ends here. */
   const embeddingSettings = async (): Promise<EmbeddingSettings> => {
+    if (embedding.isSwitching()) await documents.finishEmbeddingSwitch();
     const reason = embedding.rebuildReason();
     let rebuild: EmbeddingSettings["rebuild"] = null;
     if (reason) {
       const progress = documents.embeddingProgress();
-      if (progress.done >= progress.total) {
-        if (embedding.isSwitching()) {
-          const flipped = await embedding.completeSwitch().catch((error: unknown) => {
-            console.error(error);
-            return false;
-          });
-          if (!flipped && embedding.isSwitching()) {
-            const current = documents.embeddingProgress();
-            const previous = await embedding.previousProvider();
-            rebuild = {
-              reason: embedding.rebuildReason() ?? reason,
-              ...current,
-              previous,
-              canRevert: embedding.canRevert(),
-            };
-          }
-        } else {
-          embedding.endRebuild();
-        }
-      } else if (embedding.isSwitching()) {
-        const previous = await embedding.previousProvider();
-        rebuild = { reason, ...progress, previous, canRevert: embedding.canRevert() };
-      } else {
-        rebuild = { reason, ...progress };
-      }
+      const switchId = embedding.switchId();
+      if (switchId) {
+        rebuild = {
+          reason,
+          ...progress,
+          switchId,
+          canRevert: embedding.canRevert(),
+          previous: await embedding.previousProvider(),
+        };
+      } else if (progress.done >= progress.total) embedding.endRebuild();
+      else rebuild = { reason, ...progress };
     }
     return {
       provider: await embedding.provider(),
@@ -78,12 +66,14 @@ export function setupProviders(ctx: Stage4) {
       error: embedding.error(),
     };
   };
+  const embeddingRead = newestReads();
   bind({
     embeddingChanged: () => {
       if (!embedding.rebuildReason()) reportedProgress = "";
-      embeddingSettings().then(
+      const newest = embeddingRead();
+      readNewest(newest, embeddingSettings, () => lifetime.signal.aborted).then(
         (current) => {
-          if (!lifetime.signal.aborted) events.emit("embedding.changed", current);
+          if (!lifetime.signal.aborted && newest()) events.emit("embedding.changed", current);
         },
         (error: unknown) => {
           // Reading the keychain is async, so the core may have closed meanwhile.
