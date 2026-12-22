@@ -186,7 +186,8 @@ test("a Note's outline opens beside its page by mouse and keyboard, follows the 
     const landed = (await headingTops(window))[7] ?? -1;
     expect(landed).toBeGreaterThanOrEqual(0);
     expect(landed).toBeLessThanOrEqual(96);
-    await window.keyboard.type("Fleet ");
+    // In one go: Undo takes back only what came within half a second of the last key.
+    await window.keyboard.insertText("Fleet ");
     await expect(safety).toHaveText("Fleet Safety");
     // The outline follows the edit: the entry is renamed.
     await expect(items.nth(7)).toHaveText("Fleet Safety");
