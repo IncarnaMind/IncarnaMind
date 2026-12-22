@@ -90,7 +90,7 @@ export function OtherAgents({
   className = "text-accent hover:bg-hover",
 }: {
   agents: readonly AgentPairing[];
-  label(agent: string): string;
+  label(agent: string, pairing: AgentPairing): string;
   onAsk(agent: AgentPairing): void;
   /**
    * Continue in the open chat (#3588), first: the ask the button beside makes, for the chat the
@@ -146,7 +146,7 @@ export function OtherAgents({
                 onAsk(agent);
               }}
             >
-              {label(agent.name)}
+              {label(agent.name, agent)}
             </button>
           ))}
       </div>

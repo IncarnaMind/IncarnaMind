@@ -58,7 +58,7 @@ function isWatching(item: CheckedItem): boolean {
 export async function pressCheckFrom(
   item: CheckedItem,
   page?: CanvasPageText,
-  options?: { again?: boolean },
+  { pairingId, ...options }: { again?: boolean; pairingId?: string } = {},
 ): Promise<void> {
   if (item.kind === "file") {
     const at = new Date().toISOString();
@@ -73,7 +73,7 @@ export async function pressCheckFrom(
     off();
     if (end.outcome !== "stopped") openResults();
   });
-  const started = await pressCheck(item, undefined, page, options);
+  const started = await pressCheck(item, pairingId, page, options);
   const outcome = useItemChecks.getState().outcomes[itemKey(item)];
   if (item.kind === "file" && useLastChecked.getState().documentId === item.documentId) {
     useLastChecked.setState({ waiting: needsDocuments(outcome) });

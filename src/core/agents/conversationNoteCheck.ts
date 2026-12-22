@@ -14,10 +14,13 @@ import type {
   NoteTurnProblem,
   OwnAiCheckEnd,
   OwnAiCheckProblem,
+  OwnAiCheckQuiet,
   OwnAiCheckStart,
   OwnAiCheckStarted,
 } from "../api";
+import { QUIET_MS } from "./ownAiConversations/constants";
 import { toCheckProblem } from "./ownCheckProblems";
+import { CHECK_QUIET_MS } from "./ownCheckQuiet";
 
 export interface ConversationNoteChecksOptions {
   /** The programs that can take the Note's Check in its conversation, the one to use first. */
@@ -35,6 +38,9 @@ export interface ConversationNoteChecksOptions {
   onConversationsChanged(listener: () => void): () => void;
   started(event: OwnAiCheckStarted): void;
   ended(end: OwnAiCheckEnd): void;
+  quiet(event: OwnAiCheckQuiet): void;
+  /** Whether sentences of the Note still wait for a result. */
+  unfinished(mindId: string): boolean;
   now(): string;
 }
 
@@ -45,10 +51,12 @@ interface Asked {
   at: string;
   /** Its request waits behind another of the conversation's, which still runs. */
   queued: boolean;
+  quiet: boolean;
+  quietTimer?: ReturnType<typeof setTimeout>;
   unfollow(): void;
 }
 
-type Outcome = Pick<OwnAiCheckEnd, "outcome" | "problem">;
+type Outcome = Pick<OwnAiCheckEnd, "outcome" | "problem" | "marked" | "limit" | "said">;
 
 const STOPPED: Outcome = { outcome: "stopped", problem: null };
 
@@ -62,11 +70,27 @@ const problemOf = (problem: NoteTurnProblem | null | undefined): OwnAiCheckProbl
 const lostRight = (problem: NoteTurnProblem | null | undefined) =>
   problem === "access" || problem === "taken-back";
 
-const outcomeOf = (event: NoteTurnEvent): Outcome | null => {
+/** Told with a turn that ran to its end: its results are the Check's. */
+const RAN_WHOLE: ReadonlySet<NoteTurnProblem> = new Set<NoteTurnProblem>([
+  "files-unavailable",
+  "background-stopped",
+]);
+
+const saidOf = (event: NoteTurnEvent) => ({
+  ...(event.limit && { limit: event.limit }),
+  ...(event.said && { said: event.said }),
+});
+
+/** `unfinished`: sentences still wait, so a turn that landed what it could and broke is no whole Check (#4995). */
+const outcomeOf = (event: NoteTurnEvent, unfinished: () => boolean): Outcome | null => {
   if (event.state === "working") return null;
-  if (event.state === "landed") return { outcome: "landed", problem: null };
+  if (event.state === "landed") {
+    return event.problem === null || RAN_WHOLE.has(event.problem) || !unfinished()
+      ? { outcome: "landed", problem: null }
+      : { outcome: "failed", problem: problemOf(event.problem), marked: true, ...saidOf(event) };
+  }
   if (event.state === "stopped" || lostRight(event.problem)) return STOPPED;
-  return { outcome: "failed", problem: problemOf(event.problem) };
+  return { outcome: "failed", problem: problemOf(event.problem), ...saidOf(event) };
 };
 
 export const isCheckRequest = (input: Pick<NoteRequestInput, "purpose"> | undefined): boolean =>
@@ -92,8 +116,15 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     return !turn || turn.outcome === "unsent" || turn.purpose?.kind !== "check";
   };
 
+  /** One judging every sentence again leaves the earlier results of those it didn't reach. */
+  const leftOver = (mindId: string, turnId: string): boolean => {
+    const purpose = options.turnsForMind(mindId).find((each) => each.id === turnId)?.purpose;
+    return (purpose?.kind === "check" && purpose.again === true) || options.unfinished(mindId);
+  };
+
   function end(mindId: string, asked: Asked, outcome: Outcome): void {
     if (running.get(mindId) !== asked) return;
+    clearTimeout(asked.quietTimer);
     asked.unfollow();
     running.delete(mindId);
     options.ended({ mindId, pairingId: asked.pairing.id, ...outcome });
@@ -104,9 +135,20 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     running.get(mindId)?.unfollow();
     running.set(mindId, asked);
     options.started(toldOf(mindId, asked));
+    const tellQuiet = (quiet: boolean) =>
+      options.quiet({ mindId, pairingId: asked.pairing.id, quiet });
+    /** The conversation says so sooner: the Check waits out its own minute (#4995). */
+    const hush = (each: Asked, quiet: boolean) => {
+      if (quiet === each.quiet) return;
+      each.quiet = quiet;
+      clearTimeout(each.quietTimer);
+      if (quiet) each.quietTimer = setTimeout(() => tellQuiet(true), CHECK_QUIET_MS - QUIET_MS);
+      else tellQuiet(false);
+    };
     const heard = (event: NoteTurnEvent) => {
       if (event.turnId !== asked.turnId) return;
-      const outcome = outcomeOf(event);
+      const outcome = outcomeOf(event, () => leftOver(mindId, event.turnId));
+      hush(asked, event.quiet);
       if (outcome) end(mindId, asked, outcome);
       else if (asked.queued) {
         asked.queued = false;
@@ -151,7 +193,7 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     if (start.kind !== "started" && start.kind !== "sent") return { start, followed: false };
     const { conversationId, turnId } = start;
     const mine = early.filter((event) => event.turnId === turnId);
-    const outcomes = mine.map(outcomeOf);
+    const outcomes = mine.map((event) => outcomeOf(event, () => true));
     if (stopping.has(input.mindId)) {
       if (outcomes.every((outcome) => outcome === null)) stopTurn(conversationId, turnId);
       return { start, followed: false };
@@ -165,6 +207,7 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
       turnId,
       at: options.now(),
       queued: now !== null && now.turnId !== turnId && now.state === "working",
+      quiet: false,
       unfollow: () => undefined,
     };
     follow(input.mindId, asked, mine);

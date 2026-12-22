@@ -31,6 +31,8 @@ function conversation(turns: NoteTurn[], start: NoteRequestStart) {
     onConversationsChanged: () => () => undefined,
     started: (event) => told.push(event),
     ended: (end) => ends.push(end),
+    quiet: () => undefined,
+    unfinished: () => false,
     now: () => "2026-12-13T09:00:00.000Z",
   });
   return { checks, told, ends };

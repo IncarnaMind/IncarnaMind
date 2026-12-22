@@ -13,7 +13,7 @@ import { type ProblemAction, ProblemLine } from "../components/ProblemLine";
 import { useLanguage, useT } from "../i18n";
 import { ConnectAiLine } from "./ConnectAiLine";
 import { Counted } from "./Counted";
-import { type CardStage, cardHeadWords } from "./checkCardStage";
+import { type CardStage, cardHeadWords, onlyEdited } from "./checkCardStage";
 import { EveryResultSwitch } from "./EveryResultSwitch";
 import type { CheckRow } from "./healthCounts";
 
@@ -59,6 +59,22 @@ export function RowMark({ row }: { row: CheckRow }) {
   }
 }
 
+/** The mark beside the head's words; none beside Check done, whose rows carry their own. */
+export function CardHeadMark({ stage }: { stage: CardStage }) {
+  switch (stage.kind) {
+    case "checking":
+      return <span className="check-card-head-dot" />;
+    case "clean":
+      return <ClaimMarkIcon state="supported" />;
+    case "not-checked":
+      return <ClaimMarkIcon state="not-checked" />;
+    case "partly-checked":
+      return onlyEdited(stage) ? null : <ClaimMarkIcon state="not-checked" />;
+    case "done":
+      return null;
+  }
+}
+
 /** The card's head: where the check stands, said once (#3840), as a Note's card says it. */
 function CheckCardTitle({ stage, more }: { stage: CardStage | null; more?: ReactNode }) {
   const t = useT();
@@ -72,9 +88,7 @@ function CheckCardTitle({ stage, more }: { stage: CardStage | null; more?: React
       data-stage={stage.kind}
     >
       <span className="check-card-head-mark" aria-hidden="true">
-        {stage.kind === "not-checked" && <ClaimMarkIcon state="not-checked" />}
-        {stage.kind === "checking" && <span className="check-card-head-dot" />}
-        {stage.kind === "clean" && <ClaimMarkIcon state="supported" />}
+        <CardHeadMark stage={stage} />
       </span>
       <span className="check-card-head-words">{head.words}</span>
       {head.aside && (
@@ -89,8 +103,13 @@ function CheckCardTitle({ stage, more }: { stage: CardStage | null; more?: React
 
 export interface CardProblem {
   text: string;
+  /** The program's own sentence, on a line of its own (#4995). */
+  said?: string;
   before?: ProblemAction;
-  action: ProblemAction;
+  /** None where nothing here helps. */
+  action?: ProblemAction;
+  /** Another program to check with (`CheckWithOther`). */
+  other?: ReactNode;
   onClose: () => void;
 }
 
@@ -111,6 +130,7 @@ export function HealthCardBody({
   onRow,
   canGo = (places) => places.length > 0,
   problem,
+  silent = null,
   everyResult,
   onAgain,
   children,
@@ -130,6 +150,8 @@ export function HealthCardBody({
   /** Whether a row has somewhere to go; by default, any place. */
   canGo?: (places: readonly number[]) => boolean;
   problem: CardProblem | CardNeedsAi | null;
+  /** That nothing comes from the program checking it (#4995). */
+  silent?: string | null | undefined;
   /** Where the every-result switch is kept; null: no switch. */
   everyResult: Y.Doc | string | null;
   /** Check again; null while a check runs, or a problem holds the next step. */
@@ -147,6 +169,11 @@ export function HealthCardBody({
   return (
     <>
       <CheckCardTitle stage={stage} more={more} />
+      {silent && (
+        <p role="status" data-testid={`${testId}-check-silent`} className="mind-health-line">
+          {silent}
+        </p>
+      )}
       {problem &&
         ("needsAi" in problem ? (
           <ConnectAiLine
@@ -160,7 +187,11 @@ export function HealthCardBody({
             className="mind-health-line"
             before={problem.before}
             action={problem.action}
+            other={problem.other}
             also={{ label: t("checks.close"), onClick: problem.onClose }}
+            {...(problem.said !== undefined && {
+              disclosure: { panel: <p data-testid={`${testId}-check-said`}>{problem.said}</p> },
+            })}
           >
             {problem.text}
           </ProblemLine>

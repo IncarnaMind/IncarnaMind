@@ -20,58 +20,27 @@ import {
   type AskedCheckEnd,
   type ChatReadiness,
   type OwnAiCheckEnd,
-  type OwnAiCheckProblem,
   type OwnAiCheckProgress,
+  type OwnAiCheckQuiet,
   type OwnAiCheckStart,
   type OwnAiCheckStarted,
-  type SearchScope,
 } from "../../core/api";
 import { backgroundStartedEntry, backgroundStartResultEntry } from "./askedAgentBackground";
+import type { AgentAsked, AskedFor } from "./askedAgentTypes";
 import { askedCheckEndProblem, ownCheckEndProblem } from "./askedEndProblem";
 import * as inConversation from "./askedInConversation";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
 import { hydrateEarlyCheck } from "./earlyChecks";
 import { afterCheckDocRefresh } from "./fileCheckStore";
-import { useT } from "./i18n";
+import { useLanguage, useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
 import { notifyOwnCheckSettled } from "./ownCheckSettled";
+import { ownCheckWords, saidLine, useResetPassing } from "./ownCheckWords";
 import { useEmptyScopeLine } from "./scopeDocuments";
 import { useAppStore } from "./store";
 
-export type AskedFor =
-  | { kind: "check"; mindId: string }
-  | { kind: "change" | "explain"; mindId: string };
-
-export type AskedState = "asked" | "working" | "quiet" | "failed";
-
-export interface AgentAsked extends inConversation.AskedInConversation {
-  agent: AgentPairing;
-  for: AskedFor;
-  /** The request was copied for the User to paste, not typed in the agent's app. */
-  copied: boolean;
-  state: AskedState;
-  /** ISO 8601, UTC: a call before it isn't about this request. */
-  at: string;
-  /** Whether a call about it came: from then on, any call of that connection says it is still at work. */
-  seen: boolean;
-  /** IncarnaMind runs it on the agent in the background, and says when it ends (#3606). */
-  background?: true;
-  /** How many of the sentences that background check judges have a result so far (#3946). */
-  progress?: { done: number; total: number };
-  /**
-   * Why the run didn't finish whole, with versions for one too old or unkept count (#3961);
-   * `marked`, some of its marks landed before it stopped (#3955).
-   */
-  problem?: {
-    problem: OwnAiCheckProblem;
-    versions?: { found: string; lowest: string };
-    count?: number;
-    marked?: true;
-    /** The Note's own Search scope, which held nothing to check against (#4292). */
-    chosen?: { scope: SearchScope; onlyLeftOut: boolean };
-  };
-}
+export type { AgentAsked, AskedFor };
 
 /**
  * How long nothing from the agent reads as quiet: room to switch apps and send the request, and for
@@ -221,8 +190,9 @@ function ended(end: OwnAiCheckEnd): void {
   afterCheckDocRefresh(
     end.mindId,
     () => {
-      const current = currentRun();
-      if (!current) return;
+      const run = currentRun();
+      if (!run) return;
+      const { silent: _, ...current } = run;
       const problem = ownCheckEndProblem(end);
       put(
         key,
@@ -269,6 +239,14 @@ function progressed({ mindId, pairingId, done, total }: OwnAiCheckProgress): voi
   put(key, { ...now, progress: { done, total } });
 }
 
+function silenced({ mindId, pairingId, quiet }: OwnAiCheckQuiet): void {
+  const key = keyOf({ kind: "check", mindId });
+  const now = useAgentAsked.getState().byKey[key];
+  if (!now?.background || now.agent.id !== pairingId || now.state !== "working") return;
+  const { silent: _, ...heardFrom } = now;
+  put(key, quiet ? { ...heardFrom, silent: true } : heardFrom);
+}
+
 /** A background own-AI check started in any window: show it as working with Stop in all windows (#3937). */
 export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
   listen();
@@ -299,6 +277,7 @@ function listen(): void {
   core.on("agents.ownCheckStarted", heardOwnCheckStarted);
   core.on("agents.ownCheck", ended);
   core.on("agents.ownCheckProgress", progressed);
+  core.on("agents.ownCheckQuiet", silenced);
   core.on("agents.askedCheckEnded", heardAskedCheckEnded);
   useAppStore.subscribe(forgetChecks);
 }
@@ -358,36 +337,41 @@ export { ownCheckProblemKey };
 
 /**
  * What was asked of the User's own AI about this Note or Document, and what it says now: `words`
- * for a line, `short` for the check badge, which shares its row with the Ask pill; null for nothing.
+ * for a line, `short` for the check badge, which shares its row with the Ask pill; `said`, the
+ * program's own sentence for a line under it; `silent`, that nothing comes from it; null for nothing.
  */
 export function useAskedAgent(
   asked: AskedFor | null,
   { item = false }: { item?: boolean } = {},
-): { asked: AgentAsked; words: string; short: string } | null {
+): {
+  asked: AgentAsked;
+  words: string;
+  short: string;
+  said: string | null;
+  silent: string | null;
+} | null {
   const t = useT();
+  const language = useLanguage();
   const key = asked ? keyOf(asked) : null;
   const now = useAgentAsked((state) => (key === null ? undefined : state.byKey[key]));
   const emptyScope = useEmptyScopeLine(now?.problem?.chosen ?? null);
+  useResetPassing(now?.problem?.limit?.resetsAt);
   if (!now) return null;
   const agent = runnerName(now);
   // A file's or a Canvas's check is kept under `file:` (#4170).
   const onFile = now.for.kind === "check" && now.for.mindId.startsWith("file:");
-  const problem = now.problem?.problem ?? "failed";
-  const count = now.problem?.count;
-  const problemKey = ownCheckProblemKey(problem, now.agent.client, {
-    background: Boolean(now.background),
-    item,
-    ...(count !== undefined && { count }),
-  });
+  const failure = now.problem ?? { problem: "failed" };
+  const { problem } = failure;
   const why =
     now.state === "failed"
       ? (problem === "no-documents" && emptyScope) ||
-        t(problemKey, {
-          agent,
-          found: now.problem?.versions?.found ?? "",
-          lowest: now.problem?.versions?.lowest ?? "",
-          ...(count !== undefined && { count: String(count) }),
-        })
+        ownCheckWords(
+          failure,
+          { agent, client: now.agent.client },
+          { background: Boolean(now.background), item },
+          t,
+          language,
+        )
       : "";
   const words =
     now.state === "failed"
@@ -403,5 +387,11 @@ export function useAskedAgent(
     now.state === "failed" && (problem === "evidence-unkept" || problem === "partly-checked")
       ? t("agents.asked.short.unkept")
       : t(`agents.asked.short.${now.state}`, { agent });
-  return { asked: now, words, short };
+  return {
+    asked: now,
+    words,
+    short,
+    said: now.state === "failed" ? saidLine(now.problem?.said, agent, t) : null,
+    silent: now.silent ? t("agents.ownCheck.quiet", { agent }) : null,
+  };
 }

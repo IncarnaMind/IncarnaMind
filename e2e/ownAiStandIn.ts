@@ -126,7 +126,10 @@ export async function launchWithOwnAi(
 
 /** Per-check scenario overrides read by e2e/stress/checkDriverHelper.mjs from INCARNAMIND_STRESS_SCENARIO_DIR. */
 export interface OwnAiCheckConfig {
-  mode?: "normal" | "wait" | "signed-out" | "limit" | "error" | "stray-tool";
+  mode?: "normal" | "wait" | "signed-out" | "limit" | "error" | "stray-tool" | "org-plan-off";
+  /** Reaches the plan's limit after this many parts of the check, resetting at `resetsAt`. */
+  limitAfter?: number;
+  resetsAt?: string;
   holdFile?: string;
   stepFile?: string;
   readyFile?: string;
