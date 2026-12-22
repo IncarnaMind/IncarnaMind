@@ -354,6 +354,23 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(beyond.leftOut).toBe(0);
   });
 
+  // protects=a Note's own numbered list, whose numbers are not in its text, ends the entry above it: an item between two entries is checked, even by a model that names every Block it is asked about; fails_when=the Block loses that it opens an item, and its sentence is left out with the entry
+  test.each([
+    ["English", "# References", ALDRIDGE, "1. Shore Power Plan for Berth 1.", BHATIA],
+    ["Chinese", "# 参考文献", ZH[0], "1. 一号泊位岸电升级计划。", ZH[1]],
+  ])(
+    "a Note's numbered item between two entries is checked, not left out with the one above (%s)",
+    async (_, heading, first, item, second) => {
+      const { asked, checked, leftOut } = await checkFile(
+        ["# Harbour report", ...PROSE, heading, first, item, second],
+        every,
+      );
+      expect(asked).toEqual([first, second]);
+      expect(checked).toEqual([...PROSE, item]);
+      expect(leftOut).toBe(2);
+    },
+  );
+
   // protects=a list longer than one page is asked over the pages that follow, every entry left out once and counted once, whether the runs start together or one after another, though its entries share lines word for word; and entries still to ask about start no run of their own; fails_when=entries past the first page are judged as sentences, asked twice, counted twice, or the check starts more runs than its prose alone does
   test.each([
     ["together", 0],

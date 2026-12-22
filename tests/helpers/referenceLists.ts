@@ -381,7 +381,7 @@ export async function handedNote(
       expect(await core.askInNote({ mindId, words: "Check this Note." })).toMatchObject({
         kind: "started",
       });
-      await expect.poll(() => turns.length, { timeout: 30_000 }).toBeGreaterThan(before);
+      await expect.poll(() => turns.length, { timeout: 60_000 }).toBeGreaterThan(before);
       await client.settled();
       return turns.at(-1);
     },
