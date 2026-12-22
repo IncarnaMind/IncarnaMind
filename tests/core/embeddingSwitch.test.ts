@@ -20,7 +20,7 @@ import {
   queryDatabase,
   startCore,
 } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, sha256, writeSourceFile } from "../helpers/documents";
 import { createControlledEmbedder, turnOnEmbeddings } from "../helpers/embedding";
 import { mockEmbeddingModels } from "../helpers/embeddingProviders";
 import {
@@ -434,15 +434,18 @@ describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
     embeddings.release(1);
     await waitForDone(core, 1);
     const plantsPath = join(sources, "Plants.md");
-    await writeFile(plantsPath, "Bamboo grows rapidly in temperate forests.\n");
+    const bamboo = "Bamboo grows rapidly in temperate forests.\n";
+    await writeFile(plantsPath, bamboo);
     await core.addDocuments([plantsPath]);
+    // Until it is read, search by meaning finds its old version for any words.
     await vi.waitFor(async () => {
-      expect(
-        (await core.searchPassages("bamboo forests", { mode: "hybrid" })).some(
-          (hit) => hit.documentId === plants.id,
-        ),
-      ).toBe(true);
+      const current = (await core.listDocuments()).find((d) => d.id === plants.id);
+      expect(current).toMatchObject({ status: "ready", contentHash: sha256(bamboo) });
     });
+    expect(
+      (await core.searchPassages("bamboo forests", { mode: "hybrid", limit: 1 }))[0]?.documentId,
+    ).toBe(plants.id);
+    expect(await core.searchPassages("chlorophyll", { mode: "keyword" })).toEqual([]);
 
     // 3. Restore Markets mid-switch: old slot 0 vectors come back for old search, and it embeds into slot 1.
     await core.restore([{ kind: "document", id: markets.id }]);
