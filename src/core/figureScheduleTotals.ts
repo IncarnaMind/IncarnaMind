@@ -1,4 +1,5 @@
 import type { SourceGrid } from "../shared/charts";
+import { otherwiseThanSum } from "../shared/columnFigures";
 import type { FigureFooting } from "../shared/figureFooting";
 import { type TotalRow, type TotalSum, totalSums } from "../shared/totalSum";
 import type { AxisInput } from "./figureScheduleFooting";
@@ -36,8 +37,8 @@ function totalsOf(input: AxisInput) {
 
 /**
  * A column's footings with what `totalSums` settles of them (#2994): a total whose rows agree once
- * their separators and brackets are read alike agrees, and one says otherwise only where the
- * arithmetic leaves its rows in no doubt, or the User said the row is a total.
+ * their separators and brackets are read alike agrees, one left open has its sum, and one that says
+ * otherwise for another reason than a wrong total is left open, unless the User marked it a total.
  */
 export function settledByTotals(
   input: AxisInput,
@@ -45,29 +46,44 @@ export function settledByTotals(
 ): FigureFooting[] {
   if (facts.size === 0) return [];
   const { rows, sums } = totalsOf(input);
-  const idAt = (row: number) =>
-    figuresAt(input.occurrences, input.tableId, row, input.fixed)[0]?.id;
-  const ids = new Map(rows.map((_, row) => [idAt(row), row] as const));
+  const at = new Map(
+    rows.flatMap((_, row) => {
+      const [occurrence] = figuresAt(input.occurrences, input.tableId, row, input.fixed);
+      return occurrence ? [[occurrence.id, { row, occurrence }] as const] : [];
+    }),
+  );
+  const ids = new Map([...at].map(([id, { row }]) => [row, id] as const));
   const found = new Map(
     sums.filter((sum) => sum.column === input.fixed).map((sum) => [sum.row, sum] as const),
   );
+  const figuresOf = (id: string) => {
+    const placed = at.get(id);
+    return placed ? [input.readingOf(placed.occurrence)] : [];
+  };
   return [...facts.values()].map((fact) => {
-    const row = ids.get(fact.id);
-    if (row === undefined || fact.agrees === true) return fact;
+    const row = at.get(fact.id)?.row;
+    if (
+      row === undefined ||
+      fact.agrees === true ||
+      (fact.agrees === false && rows[row]?.role === "total")
+    )
+      return fact;
     const sum = found.get(row);
     if (sum?.agrees)
       return {
         id: fact.id,
         role: fact.role,
-        componentIds: sum.rows.flatMap((part) => idAt(part.row) ?? []),
+        componentIds: sum.rows.flatMap((part) => ids.get(part.row) ?? []),
         excludedIds: fact.excludedIds,
         sum: sum.sum,
         difference: 0,
         agrees: true,
       };
-    if (sum && fact.agrees === null)
-      return { ...fact, sum: sum.sum, difference: sum.sum - sum.total };
-    return fact.agrees === false && !sum && rows[row]?.role !== "total"
+    if (fact.agrees === null)
+      return sum ? { ...fact, sum: sum.sum, difference: sum.sum - sum.total } : fact;
+    const [total] = figuresOf(fact.id);
+    return total &&
+      otherwiseThanSum(total, fact.componentIds.flatMap(figuresOf), fact.difference ?? 0)
       ? { ...fact, agrees: null, inability: "unsettled-figure" as const }
       : fact;
   });

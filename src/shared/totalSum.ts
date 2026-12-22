@@ -3,9 +3,10 @@ import {
   type FigureStyle,
   figureOf,
   inOneUnit,
-  isShare,
+  otherwiseThanSum,
   readAlike,
   sumLike,
+  withinRounding,
   YEAR,
 } from "./columnFigures";
 import {
@@ -122,20 +123,6 @@ function addedUp(cells: readonly Cell[], style: FigureStyle): Map<number, Added 
   );
 }
 
-/** Whether a part is what the parts beside it add to, as a region above or below its own countries is. */
-function holdsParent(values: readonly number[]): boolean {
-  return values.some((value, at) =>
-    [1, -1].some((step) => {
-      let sum = 0;
-      for (let next = at + step, count = 1; values[next] !== undefined; next += step, count++) {
-        sum += values[next] ?? 0;
-        if (count > 1 && value !== 0 && Math.abs(sum - value) < Math.abs(value) * 1e-9) return true;
-      }
-      return false;
-    }),
-  );
-}
-
 /**
  * Whether the arithmetic alone leaves it open that the rows are the total's parts: an average or a
  * share, a row left out, a rounded sum, a row counted within another. Then nothing is said.
@@ -148,7 +135,6 @@ function unsure(
   const figures = [figure, ...parts.map((each) => each.figure)];
   const values = parts.map((each) => each.figure.value);
   const gap = (footing.sum ?? 0) - figure.value;
-  const place = Math.max(...figures.map((each) => each.precision ?? 0));
   return (
     parts.length < 2 ||
     footing.excludedIds.length > 0 ||
@@ -156,13 +142,17 @@ function unsure(
     parts.some(
       ({ cell }) => isDeductionLabel(cell.label) || (cell.role !== "detail" && !summed(cell.row)),
     ) ||
-    figures.some((each) => isShare(each) || each.approximate || each.rangeTo !== null) ||
+    figures.some((each) => each.approximate || each.rangeTo !== null) ||
+    otherwiseThanSum(
+      figure,
+      parts.map((each) => each.figure),
+      gap,
+    ) ||
     /[%％]/u.test(heading) ||
     parts.every(({ cell }) => YEAR.test(cell.text)) ||
-    Math.abs(gap) <= ((parts.length + 1) / 2) * place * (1 + 1e-9) ||
+    withinRounding(figures, gap) ||
     (values.every((value) => value >= 0) && figure.value <= Math.max(...values)) ||
-    Math.abs(gap - figure.value) <= place ||
-    holdsParent(values)
+    Math.abs(gap - figure.value) <= (figure.precision ?? 0)
   );
 }
 
@@ -200,12 +190,15 @@ interface Column {
   cells: Cell[];
   /** The first row's figure where nothing marks that row as a heading: a part, or a year over the column. */
   first: Cell | null;
+  /** The heading holds a figure among other words and nothing marks it as one: "about 2000" may be a part. */
+  unread: boolean;
 }
 
 function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Column {
   const marked = rows.some(({ slots }) => slots.some((slot) => slot?.header));
   let heading = "";
   let first: Cell | null = null;
+  let unread = false;
   const cells: Cell[] = [];
   rows.forEach(({ slots, role }, row) => {
     const slot = slots[column] ?? null;
@@ -233,6 +226,7 @@ function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Col
     const figure = figureOf(text);
     if (cells.length === 0 && !figure && (text !== "" || row === 0)) {
       if (text) heading = text;
+      if (row === 0 && !marked) unread = /\d/u.test(text);
       return;
     }
     const label = labelOf(slots, column);
@@ -247,7 +241,7 @@ function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Col
     if (row === 0 && !marked) first = cell;
     else cells.push(cell);
   });
-  return { heading, cells, first };
+  return { heading, cells, first, unread };
 }
 
 /**
@@ -256,7 +250,8 @@ function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Col
  * those rows are the total's parts is for a reader to say (ADR-0028).
  *
  * A column's figures are read alike, and agree if any one way of reading them does. A first row
- * that isn't marked as a heading and holds a figure is tried as both (#2994).
+ * that isn't marked as a heading and holds a figure is tried as both, and a total that agrees only
+ * without it is left unsaid: "Rent 2000" may be a row the total misses (#2994).
  */
 export function totalSums(rows: readonly TotalRow[]): TotalSum[] {
   const width = Math.max(0, ...rows.map(({ slots }) => slots.length));
@@ -270,14 +265,14 @@ export function totalSums(rows: readonly TotalRow[]): TotalSum[] {
     column > 0 && count > 0 ? [column] : [],
   );
   return figureColumns.flatMap((column) => {
-    const { heading, cells, first } = columnOf(rows, column, figureColumns.length === 1);
+    const { heading, cells, first, unread } = columnOf(rows, column, figureColumns.length === 1);
     if (cells.every((cell) => cell.role === "detail")) return [];
     const ways = first
       ? [
-          { heading: first.text, cells },
-          { heading, cells: [first, ...cells] },
+          { heading, cells: [first, ...cells], skipsFirst: false },
+          { heading: first.text, cells, skipsFirst: true },
         ]
-      : [{ heading, cells }];
+      : [{ heading, cells, skipsFirst: unread }];
     const read = ways.flatMap((way) =>
       stylesOf(way.cells).map((style, at) => ({
         ...way,
@@ -295,6 +290,7 @@ export function totalSums(rows: readonly TotalRow[]): TotalSum[] {
       const shown = agreeing ?? nearest;
       if (!shown) return [];
       const { added } = shown;
+      if (agreeing?.skipsFirst) return [];
       if (
         !agreeing &&
         (known.length < tried.length ||

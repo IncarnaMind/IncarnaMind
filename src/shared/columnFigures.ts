@@ -59,8 +59,41 @@ export function inOneUnit(figures: readonly Figure[]): boolean {
   return units.size <= 1 && (scales.size <= 1 || counted.every((each) => each.scaleWord !== null));
 }
 
-export const isShare = ({ unit }: Figure) =>
+const isShare = ({ unit }: Figure) =>
   unit.kind === "percent" || unit.kind === "points" || unit.kind === "times";
+
+/** Whether a total and its parts, each rounded as written, can be `gap` apart. */
+export function withinRounding(figures: readonly Figure[], gap: number): boolean {
+  const place = Math.max(...figures.map((each) => each.precision ?? 0));
+  return Math.abs(gap) <= (figures.length / 2) * place * (1 + 1e-9);
+}
+
+/** Whether a part is what the parts beside it add to, as a region above or below its own countries is. */
+function holdsParent(values: readonly number[]): boolean {
+  return values.some((value, at) =>
+    [1, -1].some((step) => {
+      let sum = 0;
+      for (let next = at + step, count = 1; values[next] !== undefined; next += step, count++) {
+        sum += values[next] ?? 0;
+        if (count > 1 && value !== 0 && Math.abs(sum - value) < Math.abs(value) * 1e-9) return true;
+      }
+      return false;
+    }),
+  );
+}
+
+/**
+ * Whether a total's `gap` to its parts' sum has another reason than a wrong total: shares or rates,
+ * which don't add up, rounded decimals, or a part counted within another (#2994).
+ */
+export function otherwiseThanSum(total: Figure, parts: readonly Figure[], gap: number): boolean {
+  const figures = [total, ...parts];
+  return (
+    figures.some(isShare) ||
+    (figures.some((each) => each.decimals > 0) && withinRounding(figures, gap)) ||
+    holdsParent(parts.map((each) => each.value))
+  );
+}
 
 /** A sum written as its total is, with the decimals it needs. */
 export function sumLike(total: Figure, sum: number): string {

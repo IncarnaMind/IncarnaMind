@@ -233,7 +233,7 @@ describe("what the rows above a total add to", () => {
 });
 
 describe("a first row nothing marks as a heading", () => {
-  test("agrees where it does either as a heading or as a row", () => {
+  test("agrees where it does as a row, and says nothing where only leaving it out agrees", () => {
     const year = [
       ["Region", "2024"],
       ["North", "1,200"],
@@ -246,7 +246,7 @@ describe("a first row nothing marks as a heading", () => {
       ["East", "100"],
       ["Total", "500"],
     ];
-    expect(said(totalSums(tableOf(year, false)))).toEqual(["2,000 = 2,000"]);
+    expect(totalSums(tableOf(year, false))).toEqual([]);
     expect(said(totalSums(tableOf(data, false)))).toEqual(["500 = 500"]);
   });
 

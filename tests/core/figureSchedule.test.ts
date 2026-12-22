@@ -1043,3 +1043,62 @@ test("reads a table's figures as many times again as the table has rows again, a
   expect(large.rows).toBe(small.rows * 4);
   expect(large.reads).toBeLessThan(small.reads * 6);
 });
+
+const column = (...cells: readonly (readonly [string, string])[]) =>
+  note(
+    table(
+      row(cell("h0", "Item", true), cell("h1", "Value", true)),
+      ...cells.map(([label, value], at) => row(cell(`l${at}`, label), cell(`v${at}`, value))),
+    ),
+  );
+
+test.each<[string, readonly (readonly [string, string])[]]>([
+  [
+    "growth rates",
+    [
+      ["North", "15%"],
+      ["South", "25%"],
+      ["Total", "20%"],
+    ],
+  ],
+  [
+    "rounded decimals",
+    [
+      ["North", "1.4"],
+      ["South", "1.4"],
+      ["Total", "2.9"],
+    ],
+  ],
+  [
+    "a region above its countries",
+    [
+      ["Europe", "300"],
+      ["France", "100"],
+      ["Spain", "200"],
+      ["Asia", "50"],
+      ["Total", "350"],
+    ],
+  ],
+  [
+    "地区与所属国家",
+    [
+      ["欧洲", "300"],
+      ["法国", "100"],
+      ["西班牙", "200"],
+      ["亚洲", "50"],
+      ["合计", "350"],
+    ],
+  ],
+])("a total that isn't the plain sum of its rows isn't called wrong: %s", (_, cells) => {
+  const total = project(column(...cells)).rows.at(-1);
+  expect(total?.footing).toMatchObject([
+    { axis: "row", agrees: null, inability: "unsettled-figure" },
+  ]);
+  expect(total?.shown.state).toBe("not-checked");
+});
+
+test.each(["Total", "合计"])("a short %s is still called wrong", (label) => {
+  const total = project(column(["North", "150"], ["South", "250"], [label, "390"])).rows.at(-1);
+  expect(total?.footing).toMatchObject([{ axis: "row", sum: 400, agrees: false }]);
+  expect(total?.reason).toBe("doesnt-add-up");
+});
