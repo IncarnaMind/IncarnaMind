@@ -346,6 +346,66 @@ test("a workbook: its formulas are worked out again, and its typed-in numbers ch
   }
 });
 
+const STATIONS = {
+  en: {
+    names: ["Airport", "Harbour", "Railway Station", "All stations"],
+    cost: "Build cost",
+    row: "All stations · Build cost leaves out Railway Station (52000)",
+    fine: "none differ",
+  },
+  "zh-CN": {
+    names: ["机场", "港口", "火车站", "全部站点"],
+    cost: "建设费用",
+    row: "全部站点 · 建设费用没有算进火车站（52000）",
+    fine: "结果都一致",
+  },
+} as const;
+
+/** The costs of three stations on the second sheet, whose total stops short of the third. */
+function stationCosts({ names, cost }: (typeof STATIONS)["en" | "zh-CN"]): Buffer {
+  const book = new WorkbookBuilder();
+  book.sheet("Trips").text("A1", "2026").number("B1", 84300);
+  const costs = book.sheet("Costs").text("B1", cost);
+  names.forEach((name, at) => {
+    costs.text(`A${at + 2}`, name);
+  });
+  costs.number("B2", 41000).number("B3", 38000).number("B4", 52000);
+  costs.formula("B5", "SUM(B2:B3)", 79000);
+  return book.xlsx();
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a workbook (${language}): a sum that leaves a row out is named, and its row goes to it`, async () => {
+    const words = STATIONS[language];
+    const { app, window } = await launch(
+      { "Finance notes.md": FINANCE, "Station costs.xlsx": stationCosts(words) },
+      language,
+    );
+    try {
+      const check = await openFile(window, "Station costs");
+      const card = await checkFile(window, check);
+      const leftOut = card.getByTestId("file-check-formula");
+      await expect(leftOut).toHaveText([words.row]);
+      await expect(card.getByTestId("file-check-formulas")).not.toContainText(words.fine);
+      // The card and the button count the formula with the cells it lists.
+      const listed = await card.getByTestId("file-check-item").count();
+      await expect(card.getByTestId("file-health-look")).toHaveAttribute(
+        "data-count",
+        String(listed + 1),
+      );
+      await expect(check.locator(".note-check-words")).toContainText(String(listed + 1));
+      await screenshot(window, `4972-left-out-card-${language}`);
+
+      await pointAndClick(window, leftOut);
+      const marked = window.locator("td[data-quote-highlight]");
+      await expect(marked).toHaveText([words.names[3], "79000"]);
+      await screenshot(window, `4972-left-out-cell-${language}`);
+    } finally {
+      await app.close();
+    }
+  });
+}
+
 const NOTHING_TO_CHECK_AGAINST = {
   en: "Nothing to check against: add Documents first.",
   "zh-CN": "没有可核对的文档：请先添加文档。",

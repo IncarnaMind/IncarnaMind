@@ -26,7 +26,7 @@ const columnsOf = (dataDir: string, table: string) =>
  * Columns with a Note id that neither keep a Note nor hold its content: a Note emptied after a
  * Word copy is still discarded, and these rows go when it is purged at the next start.
  */
-const EXEMPT_COLUMNS = ["word_export_citations.mind_id"];
+const EXEMPT_COLUMNS = ["word_export_citations.mind_id", "word_export_files.mind_id"];
 
 /** Columns that hold a Note id under another name. */
 const OTHER_NOTE_ID_COLUMNS = ["ai_outputs.target_id"];

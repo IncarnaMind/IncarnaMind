@@ -154,11 +154,13 @@ const bodyParts = (files: Map<string, Buffer>, stripCitationBookmarks = false) =
     [...files]
       .filter(([name]) => !name.startsWith("docProps/"))
       .map(([name, bytes]) => {
-        if (!stripCitationBookmarks || name !== "word/document.xml") {
+        if (!stripCitationBookmarks || !/^(word\/document|_rels\/|\[Content)/.test(name)) {
           return [name, bytes.toString("base64")];
         }
         const stripped = bytes
           .toString("utf8")
+          // The id a file with those bookmarks carries (#4949).
+          .replace(/<(?:Override|Relationship) [^>]*docProps\/custom\.xml[^>]*>/, "")
           .replace(
             /<w:bookmarkStart w:id="(\d+)" w:name="_im_[0-9a-f]{16}"\/>([\s\S]*?)<w:bookmarkEnd w:id="\1"\/>/g,
             "$2",
