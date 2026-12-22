@@ -229,12 +229,11 @@ describe("a check's marks in a Word file's page", () => {
     expect(await marksIn(pages, [{ text, page: 4, onPage: first.length }])).toEqual([
       ["page 4: The council paid for the", "page 4: roof and", "page 5: the new boiler in March."],
     ]);
-    // Its first words alone may stand higher on the page, and its last ones anywhere on the next.
-    expect(
-      await marksIn(pdfPage(4, "The roof leaks.", "The") + pdfPage(5, "Report 2025", "roof 2025"), [
-        { text: "The 2025", page: 4, onPage: 3 },
-      ]),
-    ).toEqual([["page 4: The"]]);
+    // Its first words may stand higher on the page too, and its last ones twice on the next.
+    const twice = pdfPage(4, "In May the roof leaks.", "In", "May") + pdfPage(5, "2025", "In 2025");
+    expect(await marksIn(twice, [{ text: "In May 2025", page: 4, onPage: 7 }])).toEqual([
+      ["page 4: In", "page 4: May"],
+    ]);
     expect(
       await marksIn(pdfPage(5, "the new boiler in March."), [
         { text, page: 4, onPage: first.length },
