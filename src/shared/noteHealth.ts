@@ -16,7 +16,7 @@ import {
   foundElsewhere,
   supportedByOwnNotesOnly,
 } from "./claimChecks";
-import { onlyNames } from "./deckTitles";
+import { onlyNamesASlide } from "./deckTitles";
 import { ANALYSIS_REASONS } from "./figureChecks";
 import { sentenceKey } from "./mindCheck";
 import { isClaim } from "./sentences";
@@ -229,8 +229,7 @@ export function countSentence(
     health.checkable++;
     lookFor(true);
     health.toCheck.push(from);
-    if (heading && state.why === "none" && onlyNames(text))
-      health.titles = [...(health.titles ?? []), from];
+    if (heading && onlyNamesASlide(state, text)) health.titles = [...(health.titles ?? []), from];
     const cantSettle =
       (claim !== null && cantBeChecked(claim.shown)) ||
       (claim?.shown.state === "not-checked" && ANALYSIS_REASONS.has(claim.shown.reason));

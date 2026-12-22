@@ -1,13 +1,15 @@
+import type { CheckedSentence } from "./claimChecks";
 import { holdsFigures } from "./figures";
 import type { NoteHealth } from "./noteHealth";
 import { wordsIn } from "./sentences";
 import type { Verification } from "./verification";
 
 /**
- * Whether a title only names its slide: no figure, and at most two words or four characters of
+ * Whether a title without a result only names its slide: no figure, and at most two words or four characters of
  * Chinese, Japanese or Korean ("Harbour plan", "港口规划"). A longer one may be the slide's claim.
  */
-export function onlyNames(title: string): boolean {
+export function onlyNamesASlide(state: CheckedSentence, title: string): boolean {
+  if (state.kind !== "to-check" || state.why !== "none") return false;
   const { words, cjk } = wordsIn(title);
   return words * 2 + cjk <= 4 && !holdsFigures(title);
 }
