@@ -11,7 +11,7 @@ import { parseHTML } from "linkedom";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { CHART_NODE, CITATION_NODE, type Citation } from "../../src/core";
 import { chartOfTable as coreChartOfTable } from "../../src/core/agents/tableCharts";
-import { PROPOSAL_DELETE_MARK, PROPOSAL_INSERT_MARK } from "../../src/core/api";
+import { PROPOSAL_DELETE_MARK, PROPOSAL_INSERT_MARK, WORD_CHANGE_ID } from "../../src/core/api";
 import {
   changeChart,
   chartOfSelection,
@@ -24,7 +24,13 @@ import {
 } from "../../src/renderer/src/editor/chartCommands";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { AnalysisTableMatch } from "../../src/shared/analysisTables";
-import { type ChartAttributes, type ChartData, readChart } from "../../src/shared/charts";
+import type { NodeJSON } from "../../src/shared/blockJson";
+import {
+  type ChartAttributes,
+  type ChartData,
+  gridOfTable,
+  readChart,
+} from "../../src/shared/charts";
 
 const text = (value: string): JSONContent => ({ type: "text", text: value });
 const paragraph = (...content: JSONContent[]): JSONContent => ({ type: "paragraph", content });
@@ -1060,6 +1066,23 @@ describe("a chart a change adds, and its table's line", () => {
     };
     expect(updateOf(added)).toBeNull();
     expect(updateOf(drawnFrom(table(text("3.4"))))).toBeNull();
+  });
+
+  // protects=a chart the User makes of a table with a tracked change from Word is drawn from the words not yet replaced, as before a check read such changes (#4978); fails_when=a value nobody has accepted is charted as the User's
+  test("a change from Word waits in a chart until it is accepted", () => {
+    const theirs = (kind: "insert" | "delete") => {
+      const id = `${WORD_CHANGE_ID}w:${kind}#0`;
+      return { id, request: id, target: "" };
+    };
+    const changed = table(
+      { ...text("3.4"), marks: [{ type: PROPOSAL_DELETE_MARK, attrs: theirs("delete") }] },
+      { ...text("3.1"), marks: [{ type: PROPOSAL_INSERT_MARK, attrs: theirs("insert") }] },
+    );
+    const last = (drawnWith: string | null) =>
+      gridOfTable(changed as NodeJSON, drawnWith)
+        .at(-1)
+        ?.at(-1)?.text;
+    expect([last(null), last(WORD_CHANGE_ID)]).toEqual(["3.4", "3.1"]);
   });
 
   test("read the other way round, a chart a change adds keeps the table as that change leaves it", () => {

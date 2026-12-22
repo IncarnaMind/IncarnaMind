@@ -43,7 +43,7 @@ import {
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { sentenceFigureContext, writeSentenceCheck } from "./editor/figurePlaces";
 import { checkedRowWords } from "./editor/rowResults";
-import { holdsWordValue } from "./editor/wordValues";
+import { canRewrite, holdsWordValue } from "./editor/wordValues";
 import { requestEdit } from "./editWithAi";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
@@ -151,11 +151,10 @@ const ASKED: Partial<Record<MessageKey, AskVerdict>> = {
 
 /**
  * What a sentence's card says that needs a look, as a request to the User's own AI names it
- * (#3373); null for a sentence that needs none, or the User can't change, and for a footnote's,
- * which an AI reads as its number alone (#4978).
+ * (#3373); null for a sentence that needs none, or the User can't change.
  */
 export const askVerdictOf = (editor: Editor, claim: ShownClaim): AskVerdict | null => {
-  if (claim.kind === "chart" || claim.footnote || !editor.isEditable) return null;
+  if (!canRewrite(editor, claim)) return null;
   if (claim.shown.state === "unsupported" && claim.check.citedCaseUnchecked) return null;
   return ASKED[checkStateKey(editor, claim)] ?? null;
 };

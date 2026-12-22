@@ -5,11 +5,12 @@
  */
 import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { recordWordImportProgress } from "../../src/shared/wordFiles";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { checkWellFormed, part, unzip } from "../helpers/docx";
-import type { MindClient } from "../helpers/mindClient";
+import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, readMind } from "../helpers/minds";
 import { NUMBERING, paragraph, table, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
@@ -147,6 +148,60 @@ describe("content controls around paragraphs", () => {
     expect(none).not.toMatch(/<w:sdt/u);
     expect(none.replace(/^.*<w:body>/su, "")).toContain(paragraph("Before.") + paragraph("After."));
     expect(before).toContain("Inner two.");
+  });
+
+  // protects=a paragraph written where a control was, its own taken out, is in the file (#4978); fails_when=what stands right before or after a control goes from the file with it
+  test("what is written next to a control that goes stays", async () => {
+    const { core, mindId, client } = await imported(BODY);
+    editMind(client, (blocks) =>
+      blocks.flatMap((block) =>
+        wordsOf(block) === "Tolls rose."
+          ? [line("Tolls fell.")]
+          : ["A pier opened.", "Harbour report"].includes(wordsOf(block))
+            ? []
+            : wordsOf(block) === "After."
+              ? [line("Ferries run daily."), block]
+              : [block],
+      ),
+    );
+    const xml = await written(core, mindId);
+    expect(xml).not.toMatch(/<w:sdt/u);
+    expect(xml).toMatch(/Before\..*Tolls fell\..*Ferries run daily\..*After\./su);
+  });
+
+  // protects=an import begun while a control was one closed Block, and cut short, goes on by that count, every paragraph written once (#4978); fails_when=after an update the rest is counted with the control open, and words of the file are skipped or written twice
+  test("an import cut short before controls opened ends as it began", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = startCore(dataDir);
+    const lines = Array.from({ length: 3 }, (_, at) => `Clause ${at + 1}.`);
+    const bytes = wordFile({
+      numbering: NUMBERING,
+      body:
+        lines.map((text) => paragraph(text)).join("") +
+        paragraph("One.", { numId: 1 }) +
+        control(paragraph("Two.", { numId: 1 }) + paragraph("Three.", { numId: 1 })) +
+        paragraph("End."),
+    });
+    const { mindId, client } = await importWordBytes(first, await createTempDataFolder(), bytes, {
+      origin: "own",
+    });
+    editMind(client, (blocks) =>
+      blocks.slice(0, 4).map((block, at) => ({
+        ...block,
+        ...(at === 3 && { content: block.content?.slice(0, 1) }),
+      })),
+    );
+    recordWordImportProgress(client.doc, 4, 6);
+    await client.settled();
+    first.close();
+    queryDatabase(dataDir, "UPDATE word_packages SET completed_at = NULL WHERE mind_id = ?", [
+      mindId,
+    ]);
+
+    const again = await connectToMind(startCore(dataDir), mindId);
+    await vi.waitFor(() =>
+      expect(linesOf(again).flat()).toEqual([...lines, "One.", "[Two.\nThree.]", "End."]),
+    );
   });
 
   // protects=what the User deleted in a control with their edits tracked stays there as their deletion (#4978); fails_when=the control goes with the words the reader is to see deleted
