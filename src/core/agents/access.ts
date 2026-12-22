@@ -386,7 +386,7 @@ import {
 import { recordToolDisclosure } from "./toolDisclosure";
 import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { withNamedWords } from "./updateCitationSpan";
-import { fitFigurePage } from "./workbookFigurePages";
+import { boundBeside, fitFigurePage } from "./workbookFigurePages";
 import {
   alignWorkbookRowBoundary,
   fitWorkbookDirectSheetCount,
@@ -2763,20 +2763,25 @@ export function createAgentAccess(
             sentSheets,
           )
         : null;
-      const fit = fitFigurePage(read, share.rowRest, (page, cutRowBesideSheets) => {
+      const fit = fitFigurePage(read, share.rowRest, (page, way) => {
         let tookSheetsRoom = false;
+        const heldLine = way.withoutHeldLine
+          ? sharedFacts(share, { ...drawn.value, sentences: [], left: share.left }, false)
+          : undefined;
+        const whole = boundBeside(bound, heldLine);
+        const besideSheets = boundBeside(beside?.within ?? bound, heldLine);
         const fitted = fitWorkbookTaskPage({
           entries: page,
           drawnSentences: page.map((each) => each.sentence),
           hasSentSheets: sentSheets !== undefined,
           besideWhole: beside?.whole ?? false,
-          cutRowBesideSheets,
+          cutRowBesideSheets: way.cutRowBesideSheets,
           fitWhole: (entries) =>
-            fitWith({ sheets: sentSheets, sheetNotes }, bound, paged, entries, false),
-          fitBeside: (entries) => fitWith(paged, beside?.within ?? bound, paged, entries, false),
+            fitWith({ sheets: sentSheets, sheetNotes }, whole, paged, entries, false),
+          fitBeside: (entries) => fitWith(paged, besideSheets, paged, entries, false),
           fitFull: (entries) => {
             tookSheetsRoom = sentSheets !== undefined;
-            return fitWith(paged, bound, paged, entries, true);
+            return fitWith(paged, whole, paged, entries, true);
           },
         });
         return { ...fitted, tookSheetsRoom };

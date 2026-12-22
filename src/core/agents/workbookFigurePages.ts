@@ -1,5 +1,6 @@
 import type { AgentPassage } from "./access";
 import type { FitCheckResult } from "./fitWorkbookPassages";
+import { type ResultBound, resultSize } from "./resultBound";
 import { workbookRowKeyOf } from "./workbookPageSize";
 import type { WorkbookSentencePassages } from "./workbookRowPassages";
 
@@ -11,7 +12,21 @@ interface FittedPage extends FitCheckResult {
   readonly tookSheetsRoom: boolean;
 }
 
+interface PageWay {
+  /** Cuts a row too long for its share beside the sheets, and keeps the sheets as they are. */
+  readonly cutRowBesideSheets?: boolean;
+  /** Leaves the line that lists the results held out of the page's size. */
+  readonly withoutHeldLine?: boolean;
+}
+
 type Entry = WorkbookSentencePassages;
+
+/** `bound` with room for `text` besides. */
+export function boundBeside(bound: ResultBound, text: string | undefined): ResultBound {
+  if (text === undefined) return bound;
+  const { tokens, bytes } = resultSize({ text }, bound);
+  return { ...bound, tokens: bound.tokens + tokens, bytes: bound.bytes + bytes };
+}
 
 function rowsOf(entries: readonly Entry[]): Entry[][] {
   const rows: Entry[][] = [];
@@ -40,32 +55,29 @@ function givenByCell(page: FitCheckResult): FigureRowRest {
  * Fits a page whose cells have the Passages that hold their figure beside those their own search
  * picked (#4232). What a row's own Passages alone would leave each cell is worked out first, by
  * `pageOf`, and stays; the row is cut over two pages when the figures' Passages need the room.
- * More of those, then the rest of the picked Passages, go in while they cost no cell its place.
+ * That leaves out the line of results held, which grows with each page those Passages add.
+ * The rest of the picked Passages go in, shortened, while they cost no cell its place.
  */
 export function fitFigurePage(
   entries: readonly Entry[],
   rest: FigureRowRest,
-  pageOf: (entries: Entry[], cutRowBesideSheets: boolean) => FittedPage,
+  pageOf: (entries: Entry[], way: PageWay) => FittedPage,
 ): FitCheckResult {
-  if (!entries.some((each) => each.figure)) return pageOf([...entries], false);
+  if (!entries.some((each) => each.figure)) return pageOf([...entries], {});
   let tookSheetsRoom = false;
   const kept = new Map<Entry, ReadonlySet<string>>();
   for (const row of rowsOf(entries)) {
     if (!row.some((each) => each.figure)) continue;
     const known = row.every((each) => rest.has(each.sentence.cell ?? ""));
-    const alone = known ? null : pageOf(row, false);
+    const alone = known ? null : pageOf(row, { withoutHeldLine: true });
     if (alone?.tookSheetsRoom) tookSheetsRoom = true;
     const given = alone ? givenByCell(alone) : rest;
     for (const each of row) kept.set(each, given.get(each.sentence.cell ?? "") ?? new Set());
   }
-  const roomFor = (which: 0 | 1) =>
-    entries.flatMap((each) => {
-      const known = kept.get(each);
-      return known
-        ? (each.figure?.ifRoom[which] ?? []).filter((one) => !known.has(one.passageId))
-        : [];
-    });
-  const room = [...roomFor(0), ...roomFor(1)];
+  const room = entries.flatMap((each) => {
+    const known = kept.get(each);
+    return known ? (each.figure?.ifRoom ?? []).filter((one) => !known.has(one.passageId)) : [];
+  });
   const withRoomFor = (count: number): FittedPage => {
     const extra = new Set(room.slice(0, count));
     return pageOf(
@@ -76,11 +88,11 @@ export function fitFigurePage(
         const passages: AgentPassage[] = [
           ...own,
           ...(each.figure?.holding ?? []),
-          ...(each.figure?.ifRoom.flat() ?? []).filter((one) => extra.has(one)),
+          ...(each.figure?.ifRoom ?? []).filter((one) => extra.has(one)),
         ];
         return { ...each, passages, required: new Set(passages) };
       }),
-      !tookSheetsRoom,
+      { cutRowBesideSheets: !tookSheetsRoom },
     );
   };
   const least = withRoomFor(0);
