@@ -2,7 +2,8 @@ import type { Language } from "../core/language";
 import type { MessageKey, MessageParams } from "./i18n";
 import { listOf } from "./i18n/join";
 import type { NoteHealth } from "./noteHealth";
-import { UNREAD_KINDS, type UnreadPlace } from "./unreadPlaces";
+import { UNREAD_KINDS } from "./unreadKinds";
+import type { UnreadPlace } from "./unreadPlaces";
 
 export type { UnreadPlace };
 

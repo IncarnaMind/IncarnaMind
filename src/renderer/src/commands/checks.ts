@@ -12,6 +12,7 @@ import {
 } from "../checks";
 import { chooseCitationIn, requestCitationPicker } from "../citationPick";
 import { applyCorrection, correctionAt } from "../correctionFixes";
+import { offersCut } from "../cutPart";
 import { type ShownClaim, shownClaims } from "../editor/claimChecks";
 import { selectionForEdit } from "../editor/editSelection";
 import { checkOpinion, opinionAt } from "../editor/opinionChecks";
@@ -35,7 +36,6 @@ import {
   searchAllDocuments,
   searchedLess,
   sentenceOf,
-  uncoveredOf,
   unsupportedAt,
 } from "../unsupportedFixes";
 import { noteHandle } from "./handles";
@@ -253,7 +253,7 @@ export const checkCommands: readonly Command[] = [
     reversible: true,
     when: () => {
       const at = withUnsupported();
-      return at !== null && uncoveredOf(at.claim) !== null;
+      return at !== null && offersCut(at.editor, at.claim);
     },
     run() {
       const at = withUnsupported();

@@ -82,6 +82,7 @@ import {
   isTextBox,
   rowLeftOut,
 } from "./rowResults";
+import { holdsHole } from "./wordValues";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
@@ -469,7 +470,7 @@ function eachSentence(
       });
       const claimed = cells.some((cell) => cell.claimed);
       if (!claimed && isWorkbookSectionRow(cells.map((cell) => cell.words))) return;
-      if (!claimed && rowLeftOut(node, skipped)) return;
+      if (!claimed && (rowLeftOut(node, skipped) || holdsHole(node))) return;
       const first = cells.find((cell) => cell.words !== "");
       for (const cell of cells) if (cell !== first && !cell.claimed) skippedCells.add(cell.at);
       if (first && cells.some((cell) => cell !== first && cell.words !== ""))

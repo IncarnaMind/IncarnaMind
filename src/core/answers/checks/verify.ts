@@ -28,6 +28,7 @@ import { mindScopeIn } from "../../../shared/mindScope";
 import { setTextOrigin } from "../../../shared/textOrigins";
 import {
   type FormulaDifference,
+  type FormulaLeftOut,
   isVerifiedBlock,
   readVerification,
   type Verification,
@@ -70,8 +71,10 @@ import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
 import { recordChanges, recordSources } from "../../wordImports";
+import { leftOutOfTotals } from "../../workbooks/leftOut";
 import type { WorkbookSheet } from "../../workbooks/model";
 import { cellName } from "../../workbooks/parse";
+import { WorkbookEngine } from "../../workbooks/recalculate";
 import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
 import { checkingMark } from "./checkingMark";
@@ -124,6 +127,7 @@ import {
   type TableRow,
   workbookOf,
 } from "./verifyWorkbook";
+import { formulasToLookAt } from "./workbookFormulas";
 
 export type { MakeFileCheckInput, MakeFileCheckResult } from "./verifyUnits";
 
@@ -765,10 +769,12 @@ export function createVerify(options: VerifyOptions) {
     if (shapes.length === 0) return { ok: false, reason: "no-text" };
 
     const checked: { sheet: WorkbookSheet; formulas: FormulaCheck; table: SheetTable }[] = [];
+    const engine = new WorkbookEngine(model);
     for (const { sheet } of shapes) {
-      const formulas = await checkFormulas(model, sheet, range);
+      const formulas = await checkFormulas(engine, sheet, range);
       checked.push({ sheet, formulas, table: sheetTable(sheet, range, formulas.worked) });
     }
+    const leftOut = leftOutOfTotals(engine);
     if (options.document(document.id).contentHash !== expectedHash) {
       return VERSION_CHANGED_UNREADABLE;
     }
@@ -792,6 +798,7 @@ export function createVerify(options: VerifyOptions) {
       const typedBlocks: string[] = [];
       const cells: Record<string, string> = {};
       const differs: FormulaDifference[] = [];
+      const leavesOut: FormulaLeftOut[] = [];
       for (const { sheet, formulas, table } of checked) {
         const page = units.find((unit) => unit.label?.sheet === sheet.name)?.page ?? 1;
         sheetTexts[String(page)] = sheetText(sheet, range, formulas.worked);
@@ -841,25 +848,14 @@ export function createVerify(options: VerifyOptions) {
             if (id) cells[id] = `${sheet.name}!${cellName(row.row, column)}`;
           });
         });
-        for (const each of formulas.differs) {
-          const id =
-            grid &&
-            cellBlockId(
-              grid,
-              table,
-              table.rows.findIndex((row) => row.row === each.row),
-              table.columns.indexOf(each.column),
-            );
-          const cell = cellName(each.row, each.column);
-          if (id) {
-            differs.push({
-              blockId: id,
-              cell: chosen.allSheets ? `${sheet.name}!${cell}` : cell,
-              saved: each.saved,
-              worked: each.worked,
-            });
-          }
-        }
+        const toLookAt = formulasToLookAt(
+          grid instanceof Y.XmlElement ? grid : undefined,
+          { sheet, table, formulas },
+          leftOut,
+          chosen.allSheets,
+        );
+        differs.push(...toLookAt.differs);
+        leavesOut.push(...toLookAt.leftOut);
       }
       setTextOrigin(doc, Object.keys(pages), "checked-document");
       const sum = (pick: (formulas: FormulaCheck) => number) =>
@@ -880,6 +876,7 @@ export function createVerify(options: VerifyOptions) {
           unsaved: sum((formulas) => formulas.unsaved),
           unchecked: sum((formulas) => formulas.unchecked),
           differs,
+          ...(leavesOut.length > 0 && { leftOut: leavesOut }),
         },
         ...(Object.keys(sheetTexts).length > 0 && { sheets: sheetTexts }),
       });

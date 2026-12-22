@@ -1,14 +1,23 @@
 import * as Y from "yjs";
 import { countingCheckOf } from "../../../shared/markKeys";
 import { type UnreadPlace, unreadPlacesIn } from "../../../shared/unreadPlaces";
+import { verificationOf } from "../../../shared/verification";
 import { CHART_NODE, CLAIM_CHECK_MARK } from "../../api";
 import { layout, textBlocks } from "../../proposals/write";
+import { fileCheckLines } from "./standing";
+
+/** Whether a file's check is done with no result to show for it: it found nothing to check in the file. */
+function foundNothing(blocks: Y.XmlFragment): boolean {
+  const verification = blocks.doc && verificationOf(blocks.doc);
+  if (!verification) return false;
+  return verification.claims !== null || fileCheckLines(blocks, verification).length === 0;
+}
 
 /**
  * Whether a check left a result anywhere, one on a sentence that no longer counts included: a check
  * made before such sentences were left out read as little of the rest.
  */
-const wasChecked = (blocks: Y.XmlFragment): boolean =>
+const holdsResult = (blocks: Y.XmlFragment): boolean =>
   textBlocks(blocks, { charts: true }).some(({ element }) =>
     element.nodeName === CHART_NODE
       ? element.getAttribute(CLAIM_CHECK_MARK) !== undefined
@@ -23,4 +32,4 @@ const wasChecked = (blocks: Y.XmlFragment): boolean =>
 
 /** What a check of the document left unread (#4978); none before its first check. */
 export const unreadPlacesOfChecked = (blocks: Y.XmlFragment): UnreadPlace[] =>
-  wasChecked(blocks) ? unreadPlacesIn(blocks) : [];
+  holdsResult(blocks) || foundNothing(blocks) ? unreadPlacesIn(blocks) : [];

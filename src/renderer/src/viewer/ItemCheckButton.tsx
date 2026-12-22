@@ -28,6 +28,7 @@ import {
 import { useLanguage, useT } from "../i18n";
 import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
 import { dismissItemOutcome, itemKey, stopItemCheck, useItemChecks } from "../itemCheck";
+import { differsOf } from "../noteState";
 import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
 import { claudeSignIn } from "./claudeSignIn";
@@ -320,6 +321,7 @@ export function ItemCheckButton({
             stage={stage}
             more={!running && more ? more(() => setOpen(false)) : undefined}
             rows={health && !unreadable ? checkRows(health) : []}
+            formulasToLook={unreadable ? 0 : differsOf(file?.verification ?? null)}
             neutralCount={listKind === "workbook"}
             onRow={listKind ? null : goToNext}
             canGo={(places) => places.some((place) => markAt(place) !== undefined)}
