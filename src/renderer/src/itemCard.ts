@@ -1,8 +1,18 @@
 import { create } from "zustand";
-import { type CheckItem, itemKey, pressCheck, useItemChecks } from "./itemCheck";
+import type { CanvasPageText } from "../../core/api";
+import { checkAsked } from "./askedAgent";
+import { useVersionView } from "./components/versions/useVersions";
+import { dialogOrMenuOpen } from "./escapeDismiss";
+import { type CheckedItem, onOwnCheckSettled } from "./fileCheckStore";
+import { type CheckItem, checkTargetOf, itemKey, pressCheck, useItemChecks } from "./itemCheck";
+import { currentTabOf, sameTabItem } from "./layoutSlice";
+import { useAppStore } from "./store";
+import { typesText } from "./undo";
 
-/** The items whose card opens once their Check pill is drawn, by `itemKey`. */
-const useCardsWanted = create<Readonly<Record<string, true>>>(() => ({}));
+/** Why an item's card opens once its Check pill is drawn: what its press ended with, or its results. */
+type CardWanted = "outcome" | "results";
+
+const useCardsWanted = create<Readonly<Record<string, CardWanted>>>(() => ({}));
 
 /** Whether the item's last press ended with something its card says: not a run, nor nothing to check. */
 export function cardAfterPress(item: CheckItem): boolean {
@@ -10,22 +20,54 @@ export function cardAfterPress(item: CheckItem): boolean {
   return outcome !== undefined && outcome.kind !== "nothing";
 }
 
+/** Whether the User is still at the item as it is now, with nothing open over it and no words being typed. */
+function isWatching(item: CheckedItem): boolean {
+  const tab = currentTabOf(useAppStore.getState().layout);
+  const shown =
+    item.kind === "file"
+      ? ({ kind: "document", documentId: item.documentId } as const)
+      : ({ kind: "canvas", canvasId: item.canvasId } as const);
+  return (
+    tab !== null &&
+    sameTabItem(tab.item, shown) &&
+    !(tab.id in useVersionView.getState().byTab) &&
+    !dialogOrMenuOpen() &&
+    !typesText(document.activeElement)
+  );
+}
+
 /**
- * Presses an item's Check from outside it, as Home's step does: when the press ends with
- * something to say, the item's card opens with it once the item is shown, so the press is never
- * answered with nothing (#4244).
+ * Presses an item's Check, from its button or from outside it. A press that can't run opens the
+ * item's card with why, once the item is shown, so it is never answered with nothing (#4244). A
+ * check that ends opens the card with its results, only for a User still watching it (#4956).
  */
-export async function pressCheckFrom(item: CheckItem): Promise<void> {
-  await pressCheck(item);
-  if (cardAfterPress(item)) openCardOf(item);
+export async function pressCheckFrom(
+  item: CheckedItem,
+  page?: CanvasPageText,
+  options?: { again?: boolean },
+): Promise<void> {
+  const target = checkTargetOf(item);
+  const openResults = () => {
+    if (isWatching(item)) openCardOf(item, "results");
+  };
+  const off = onOwnCheckSettled((end) => {
+    if (end.mindId !== target()) return;
+    off();
+    if (end.outcome !== "stopped") openResults();
+  });
+  const started = await pressCheck(item, undefined, page, options);
+  const outcome = useItemChecks.getState().outcomes[itemKey(item)];
+  if (outcome || !started || !checkAsked(target() ?? "")) off();
+  if (outcome?.kind === "checked") openResults();
+  else if (cardAfterPress(item)) openCardOf(item);
 }
 
 /** Opens the item's card, once its Check pill is drawn. */
-export const openCardOf = (item: CheckItem): void =>
-  useCardsWanted.setState({ [itemKey(item)]: true });
+export const openCardOf = (item: CheckItem, why: CardWanted = "outcome"): void =>
+  useCardsWanted.setState({ [itemKey(item)]: why });
 
-export const useCardWanted = (key: string): boolean =>
-  useCardsWanted((wanted) => wanted[key] === true);
+export const useCardWanted = (key: string): CardWanted | undefined =>
+  useCardsWanted((wanted) => wanted[key]);
 
 export const cardShown = (key: string): void =>
   useCardsWanted.setState(({ [key]: _shown, ...rest }) => rest, true);
