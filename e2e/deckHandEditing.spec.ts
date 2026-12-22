@@ -665,12 +665,12 @@ async function heldOpen(path: string): Promise<() => Promise<void>> {
 // protects=a change made while the deck is read for a moment (the window's own reading after the last save, a virus scan) is saved when that ends, with no line about another app (#1741); fails_when=Windows' refusal to replace a file being read is taken at once for an app that has it open
 test("a change made while the deck is being read is saved once the reading ends", async () => {
   const { app, window, path, first } = await opened();
+  const started = await readFile(path);
   const letGo = await heldOpen(path);
   try {
     await first.locator('[data-shape-id="4"]').click();
     await window.keyboard.press("Shift+ArrowDown");
     // Let go only once the new file stands beside the deck and has been refused for a while.
-    const started = await readFile(path);
     await expect
       .poll(
         async () =>

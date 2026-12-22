@@ -211,10 +211,18 @@ describe("Replacing a file another reader holds open, as Windows refuses (#1741)
     expect(held.asked).toBe(4);
   });
 
-  // protects=a file changed by another program while the save waits is left as it is; fails_when=only the first rename asks whether the file is still the one read
-  test("a file that changed meanwhile isn't written over", async () => {
+  // protects=a file changed by another program while the save waits is left as it is, and the save says it was refused, so its change is kept; fails_when=only the first rename asks whether the file is still the one read, or the wait ends as a file changed before it
+  test("a file that changed meanwhile isn't written over, and the refusal is thrown", async () => {
     let asked = 0;
     const done = await replacing(3, "EPERM", async () => ++asked < 3);
+    expect(done).toMatchObject({ on: "before", names: ["Plan.pptx"] });
+    expect(done.result).toMatchObject({ code: "EPERM" });
+    expect(replaceStageOf(done.result)).toBe("rename");
+    expect(held.asked).toBe(2);
+  });
+
+  test("a file that changed before the first try is said as changed", async () => {
+    const done = await replacing(0, "EPERM", async () => false);
     expect(done).toEqual({ result: false, on: "before", names: ["Plan.pptx"] });
   });
 

@@ -203,7 +203,7 @@ const HELD_AGAIN_MS = 50;
  * reader sees the old file or the new one, never part of either. `stillSo` is asked right before
  * the rename; when it answers false, the file is left as it is and this returns false. `mode`: the
  * permissions the new file takes, the old one's. A file held open is tried again for a
- * moment.
+ * moment; when it is no longer so by then, the refusal is thrown, so the caller keeps its change.
  */
 export async function replaceFile(
   path: string,
@@ -225,14 +225,19 @@ export async function replaceFile(
     } catch (error) {
       throw markReplaceStage(error, "temp");
     }
+    let refused: unknown = null;
     for (const until = Date.now() + HELD_WAIT_MS; ; ) {
-      if (!(await stillSo())) return false;
+      if (!(await stillSo())) {
+        if (refused) throw refused;
+        return false;
+      }
       try {
         await rename(temporary, path);
         return true;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code ?? "";
-        if (!HELD.has(code) || Date.now() >= until) throw markReplaceStage(error, "rename");
+        refused = markReplaceStage(error, "rename");
+        if (!HELD.has(code) || Date.now() >= until) throw refused;
       }
       await sleep(HELD_AGAIN_MS);
     }
