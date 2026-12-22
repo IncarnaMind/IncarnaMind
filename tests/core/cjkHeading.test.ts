@@ -245,7 +245,7 @@ describe("A Chinese page's heading", { timeout: 30_000 }, () => {
     const H = "heading";
     const T = "table";
     expect(kinds).toEqual({
-      "2025年度财务报表.pdf": [P, P, P, T, P, T, P, T, H, P],
+      "2025年度财务报表.pdf": [P, P, P, T, H, T, P, T, H, P],
       "2026年第一季度销售报告.pdf": [P, P, H, P, H, T, H, P, H, P, P, H, P],
       "TR2026-03.pdf": [P, P, P, P, P, P, P, P, P, P, P, P, P, T, P, P, P, P],
       "dzfp_044031900111_20260312.pdf": [P, P, P, P, P, T, P, P],

@@ -48,7 +48,7 @@ const RUNS_OVER = 3;
 /** What a line reads as on every page: itself, or itself with a number that counts the pages. */
 function readings(line: string, page: number): string[] {
   const key = squeezed(line);
-  if (key === "" || endsSentence(line)) return [];
+  if (key === "" || endsSentence(line.trim())) return [];
   const counted = [...key.matchAll(/\d{1,4}/gu)].map(
     ({ 0: number, index }) =>
       `${key.slice(0, index)}{${Number(number) - page}}${key.slice(index + number.length)}`,
