@@ -45,11 +45,12 @@ interface DirectChecked {
 
 /**
  * The reference questions of direct checks, each kept on its `DirectCheck` (#4244). `say`: the
- * line that tells the model what to give; `checks`: the direct check going on by its key.
+ * line that tells the model what to give; `checks`: the direct check going on by its key, which
+ * ends with the Note's id.
  */
 export function directLookups(
   questions: Partial<ReferenceQuestionsApi>,
-  checks: { get(key: string): DirectChecked | undefined },
+  checks: ReadonlyMap<string, DirectChecked>,
   say: () => string,
 ) {
   /** A page with the Blocks it asks about. */
@@ -151,8 +152,8 @@ export function directLookups(
     /**
      * Keeps a report's answer about what its task asked: by `share` when a share holds the check,
      * else once, for the direct check that gave the task out, by its `key`, but for the Blocks a
-     * check begun since asked about or judged. Returns true when a direct check left reference-list
-     * lines out of its sentence check now.
+     * check of the Note begun since, by any AI, asked about or judged. Returns true when a direct
+     * check left reference-list lines out of its sentence check now.
      */
     answer(
       share: CheckShare | undefined,
@@ -171,7 +172,10 @@ export function directLookups(
       const asks = holder?.references?.byTask.get(task);
       if (!holder || !asks) return false;
       holder.references?.byTask.delete(task);
-      const since = kept.filter((check) => check.began > (holder.givenAt.get(task) ?? 0));
+      const since = [...checks]
+        .filter(([each]) => each.endsWith(mindId))
+        .flatMap(([, check]) => [check, ...check.before])
+        .filter((check) => check.began > (holder.givenAt.get(task) ?? 0));
       const settledSince = ({ blockId, lines }: ReferenceAsk) =>
         since.some(
           (check) =>

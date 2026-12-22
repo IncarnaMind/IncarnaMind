@@ -149,8 +149,8 @@ export function entriesLeftOut(
 
 /**
  * The Blocks an answer about the list leaves out (#4244): each proposed one that is `named`, but
- * for those of an entry too short to look up as far as it is named, or left out already (`out`): a
- * line left out of the sentences is one the lookup reads.
+ * for those of an entry whose first Block isn't, or too short to look up as far as it is named, or
+ * left out already (`out`): a line left out of the sentences is one the lookup reads.
  */
 export function leavesOut(
   proposal: ReferenceProposal,
@@ -160,8 +160,9 @@ export function leavesOut(
   const unread = new Set(
     proposal.entries
       .filter(({ blockIds, texts }) => {
-        const own = upTo(blockIds, (id) => !named.has(id) && !out(id));
-        return !isCheckable(wordsOf(texts, own.length));
+        const missed = (id: string) => !named.has(id) && !out(id);
+        const own = upTo(blockIds, missed);
+        return blockIds.slice(0, 1).some(missed) || !isCheckable(wordsOf(texts, own.length));
       })
       .flatMap(({ blockIds }) => blockIds),
   );

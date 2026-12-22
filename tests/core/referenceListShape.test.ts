@@ -116,7 +116,7 @@ describe("a reference list's two readings: looked up as before, left out by its 
     expect(leftOut(blocks, ["0", "1", "3", "4"])).toEqual(["0", "1", "3", "4"]);
   });
 
-  // protects=an entry left out of the sentences is one the lookup reads: a web page over two paragraphs, and an opening too short to find without the paragraph the model missed, are checked instead; fails_when=either is left out and never looked up
+  // protects=an entry left out of the sentences is one the lookup reads: a web page over two paragraphs, an opening too short to find without the paragraph the model missed, and one whose opening the model missed, are checked instead; fails_when=any is left out and never looked up
   test.each([
     [
       "a web page",
@@ -129,6 +129,12 @@ describe("a reference list's two readings: looked up as before, left out by its 
       "Aldridge, A. (2001).",
       "Coastal sediment record. Maritime Press.",
       ["0", "2"],
+    ],
+    [
+      "its opening missed",
+      "Aldridge, A. (2001). Coastal sediment record.",
+      "Maritime Press.",
+      ["1", "2"],
     ],
   ])("an entry the lookup can't read is checked: %s", (_, first, rest, named) => {
     const blocks = listOf("References", [`[1] ${first}`, rest, `[2] ${B}`]);

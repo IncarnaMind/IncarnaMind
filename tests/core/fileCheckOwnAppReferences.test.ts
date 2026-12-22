@@ -73,6 +73,8 @@ interface OwnAppOptions {
     beginAgain: () => Promise<AgentCheckTask>;
     /** The User asks for every sentence again, and the model checks them all, answering so. */
     checkAgain: (answer: Answer) => Promise<void>;
+    /** Another connected AI is asked, and checks every sentence, answering so; then this one again. */
+    checkByAnother: (answer: Answer) => Promise<void>;
   }) => Promise<void>;
   /** The page `beforeFirstReport` waits for, the first one unless given. */
   reportOf?: (page: AgentCheckTask) => boolean;
@@ -118,6 +120,8 @@ async function checkFileFromOwnApp(
     propose: true,
   });
   const agent = await connectLegacyAgent(launch);
+  let asking = { agent, pairingId: pairing.id };
+  const agents = [agent];
   let editableClient: Awaited<ReturnType<typeof connectToMind>> | null = null;
   try {
     let mindId: string;
@@ -150,7 +154,7 @@ async function checkFileFromOwnApp(
       await client.settled();
     }
     const askForCheck = () =>
-      core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+      core.askAgent({ pairingId: asking.pairingId, mindId, ask: { kind: "check" } });
     const askedReq = await askForCheck();
     if ("text" in askedReq) expect(askedReq.text).toContain("Report");
     const headings = new Set(
@@ -160,9 +164,9 @@ async function checkFileFromOwnApp(
     );
 
     const call = async <T>(name: string, args: Record<string, unknown>) => {
-      const raw = await agent.callTool({ name, arguments: args });
+      const raw = await asking.agent.callTool({ name, arguments: args });
       const text = resultText(raw);
-      if (clientKind === "antigravity") {
+      if (clientKind === "antigravity" && asking.agent === agent) {
         expect(Buffer.byteLength(text, "utf8"), name).toBeLessThanOrEqual(ANTIGRAVITY_RESULT_BYTES);
       }
       return {
@@ -237,6 +241,23 @@ async function checkFileFromOwnApp(
               again = true;
               await checkOnce(other);
               again = false;
+              late = true;
+              await askForCheck();
+            },
+            checkByAnother: async (other) => {
+              const own = asking;
+              const connected = await core.connectAgent({
+                name: "Cursor",
+                client: "cursor",
+                folderIds: [coast.id],
+                propose: true,
+              });
+              const another = await connectLegacyAgent(connected.launch);
+              agents.push(another);
+              asking = { agent: another, pairingId: connected.pairing.id };
+              await askForCheck();
+              await checkOnce(other);
+              asking = own;
               late = true;
               await askForCheck();
             },
@@ -337,7 +358,7 @@ async function checkFileFromOwnApp(
     };
   } finally {
     editableClient?.doc.destroy();
-    await agent.close();
+    for (const each of agents) await each.close();
     core.close();
     await services?.close();
   }
@@ -684,6 +705,17 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
       ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
       reader,
       { beforeFirstReport: ({ checkAgain }) => checkAgain(() => []) },
+    );
+    expect(run.marked).toEqual([...PROSE, ALDRIDGE, BHATIA, COLE]);
+    expect(run.leftOut).toBe(0);
+  });
+
+  // protects=the same when the later check is another connected AI's: what it judged keeps its results; fails_when=only this AI's own later checks count, and the late answer takes the other's marks off
+  test("a late answer about the list leaves what another AI's later check judged as it is", async () => {
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+      reader,
+      { beforeFirstReport: ({ checkByAnother }) => checkByAnother(() => []) },
     );
     expect(run.marked).toEqual([...PROSE, ALDRIDGE, BHATIA, COLE]);
     expect(run.leftOut).toBe(0);
