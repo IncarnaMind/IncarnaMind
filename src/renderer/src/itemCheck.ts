@@ -215,12 +215,13 @@ const versionedOf = (item: CheckedItem, hash?: string): CheckedItem =>
 /**
  * Checks the item, one press: its claims found and checked, as the core decides. `pairingId`:
  * on that AI of the User's, in the background. `page`: a Canvas's text, for its first check.
+ * `again`: every sentence, even those with a result.
  */
 export async function pressCheck(
   item: CheckItem,
   pairingId?: string,
   page?: CanvasPageText,
-  allDocuments = false,
+  { allDocuments = false, again = false }: { allDocuments?: boolean; again?: boolean } = {},
 ): Promise<boolean> {
   const key = itemKey(item);
   const startHash = currentHashOf(item);
@@ -234,6 +235,7 @@ export async function pressCheck(
       ...(pairingId !== undefined && { pairingId }),
       ...(page && { page }),
       ...(allDocuments && { allDocuments: true }),
+      ...(again && { again: true }),
     });
     if (runs && start.kind !== "refused") {
       const versioned = versionedOf(item, startHash);
@@ -245,7 +247,7 @@ export async function pressCheck(
     return await follow(
       item,
       start,
-      (all) => void pressCheck(item, pairingId, page, all === true),
+      (all) => void pressCheck(item, pairingId, page, { allDocuments: all === true, again }),
       startHash,
     );
   } catch (error) {

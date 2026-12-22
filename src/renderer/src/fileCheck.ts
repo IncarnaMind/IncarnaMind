@@ -14,6 +14,7 @@ import {
   referencesToSend,
 } from "../../shared/referenceEntries";
 import type { ListedReference } from "../../shared/referenceList";
+import { INLINE_NODE } from "../../shared/sentences";
 import { readVerification, type Verification } from "../../shared/verification";
 import type { ShownClaim } from "./editor/claimChecks";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
@@ -85,7 +86,8 @@ export function fileCheckMarks(
       const blockId = claim.place?.blockId ?? null;
       const page = blockId ? (verification?.pages[blockId] ?? null) : null;
       const state = markStateOf(claim);
-      return { checkId: claim.check.id, blockId, text: claim.sentence.text, state, page };
+      const text = claim.sentence.text.replaceAll(INLINE_NODE, "");
+      return { checkId: claim.check.id, blockId, text, state, page };
     });
 }
 
