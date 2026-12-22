@@ -22,9 +22,9 @@ You can connect another AI, or let one read only some of your Folders, any time 
 
 ## 3. Add files
 
-Open `Home` in the sidebar (or click **+** in `All`):
+Open `Home` in the sidebar, click **+** (`New or add`) at the top of the sidebar, or click **+** in `All`:
 
-- `Add Documents…` indexes PDF, Word, PowerPoint, Excel and text files where they already sit on your computer, without copying them. You can also choose it from **+** (`New or add`) at the top of the sidebar, or press ⌘O (Windows and Linux: Ctrl+O).
+- `Add Documents…` indexes PDF, Word, PowerPoint, Excel and text files where they already sit on your computer, without copying them (macOS: ⌘O, Windows and Linux: Ctrl+O).
 - `Link a folder…` reads a folder on disk where it already sits, without copying it.
 
 IncarnaMind reads and indexes your files on your computer. Nothing is uploaded to an IncarnaMind server.

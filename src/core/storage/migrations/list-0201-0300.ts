@@ -1,6 +1,7 @@
 import { migration as m0201 } from "./0201-keep-own-ai-question-our-tool";
 import { migration as m0202 } from "./0202-word-package-copy-lineage";
-import { migration as m0203 } from "./0203-second-embedding-slot";
+import { migration as m0203 } from "./0203-word-export-citations";
+import { migration as m0204 } from "./0204-second-embedding-slot";
 import type { Migration } from "./types";
 
-export const migrations0201To0300: readonly Migration[] = [m0201, m0202, m0203];
+export const migrations0201To0300: readonly Migration[] = [m0201, m0202, m0203, m0204];

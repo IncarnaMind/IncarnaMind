@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
@@ -92,6 +92,9 @@ const outcomesOf = (window: Page, mindId: string) =>
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     return (await bridge.noteTurnsForMind(id)).map((turn) => turn.outcome);
   }, mindId);
+
+/** A step row's words, without the time it also shows once the step took a second (#1741). */
+const stepWords = (row: Locator) => row.locator(":scope > .note-column-step-label");
 
 async function waitTurnEnded(window: Page, mindId: string, before: number) {
   await expect
@@ -189,7 +192,7 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
     const foldEn = column.getByTestId("note-column-steps-toggle").last();
     await pointAndClick(window, foldEn);
     const stepEn = column.getByTestId("note-column-tool-row").last();
-    await expect(stepEn).toHaveText("Checked the note");
+    await expect(stepWords(stepEn)).toHaveText("Checked the note");
     await expect(column).not.toContainText("Read the check status");
 
     // Open the Check card beside the conversation and capture 1440px and 900px stills (EN).
@@ -206,7 +209,7 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
     if ((await narrowFoldEn.getAttribute("aria-expanded")) === "false") {
       await pointAndClick(window, narrowFoldEn);
     }
-    await expect(narrowEn.getByTestId("note-column-tool-row").last()).toHaveText(
+    await expect(stepWords(narrowEn.getByTestId("note-column-tool-row").last())).toHaveText(
       "Checked the note",
     );
     await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -269,7 +272,7 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
     const pinnedEn = column
       .getByTestId("note-column-failed-steps")
       .getByTestId("note-column-tool-row");
-    await expect(pinnedEn).toHaveText("Codex is checking the note", { timeout: 15_000 });
+    await expect(stepWords(pinnedEn)).toHaveText("Codex is checking the note", { timeout: 15_000 });
     await expect(pinnedEn).toHaveAttribute("data-state", "running");
     await expect(column).not.toContainText("Checked by");
     await shot(window, "conversation-check-live-1440-en");
@@ -279,14 +282,16 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
     await expect(pinnedEn).toHaveCount(0, { timeout: 20_000 });
     const liveFold = column.getByTestId("note-column-steps-toggle").last();
     await pointAndClick(window, liveFold);
-    await expect(column.getByTestId("note-column-tool-row").last()).toHaveText(
+    await expect(stepWords(column.getByTestId("note-column-tool-row").last())).toHaveText(
       "Codex checked the note",
     );
 
     // 3. Simplified Chinese — Boxes 2, 3, and 5 (including 1440 & 900 stills).
     await setLanguage(window, "zh-CN");
     // Same live turn switches language cleanly too.
-    await expect(column.getByTestId("note-column-tool-row").last()).toHaveText("Codex 已核对笔记");
+    await expect(stepWords(column.getByTestId("note-column-tool-row").last())).toHaveText(
+      "Codex 已核对笔记",
+    );
     await expect(column).not.toContainText("查看了核对状态");
 
     // Disconnect Codex so Claude Code runs both the conversation and its background Check in ZH.
@@ -322,7 +327,9 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
 
     const foldZh = column.getByTestId("note-column-steps-toggle").last();
     await pointAndClick(window, foldZh);
-    await expect(column.getByTestId("note-column-tool-row").last()).toHaveText("已核对笔记");
+    await expect(stepWords(column.getByTestId("note-column-tool-row").last())).toHaveText(
+      "已核对笔记",
+    );
     await expect(column).not.toContainText("查看了核对状态");
 
     await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -338,7 +345,9 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
     if ((await narrowFoldZh.getAttribute("aria-expanded")) === "false") {
       await pointAndClick(window, narrowFoldZh);
     }
-    await expect(narrowZh.getByTestId("note-column-tool-row").last()).toHaveText("已核对笔记");
+    await expect(stepWords(narrowZh.getByTestId("note-column-tool-row").last())).toHaveText(
+      "已核对笔记",
+    );
     await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await checkCard(window);
     await shot(window, "conversation-check-900-zh");

@@ -98,6 +98,7 @@ import {
   CHART_NODE,
   CITATION_NODE,
   type Citation,
+  type CitationAttributes,
   type CitedWork,
   type ClaimCalculation,
   COMMENT_MARK,
@@ -304,7 +305,7 @@ export type Inline = (
   | { kind: "break" }
   /** A page break (#746): where the text after it starts a new page, in a writer with pages. */
   | { kind: "pageBreak" }
-  | { kind: "citation"; footnote: Footnote; work: CitedWork }
+  | { kind: "citation"; footnote: Footnote; work: CitedWork; citation?: CitationAttributes }
   /**
    * A calculated figure (ADR-0021), written as `figure.shown` where a writer has nothing more to
    * show; `analysis` is the title of the saved Analysis it came from (#447). Its sources are null
@@ -345,6 +346,8 @@ export type Inline = (
       failed?: Footnote[];
       /** As a note: its Citations' people's checks (`Footnote.checked`). */
       checked?: readonly string[];
+      /** As a note: the Citations this note stands for, for Word bookmark round-trip (#109). */
+      citations?: readonly CitationAttributes[];
     }
 ) &
   Pendings;
@@ -1351,10 +1354,12 @@ function readInlineElement(
     case CITATION_NODE: {
       if (options.trimBeforeCitation && !inFootnote) trimTrailingSpace(content);
       const attributes = child.getAttributes() as Record<string, unknown>;
+      const work = options.citedWork ? options.citedWork(attributes) : citedWork(attributes);
       add({
         kind: "citation",
         footnote: options.footnote(attributes),
-        work: options.citedWork ? options.citedWork(attributes) : citedWork(attributes),
+        work,
+        ...(work.documentId !== null && { citation: attributes as unknown as CitationAttributes }),
       });
       break;
     }

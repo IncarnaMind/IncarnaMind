@@ -181,9 +181,9 @@ export function createActiveEmbedding(options: {
     }
     return error === null && modelAnswers(model, (next) => building === model && setError(next));
   };
-  /** Whether the replacement's service may still be sent what search needs. */
-  const replacementAllowed = () => {
-    const service = serviceOfStored(buildingRecord?.provider ?? null);
+  /** Whether a provider's service may still be sent what search needs. */
+  const isAllowed = (provider: StoredProvider | null) => {
+    const service = serviceOfStored(provider);
     return (
       service === null || (!localOnly() && consent.status("embeddings", service) === "accepted")
     );
@@ -197,13 +197,7 @@ export function createActiveEmbedding(options: {
   };
 
   /** Whether the model in use may answer searches, and is still allowed to. */
-  const inUseAllowed = () => {
-    const service = serviceOfStored(inUseStored);
-    return (
-      inUseUsableForQueries() &&
-      (service === null || consent.status("embeddings", service) === "accepted")
-    );
-  };
+  const inUseAllowed = () => inUseUsableForQueries() && isAllowed(inUseStored);
 
   function beginSwitch(
     targetStored: StoredProvider | null,
@@ -265,7 +259,8 @@ export function createActiveEmbedding(options: {
     const expected = building;
     const id = buildingRecord?.id;
     if (!expected || !id || signal.aborted) return false;
-    const mayTakeOver = () => replacementAllowed() && (nothingToSearch() || replacementWorks());
+    const mayTakeOver = () =>
+      isAllowed(buildingRecord?.provider ?? null) && (nothingToSearch() || replacementWorks());
     if (!mayTakeOver()) {
       replacement.ask(() => askReplacement(expected), notifyReady);
       return false;
