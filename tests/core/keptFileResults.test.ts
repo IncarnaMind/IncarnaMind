@@ -13,6 +13,7 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { structured } from "../helpers/checkInConversation";
 import { checkingModel } from "../helpers/checks";
 import {
+  addAndProcess,
   createSourceFolder,
   waitForProcessing,
   writeSourceFile,
@@ -23,8 +24,8 @@ import { type PlainSlide, plainDeck } from "../helpers/pptx";
 
 const SOURCE = "Kestrel 100. Heron 200. Dunlin 300. The harbour has 14 berths.";
 
-/** What the User's AI says of a line: supported when `SOURCE` holds its figure, else not. */
-const figureOf = (text: string) => /\d[\d,]*/u.exec(text.split("—").at(-1) ?? "")?.[0] ?? "";
+/** The figure of a line, a row's own cell or a slide's; none for a heading. */
+const figureOf = (text: string) => /\d[\d,]*/u.exec(text)?.[0];
 
 let core: Core;
 let folder: string;
@@ -62,11 +63,12 @@ const ownAi: OwnAiRunner = {
         arguments: {
           mindId: targetId,
           task: given.task,
-          results: sentences.map(({ n, text }) =>
-            SOURCE.includes(figureOf(text))
-              ? { n, verdict: "supported", cites: [cite] }
-              : { n, verdict: "unsupported" },
-          ),
+          results: sentences.map(({ n, text }) => {
+            const figure = figureOf(text);
+            if (!figure) return { n, verdict: "nothing to check" };
+            if (SOURCE.includes(figure)) return { n, verdict: "supported", cites: [cite] };
+            return { n, verdict: "contradicted", cites: [cite], explanation: "It says otherwise." };
+          }),
         },
       });
       return { kind: "finished", reply: "Done." };
@@ -89,6 +91,8 @@ async function resultsOf(name: string): Promise<string[]> {
   return markedSentences(blocks).map(({ check }) => `${check.text}: ${check.state}`);
 }
 
+const wordsOf = (results: readonly string[]) => results.map((each) => each.split(": ")[0]);
+
 /** Saves the file again, as its program does, and waits for what it keeps. */
 async function save(name: string, contents: Buffer): Promise<void> {
   const before = await fileNamed(name);
@@ -106,6 +110,7 @@ async function save(name: string, contents: Buffer): Promise<void> {
   // The file is open: its tab reads the check of the new version, which has none yet.
   await core.readCheckDoc({ kind: "file", documentId: before.id });
   await kept;
+  await new Promise(setImmediate);
 }
 
 async function check(name: string): Promise<string[]> {
@@ -153,27 +158,259 @@ describe("results a checked file keeps (#4972)", () => {
     folder = await createSourceFolder();
   });
 
-  const book = (fill: (sheet: SheetBuilder) => void, name = "Plan"): Buffer => {
+  /** A workbook of ferries with their trips; the last figure is not what the survey says. */
+  const book = (change: (sheet: SheetBuilder) => void = () => {}, name = "Plan"): Buffer => {
     const made = new WorkbookBuilder();
     const sheet = made.sheet(name).text("A1", "Ferry").text("B1", "Trips");
-    fill(sheet);
+    sheet.text("A2", "Kestrel").number("B2", 100);
+    sheet.text("A3", "Heron").number("B3", 200);
+    sheet.text("A4", "Dunlin").number("B4", 999);
+    change(sheet);
     return made.xlsx();
   };
-  const plan = (sheet: SheetBuilder) =>
-    sheet
-      .text("A2", "Kestrel")
-      .number("B2", 100)
-      .text("A3", "Heron")
-      .number("B3", 200)
-      .text("A4", "Dunlin")
-      .number("B4", 999);
+  const ALL = ["100", "200", "999"];
+  const sections = (rows: readonly (string | readonly [string, number])[]): Buffer => {
+    const made = new WorkbookBuilder();
+    const sheet = made.sheet("Plan").text("A1", "Ferry").text("B1", "Trips");
+    rows.forEach((row, at) => {
+      if (typeof row === "string") sheet.text(`A${at + 2}`, row);
+      else sheet.text(`A${at + 2}`, row[0]).number(`B${at + 2}`, row[1]);
+    });
+    return made.xlsx();
+  };
 
-  test("probe", async () => {
-    await begin("Plan.xlsx", book(plan));
-    const { appendFile } = await import("node:fs/promises");
-    const say = (...x: unknown[]) => appendFile(".rv/probe.txt", `${JSON.stringify(x, null, 1)}\n`);
-    await say(asked, await resultsOf("Plan.xlsx"));
-    await save("Plan.xlsx", book((s) => plan(s).number("B3", 250)));
-    await say(await resultsOf("Plan.xlsx"), await check("Plan.xlsx"), await resultsOf("Plan.xlsx"));
+  // protects=#4972: a new version of a checked workbook shows the result of each figure that reads the same, with its sheet, column, row and the labels above it, and the next check asks about the others alone; fails_when=an unchanged figure is asked about again, or a result stands on a figure that says something else now
+  test.each<{ what: string; before?: Buffer; after: Buffer; kept: string[]; asked: string[] }>([
+    {
+      what: "an edited cell",
+      after: book((sheet) => sheet.number("B3", 250)),
+      kept: ["100", "999"],
+      asked: ["250"],
+    },
+    {
+      what: "a row inserted above",
+      after: book((sheet) => {
+        sheet.text("A2", "Puffin").number("B2", 300);
+        sheet.text("A3", "Kestrel").number("B3", 100);
+        sheet.text("A4", "Heron").number("B4", 200);
+        sheet.text("A5", "Dunlin").number("B5", 999);
+      }),
+      kept: ALL,
+      asked: ["300"],
+    },
+    {
+      what: "a row inserted above, with words beside its figure",
+      before: book((sheet) => {
+        sheet.text("C1", "Pier").text("C2", "East").text("C3", "West").text("C4", "East");
+      }),
+      after: book((sheet) => {
+        sheet.text("C1", "Pier").text("C2", "West").text("C3", "East").text("C4", "West");
+        sheet.text("A2", "Puffin").number("B2", 300);
+        sheet.text("A3", "Kestrel").number("B3", 100);
+        sheet.text("A4", "Heron").number("B4", 200);
+        sheet.text("A5", "Dunlin").number("B5", 999).text("C5", "East");
+      }),
+      kept: ALL,
+      asked: ["300", "West"],
+    },
+    {
+      what: "a row added below",
+      after: book((sheet) => sheet.text("A5", "Puffin").number("B5", 300)),
+      kept: ALL,
+      asked: ["300"],
+    },
+    {
+      what: "a renamed column",
+      after: book((sheet) => sheet.text("B1", "Cars")),
+      kept: [],
+      asked: ALL,
+    },
+    {
+      what: "a renamed row",
+      after: book((sheet) => sheet.text("A2", "Tern")),
+      kept: ["200", "999"],
+      asked: ["100"],
+    },
+    {
+      what: "a row moved under another section",
+      before: sections(["East", ["Kestrel", 100], ["Heron", 200], "West", ["Dunlin", 999]]),
+      after: sections(["East", ["Heron", 200], "West", ["Kestrel", 100], ["Dunlin", 999]]),
+      kept: ["200", "999"],
+      asked: ["100"],
+    },
+    {
+      what: "a section put in above",
+      before: sections(["East", ["Kestrel", 100], ["Heron", 200], "West", ["Dunlin", 999]]),
+      after: sections([
+        "North",
+        ["Puffin", 300],
+        "East",
+        ["Kestrel", 100],
+        ["Heron", 200],
+        "West",
+        ["Dunlin", 999],
+      ]),
+      kept: [],
+      asked: ["North", "300", "East", "100", "200", "West", "999"],
+    },
+    {
+      what: "a row that may state a unit put in above",
+      after: book((sheet) => {
+        sheet.text("A2", "Trips in thousands").text("B2", "");
+        sheet.text("A3", "Kestrel").number("B3", 100);
+        sheet.text("A4", "Heron").number("B4", 200);
+        sheet.text("A5", "Dunlin").number("B5", 999);
+      }),
+      kept: [],
+      asked: ["Trips in thousands", ...ALL],
+    },
+    {
+      what: "a renamed sheet",
+      after: book(undefined, "Forecast"),
+      kept: [],
+      asked: ["Forecast", ...ALL],
+    },
+    {
+      what: "a unit line added",
+      after: book((sheet) => sheet.text("C1", "(thousands)")),
+      kept: [],
+      asked: ALL,
+    },
+    {
+      what: "a formula whose result another cell changed",
+      before: book((sheet) => sheet.text("A5", "All").formula("B5", "SUM(B2:B4)", 1299)),
+      after: book((sheet) =>
+        sheet.number("B2", 300).text("A5", "All").formula("B5", "SUM(B2:B4)", 1499),
+      ),
+      kept: ["200", "999"],
+      asked: ["300"],
+    },
+    {
+      what: "a row that reads the same twice, one of them gone",
+      before: book((sheet) => sheet.text("A5", "Heron").number("B5", 200)),
+      after: book(),
+      kept: ALL,
+      asked: [],
+    },
+    {
+      what: "a save without a change",
+      after: book((sheet) => sheet.text("A9", "")),
+      kept: ALL,
+      asked: [],
+    },
+  ])(
+    "a workbook: $what",
+    async ({ before = book(), after, kept, asked }) => {
+      await begin("Plan.xlsx", before);
+      await save("Plan.xlsx", after);
+      expect(wordsOf(await resultsOf("Plan.xlsx"))).toEqual(kept);
+      expect(await check("Plan.xlsx")).toEqual(asked);
+    },
+    60_000,
+  );
+
+  const trips: PlainSlide = {
+    title: "Trips",
+    lines: ["Kestrel made 100 trips.", "Heron made 200 trips."],
+  };
+  const harbour: PlainSlide = { title: "Harbour", lines: ["The harbour has 99 berths."] };
+  const [KESTREL, HERON, BERTHS] = [...(trips.lines ?? []), ...(harbour.lines ?? [])] as [
+    string,
+    string,
+    string,
+  ];
+
+  // protects=#4972: a new version of a checked deck shows the results of each slide that reads the same, wherever it stands now, and the next check asks about the others alone; fails_when=an unchanged slide is asked about again, or a line takes a result to a slide that says something else
+  test.each<{ what: string; after: PlainSlide[]; kept: string[]; asked: string[] }>([
+    {
+      what: "an edited line",
+      after: [{ ...trips, lines: [KESTREL, "Heron made 300 trips."] }, harbour],
+      kept: [BERTHS],
+      asked: [KESTREL, "Heron made 300 trips."],
+    },
+    {
+      what: "a line moved to another slide",
+      after: [
+        { ...trips, lines: [HERON] },
+        { ...harbour, lines: [BERTHS, KESTREL] },
+      ],
+      kept: [],
+      asked: [HERON, BERTHS, KESTREL],
+    },
+    {
+      what: "a slide added above and the others swapped",
+      after: [{ title: "Ferries", lines: ["Dunlin made 300 trips."] }, harbour, trips],
+      kept: [BERTHS, KESTREL, HERON],
+      asked: ["Ferries", "Dunlin made 300 trips."],
+    },
+    {
+      what: "a renamed title",
+      after: [{ ...trips, title: "Crossings" }, harbour],
+      kept: [BERTHS],
+      asked: ["Crossings", KESTREL, HERON],
+    },
+    {
+      what: "speaker notes added",
+      after: [trips, { ...harbour, notes: ["Said twice."] }],
+      kept: [KESTREL, HERON],
+      asked: [BERTHS, "Said twice."],
+    },
+    {
+      what: "a slide copied",
+      after: [trips, harbour, harbour],
+      kept: [KESTREL, HERON, BERTHS],
+      asked: [BERTHS],
+    },
+  ])(
+    "a deck: $what",
+    async ({ after, kept, asked }) => {
+      await begin("Deck.pptx", plainDeck([trips, harbour]));
+      await save("Deck.pptx", plainDeck(after));
+      expect(wordsOf(await resultsOf("Deck.pptx"))).toEqual(kept);
+      expect(await check("Deck.pptx")).toEqual(asked);
+    },
+    60_000,
+  );
+
+  // protects=#4972: a kept result is still read against its Documents, so one that changed since is asked about again; fails_when=a new version of the file makes an outdated result look current
+  test("a source that changed since asks for its results again", async () => {
+    await begin("Plan.xlsx", book());
+    await writeFile(join(folder, "Survey.md"), `${SOURCE} The survey was made in May.`);
+    await core.reconcileDocuments();
+    await waitForProcessing(core, [(await fileNamed("Survey.md")).id]);
+    await save(
+      "Plan.xlsx",
+      book((sheet) => sheet.number("B3", 250)),
+    );
+    expect(await resultsOf("Plan.xlsx")).toEqual(["100: supported", "999: contradicted"]);
+    expect(await check("Plan.xlsx")).toEqual(["100", "250", "999"]);
+  }, 60_000);
+
+  // protects=#4972: a check pressed at once on a new version keeps what a look at the file would, and a later look puts no older result over one the new version has; fails_when=the press asks about every line, or an edit's new result is replaced
+  test("a check pressed at once asks about the rest alone", async () => {
+    await begin("Plan.xlsx", book());
+    const { id } = await fileNamed("Plan.xlsx");
+    await writeFile(
+      join(folder, "Plan.xlsx"),
+      book((sheet) => sheet.number("B4", 300)),
+    );
+    await core.reconcileDocuments();
+    await waitForProcessing(core, [id]);
+    expect(await check("Plan.xlsx")).toEqual(["300"]);
+    await core.readCheckDoc({ kind: "file", documentId: id });
+    expect(await resultsOf("Plan.xlsx")).toEqual([
+      "100: supported",
+      "200: supported",
+      "300: supported",
+    ]);
+  }, 60_000);
+
+  // protects=#4972: a file never checked has no check until the User asks for one; fails_when=looking at a file makes its check
+  test("a file never checked gets no check from a look at it", async () => {
+    const [plan] = await addAndProcess(core, [await writeSourceFile(folder, "Plan.xlsx", book())]);
+    const item = { kind: "file", documentId: plan?.id ?? "" } as const;
+    expect(await core.readCheckDoc(item)).toBeNull();
+    await new Promise(setImmediate);
+    expect(await core.readCheckDoc(item)).toBeNull();
   }, 60_000);
 });

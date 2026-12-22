@@ -442,6 +442,8 @@ export interface WorkbookItemBasis {
   basisHash: string;
   skipped: boolean;
   skipKey: string;
+  /** What it is judged by but the numbers of its rows: the same where a row was put in above (#4972). */
+  readsAs(): string;
 }
 
 export interface ResolvedWorkbookBasis {
@@ -1642,6 +1644,14 @@ function computeItemBasis(
 /** The skip keys that stand for an item: none when it isn't skipped. */
 type SkipMatcher = (basis: ItemBasis) => readonly string[];
 
+/** A sheet's lines without what a row put in or taken out elsewhere on it changes. */
+const unnumbered = (text: string): string =>
+  text
+    .split("\n")
+    .filter((line) => !OMITTED_ROWS_FOOTER.test(line))
+    .map((line) => line.replace(ROW_LINE, ""))
+    .join("\n");
+
 interface ItemBasis {
   item: IndexedItem;
   rowText: string;
@@ -1649,6 +1659,7 @@ interface ItemBasis {
   context: () => string;
   basisHash: string;
   skipKey: string;
+  readsAs: () => string;
 }
 
 /**
@@ -1678,8 +1689,19 @@ export function workbookBases(
     const coverText = coverTextForTable(prepared, tableInfo);
     const coverHash = coverText !== "" ? targetHash(coverText) : "";
     const framingIndex = buildSheetFramingIndex(prepared, tableInfo);
+    let sheetReadsAs: string | undefined;
+    const framingReadsAs = (excludedRow: IndexedRow | null): string => {
+      const read = () =>
+        targetHash(unnumbered(buildRowFraming(prepared, tableInfo, excludedRow, coverText)));
+      if (excludedRow) return read();
+      sheetReadsAs ??= read();
+      return sheetReadsAs;
+    };
+    let framingAbove = 0;
 
     for (const indexedRow of tableInfo.rows) {
+      const above = framingAbove;
+      if (indexedRow.isFramingRow) framingAbove++;
       if (indexedRow.items.length === 0) continue;
       const pos = indexedRow.isFramingRow ? framingIndex.rowPosition.get(indexedRow) : undefined;
       const ownFramingHash =
@@ -1706,6 +1728,15 @@ export function workbookBases(
           },
           basisHash,
           skipKey: workbookSkipKey(item.sentence.blockId, item.sentenceIndex, basisHash),
+          readsAs: () => {
+            const sheet = item.cell.cellRef?.replace(/![^!]*$/u, "") ?? "";
+            const said = item.cell.cellRef ? claim.slice(item.cell.cellRef.length + 2) : claim;
+            return workbookFingerprint(
+              // Under which of the sheet's labels it is: the same row under another says something else.
+              `${sheet}\n${above}\n${said}`,
+              [localContext, unnumbered(rowText), framingReadsAs(excludedRow)].join("\n\n"),
+            );
+          },
         });
       }
     }
@@ -1753,7 +1784,7 @@ function resolveFileAlone(bases: WorkbookBases, skipsOf: SkipMatcher): ResolvedW
   const validSkipKeys = new Set<string>();
 
   for (const basis of bases.items) {
-    const { item, rowText, claim, context, basisHash, skipKey } = basis;
+    const { item, rowText, claim, context, basisHash, skipKey, readsAs } = basis;
     const standing = skipsOf(basis);
     const skipped = standing.length > 0;
     if (skipped) {
@@ -1773,6 +1804,7 @@ function resolveFileAlone(bases: WorkbookBases, skipsOf: SkipMatcher): ResolvedW
       basisHash,
       skipped,
       skipKey,
+      readsAs,
     };
     items.set(item.key, entry);
   }
@@ -1865,19 +1897,22 @@ export function resolveWorkbookBasis(
 /**
  * Resolves carried per-cell skips and standing bases for a new version of a workbook (`carryChecks`),
  * matching by `(cellRef, sentenceIndex)` and exact `basisHash` so unchanged framing carries and
- * any changed unit row or Cover/Notes sheet invalidates dependent rows.
+ * any changed unit row or Cover/Notes sheet invalidates dependent rows; one whose row has moved, by
+ * how it reads (`skippedReadsAs`).
  */
 export function resolveWorkbookBasisForCarry(
   tables: readonly WorkbookTableInput[],
   storedSheets: Readonly<Record<string, string>> | undefined,
   fromSkippedByCell: ReadonlyMap<string, ReadonlySet<string>>,
   importedPages?: ReadonlySet<string>,
+  skippedReadsAs: ReadonlySet<string> = new Set(),
 ): ResolvedWorkbookBasis {
   return resolveFileAlone(
     workbookBases(tables, storedSheets, importedPages),
-    ({ item, basisHash, skipKey }) =>
-      item.cell.cellRef &&
-      fromSkippedByCell.get(`${item.cell.cellRef}\u0000${item.sentenceIndex}`)?.has(basisHash)
+    ({ item, basisHash, skipKey, readsAs }) =>
+      (item.cell.cellRef &&
+        fromSkippedByCell.get(`${item.cell.cellRef}\u0000${item.sentenceIndex}`)?.has(basisHash)) ||
+      (skippedReadsAs.size > 0 && skippedReadsAs.has(readsAs()))
         ? [skipKey]
         : [],
   );

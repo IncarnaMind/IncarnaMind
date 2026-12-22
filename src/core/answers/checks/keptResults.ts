@@ -15,13 +15,11 @@ import {
 } from "../../api";
 import { NotFoundError } from "../../errors";
 import type { Logger } from "../../logger";
+import { LANDED } from "./carryChecks";
 import type { CheckContent, FileChecks } from "./fileChecks";
 import { markedSentences } from "./sentences";
 import { fileCheckLines } from "./standing";
 import type { MakeFileCheckInput, MakeFileCheckResult } from "./verify";
-
-/** The states of a result a check landed. */
-export const LANDED: ReadonlySet<string> = new Set(["supported", "unsupported", "contradicted"]);
 
 export interface KeptResultsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofDocuments" | "content">;

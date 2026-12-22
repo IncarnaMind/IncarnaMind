@@ -45,7 +45,6 @@ import {
   parseWorkbookSkipKey,
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
-  resolveWorkbookBasisForCarry,
   resolveWorkbookBasisWithActiveSkips,
   workbookItemKey,
 } from "../../../shared/workbookTable";
@@ -77,12 +76,12 @@ import { cellName } from "../../workbooks/parse";
 import { WorkbookEngine } from "../../workbooks/recalculate";
 import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
+import { carryChecks } from "./carryChecks";
 import { checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
 import { fileCheckIdOf } from "./fileChecks";
 import type { WordCheckSource } from "./fileShapes";
 import { claimsAmong } from "./findClaims";
-import { LANDED } from "./keptResults";
 import type { NotAskedReason } from "./mindCheck";
 import { finishVerifiedRun, recordOpinions, recordVerifiedSkips } from "./opinions";
 import type { CheckRuns } from "./runCheck";
@@ -883,98 +882,6 @@ export function createVerify(options: VerifyOptions) {
   }
 
   /**
-   * Copies the results of `fromMindId`'s checked lines onto the same lines of `toMindId`, a later
-   * version of the same file (#3412). A result goes only to a line whose claim and what frames it
-   * read as what the result stands on, as the result keeps it (`standsOn`): a table row with its
-   * headings, caption and section label, a deck's line with its slide, a line with what frames it
-   * in the Note. One whose heading changed ("2025" to "2026") since, in either Note, is checked
-   * again. Whether each result still stands is the check's to decide (`readingOf`), as it decides
-   * for Check this Note. A line that has a result keeps its own. Returns how many took one.
-   */
-  function carryChecks(fromMindId: string, toMindId: string): number {
-    const landed = content.read(fromMindId, (blocks) => {
-      const byJudged = new Map<string, ClaimCheckAttributes[]>();
-      const seen = new Set<string>();
-      for (const { check } of markedSentences(blocks)) {
-        const judged = check.judgedWith?.file;
-        if (seen.has(check.id) || !judged || !LANDED.has(check.state)) continue;
-        seen.add(check.id);
-        byJudged.set(judged, [...(byJudged.get(judged) ?? []), check]);
-      }
-      return byJudged;
-    });
-    const fromVer = content.readSettings(fromMindId, readVerification);
-    const fromCheck = content.readSettings(fromMindId, readMindCheck);
-    const fromSkippedByCell = new Map<string, Set<string>>();
-    if (fromVer && isPerCellWorkbook(fromVer) && fromCheck?.skipped?.length) {
-      const fromCells = fromVer.workbook?.cells;
-      for (const entry of fromCheck.skipped) {
-        const parsed = parseWorkbookSkipKey(entry);
-        const cellRef = parsed ? fromCells?.[parsed.blockId] : undefined;
-        // A skip kept by the rows it was read by carries, as a figure does, by its whole-sheet key
-        // kept beside it (#3986).
-        if (!parsed?.basisHash || !cellRef) continue;
-        const cellKey = `${cellRef}\u0000${parsed.sentenceIndex}`;
-        let set = fromSkippedByCell.get(cellKey);
-        if (!set) {
-          set = new Set();
-          fromSkippedByCell.set(cellKey, set);
-        }
-        set.add(parsed.basisHash);
-      }
-    }
-    const to = verificationOf(toMindId);
-    let carriedSkips: string[] = [];
-    const carried = content.edit(toMindId, (blocks) => {
-      const tableCache = createTableCache();
-      const resolvedTo = isPerCellWorkbook(to)
-        ? resolveWorkbookBasisForCarry(
-            workbookTablesFromBlocks(blocks, to),
-            to.sheets,
-            fromSkippedByCell,
-            importedSheetPages(to.pages),
-          )
-        : undefined;
-      if (resolvedTo) carriedSkips = [...resolvedTo.validSkipKeys];
-      const taken = new Map<string, number>();
-      const checked = new Map<Y.XmlElement, { from: number; to: number }[]>();
-      for (const mark of markedSentences(blocks))
-        checked.set(mark.element, [...(checked.get(mark.element) ?? []), mark]);
-      let count = 0;
-      for (const sentence of everySentence(blocks, { headings: true })) {
-        const judged = judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
-        const at = taken.get(judged) ?? 0;
-        const check = landed.get(judged)?.[at];
-        if (!check) continue;
-        taken.set(judged, at + 1);
-        const own = checked.get(sentence.element);
-        if (own?.some((mark) => mark.from < sentence.to && mark.to > sentence.from)) continue;
-        markSentence(sentence.element, sentence.from, sentence.to, {
-          ...check,
-          id: randomUUID(),
-        });
-        count++;
-      }
-      return count;
-    });
-    if (carriedSkips.length > 0) {
-      content.editSettings(toMindId, (settings) => {
-        const previous = readMindCheck(settings);
-        writeMindCheck(settings, {
-          at: previous?.at ?? fromCheck?.at ?? options.now().toISOString(),
-          sentences: previous?.sentences ?? carried,
-          stop: previous?.stop ?? null,
-          skipped: [...new Set([...(previous?.skipped ?? []), ...carriedSkips])],
-          unexamined: previous?.unexamined ?? [],
-          ...(previous?.unchecked && { unchecked: previous.unchecked }),
-          ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
-        });
-      });
-    }
-    return carried;
-  }
-
-  /**
    * A file read as pages or slides, each block of its check recording the page it is on. A Word
    * file is read as the Library reads it, its sections its pages.
    */
@@ -1098,7 +1005,7 @@ export function createVerify(options: VerifyOptions) {
   ): Promise<UnaskedCheck> {
     const { mindId } = request;
     // Carried only now that the check runs, which says whether each result still stands.
-    const carried = unasked.carryFrom ? carryChecks(unasked.carryFrom, mindId) : 0;
+    const carried = unasked.carryFrom ? carryChecks(options, unasked.carryFrom, mindId) : 0;
     return oneAtATime(request.requestId, mindId, (signal) =>
       verifyClaims(
         request,
@@ -1111,7 +1018,7 @@ export function createVerify(options: VerifyOptions) {
   }
 
   return {
-    carryChecks,
+    carryChecks: (from: string, to: string) => carryChecks(options, from, to),
 
     /**
      * The check document of the Document's version now, its lines written in (#4170): a workbook
