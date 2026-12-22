@@ -11,6 +11,7 @@ import { deleted } from "./changes";
 import { describeDocumentDelete } from "./citedIn";
 import { core } from "./core";
 import { applyAssignments } from "./documentUpdates";
+import { isInsideFolder } from "./folders";
 import { languageNow } from "./i18n";
 import type { LibraryMutationHost } from "./libraryRenames";
 import type { Words } from "./lineNames";
@@ -192,49 +193,46 @@ export async function optimisticDeleteFolder(
   const { library, minds } = host.get();
   const folder = library?.groups.find((group) => group.id === folderId);
   if (!folder || !library) return;
-  const index = library.groups.findIndex((group) => group.id === folderId);
-  const priorAssignments = library.assignments.filter((a) => a.groupId === folderId);
-  const priorChildren = library.groups.filter((g) => g.parentId === folderId).map((g) => g.id);
-  const priorMinds = minds.filter((m) => m.folderId === folderId).map((m) => m.id);
+  const at = new Map(library.groups.map((group, index) => [group.id, index]));
+  const placeOf = (id: string) => at.get(id) ?? library.groups.length;
+  const inside = library.groups.filter((g) => isInsideFolder(library.groups, g.id, folderId));
+  const going = new Set<string | null>(inside.map((g) => g.id));
+  const priorAssignments = library.assignments.filter((a) => going.has(a.groupId));
+  const priorMinds = new Map(
+    minds.filter((m) => going.has(m.folderId)).map((m) => [m.id, m.folderId]),
+  );
   const takeOut = () =>
     host.set((state) => {
       const nextMinds =
-        priorMinds.length > 0
-          ? state.minds.map((m) => (m.folderId === folderId ? { ...m, folderId: null } : m))
+        priorMinds.size > 0
+          ? state.minds.map((m) => (going.has(m.folderId) ? { ...m, folderId: null } : m))
           : state.minds;
       if (!state.library) return { minds: nextMinds };
       const nextLibrary: LibrarySnapshot = {
         ...state.library,
-        groups: state.library.groups
-          .filter((g) => g.id !== folderId)
-          .map((g) => (g.parentId === folderId ? { ...g, parentId: null } : g)),
+        groups: state.library.groups.filter((g) => !going.has(g.id)),
         assignments: state.library.assignments.map((a) =>
-          a.groupId === folderId ? { ...a, groupId: null } : a,
+          going.has(a.groupId) ? { ...a, groupId: null } : a,
         ),
       };
       return { minds: nextMinds, library: nextLibrary };
     });
   const putBack = () =>
     host.set((state) => {
-      const mindSet = new Set(priorMinds);
-      const childSet = new Set(priorChildren);
       const nextMinds =
-        mindSet.size > 0
-          ? state.minds.map((m) => (mindSet.has(m.id) ? { ...m, folderId } : m))
+        priorMinds.size > 0
+          ? state.minds.map((m) =>
+              priorMinds.has(m.id) ? { ...m, folderId: priorMinds.get(m.id) ?? null } : m,
+            )
           : state.minds;
       if (!state.library) return { minds: nextMinds };
-      const groups = state.library.groups.some((g) => g.id === folderId)
-        ? state.library.groups
-        : (() => {
-            const copy = [...state.library.groups];
-            copy.splice(Math.min(index, copy.length), 0, folder);
-            return copy;
-          })();
-      const restoredGroups = groups.map((g) =>
-        childSet.has(g.id) ? { ...g, parentId: folderId } : g,
-      );
+      const here = new Set(state.library.groups.map((g) => g.id));
+      const groups = [...state.library.groups];
+      for (const folder of inside) {
+        if (!here.has(folder.id)) groups.splice(placeOf(folder.id), 0, folder);
+      }
       const restoredAssignments = applyAssignments(
-        { ...state.library, groups: restoredGroups },
+        { ...state.library, groups },
         new Map(priorAssignments.map((a) => [a.documentId, a])),
       );
       return { minds: nextMinds, library: restoredAssignments };

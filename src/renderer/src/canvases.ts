@@ -5,7 +5,7 @@
 import { create } from "zustand";
 import type { Canvas } from "../../core/api";
 import { core } from "./core";
-import { reapplyPendingOverlays } from "./mutate";
+import { onReadAgain, reapplyPendingOverlays } from "./mutate";
 
 export const useCanvases = create<{ canvases: readonly Canvas[] }>()(() => ({ canvases: [] }));
 
@@ -15,6 +15,11 @@ export const canvasOf = (canvasId: string): Canvas | null =>
 export async function loadCanvases(): Promise<void> {
   useCanvases.setState({ canvases: await core.listCanvases() });
 }
+
+onReadAgain(async (still) => {
+  const canvases = await core.listCanvases();
+  if (still()) useCanvases.setState({ canvases });
+});
 
 core.on("canvases.changed", (canvases) => {
   useCanvases.setState({ canvases });

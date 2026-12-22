@@ -103,7 +103,7 @@ import {
   namesOfMoving,
   undoMoves,
 } from "./moves";
-import { reapplyPendingOverlays } from "./mutate";
+import { onReadAgain, reapplyPendingOverlays } from "./mutate";
 import { untitledFolderName } from "./newFolder";
 import { useNotices } from "./notices";
 import type { ObjectRef } from "./objects";
@@ -641,6 +641,18 @@ export const useAppStore = create<AppState>()((set, get) => {
       set(librarySnapshotState(library, get().libraryFolderId));
       reapplyPendingOverlays();
     },
+  );
+  onReadAgain((still) =>
+    Promise.all([
+      core.listMinds().then((minds) => {
+        if (still()) set({ minds });
+      }),
+      core.listDocuments().then((documents) => {
+        documentUpdates.flush();
+        if (still()) set({ documents });
+      }),
+      libraryRefresh.refresh(),
+    ]),
   );
   /** The interface's words, outside React: for the lines the store writes (Undo's). */
   const t = (key: MessageKey, params?: MessageParams) =>

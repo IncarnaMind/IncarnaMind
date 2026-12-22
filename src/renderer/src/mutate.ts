@@ -5,7 +5,8 @@
  * `mutate` changes the store at once, sends the change to the core, and if the
  * core refuses puts the store back and shows one plain problem line where the
  * User acted. Active in-flight overlays keep unrelated core snapshots from
- * flickering a pending change back before the core confirms it.
+ * flickering a pending change back before the core confirms it. After a refusal
+ * the lists are read again once nothing waits, so the window shows what the core holds.
  */
 import { create } from "zustand";
 import { errorLine } from "./errorDetails";
@@ -197,17 +198,102 @@ export type MutateResult<T> = { ok: true; value: T } | { ok: false; error: unkno
 
 const activeOverlays = new Set<() => void>();
 
+/** Reads one of the core's lists into this window; `still` says whether it may still be shown. */
+export type ReadAgain = (still: () => boolean) => Promise<unknown>;
+
+const readers = new Set<ReadAgain>();
+/** Changes the core hasn't answered yet, and how many were ever sent. */
+let waiting = 0;
+let sent = 0;
+let readingDue = false;
+let reading = false;
+
+/** The store of a list the User changes says how to read it again after a refusal. */
+export function onReadAgain(read: ReadAgain): void {
+  readers.add(read);
+}
+
+async function readOnceQuiet(): Promise<void> {
+  if (reading) return;
+  reading = true;
+  try {
+    while (readingDue && waiting === 0) {
+      readingDue = false;
+      const before = sent;
+      const still = () => sent === before;
+      await Promise.all([...readers].map((read) => read(still)));
+      if (!still()) readingDue = true;
+    }
+  } catch (error) {
+    useNotices.getState().showError(error);
+  } finally {
+    reading = false;
+  }
+}
+
+/**
+ * The core refused a change, or left it alone, so what this window showed first may be wrong: once
+ * no change waits, its lists are read again and the window shows what the core holds.
+ */
+export function readAgainOnceQuiet(): void {
+  readingDue = true;
+  void readOnceQuiet();
+}
+
+async function whileWaiting<T>(work: () => Promise<T>): Promise<T> {
+  waiting += 1;
+  sent += 1;
+  try {
+    return await work();
+  } catch (error) {
+    readingDue = true;
+    throw error;
+  } finally {
+    waiting -= 1;
+    void readOnceQuiet();
+  }
+}
+
+interface Start<T> {
+  refused: boolean;
+  before(): T;
+}
+
+const starts = new Map<string, Start<unknown>>();
+
+/**
+ * What an item had before a change, for taking it back. A change made while an earlier one of the
+ * same thing (`key`) waits starts from what that one shows, unless the core then refuses it: from
+ * what was there before it.
+ */
+export function startOf<T>(key: string, shown: T, control: MutationControl): () => T {
+  const earlier = starts.get(key) as Start<T> | undefined;
+  const own: Start<T> = {
+    refused: false,
+    before: () => (earlier?.refused ? earlier.before() : shown),
+  };
+  starts.set(key, own);
+  void control.settled.then((ok) => {
+    own.refused = !ok;
+    if (starts.get(key) === own) starts.delete(key);
+  });
+  return own.before;
+}
+
 /** Re-applies all active in-flight optimistic overlays over a freshly received core snapshot. */
 export function reapplyPendingOverlays(): void {
   if (activeOverlays.size === 0) return;
   for (const overlay of activeOverlays) overlay();
 }
 
-/** Holds an overlay active while `work` is in flight so core events cannot flicker back. */
+/**
+ * Holds an overlay active while `work` is in flight so core events cannot flicker back. When
+ * `work` is refused, the lists are read again as after a refused `mutate`.
+ */
 export async function withOverlay<T>(overlay: () => void, work: () => Promise<T>): Promise<T> {
   activeOverlays.add(overlay);
   try {
-    return await work();
+    return await whileWaiting(work);
   } finally {
     activeOverlays.delete(overlay);
   }
@@ -227,7 +313,7 @@ export async function mutate<T>(options: MutateOptions<T>): Promise<MutateResult
   control?._bindOverlay(stopOverlay);
   apply();
   try {
-    const value = await call();
+    const value = await whileWaiting(call);
     stopOverlay();
     control?._settle(true);
     return { ok: true, value };

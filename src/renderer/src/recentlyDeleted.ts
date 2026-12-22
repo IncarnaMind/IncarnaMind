@@ -10,6 +10,7 @@ import {
   createMutationControl,
   mutate,
   mutationProblem,
+  onReadAgain,
   reapplyPendingOverlays,
   withOverlay,
 } from "./mutate";
@@ -45,6 +46,10 @@ export const useDeleted = create<DeletedState>()((set) => ({
 }));
 
 const refresh = () => useDeleted.getState().refresh();
+
+onReadAgain(async () => {
+  if (useDeleted.getState().items !== null) await refresh();
+});
 
 /** A name as the Library shows it: a Mind or conversation may have none yet. */
 export function deletedName(item: Pick<DeletedItem, "kind" | "name">): string {

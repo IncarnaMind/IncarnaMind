@@ -22,7 +22,9 @@ import {
   createMutationControl,
   mutate,
   mutationProblem,
+  readAgainOnceQuiet,
   reapplyPendingOverlays,
+  startOf,
   withOverlay,
 } from "./mutate";
 import { type Undoable, useUndo } from "./undo";
@@ -46,27 +48,42 @@ async function runMove(
 ): Promise<Undoable | null> {
   const { documentIds } = moving;
   const place = activeActionPlace("library");
+  let done: FolderMove | null = null;
+  /** Where each was: as the core found it once it has answered, until then as the window showed it. */
+  const origins = () =>
+    done
+      ? {
+          mindFolders: new Map(done.minds.map((each) => [each.id, each.from])),
+          assignments: done.documents.flatMap(({ id, change }) =>
+            change.before.assignment ? [{ documentId: id, ...change.before.assignment }] : [],
+          ),
+        }
+      : {
+          mindFolders: priorMindFolders,
+          assignments: [...priorAssignments.values()].filter((each) => each !== undefined),
+        };
   const restoreLocally = () => {
+    const { mindFolders, assignments } = origins();
     host.set((state) => {
       const nextMinds = state.minds.map((mind) =>
-        priorMindFolders.has(mind.id)
-          ? { ...mind, folderId: priorMindFolders.get(mind.id) ?? null }
-          : mind,
+        mindFolders.has(mind.id) ? { ...mind, folderId: mindFolders.get(mind.id) ?? null } : mind,
       );
       if (!state.library || documentIds.length === 0) {
         return { minds: nextMinds, library: state.library };
       }
       const docSet = new Set(documentIds);
       const kept = state.library.assignments.filter((each) => !docSet.has(each.documentId));
-      for (const prev of priorAssignments.values()) {
-        if (prev) kept.push(prev);
-      }
-      return { minds: nextMinds, library: { ...state.library, assignments: kept } };
+      return {
+        minds: nextMinds,
+        library: { ...state.library, assignments: [...kept, ...assignments] },
+      };
     });
   };
 
   const control = createMutationControl();
-  let done: FolderMove | null = null;
+  const send = async () => {
+    done = await core.moveToFolder({ ...itemsOf(moving), folderId });
+  };
   const applyMoveLocally = () => {
     host.flushDocumentUpdates();
     host.set((state) => movedLocally(state, moving, folderId));
@@ -101,11 +118,9 @@ async function runMove(
             await core.moveToFolder({ ...itemsOf(back.items), folderId: back.folderId });
           }
           for (const document of done.documents) {
-            await core.restoreAssignment(
-              document.id,
-              document.change.before,
-              document.change.after,
-            );
+            const { before, after } = document.change;
+            // Moved again since: the later move stays, which only the core can tell.
+            if (!(await core.restoreAssignment(document.id, before, after))) readAgainOnceQuiet();
           }
         } catch (error) {
           applyMoveLocally();
@@ -118,9 +133,7 @@ async function runMove(
       if (folderId !== null) host.refuseIfDeleted([folderId], names);
       applyMoveLocally();
       try {
-        done = await withOverlay(moveOverlay, () =>
-          core.moveToFolder({ ...itemsOf(moving), folderId }),
-        );
+        await withOverlay(moveOverlay, send);
       } catch (error) {
         restoreLocally();
         reapplyPendingOverlays();
@@ -140,12 +153,11 @@ async function runMove(
     },
     overlay: moveOverlay,
     revert: restoreLocally,
-    call: () => core.moveToFolder({ ...itemsOf(moving), folderId }),
+    call: send,
     problem: (error) =>
       mutationProblem(place, error, () => optimisticMoveToFolder(host, items, folderId)),
   });
   if (!result.ok) return null;
-  done = result.value;
   if (dropped) void host.get().refreshLibrary().catch(host.get().reportError);
   return step;
 }
@@ -199,11 +211,14 @@ export async function optimisticMoveFolders(
   };
 
   const nextParents = new Map<string, string | null>(changes.map((f) => [f.id, parentId]));
-  const prevParents = new Map<string, string | null>(changes.map((f) => [f.id, f.parentId]));
   const beforeLabel = folderPathLabel(groups, changes[0]?.parentId ?? null);
   const afterLabel = parentId === null ? null : folderPathLabel(groups, parentId);
   const place = activeActionPlace("sidebar");
   const control = createMutationControl();
+  const parentBefore = new Map(
+    changes.map((f) => [f.id, startOf(`folder.parent:${f.id}`, f.parentId, control)]),
+  );
+  const prevParents = () => new Map([...parentBefore].map(([id, before]) => [id, before()]));
   let used: readonly LibraryGroup[] = changes;
 
   const step: Undoable = {
@@ -223,15 +238,18 @@ export async function optimisticMoveFolders(
     undo: async () => {
       control.undone = true;
       control.stopOverlay();
-      const overlay = () => setGroupParents(host, prevParents);
+      const overlay = () => setGroupParents(host, prevParents());
       overlay();
       await withOverlay(overlay, async () => {
-        if (!(await control.settled)) {
+        if (!(await control.settled) || used.length === 0) {
           useUndo.getState().withdraw(step);
           return;
         }
         try {
-          await core.moveLibraryGroups(used.map((f) => ({ id: f.id, parentId: f.parentId })));
+          const parents = prevParents();
+          await core.moveLibraryGroups(
+            used.map((f) => ({ id: f.id, parentId: parents.get(f.id) ?? null })),
+          );
           await host.get().refreshLibrary();
         } catch (error) {
           setGroupParents(host, nextParents);
@@ -249,7 +267,7 @@ export async function optimisticMoveFolders(
           await host.get().refreshLibrary();
         });
       } catch (error) {
-        setGroupParents(host, prevParents);
+        setGroupParents(host, prevParents());
         reapplyPendingOverlays();
         throw error;
       }
@@ -266,16 +284,19 @@ export async function optimisticMoveFolders(
       useUndo.getState().push(step);
     },
     overlay: () => setGroupParents(host, nextParents),
-    revert: () => setGroupParents(host, prevParents),
-    call: () => core.moveLibraryGroups(changes.map((f) => ({ id: f.id, parentId }))),
+    revert: () => setGroupParents(host, prevParents()),
+    call: async () => {
+      const went = new Set(
+        await core.moveLibraryGroups(changes.map((f) => ({ id: f.id, parentId }))),
+      );
+      used = changes.filter((f) => went.has(f.id));
+    },
     problem: (error) =>
       mutationProblem(place, error, () => optimisticMoveFolders(host, folderIds, parentId)),
   });
   if (result.ok) {
-    const went = new Set(result.value);
-    used = changes.filter((f) => went.has(f.id));
     if (used.length === 0) {
-      setGroupParents(host, prevParents);
+      setGroupParents(host, prevParents());
       useUndo.getState().withdraw(step);
     } else if (dropped) {
       void host.get().refreshLibrary().catch(host.get().reportError);
