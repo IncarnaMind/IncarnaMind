@@ -169,7 +169,12 @@ describe("a check of a Word file with footnotes", () => {
                 marks: [
                   {
                     type: CLAIM_CHECK_MARK,
-                    attrs: { id: "one", state: "unsupported", text: sentence },
+                    attrs: {
+                      id: "one",
+                      state: "unsupported",
+                      text: sentence,
+                      judgedWith: { footnote: "1" },
+                    },
                   },
                 ],
               },

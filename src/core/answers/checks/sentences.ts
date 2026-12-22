@@ -18,6 +18,7 @@ import { partCitations, readClaimParts } from "../../../shared/claimParts";
 import { checkableSentenceSpans, claimSentenceFrame } from "../../../shared/claimSentences";
 import { keptBinding } from "../../../shared/figureRuns";
 import { countFigureSteps } from "../../../shared/figures";
+import { checkForFootnote, madeForFootnote } from "../../../shared/footnoteChecks";
 import {
   type InlineTextPiece,
   type InlineTextProjection,
@@ -613,12 +614,13 @@ export function markSentence(
     if (from < 1 && to > 0) writeCheck(element, check);
     return;
   }
+  const own = isFootnote(element) ? checkForFootnote(check) : check;
   const parts = layout(element).filter(({ start, size }) => start < to && start + size > from);
   const hasText = parts.some(({ node }) => node instanceof Y.XmlText);
   let owned = false;
   for (const { node } of parts) {
     if (!(node instanceof Y.XmlElement) || node.nodeName !== CALCULATED_FIGURE_NODE) continue;
-    writeCheck(node, !hasText && !owned ? check : null);
+    writeCheck(node, !hasText && !owned ? own : null);
     owned = true;
   }
   for (const { node, start, size } of layout(element)) {
@@ -626,11 +628,7 @@ export function markSentence(
     const begin = Math.max(from, start);
     const end = Math.min(to, start + size);
     if (begin >= end) continue;
-    node.format(
-      begin - start,
-      end - begin,
-      keyedFormats(node, CLAIM_CHECK_MARK, storedCheck(check)),
-    );
+    node.format(begin - start, end - begin, keyedFormats(node, CLAIM_CHECK_MARK, storedCheck(own)));
   }
 }
 
@@ -810,8 +808,9 @@ const marksOfBlock = cachedPerBlockByRow(
 /** Every check's mark in one of a Block's paragraphs or charts, in order. */
 const marksOfElement = perElement((element): readonly MarkedSentence[] => {
   const found = new Map<string, MarkedSentence>();
+  const counts = (check: unknown) => !isFootnote(element) || madeForFootnote(check);
   const add = (raw: unknown, from: number, to: number, check = readClaimCheck(raw)) => {
-    if (!check || found.has(check.id)) return;
+    if (!check || found.has(check.id) || !counts(check)) return;
     const partsComplete = completeParts(raw, check);
     found.set(check.id, {
       element,
@@ -837,7 +836,7 @@ const marksOfElement = perElement((element): readonly MarkedSentence[] => {
       const check = readClaimCheck(raw);
       // A space a rewrite left between two sentences can keep an earlier check's mark: it would
       // stretch that mark over the next sentence, which then reads as changed (#3541).
-      if (check && !blank(run)) {
+      if (check && counts(check) && !blank(run)) {
         const known = found.get(check.id);
         if (known) {
           const partsComplete = completeParts(raw, check);
@@ -905,16 +904,18 @@ export function hasCheckingMark(blocks: Y.XmlFragment): boolean {
       if (isChecking(element.getAttribute(CLAIM_CHECK_MARK))) return true;
       continue;
     }
+    const counts = (raw: unknown) =>
+      isChecking(raw) && (!isFootnote(element) || madeForFootnote(raw));
     for (const child of element.toArray()) {
       if (child instanceof Y.XmlElement && child.nodeName === CALCULATED_FIGURE_NODE) {
-        if (isChecking(child.getAttribute(CLAIM_CHECK_MARK))) return true;
+        if (counts(child.getAttribute(CLAIM_CHECK_MARK))) return true;
         continue;
       }
       if (!(child instanceof Y.XmlText)) continue;
       for (const run of child.toDelta() as Run[]) {
         if (!run.attributes) continue;
         const found = countingCheckOf(run.attributes);
-        if (found && isChecking(found.attrs) && !blank(run)) return true;
+        if (found && counts(found.attrs) && !blank(run)) return true;
       }
     }
   }

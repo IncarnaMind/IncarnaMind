@@ -497,7 +497,7 @@ export class DocumentPatch {
       if (token.inline) {
         // A note kept as is is a new footnote with only its text, so it is said, as a copy is.
         if (node.type === WORD_ATOM_NODE) plan.copied(node);
-        return [special(token.inline)];
+        return [{ ...special(token.inline), ...(token.noted && { noted: token.noted }) }];
       }
       if (!plan.isForeign(node) && !plan.written(token.source)) return [];
       plan.copied(node);

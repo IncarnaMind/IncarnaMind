@@ -109,6 +109,8 @@ export function failedSentences(
   // A verified document's table row is one claim, marked on its first cell's words (#1368).
   const rowClaims = fragment.doc !== null && verificationOf(fragment.doc) !== null;
   for (const marked of checkedSentences(fragment)) {
+    const ofFootnote = isFootnote(marked.element);
+    if (ofFootnote && context.withholdsNote?.(marked.element)) continue;
     const { cited } = marked;
     const check = withPageConfirmed(marked.check);
     const { id } = check;
@@ -212,8 +214,7 @@ export function failedSentences(
     const found = failed.get(id);
     if (found && rowClaims && inTableCell(marked.element) && !inTextBox(marked.element))
       failed.set(id, { ...found, row: true });
-    else if (found && isFootnote(marked.element) && !context.withholdsNote?.(marked.element))
-      failed.set(id, { ...found, inNote: marked.sentence.trim() });
+    else if (found && ofFootnote) failed.set(id, { ...found, inNote: marked.sentence.trim() });
   }
   return failed;
 }

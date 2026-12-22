@@ -66,6 +66,7 @@ export function selectionForEdit(
   if (range === state.selection && state.selection instanceof VisibleTextSelection) return null;
   const { parent: holder, pos: start, parentOffset } = state.doc.resolve(from);
   if (holder.type.name === FOOTNOTE_NODE) {
+    if (to > start - parentOffset + holder.content.size) return null;
     const read = readBlock(holder, start - parentOffset, from, to);
     const id: unknown = holder.attrs.id;
     return typeof id !== "string" || read.text.trim() === ""

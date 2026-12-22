@@ -75,7 +75,11 @@ export function useFileToCheck(): HomeFile | null {
     };
   }, [documentId, contentHash]);
   if (!file || !state) return null;
-  const at = state.checkedAt && state.checkedAt > file.createdAt ? state.checkedAt : file.createdAt;
+  const at = [
+    file.createdAt,
+    state.checkedAt ?? "",
+    checked.documentId === file.id ? checked.at : "",
+  ].reduce((last, each) => (each > last ? each : last));
   const addedWith = added.has(file.id) || file.id === waiting ? { addedWith: added } : {};
   return { documentId: file.id, name: file.name, at, state, ...addedWith };
 }
