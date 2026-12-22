@@ -310,7 +310,9 @@ for (const [name, bytes] of [
         await screenshot(window, `${name.slice(6)}-${language}-check`);
         await pointAndClick(window, checkCard.getByTestId("file-check-copy-corrections"));
         await expect
-          .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
+          .poll(async () =>
+            (await app.evaluate(({ clipboard }) => clipboard.readText())).replaceAll("\r\n", "\n"),
+          )
           .toContain(ASKS[language].entry);
         await pointAndClick(window, checkCard.getByTestId("file-health-look"));
         await expect(checkCard).toBeHidden();
