@@ -436,6 +436,26 @@ const HARBOUR_V2 = docxOf([
 ]);
 
 /**
+ * Makes the next start the first with migration 0205, for which the version read of each file at
+ * `paths` seems older than the file, so that it is compared again (#4952).
+ */
+function beforeLookingAgain(dataDir: string, paths: readonly string[]): void {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    for (const path of paths) {
+      db.run(
+        `UPDATE document_pages SET version_at = '2001-01-01T00:00:00.000Z'
+         WHERE document_id = (SELECT id FROM documents WHERE path = ?)`,
+        [path],
+      );
+    }
+    db.run("DELETE FROM schema_migrations WHERE version = 205");
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * A Linked folder with Harbour.docx in it, tagged, whose file is then moved
  * into a subfolder while the app is closed and saved by replacing it, as
  * Word and Pages save. `keepCreated` keeps the old file's creation time on the
@@ -464,7 +484,7 @@ async function movedAndSavedByReplacing({ keepCreated }: { keepCreated: boolean 
   const saved = await stat(moved, { bigint: true });
   expect(saved.ino).not.toBe(original.ino);
   if (keepCreated) created.set(moved, original.birthtimeNs);
-  return { dataDir, library, linkedFolders, before, harbour, tag, moved };
+  return { dataDir, library, linkedFolders, before, harbour, tag, path, moved };
 }
 
 describe("A file an editor saved by replacing it, after it was moved (#604)", {
@@ -493,61 +513,76 @@ describe("A file an editor saved by replacing it, after it was moved (#604)", {
     });
   });
 
-  test("with a new creation time, as Pages saves, is still its Document when it is newer and the only one with its name", async () => {
-    const { dataDir, linkedFolders, before, harbour, tag, moved } = await movedAndSavedByReplacing({
-      keepCreated: false,
-    });
+  test.each([
+    ["", false],
+    [", also as the app is updated to look at it again (#4952)", true],
+  ])(
+    "with a new creation time, as Pages saves, is still its Document when it is newer and the only one with its name%s",
+    async (_when, lookingAgain) => {
+      const { dataDir, linkedFolders, before, harbour, tag, path, moved } =
+        await movedAndSavedByReplacing({ keepCreated: false });
+      if (lookingAgain) beforeLookingAgain(dataDir, [path]);
 
-    const second = startCore(dataDir, { linkedFolders });
-    await second.reconcileDocuments();
-    const documents = await waitForDocuments(second, (current) => {
-      expect(byId(current, harbour.id)).toMatchObject({
-        contentHash: sha256(HARBOUR_V2),
-        status: "ready",
+      const second = startCore(dataDir, { linkedFolders });
+      await second.reconcileDocuments();
+      const documents = await waitForDocuments(second, (current) => {
+        expect(byId(current, harbour.id)).toMatchObject({
+          contentHash: sha256(HARBOUR_V2),
+          status: "ready",
+        });
       });
-    });
 
-    expect(documents).toHaveLength(before.length);
-    expect(byId(documents, harbour.id)).toMatchObject({
-      path: moved,
-      tags: [expect.objectContaining({ tagId: tag.id })],
-    });
-  });
+      expect(documents).toHaveLength(before.length);
+      expect(byId(documents, harbour.id)).toMatchObject({
+        path: moved,
+        tags: [expect.objectContaining({ tagId: tag.id })],
+      });
+    },
+  );
 
-  test("isn't matched when two Documents with its name went, or two new files have its name", async () => {
-    const dataDir = await createTempDataFolder();
-    const library = await createSourceFolder();
-    const paths = {
-      a: await writeSourceFile(library, "A/Report.docx", HARBOUR_V1),
-      b: await writeSourceFile(library, "B/Report.docx", docxOf([{ text: PAPER }])),
-      notes: await writeSourceFile(library, "Minutes.docx", docxOf([{ text: OTHER }])),
-    };
-    const first = startCore(dataDir);
-    const before = await linkAndProcess(first, library);
-    await first.close();
-    // Both Report.docx went; one came back elsewhere, saved by replacing.
-    await rm(paths.a);
-    await rm(paths.b);
-    const report = await writeSourceFile(library, "C/Report.docx", HARBOUR_V1);
-    await saveByReplacing(report, HARBOUR_V2);
-    // Minutes.docx went, and two new files have its name.
-    await rm(paths.notes);
-    const twins = [
-      await writeSourceFile(library, "X/Minutes.docx", docxOf([{ text: `${OTHER}${EDIT}` }])),
-      await writeSourceFile(library, "Y/Minutes.docx", docxOf([{ text: `${OTHER}Y.` }])),
-    ];
+  test.each([
+    ["", false],
+    [", also as the app is updated to look at one of them again (#4952)", true],
+  ])(
+    "isn't matched when two Documents with its name went, or two new files have its name%s",
+    async (_when, lookingAgain) => {
+      const dataDir = await createTempDataFolder();
+      const library = await createSourceFolder();
+      const paths = {
+        a: await writeSourceFile(library, "A/Report.docx", HARBOUR_V1),
+        b: await writeSourceFile(library, "B/Report.docx", docxOf([{ text: PAPER }])),
+        notes: await writeSourceFile(library, "Minutes.docx", docxOf([{ text: OTHER }])),
+      };
+      const first = startCore(dataDir);
+      const before = await linkAndProcess(first, library);
+      await first.close();
+      if (lookingAgain) beforeLookingAgain(dataDir, [paths.a]);
+      // Both Report.docx went; one came back elsewhere, saved by replacing.
+      await rm(paths.a);
+      await rm(paths.b);
+      const report = await writeSourceFile(library, "C/Report.docx", HARBOUR_V1);
+      await saveByReplacing(report, HARBOUR_V2);
+      // Minutes.docx went, and two new files have its name.
+      await rm(paths.notes);
+      const twins = [
+        await writeSourceFile(library, "X/Minutes.docx", docxOf([{ text: `${OTHER}${EDIT}` }])),
+        await writeSourceFile(library, "Y/Minutes.docx", docxOf([{ text: `${OTHER}Y.` }])),
+      ];
 
-    const second = startCore(dataDir);
-    await second.reconcileDocuments();
-    const documents = await waitForDocuments(second, (current) => {
-      for (const path of [report, ...twins]) expect(documentAt(current, path).status).toBe("ready");
-    });
+      const second = startCore(dataDir);
+      await second.reconcileDocuments();
+      const documents = await waitForDocuments(second, (current) => {
+        for (const path of [report, ...twins])
+          expect(documentAt(current, path).status).toBe("ready");
+      });
 
-    const old = new Set(before.map((each) => each.id));
-    for (const path of [report, ...twins])
-      expect(old.has(documentAt(documents, path).id)).toBe(false);
-    for (const document of before) expect(byId(documents, document.id).fileStatus).toBe("missing");
-  });
+      const old = new Set(before.map((each) => each.id));
+      for (const path of [report, ...twins])
+        expect(old.has(documentAt(documents, path).id)).toBe(false);
+      for (const document of before)
+        expect(byId(documents, document.id).fileStatus).toBe("missing");
+    },
+  );
 
   test("a Finder Duplicate and a Save As under a new name are new Documents, even once the original is gone", async () => {
     const dataDir = await createTempDataFolder();

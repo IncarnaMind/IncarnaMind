@@ -6,10 +6,11 @@ import { type StatIdentity, statIdentity } from "../../src/core/documents/files"
 import { readVtt } from "../../src/core/documents/formats/vtt";
 import type { WatchFolder, WatchListener } from "../../src/core/documents/watcher";
 import { answerEnded } from "../helpers/citations";
-import { createTempDataFolder } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createMemoryKeychain, createTempDataFolder, queryDatabase } from "../helpers/core";
+import { addAndProcess, createSourceFolder, sha256, writeSourceFile } from "../helpers/documents";
 import { heldClock } from "../helpers/heldClock";
 import { type ModelCall, scriptedModel } from "../helpers/models";
+import { stopsDuring } from "../helpers/stops";
 import { stoppedMeeting, transcribingCore, transcriptRead, until } from "../helpers/transcription";
 
 const SECOND = 1000;
@@ -283,6 +284,32 @@ describe("A recording call's Transcript is read at its own spacing (#3055)", {
     expect(saved.documentId).toBe(first.id);
     await transcriptRead(calls.core, calls.dataDir, live.id, first.id);
     expect(await textOf(calls.core, first.id)).toContain(lastLineOf(calls.vttOf(live.id)));
+  });
+
+  test("wherever the app stops during a Stop, a Transcript named by its newest file isn't ready with older words (#4952)", async () => {
+    const calls = await recordingCalls();
+    const live = await calls.start();
+    calls.record(3 * SECOND);
+    const first = await calls.firstRead(live.id);
+    calls.record(6 * SECOND);
+    await until(calls.core, live.id, (transcript) => transcript.lines >= 6);
+
+    const stops = await stopsDuring(calls.dataDir, createMemoryKeychain(), () =>
+      stoppedMeeting(calls.core, calls.dataDir, live.id),
+    );
+    let newest = 0;
+    for (const { dataDir } of stops) {
+      const file = readFileSync(join(dataDir, "Transcripts", basename(calls.vttOf(live.id))));
+      const [row] = queryDatabase<{ size: number; status: string; content_hash: string }>(
+        dataDir,
+        "SELECT size, status, content_hash FROM documents WHERE id = ?",
+        [first.id],
+      );
+      if (row?.size !== file.byteLength || row.status !== "ready") continue;
+      newest += 1;
+      expect(row.content_hash).toBe(sha256(file));
+    }
+    expect(newest).toBeGreaterThan(0);
   });
 
   test("a Transcript saved at Stop is read again when its file changes outside IncarnaMind", async () => {
