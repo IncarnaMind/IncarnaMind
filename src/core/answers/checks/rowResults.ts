@@ -6,12 +6,17 @@
  */
 import * as Y from "yjs";
 import type { ClaimCheckShown } from "../../../shared/claimChecks";
-import { isRowSkipKey, rowResultStands, rowSkipKey } from "../../../shared/rowResults";
+import {
+  isLabelAlone,
+  isRowSkipKey,
+  rowResultStands,
+  rowSkipKey,
+} from "../../../shared/rowResults";
 import { verificationOf } from "../../../shared/verification";
 import { isWorkbookSectionRow } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes } from "../../api";
 import { checkedSentences, markedSentences, rowCellsOf } from "./sentences";
-import { inTextBox, rowHoldsHole } from "./textBox";
+import { inTextBox } from "./textBox";
 import { cellAround } from "./workbookCellTree";
 
 type RowResult = ReturnType<typeof checkedSentences>[number];
@@ -38,16 +43,13 @@ export function rowKeyOf(element: Y.XmlElement): string | null {
   return typeof id === "string" ? rowSkipKey(id, first?.cells ?? []) : null;
 }
 
-/** Whether no check reads the paragraph's row: it only names those around it, or holds a hole. */
-export function inRowNotAsked(element: Y.XmlElement): boolean {
+/** Whether the paragraph's row only names the rows or columns around it, so that no check reads it. */
+export function inNamingRow(element: Y.XmlElement): boolean {
   const row = rowOf(element);
   const first = row?.get(0);
   if (!row || !(first instanceof Y.XmlElement)) return false;
-  return (
-    first.nodeName === "tableHeader" ||
-    rowHoldsHole(row) ||
-    isWorkbookSectionRow(rowCellsOf(row).map((each) => each.text))
-  );
+  const cells = rowCellsOf(row).map((each) => each.text);
+  return first.nodeName === "tableHeader" || isWorkbookSectionRow(cells) || isLabelAlone(cells);
 }
 
 /**

@@ -11,7 +11,7 @@ import {
 import type { WorkbookRowCell } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE } from "../../api";
 import { isFootnote } from "./footnotes";
-import { wordsOf } from "./sentences";
+import { holdsHole, wordsOf } from "./sentences";
 import type { WorkbookCells } from "./verifyTables";
 
 /** The table cell `element` is a line of, however deep in it (a list's item); null outside one and for a footnote's. */
@@ -58,4 +58,5 @@ export const cellTree: CellTree<Y.XmlElement> = {
   name: (node) => node.nodeName,
   attribute: (node, name) => node.getAttribute(name),
   words: (node) => wordsOf(node),
+  holed: (node) => holdsHole(node),
 };

@@ -165,6 +165,10 @@ function projectedRange(
   return span ? sliceInlineText(projection, span.start, span.end) : null;
 }
 
+/** Whether a Block holds an inline node that says something none of its words do (#4978). */
+export const holdsHole = (element: Y.XmlElement): boolean =>
+  inlinePieces(element).some((piece) => piece.kind === "atom" && piece.hole === true);
+
 export function wordsOf(element: Y.XmlElement, from = 0, to = textOf(element).length): string {
   return wordsReader(element)(from, to);
 }

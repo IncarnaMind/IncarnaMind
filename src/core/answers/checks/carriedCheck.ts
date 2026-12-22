@@ -24,7 +24,7 @@ import {
 import { textBlocks } from "../../proposals/write";
 import { skippedIn } from "../../referenceChecks/list";
 import { textOf } from "./readText";
-import { inRowNotAsked, rowKeyOf } from "./rowResults";
+import { inNamingRow, rowKeyOf } from "./rowResults";
 import { markedSentences, markSentence } from "./sentences";
 import { fileCheckLines, framingPartsReader } from "./standing";
 import { foundNoClaimIn } from "./textBox";
@@ -62,7 +62,7 @@ function leftOutOf(blocks: Y.XmlFragment): string[] {
   const marks = markedSentences(blocks);
   const rows = new Set(
     textBlocks(blocks, { notes: true }).flatMap(({ element }) =>
-      inRowNotAsked(element) ? (rowKeyOf(element) ?? []) : [],
+      inNamingRow(element) ? (rowKeyOf(element) ?? []) : [],
     ),
   );
   const read = new Set<string>();
