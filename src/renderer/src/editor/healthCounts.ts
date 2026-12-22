@@ -20,9 +20,7 @@ import {
   CITATION_NODE,
   type CitationAttributes,
   type CitationCheck,
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
 import { isAppRecordLine } from "../../../shared/appRecordLines";
@@ -57,12 +55,12 @@ import {
   emptyHealth,
   type NoteHealth,
 } from "../../../shared/noteHealth";
-import { readProposalAttribute } from "../../../shared/proposals";
 import { isLabelAlone } from "../../../shared/rowResults";
 import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
+import { changeOf } from "../../../shared/wordChanges";
 import {
   importedSheetPages,
   isOnlyWorkedOutRow,
@@ -199,7 +197,7 @@ function inValueCell(doc: ProseMirrorNode, pos: number): boolean {
   for (let depth = $pos.depth - 2; depth > 0; depth--) {
     const table = $pos.node(depth);
     if (table.type.name !== "table") continue;
-    const grid = grids.get(table) ?? gridOfTable(table.toJSON());
+    const grid = grids.get(table) ?? gridOfTable(table.toJSON(), WORD_CHANGE_ID);
     grids.set(table, grid);
     return givesValue(grid, $pos.index(depth), $pos.index(depth + 1));
   }
@@ -238,12 +236,6 @@ interface ParagraphSentence {
 const paragraphSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
 const workbookCellSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
 
-const hasWaitingProposal = (node: ProseMirrorNode): boolean =>
-  readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]) !== null ||
-  node.marks.some(
-    (mark) => mark.type.name === PROPOSAL_INSERT_MARK || mark.type.name === PROPOSAL_DELETE_MARK,
-  );
-
 function readParagraphSentences(
   paragraph: ProseMirrorNode,
   inWorkbookCell: boolean,
@@ -256,7 +248,9 @@ function readParagraphSentences(
   paragraph.forEach((child, offset) => {
     const from = 1 + offset;
     const to = from + child.nodeSize;
-    if (hasWaitingProposal(child)) waitingProposals.push({ from, to });
+    const change = changeOf(child);
+    if (change === "removed") return;
+    if (change === "waiting") waitingProposals.push({ from, to });
     if (child.isText) {
       const words = child.text ?? "";
       pieces.push({ kind: "text", text: words, from, to });
@@ -373,7 +367,7 @@ function eachSentence(
       node.type.name === "heading" &&
       (input.headings === true ||
         (inNote && holdsStandingResult(node, pos, input.claims, disjointClaims)));
-    if ((UNCOUNTED.has(node.type.name) && !isHeading) || hasWaitingProposal(node)) return;
+    if ((UNCOUNTED.has(node.type.name) && !isHeading) || changeOf(node) !== null) return;
     // An Analysis's own table and its caption are its run's, never sentences to check (#2378).
     if (
       node.type.name === "table" &&
@@ -461,7 +455,7 @@ function eachSentence(
     if (input.headings === true && !workbook && node.type.name === "table" && isTextBox(node)) {
       node.descendants((block, offset, parent) => {
         if (parent?.type.name !== "tableCell")
-          return !UNCOUNTED.has(block.type.name) && !hasWaitingProposal(block);
+          return !UNCOUNTED.has(block.type.name) && changeOf(block) === null;
         walk(block, pos + 1 + offset, blockId, false, null);
         return false;
       });

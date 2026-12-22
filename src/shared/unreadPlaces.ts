@@ -4,21 +4,13 @@
  * which walks the Yjs one, so the card, the check record and the exported file count the same.
  */
 import * as Y from "yjs";
-import {
-  FOOTNOTE_NODE,
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-  WORD_ATOM_NODE,
-  WORD_CHANGE_ID,
-} from "../core/api";
+import { FOOTNOTE_NODE, WORD_ATOM_NODE } from "../core/api";
 import { claimSentenceFrame } from "./claimSentences";
 import { type InlineTextPiece, nodePiece, SAYS } from "./inlineText";
-import { markValueOf } from "./markKeys";
-import { readProposalAttribute, readProposalRef } from "./proposals";
 import { namesASource, saidIn } from "./saidIn";
-import { sentenceSpans } from "./sentences";
+import { INLINE_NODE, sentenceSpans } from "./sentences";
 import { type UnreadPlaceKind, unreadKindOf } from "./unreadKinds";
+import { changeForChecks, changeOf, changesOnNode, changesOnText } from "./wordChanges";
 import { readWordAtom, showsPrompt, wordAtomInSentence } from "./wordFiles";
 
 export interface UnreadPlace {
@@ -34,14 +26,15 @@ interface PlaceNode {
   name: string;
   attributes: Record<string, unknown>;
   text: string | null;
-  /** What a tracked change of the Word file does to a stretch of text. */
-  change?: "insert" | "delete" | undefined;
+  /** What the changes on it mean for a check. */
+  change: ReturnType<typeof changeForChecks>;
   at: number;
   children(): PlaceNode[];
 }
 
-/** What a node says, with the words a check reads for a Word atom. */
+/** What a check reads of a node: a Word atom's words, and none that a tracked change removes. */
 const textOf = (node: PlaceNode): string => {
+  if (node.change === "removed") return "";
   if (node.text !== null) return node.text;
   if (node.name === WORD_ATOM_NODE) return wordAtomInSentence(node.attributes) ?? "";
   return node.children().map(textOf).join("");
@@ -50,21 +43,9 @@ const textOf = (node: PlaceNode): string => {
 const longest = (words: readonly string[]): string =>
   words.reduce((most, each) => (each.length > most.length ? each : most), "").trim();
 
-/** What a Block or a break of a tracked change of the Word file does; undefined for a change made in the app. */
-function changeOf(attribute: unknown): "insert" | "delete" | undefined {
-  const change = readProposalAttribute(attribute);
-  return change?.id.startsWith(WORD_CHANGE_ID) ? change.kind : undefined;
-}
-
-const fromTheFile = (ref: unknown) => readProposalRef(ref)?.id.startsWith(WORD_CHANGE_ID);
-
 /** `around`: the sentences a Word atom breaks, which no check reads either. */
 function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
   const { name, attributes, at } = node;
-  if (name !== "heading" && changeOf(attributes[PROPOSAL_ATTRIBUTE]) === "insert") {
-    const words = saidIn(textOf(node));
-    return words === null ? null : { kind: "change", at, words };
-  }
   if (name === FOOTNOTE_NODE) {
     const text = textOf(node);
     const words = namesASource(text) ? null : saidIn(text);
@@ -87,36 +68,34 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
 
 /**
  * Of a paragraph: the Word atoms whose words a check reads in the sentence around them, the sentences
- * the others break, the holes a sentence isn't asked for, and the sentences left out for a tracked
- * change, each at that; each place with its sentence's longest words to find it by.
+ * the others break, and the holes a sentence isn't asked for, each with its longest words to find it by.
  */
 function readInSentences(children: readonly PlaceNode[]): {
   read: ReadonlySet<PlaceNode>;
   around: ReadonlyMap<PlaceNode, string>;
   holes: ReadonlyMap<PlaceNode, UnreadPlace>;
-  changed: UnreadPlace[];
 } {
   let end = 0;
   const placed = children.map((node) => {
     const place = { from: end, to: end + (node.text?.length ?? 1) };
     end = place.to;
     const piece: InlineTextPiece =
-      node.change === "delete"
-        ? { kind: "atom", shown: "", ...place }
+      node.change === "removed"
+        ? { kind: "removed", text: node.text ?? INLINE_NODE, ...place }
         : node.text !== null
           ? { kind: "text", text: node.text, ...place }
           : nodePiece(node.name, node.attributes, place);
     return { node, piece };
   });
-  if (
-    !placed.some(
-      ({ node, piece }) => node.change || (piece.kind === "atom" && (piece.word || piece.hole)),
-    )
-  )
-    return { read: new Set(), around: new Map(), holes: new Map(), changed: [] };
+  if (!placed.some(({ piece }) => piece.kind === "atom" && (piece.word || piece.hole)))
+    return { read: new Set(), around: new Map(), holes: new Map() };
   const { spans, holed, projection } = claimSentenceFrame(
     placed.map(({ piece }) => piece),
-    { waitingProposals: placed.flatMap(({ node, piece }) => (node.change ? [piece] : [])) },
+    {
+      waitingProposals: placed.flatMap(({ node, piece }) =>
+        node.change === "waiting" ? [piece] : [],
+      ),
+    },
   );
   const wordsIn = (span: { from: number; to: number }) =>
     longest(
@@ -131,14 +110,6 @@ function readInSentences(children: readonly PlaceNode[]): {
           : [],
       ),
     );
-  const changed = spans.flatMap((span): UnreadPlace[] => {
-    const change = placed.find(
-      ({ node, piece }) => node.change && piece.from < span.extent && piece.to > span.from,
-    );
-    return !change || saidIn(span.text) === null
-      ? []
-      : [{ kind: "change", at: change.node.at, words: wordsIn(span) }];
-  });
   const holes = new Map<PlaceNode, UnreadPlace>();
   for (const span of holed) {
     if (!SAYS.test(span.text)) continue;
@@ -163,7 +134,7 @@ function readInSentences(children: readonly PlaceNode[]): {
         .join("\n"),
     );
   }
-  return { read, around, holes, changed };
+  return { read, around, holes };
 }
 
 /** A row is asked whole, so a value alone in its cell is read with the cells beside it. */
@@ -171,14 +142,14 @@ const isAskedWhole = (node: PlaceNode, children: readonly PlaceNode[]) =>
   node.name === "tableRow" && children.length > 1 && textOf(node).trim() !== "";
 
 function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[] {
-  if (changeOf(node.attributes[PROPOSAL_ATTRIBUTE]) === "delete") return [];
+  if (node.change === "removed") return [];
   const place = placeOf(node, around);
   if (place) return [place];
   const children = node.text === null ? node.children() : [];
-  if (!children.some((child) => child.text === null || child.change)) return [];
-  const { read, around: broken, holes, changed } = readInSentences(children);
+  if (!children.some((child) => child.text === null)) return [];
+  const { read, around: broken, holes } = readInSentences(children);
   const asked = inRow || isAskedWhole(node, children);
-  const within = children.flatMap((child): UnreadPlace[] => {
+  return children.flatMap((child): UnreadPlace[] => {
     if (read.has(child)) return [];
     const hole = holes.get(child);
     if (hole) return [hole];
@@ -190,10 +161,6 @@ function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[
     }
     return placesIn(child, asked && child.name !== FOOTNOTE_NODE, broken.get(child));
   });
-  // No check of a Note reads its headings, changed or not.
-  return node.name === "heading" || changed.length === 0
-    ? within
-    : [...within, ...changed].sort((a, b) => a.at - b.at);
 }
 
 interface WindowNode {
@@ -209,15 +176,7 @@ function windowNode(node: WindowNode, at: number): PlaceNode {
     name: node.type.name,
     attributes: node.attrs,
     text: node.text ?? null,
-    change: node.marks.some(
-      ({ type, attrs }) => type.name === PROPOSAL_DELETE_MARK && fromTheFile(attrs),
-    )
-      ? "delete"
-      : node.marks.some(
-            ({ type, attrs }) => type.name === PROPOSAL_INSERT_MARK && fromTheFile(attrs),
-          )
-        ? "insert"
-        : undefined,
+    change: changeOf(node),
     at,
     children: () => {
       const children: PlaceNode[] = [];
@@ -271,11 +230,7 @@ const storedText = (text: Y.XmlText): PlaceNode[] =>
       name: "text",
       attributes: {},
       text: typeof insert === "string" ? insert : "",
-      change: fromTheFile(markValueOf(PROPOSAL_DELETE_MARK, attributes))
-        ? "delete"
-        : fromTheFile(markValueOf(PROPOSAL_INSERT_MARK, attributes))
-          ? "insert"
-          : undefined,
+      change: changeForChecks(changesOnText(attributes)),
       at: 0,
       children: () => [],
     }),
@@ -291,6 +246,7 @@ const storedNodes = (node: Y.XmlElement | Y.XmlFragment): PlaceNode[] =>
               name: child.nodeName,
               attributes: child.getAttributes(),
               text: null,
+              change: changeForChecks(changesOnNode(child.getAttributes())),
               at: 0,
               children: () => storedNodes(child),
             },

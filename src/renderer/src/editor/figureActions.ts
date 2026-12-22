@@ -20,12 +20,13 @@ import { languageNow, translateNow } from "../i18n";
 import type { WordsInLine } from "../lineNames";
 import { useAppStore } from "../store";
 import { type Undoable, useUndo } from "../undo";
-import { type ClaimSpan, claimSpansIn, paragraphPlaces } from "./claimChecks";
+import { type ClaimSpan, claimSpansIn } from "./claimChecks";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
-import { type FigurePlace, figurePlace, writeSentenceCheck } from "./figurePlaces";
+import { type FigurePlace, figurePlace, textBetween, writeSentenceCheck } from "./figurePlaces";
 import { setTableRoles } from "./figureTableRoles";
 import { noteExtensions } from "./noteSchema";
 import { mindEditor } from "./openEditors";
+import { paragraphPlaces } from "./paragraphPlaces";
 
 /** A change the Figure schedule makes in its note, and what its Undo line says. */
 export interface FigureEdit {
@@ -112,7 +113,7 @@ function unreadOwner(
       const from = places.starts[stretch.from.offset];
       const to = places.ends[stretch.to.offset - 1];
       if (from !== undefined && to !== undefined)
-        sentence = { from, to, text: places.text.slice(stretch.from.offset, stretch.to.offset) };
+        sentence = { from, to, text: textBetween(node, pos, from, to) };
       return false;
     });
   }
@@ -168,13 +169,10 @@ export function keepFigureViews(
     if (!span) throw new Error(translateNow("figures.changed"));
     if (seen.has(span.check.id)) continue;
     seen.add(span.check.id);
+    const target = { ...span, ...(span.kind === "chart" && { node: true as const }) };
     const previous = span.check;
     if (previous.parts) {
-      writeSentenceCheck(
-        tr,
-        { ...span, ...(span.kind === "chart" && { node: true as const }) },
-        keepCheckAsView(previous, chosen),
-      );
+      writeSentenceCheck(tr, target, keepCheckAsView(previous, chosen));
       continue;
     }
     const { figures: _figures, remainder: _remainder, kept: _kept, ...basis } = previous;
@@ -201,11 +199,7 @@ export function keepFigureViews(
           ? { remainder: previous.remainder }
           : {}),
     };
-    writeSentenceCheck(
-      tr,
-      { ...span, ...(span.kind === "chart" && { node: true as const }) },
-      next,
-    );
+    writeSentenceCheck(tr, target, next);
   }
   return {
     tr,

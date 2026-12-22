@@ -13,7 +13,7 @@ import {
 import type { ListBlock, ListedReference } from "../../shared/referenceList";
 import { isRowSkipKey } from "../../shared/rowResults";
 import { INLINE_NODE } from "../../shared/sentences";
-import { textOf } from "../answers/checks/sentences";
+import { textOf } from "../answers/checks/readText";
 import { BLOCK_ID_ATTRIBUTE } from "../api";
 import { textBlocks } from "../proposals/write";
 

@@ -137,7 +137,7 @@ export interface ViewerTarget extends DocumentLocation {
  * How a Document opens:
  * - "citation": from a Citation or link in a group (`from`), as a preview in the
  *   group to its right, the focus staying where it was (unless the groups are merged);
- * - "list": from the sidebar, ⌘K or a test, as a preview beside the Mind;
+ * - "list": from the sidebar, ⌘K or a test, as a preview beside the Mind, or over Home and All;
  * - "library": from a Library row in group `from`, as a preview to its right;
  * - "here": a normal tab in group `from` (⌘-click in the Library).
  *

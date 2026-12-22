@@ -67,6 +67,7 @@ import {
   trackBlocks,
 } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
+import { placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
 import { baseBlockMathTokens, MathCatalog } from "./math";
 import { type Counterpart, counterpartsOf } from "./mind";
@@ -401,7 +402,7 @@ export class DocumentPatch {
    */
   private *pieces(counterparts: readonly Counterpart[]): Generator<Piece> {
     for (const counterpart of counterparts) {
-      if (counterpart.pending.inserted) continue;
+      if (counterpart.pending.inserted && !isWordChange(counterpart.pending.inserted)) continue;
       const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
       if (counterpart.kind === "paragraph") {
         // A new comment makes an unchanged paragraph be written again, for its range (#328):
@@ -632,7 +633,7 @@ export class DocumentPatch {
             this.referenceAround(spec.current, index),
           ),
         );
-        if (inElement(based.element)) anchor = endOf(based.element);
+        if (inElement(based.element)) anchor = placeAfter(based.element, element, this.parents);
       } else {
         const xml = this.counterpartXml(counterpart, scope, () =>
           this.referenceAround(spec.current, index),
@@ -667,7 +668,7 @@ export class DocumentPatch {
         splices.push(appendInside(this.text, cell, "<w:p/>"));
       }
     }
-    return splices;
+    return withoutEmptyControls(element, splices, this.input);
   }
 
   /**
