@@ -52,9 +52,9 @@ function readBlock(node: ProseMirrorNode, start: number, from: number, to: numbe
 
 /**
  * The text from `from` to `to` (the selection by default) as Edit with AI
- * changes it, or a footnote's as a check reads it, or null: nothing but spaces is selected, or it starts or ends
- * outside a paragraph or heading (in a Question, in code), or an Answer
- * being written holds it.
+ * changes it, or a footnote's as a check reads it. Null: nothing but spaces
+ * is selected, or it starts or ends outside a paragraph or heading (in a
+ * Question, in code), or an Answer being written holds it.
  */
 export function selectionForEdit(
   state: EditorState,
