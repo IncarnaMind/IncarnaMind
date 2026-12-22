@@ -166,9 +166,9 @@ export function citationCard(
     t,
     language,
   );
-  const location = citedLocation(attributes, t, documents);
+  const location = citedLocation(attributes, t, documents, true);
   const placed = location !== null && (state.check === "found" || state.check === "not-found");
-  const spokenLocation = citedLocation(attributes, spoken(t), documents);
+  const spokenLocation = citedLocation(attributes, spoken(t), documents, true);
   const address = documents.find((each) => each.id === state.documentId)?.web?.address ?? null;
   return {
     check: state.check,

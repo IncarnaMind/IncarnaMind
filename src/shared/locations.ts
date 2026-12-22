@@ -27,6 +27,7 @@ import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
 import type { MatchOptions, TextRange } from "./quoteMatch";
 import { quoteInText } from "./quoteWindows";
 import { parseRowsLocation, rowsCited } from "./rowsCited";
+import { formatSectionHeading } from "./sectionLabels";
 import { partStartOf, shownSpeaker } from "./speakers";
 import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
 
@@ -222,6 +223,8 @@ export interface SpeakerWording {
   speakers?: TranscriptSpeakers | null;
   /** The Citation's quote, which places it in the part of a line the User split (#138). */
   quote?: string | null;
+  /** True: prefix `kind: "section"` headings with `§ ` even when self-naming (keeps AI inputs identical to main). */
+  plainSection?: boolean;
 }
 
 /**
@@ -232,7 +235,7 @@ export interface SpeakerWording {
 export function formatLocation(
   location: CitationLocation,
   t: Translate,
-  { speaker = true, speakers = null, quote, language = "en" }: SpeakerWording = {},
+  { speaker = true, speakers = null, quote, language = "en", plainSection }: SpeakerWording = {},
 ): string {
   switch (location.kind) {
     case "page": {
@@ -287,7 +290,9 @@ export function formatLocation(
       const section = location.notes
         ? t("location.section.notes")
         : location.heading
-          ? t("location.section", { heading: location.heading })
+          ? plainSection
+            ? t("location.section", { heading: location.heading })
+            : formatSectionHeading(location.heading, t)
           : location.start
             ? t("location.section.start")
             : null;
@@ -359,7 +364,7 @@ export const englishLocation = (location: CitationLocation, wording: SpeakerWord
         }
       : location,
     english,
-    wording,
+    { ...wording, plainSection: true },
   );
 
 /** The English label of a place, for a prompt: null where there is none to name. */

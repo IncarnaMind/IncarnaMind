@@ -220,6 +220,7 @@ export function setupAnswers(ctx: Stage7) {
                 {
                   speakers:
                     match.location.kind === "time" ? documents.speakersOf(match.documentId) : null,
+                  plainSection: true,
                 },
               )
             : "";

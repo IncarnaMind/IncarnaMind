@@ -701,7 +701,7 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   const chip = window.getByTestId("mind-editor").getByTestId("citation-chip").last();
   await expect(chip).toHaveAttribute(
     "aria-label",
-    "Citation 1: Supply agreement, § Clause 9 Limitation of liability. Quote found in § Clause 9 Limitation of liability",
+    "Citation 1: Supply agreement, Clause 9 Limitation of liability. Quote found in Clause 9 Limitation of liability",
   );
   await pointAndClick(window, chip);
   const card = window.getByTestId("citation-card");
@@ -715,7 +715,7 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
     "total liability is capped",
   );
   await expect(viewer.getByTestId("viewer-quote-mark-label")).toHaveText(
-    "§ Clause 9 Limitation of liability",
+    "Clause 9 Limitation of liability",
   );
   await motionSettled(window);
   await screenshot(window, "word-original-cited");

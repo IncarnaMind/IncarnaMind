@@ -47,6 +47,7 @@ import {
   startOf,
 } from "../packagePatch/text";
 import { escapeXml } from "../wordml";
+import { type Field, readFields, textIn } from "./readFields";
 
 /** The main part as one side of the change has it, with the styles and numbering it is read with. */
 export interface FieldsPart {
@@ -55,109 +56,14 @@ export interface FieldsPart {
   styles: WordStyleTable;
 }
 
-interface Field {
-  type: string;
-  /** The bookmark it names, for a REF or PAGEREF. */
-  bookmark: string | null;
-  switches: Set<string>;
-  /** Its `w:fldChar` begin, or its `w:fldSimple`: where it is marked dirty. */
-  begin: XmlElement;
-  /** The texts of its result, its own and not a field's inside it. */
-  result: XmlElement[];
-  /** Its result holds another field, so it is never written again, only marked. */
-  nested: boolean;
-}
-
 const REFRESHED = new Set(["TOC", "REF", "PAGEREF"]);
 /** Formatting switches that leave a result as written: any other `\*` changes it. */
 const PLAIN_FORMATS = new Set(["MERGEFORMAT", "CHARFORMAT", "MERGEFORMATINET"]);
 const NUMBER_SWITCHES = ["r", "n", "w"] as const;
 
-const textIn = (element: XmlElement) =>
-  element.children.filter((part): part is string => typeof part === "string").join("");
-
-/** Any field as a part is read: its instruction, and the texts of its result that are its own. */
-interface Read {
-  begin: XmlElement;
-  instruction: string;
-  separated: boolean;
-  ended: boolean;
-  result: XmlElement[];
-  nested: boolean;
-}
-
-function fieldOf(read: Read): Field | null {
-  const words = read.instruction.trim().split(/\s+/);
-  const type = (words[0] ?? "").toUpperCase();
-  if (!REFRESHED.has(type)) return null;
-  const switches = new Set<string>();
-  for (const [at, word] of words.entries()) {
-    if (!word.startsWith("\\")) continue;
-    const name = word.slice(1).toLowerCase();
-    switches.add(name === "*" ? `*${(words[at + 1] ?? "").toUpperCase()}` : name);
-  }
-  const bookmark = type === "TOC" ? null : words[1] && !words[1].startsWith("\\") ? words[1] : null;
-  const { begin, result, nested } = read;
-  return { type, bookmark, switches, begin, result, nested };
-}
-
-/**
- * The TOC, REF and PAGEREF fields of a part, in order. A text of a result is the innermost
- * field's: a simple field (`w:fldSimple`) holds what is inside it, a complex one what is between
- * its separate and its end.
- */
-function fieldsIn(root: XmlElement): Field[] {
-  const parents = parentsOf(root);
-  const read: Read[] = [];
-  const simple = new Map<XmlElement, Read>();
-  const open: Read[] = [];
-  /** Fields locked against updating (`w:fldLock`): Word keeps their results as they are, and so does this. */
-  const locked = new Set<XmlElement>();
-  /** The field whose result an element is in: the innermost of the simple field around it and the open one. */
-  const ownerOf = (element: XmlElement): Read | undefined => {
-    let around: Read | undefined;
-    for (let at = parents.get(element); at && !around; at = parents.get(at))
-      around = simple.get(at);
-    const top = open.at(-1);
-    const inner = !around || (top && startOf(top.begin) > startOf(around.begin)) ? top : around;
-    return inner?.separated ? inner : undefined;
-  };
-  for (const element of walk(root)) {
-    const top = open.at(-1);
-    const kind = element.name === "w:fldChar" ? element.attrs["w:fldCharType"] : undefined;
-    if (kind === "begin" || element.name === "w:fldSimple") {
-      const lock = element.attrs["w:fldLock"];
-      if (lock !== undefined && !["false", "0", "off"].includes(lock)) locked.add(element);
-    }
-    if (element.name === "w:fldSimple" || kind === "begin") {
-      const outer = ownerOf(element);
-      if (outer) outer.nested = true;
-      const field: Read = {
-        begin: element,
-        instruction: element.name === "w:fldSimple" ? (element.attrs["w:instr"] ?? "") : "",
-        separated: element.name === "w:fldSimple",
-        ended: element.name === "w:fldSimple",
-        result: [],
-        nested: false,
-      };
-      read.push(field);
-      if (element.name === "w:fldSimple") simple.set(element, field);
-      else open.push(field);
-    } else if (kind === "separate" && top) top.separated = true;
-    else if (kind === "end" && top) {
-      top.ended = true;
-      open.pop();
-    } else if (element.name === "w:instrText" && top && !top.separated) {
-      top.instruction += textIn(element);
-    } else if (element.name === "w:t") {
-      ownerOf(element)?.result.push(element);
-    }
-  }
-  return read.flatMap((each) => {
-    const field = each.ended && !locked.has(each.begin) ? fieldOf(each) : null;
-    return field ? [field] : [];
-  });
-}
+/** The TOC, REF and PAGEREF fields of a part that Word may update, in order. */
+const fieldsIn = (root: XmlElement): Field[] =>
+  readFields(root).filter((field) => REFRESHED.has(field.type) && !field.locked);
 
 /** One side of the change, read for what its fields show. */
 class Reading {

@@ -160,7 +160,7 @@ describe("A Citation's badge", () => {
         pageTo: null,
         location: { kind: "section", heading: "Tides" },
       }).zh,
-    ).toBe("未在“§ Tides”中找到引文");
+    ).toBe("未在“Tides”中找到引文");
     expect(words({ ...found, check: "checking" }).en).toBe("Checking…");
     expect(words({ ...found, check: "checking" }).zh).toBe("正在核对…");
     expect(words({ ...found, check: "not-checked" }).en).toBe("Not checked");
