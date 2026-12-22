@@ -1315,8 +1315,8 @@ describe("Blocks added, deleted and moved", () => {
     await client.settled();
     const { document, part } = await exported(core, mindId);
     // As if Enter were pressed at the end of the paragraph before: its text's look.
-    expect(paragraphsIn(document)[1]).toBe(
-      '<w:p><w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/></w:rPr><w:t xml:space="preserve">Tides are strongest at new moon.</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="1"/></w:r></w:p>',
+    expect(paragraphsIn(document)[1]).toMatch(
+      /^<w:p><w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"\/><\/w:rPr><w:t xml:space="preserve">Tides are strongest at new moon\.<\/w:t><\/w:r><w:bookmarkStart w:id="(\d+)" w:name="_im_[0-9a-f]{16}"\/><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:footnoteReference w:id="1"\/><\/w:r><w:bookmarkEnd w:id="\1"\/><\/w:p>$/,
     );
     expect(part("word/footnotes.xml")).toContain("Tides");
     const styles = part("word/styles.xml");
@@ -1801,7 +1801,9 @@ describe("Word's rules", () => {
     ]);
     await author.settled();
     const made = await core.exportMind(mind.id, { format: "docx" });
-    const { mindId, client } = await importFile(core, Buffer.from(made.data));
+    // Reopened on another computer (no local Citation record): note and NOTEREF stay as is.
+    const other = startCore(await createTempDataFolder());
+    const { mindId, client } = await importFile(other, Buffer.from(made.data));
 
     const atoms: { kind?: unknown; label?: unknown; info?: unknown }[] = [];
     const notes: JSONContent[] = [];
@@ -1811,8 +1813,8 @@ describe("Word's rules", () => {
       for (const child of node.content ?? []) visit(child);
     };
     visit(readMind(client).toJSON());
-    // The bookmark around the note's mark, both ends, and what the file has of the rest.
-    expect(atoms.filter((atom) => atom.kind === "bookmark")).toHaveLength(2);
+    // The _Ref bookmark around the note's mark plus the three _im_* Citation bookmarks (both ends each).
+    expect(atoms.filter((atom) => atom.kind === "bookmark")).toHaveLength(8);
     const shown = atoms.filter((atom) => atom.kind !== "bookmark");
     expect(shown.map((atom) => [atom.kind, atom.label])).toEqual([
       ["field", "1"],
@@ -1824,8 +1826,9 @@ describe("Word's rules", () => {
     ]);
 
     const before = unzip(made.data);
-    const back = await exported(core, mindId);
+    const back = await exported(other, mindId);
     expect(changed(before, back.files)).toEqual([]);
+    await other.close();
   });
 
   test("a table nested 2,000 deep keeps its depth, and every cell still ends with a paragraph when the one after the nested table goes", async () => {

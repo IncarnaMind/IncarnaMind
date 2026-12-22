@@ -9,6 +9,7 @@
 
 import * as Y from "yjs";
 import {
+  CITATION_NODE,
   FOOTNOTE_NODE,
   MIND_WORD_FIELD,
   MIND_WORD_SOURCES_FIELD,
@@ -253,6 +254,13 @@ export const NOT_CONTENT = new Set([
   PROPOSAL_ATTRIBUTE,
   WORD_LOOK_ATTRIBUTE,
 ]);
+const NOT_CITATION_CONTENT = new Set([
+  ...NOT_CONTENT,
+  "check",
+  "checkReason",
+  "unsure",
+  "pageChecked",
+]);
 export const NOT_TEXT_CONTENT = new Set([WORD_RUN_MARK, WORD_TAB_MARK]);
 /** Mark attributes that are how a link opens, not where it leads. */
 export const NOT_MARK_CONTENT = new Set(["target", "rel", "class"]);
@@ -317,7 +325,8 @@ function canonical(node: Y.XmlElement | Y.XmlText, rejoin = true, root = true): 
           .toArray()
           .filter((child) => child instanceof Y.XmlElement || child instanceof Y.XmlText)
           .map((child) => canonical(child as Y.XmlElement | Y.XmlText, rejoin, false));
-  return [node.nodeName, sorted(node.getAttributes(), NOT_CONTENT), children];
+  const skip = node.nodeName === CITATION_NODE ? NOT_CITATION_CONTENT : NOT_CONTENT;
+  return [node.nodeName, sorted(node.getAttributes(), skip), children];
 }
 
 /**

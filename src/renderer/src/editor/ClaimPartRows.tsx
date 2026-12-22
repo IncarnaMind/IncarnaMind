@@ -38,16 +38,13 @@ import { type CitationDecision, partDecisions } from "./alreadyCited";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import type { CardAction } from "./cardActions";
 import { useReadableQuote } from "./citationScan";
-import { QuoteSource } from "./QuoteSource";
-
-export { QuoteSource };
-
 import type { ShownClaim } from "./claimChecks";
 import { placeWords } from "./claimSentenceMarks";
 import { LibrarySource } from "./LibrarySource";
 import { SignOffsContext, useCitedOrigin } from "./mindContext";
 import { PropertySource, showFileProperties } from "./PropertySource";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
 import { evidenceCheck, quotePlace } from "./quoteGroups";
 import { SignOffLine } from "./SignOff";
 import {
@@ -247,6 +244,7 @@ export function PartQuote({
   const documents = useAppStore((store) =>
     store.status.kind === "ready" ? store.documents : null,
   );
+  const openTitle = useOpenQuoteTitle(documents);
   const kept = useAppStore((store) => store.keptCitationTexts);
   const state = citationState(citation, documents, kept);
   const quote = useReadableQuote(citation);
@@ -354,7 +352,7 @@ export function PartQuote({
           )}
         </>
       ) : (
-        <>
+        <QuoteTarget opens={Boolean(citation.quote && !part.restsOnPassage && citation.documentId)}>
           {citation.quote &&
             !part.restsOnPassage &&
             (citation.documentId ? (
@@ -362,7 +360,7 @@ export function PartQuote({
                 type="button"
                 className="claim-part-citation"
                 data-testid="claim-part-citation"
-                title={t(`citation.open.${openKind(location)}`)}
+                title={openTitle(citation, location)}
                 onClick={open}
               >
                 <span className="claim-part-quote">
@@ -385,7 +383,7 @@ export function PartQuote({
           >
             {citing}
           </QuoteSource>
-        </>
+        </QuoteTarget>
       )}
       {!ownNow && <SignOffLine now={signOff} />}
       {target && (

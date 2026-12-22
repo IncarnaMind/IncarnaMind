@@ -5,6 +5,7 @@
  * makes it wait again. The file's comments are the Note's comments, not
  * cards here (#328).
  */
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -13,13 +14,13 @@ import { readManifest, WORD_DIR } from "../../eval/word/corpus";
 import { mindOf } from "../../eval/word/exports";
 import { MIND_CONTENT_FIELD, MIND_PROPOSAL_REQUESTS_FIELD, WORD_CHANGE_ID } from "../../src/core";
 import { WordRefusedError } from "../../src/core/documents/formats/docxPackage";
+import { splitNumber } from "../../src/renderer/src/editor/changeExcerpt";
 import {
   initialsOf,
   keepDecisions,
   namesList,
   type ReviewItem,
   reviewItemsIn,
-  splitNumber,
   waitingChanges,
 } from "../../src/renderer/src/editor/theirChanges";
 import { authorShown, filterOf, shownIn } from "../../src/renderer/src/reviewPane";

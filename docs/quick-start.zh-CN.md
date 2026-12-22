@@ -22,9 +22,9 @@ IncarnaMind 可直接配合你已在使用的 AI 程序工作，例如 Claude Co
 
 ## 3. 添加文件
 
-打开侧边栏的 `首页`（或在 `全部` 中点击 **+**）：
+打开侧边栏的 `首页`，点击侧边栏顶部的 **+**（`新建或添加`），或在 `全部` 中点击 **+**：
 
-- `添加文档…`：在原处读取并索引 PDF、Word、PowerPoint、Excel 和文本文件，不会复制原文件。也可以从侧边栏顶部的 **+**（`新建或添加`）中选择，或按 ⌘O（Windows 和 Linux：Ctrl+O）。
+- `添加文档…`：在原处读取并索引 PDF、Word、PowerPoint、Excel 和文本文件，不会复制原文件（macOS：⌘O，Windows 和 Linux：Ctrl+O）。
 - `关联文件夹…`：直接就地读取电脑上的文件夹，不会额外复制文件。
 
 IncarnaMind 会在你的电脑上完成读取和索引，不会上传到任何 IncarnaMind 服务器。

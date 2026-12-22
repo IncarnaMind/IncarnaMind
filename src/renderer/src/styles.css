@@ -10034,6 +10034,51 @@
     align-items: baseline;
     gap: 4px;
   }
+  /* A quote and its source line act as one press target that opens the source (#4933). */
+  .claim-quote-target {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+
+    :is(.claim-quote-open, .claim-part-citation) {
+      cursor: pointer;
+    }
+    :is(.claim-quote-open, .claim-part-citation)::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+    .citation-card-unsure {
+      z-index: 2;
+    }
+    .claim-source-line {
+      & > .meta-part:has(> :is(.claim-source-who, .claim-source-name, .claim-source-place--text)) {
+        color: var(--color-accent);
+      }
+      .claim-source-who {
+        color: inherit;
+      }
+      & > .meta-part:has(> :is(button, a)),
+      .claim-card-cited {
+        position: relative;
+        z-index: 2;
+      }
+    }
+    [data-testid="claim-kept-inside"] {
+      position: relative;
+      z-index: 2;
+    }
+    &:has(:is(.claim-quote-open, .claim-part-citation):hover)
+      .claim-source-line
+      :is(.claim-source-who, .claim-source-name, .claim-source-place-text) {
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+  }
   .claim-card-none,
   .claim-card-signed {
     font-size: var(--text-small);

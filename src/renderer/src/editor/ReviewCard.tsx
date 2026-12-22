@@ -3,7 +3,8 @@ import { keysHere } from "../commands/keymap";
 import { CheckLineIcon, CloseLineIcon } from "../components/icons";
 import { buttonStyle } from "../components/ui";
 import { useLanguage, useT } from "../i18n";
-import { type ChangeItem, type ExcerptPart, initialsOf, madeByLine } from "./theirChanges";
+import type { ExcerptPart } from "./changeExcerpt";
+import { type ChangeItem, initialsOf, madeByLine } from "./theirChanges";
 import { withKeys } from "./withShortcut";
 
 export type ShownReviewItem = Omit<ChangeItem, "from" | "to">;
