@@ -86,8 +86,8 @@ function dateChart(input: DateChart): { slide: Uint8Array; sheet: Uint8Array } {
   };
 }
 
-/** Each column's or dot's middle with the axis label closest to it, left to right. */
-function named(svg: string): { label: string; off: number }[] {
+/** The axis labels and the middles of the columns or dots, left to right. */
+function marks(svg: string): { labels: { x: number; text: string }[]; middles: number[] } {
   const labels = [
     ...svg.matchAll(/<text x="([\d.]+)" y="[\d.]+" text-anchor="middle"[^>]*>([^<]*)<\/text>/g),
   ]
@@ -99,6 +99,12 @@ function named(svg: string): { label: string; off: number }[] {
     ].map((match) => Number(match[1]) + Number(match[2]) / 2),
     ...[...svg.matchAll(/<circle cx="([\d.]+)"/g)].map((match) => Number(match[1])),
   ].sort((a, b) => a - b);
+  return { labels, middles };
+}
+
+/** Each column's or dot's middle with the axis label closest to it, left to right. */
+function named(svg: string): { label: string; off: number }[] {
+  const { labels, middles } = marks(svg);
   return middles.map((middle) => {
     const near = labels.reduce((a, b) => (Math.abs(b.x - middle) < Math.abs(a.x - middle) ? b : a));
     return { label: near.text, off: Math.abs(near.x - middle) };
@@ -203,6 +209,27 @@ describe("a time axis names each point as its cell does (#4908)", () => {
   });
 
   // protects=a month's column stands whole inside the axis' own limits; fails_when=the column at the axis' first month is cut in half
+  test("columns an even number of days apart have their labels under them (#4925)", async () => {
+    for (const [apart, count] of [
+      [7, 4],
+      [7, 12],
+      [7, 60],
+      [14, 8],
+      [28, 14],
+    ] as const) {
+      const categories = Array.from({ length: count }, (_, at) => 45292 + at * apart);
+      const svgs = await drawn({ categories, format: "yyyy-mm-dd" });
+      for (const svg of [svgs.slide, svgs.sheet]) {
+        const { labels, middles } = marks(svg);
+        expect(labels.length).toBeGreaterThanOrEqual(3);
+        for (const { x, text } of labels) {
+          const off = Math.min(...middles.map((middle) => Math.abs(middle - x)));
+          expect(off, `${text}, ${count} columns ${apart} days apart`).toBeLessThan(1);
+        }
+      }
+    }
+  });
+
   test("the axis' own limits keep the first and last month's columns whole", async () => {
     const chart = { categories: MONTH_ENDS, format: "mmm-yy", axis: MONTHS };
     const free = await drawn(chart);

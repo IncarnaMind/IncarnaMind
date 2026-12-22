@@ -143,6 +143,7 @@ function* tickChoices(input: {
   const onePerMonth = base !== "days" || shortestGap(dates) >= SHORTEST_MONTH;
   const anchor = onePerMonth ? (dates[0] ?? min) : min;
   const months = monthOf(max, date1904) - monthOf(min, date1904);
+  const spacing = base === "days" && dates.every(Number.isInteger) ? commonStep(dates) : 0;
 
   const majorTimeUnit = dateAxis.majorTimeUnit ?? base;
   if (dateAxis.majorUnit !== undefined && (majorTimeUnit !== "days" || base === "days")) {
@@ -154,6 +155,12 @@ function* tickChoices(input: {
         const inMonths = Math.max(1, Math.round(majorTimeUnit === "years" ? step * 12 : step));
         if (months / inMonths <= most) yield monthTicks(anchor, inMonths, range);
       }
+    }
+  } else if (spacing > 1 && spacing === shortestGap(dates)) {
+    // Steps of the columns' own spacing, such as a week, keep each label under a column (#4925).
+    for (const multiple of MULTIPLES) {
+      const step = spacing * multiple;
+      if ((max - min) / step <= most) yield dayTicks(dates[0] ?? min, max, step);
     }
   } else if (onePerMonth) {
     const own =
