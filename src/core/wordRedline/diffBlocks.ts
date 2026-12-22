@@ -1,190 +1,139 @@
-import { randomUUID } from "node:crypto";
 import type { NodeJSON } from "../../shared/blockJson";
-import {
-  BLOCK_ID_ATTRIBUTE,
-  type DocumentVersionText,
-  PROPOSAL_ATTRIBUTE,
-  type WordChangeRequest,
-  type WordImportReport,
-  type WordLook,
-  type WordNoteNumbering,
-  type WordSource,
-} from "../api";
-import { diffSteps } from "../proposals/diff";
-import {
-  blockTextDeep,
-  diceSimilarity,
-  pairHunkBlocks,
-  tokenSet,
-  toSegments,
-  unanchorMovedIslands,
-} from "./diffAlign";
-import {
-  type ChangeTracker,
-  createChangeTracker,
-  diffTextBlock,
-  markSubtreeInline,
-  normalizeAcceptedNode,
-  plainTextOf,
-} from "./diffInline";
-import { diffList, diffTable, type StructureDiffHelpers } from "./diffStructures";
-import type { WordRedlineVersionSource } from "./versions";
+import { type Changes, replaced, wholly } from "./changes";
+import { contentKey, LIST_BLOCKS, shellKey, TEXT_BLOCKS } from "./content";
+import { alikeness, pairsOf, type Segment, segmentsOf } from "./diffAlign";
+import { diffWords } from "./diffWords";
 
-export interface BuiltRedline {
-  blocks: NodeJSON[];
-  sources: Map<string, WordSource>;
-  changes: Map<string, WordChangeRequest>;
-  look: WordLook | null;
-  noteNumbering: WordNoteNumbering | null;
-  report: WordImportReport | null;
+/** A stretch of draft 1 beside what became of it in draft 2, and how the redline shows the two. */
+export interface Unit {
+  before: NodeJSON[];
+  after: NodeJSON[];
+  shown: NodeJSON[];
+  changed: boolean;
+  /** Draft 1 is kept as plain text: only its words can come back, not how they looked. */
+  wordsOnly?: true;
 }
 
-const TEXT_BLOCKS = new Set(["paragraph", "heading"]);
-const LIST_BLOCKS = new Set(["bulletList", "orderedList"]);
+/** Shows `before` turned into `after`, marked no finer than it can be; null where only the whole can. */
+type Fine = (before: NodeJSON, after: NodeJSON, changes: Changes) => NodeJSON | null;
 
-function blocksFromText(pages: DocumentVersionText["pages"]): NodeJSON[] {
-  const blocks: NodeJSON[] = [];
-  for (const page of pages) {
-    for (const raw of page.text.split(/\n{2,}/)) {
-      const trimmed = raw.trim();
-      if (trimmed === "") continue;
-      blocks.push({
-        type: "paragraph",
-        attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
-        content: [{ type: "text", text: trimmed }],
-      });
-    }
-  }
-  return blocks;
-}
-
-function sourceBlocks(source: WordRedlineVersionSource): NodeJSON[] {
-  const raw = source.kind === "package" ? source.structure.blocks : blocksFromText(source.pages);
-  return raw.map(normalizeAcceptedNode).filter((node): node is NodeJSON => node !== null);
-}
-
-function withBlockId(node: NodeJSON): NodeJSON {
-  const id = node.attrs?.[BLOCK_ID_ATTRIBUTE];
-  if (typeof id === "string" && id !== "") return node;
-  return { ...node, attrs: { ...(node.attrs ?? {}), [BLOCK_ID_ATTRIBUTE]: randomUUID() } };
-}
-
-function blockKey(node: NodeJSON): string {
-  if (TEXT_BLOCKS.has(node.type)) return `p:${plainTextOf(node)}`;
-  if (LIST_BLOCKS.has(node.type)) return `list:${blockTextDeep(node)}`;
-  if (node.type === "table") return `table:${blockTextDeep(node)}`;
-  return `${node.type}:${JSON.stringify(node.attrs ?? {})}:${blockTextDeep(node)}`;
-}
-
-function markWholeBlock(
-  node: NodeJSON,
-  kind: "insert" | "delete",
-  tracker: ChangeTracker,
-): NodeJSON {
-  const text = blockTextDeep(node);
-  if (text.trim() === "") return node;
-  const ref = tracker.next(kind === "delete" ? text : "");
-  if (TEXT_BLOCKS.has(node.type)) {
-    return withBlockId({
-      ...node,
-      attrs: { ...(node.attrs ?? {}), [PROPOSAL_ATTRIBUTE]: { ...ref, kind } },
-    });
-  }
-  return withBlockId(markSubtreeInline(node, kind, ref));
-}
-
-const HELPERS: StructureDiffHelpers = {
-  blockTextDeep,
-  tokenSet,
-  diceSimilarity,
-  diffBlockSequences,
-};
-
-function diffPairedBlock(left: NodeJSON, right: NodeJSON, tracker: ChangeTracker): NodeJSON {
-  if (TEXT_BLOCKS.has(left.type) && TEXT_BLOCKS.has(right.type)) {
-    return diffTextBlock(left, right, tracker);
-  }
-  if (LIST_BLOCKS.has(left.type) && LIST_BLOCKS.has(right.type)) {
-    return diffList(left, right, tracker, HELPERS);
-  }
-  if (left.type === "table" && right.type === "table") {
-    return diffTable(left, right, tracker, HELPERS);
-  }
-  return right;
-}
-
-function diffBlockSequences(
-  left: readonly NodeJSON[],
-  right: readonly NodeJSON[],
-  tracker: ChangeTracker,
-  inCell: boolean,
-): NodeJSON[] {
-  const steps = diffSteps(left.map(blockKey), right.map(blockKey));
-  const segments = inCell
-    ? toSegments(left, right, steps)
-    : unanchorMovedIslands(toSegments(left, right, steps));
-  const out: NodeJSON[] = [];
-
-  const emitUnpaired = (node: NodeJSON, kind: "insert" | "delete") => {
-    if (inCell) {
-      const text = blockTextDeep(node);
-      if (text.trim() === "") {
-        out.push(node);
-        return;
-      }
-      const ref = tracker.next(kind === "delete" ? text : "");
-      out.push(withBlockId(markSubtreeInline(node, kind, ref)));
-      return;
-    }
-    out.push(markWholeBlock(node, kind, tracker));
-  };
-
+function unitsOf(segments: readonly Segment[], changes: Changes, fine: Fine): Unit[] {
+  const units: Unit[] = [];
   for (const segment of segments) {
     if (segment.kind === "equal") {
-      out.push(...segment.right);
+      units.push({
+        before: segment.before,
+        after: segment.nodes,
+        shown: segment.nodes,
+        changed: false,
+      });
       continue;
     }
     const { removed, added } = segment;
-    if (removed.length === 0) {
-      for (const node of added) emitUnpaired(node, "insert");
-      continue;
+    let old = 0;
+    let now = 0;
+    const alone = (oldTo: number, newTo: number) => {
+      const gone = removed.slice(old, oldTo);
+      const come = added.slice(now, newTo);
+      [old, now] = [oldTo, newTo];
+      if (gone.length + come.length === 0) return;
+      const shown = [...wholly(gone, "delete", changes), ...wholly(come, "insert", changes)];
+      units.push({ before: gone, after: come, shown, changed: true });
+    };
+    for (const [left, right] of pairsOf(removed, added)) {
+      alone(left, right);
+      const [was, is] = [removed[left] as NodeJSON, added[right] as NodeJSON];
+      [old, now] = [left + 1, right + 1];
+      const shown = contentKey(was) === contentKey(is) ? is : fine(was, is, changes);
+      units.push({
+        before: [was],
+        after: [is],
+        shown: shown ? [shown] : replaced([was], [is], changes),
+        changed: shown !== is,
+      });
     }
-    if (added.length === 0) {
-      for (const node of removed) emitUnpaired(node, "delete");
-      continue;
-    }
-    const pairs = pairHunkBlocks(removed, added);
-    let li = 0;
-    let ri = 0;
-    for (const [lIdx, rIdx] of pairs) {
-      while (li < lIdx) emitUnpaired(removed[li++] as NodeJSON, "delete");
-      while (ri < rIdx) emitUnpaired(added[ri++] as NodeJSON, "insert");
-      out.push(diffPairedBlock(removed[li++] as NodeJSON, added[ri++] as NodeJSON, tracker));
-    }
-    while (li < removed.length) emitUnpaired(removed[li++] as NodeJSON, "delete");
-    while (ri < added.length) emitUnpaired(added[ri++] as NodeJSON, "insert");
+    alone(removed.length, added.length);
   }
-  return out;
+  return units;
+}
+
+const diffInside = (before: NodeJSON, after: NodeJSON, changes: Changes, fine: Fine): NodeJSON => ({
+  ...after,
+  content: unitsOf(segmentsOf(before.content ?? [], after.content ?? []), changes, fine).flatMap(
+    (unit) => unit.shown,
+  ),
+});
+
+const fineItem: Fine = (before, after, changes) =>
+  shellKey(before) === shellKey(after) ? diffInside(before, after, changes, fineBlock) : null;
+
+const spansOf = (row: NodeJSON): string => JSON.stringify((row.content ?? []).map(shellKey));
+
+const fineRow: Fine = (before, after, changes) => {
+  if (shellKey(before) !== shellKey(after) || spansOf(before) !== spansOf(after)) return null;
+  const was = before.content ?? [];
+  return {
+    ...after,
+    content: (after.content ?? []).map((cell, at) => {
+      const old = was[at];
+      return !old || contentKey(old) === contentKey(cell)
+        ? cell
+        : diffInside(old, cell, changes, fineBlock);
+    }),
+  };
+};
+
+export const span = (cell: NodeJSON, name: "colspan" | "rowspan") =>
+  Number(cell.attrs?.[name] ?? 1);
+
+/** Whether its rows can come and go one by one: each as wide as the next, none held to another by a merged cell. */
+export function rowsApart(table: NodeJSON): number | null {
+  const widths = (table.content ?? []).map((row) => {
+    const cells = row.content ?? [];
+    return cells.some((cell) => span(cell, "rowspan") > 1)
+      ? -1
+      : cells.reduce((width, cell) => width + span(cell, "colspan"), 0);
+  });
+  const width = widths[0] ?? -1;
+  return width > 0 && widths.every((each) => each === width) ? width : null;
+}
+
+const fineTable: Fine = (before, after, changes) => {
+  if (shellKey(before) !== shellKey(after)) return null;
+  const width = rowsApart(before);
+  if (width !== null && width === rowsApart(after)) {
+    return diffInside(before, after, changes, fineRow);
+  }
+  const [was, is] = [before.content ?? [], after.content ?? []];
+  if (was.length !== is.length) return null;
+  const rows: NodeJSON[] = [];
+  for (const [at, row] of is.entries()) {
+    const shown = fineRow(was[at] as NodeJSON, row, changes);
+    if (!shown) return null;
+    rows.push(shown);
+  }
+  return { ...after, content: rows };
+};
+
+function fineBlock(before: NodeJSON, after: NodeJSON, changes: Changes): NodeJSON | null {
+  if (shellKey(before) !== shellKey(after)) return null;
+  if (TEXT_BLOCKS.has(after.type)) {
+    const alike = alikeness(before, after);
+    const content = diffWords(before.content ?? [], after.content ?? [], changes, alike);
+    return content && { ...after, content };
+  }
+  if (LIST_BLOCKS.has(after.type)) return diffInside(before, after, changes, fineItem);
+  if (after.type === "table") return fineTable(before, after, changes);
+  return null;
 }
 
 /**
- * Compares two versions of a Word Document into a redline's Blocks: unchanged paragraphs stay
- * untouched, modified paragraphs are diffed word-by-word, lists align item-by-item, and tables
- * keep their cells as cells with changes marked inside each cell.
+ * Two drafts' Blocks in stretches, each shown as draft 2 has it with what changed marked: words
+ * where only words differ, a list's items and a table's rows where only they do, and otherwise
+ * the whole Block taken out and put in.
  */
-export function buildRedlineBlocks(
-  earlier: WordRedlineVersionSource,
-  current: WordRedlineVersionSource,
-  currentAt: string,
-): BuiltRedline {
-  const tracker = createChangeTracker(currentAt);
-  const blocks = diffBlockSequences(sourceBlocks(earlier), sourceBlocks(current), tracker, false);
-  return {
-    blocks,
-    sources: current.kind === "package" ? current.structure.sources : new Map(),
-    changes: tracker.changes,
-    look: current.kind === "package" ? current.structure.look : null,
-    noteNumbering: current.kind === "package" ? current.structure.noteNumbering : null,
-    report: current.kind === "package" ? current.structure.report : null,
-  };
-}
+export const diffBlocks = (
+  before: readonly NodeJSON[],
+  after: readonly NodeJSON[],
+  changes: Changes,
+): Unit[] => unitsOf(segmentsOf(before, after), changes, fineBlock);

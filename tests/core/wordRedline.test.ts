@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
@@ -19,10 +19,9 @@ import {
   readProposalRef,
   resolveProposals,
 } from "../../src/shared/proposals";
-import { redlineChecksOf, redlineOf } from "../../src/shared/redline";
-import { checkingModel } from "../helpers/checks";
-import { setUpWithDocuments } from "../helpers/citations";
+import { redlineOf } from "../../src/shared/redline";
 import { createTempDataFolder, startCore } from "../helpers/core";
+import { changesOf, importDrafts } from "../helpers/redlines";
 import { NUMBERING, paragraph, table, wordFile } from "../helpers/word";
 
 interface Run {
@@ -534,87 +533,80 @@ describe("Word version redline (#1259)", () => {
     }
   });
 
-  test("Check the changes checks inserted sentences in one batch and excludes every version of the reviewed Document", async () => {
-    const salesClaim = "Like-for-like sales grew 4.1% in the third quarter.";
-    const cashClaim = "Free cash flow was £84m in the quarter.";
-    const marginClaim = "2.1 The Margin is 2.50% per annum.";
-    const model = checkingModel({
-      [salesClaim]: {
-        verdict: "contradicted",
-        quote: "Like-for-like sales grew 3.1% in the third quarter.",
-        says: "The Q3 results say like-for-like sales grew 3.1%, not 4.1%.",
-      },
-      [cashClaim]: {
-        verdict: "supported",
-        quote: "Free cash flow was £84m in the quarter.",
-        says: "The Q3 results confirm free cash flow was £84m.",
-      },
-      [marginClaim]: {
-        verdict: "unsupported",
-      },
-    });
-    const { core, documents } = await setUpWithDocuments(model, [
-      {
-        name: "Q3 Results.md",
-        contents:
-          "# Q3 Results\n\nLike-for-like sales grew 3.1% in the third quarter. Free cash flow was £84m in the quarter.\n",
-      },
-    ]);
-    const filesDir = await createTempDataFolder();
-    try {
-      const q3Doc = documents[0];
-      expect(q3Doc).toBeDefined();
-
-      const draft1 = wordFile({
-        body: [
-          paragraph("(A) Opening recital."),
-          paragraph("(B) Net debt was 3.1 times."),
-          paragraph("2.1 The Margin is 2.25% per annum."),
-        ].join(""),
-      });
-      const draft2 = wordFile({
-        body: [
-          paragraph(`(A) Opening recital. ${salesClaim}`),
-          paragraph(`(B) Net debt was 3.1 times. ${cashClaim}`),
-          paragraph(marginClaim),
-        ].join(""),
-      });
-
-      const { doc } = await importTwoDrafts(core, filesDir, null, draft1, draft2);
-      const { mind } = await core.compareWordVersions(doc.id);
-
-      const checkResult = await core.checkRedlineChanges({
-        requestId: "req-redline-1",
-        mindId: mind.id,
-      });
-      expect(checkResult).toMatchObject({ kind: "checked", total: 3 });
-
-      const ydoc = openYDoc((await core.openMind(mind.id)).state);
-      const state = redlineChecksOf(ydoc);
-      expect(state.checked).toBe(true);
-      expect(state.checking).toBeNull();
-      const entries = Object.values(state.results);
-      expect(entries).toHaveLength(3);
-
-      const sales = entries.find((e) => e.claim.includes("4.1%"));
-      expect(sales?.verdict).toBe("contradicted");
-      expect(sales?.evidence?.documentId).toBe(q3Doc?.id);
-
-      const cash = entries.find((e) => e.claim.includes("£84m"));
-      expect(cash?.verdict).toBe("supported");
-      expect(cash?.evidence?.documentId).toBe(q3Doc?.id);
-
-      const margin = entries.find((e) => e.claim.includes("2.50%"));
-      expect(margin?.verdict).toBe("unsupported");
-
-      // Neither draft 1 nor draft 2 of the reviewed Document may ever appear in the model's search results.
-      const toolText = JSON.stringify(
-        model.doStreamCalls.flatMap((call) => call.prompt.filter((m) => m.role === "tool")),
+  describe("a redline Note at the next start, after the app stopped without quitting", () => {
+    const rejectOne = async (core: Core, mindId: string) => {
+      const doc = openYDoc((await core.openMind(mindId)).state);
+      const before = Y.encodeStateVector(doc);
+      const [first] = changesOf(doc).keys();
+      doc.transact(() =>
+        resolveProposals(
+          doc.getXmlFragment(MIND_CONTENT_FIELD),
+          ({ id }) => id === first,
+          "reject",
+        ),
       );
-      expect(toolText).toContain('document=\\"Q3 Results\\"');
-      expect(toolText).not.toContain("Facility amendment");
-    } finally {
-      await core.close();
-    }
+      await core.applyMindUpdate(mindId, Y.encodeStateAsUpdate(doc, before));
+    };
+
+    test.each([
+      { what: "left untouched goes", change: async () => {}, kept: false },
+      {
+        what: "with one change decided stays",
+        change: rejectOne,
+        kept: true,
+      },
+      {
+        what: "named by the User stays",
+        change: (core: Core, mindId: string) => core.renameMind(mindId, "My review"),
+        kept: true,
+      },
+    ])("$what", async ({ change, kept }) => {
+      const dataDir = await createTempDataFolder();
+      const core = startCore(dataDir);
+      const draft = (rate: string) =>
+        wordFile({ body: paragraph(`Margin is ${rate}.`) + paragraph(`Fee is ${rate}.`) });
+      const { document } = await importDrafts(core, draft("2.25%"), draft("2.50%"));
+      const { mind } = await core.compareWordVersions(document.id);
+      await change(core, mind.id);
+
+      const stopped = await createTempDataFolder();
+      await cp(dataDir, stopped, { recursive: true });
+      core.close();
+      const next = startCore(stopped);
+      expect((await next.listMinds()).some((each) => each.id === mind.id)).toBe(kept);
+      next.close();
+    });
+  });
+
+  test("a change decided in a long redline as soon as it opens keeps the Note", async () => {
+    const core = startCore(await createTempDataFolder());
+    const draft = (paid: string) =>
+      wordFile({
+        body: Array.from({ length: 2_000 }, (_, at) =>
+          paragraph(
+            `Clause ${at} says that party ${at % 7} pays ${at === 3 ? paid : "ten"} pounds.`,
+          ),
+        ).join(""),
+      });
+    const { document } = await importDrafts(core, draft("ten"), draft("twenty"));
+    const { mind } = await core.compareWordVersions(document.id);
+    const doc = openYDoc((await core.openMind(mind.id)).state);
+    expect(doc.getXmlFragment(MIND_CONTENT_FIELD).length).toBe(2_000);
+    const opened = await core.changeLayout("main", {
+      type: "open",
+      item: { kind: "mind", mindId: mind.id },
+      where: { in: "group" },
+    });
+    const before = Y.encodeStateVector(doc);
+    doc.transact(() => {
+      resolveProposals(doc.getXmlFragment(MIND_CONTENT_FIELD), () => true, "accept");
+    });
+    await core.applyMindUpdate(mind.id, Y.encodeStateAsUpdate(doc, before));
+    const tab = opened.groups
+      .flatMap((group) => group.tabs)
+      .find(({ item }) => item.kind === "mind" && item.mindId === mind.id);
+    await core.changeLayout("main", { type: "close", tabId: tab?.id ?? "" });
+    expect((await core.listMinds()).some((each) => each.id === mind.id)).toBe(true);
+    core.close();
   });
 });

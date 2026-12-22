@@ -1,195 +1,166 @@
 import type { NodeJSON } from "../../shared/blockJson";
-import { splitWords } from "../proposals/diff";
+import { readWordAtom } from "../../shared/wordFiles";
+import { WORD_BLOCK_NODE } from "../api";
+import { diffSteps, splitWords } from "../proposals/diff";
+import { contentKey, LIST_BLOCKS, TEXT_BLOCKS } from "./content";
+import { ALIKE } from "./diffWords";
 
-const TEXT_BLOCKS = new Set(["paragraph", "heading"]);
-const LIST_BLOCKS = new Set(["bulletList", "orderedList"]);
-const PAIR_MIN_SIMILARITY = 0.25;
+/** Above this many pairs to weigh, each node takes the best match after the one before it. */
+const WEIGHED_PAIRS = 4_096;
 
-export function blockTextDeep(node: NodeJSON): string {
+function textIn(node: NodeJSON): string {
   if (node.type === "text") return node.text ?? "";
-  if (node.type === "hardBreak") return "\n";
-  if (!node.content) return "";
-  if (node.type === "tableRow") return node.content.map(blockTextDeep).join("\t");
-  if (node.type === "table" || LIST_BLOCKS.has(node.type)) {
-    return node.content.map(blockTextDeep).join("\n");
-  }
-  return node.content.map(blockTextDeep).join("");
+  if (node.type === WORD_BLOCK_NODE) return readWordAtom(node.attrs ?? {}).text;
+  return (node.content ?? []).map(textIn).join(node.content?.[0]?.type === "text" ? "" : " ");
 }
 
-export function familyOf(node: NodeJSON): string {
+/** Only nodes of one family are ever versions of each other. */
+function familyOf(node: NodeJSON): string {
   if (TEXT_BLOCKS.has(node.type)) return "text";
   if (LIST_BLOCKS.has(node.type)) return "list";
+  if (node.type === WORD_BLOCK_NODE) return `word:${readWordAtom(node.attrs ?? {}).kind}`;
   return node.type;
 }
 
-export function tokenSet(node: NodeJSON): Set<string> {
-  const words = splitWords(blockTextDeep(node))
-    .map((tok) => tok.trim().toLowerCase())
-    .filter((tok) => tok.length > 0);
-  return new Set(words);
+const wordsKept = new WeakMap<NodeJSON, ReadonlySet<string>>();
+
+function wordsOf(node: NodeJSON): ReadonlySet<string> {
+  let words = wordsKept.get(node);
+  if (!words) {
+    const all = splitWords(textIn(node)).map((word) => word.trim().toLowerCase());
+    words = new Set(all.filter((word) => word !== ""));
+    wordsKept.set(node, words);
+  }
+  return words;
 }
 
-export function diceSimilarity(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
-  if (a.size === 0 && b.size === 0) return 1;
-  if (a.size === 0 || b.size === 0) return 0;
+/** The share of their words two nodes have in common, from 0 to 1. */
+export function alikeness(a: NodeJSON, b: NodeJSON): number {
+  const [left, right] = [wordsOf(a), wordsOf(b)];
+  if (left.size === 0 && right.size === 0) return contentKey(a) === contentKey(b) ? 1 : 0;
   let shared = 0;
-  for (const token of a) if (b.has(token)) shared++;
-  return (2 * shared) / (a.size + b.size);
+  for (const word of left) if (right.has(word)) shared++;
+  return (2 * shared) / (left.size + right.size);
 }
 
-export function pairHunkBlocks(
-  removed: readonly NodeJSON[],
-  added: readonly NodeJSON[],
-): [number, number][] {
-  if (removed.length === 1 && added.length === 1) {
-    const l = removed[0] as NodeJSON;
-    const r = added[0] as NodeJSON;
-    const fam = familyOf(l);
-    if (fam === familyOf(r) && (fam === "text" || fam === "list" || fam === "table")) {
-      return [[0, 0]];
-    }
-    return [];
-  }
-  const n = removed.length;
-  const m = added.length;
-  const lTokens = removed.map(tokenSet);
-  const rTokens = added.map(tokenSet);
-  const scoreOf = (li: number, ri: number): number => {
-    const lFam = familyOf(removed[li] as NodeJSON);
-    if (lFam !== familyOf(added[ri] as NodeJSON)) return -1;
-    if (lFam !== "text" && lFam !== "list" && lFam !== "table") return -1;
-    const score = diceSimilarity(lTokens[li] as Set<string>, rTokens[ri] as Set<string>);
-    const min = lFam === "table" || lFam === "list" ? 0 : PAIR_MIN_SIMILARITY;
-    return score >= min ? score : -1;
+type Pair = [removed: number, added: number];
+
+/** Which removed nodes are which added ones changed, in order: the pairs with the most words in common. */
+export function pairsOf(removed: readonly NodeJSON[], added: readonly NodeJSON[]): Pair[] {
+  const scoreOf = (left: number, right: number): number => {
+    const [a, b] = [removed[left] as NodeJSON, added[right] as NodeJSON];
+    if (familyOf(a) !== familyOf(b)) return -1;
+    const score = alikeness(a, b);
+    return score >= ALIKE ? score : -1;
   };
-  if (n * m > 4_096) {
-    const pairs: [number, number][] = [];
-    let minR = 0;
-    for (let li = 0; li < n; li++) {
-      let bestR = -1;
-      let bestScore = -1;
-      for (let ri = minR; ri < m; ri++) {
-        const score = scoreOf(li, ri);
-        if (score > bestScore) {
-          bestScore = score;
-          bestR = ri;
-        }
-      }
-      if (bestR >= 0) {
-        pairs.push([li, bestR]);
-        minR = bestR + 1;
-      }
-    }
-    return pairs;
+  if (removed.length === 1 && added.length === 1) {
+    return familyOf(removed[0] as NodeJSON) === familyOf(added[0] as NodeJSON) ? [[0, 0]] : [];
   }
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let li = n - 1; li >= 0; li--) {
-    const row = dp[li] as number[];
-    const nextRow = dp[li + 1] as number[];
-    for (let ri = m - 1; ri >= 0; ri--) {
-      let best = Math.max(nextRow[ri] ?? 0, row[ri + 1] ?? 0);
-      const score = scoreOf(li, ri);
-      if (score >= 0) best = Math.max(best, score + 0.001 + (nextRow[ri + 1] ?? 0));
-      row[ri] = best;
+  return removed.length * added.length > WEIGHED_PAIRS
+    ? nearestPairs(removed.length, added.length, scoreOf)
+    : bestPairs(removed.length, added.length, scoreOf);
+}
+
+function nearestPairs(n: number, m: number, scoreOf: (l: number, r: number) => number): Pair[] {
+  const pairs: Pair[] = [];
+  let from = 0;
+  for (let left = 0; left < n; left++) {
+    let best = -1;
+    let bestScore = 0;
+    for (let right = from; right < Math.min(m, from + 64); right++) {
+      const score = scoreOf(left, right);
+      if (score > bestScore) [best, bestScore] = [right, score];
     }
-  }
-  const pairs: [number, number][] = [];
-  let li = 0;
-  let ri = 0;
-  while (li < n && ri < m) {
-    const score = scoreOf(li, ri);
-    const cur = dp[li]?.[ri] ?? 0;
-    if (score >= 0 && Math.abs(cur - (score + 0.001 + (dp[li + 1]?.[ri + 1] ?? 0))) < 1e-9) {
-      pairs.push([li, ri]);
-      li++;
-      ri++;
-    } else if ((dp[li + 1]?.[ri] ?? 0) >= (dp[li]?.[ri + 1] ?? 0)) {
-      li++;
-    } else {
-      ri++;
+    if (best >= 0) {
+      pairs.push([left, best]);
+      from = best + 1;
     }
   }
   return pairs;
 }
 
-function pairingWeight(removed: readonly NodeJSON[], added: readonly NodeJSON[]): number {
-  const pairs = pairHunkBlocks(removed, added);
-  if (pairs.length === 0) return 0;
-  let total = 0;
-  for (const [li, ri] of pairs) {
-    total += diceSimilarity(tokenSet(removed[li] as NodeJSON), tokenSet(added[ri] as NodeJSON));
-  }
-  return total;
-}
-
-export type DiffSegment =
-  | { kind: "equal"; left: NodeJSON[]; right: NodeJSON[] }
-  | { kind: "change"; removed: NodeJSON[]; added: NodeJSON[] };
-
-export function toSegments(
-  left: readonly NodeJSON[],
-  right: readonly NodeJSON[],
-  steps: readonly ("equal" | "delete" | "insert")[],
-): DiffSegment[] {
-  const segments: DiffSegment[] = [];
-  let x = 0;
-  let y = 0;
-  for (const step of steps) {
-    if (step === "equal") {
-      const l = left[x++];
-      const r = right[y++];
-      if (!l || !r) continue;
-      const prev = segments.at(-1);
-      if (prev?.kind === "equal") {
-        prev.left.push(l);
-        prev.right.push(r);
-      } else {
-        segments.push({ kind: "equal", left: [l], right: [r] });
-      }
-    } else {
-      const prev = segments.at(-1);
-      const seg: Extract<DiffSegment, { kind: "change" }> =
-        prev?.kind === "change" ? prev : { kind: "change", removed: [], added: [] };
-      if (prev !== seg) segments.push(seg);
-      if (step === "delete") {
-        const l = left[x++];
-        if (l) seg.removed.push(l);
-      } else {
-        const r = right[y++];
-        if (r) seg.added.push(r);
-      }
+function bestPairs(n: number, m: number, scoreOf: (l: number, r: number) => number): Pair[] {
+  const scores = Array.from({ length: n }, (_, l) =>
+    Array.from({ length: m }, (_, r) => scoreOf(l, r)),
+  );
+  const totals = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  const total = (l: number, r: number) => totals[l]?.[r] ?? 0;
+  const paired = (l: number, r: number) => {
+    const score = scores[l]?.[r] ?? -1;
+    return score < 0 ? -1 : score + total(l + 1, r + 1);
+  };
+  for (let l = n - 1; l >= 0; l--) {
+    for (let r = m - 1; r >= 0; r--) {
+      (totals[l] as number[])[r] = Math.max(total(l + 1, r), total(l, r + 1), paired(l, r));
     }
   }
-  return segments;
+  const pairs: Pair[] = [];
+  let l = 0;
+  let r = 0;
+  while (l < n && r < m) {
+    if (paired(l, r) === total(l, r)) pairs.push([l++, r++]);
+    else if (total(l + 1, r) >= total(l, r + 1)) l++;
+    else r++;
+  }
+  return pairs;
+}
+
+const weightOf = (removed: readonly NodeJSON[], added: readonly NodeJSON[]): number =>
+  pairsOf(removed, added).reduce(
+    (sum, [l, r]) => sum + alikeness(removed[l] as NodeJSON, added[r] as NodeJSON),
+    0,
+  );
+
+export type Segment =
+  | { kind: "equal"; nodes: NodeJSON[]; before: NodeJSON[] }
+  | { kind: "change"; removed: NodeJSON[]; added: NodeJSON[] };
+
+/** Two runs of nodes as stretches that hold the same (draft 2's nodes, and draft 1's) and stretches that changed. */
+export function segmentsOf(before: readonly NodeJSON[], after: readonly NodeJSON[]): Segment[] {
+  const segments: Segment[] = [];
+  let old = 0;
+  let now = 0;
+  for (const step of diffSteps(before.map(contentKey), after.map(contentKey))) {
+    const last = segments.at(-1);
+    if (step === "equal") {
+      const node = after[now++] as NodeJSON;
+      const was = before[old++] as NodeJSON;
+      if (last?.kind === "equal") {
+        last.nodes.push(node);
+        last.before.push(was);
+      } else segments.push({ kind: "equal", nodes: [node], before: [was] });
+      continue;
+    }
+    const change = last?.kind === "change" ? last : { kind: "change", removed: [], added: [] };
+    if (change !== last) segments.push(change as Segment);
+    const { removed, added } = change as Extract<Segment, { kind: "change" }>;
+    if (step === "delete") removed.push(before[old++] as NodeJSON);
+    else added.push(after[now++] as NodeJSON);
+  }
+  return withoutMovedIslands(segments);
 }
 
 /**
- * Demotes an exact-match island sandwiched between opposing change runs when cross-pairing scores
- * higher, so a moved paragraph stays marked as deleted/inserted instead of breaking alignment of
- * modified blocks around it.
+ * A node that only moved can sit, unchanged, between two stretches whose nodes are each other's
+ * versions: it is taken out and put in instead, where that lets more of them be compared.
  */
-export function unanchorMovedIslands(segments: DiffSegment[]): DiffSegment[] {
-  const out = [...segments];
-  let i = 1;
-  while (i < out.length - 1) {
-    const prev = out[i - 1];
-    const mid = out[i];
-    const next = out[i + 1];
-    if (prev?.kind === "change" && mid?.kind === "equal" && next?.kind === "change") {
-      const mergedRemoved = [...prev.removed, ...mid.left, ...next.removed];
-      const mergedAdded = [...prev.added, ...mid.right, ...next.added];
-      const keepScore =
-        pairingWeight(prev.removed, prev.added) +
-        mid.left.length +
-        pairingWeight(next.removed, next.added);
-      const mergeScore = pairingWeight(mergedRemoved, mergedAdded);
-      if (mergeScore > keepScore) {
-        out.splice(i - 1, 3, { kind: "change", removed: mergedRemoved, added: mergedAdded });
-        i = Math.max(1, i - 1);
-        continue;
-      }
+function withoutMovedIslands(segments: Segment[]): Segment[] {
+  const out: Segment[] = [];
+  for (const segment of segments) {
+    out.push(segment);
+    while (out.length >= 3) {
+      const [prev, island, next] = out.slice(-3);
+      if (prev?.kind !== "change" || island?.kind !== "equal" || next?.kind !== "change") break;
+      const removed = [...prev.removed, ...island.before, ...next.removed];
+      const added = [...prev.added, ...island.nodes, ...next.added];
+      if (removed.length * added.length > WEIGHED_PAIRS) break;
+      const kept =
+        weightOf(prev.removed, prev.added) +
+        island.nodes.length +
+        weightOf(next.removed, next.added);
+      if (weightOf(removed, added) <= kept) break;
+      out.splice(-3, 3, { kind: "change", removed, added });
     }
-    i++;
   }
   return out;
 }

@@ -20,7 +20,6 @@ export function apiChecks(
   | "checkSentences"
   | "cancelCheck"
   | "checkClaim"
-  | "checkRedlineChanges"
   | "chooseRecordCiteSource"
   | "checkItem"
   | "stopItemCheck"
@@ -76,7 +75,6 @@ export function apiChecks(
     jevChanged,
     lifetime,
     readFigureSchedule,
-    redlineChecker,
     skills,
     skillsChanged,
     suggestions,
@@ -101,11 +99,8 @@ export function apiChecks(
     cancelCheck: async (requestId) => {
       checkItems.cancel(requestId);
       checks.cancel(requestId);
-      redlineChecker.cancel(requestId);
     },
     checkClaim: (input) => inFlow("check-claim", () => checks.checkClaim(input)),
-    checkRedlineChanges: (input) =>
-      inFlow("check-against-documents", () => redlineChecker.checkRedlineChanges(input)),
     chooseRecordCiteSource: (input) =>
       inFlow("check-claim", () => checks.chooseRecordCiteSource(input)),
     checkItem: (input) => inFlow("verify", () => checkItems.checkItem(input)),

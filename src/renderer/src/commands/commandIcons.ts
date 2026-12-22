@@ -173,7 +173,6 @@ const ICONS: Partial<Record<CommandId, CommandIcon>> = {
   "document.openMind": MindLineIcon,
   "document.compareVersions": ColumnsIcon,
   "redline.compare": ColumnsIcon,
-  "redline.check": CircleCheckIcon,
   "document.openTab": NewTabLineIcon,
   "document.peek": EyeLineIcon,
   "document.readHiddenSheets": EyeLineIcon,

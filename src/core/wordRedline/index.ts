@@ -18,6 +18,7 @@ import { setWordLook } from "../../shared/wordLook";
 import { createElement } from "../answers/blocks";
 import {
   BLOCK_ID_ATTRIBUTE,
+  type CompareWordVersionsResult,
   DEFAULT_MIND_KIND,
   type Document,
   type DocumentVersionText,
@@ -25,17 +26,21 @@ import {
   type WordSource,
 } from "../api";
 import { WORD_LOOK_VERSION } from "../documents/formats/docxLook";
-import { InvalidInputError, NotFoundError } from "../errors";
+import { InvalidInputError, NotFoundError, TranslatableError } from "../errors";
 import type { Language } from "../language";
+import type { Logger } from "../logger";
 import type { MindContent } from "../mindContent";
 import type { createMinds } from "../minds";
 import type { Database } from "../storage";
 import { WORD_PACKAGES_FOLDER } from "../wordImports";
-import { type BuiltRedline, buildRedlineBlocks } from "./diffBlocks";
-import { readWordVersionSource } from "./versions";
-
-const BATCH_START = 200;
-const BATCH_MAX = 3200;
+import {
+  type BuiltRedline,
+  buildRedline,
+  buildTextRedline,
+  lookOfBoth,
+  RedlineNotRightError,
+} from "./build";
+import { readWordVersionSource, type WordRedlineVersionSource } from "./versions";
 
 export interface WordRedlinesOptions {
   db: Database;
@@ -51,34 +56,31 @@ export interface WordRedlinesOptions {
     mindId: string,
     options: { title: string; folderId: string | null; ignoreInitialWordPackage: boolean },
   ): void;
-  refreshUnchanged(mindId: string): void;
+  log: Logger;
   now(): string;
 }
 
-export interface CompareWordVersionsResult {
-  mind: Mind;
-  reused: boolean;
-}
+type PackageSource = Extract<WordRedlineVersionSource, { kind: "package" }>;
 
 function recordSources(
   doc: Y.Doc,
   element: Y.XmlElement,
-  sources: ReadonlyMap<string, WordSource>,
+  sources: ReadonlyMap<string, Omit<WordSource, "f">>,
+  prints: ReadonlyMap<string, string>,
 ): void {
   const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
   const source = typeof id === "string" ? sources.get(id) : undefined;
   if (typeof id === "string" && source) {
-    setWordSource(doc, id, { ...source, f: wordFingerprint(element) });
+    setWordSource(doc, id, { ...source, f: prints.get(id) ?? wordFingerprint(element) });
   }
   for (const child of element.toArray()) {
-    if (child instanceof Y.XmlElement) recordSources(doc, child, sources);
+    if (child instanceof Y.XmlElement) recordSources(doc, child, sources, prints);
   }
 }
 
 export function createWordRedlines(options: WordRedlinesOptions) {
   const { db, dataDir, content, minds } = options;
   const folder = join(dataDir, WORD_PACKAGES_FOLDER);
-  let closed = false;
 
   const keepPackage = async (sha256: string, bytes: Uint8Array) => {
     await mkdir(folder, { recursive: true });
@@ -136,32 +138,27 @@ export function createWordRedlines(options: WordRedlinesOptions) {
     return null;
   };
 
-  const writeRemainingBatches = async (
-    mindId: string,
-    built: BuiltRedline,
-    from: number,
-  ): Promise<void> => {
-    let done = from;
-    let size = BATCH_START * 2;
-    while (done < built.blocks.length) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      if (closed) return;
-      if (!db.get("SELECT 1 FROM minds WHERE id = ? AND deleted_at IS NULL", [mindId])) return;
-      const batch = built.blocks.slice(done, done + size);
-      size = Math.min(size * 2, BATCH_MAX);
-      const written = done;
-      content.edit(mindId, (blocks) => {
-        const doc = blocks.doc;
-        if (!doc) return;
-        const elements = batch.map(createElement);
-        blocks.insert(Math.min(written, blocks.length), elements);
-        for (const element of elements) recordSources(doc, element, built.sources);
-        if (built.report) {
-          recordWordImportProgress(doc, written + batch.length, built.blocks.length);
-        }
+  const build = async (
+    documentId: string,
+    earlier: WordRedlineVersionSource,
+    current: PackageSource,
+    currentAt: string,
+  ): Promise<BuiltRedline> => {
+    try {
+      if (earlier.kind === "package") {
+        return await buildRedline(earlier.structure, current.structure, currentAt);
+      }
+      const text = options.readVersionText(documentId, current.contentHash);
+      if (!text) throw new NotFoundError({ key: "error.redline.noEarlierVersion" });
+      return await buildTextRedline(earlier.pages, text.pages, current.structure, currentAt);
+    } catch (error) {
+      if (!(error instanceof RedlineNotRightError)) throw error;
+      options.log.error("word.redline.notRight", {
+        documentId,
+        blocks: error.kinds.join(", "),
+        text: earlier.kind === "text",
       });
-      options.refreshUnchanged(mindId);
-      done += batch.length;
+      throw new TranslatableError({ key: "error.redline.notRight" });
     }
   };
 
@@ -199,11 +196,12 @@ export function createWordRedlines(options: WordRedlinesOptions) {
         doc.contentHash,
         options.readVersionText,
       );
-      if (!earlier || !current) {
-        throw new NotFoundError({ key: "error.redline.noEarlierVersion" });
+      if (!earlier) throw new NotFoundError({ key: "error.redline.noEarlierVersion" });
+      if (current?.kind !== "package") {
+        throw new NotFoundError({ key: "error.redline.currentGone" });
       }
-
-      const built = buildRedlineBlocks(earlier, current, currentAt);
+      const { structure } = current;
+      const built = await build(doc.id, earlier, current, currentAt);
       const docName = displayName(doc);
       const lang = options.language();
       const baseTitle = translate(lang, "redline.noteTitle", {
@@ -212,8 +210,7 @@ export function createWordRedlines(options: WordRedlinesOptions) {
         to: currentDraftNumber,
       });
 
-      const hasPackage = current.kind === "package";
-      if (hasPackage) await keepPackage(current.contentHash, current.bytes);
+      await keepPackage(current.contentHash, current.bytes);
 
       const at = options.now();
       const folderId = options.folderOfDocument(doc.id);
@@ -225,25 +222,23 @@ export function createWordRedlines(options: WordRedlinesOptions) {
         const taken = existingTitles.map((row) => row.title.trim() || row.auto_title.trim());
         const title = numberedName(baseTitle, taken) ?? baseTitle;
         const made = minds.create({ title, kind: DEFAULT_MIND_KIND, folderId });
-        if (hasPackage) {
-          db.run(
-            `INSERT INTO word_packages (id, mind_id, sha256, file_name, size, document_id,
-               source_document_id, look_version, completed_at, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
-            [
-              randomUUID(),
-              made.id,
-              current.contentHash,
-              fileName,
-              current.bytes.byteLength,
-              doc.id,
-              WORD_LOOK_VERSION,
-              at,
-              at,
-              at,
-            ],
-          );
-        }
+        db.run(
+          `INSERT INTO word_packages (id, mind_id, sha256, file_name, size, document_id,
+             source_document_id, look_version, completed_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+          [
+            randomUUID(),
+            made.id,
+            current.contentHash,
+            fileName,
+            current.bytes.byteLength,
+            doc.id,
+            WORD_LOOK_VERSION,
+            at,
+            at,
+            at,
+          ],
+        );
         return made;
       });
 
@@ -256,55 +251,53 @@ export function createWordRedlines(options: WordRedlinesOptions) {
         currentDraft: currentDraftNumber,
         earlierAt,
         currentAt,
+        wordsOnly: earlier.kind === "text",
       };
-
-      const firstBatch = built.blocks.slice(0, BATCH_START);
       content.edit(mind.id, (blocks) => {
         const docY = blocks.doc;
         if (!docY) return;
         setRedline(docY, redlineInfo);
-        if (hasPackage && built.report) {
-          startWordImport(
-            docY,
-            {
-              name: fileName,
-              sha256: current.contentHash,
-              size: current.bytes.byteLength,
-              part: current.part,
-              documentId: doc.id,
-            },
-            "someone-else",
-            built.report,
-            built.blocks.length,
-          );
-          if (built.look) setWordLook(docY, built.look);
-          if (built.noteNumbering) setWordNoteNumbering(docY, built.noteNumbering);
-        }
-        for (const [reqId, req] of built.changes) recordProposalRequest(docY, reqId, req);
-        const elements = firstBatch.map(createElement);
+        startWordImport(
+          docY,
+          {
+            name: fileName,
+            sha256: current.contentHash,
+            size: current.bytes.byteLength,
+            part: current.part,
+            documentId: doc.id,
+          },
+          "someone-else",
+          structure.report,
+          built.blocks.length,
+        );
+        setWordLook(
+          docY,
+          earlier.kind === "package"
+            ? lookOfBoth(earlier.structure.look, structure.look)
+            : structure.look,
+        );
+        setWordNoteNumbering(docY, structure.noteNumbering);
+        for (const [id, change] of built.changes) recordProposalRequest(docY, id, change);
+        const elements = built.blocks.map(createElement);
         blocks.insert(0, elements);
-        for (const element of elements) recordSources(docY, element, built.sources);
-        if (hasPackage && built.report) {
-          recordWordImportProgress(docY, firstBatch.length, built.blocks.length);
+        for (const element of elements) {
+          recordSources(docY, element, structure.sources, built.prints);
         }
+        recordWordImportProgress(docY, built.blocks.length, built.blocks.length);
       });
+      if (structure.comments.length > 0) {
+        content.editComments(mind.id, (comments) => {
+          for (const comment of structure.comments) comments.set(comment.id, comment);
+        });
+      }
 
       options.watchUnchanged(mind.id, {
         title: mind.title,
         folderId: mind.folderId,
-        ignoreInitialWordPackage: hasPackage,
+        ignoreInitialWordPackage: true,
       });
-
-      if (firstBatch.length < built.blocks.length) {
-        void writeRemainingBatches(mind.id, built, firstBatch.length);
-      }
-
       options.mindsChanged();
       return { mind, reused: false };
-    },
-
-    close(): void {
-      closed = true;
     },
   };
 }

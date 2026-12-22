@@ -1,14 +1,11 @@
 import type { Document } from "../../../core/api";
-import { redlineOf } from "../../../shared/redline";
 import { core } from "../core";
-import { editorDoc } from "../editor/proposalReview";
-import { startRedlineCheck } from "../editor/RedlineCheckBar";
-import { translateNow } from "../i18n";
 import { useNotices } from "../notices";
-import { useReviewables, useReviewPanes } from "../reviewPane";
+import { useRequests } from "../requests";
+import { useReviewPanes } from "../reviewPane";
 import { useAppStore } from "../store";
 import type { Command, CommandContext } from "./registry";
-import { documentsOf, mindLiveShown, onlyOne } from "./targets";
+import { documentsOf, onlyOne } from "./targets";
 
 function selectedComparableDoc(ctx: CommandContext): Document | null {
   if (!onlyOne(ctx)) return null;
@@ -16,20 +13,6 @@ function selectedComparableDoc(ctx: CommandContext): Document | null {
   if (docs.length !== 1) return null;
   const doc = docs[0];
   return doc?.earlierWordVersion ? doc : null;
-}
-
-function anyComparableDoc(ctx: CommandContext): Document | null {
-  const direct = selectedComparableDoc(ctx);
-  if (direct) return direct;
-  return useAppStore.getState().documents.find((each) => each.earlierWordVersion != null) ?? null;
-}
-
-function activeRedlineMindId(ctx: CommandContext): string | null {
-  const mindId = onlyOne(ctx) ? mindLiveShown(ctx) : null;
-  if (!mindId) return null;
-  const held = useReviewables.getState()[mindId];
-  const doc = held && !held.editor.isDestroyed ? editorDoc(held.editor) : null;
-  return doc && redlineOf(doc) !== null ? mindId : null;
 }
 
 export async function openWordRedline(documentId: string): Promise<void> {
@@ -66,24 +49,13 @@ export const redlineCommands: readonly Command[] = [
     keywords: ["redline.keywords"],
     group: "main",
     reversible: true,
-    when: (ctx) => anyComparableDoc(ctx) !== null,
+    when: () => useAppStore.getState().documents.some((each) => each.earlierWordVersion != null),
+    // Its picker waits for the User's choice.
+    assistant: false,
     run: (ctx) => {
-      const doc = anyComparableDoc(ctx);
+      const doc = selectedComparableDoc(ctx);
       if (doc) return openWordRedline(doc.id);
-    },
-  },
-  {
-    id: "redline.check",
-    label: "redline.check",
-    keywords: ["redline.keywords"],
-    group: "main",
-    reversible: true,
-    when: (ctx) => activeRedlineMindId(ctx) !== null,
-    run: (ctx) => {
-      const mindId = activeRedlineMindId(ctx);
-      if (mindId) {
-        return startRedlineCheck(mindId, translateNow);
-      }
+      useRequests.getState().ask({ compareVersions: true });
     },
   },
 ];

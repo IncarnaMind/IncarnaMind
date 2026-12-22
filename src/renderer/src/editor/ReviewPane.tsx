@@ -10,6 +10,7 @@ import {
   useRef,
 } from "react";
 import type { ShortcutKeys } from "../../../shared/commands";
+import { redlineOf } from "../../../shared/redline";
 import { keysOn, pressed } from "../commands/keys";
 import {
   CheckLineIcon,
@@ -38,7 +39,6 @@ import {
   useReviewPanes,
 } from "../reviewPane";
 import { editorDoc, pendingIn } from "./proposalReview";
-import { RedlineCheckBar, useRedline } from "./RedlineCheckBar";
 import { ACCEPT_KEYS, REJECT_KEYS, ReviewCard, type ShownReviewItem } from "./ReviewCard";
 import {
   decideInPane,
@@ -94,7 +94,8 @@ export function ReviewPane({
 }) {
   const t = useT();
   const pane = useReviewPanes((state) => state.panes[mindId]);
-  const { info: redline, checks: redlineChecks } = useRedline(editorDoc(editor));
+  const doc = editorDoc(editor);
+  const redline = doc !== null && redlineOf(doc) !== null;
   const items = useEditorState({
     editor,
     selector: ({ editor: current }) => itemsOf(current).map(withoutPlace),
@@ -103,7 +104,7 @@ export function ReviewPane({
     () => items.filter((item) => item.kind === "change" && item.state === "waiting").length,
     [items],
   );
-  const showAuthorMenu = redline === null || items.some((item) => item.author !== null);
+  const showAuthorMenu = !redline || items.some((item) => item.author !== null);
   const filter = filterOf(pane, items);
   const who = authorShown(items, pane);
   const update = (patch: Partial<ReviewPaneState>) =>
@@ -247,7 +248,7 @@ export function ReviewPane({
       data-testid="review-pane"
       data-review-of={mindId}
       data-placement={over ? "over" : "beside"}
-      data-redline={redline !== null ? "" : undefined}
+      data-redline={redline || undefined}
       className={`review-pane ${over ? "review-pane--over" : ""}`}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing)
@@ -286,7 +287,6 @@ export function ReviewPane({
           <CloseLineIcon />
         </button>
       </div>
-      {redline !== null && <RedlineCheckBar mindId={mindId} checks={redlineChecks} />}
       {shown.length === 0 ? (
         <p data-testid="review-empty" className="review-pane-empty">
           {t("review.empty")}
@@ -303,8 +303,7 @@ export function ReviewPane({
             <ReviewCard
               key={item.id}
               item={item}
-              check={redlineChecks.results[item.id] ?? null}
-              hideAuthor={redline !== null && item.author === null}
+              hideAuthor={redline && item.author === null}
               selected={item.id === selected}
               tabbable={selected ? item.id === selected : index === 0}
               onSelect={() => selectCard(editor, mindId, item.id, { scroll: true })}

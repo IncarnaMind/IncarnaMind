@@ -149,21 +149,6 @@ export type CheckContradictionsResult =
   | ({ kind: "checked" } & ContradictionCheckOutcome)
   | Exclude<CheckSentencesResult, { kind: "checked" | "waiting" | "own-ai-problem" }>;
 
-/** What `checkRedlineChanges` takes (#1259). */
-export interface CheckRedlineInput {
-  requestId: string;
-  mindId: string;
-  model?: ChatModelChoice;
-}
-
-/** What `checkRedlineChanges` did (#1259). */
-export type CheckRedlineResult =
-  | { kind: "checked"; checked: number; total: number }
-  | Exclude<
-      CheckSentencesResult,
-      { kind: "checked" | "waiting" | "own-ai-problem" | "no-folder" | "only-cited" }
-    >;
-
 /** What `checkMind` would send, before it sends anything, so a cloud model's estimate can show first. */
 export type MindCheckPlan =
   | {

@@ -1,10 +1,8 @@
 import { isMacOS } from "@tiptap/core";
-import type { RedlineChangeCheck } from "../../../shared/redline";
 import { keysHere } from "../commands/keymap";
 import { CheckLineIcon, CloseLineIcon } from "../components/icons";
 import { buttonStyle } from "../components/ui";
 import { useLanguage, useT } from "../i18n";
-import { RedlineCardWhy, RedlineVerdictGlyph } from "./RedlineCheckBar";
 import { type ChangeItem, type ExcerptPart, initialsOf, madeByLine } from "./theirChanges";
 import { withKeys } from "./withShortcut";
 
@@ -42,7 +40,6 @@ const spoken = (parts: readonly ExcerptPart[], kind: ExcerptPart["kind"]) =>
 
 export function ReviewCard({
   item,
-  check,
   hideAuthor,
   selected,
   tabbable,
@@ -50,7 +47,6 @@ export function ReviewCard({
   onDecide,
 }: {
   item: ShownReviewItem;
-  check: RedlineChangeCheck | null;
   hideAuthor: boolean;
   selected: boolean;
   tabbable: boolean;
@@ -118,7 +114,7 @@ export function ReviewCard({
                 {item.clause}
               </b>
             )}
-            {status ? (
+            {status && (
               <span
                 data-testid="review-status"
                 title={item.state === "kept" ? t("review.kept.why") : undefined}
@@ -128,12 +124,6 @@ export function ReviewCard({
                 {item.state === "rejected" && <CloseLineIcon />}
                 {status}
               </span>
-            ) : (
-              check && (
-                <span className="review-card-status">
-                  <RedlineVerdictGlyph check={check} />
-                </span>
-              )
             )}
           </span>
           {wordless ? (
@@ -145,7 +135,6 @@ export function ReviewCard({
           )}
         </span>
       </button>
-      {selected && check && <RedlineCardWhy check={check} />}
       {selected && item.state === "waiting" && (
         <div className="review-card-actions">
           <button

@@ -19,6 +19,8 @@ export interface LeftEmptyParts {
   recentlyDeleted: { restore(refs: unknown): unknown; deletePermanently(refs: unknown): unknown };
   /** Deletes a Note into Recently deleted, as Delete does. */
   removeMind(mindId: string, at: string, clearFiles: boolean): unknown;
+  /** Keeps the redline Notes still as they were made, for a start after the app stopped without quitting. */
+  unchanged: { read(): unknown; write(notes: Record<string, WatchedNote>): void };
   now(): string;
 }
 
@@ -41,7 +43,7 @@ function outsideBlocks(blocks: Y.XmlFragment): string {
   return entries.sort().join("\n");
 }
 
-interface WatchedNote {
+export interface WatchedNote {
   folderId: string | null;
   outside: string;
   /** Set for a redline Note discarded if closed without any change (#1259, #1337). */
@@ -51,6 +53,13 @@ interface WatchedNote {
     ignoreInitialWordPackage: boolean;
   };
 }
+
+const isWatched = (value: unknown): value is WatchedNote =>
+  isRecord(value) &&
+  typeof value.outside === "string" &&
+  isRecord(value.unchanged) &&
+  typeof value.unchanged.title === "string" &&
+  typeof value.unchanged.fingerprint === "string";
 
 /**
  * Notes made by New note that are still as they were made when their last tab closes: discarded,
@@ -74,6 +83,18 @@ export function createLeftEmptyNotes(
 
   const held = (mindId: string) => [...inUse.values()].some((ids) => ids.has(mindId));
 
+  const keepUnchanged = () => {
+    const notes = [...made].filter(([mindId, as]) => as.unchanged && !held(mindId));
+    parts.unchanged.write(Object.fromEntries(notes));
+  };
+
+  const bringBack = (mindId: string, as: WatchedNote) => {
+    parts.recentlyDeleted.restore([{ kind: "mind", id: mindId }]);
+    discarded.delete(mindId);
+    made.set(mindId, as);
+    if (as.unchanged) keepUnchanged();
+  };
+
   const leftEmpty = (mindId: string): boolean => {
     const as = made.get(mindId);
     const row = parts.db.get<{ title: string; auto_title: string; folder_id: string | null }>(
@@ -81,32 +102,10 @@ export function createLeftEmptyNotes(
       [mindId],
     );
     if (!as || !row) return false;
-    if (as.unchanged) {
-      if (row.title !== as.unchanged.title || row.folder_id !== as.folderId) return false;
-      if (
-        held(mindId) ||
-        noteUsedInStore(parts.db, mindId, {
-          ignoreInitialWordPackage: as.unchanged.ignoreInitialWordPackage,
-        })
-      ) {
-        return false;
-      }
-      if (conversations().choiceWaits(mindId)) return false;
-      if (
-        conversations()
-          .noteDrafts()
-          .some((draft) => draft.mindId === mindId)
-      )
-        return false;
-      return parts.content.peek(
-        mindId,
-        (blocks) =>
-          fingerprintOfBlocks(blocks) === as.unchanged?.fingerprint &&
-          outsideBlocks(blocks) === as.outside,
-      );
-    }
-    if (row.title !== "" || row.auto_title !== "" || row.folder_id !== as.folderId) return false;
-    if (held(mindId) || noteUsedInStore(parts.db, mindId)) return false;
+    const { unchanged } = as;
+    const named = unchanged ? row.title !== unchanged.title : row.title + row.auto_title !== "";
+    if (named || row.folder_id !== as.folderId) return false;
+    if (held(mindId) || noteUsedInStore(parts.db, mindId, unchanged)) return false;
     if (conversations().choiceWaits(mindId)) return false;
     if (
       conversations()
@@ -116,7 +115,10 @@ export function createLeftEmptyNotes(
       return false;
     return parts.content.peek(
       mindId,
-      (blocks) => holdsNothingAtAll(blocks) && outsideBlocks(blocks) === as.outside,
+      (blocks) =>
+        (unchanged
+          ? fingerprintOfBlocks(blocks) === unchanged.fingerprint
+          : holdsNothingAtAll(blocks)) && outsideBlocks(blocks) === as.outside,
     );
   };
 
@@ -126,6 +128,7 @@ export function createLeftEmptyNotes(
     if (!as || (!anyway && parts.layouts.shows(mindId))) return;
     const discard = leftEmpty(mindId);
     made.delete(mindId);
+    if (as.unchanged) keepUnchanged();
     if (!discard) return;
     const at = parts.now();
     parts.db.transaction(() => {
@@ -164,21 +167,7 @@ export function createLeftEmptyNotes(
           ignoreInitialWordPackage: options.ignoreInitialWordPackage,
         },
       });
-    },
-
-    /** Updates the watched baseline while initial batched blocks finish writing. */
-    refreshUnchanged(mindId: string): void {
-      const as = made.get(mindId);
-      if (!as?.unchanged) return;
-      const snap = parts.content.peek(mindId, (blocks) => ({
-        outside: outsideBlocks(blocks),
-        fingerprint: fingerprintOfBlocks(blocks),
-      }));
-      made.set(mindId, {
-        ...as,
-        outside: snap.outside,
-        unchanged: { ...as.unchanged, fingerprint: snap.fingerprint },
-      });
+      keepUnchanged();
     },
 
     /**
@@ -188,9 +177,7 @@ export function createLeftEmptyNotes(
     reopen(mindId: string): boolean {
       const as = discarded.get(mindId);
       if (!as) return false;
-      parts.recentlyDeleted.restore([{ kind: "mind", id: mindId }]);
-      discarded.delete(mindId);
-      made.set(mindId, as);
+      bringBack(mindId, as);
       return true;
     },
 
@@ -202,9 +189,7 @@ export function createLeftEmptyNotes(
     written(mindId: string): string {
       const as = discarded.get(mindId);
       if (!as) return mindId;
-      parts.recentlyDeleted.restore([{ kind: "mind", id: mindId }]);
-      discarded.delete(mindId);
-      made.set(mindId, as);
+      bringBack(mindId, as);
       queueMicrotask(() => {
         try {
           settle(mindId, false);
@@ -219,6 +204,7 @@ export function createLeftEmptyNotes(
     /** The Notes whose box holds words or a choice for the next Question, in a window. */
     setInUse(windowId: unknown, mindIds: unknown): void {
       inUse.set(parseWindowId(windowId), new Set(parseIds(mindIds, "The Notes in use")));
+      if ([...made.values()].some((as) => as.unchanged)) keepUnchanged();
     },
 
     /**
@@ -227,7 +213,12 @@ export function createLeftEmptyNotes(
      * is settled.
      */
     closed(before: ReadonlyMap<string, boolean>, after: ReadonlyMap<string, boolean>): void {
-      for (const [mindId, pinned] of after) if (pinned) made.delete(mindId);
+      for (const [mindId, pinned] of after) {
+        if (pinned && made.get(mindId)?.unchanged) {
+          made.delete(mindId);
+          keepUnchanged();
+        } else if (pinned) made.delete(mindId);
+      }
       for (const mindId of before.keys()) if (!after.has(mindId)) settle(mindId, false);
     },
 
@@ -238,9 +229,19 @@ export function createLeftEmptyNotes(
       inUse.delete(windowId);
     },
 
-    /** At start: those discarded before are purged, as Delete permanently does. */
+    /**
+     * At start: a redline Note left as it was made when the app stopped goes, and those discarded
+     * before are purged, as Delete permanently does.
+     */
     purge(): void {
       try {
+        const notes = parts.unchanged.read();
+        if (isRecord(notes)) {
+          for (const [mindId, as] of Object.entries(notes)) {
+            if (isWatched(as)) made.set(mindId, as);
+          }
+          for (const mindId of [...made.keys()]) settle(mindId, true);
+        }
         const ids = parts.minds.discardedIds();
         if (ids.length > 0) {
           parts.recentlyDeleted.deletePermanently(ids.map((id) => ({ kind: "mind", id })));

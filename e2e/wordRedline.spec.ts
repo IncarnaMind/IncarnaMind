@@ -19,16 +19,15 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
 
 /*
  * Word version redline (#1259): comparing two versions of a Word Document opens a redline Note
  * whose first line names both versions and their saved times, shows unchanged paragraphs cleanly,
- * keeps table cells as cells, lists changes in the Changes pane with All / Unresolved, runs
- * Check the changes against other Documents (never the reviewed Document), supports Accept /
- * Reject + Undo + ⌘K Accept all / Reject all, works in English and Simplified Chinese, and
- * discards an untouched redline Note when its tab closes (#1337).
+ * keeps table cells as cells, lists changes in the Changes pane with All / Unresolved, supports
+ * Accept / Reject + Undo + ⌘K Accept all / Reject all, works in English and Simplified Chinese,
+ * and discards an untouched redline Note when its tab closes (#1337). ⌘K asks which Document's
+ * versions to compare when none is chosen.
  * Set INCARNAMIND_SCREENSHOTS to a folder to also save stills at 1440px and 900px, light and dark,
  * English and Simplified Chinese.
  */
@@ -158,13 +157,12 @@ test.afterEach(async () => {
   await removeDataFolder(files);
 });
 
-test("compares two Word versions as a redline, checks changes against other Documents, supports Accept/Reject/Undo and ⌘K, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+test("compares two Word versions as a redline, supports Accept/Reject/Undo and ⌘K, in English and Chinese", async () => {
+  const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
 
-  // Add another Document that contradicts one inserted claim and supports another.
+  // Another Document, with no earlier version: never offered to compare.
   const q3Path = join(files, "Q3 Results.md");
   await writeFile(
     q3Path,
@@ -233,7 +231,7 @@ test("compares two Word versions as a redline, checks changes against other Docu
   await expect(cleanCell).toBeVisible();
   await expect(cleanCell.locator("del, ins")).toHaveCount(0);
 
-  // Changes pane is open beside the page with All / Unresolved, count, no author filter, and Check button.
+  // Changes pane is open beside the page with All / Unresolved, count, and no author filter.
   const pane = window.getByTestId("review-pane");
   await expect(pane).toHaveAttribute("data-placement", "beside");
   await expect(pane.getByTestId("review-author-menu")).toHaveCount(0);
@@ -242,20 +240,9 @@ test("compares two Word versions as a redline, checks changes against other Docu
   expect(initialCount).toBeGreaterThanOrEqual(6);
   await expect(pane.getByTestId("redline-remaining")).toHaveText(`${initialCount} to review`);
 
-  // "Check the changes" runs on demand, flags the contradicted claim against Q3 Results,
-  // and never cites Facility amendment itself.
-  await pointAndClick(window, pane.getByTestId("redline-check-button"));
-  await expect(pane.getByTestId("redline-check-done")).toBeVisible({ timeout: 20_000 });
-  await expect(pane.getByTestId("redline-count-contradicted")).toContainText("≠");
-
-  // Select the contradicted card (4.1% sales growth).
-  const contraCard = cards.filter({ hasText: "4.1%" }).first();
-  await pointAndClick(window, contraCard.locator("[data-review-id]"));
-  await expect(contraCard).toHaveAttribute("data-selected", "true");
-  const why = contraCard.getByTestId("redline-card-why");
-  await expect(why).toBeVisible();
-  await expect(why).not.toContainText("Facility amendment");
-  await expect(contraCard.getByTestId("redline-open-evidence")).toHaveText("Open");
+  const salesCard = cards.filter({ hasText: "4.1%" }).first();
+  await pointAndClick(window, salesCard.locator("[data-review-id]"));
+  await expect(salesCard).toHaveAttribute("data-selected", "true");
 
   // Capture stills at 1440px and 900px, light and dark, English and Chinese when requested.
   if (SCREENSHOTS) {
@@ -282,36 +269,28 @@ test("compares two Word versions as a redline, checks changes against other Docu
 
     await setWindowSize(app, window, 1440, 900);
     await expect(pane).toHaveAttribute("data-placement", "beside");
-    await pointAndClick(window, contraCard.locator("[data-review-id]"));
+    await pointAndClick(window, salesCard.locator("[data-review-id]"));
   }
 
-  // "Open" opens Q3 Results beside the redline.
-  await pointAndClick(window, contraCard.getByTestId("redline-open-evidence"));
-  await expect(window.getByTestId("viewer-title")).toHaveText("Q3 Results");
-  const viewerTab = window.getByTestId("document-tab").filter({ hasText: "Q3 Results" });
-  await viewerTab.hover();
-  await viewerTab.locator("..").getByTestId("tab-close").click();
-  await expect(window.getByTestId("viewer")).toHaveCount(0);
-
   // Accept acts at once, stays in All as Accepted, leaves Unresolved, and ⌘Z brings it back.
-  await pointAndClick(window, contraCard.locator("[data-review-id]"));
-  await pointAndClick(window, contraCard.getByTestId("review-accept"));
-  await expect(contraCard).toHaveAttribute("data-state", "accepted");
-  await expect(contraCard.getByTestId("review-status")).toHaveText("Accepted");
+  await pointAndClick(window, salesCard.locator("[data-review-id]"));
+  await pointAndClick(window, salesCard.getByTestId("review-accept"));
+  await expect(salesCard).toHaveAttribute("data-state", "accepted");
+  await expect(salesCard.getByTestId("review-status")).toHaveText("Accepted");
   await pointAndClick(window, pane.getByTestId("review-filter-unresolved").locator(".."));
   await expect(cards).toHaveCount(initialCount - 1);
   await pointAndClick(window, pane.getByTestId("review-filter-all").locator(".."));
   await expect(cards).toHaveCount(initialCount);
 
   await window.keyboard.press("ControlOrMeta+z");
-  await expect(contraCard).toHaveAttribute("data-state", "waiting");
+  await expect(salesCard).toHaveAttribute("data-state", "waiting");
 
   // Reject acts at once and ⌘Z brings it back.
-  await pointAndClick(window, contraCard.locator("[data-review-id]"));
-  await pointAndClick(window, contraCard.getByTestId("review-reject"));
-  await expect(contraCard).toHaveAttribute("data-state", "rejected");
+  await pointAndClick(window, salesCard.locator("[data-review-id]"));
+  await pointAndClick(window, salesCard.getByTestId("review-reject"));
+  await expect(salesCard).toHaveAttribute("data-state", "rejected");
   await window.keyboard.press("ControlOrMeta+z");
-  await expect(contraCard).toHaveAttribute("data-state", "waiting");
+  await expect(salesCard).toHaveAttribute("data-state", "waiting");
 
   // Simplified Chinese labels in header, pane, ⌘K, and Document menu.
   await setLanguage(window, "zh-CN");
@@ -323,10 +302,17 @@ test("compares two Word versions as a redline, checks changes against other Docu
   await window.keyboard.press("ControlOrMeta+k");
   await expect(window.getByTestId("palette-search")).toBeFocused();
   await window.keyboard.type("比较两个版本");
-  await expect(window.getByTestId("palette-item").filter({ hasText: "比较两个版本…" })).toHaveCount(
-    1,
+  await pointAndClick(
+    window,
+    window.getByTestId("palette-item").filter({ hasText: "比较两个版本…" }),
   );
+  const picker = window.getByTestId("compare-versions-picker");
+  await expect(picker).toContainText("比较 Word 文档的两个版本");
+  await expect(picker.getByTestId("compare-versions-option")).toHaveCount(1);
+  await expect(picker.getByTestId("compare-versions-option")).toContainText("第 1 稿 → 第 2 稿");
+  await screenshot(window, "redline-picker-1440-light-zh");
   await window.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
 
   // Back to English: ⌘K Accept all and Reject all work from the pane.
   await setLanguage(window, "en");
@@ -358,13 +344,20 @@ test("compares two Word versions as a redline, checks changes against other Docu
   await redlineTab.hover();
   await redlineTab.locator("..").getByTestId("tab-close").click();
 
-  await openAll(window);
-  const row3 = documentInAll(window, "Facility amendment");
-  await openDocumentMenu(row3);
+  await window.keyboard.press("ControlOrMeta+k");
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type("Compare two versions");
   await pointAndClick(
     window,
-    row3.getByTestId("document-file-actions").getByTestId("document.compareVersions"),
+    window.getByTestId("palette-item").filter({ hasText: "Compare two versions…" }),
   );
+  await expect(picker.getByTestId("compare-versions-search")).toBeFocused();
+  await window.keyboard.type("facility");
+  await expect(picker.getByTestId("compare-versions-option")).toHaveText(
+    "Facility amendmentdraft 1 → draft 2",
+  );
+  await screenshot(window, "redline-picker-1440-light-en");
+  await window.keyboard.press("Enter");
   await expect(window.getByTestId("mind-pane")).toHaveAttribute("data-mind-id", firstMindId ?? "");
 
   await app.close();

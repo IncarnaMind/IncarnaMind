@@ -1,3 +1,4 @@
+import { silentLogger } from "../activityLog";
 import { locateQuote, matchingOf, recheckCitation } from "../answers/citations";
 import { addCitedUnits, type CitedUnits } from "../answers/citedVersions";
 import { InvalidInputError, isRecord } from "../errors";
@@ -9,8 +10,9 @@ import { parseCreateMindInput } from "../minds";
 import { ollamaBaseUrl } from "../providers/kinds";
 import { createLocalServers } from "../providers/localServers";
 import { createWordRedlines } from "../wordRedline";
-import { createRedlineChecker } from "../wordRedline/checkChanges";
 import type { Stage19 } from "./setupPrivacyTraffic";
+
+const UNCHANGED_NOTES_KEY = "notes.unchanged";
 
 export function setupStartup(ctx: Stage19) {
   const {
@@ -60,7 +62,22 @@ export function setupStartup(ctx: Stage19) {
     leftEmpty: () => leftEmptyNotes,
   });
   bind({ layouts });
-  const parts = { db, content, minds, layouts, recentlyDeleted, removeMind, now };
+  const parts = {
+    db,
+    content,
+    minds,
+    layouts,
+    recentlyDeleted,
+    removeMind,
+    unchanged: {
+      read: () => settings.readDeviceValue(UNCHANGED_NOTES_KEY),
+      write: (notes: object) =>
+        Object.keys(notes).length > 0
+          ? settings.writeDeviceValue(UNCHANGED_NOTES_KEY, notes)
+          : settings.deleteDeviceValue(UNCHANGED_NOTES_KEY),
+    },
+    now,
+  };
   const leftEmptyNotes = createLeftEmptyNotes(parts, () => late.ownAiConversations);
   const wordRedlines = createWordRedlines({
     db,
@@ -74,23 +91,8 @@ export function setupStartup(ctx: Stage19) {
     language: () => settings.get().language,
     mindsChanged,
     watchUnchanged: (mindId, opts) => leftEmptyNotes.watchUnchanged(mindId, opts),
-    refreshUnchanged: (mindId) => leftEmptyNotes.refreshUnchanged(mindId),
+    log: adapters.log ?? silentLogger,
     now,
-  });
-  const redlineChecker = createRedlineChecker({
-    content,
-    requireMind: (mindId) => void minds.get(mindId),
-    mindFolder: (mindId) => minds.get(mindId).folderId,
-    searchedScope: ctx.searchedScope,
-    scopeDocuments: ctx.scopeDocuments,
-    searchableCount: (ids) => documents.searchableCount(ids ?? undefined),
-    isCloudModel: async (model) => {
-      const choice = model ?? settings.get().user.chatModel;
-      if (!choice) return false;
-      return ctx.chat.defaultService() !== null || choice.providerId !== "local";
-    },
-    checkClaim: (input, signal) => checks.checkClaim(input, signal),
-    now: () => new Date(now()),
   });
   // The example Mind: its Citations are checked once its Documents have been read.
   const examples = createExamples({
@@ -194,7 +196,6 @@ export function setupStartup(ctx: Stage19) {
     localServers,
     ollamaInstalled,
     ollamaUrl,
-    redlineChecker,
     wordRedlines,
   };
 }

@@ -40,7 +40,7 @@ export function RedlineHeader({ doc }: { doc: Y.Doc }) {
   const toDate = formatDateTime(info.currentAt, language);
   return (
     <p className="mind-redline-line" data-testid="redline-header-line">
-      {t("redline.headerLine", {
+      {t(info.wordsOnly ? "redline.headerLine.wordsOnly" : "redline.headerLine", {
         from: info.earlierDraft,
         fromDate,
         to: info.currentDraft,

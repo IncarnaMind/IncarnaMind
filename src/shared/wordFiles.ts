@@ -247,10 +247,15 @@ export function observeWordFile(doc: Y.Doc, listener: () => void): () => void {
  * Attributes that don't change what a node is: its id, whether Questions read it, a Proposal on
  * it, its Word look (given later to earlier imports, which mustn't count as an edit).
  */
-const NOT_CONTENT = new Set(["id", "includeInContext", PROPOSAL_ATTRIBUTE, WORD_LOOK_ATTRIBUTE]);
-const NOT_TEXT_CONTENT = new Set([WORD_RUN_MARK, WORD_TAB_MARK]);
+export const NOT_CONTENT = new Set([
+  "id",
+  "includeInContext",
+  PROPOSAL_ATTRIBUTE,
+  WORD_LOOK_ATTRIBUTE,
+]);
+export const NOT_TEXT_CONTENT = new Set([WORD_RUN_MARK, WORD_TAB_MARK]);
 /** Mark attributes that are how a link opens, not where it leads. */
-const NOT_MARK_CONTENT = new Set(["target", "rel", "class"]);
+export const NOT_MARK_CONTENT = new Set(["target", "rel", "class"]);
 
 /** A value with its keys sorted and its empty ones left out, for hashing. */
 export function sorted(value: unknown, skip: ReadonlySet<string> = new Set()): unknown {
