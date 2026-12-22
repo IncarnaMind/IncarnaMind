@@ -99,6 +99,7 @@ export interface AccessStage3 extends AccessStage2 {
   >["formatPassageWindow"];
   readonly asResult: ReturnType<typeof createPassageWindowFormatter>["asResult"];
   readonly batchWindowFor: ReturnType<typeof createPassageWindowFormatter>["batchWindowFor"];
+  readonly locationOf: ReturnType<typeof createPassageWindowFormatter>["locationOf"];
   readonly heldTasks: Map<string, string>;
   readonly lastDirectTaskByMind: Map<string, string>;
   readonly connection: string;

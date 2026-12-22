@@ -13,6 +13,7 @@ import {
   type DiversePassageCandidate,
   selectSearchedCheckPassages,
 } from "./diversePassages";
+import { fromHeading, type PassageStatements } from "./passageStatements";
 import { type SentencePassages, searchTextForSentence } from "./preloadCheckPassages";
 import {
   passageHoldsRow,
@@ -28,12 +29,7 @@ import {
   figureQueryOf,
   shortenedPassagesOf,
 } from "./workbookFigurePassages";
-import {
-  DEEPER_SEARCH_PARAMETERS,
-  otherFigureFinder,
-  otherFigurePassages,
-  PassageStatements,
-} from "./workbookOtherFigures";
+import { otherFigureFinder, otherFigurePassages, rowPassages } from "./workbookOtherFigures";
 import { hasWorkbookCells } from "./workbookPageSize";
 
 export { stripCiteMarkers, workbookPassagesCoverCell };
@@ -41,6 +37,8 @@ export { stripCiteMarkers, workbookPassagesCoverCell };
 export interface PassageWindowSpan {
   readonly start: number;
   readonly end: number;
+  /** Given for another figure than its cell's (#4232): trimming a page passes over it. */
+  readonly correcting?: boolean;
   format(start: number, end: number): AgentPassage;
 }
 
@@ -54,6 +52,7 @@ export interface WorkbookSentencePassages extends SentencePassages {
 
 export interface WorkbookPassageCandidate extends DiversePassageCandidate {
   readonly passageId: string;
+  readonly contentHash?: string;
 }
 
 export interface FormattedPassageWithSpan {
@@ -77,6 +76,12 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
     readonly end: number;
     readonly location?: string | null;
   };
+  /** Where `quote` of the Passage is, as `windowFor` gives it. */
+  locationOf(passage: P, quote: string): string | null | undefined;
+  /** Every Passage of a Document as it is now, in reading order. */
+  passagesOf(documentId: string): readonly P[];
+  /** What a run's earlier pages read. */
+  readonly statements: PassageStatements<P>;
   refreshScope(): {
     readonly inScope: ReadonlySet<string>;
     formatWindow(
@@ -194,7 +199,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     params: typeof CHECK_PASSAGE_SEARCH_PARAMETERS,
   ): Promise<readonly P[]> => {
     if (deps.scope.length === 0 || query === "") return [];
-    const key = `${params.candidates}:${params.maxWindowsPerDocument}:${query}`;
+    const key = `${params.candidates}:${query}`;
     const cached = byQuery.get(key);
     if (cached !== undefined) return cached;
     turnStarted = await yieldTurnIfLong(turnStarted);
@@ -213,18 +218,21 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     foundByForm.push(await searched(query, FIGURE_SEARCH_PARAMETERS));
   }
 
-  const otherFigureIn = sentences.map((sentence) =>
-    sentence.cell ? otherFigureFinder(sentence) : null,
+  const { statements } = deps;
+  statements.trim();
+  const finders = sentences.map((sentence) =>
+    sentence.cell
+      ? otherFigureFinder(sentence, deps.frameById.get(sentence.frame ?? Number.NaN))
+      : null,
   );
-  const foundDeeper: (readonly P[])[] = [];
-  for (const [at, query] of queries.entries())
-    foundDeeper.push(otherFigureIn[at] ? await searched(query, DEEPER_SEARCH_PARAMETERS) : []);
+  const named = await rowPassages(finders, found.map(byRank), deps, async () => {
+    turnStarted = await yieldTurnIfLong(turnStarted);
+  });
 
   await yieldTurnIfLong(turnStarted);
   const state = deps.refreshScope();
   const ofCitations = state.resolveCited(sentences);
   const resolved: WorkbookSentencePassages[] = [];
-  const statements = new PassageStatements();
   for (let at = 0; at < sentences.length; at += 1) {
     const sentence = sentences[at];
     if (!sentence) continue;
@@ -247,7 +255,8 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
         span: {
           start: win.start,
           end: win.end,
-          format: (start, end) => format(passage, { start, end }),
+          format: (start, end) =>
+            format(passage, { start: fromHeading(statements.of(passage), start), end }),
         },
       };
     };
@@ -276,18 +285,24 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     }
     const selected = selectPassagesForWorkbookCell(sentence, formatted);
     const correcting = otherFigurePassages(
-      otherFigureIn[at] ?? null,
-      [...byRank(inScopeCandidates), ...byRank(foundDeeper[at] ?? [])].filter((each) =>
+      finders[at] ?? null,
+      [...byRank(inScopeCandidates), ...(named[at] ?? [])].filter((each) =>
         state.inScope.has(each.documentId),
       ),
       selected,
       statements,
+      deps.locationOf,
     );
-    for (const { passage, shown } of correcting) {
-      const format = (start: number, end: number) => state.formatWindow(passage, { start, end });
+    for (const { passage, shown, location } of correcting) {
+      const { formatWindow } = state;
       selected.push({
-        passage: format(shown.start, shown.end),
-        span: { ...shown, format },
+        passage: formatWindow(passage, shown, location),
+        span: {
+          ...shown,
+          correcting: true,
+          format: (start, end) =>
+            formatWindow(passage, { start: fromHeading(statements.of(passage), start), end }),
+        },
       });
     }
     const spans = new Map<AgentPassage, PassageWindowSpan>();

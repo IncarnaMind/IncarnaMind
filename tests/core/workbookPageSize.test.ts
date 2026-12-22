@@ -9,9 +9,9 @@
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fitWorkbookCheckPassages } from "../../src/core/agents/fitWorkbookPassages";
+import { PassageStatements } from "../../src/core/agents/passageStatements";
 import * as resultBound from "../../src/core/agents/resultBound";
 import { ANTIGRAVITY_RESULT_BYTES, RESULT_BYTES } from "../../src/core/agents/resultBound";
-import { DEEPER_SEARCH_PARAMETERS } from "../../src/core/agents/workbookOtherFigures";
 import {
   alignWorkbookRowBoundary,
   MAX_WHOLE_WORKBOOK_ROW_CELLS,
@@ -351,11 +351,11 @@ describe("workbook typed-cell page sizing (#4232)", () => {
   }, 60_000);
 
   it("runs per-cell searches, drops non-row noise, and deduplicates Passages once per page with window widening", async () => {
+    type Found = { passageId: string; documentId: string; rank: number; text: string };
     const longText = `${"Terminal T001 revenue was 14.4 million, cargo 197. ".padEnd(1300, "x")}\nTerminal T002 revenue was 18.2 million, cargo 240.`;
     const crewText = "Terminal T001 headcount report: assigned crew totaled 72.";
     const noiseText = "Terminal T099 unrelated harbour maintenance memo.";
     const queries: string[] = [];
-    const deeper: string[] = [];
     const sentences = [
       { n: 1, text: "14.4", cell: "Schedule!B2", row: "Terminal T001", column: "Revenue" },
       { n: 2, text: "197", cell: "Schedule!C2", row: "Terminal T001", column: "Cargo" },
@@ -363,12 +363,11 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       { n: 4, text: "18.2", cell: "Schedule!B3", row: "Terminal T002", column: "Revenue" },
       { n: 5, text: "240", cell: "Schedule!C3", row: "Terminal T002", column: "Cargo" },
     ];
-    const resolved = await resolveWorkbookRowPassages(sentences, {
+    const resolved = await resolveWorkbookRowPassages<Found>(sentences, {
       scope: ["doc-ledger", "doc-crew"],
       frameById: new Map(),
-      async search(query, _scope, { maxWindowsPerDocument }) {
-        const isDeeper = maxWindowsPerDocument === DEEPER_SEARCH_PARAMETERS.maxWindowsPerDocument;
-        (isDeeper ? deeper : queries).push(query);
+      async search(query) {
+        queries.push(query);
         if (query.includes("Crew")) {
           return [
             { passageId: "p-crew", documentId: "doc-crew", rank: 1, text: crewText },
@@ -392,6 +391,9 @@ describe("workbook typed-cell page sizing (#4232)", () => {
         }
         return { start: 0, end: 1200 };
       },
+      locationOf: () => undefined,
+      passagesOf: () => [],
+      statements: new PassageStatements(),
       refreshScope() {
         return {
           inScope: new Set(["doc-ledger", "doc-crew"]),
@@ -416,7 +418,6 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     });
 
     expect(queries).toHaveLength(5);
-    expect(deeper).toEqual(queries);
     expect(queries[2]).toContain("Crew");
 
     const packed = fitWorkbookCheckPassages(
@@ -1774,6 +1775,9 @@ describe("workbook typed-cell page sizing (#4232)", () => {
           windowCallsBySentenceAndId.set(key, (windowCallsBySentenceAndId.get(key) ?? 0) + 1);
           return { start: 0, end: p.text.length, location: "§ 1" };
         },
+        locationOf: () => undefined,
+        passagesOf: () => [],
+        statements: new PassageStatements(),
         refreshScope: () => ({
           inScope: new Set(["docA", "docB", "docC"]),
           formatWindow: (p, win) => ({
@@ -1821,6 +1825,9 @@ describe("workbook typed-cell page sizing (#4232)", () => {
         proseCalls.set(p.passageId, (proseCalls.get(p.passageId) ?? 0) + 1);
         return { start: 0, end: p.text.length, location: "§ 1" };
       },
+      locationOf: () => undefined,
+      passagesOf: () => [],
+      statements: new PassageStatements(),
       refreshScope: () => ({
         inScope: new Set(["docA", "docB"]),
         formatWindow: (p, win) => ({

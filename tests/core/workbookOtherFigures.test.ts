@@ -3,6 +3,9 @@
  * its row and column, also where better-ranked Passages only name the row or agree (#4232).
  */
 import { beforeAll, expect, test } from "vitest";
+import { fitWorkbookCheckPassages } from "../../src/core/agents/fitWorkbookPassages";
+import { PassageStatements } from "../../src/core/agents/passageStatements";
+import { resolveWorkbookRowPassages } from "../../src/core/agents/workbookRowPassages";
 import type { OwnAiCheckEnd } from "../../src/core/api";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -28,6 +31,10 @@ interface Words {
   percent: (row: string) => string;
   year: (row: string) => string;
   otherRow: (row: string, figure: number) => string;
+  otherColumn: (row: string, figure: number) => string;
+  /** What a part of a Document is about, which its sentences don't say again. */
+  headings: { year: string; district: string; results: string };
+  aside: string;
   /** A line as long as a PDF's, so a sentence is broken over several. */
   wrapped: (text: string) => string;
 }
@@ -40,6 +47,8 @@ const EN: Words = {
     "Elm Grove",
     "Kingsway",
     "Westbrook",
+    "Oak Road",
+    "Ferry Point",
   ]),
   filler: (k) =>
     `Paragraph ${k}: general commentary on weather, ticket halls, cleaning rotas and staff canteens across the whole network, with nothing on any one place.`,
@@ -58,13 +67,34 @@ const EN: Words = {
   year: (row) => `In the end the build cost of ${row} was settled in 2024.`,
   otherRow: (row, figure) =>
     `${row} is long done. The build cost of the depot next door was ${figure} thousand pounds.`,
+  otherColumn: (row, figure) => `Last year the rent of ${row} was ${figure} thousand pounds.`,
+  headings: {
+    year: "Figures for 2022",
+    district: "North district only",
+    results: "Results for the year 2022",
+  },
+  aside:
+    "This part looks back at how the plans were drawn up, who was asked, which firms answered and what the council made of their replies in the end.",
   wrapped: (text) => text.replace(/(.{40}\S*) /g, "$1\n"),
 };
 
 const ZH: Words = {
   corner: "车站",
   column: "建设费用",
-  names: ["机场", "港口", "老城", "磨坊", "公园", "河滨", "城堡", "榆园", "王道", "西溪"],
+  names: [
+    "机场",
+    "港口",
+    "老城",
+    "磨坊",
+    "公园",
+    "河滨",
+    "城堡",
+    "榆园",
+    "王道",
+    "西溪",
+    "橡树路",
+    "渡口",
+  ],
   filler: (k) =>
     `第${"一二三四五六七八九十"[k % 10]}段：本段介绍整个网络的天气、售票大厅、清洁排班和员工食堂的一般情况，不涉及任何一个具体地点，仅供参考，方便读者了解背景。`,
   agrees: (row, figure) => `${row}的建设费用为${figure}千元。`,
@@ -76,6 +106,10 @@ const ZH: Words = {
   percent: (row) => `上一季度${row}的建设费用上涨了12%。`,
   year: (row) => `${row}的建设费用最终于2024年结清。`,
   otherRow: (row, figure) => `${row}早已完工。隔壁车辆段的建设费用为${figure}千元。`,
+  otherColumn: (row, figure) => `去年${row}的租金为${figure}千元。`,
+  headings: { year: "2022年数据", district: "仅限北区", results: "2022年度结果" },
+  aside:
+    "本部分回顾当初如何制定计划、征求了哪些人的意见、哪些公司作出答复，以及议会最终如何看待这些答复，仅供读者了解来龙去脉，文中所述均为当时的情形，此后又有不少变化，请以最新的公告为准，并留意各方后来补充的说明与更正。",
   wrapped: (text) => text.replace(/(.{30})/g, "$1\n"),
 };
 
@@ -87,7 +121,25 @@ interface Case {
   text: (words: Words, row: string, own: number, other: number) => string;
   given: boolean;
   wrapped?: boolean;
+  /** The heading the figure stands under, which the check must be told. */
+  heading?: (words: Words) => string;
 }
+
+const underHeading = (which: keyof Words["headings"], wrapped?: boolean): Case => ({
+  name: `under a heading that says which figures these are (${which})`,
+  documents: (w, row, own, other) => [
+    [
+      w.agrees(row, own),
+      w.namesRow(row),
+      w.namesRow(row),
+      [`# ${w.headings[which]}`, w.aside, w.aside, w.aside, w.agrees(row, other)].join("\n\n"),
+    ],
+  ],
+  text: (_w, _row, _own, other) => String(other),
+  given: true,
+  heading: (w) => w.headings[which],
+  wrapped,
+});
 
 const CASES: Case[] = [
   {
@@ -157,40 +209,55 @@ const CASES: Case[] = [
     text: (_w, _row, _own, other) => String(other),
     given: false,
   },
+  {
+    name: "another column's figure",
+    documents: (w, row, own, other) => [
+      [w.agrees(row, own), w.namesRow(row), w.namesRow(row), w.otherColumn(row, other)],
+    ],
+    text: (_w, _row, _own, other) => String(other),
+    given: false,
+  },
+  underHeading("year"),
+  underHeading("district", true),
+  underHeading("results"),
 ];
 
 const ownOf = (at: number) => 4100 + at * 37;
 const otherOf = (at: number) => 7300 + at * 41;
 
-async function passagesByCell(words: Words): Promise<Map<string, string[]>> {
-  const sources = await createSourceFolder();
-  const book = new WorkbookBuilder();
-  const sheet = book.sheet("Costs").text("A1", words.corner).text("B1", words.column);
-  const paths: string[] = [];
-  for (const [at, { documents, wrapped }] of CASES.entries()) {
-    const row = words.names[at] ?? "";
-    sheet.text(`A${at + 2}`, row).number(`B${at + 2}`, ownOf(at));
-    for (const [n, parts] of documents(words, row, ownOf(at), otherOf(at)).entries()) {
-      const text = parts
-        .flatMap((part, i) => [part, ...Array.from({ length: 16 }, (_, k) => words.filler(k + i))])
-        .map((paragraph) => (wrapped ? words.wrapped(paragraph) : paragraph))
-        .join("\n\n");
-      const name = `Doc ${at + 1}${"ABC"[n]}.${wrapped ? "txt" : "md"}`;
-      paths.push(await writeSourceFile(sources, name, `${text}\n`));
-    }
-  }
+interface GivenPassage {
+  text: string;
+  location?: string | null;
+}
 
-  const given = new Map<string, string[]>();
+/** The parts far enough apart to be Passages of their own. */
+const documentOf = (words: Words, parts: readonly string[], wrapped = false): string =>
+  parts
+    .flatMap((part, i) => [part, ...Array.from({ length: 16 }, (_, k) => words.filler(k + i))])
+    .map((paragraph) => (wrapped ? words.wrapped(paragraph) : paragraph))
+    .join("\n\n");
+
+/** The Passages a check of the workbook is given for each cell. */
+async function passagesByCell(
+  book: WorkbookBuilder,
+  documents: readonly { name: string; text: string }[],
+): Promise<Map<string, GivenPassage[]>> {
+  const sources = await createSourceFolder();
+  const paths: string[] = [];
+  for (const { name, text } of documents)
+    paths.push(await writeSourceFile(sources, name, `${text}\n`));
+
+  const given = new Map<string, GivenPassage[]>();
   const { adapter: ownAi } = runner(async (agent, request) => {
     const mindId = mindIdOf(request);
     let drawn = (await called(agent, "check_mind_yourself", { mindId })).given as Given;
     while (drawn.task && drawn.sentences?.length) {
-      const texts = new Map(drawn.passages?.map(({ ref, text }) => [ref, text]));
+      const byRef = new Map(drawn.passages?.map((passage) => [passage.ref, passage]));
       for (const { cell, passages } of drawn.sentences)
         if (cell)
           given.set(
             cell,
-            (passages ?? []).map((ref) => texts.get(ref) ?? ""),
+            (passages ?? []).flatMap((ref) => byRef.get(ref) ?? []),
           );
       const results = drawn.sentences.map(({ n, cell }) =>
         cell ? { n, verdict: "not found", cites: [] } : { n, verdict: "nothing to check" },
@@ -220,22 +287,168 @@ async function passagesByCell(words: Words): Promise<Map<string, string[]>> {
   return given;
 }
 
-test.each([
+const languages = [
   ["en", EN],
   ["zh", ZH],
-] as const)(
+] as const;
+
+test.each(languages)(
   "a cell is checked against what gives it another figure (%s)",
   async (_, words) => {
-    const given = await passagesByCell(words);
-    const wrong = CASES.flatMap(({ name, text, given: expected }, at) => {
+    const book = new WorkbookBuilder();
+    const sheet = book.sheet("Costs").text("A1", words.corner).text("B1", words.column);
+    const files = CASES.flatMap(({ documents, wrapped }, at) => {
+      const row = words.names[at] ?? "";
+      sheet.text(`A${at + 2}`, row).number(`B${at + 2}`, ownOf(at));
+      return documents(words, row, ownOf(at), otherOf(at)).map((parts, n) => ({
+        name: `Doc ${at + 1}${"ABC"[n]}.${wrapped ? "txt" : "md"}`,
+        text: documentOf(words, parts, wrapped),
+      }));
+    });
+    const given = await passagesByCell(book, files);
+    const wrong = CASES.flatMap(({ name, text, given: expected, heading }, at) => {
       const passages = given.get(`Costs!B${at + 2}`) ?? [];
       const row = words.names[at] ?? "";
       const wanted = text(words, row, ownOf(at), otherOf(at));
-      if (!passages.some((passage) => passage.includes(String(ownOf(at)))))
+      if (!passages.some((passage) => passage.text.includes(String(ownOf(at)))))
         return [`${name}: the Passage that agrees is lost`];
-      return passages.some((passage) => passage.includes(wanted)) === expected ? [] : [name];
+      const giving = passages.filter((passage) => passage.text.includes(wanted));
+      if (giving.length > 0 !== expected) return [name];
+      const under = heading?.(words);
+      return under && giving.some(({ text, location }) => !`${location}\n${text}`.includes(under))
+        ? [`${name}: given without its heading`]
+        : [];
     });
     expect(wrong).toEqual([]);
   },
   120_000,
 );
+
+test.each([
+  ["en", EN, "Build cost", "Overview", "In 2024 the Elm Grove depot employed 230 staff.", "230"],
+  ["zh", ZH, "建设费用", "概览", "2024年榆园车辆段雇用了230名员工。", "230"],
+] as const)(
+  "a column named only by a year takes a figure of what its sheet is about, never of anything else (%s)",
+  async (_, words, sheet, unnamed, staff, staffed) => {
+    const [first = "", elmGrove = ""] = [words.names[0], words.names[7]];
+    const inYear = (row: string, figure: number) => `2024: ${words.agrees(row, figure)}`;
+    const book = new WorkbookBuilder();
+    for (const name of [sheet, unnamed])
+      book
+        .sheet(name)
+        .text("A1", words.corner)
+        .text("B1", "2024")
+        .text("A2", first)
+        .number("B2", 4100)
+        .text("A3", elmGrove)
+        .number("B3", 4500);
+    const between = [words.namesRow(first), words.namesRow(first)];
+    const besides = [words.namesRow(elmGrove), words.namesRow(elmGrove)];
+    const given = await passagesByCell(book, [
+      {
+        name: "First.md",
+        text: documentOf(words, [inYear(first, 4100), ...between, inYear(first, 7300)]),
+      },
+      {
+        name: "Second.md",
+        text: documentOf(words, [inYear(elmGrove, 4500), ...besides, staff]),
+      },
+    ]);
+    const has = (cell: string, words: string) =>
+      given.get(cell)?.some(({ text }) => text.includes(words));
+    expect(has(`${sheet}!B2`, "7300")).toBe(true);
+    expect(has(`${unnamed}!B2`, "7300")).toBe(false);
+    expect(has(`${sheet}!B3`, staffed)).toBe(false);
+    expect(has(`${unnamed}!B3`, staffed)).toBe(false);
+  },
+  120_000,
+);
+
+const candidate = (passageId: string, documentId: string, rank: number, text: string) => ({
+  passageId,
+  documentId,
+  rank,
+  text,
+});
+type Candidate = ReturnType<typeof candidate>;
+
+const cell = { n: 1, text: "4100", cell: "Costs!B2", row: "Harbour", column: "Build cost" };
+const agrees = candidate("agrees", "ledger", 1, "The build cost of Harbour was 4100.");
+
+const resolved = (
+  found: readonly Candidate[],
+  documents: Record<string, Candidate[]>,
+  inScope: readonly string[],
+) =>
+  resolveWorkbookRowPassages<Candidate>([cell], {
+    scope: [...new Set(found.map(({ documentId }) => documentId))],
+    frameById: new Map(),
+    search: async () => [...found],
+    // As a window that shows only where a long Passage names the row.
+    windowFor: ({ text }) => ({ start: 0, end: Math.min(text.length, 1200) }),
+    locationOf: () => null,
+    passagesOf: (documentId) => documents[documentId] ?? [],
+    statements: new PassageStatements(),
+    refreshScope: () => ({
+      inScope: new Set(inScope),
+      formatWindow: ({ passageId, documentId, text }, { start, end }) => ({
+        passageId,
+        documentId,
+        document: documentId,
+        location: null,
+        text: text.slice(start, end),
+      }),
+      resolveCited: (items) => items.map((sentence) => ({ sentence, cited: [], cites: [] })),
+    }),
+  });
+
+test("a Document no longer in scope when the search is back gives a cell no other figure", async () => {
+  const naming = candidate("naming", "audit", 2, "Harbour opened in the spring.");
+  const audit = candidate("audit", "audit", 9, "The build cost of Harbour was put at 7300.");
+  const texts = async (inScope: string[]) =>
+    (await resolved([agrees, naming], { audit: [naming, audit] }, inScope)).flatMap(
+      ({ passages }) => passages.map(({ text }) => text),
+    );
+  expect((await texts(["ledger", "audit"])).join("\n")).toContain("7300");
+  expect((await texts(["ledger"])).join("\n")).not.toContain("7300");
+});
+
+test("a page is trimmed around the Passage that gives a cell another figure", async () => {
+  const passage = (passageId: string, text: string) => ({
+    passageId,
+    documentId: "ledger",
+    document: "Ledger",
+    location: null,
+    text,
+  });
+  const span = (text: string, correcting?: boolean) => ({
+    start: 0,
+    end: text.length,
+    correcting,
+    format: () => passage("widened", text),
+  });
+  const own = passage("own", agrees.text);
+  const long = passage("long", "The council met on Monday. ".repeat(40));
+  const other = passage("other", "The build cost of Harbour was put at 7300.");
+  const fitted = fitWorkbookCheckPassages(
+    [
+      {
+        sentence: cell,
+        passages: [own, long, other],
+        cites: [],
+        spans: new Map([
+          [own, span(own.text)],
+          [long, span(long.text)],
+          [other, span(other.text, true)],
+        ]),
+        required: new Set([own, other]),
+      },
+    ],
+    (sentences, passages) => ({ sentences, passages }),
+    new Map(),
+    () => true,
+    (value) => JSON.stringify(value).length < 900,
+  );
+  expect(fitted.passages.map(({ passageId }) => passageId)).toEqual(["own", "other"]);
+  expect(fitted.sentences[0]?.passages).toEqual(fitted.passages.map(({ ref }) => ref));
+});

@@ -2083,15 +2083,16 @@ export function createAgentAccess(
     };
   };
 
-  const { formatPassageWindow, asResult, batchWindowFor } = createPassageWindowFormatter({
-    passageReading,
-    notCited: (id) => deps.notCited(id),
-    indexPassage: (...args) => passageCites.indexPassage(...args),
-    placeOf,
-    bestSentence,
-    citeSentence,
-    label,
-  });
+  const { formatPassageWindow, asResult, batchWindowFor, locationOf } =
+    createPassageWindowFormatter({
+      passageReading,
+      notCited: (id) => deps.notCited(id),
+      indexPassage: (...args) => passageCites.indexPassage(...args),
+      placeOf,
+      bestSentence,
+      citeSentence,
+      label,
+    });
 
   /**
    * The task this connection was last given per Note in a shared check: asking again for sentences
@@ -2158,6 +2159,7 @@ export function createAgentAccess(
     ...stage2,
     asResult,
     batchWindowFor,
+    locationOf,
     checkRunIds,
     checkRuns,
     connection,
