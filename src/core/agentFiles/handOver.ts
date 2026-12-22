@@ -51,6 +51,8 @@ export interface HandedMarks {
   formulas: HandedCheck["formulas"];
   /** The claims a check is checking now. */
   checking: number;
+  /** Whether lines of this version are left to check. */
+  left: boolean;
   /** The results that no longer stand for the reader, by id: a check makes them again. */
   stale: string[];
   /** The claims that hold a result of any kind, the writer's own views too. */
@@ -1410,10 +1412,9 @@ export function createHandOver(deps: HandOverDeps) {
         };
       }
       if (!run && !asItLands && found?.version.checkedAt == null && marks.judged === 0) {
-        const waits = deps.say("agents.handOver.notChecked.waits");
         return {
           status: "not-checked",
-          why: waits,
+          why: deps.say("agents.handOver.notChecked.waits"),
           cardWhy: null,
           supported: 0,
           needLook: 0,
@@ -1438,8 +1439,8 @@ export function createHandOver(deps: HandOverDeps) {
       }
       const stopped = stop ? deps.say(`agents.check.stopped.${stop.reason}`) : null;
       return {
-        status: "checked",
-        why: stopped,
+        status: marks.left && !stop ? "not-checked" : "checked",
+        why: marks.left && !stop ? deps.say("agents.handOver.notChecked.left") : stopped,
         cardWhy: stopped,
         supported: marks.supported,
         needLook: marks.needLook.length,

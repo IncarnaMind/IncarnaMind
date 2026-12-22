@@ -6,12 +6,14 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { type Core, DATABASE_FILE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { carryChecks } from "../../src/core/answers/checks/carryChecks";
+import { rowKeyOf } from "../../src/core/answers/checks/rowResults";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { openDatabase } from "../../src/core/storage";
+import { readMindCheck } from "../../src/shared/mindCheck";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { structured } from "../helpers/checkInConversation";
 import { checkingModel } from "../helpers/checks";
@@ -24,7 +26,7 @@ import {
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { type SheetBuilder, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { type PlainSlide, plainDeck } from "../helpers/pptx";
-import { paragraph, wordFile } from "../helpers/word";
+import { paragraph, table, wordFile } from "../helpers/word";
 
 const SOURCE = "Kestrel 100. Heron 200. Dunlin 300. The harbour has 14 berths.";
 
@@ -36,6 +38,8 @@ let folder: string;
 /** The lines the User's AI was asked about in the last check. */
 let asked: string[];
 let targetId = "";
+/** How many lines the User's AI answers before it gives up; null for all it is given. */
+let answers: number | null;
 let dataDir: string;
 /** What the User's AI says of a line, where it isn't what the survey says. */
 let verdictOf: (text: string) => "supported" | "contradicted" | undefined;
@@ -52,7 +56,8 @@ const ownAi: OwnAiRunner = {
       const given = structured<{ task: string; sentences?: { n: number; text: string }[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: targetId } }),
       );
-      const sentences = given.sentences ?? [];
+      const sentences = (given.sentences ?? []).slice(0, answers ?? undefined);
+      if (answers !== null) answers = 0;
       asked.push(...sentences.map(({ text }) => text));
       if (sentences.length === 0) return { kind: "finished", reply: "Done." };
       const { passages } = structured<{ passages: { passageId: string }[] }>(
@@ -187,6 +192,7 @@ describe("results a checked file keeps (#4972)", () => {
 
   beforeEach(async () => {
     verdictOf = () => undefined;
+    answers = null;
     ({ core, dataDir } = await startAgentsCore(
       checkingModel({}),
       { ownAi },
@@ -475,6 +481,99 @@ describe("results a checked file keeps (#4972)", () => {
       "Dunlin ran 999.: contradicted",
     ]);
     expect(await check("Plan.docx")).toEqual(["Plover ran 14.", "Heron ran 250."]);
+  }, 60_000);
+
+  /** One row of All: whether the file counts as checked, and how many of its results need a look. */
+  const stateOf = async (name: string) => {
+    const { id: documentId } = await fileNamed(name);
+    const [state] = await core.checkStates([{ kind: "file", documentId }]);
+    return [state?.kind, state?.look];
+  };
+  const word = (...rows: [string, number][]) =>
+    wordFile({
+      body: [
+        paragraph("Ferries"),
+        ...rows.map(([ferry, n]) => paragraph(`${ferry} ran ${n}.`)),
+      ].join(""),
+    });
+  const deck = (...rows: [string, number][]) =>
+    plainDeck([
+      { title: "Ferries" },
+      ...rows.map(([ferry, n]) => ({ lines: [`${ferry} ran ${n}.`] })),
+    ]);
+
+  // protects=#4972: a version with a line its kept results say nothing of isn't called checked, and is again once that line has its result; fails_when=All and Versions say Checked of words nobody checked, or go on saying a checked file isn't
+  test.each([
+    ["Plan.docx", word],
+    ["Plan.pptx", deck],
+    ["Plan.xlsx", (...rows: [string, number][]) => sheets({ Plan: rows })],
+  ])(
+    "%s isn't called checked while a line of its new version is left",
+    async (name, file) => {
+      await begin(name, file(["Kestrel", 100], ["Heron", 200], ["Dunlin", 300]));
+      expect(await stateOf(name)).toEqual(["checked", 0]);
+      await save(name, file(["Kestrel", 100], ["Heron", 250], ["Dunlin", 300]));
+      expect((await resultsOf(name)).length).toBe(2);
+      expect(await stateOf(name)).toEqual(["not-checked", 0]);
+      expect((await check(name)).length).toBe(1);
+      expect(await stateOf(name)).toEqual(["checked", 1]);
+      await save(name, file(["Kestrel", 100], ["Heron", 14], ["Dunlin", 300]));
+      expect(await stateOf(name)).toEqual(["not-checked", 0]);
+      expect((await check(name)).length).toBe(1);
+      expect(await stateOf(name)).toEqual(["checked", 0]);
+    },
+    60_000,
+  );
+
+  // protects=#4972: a file whose check the User's AI left part way isn't called checked, however few lines it answered; fails_when=All says Checked of a file with one line of many checked
+  test.each([
+    ["Plan.docx", word],
+    ["Plan.xlsx", (...rows: [string, number][]) => sheets({ Plan: rows })],
+  ])(
+    "%s isn't called checked when its check ends part way",
+    async (name, file) => {
+      answers = 3;
+      await begin(name, file(["Kestrel", 100], ["Heron", 200], ["Dunlin", 300], ["Plover", 14]));
+      const { length } = await resultsOf(name);
+      expect(length).toBeGreaterThan(0);
+      expect(length).toBeLessThan(4);
+      expect(await stateOf(name)).toEqual(["not-checked", 0]);
+      answers = null;
+      await check(name);
+      expect(await stateOf(name)).toEqual(["checked", 0]);
+    },
+    60_000,
+  );
+
+  // protects=#4972: a heading under a changed line and a table's row of names stay left out, so that a new version asks for what changed alone; fails_when=the card counts headings or column names as not checked yet
+  test("headings and a table's names aren't asked about again when a line near them changes", async () => {
+    const heading = (words: string) => paragraph(words, { style: "Heading1" });
+    const rows = [
+      ["Station", "Build cost"],
+      ["Mill Lane", "200"],
+      ["Railway", "100"],
+    ];
+    const page = (trips: string, riders: string) =>
+      wordFile({
+        body: [
+          heading("Trips"),
+          paragraph(trips),
+          heading("Riders"),
+          paragraph(riders),
+          paragraph("Heron ran 200."),
+          table(rows),
+        ].join(""),
+      });
+    await begin("Plan.docx", page("Kestrel ran 250.", "Dunlin ran 999."));
+    await save("Plan.docx", page("Kestrel ran 100.", "Dunlin ran 300."));
+    const { id } = await fileNamed("Plan.docx");
+    const { doc, blocks } = await connectToFileCheck(core, id);
+    const run = readMindCheck(doc.getMap(MIND_SETTINGS_FIELD));
+    expect(run?.unchecked).toHaveLength(2);
+    let name: unknown = blocks.toArray().at(-1);
+    while (name instanceof Y.XmlElement && name.nodeName !== "paragraph") name = name.get(0);
+    expect(run?.skipped).toContain(name instanceof Y.XmlElement && rowKeyOf(name));
+    expect(await check("Plan.docx")).toEqual(["Kestrel ran 100.", "Dunlin ran 300."]);
   }, 60_000);
 
   // protects=#4972: a check pressed at once on a new version keeps what a look at the file would, and a later look puts no older result over one the new version has; fails_when=the press asks about every line, or an edit's new result is replaced

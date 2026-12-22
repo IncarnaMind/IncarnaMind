@@ -177,7 +177,11 @@ export function setupHandOver(ctx: Stage27) {
     },
     marks: (mindId, reach) => {
       const { needLook, ...marks } = late.handedMarks(mindId, reach);
-      return { ...marks, needLook: needLook.map(({ checkId: _, ...claim }) => claim) };
+      return {
+        ...marks,
+        left: checks.toJudgeOutside(mindId, true) > 0,
+        needLook: needLook.map(({ checkId: _, ...claim }) => claim),
+      };
     },
     say: (key, params) => translate(languageNow(), key, params),
     language: languageNow,
