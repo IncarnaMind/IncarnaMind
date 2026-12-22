@@ -271,14 +271,15 @@ export function withFigureNotes(blocks: readonly Block[], figures: FigureWriting
   );
 }
 
-/** Replaces walled workbook text figures with their withheld Folder label in exports that skip `withFigureNotes` (#4059). */
+/** Replaces walled workbook text figures (or all walled figures when `allFigures` is set) with their withheld Folder label (#4059, #4915). */
 export function withholdWalledTextFigures(
   blocks: readonly Block[],
   writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
+  allFigures = false,
 ): Block[] {
   if (!writing.gate || writing.gate.seesAllDocuments || !writing.withheldLabel) return [...blocks];
   const rewriteInline = (inline: Inline): Inline => {
-    if (inline.kind === "figure" && isWorkbookTextFigure(inline.figure)) {
+    if (inline.kind === "figure" && (allFigures || isWorkbookTextFigure(inline.figure))) {
       const withheld = figureWithheldText(inline, writing);
       if (withheld !== null) {
         return {
@@ -290,10 +291,9 @@ export function withholdWalledTextFigures(
         };
       }
     }
-    if (inline.kind === "footnote") {
-      return { ...inline, content: inline.content.map(rewriteInline) };
-    }
-    return inline;
+    return inline.kind === "footnote"
+      ? { ...inline, content: inline.content.map(rewriteInline) }
+      : inline;
   };
   return mapInlines(blocks, (content) => content.map(rewriteInline));
 }

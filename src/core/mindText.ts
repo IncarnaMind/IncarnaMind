@@ -462,6 +462,8 @@ export interface ReadOptions {
    * sequential footnote numbering (#4059).
    */
   withheldFootnote?(element: Y.XmlElement): string | null;
+  /** Optional wall-gated replacement for a `DOCUMENT_CHIP_NODE`'s displayed Document name (#4915). */
+  withheldDocumentChip?(element: Y.XmlElement): string | null;
   /**
    * Drop the space the editor keeps before a Citation, or the User left before
    * a footnote, so that a footnote's number goes right after the word it
@@ -1382,8 +1384,8 @@ function readInlineElement(
       break;
     }
     case DOCUMENT_CHIP_NODE: {
-      // A Document the User named: its name, as text.
-      const name = stringAttribute(child, "name");
+      // A Document the User named: its name, as text, or withheld label when walled (#4915).
+      const name = options.withheldDocumentChip?.(child) ?? stringAttribute(child, "name");
       if (name) add({ kind: "text", text: name, marks: NO_MARKS });
       break;
     }

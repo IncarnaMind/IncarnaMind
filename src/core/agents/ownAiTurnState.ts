@@ -61,7 +61,14 @@ export interface Taken extends NoteChangesState {
   own: Set<string>;
   turnChecks: ReturnType<typeof createTurnChecks>;
   checkAtSend?: OwnAiNoteCheck | undefined;
-  wholeCheck?: { check: OwnAiNoteCheck; pending: boolean };
+  wholeCheck?: {
+    check: OwnAiNoteCheck;
+    pending: boolean;
+    step: Extract<NoteStep, { kind: "call" }>;
+  };
+  /** Set once `close()` persisted the turn so a post-turn Check can settle its steps (#4138). */
+  ended?: boolean;
+  endedStopped?: boolean;
   /** Whether usage data was enabled when this turn started and stayed enabled (#4048). */
   usageTracked: boolean;
   /** Whether `propose_changes` succeeded during this turn (#4048). */

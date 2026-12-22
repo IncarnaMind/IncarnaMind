@@ -247,14 +247,14 @@ export function toldCheckRow(
 }
 
 export interface CountedCheckSummary {
-  supported: number;
-  needLook: number;
-  notChecked: number;
-  canBeCited: number;
-  ownViews: number;
+  supported?: number;
+  needLook?: number;
+  notChecked?: number;
+  canBeCited?: number;
+  ownViews?: number;
 }
 
-/** Counts a Note's check record rows as an outside agent may be told (#4275). */
+/** Counts a Note's check record rows as an outside agent may be told (#4275), omitting empty rows (#4138). */
 export function countNoteCheckRows(
   sentences: readonly { scope: ClaimCheckScope; userLibrary?: true; row: CheckRow | null }[],
   extraNotChecked: number | undefined,
@@ -262,12 +262,17 @@ export function countNoteCheckRows(
 ): CountedCheckSummary {
   const counted = (row: CheckRow) =>
     sentences.filter((item) => toldCheckRow(item, chosenCovered) === row).length;
+  const supported = counted("supported");
+  const needLook = counted("look");
+  const notChecked = counted("toCheck") + counted("cantCheck") + (extraNotChecked ?? 0);
+  const canBeCited = counted("notYetCited");
+  const ownViews = counted("ownViews");
   return {
-    supported: counted("supported"),
-    needLook: counted("look"),
-    notChecked: counted("toCheck") + counted("cantCheck") + (extraNotChecked ?? 0),
-    canBeCited: counted("notYetCited"),
-    ownViews: counted("ownViews"),
+    ...(supported > 0 && { supported }),
+    ...(needLook > 0 && { needLook }),
+    ...(notChecked > 0 && { notChecked }),
+    ...(canBeCited > 0 && { canBeCited }),
+    ...(ownViews > 0 && { ownViews }),
   };
 }
 

@@ -3,6 +3,7 @@ import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock } from "../api";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
 import { MAX_CARET } from "./ownAiConversations/constants";
 import { MAX_PRELOADED_NOTE_CHARS } from "./preloadedRequest";
+import { findPreloadAnchor, normalizeMatch } from "./preloadNoteAnchor";
 import type { NamedNote } from "./proposals";
 
 export interface PreloadNoteFocus {
@@ -28,21 +29,6 @@ export type NoteWindow =
       readonly readNumbers: readonly number[];
     };
 
-const normalizeMatch = (text: string): string => text.replace(/\s+/gu, " ").trim();
-
-function unitIndexForParagraph(
-  units: ReturnType<typeof namedUnitsOf>,
-  paragraphNumber: number,
-): number {
-  return units.findIndex(
-    (unit) =>
-      unit.minN !== null &&
-      unit.maxN !== null &&
-      paragraphNumber >= unit.minN &&
-      paragraphNumber <= unit.maxN,
-  );
-}
-
 /**
  * Selects the whole named Note when within `maxChars`, or whole paragraphs around the selection
  * or cursor when longer. Returns null when the Note is empty or even the anchor unit exceeds
@@ -62,56 +48,30 @@ export function windowNamedNote(
   const units = namedUnitsOf(markdown, pipeTableAt);
   if (units.length === 0) return null;
 
-  let start = 0;
-  let end = 0;
-  let around: "selection" | "cursor" | "start" = "start";
+  let { start, end, around } = findPreloadAnchor(note, units, focus);
 
-  const selectedIds = new Set((focus?.selection ?? []).map((each) => each.blockId));
-  if (selectedIds.size > 0) {
-    const indices: number[] = [];
-    for (const paragraph of note.paragraphs) {
-      if (!selectedIds.has(paragraph.blockId)) continue;
-      const idx = unitIndexForParagraph(units, Number(paragraph.name.slice(1)));
-      if (idx >= 0) indices.push(idx);
-    }
-    if (indices.length > 0) {
-      start = Math.min(...indices);
-      end = Math.max(...indices);
-      around = "selection";
-    }
-  }
-  if (around === "start" && focus?.quote && focus.quote.trim() !== "") {
-    const needle = normalizeMatch(focus.quote);
-    const idx = units.findIndex((unit) =>
-      normalizeMatch(markdown.slice(unit.start, unit.end)).includes(needle),
-    );
-    if (idx >= 0) {
-      start = idx;
-      end = idx;
-      around = "selection";
-    }
-  }
-  if (around === "start" && focus?.caret && focus.caret.trim() !== "") {
-    const needle = normalizeMatch(focus.caret);
-    const idx = units.findIndex((unit) =>
-      normalizeMatch(markdown.slice(unit.start, unit.end)).includes(needle),
-    );
-    if (idx >= 0) {
-      start = idx;
-      end = idx;
-      around = "cursor";
-    }
-  }
-
-  const sliceLen = (a: number, b: number): number => {
+  const tablePrefix = (a: number, repeatHeader: boolean): string => {
+    const first = units[a];
+    if (!first || first.tableHeader === null) return "";
+    const repeated = repeatHeader ? first.tableHeader : (first.tableName ?? "");
+    return repeated ? `${repeated}\n` : "";
+  };
+  let repeatHeader = true;
+  const sliceLen = (a: number, b: number, withHeader = repeatHeader): number => {
     const first = units[a];
     const last = units[b];
-    return first && last ? last.end - first.start : Number.POSITIVE_INFINITY;
+    if (!first || !last) return Number.POSITIVE_INFINITY;
+    return tablePrefix(a, withHeader).length + (last.end - first.start);
   };
-  if (sliceLen(start, end) > maxChars) {
-    end = start;
-    if (sliceLen(start, end) > maxChars) return null;
-    around = "start";
+  if (sliceLen(start, end, true) > maxChars) {
+    if (end > start) {
+      end = start;
+      around = "start";
+    }
+    if (sliceLen(start, end, true) > maxChars) {
+      repeatHeader = false;
+      if (sliceLen(start, end, false) > maxChars) return null;
+    }
   }
 
   let growAfter = true;
@@ -128,7 +88,7 @@ export function windowNamedNote(
   const firstUnit = units[start];
   const lastUnit = units[end];
   if (!firstUnit || !lastUnit) return null;
-  const part = markdown.slice(firstUnit.start, lastUnit.end);
+  const part = `${tablePrefix(start, repeatHeader)}${markdown.slice(firstUnit.start, lastUnit.end)}`;
   const readNumbers = namedNumbersIn(part);
   const spanned = units.slice(start, end + 1);
   const firstNamed = spanned.find((u) => u.firstName !== null)?.firstName;
