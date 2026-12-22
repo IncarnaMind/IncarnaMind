@@ -8,6 +8,8 @@ export const messages = {
   "wordImport.chooseAnother": "选择其他文件…",
   "wordImport.citations.changed.one": "1 处保留为脚注：文字在 Word 中改过。",
   "wordImport.citations.changed.other": "{count} 处保留为脚注：文字在 Word 中改过。",
+  "wordImport.citations.outOfReach.one": "1 处保留为脚注：这篇笔记不能使用它引用的文档。",
+  "wordImport.citations.outOfReach.other": "{count} 处保留为脚注：这篇笔记不能使用它们引用的文档。",
   "wordImport.citations.restored.one": "恢复了 1 处引用。",
   "wordImport.citations.restored.other": "恢复了 {count} 处引用。",
   "wordImport.citations.tracked.one": "1 处保持原样：位于修订中。",

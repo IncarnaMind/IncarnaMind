@@ -5034,6 +5034,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
         data: new Uint8Array([1, 2, 3]),
         fileName: "Draft.docx",
         unreached: () => null,
+        keepMarks: () => undefined,
       }),
       saveWordFile: async () => ({
         kind: "saved",
@@ -5165,6 +5166,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
         data: new Uint8Array([1, 2, 3]),
         fileName: "Revoked.docx",
         unreached: () => null,
+        keepMarks: () => undefined,
       }),
       saveWordFile: async () => {
         scopeNow = [];
@@ -5301,6 +5303,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
           data: new Uint8Array([1, 2, 3]),
           fileName: "Grow.docx",
           unreached: () => null,
+          keepMarks: () => undefined,
         }),
         saveWordFile: async () => {
           scopeNow = [...afterSaveScope];
@@ -5501,6 +5504,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
           data: new Uint8Array([1, 2, 3]),
           fileName: "HandleGrow.docx",
           unreached: () => null,
+          keepMarks: () => undefined,
         }),
         saveWordFile: async () => {
           handleScope = ["doc-solo", "doc-multi"];

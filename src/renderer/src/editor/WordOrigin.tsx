@@ -90,6 +90,13 @@ function reportLines(
               : "wordImport.citations.unknown.other",
             { count: citations.unknown },
           ),
+        citations.outOfReach > 0 &&
+          t(
+            citations.outOfReach === 1
+              ? "wordImport.citations.outOfReach.one"
+              : "wordImport.citations.outOfReach.other",
+            { count: citations.outOfReach },
+          ),
         citations.tracked > 0 &&
           t(
             citations.tracked === 1

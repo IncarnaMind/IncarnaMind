@@ -138,7 +138,7 @@ export interface WordCitationTracker extends WordCitationMarkAllocator {
     expectedText: string,
     citations: readonly CitationAttributes[],
   ): void;
-  /** Persists any newly allocated or adopted rows once the export succeeds. */
+  /** Persists any newly allocated or adopted rows once the file is written, unless the Note is gone for good. */
   commit(): void;
 }
 
@@ -242,6 +242,7 @@ export function createWordCitationTracker(
       if (pending.size === 0) return;
       const at = now();
       db.transaction(() => {
+        if (!db.get("SELECT 1 FROM minds WHERE id = ? AND purged_at IS NULL", [mindId])) return;
         for (const row of pending.values()) {
           db.run(
             `INSERT INTO word_export_citations

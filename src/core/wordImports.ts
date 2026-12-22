@@ -116,8 +116,10 @@ export interface WordImportsOptions {
    * true only for a Word 97–2003 file, and only where one is installed.
    */
   canConvert?(path: string): Promise<boolean>;
+  /** Whether a Note may read a Document: a Citation of any other isn't restored into it (#109). */
+  mayRead(mindId: string, documentId: string): boolean;
   /** Re-checks restored Citations against the Library on import (#109). */
-  recheckCitation?(input: RecheckCitationInput): RecheckResult;
+  recheckCitation(input: RecheckCitationInput): RecheckResult;
 }
 
 function parsePath(path: unknown): string {
@@ -217,6 +219,14 @@ export function createWordImports(options: WordImportsOptions) {
   const writers = new Map<string, Promise<boolean>>();
   /** Each import going on, resumed ones from before their package is read: whether it wrote every Block. */
   const going = new Map<string, Promise<boolean>>();
+  const restoreCitations = async (document: WordDocument, mindId: string): Promise<void> => {
+    const mayRead = (documentId: string) => options.mayRead(mindId, documentId);
+    if (restoreWordCitations(document, db, mayRead) === 0) return;
+    const { structure } = document;
+    structure.blocks = await recheckCitations(structure.blocks, (each) =>
+      options.recheckCitation({ ...each, mindId }),
+    );
+  };
   /** Keeps `run` for the Mind until it ends, unless another took its place meanwhile. */
   const until = (map: Map<string, Promise<boolean>>, mindId: string, run: Promise<boolean>) => {
     map.set(mindId, run);
@@ -500,12 +510,7 @@ export function createWordImports(options: WordImportsOptions) {
         keeping.delete(sha256);
       }
       if (notAdded) originalNotAdded(mind.id, notAdded.failed);
-      if (restoreWordCitations(document, db) > 0 && options.recheckCitation) {
-        const recheck = options.recheckCitation;
-        structure.blocks = await recheckCitations(structure.blocks, (each) =>
-          recheck({ ...each, mindId: mind.id }),
-        );
-      }
+      await restoreCitations(document, mind.id);
       content.edit(mind.id, (blocks) => {
         if (blocks.doc) {
           startWordImport(
@@ -603,12 +608,7 @@ export function createWordImports(options: WordImportsOptions) {
           const bytes = await readFile(packagePath(sha256));
           const pkg = await openWordPackage(bytes);
           const wordDoc = await readWordDocument(pkg, await reviewOf(pkg));
-          if (restoreWordCitations(wordDoc, db) > 0 && options.recheckCitation) {
-            const recheck = options.recheckCitation;
-            wordDoc.structure.blocks = await recheckCitations(wordDoc.structure.blocks, (each) =>
-              recheck({ ...each, mindId }),
-            );
-          }
+          await restoreCitations(wordDoc, mindId);
           const { structure } = wordDoc;
           const { done, origin } = content.peek(mindId, (blocks) => ({
             done: blocks.doc ? wordImportDone(blocks.doc) : 0,

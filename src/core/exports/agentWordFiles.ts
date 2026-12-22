@@ -69,6 +69,8 @@ export type WordMade =
       data: Uint8Array;
       fileName: string;
       unreached(reaches: (documentId: string) => boolean): WordUnreached | null;
+      /** Remembers the file's Citations, so they come back when it is opened again (#109). */
+      keepMarks(): void;
     }
   | { kind: "unreached"; why: WordUnreached };
 
@@ -76,6 +78,10 @@ export type WordMade =
 export type WordSaved =
   | { kind: "saved"; file: AgentSavedFile; alreadySaved?: boolean }
   | { kind: "not-saved"; why: string };
+
+type Written = { exported: MindExport; named: readonly string[]; keepMarks(): void };
+type Made = { data: Uint8Array; named: readonly string[]; keepMarks(): void };
+const whole = ({ exported: { data }, ...rest }: Written): Made => ({ data, ...rest });
 
 export interface AgentWordFilesDeps {
   mind(mindId: string): Mind;
@@ -88,13 +94,14 @@ export interface AgentWordFilesDeps {
   /**
    * What Export › Word writes of the Note `notes` reads, with these choices, its dates `at`, and
    * every Document the file names: in a footnote, a table's note, a figure's sources, the Bibliography.
+   * Its Citations are remembered (#109) only by `keepMarks`: a file refused later leaves nothing.
    */
   wordOf(
     notes: NoteReader,
     mindId: string,
     options: ExportMindOptions,
     at: string,
-  ): Promise<{ exported: MindExport; named: readonly string[] }>;
+  ): Promise<Written>;
   /** Whether a Document is in the Library, not deleted. */
   isDocument(documentId: string): boolean;
   /** The User's choices for Export › Word. */
@@ -163,7 +170,6 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
     });
   };
 
-  type Written = { exported: MindExport; named: readonly string[] };
   /**
    * The Word file written into the one the Note came from, made fit for the agent; or the copy
    * written as a new file (`anew`) when that can't be confirmed: an edit the export couldn't write
@@ -171,14 +177,14 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
    */
   const forAgentOf = async (
     mindId: string,
-    exported: MindExport,
+    { exported, keepMarks }: Written,
     anew: () => Promise<Written>,
-  ): Promise<{ data: Uint8Array; named: readonly string[] }> => {
+  ): Promise<Made> => {
     let written: Written | null = null;
     const writtenNew = async (part: string, why: string) => {
       deps.log.info("agentWordFile.writtenNew", { part, why });
       written ??= await anew();
-      return { data: written.exported.data, named: written.named };
+      return whole(written);
     };
     const report = exported.word;
     if (report?.notKept.some((each) => each.kind === "edit")) {
@@ -196,11 +202,12 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
       return writtenNew(file.part, file.why);
     }
     const given = deps.given(mindId);
-    if ((await unconfirmed(file, given, [])) === null) return { data: file.data, named: [] };
+    const patched = { data: file.data, named: [], keepMarks };
+    if ((await unconfirmed(file, given, [])) === null) return patched;
     // Words IncarnaMind writes of the Note in any Word file, such as a Citation's footnote.
     written = await anew();
     const still = await unconfirmed(file, given, await textsOfFile(written.exported.data));
-    return still === null ? { data: file.data, named: [] } : writtenNew(still.part, still.why);
+    return still === null ? patched : writtenNew(still.part, still.why);
   };
 
   /** Why a file naming these Documents isn't kept for an agent reaching `reaches`; null when it is. */
@@ -261,12 +268,9 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
           includeMyComments: false,
           trackChanges: false,
         };
-        let data: Uint8Array;
-        let names: readonly string[];
+        let made: Made;
         if (original === null) {
-          const plain = await deps.wordOf(reader, mind.id, options, at);
-          data = plain.exported.data;
-          names = plain.named;
+          made = whole(await deps.wordOf(reader, mind.id, options, at));
         } else {
           /** The copy written as a new file, without the Word file it came from. */
           const anew = async () => {
@@ -300,22 +304,21 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
             });
           }
           if (written === null) {
-            const fresh = await anew();
-            data = fresh.exported.data;
-            names = fresh.named;
+            made = whole(await anew());
           } else {
-            const made = await forAgentOf(original, written.exported, anew);
-            data = made.data;
-            names = [...new Set([...written.named, ...made.named])];
+            const file = await forAgentOf(original, written, anew);
+            made = { ...file, named: [...new Set([...written.named, ...file.named])] };
           }
         }
-        const why = unreached(names, reaches);
+        const { data, named, keepMarks } = made;
+        const why = unreached(named, reaches);
         if (why) return { kind: "unreached", why };
         return {
           kind: "made",
           data,
           fileName: `${safeFileName(source.title, "Note")}.docx`,
-          unreached: (now) => unreached(names, now),
+          unreached: (now) => unreached(named, now),
+          keepMarks,
         };
       } finally {
         doc.destroy();

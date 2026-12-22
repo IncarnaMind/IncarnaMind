@@ -4,7 +4,9 @@
  * Resolution rules:
  * - A footnote or `NOTEREF` wrapped in a known `_im_<16 hex>` bookmark restores when
  *   its footnote text matches the exported text character for character; an edited
- *   footnote keeps its words and counts as changed.
+ *   footnote, one edited with tracked changes on too, keeps its words and counts as changed.
+ * - A mark naming a Document the new Note may not read, for one of its Citations or their
+ *   verdicts, stays the footnote it is, all of it, and counts as out of reach.
  * - An unknown `_im_<16 hex>` bookmark around a footnote or `NOTEREF` stays as is and
  *   counts as unknown (no local record on this computer).
  * - A footnote or `NOTEREF` without its own `_im_*` bookmark stays as is, even with the
@@ -75,7 +77,8 @@ interface FootnoteCandidate {
   source: string;
   imBookmark: string | null;
   refBookmarks: string[];
-  text: string;
+  /** Null for a note a footnote can't hold, such as one with tracked changes in it. */
+  text: string | null;
 }
 
 interface NoterefCandidate {
@@ -113,6 +116,20 @@ function collectCandidates(wordDoc: WordDocument): {
   let tracked = 0;
   const open: { id: string; name: string }[] = [];
 
+  const footnote = (node: NodeJSON, source: string, text: string | null): FootnoteCandidate => {
+    const im = open.findLast((entry) => isCitationBookmark(entry.name));
+    return {
+      kind: "footnote",
+      node,
+      source,
+      imBookmark: im ? normalizeCitationBookmark(im.name) : null,
+      refBookmarks: open
+        .filter((entry) => !isCitationBookmark(entry.name))
+        .map((entry) => entry.name),
+      text,
+    };
+  };
+
   const visit = (nodes: readonly NodeJSON[]) => {
     for (const node of nodes) {
       if (node.type === WORD_ATOM_NODE) {
@@ -140,6 +157,9 @@ function collectCandidates(wordDoc: WordDocument): {
           });
           continue;
         }
+        if (atom.kind === "footnote" && atom.source) {
+          candidates.push(footnote(node, atom.source, null));
+        }
         if (atom.kind === "insertion" && atom.source) {
           tracked += trackedMarksInInsertion(wordDoc, atom.source);
         }
@@ -147,20 +167,7 @@ function collectCandidates(wordDoc: WordDocument): {
       }
       if (node.type === FOOTNOTE_NODE && node.attrs?.endnote !== true) {
         const source = typeof node.attrs?.source === "string" ? node.attrs.source : null;
-        if (source) {
-          const im = open.findLast((entry) => isCitationBookmark(entry.name));
-          const refs = open
-            .filter((entry) => !isCitationBookmark(entry.name))
-            .map((entry) => entry.name);
-          candidates.push({
-            kind: "footnote",
-            node,
-            source,
-            imBookmark: im ? normalizeCitationBookmark(im.name) : null,
-            refBookmarks: refs,
-            text: importedFootnoteText(node),
-          });
-        }
+        if (source) candidates.push(footnote(node, source, importedFootnoteText(node)));
         continue;
       }
       if (node.content) visit(node.content);
@@ -172,15 +179,20 @@ function collectCandidates(wordDoc: WordDocument): {
 
 /**
  * Resolves IncarnaMind Citation bookmarks inside `wordDoc.structure` in place,
- * updating `blocks`, `sources`, and `report`. Returns how many Citations were restored.
+ * updating `blocks`, `sources`, and `report`. `mayRead` says whether the Note being made may
+ * read a Document. Returns how many Citations were restored.
  */
-export function restoreWordCitations(wordDoc: WordDocument, db: Database): number {
+export function restoreWordCitations(
+  wordDoc: WordDocument,
+  db: Database,
+  mayRead: (documentId: string) => boolean,
+): number {
   const { candidates, tracked } = collectCandidates(wordDoc);
   const bookmarks = candidates.flatMap((each) => (each.imBookmark ? [each.imBookmark] : []));
   if (bookmarks.length === 0 && tracked === 0) return 0;
 
   const known = lookupWordCitations(db, bookmarks);
-  const refTargetText = new Map<string, string>();
+  const refTargetText = new Map<string, string | null>();
   for (const candidate of candidates) {
     if (candidate.kind !== "footnote") continue;
     for (const ref of candidate.refBookmarks) {
@@ -191,7 +203,10 @@ export function restoreWordCitations(wordDoc: WordDocument, db: Database): numbe
   let restored = 0;
   let changed = 0;
   let unknown = 0;
+  let outOfReach = 0;
   const toRestore = new Map<NodeJSON, { source: string; citations: CitationAttributes[] }>();
+  const readable = ({ documentId, verdictDocuments }: CitationAttributes) =>
+    [documentId, ...(verdictDocuments ?? [])].every((id) => !id || mayRead(id));
 
   for (const candidate of candidates) {
     if (!candidate.imBookmark) continue;
@@ -200,25 +215,21 @@ export function restoreWordCitations(wordDoc: WordDocument, db: Database): numbe
       unknown++;
       continue;
     }
-    if (candidate.kind === "footnote") {
-      if (candidate.text !== row.expectedText) {
-        changed++;
-        continue;
-      }
-      toRestore.set(candidate.node, { source: candidate.source, citations: row.citations });
-      restored += row.citations.length;
-    } else {
-      const targetText = candidate.targetRef
-        ? refTargetText.get(candidate.targetRef.toLowerCase())
-        : undefined;
-      if (targetText === undefined) continue;
-      if (targetText !== row.expectedText) {
-        changed++;
-        continue;
-      }
-      toRestore.set(candidate.node, { source: candidate.source, citations: row.citations });
-      restored += row.citations.length;
+    const text =
+      candidate.kind === "footnote"
+        ? candidate.text
+        : refTargetText.get(candidate.targetRef?.toLowerCase() ?? "");
+    if (text === undefined) continue;
+    if (text !== row.expectedText) {
+      changed++;
+      continue;
     }
+    if (!row.citations.every(readable)) {
+      outOfReach++;
+      continue;
+    }
+    toRestore.set(candidate.node, { source: candidate.source, citations: row.citations });
+    restored += row.citations.length;
   }
 
   let restoredFootnotes = 0;
@@ -260,8 +271,8 @@ export function restoreWordCitations(wordDoc: WordDocument, db: Database): numbe
     if (left > 0) report.kept.field = left;
     else delete report.kept.field;
   }
-  if (restored > 0 || changed > 0 || unknown > 0 || tracked > 0) {
-    report.citations = { restored, changed, unknown, tracked };
+  if (restored > 0 || changed > 0 || unknown > 0 || outOfReach > 0 || tracked > 0) {
+    report.citations = { restored, changed, unknown, outOfReach, tracked };
   }
   return restored;
 }

@@ -246,6 +246,8 @@ export interface WordImportReport {
     restored: number;
     changed: number;
     unknown: number;
+    /** Marks naming a Document the Note may not read. */
+    outOfReach: number;
     tracked: number;
   };
 }

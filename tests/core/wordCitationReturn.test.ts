@@ -8,6 +8,7 @@
 import { deflateRawSync } from "node:zlib";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
+import * as Y from "yjs";
 import {
   CITATION_NODE,
   type CitationAttributes,
@@ -28,12 +29,17 @@ import { editMind, readMind, writeMind } from "../helpers/minds";
 import { note, noteMark, paragraph, run, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
+const LEDGER = "The ledger shows 9,931 crowns.";
+const SURVEY = "The north quay holds 42 boats.";
+const VERDICT = "The ledger gives a lower sum.";
+
 const text = (value: string): JSONContent => ({ type: "text", text: value });
 
 function citationNode(
   doc: { id: string; name: string; contentHash: string | null },
   quote: string,
   page = 1,
+  more: Partial<CitationAttributes> = {},
 ): JSONContent {
   return {
     type: CITATION_NODE,
@@ -48,6 +54,7 @@ function citationNode(
       quote,
       check: "found",
       checkReason: null,
+      ...more,
     },
   };
 }
@@ -117,6 +124,39 @@ async function setupWithDocs(
   }
   const docs = await addAndProcess(core, paths);
   return { core, dataDir, sourcesDir, docs, paths, clock };
+}
+
+/** Everything the new Note holds, in every state its document went through, as text. */
+const storedText = (client: MindClient): string =>
+  Buffer.from(Y.encodeStateAsUpdate(client.doc)).toString("utf8");
+
+/** A Library with a Folder that keeps its Documents inside, a ledger in it, and an open survey outside. */
+async function setupWithWall() {
+  const { core, dataDir, docs } = await setupWithDocs([
+    { name: "Ledger.txt", text: LEDGER },
+    { name: "Survey.txt", text: SURVEY },
+  ]);
+  const [ledger, survey] = docs;
+  if (!ledger || !survey) throw new Error("Expected two documents");
+  const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+  await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+  const other = await core.createLibraryGroup({ name: "Other", description: "" });
+  await core.assignDocumentGroup(ledger.id, vault.id);
+  /** A Note in the Vault holding `content`, exported to Word. */
+  const exported = async (content: JSONContent[], style?: "chicago-notes") => {
+    const mind = await core.createMind({ title: "Accounts", folderId: vault.id });
+    const client = await connectToMind(core, mind.id);
+    if (style) {
+      client.doc.transact(() => {
+        setCitationStyle(client.doc.getMap(MIND_SETTINGS_FIELD), style);
+      });
+    }
+    writeMind(client, content);
+    return Buffer.from((await exportDocx(core, mind.id)).data);
+  };
+  const reopened = async (bytes: Buffer, folderId: string | null) =>
+    importWordBytes(core, await createTempDataFolder(), bytes, { origin: "own", folderId });
+  return { core, dataDir, ledger, survey, vault, other, exported, reopened };
 }
 
 async function exportDocx(core: Core, mindId: string, options: Record<string, unknown> = {}) {
@@ -195,6 +235,7 @@ describe("Word export Citation round-trip (#109)", () => {
       restored: 3,
       changed: 0,
       unknown: 0,
+      outOfReach: 0,
       tracked: 0,
     });
     expect(wordReportOf(importedB.client.doc)?.footnotes).toBe(0);
@@ -281,6 +322,7 @@ describe("Word export Citation round-trip (#109)", () => {
       restored: 1,
       changed: 1,
       unknown: 0,
+      outOfReach: 0,
       tracked: 0,
     });
     await core.close();
@@ -315,6 +357,7 @@ describe("Word export Citation round-trip (#109)", () => {
       restored: 0,
       changed: 0,
       unknown: 1,
+      outOfReach: 0,
       tracked: 0,
     });
     const reExported = Buffer.from((await exportDocx(core, imported.mindId)).data);
@@ -495,6 +538,7 @@ describe("Word export Citation round-trip (#109)", () => {
       restored: 0,
       changed: 0,
       unknown: 1,
+      outOfReach: 0,
       tracked: 0,
     });
     await core.close();
@@ -661,6 +705,7 @@ describe("Word export Citation round-trip (#109)", () => {
       restored: 0,
       changed: 0,
       unknown: 0,
+      outOfReach: 0,
       tracked: 1,
     });
     await core.close();
@@ -764,6 +809,131 @@ describe("Word export Citation round-trip (#109)", () => {
       origin: "own",
     });
     expect(collectNodes(importedC.client, CITATION_NODE)).toHaveLength(1);
+    await core.close();
+  });
+
+  test("a Citation of a Document kept inside a Folder comes back only in that Folder's Notes", async () => {
+    const { core, ledger, vault, other, exported, reopened } = await setupWithWall();
+    const cited = citationNode(ledger, LEDGER, 1, {
+      verdict: VERDICT,
+      verdictDocuments: [ledger.id],
+    });
+    // The second mark of the same source is a cross-reference to the first one's footnote.
+    const bytes = await exported([
+      { type: "paragraph", content: [text("First."), cited] },
+      { type: "paragraph", content: [text("Second."), cited] },
+    ]);
+    expect(crossReferences(part(unzip(bytes), "word/document.xml")).referenced).toHaveLength(1);
+
+    const inside = await reopened(bytes, vault.id);
+    expect(collectNodes(inside.client, CITATION_NODE).map((each) => each.attrs?.quote)).toEqual([
+      LEDGER,
+      LEDGER,
+    ]);
+    expect(storedText(inside.client)).toContain(VERDICT);
+
+    for (const folderId of [other.id, null]) {
+      const { client, mindId } = await reopened(bytes, folderId);
+      expect(collectNodes(client, CITATION_NODE)).toHaveLength(0);
+      expect(collectNodes(client, FOOTNOTE_NODE).map((each) => plainText(each.content))).toEqual([
+        "Ledger, p. 1",
+      ]);
+      expect(collectNodes(client, WORD_ATOM_NODE).map((each) => each.attrs?.kind)).toContain(
+        "field",
+      );
+      expect(wordReportOf(client.doc)?.citations).toEqual({
+        restored: 0,
+        changed: 0,
+        unknown: 0,
+        outOfReach: 2,
+        tracked: 0,
+      });
+      // The footnote's own words came with the file, as from any other Word file.
+      const stored = storedText(client).replace("Ledger, p. 1", "");
+      for (const kept of [LEDGER, ledger.name, ledger.id, VERDICT, "Vault"]) {
+        expect(stored).not.toContain(kept);
+      }
+      expect(Buffer.compare(bytes, Buffer.from((await exportDocx(core, mindId)).data))).toBe(0);
+    }
+    await core.close();
+  });
+
+  test("a mark stays a footnote whole when one of its Citations, or a verdict, rests on a Document the Note may not read", async () => {
+    const { core, ledger, survey, vault, exported, reopened } = await setupWithWall();
+    const both = await exported(
+      [
+        {
+          type: "paragraph",
+          content: [text("Both."), citationNode(survey, SURVEY), citationNode(ledger, LEDGER)],
+        },
+      ],
+      "chicago-notes",
+    );
+    const judged = await exported([
+      {
+        type: "paragraph",
+        content: [
+          text("Judged."),
+          citationNode(survey, SURVEY, 1, {
+            verdict: VERDICT,
+            verdictDocuments: [survey.id, ledger.id],
+          }),
+        ],
+      },
+    ]);
+    for (const [bytes, citations] of [
+      [both, 2],
+      [judged, 1],
+    ] as const) {
+      const inside = await reopened(bytes, vault.id);
+      expect(collectNodes(inside.client, CITATION_NODE)).toHaveLength(citations);
+      const { client } = await reopened(bytes, null);
+      expect(collectNodes(client, CITATION_NODE)).toHaveLength(0);
+      expect(collectNodes(client, FOOTNOTE_NODE)).toHaveLength(1);
+      expect(wordReportOf(client.doc)?.citations).toMatchObject({ restored: 0, outOfReach: 1 });
+      const stored = storedText(client);
+      for (const kept of [LEDGER, SURVEY, "documentName", ledger.id, survey.id, VERDICT]) {
+        expect(stored).not.toContain(kept);
+      }
+    }
+    await core.close();
+  });
+
+  test("a Citation of a deleted Document comes back wherever the file is opened", async () => {
+    const { core, ledger, exported, reopened } = await setupWithWall();
+    const bytes = await exported([
+      { type: "paragraph", content: [text("Gone."), citationNode(ledger, LEDGER)] },
+    ]);
+    await core.deleteDocument(ledger.id);
+    const { client } = await reopened(bytes, null);
+    expect(collectNodes(client, CITATION_NODE)).toHaveLength(1);
+    expect(wordReportOf(client.doc)?.citations).toMatchObject({ restored: 1, outOfReach: 0 });
+    await core.close();
+  });
+
+  test("a footnote edited with tracked changes on stays as Word kept it and counts as changed, with its cross-reference", async () => {
+    const { core, exported, survey, reopened } = await setupWithWall();
+    const bytes = await exported([
+      { type: "paragraph", content: [text("First."), citationNode(survey, SURVEY)] },
+      { type: "paragraph", content: [text("Second."), citationNode(survey, SURVEY)] },
+    ]);
+    const edited = rewritePart(bytes, "word/footnotes.xml", (xml) =>
+      xml.replace(
+        /(<\/w:r>)(<\/w:p><\/w:footnote><\/w:footnotes>)/,
+        '$1<w:ins w:id="501" w:author="Ada" w:date="2026-12-21T00:00:00Z"><w:r><w:t xml:space="preserve"> and 2</w:t></w:r></w:ins>$2',
+      ),
+    );
+    expect(part(unzip(edited), "word/footnotes.xml")).toContain("<w:ins ");
+    const { client, mindId } = await reopened(edited, null);
+    expect(collectNodes(client, CITATION_NODE)).toHaveLength(0);
+    expect(wordReportOf(client.doc)?.citations).toEqual({
+      restored: 0,
+      changed: 2,
+      unknown: 0,
+      outOfReach: 0,
+      tracked: 0,
+    });
+    expect(Buffer.compare(edited, Buffer.from((await exportDocx(core, mindId)).data))).toBe(0);
     await core.close();
   });
 });

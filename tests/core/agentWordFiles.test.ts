@@ -29,7 +29,7 @@ import {
   startMeetingAgentsCore,
 } from "../helpers/agents";
 import { checkReply, type Plan } from "../helpers/checks";
-import { NO_MODEL_FILES, type TestAdapters, tickingClock } from "../helpers/core";
+import { NO_MODEL_FILES, queryDatabase, type TestAdapters, tickingClock } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -93,6 +93,10 @@ const handedCopies = (dataDir: string): string[] => {
   const folder = join(dataDir, "Handed files");
   return existsSync(folder) ? readdirSync(folder) : [];
 };
+
+/** The Citations remembered for Word files saved so far (#109). */
+const rememberedMarks = (dataDir: string) =>
+  queryDatabase(dataDir, "SELECT bookmark FROM word_export_citations").length;
 
 const save = (agent: Agent, args: Record<string, unknown>) =>
   agent.callTool({ name: "save_as_word", arguments: args });
@@ -1342,12 +1346,18 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     await core.updateAgent(writer.pairing.id, { folderIds: [coast.id] });
     held.open();
     expect(refusal(await asked)).toBe(UNSHARED.en);
+    // Refused at once now, and still nothing of its Citations is remembered; a save kept is.
+    expect(refusal(await save(agent, { mindId: mind.id }))).toBe(UNSHARED.en);
+    expect(rememberedMarks(dataDir)).toBe(0);
     expect(readdirSync(output)).toEqual([]);
     expect((await core.listDocuments()).filter((each) => each.kind === "docx")).toEqual([]);
     expect((await core.listMinds()).map((each) => each.title)).not.toContain(
       translate("en", "verify.mindTitle", { name: "Office memo" }),
     );
     expect(handedCopies(dataDir)).toEqual([]);
+    await core.updateAgent(writer.pairing.id, { folderIds: [coast.id, moorings] });
+    expect(structured<Saved>(await save(agent, { mindId: mind.id })).saved).not.toBeNull();
+    expect(rememberedMarks(dataDir)).toBe(1);
   });
 
   // protects=a file Citation whose quote isn't found in its Document no longer names that Document once the User stopped sharing it while the file's check ran (#4080); fails_when=save_as_word reports the unshared Document's name for the Citation it couldn't place
