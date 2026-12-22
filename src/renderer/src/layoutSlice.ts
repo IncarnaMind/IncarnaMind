@@ -11,6 +11,7 @@ import { revealExistingTab } from "../../shared/layoutReveal";
 import { isViewerBesideNote, predictViewerBesideNote } from "../../shared/sidebarFold";
 import { core, files } from "./core";
 import { groupsMergedAt } from "./groupWidths";
+import { windowButtonsReach } from "./windowButtons";
 
 /*
  * The window's tabs and groups, as the core keeps them (see src/core/layout.ts):
@@ -24,11 +25,15 @@ export const WINDOW_ID =
 
 /**
  * The card's width as last measured, which the groups share (null until it is), with how many
- * groups the window has and what the first one's strip keeps before its tabs.
+ * groups the window has, what the first one's strip keeps before its tabs and what the last one's
+ * keeps after its ⋯.
  */
-export const useCardWidth = create<{ width: number | null; groups: number; lead: number }>()(
-  () => ({ width: null, groups: 1, lead: 0 }),
-);
+export const useCardWidth = create<{
+  width: number | null;
+  groups: number;
+  lead: number;
+  trail: number;
+}>()(() => ({ width: null, groups: 1, lead: 0, trail: 0 }));
 
 /**
  * What the first group's strip keeps before its tabs (`.tab-strip > .sidebar-toggle` in
@@ -39,12 +44,19 @@ export const firstGroupLead = (sidebarHidden: boolean): number =>
   files.titleBar !== "inset" ? 42 : sidebarHidden ? 76 + 34 : 0;
 
 /**
+ * What the last group's strip keeps for Windows' window buttons past the 4px every strip ends with
+ * (`.tab-strip` in styles.css).
+ */
+export const lastGroupTrail = (): number =>
+  files.titleBar === "overlay" ? Math.max(0, windowButtonsReach().right - 4) : 0;
+
+/**
  * Whether there is no room for groups side by side right now: the window is
  * narrow, or the card is (`groupsMergedAt`).
  */
 export const groupsMerged = () => {
-  const { width, groups, lead } = useCardWidth.getState();
-  return groupsMergedAt(window.innerWidth, width, groups, lead);
+  const { width, groups, lead, trail } = useCardWidth.getState();
+  return groupsMergedAt(window.innerWidth, width, groups, lead, trail);
 };
 
 /** A line about the tabs, shown in the sidebar foot's one slot. */

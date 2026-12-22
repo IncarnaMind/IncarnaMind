@@ -4856,13 +4856,19 @@ export function controlReads(
 }
 
 /**
- * A window picture for the pull request's before and after, where `INCARNAMIND_SCREENSHOTS`
- * names a folder, or with the test's results where they are kept (Run named specs): motion
- * settled first, so nothing is caught moving.
+ * Where a pull request's window pictures go: the folder `INCARNAMIND_SCREENSHOTS` names, or beside
+ * the test's results where they are kept (Run named specs). Undefined where nobody asked for any.
+ */
+export const shotsFolder = (): string | undefined =>
+  process.env.INCARNAMIND_SCREENSHOTS ??
+  (KEEP_ARTIFACTS ? test.info().outputPath("shots") : undefined);
+
+/**
+ * A window picture for the pull request's before and after, where there is a folder for them
+ * (`shotsFolder`): motion settled first, so nothing is caught moving.
  */
 export async function capture(window: Page, name: string): Promise<void> {
-  const kept = KEEP_ARTIFACTS ? test.info().outputPath("shots") : undefined;
-  const folder = process.env.INCARNAMIND_SCREENSHOTS ?? kept;
+  const folder = shotsFolder();
   if (!folder) return;
   await motionSettled(window);
   await window.screenshot({ path: join(folder, `${name}.png`) });
