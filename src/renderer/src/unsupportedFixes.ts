@@ -151,10 +151,11 @@ const ASKED: Partial<Record<MessageKey, AskVerdict>> = {
 
 /**
  * What a sentence's card says that needs a look, as a request to the User's own AI names it
- * (#3373); null for a sentence that needs none, or the User can't change.
+ * (#3373); null for a sentence that needs none, or the User can't change, and for a footnote's,
+ * which an AI reads as its number alone (#4978).
  */
 export const askVerdictOf = (editor: Editor, claim: ShownClaim): AskVerdict | null => {
-  if (claim.kind === "chart" || !editor.isEditable) return null;
+  if (claim.kind === "chart" || claim.footnote || !editor.isEditable) return null;
   if (claim.shown.state === "unsupported" && claim.check.citedCaseUnchecked) return null;
   return ASKED[checkStateKey(editor, claim)] ?? null;
 };

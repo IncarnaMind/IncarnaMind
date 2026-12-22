@@ -58,7 +58,7 @@ async function screenshot(window: Page, name: string): Promise<void> {
 }
 
 for (const { language, body, footnote, source } of CASES) {
-  // protects=a wrong figure in a footnote of a Word file is found and marked in the footnote, and the Note made from the file marks it at the footnote's number, in a wide and a narrow window (#4978); fails_when=Check passes the footnote over, its mark isn't on its words, the result is lost in the Note, or its mark can't be pressed
+  // protects=a wrong figure in a footnote of a Word file is found and marked in the footnote, and the Note made from the file marks it at the footnote's number, in a wide and a narrow window (#4978); fails_when=Check passes the footnote over, its mark isn't on its words, the result is lost in the Note, or its card offers no way to change the footnote
   test(`a footnote is checked and marked where it stands (${language})`, async () => {
     test.setTimeout(120_000);
     const [dataDir, files, bin, scenario] = [
@@ -120,9 +120,16 @@ for (const { language, body, footnote, source } of CASES) {
         const shown = window.getByTestId("claim-card");
         await expect(shown).toBeVisible();
         await expect(shown).toContainText("12%");
+        await expect(shown.getByTestId("claim-ask-agent")).toHaveCount(0);
         await screenshot(window, `footnote-check-note-${width}-${language}`);
-        await window.keyboard.press("Escape");
+        const edit = shown.getByTestId("claim-fix");
+        await expect(edit).toHaveText(translate(language, "claim.editFootnote"));
+        await pointAndClick(window, edit);
         await expect(shown).toHaveCount(0);
+        const text = window.getByTestId("footnote-popover").getByTestId("footnote-text");
+        await expect(text).toHaveText(footnote);
+        await window.keyboard.press("Escape");
+        await expect(text).toHaveCount(0);
       }
     } finally {
       await app.close();

@@ -1659,6 +1659,8 @@ export function ClaimCard({
   const fromPassage = !calculation || (state === "contradicted" && calculation.agrees);
   // An unsupported sentence keeps the nearest line when it says something different (#770).
   const differs = state === "unsupported" && check.evidence !== null;
+  const editsFootnote =
+    claim.footnote !== undefined && (state === "contradicted" || state === "unsupported");
   // The writer's own view gives what the Documents hold on it as its part's row (#3322).
   const ownView = state === "own-view";
   const partRows = ownView && check.parts?.length ? check.parts : claimPartRows(check);
@@ -2100,13 +2102,13 @@ export function ClaimCard({
         },
       },
       canEdit &&
-        (fixable || differs) &&
+        (fixable || differs || editsFootnote) &&
         !fileOnly && {
           key: "fix",
           testId: "claim-fix",
-          icon: ImproveIcon,
-          label: t("claim.fixSentence"),
-          primary: fixable && !searchFirst,
+          icon: claim.footnote ? PencilLineIcon : ImproveIcon,
+          label: t(claim.footnote ? "claim.editFootnote" : "claim.fixSentence"),
+          primary: (fixable || editsFootnote) && !searchFirst,
           disabled: fixable && noteRunning,
           onClick: onFix,
         },

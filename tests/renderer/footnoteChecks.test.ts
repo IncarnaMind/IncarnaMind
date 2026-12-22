@@ -56,7 +56,7 @@ import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { placeInlineMarks } from "../../src/renderer/src/editor/marginMarks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { offersFixSentence } from "../../src/renderer/src/fixSentence";
-import { cutSentence } from "../../src/renderer/src/unsupportedFixes";
+import { askVerdictOf, cutSentence } from "../../src/renderer/src/unsupportedFixes";
 import { checkWithParts } from "../../src/shared/claimParts";
 import { INLINE_NODE } from "../../src/shared/sentences";
 
@@ -284,12 +284,14 @@ describe.each([
   });
 });
 
-// protects=a fix that Edit with AI writes isn't offered in a footnote, which it can't change (#4978); fails_when=a button on the card does nothing
+// protects=a fix that an AI writes isn't offered in a footnote, which it can't change (#4978); fails_when=a button on the card does nothing
 test("offers no fix a footnote can't take", () => {
   const { editor } = reported(EN);
   expect(offersFixSentence(editor, claim(editor, "body"))).toBe(true);
   expect(offersFixSentence(editor, claim(editor, "note"))).toBe(false);
   expect(offersCut(editor, claim(editor, "note"))).toBe(false);
+  expect(askVerdictOf(editor, claim(editor, "body"))).not.toBeNull();
+  expect(askVerdictOf(editor, claim(editor, "note"))).toBeNull();
 });
 
 // protects=the marks and their room follow the footnotes' text as it is edited, as a Note opened afresh shows them (#4978); fails_when=a mark's room stays on old words after an edit
