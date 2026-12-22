@@ -226,6 +226,30 @@ describe("Linking a folder", { timeout: 30_000 }, () => {
     await expect(core.addLinkedFolder("relative/path")).rejects.toThrow(InvalidInputError);
   });
 
+  test("a large folder is counted while the app is busy without waiting a turn for each file and folder (#1741)", async () => {
+    const core = startCore(await createTempDataFolder());
+    const folder = await createSourceFolder();
+    await Promise.all(
+      Array.from({ length: 1_000 }, (_, at) =>
+        writeSourceFile(folder, join(`Item ${at % 200}`, `Note ${at}.md`), "A line."),
+      ),
+    );
+    // What reading Documents does to everything else: each turn, the app works before it looks up.
+    let turns = 0;
+    let counting = true;
+    const work = () => {
+      const until = performance.now() + 2;
+      while (performance.now() < until);
+      turns += 1;
+      if (counting) setImmediate(work);
+    };
+    setImmediate(work);
+    const preview = await core.previewLinkedFolder(folder);
+    counting = false;
+    expect(preview.files).toBe(1_000);
+    expect(turns).toBeLessThan(250);
+  });
+
   test("a preview says how long reading takes once files of its kinds have been read on this computer (#1506)", async () => {
     const dataDir = await createTempDataFolder();
     const sources = await createSourceFolder();

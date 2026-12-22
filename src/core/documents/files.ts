@@ -218,6 +218,19 @@ export interface WalkResult {
   unreadableDirs: { path: string; code: string }[];
 }
 
+const nothingFound = (): WalkResult => ({
+  files: [],
+  unsupported: [],
+  folders: [],
+  unreadableDirs: [],
+});
+
+/**
+ * One by one, each file would wait for its own turn behind the reading of Documents: counting a
+ * folder took as long as reading what was queued (#1741).
+ */
+const LOOKS_AT_ONCE = 64;
+
 /**
  * Lists the supported files at `start` and, if it is a folder, below it, at
  * any depth, from their metadata. Ignored names and symbolic links (which
@@ -226,8 +239,7 @@ export interface WalkResult {
  * Rejects only if `start` itself can't be checked, or if `start` is `options.root` and can't be listed.
  */
 export async function walk(start: string, options: WalkOptions): Promise<WalkResult> {
-  const result: WalkResult = { files: [], unsupported: [], folders: [], unreadableDirs: [] };
-  const consider = async (path: string, stats?: Stats): Promise<void> => {
+  const consider = async (path: string, result: WalkResult, stats?: Stats): Promise<void> => {
     if (options.skip?.(path)) return;
     const name = basename(path);
     const stubTarget = iCloudStubTarget(name);
@@ -253,11 +265,21 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
         if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
         return;
       }
-      for (const entry of entries) {
-        try {
-          await consider(join(path, entry));
-        } catch {
-          // gone meanwhile, or can't be read: left out
+      for (let from = 0; from < entries.length; from += LOOKS_AT_ONCE) {
+        const looks = entries.slice(from, from + LOOKS_AT_ONCE).map(async (entry) => {
+          const found = nothingFound();
+          try {
+            await consider(join(path, entry), found);
+          } catch {
+            // gone meanwhile, or can't be read: left out
+          }
+          return found;
+        });
+        for (const found of await Promise.all(looks)) {
+          for (const file of found.files) result.files.push(file);
+          for (const each of found.unsupported) result.unsupported.push(each);
+          for (const each of found.folders) result.folders.push(each);
+          for (const each of found.unreadableDirs) result.unreadableDirs.push(each);
         }
       }
       return;
@@ -276,7 +298,8 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       onlineOnly: options.detectDataless && isDataless(info),
     });
   };
-  await consider(start, await lstat(start));
+  const result = nothingFound();
+  await consider(start, result, await lstat(start));
   return result;
 }
 
