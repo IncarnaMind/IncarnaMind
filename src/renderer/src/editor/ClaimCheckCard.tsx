@@ -171,6 +171,7 @@ import {
   QuoteSource,
   QuoteTarget,
   showsEveryQuote,
+  useOpenQuoteTitle,
 } from "./ClaimPartRows";
 import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
 import { confirmScanQuote, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
@@ -1729,6 +1730,7 @@ export function ClaimCard({
     resting || property || library || scanCantCheck === "no-text" ? null : evidence;
   const quote = useReadableQuote(citedQuote);
   const documents = useAppStore((store) => store.documents);
+  const openTitle = useOpenQuoteTitle(documents);
   const where =
     location && evidence
       ? formatLocation(location, t, {
@@ -2481,7 +2483,7 @@ export function ClaimCard({
                 type="button"
                 data-testid="claim-open-quote"
                 className="claim-quote-open"
-                title={t(`citation.open.${openKind(location)}`)}
+                title={openTitle(evidence, location)}
                 onClick={openEvidence}
               >
                 <span data-testid="claim-quote" className="citation-card-wash">

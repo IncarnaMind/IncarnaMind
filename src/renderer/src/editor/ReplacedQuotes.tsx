@@ -1,14 +1,14 @@
 import { useMemo } from "react";
 import type { CitationAttributes, ClaimCheckAttributes } from "../../../core/api";
 import { citationState, citedSpeakers, liveDocumentOf } from "../../../shared/citations";
-import { citationLocation, formatLocation, openKind } from "../../../shared/locations";
+import { citationLocation, formatLocation } from "../../../shared/locations";
 import { useLanguage, useT } from "../i18n";
 import { openCited, quoteSaysSo } from "../openCited";
 import { useAppStore } from "../store";
 import { useKeptInsideOf } from "../turnWall";
 import { useReadableQuote } from "./citationScan";
 import { useCitedOrigin } from "./mindContext";
-import { QuoteSource, QuoteTarget } from "./QuoteSource";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
 
 const EMPTY: readonly CitationAttributes[] = [];
 
@@ -43,6 +43,7 @@ function ReplacedQuoteRow({ citation, onOpen }: { citation: CitationAttributes; 
   const documents = useAppStore((store) =>
     store.status.kind === "loading" && store.documents.length === 0 ? null : store.documents,
   );
+  const openTitle = useOpenQuoteTitle(documents);
   const kept = useAppStore((store) => store.keptCitationTexts);
   const keptInsideOf = useKeptInsideOf();
   const live = documents ? liveDocumentOf(citation, documents) : undefined;
@@ -73,7 +74,7 @@ function ReplacedQuoteRow({ citation, onOpen }: { citation: CitationAttributes; 
               type="button"
               className="claim-part-citation"
               data-testid="claim-replaced-open-quote"
-              title={t(`citation.open.${openKind(location)}`)}
+              title={openTitle(citation, location)}
               onClick={open}
             >
               <span className="claim-part-quote">

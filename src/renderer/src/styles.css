@@ -10035,6 +10035,9 @@
       inset: 0;
       z-index: 1;
     }
+    .citation-card-unsure {
+      z-index: 2;
+    }
     .claim-source-line {
       & > .meta-part:has(> :is(.claim-source-who, .claim-source-name, .claim-source-place--text)) {
         color: var(--color-accent);

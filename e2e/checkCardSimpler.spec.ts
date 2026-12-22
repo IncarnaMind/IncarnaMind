@@ -67,6 +67,9 @@ const WORDS = {
     court: "See Northwind v. Harbour Foods, 512 F.3d 101.",
     differs: "Underlying EBITDA was £90 million in the quarter.",
     single: "Underlying EBITDA was £96 million.",
+    replaced: "Net debt fell to £40 million.",
+    scan: "The interim dividend was 4.2p a share.",
+    unsure: "£96",
   },
   "zh-CN": {
     fact: "第三季度基础 EBITDA 为 9,600 万英镑",
@@ -89,6 +92,9 @@ const WORDS = {
     court: "参见 Northwind v. Harbour Foods, 512 F.3d 101。",
     differs: "本季度基础 EBITDA 为 9,000 万英镑。",
     single: "基础 EBITDA 为 9,600 万英镑。",
+    replaced: "净债务降至 4,000 万英镑。",
+    scan: "中期股息为每股 4.2 便士。",
+    unsure: "9,600",
   },
 } as const;
 
@@ -209,6 +215,16 @@ const seen = (card: Locator) =>
       hidden.remove();
     return copy.textContent ?? "";
   });
+
+/** The title a person resting the pointer on the middle of `locator` is shown. */
+const titleUnder = async (window: Page, locator: Locator) => {
+  await pointAt(window, locator);
+  return locator.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+    return hit?.closest<HTMLElement>("[title]")?.title ?? null;
+  });
+};
 
 const count = (text: string, words: string) => text.split(words).length - 1;
 
@@ -576,6 +592,15 @@ for (const [language, width] of [
       single: claimCheck("single", "supported", words.single, {
         evidence: quote("q-single", words.quotes[1], 2),
       }),
+      replaced: claimCheck("replaced", "supported", words.replaced, {
+        evidence: quote("q-newer", words.quotes[1], 2),
+        replaced: [quote("q-older", words.quotes[0], 1)],
+      }),
+      scan: claimCheck("scan", "not-checked", words.scan, {
+        reason: "unsure-word",
+        detail: words.unsure,
+        evidence: { ...quote("q-scan", words.quotes[0], 1), unsure: [words.unsure] },
+      }),
     };
     await window.getByTestId("mind-editor").evaluate(
       (dom, paragraphs) => {
@@ -692,6 +717,10 @@ for (const [language, width] of [
     await expect
       .poll(() => partSource.evaluate((el) => getComputedStyle(el).textDecorationLine))
       .toContain("underline");
+    // The button lies over the source line, whose name may be cut: its title says the name whole.
+    expect(await titleUnder(window, partSource)).toBe(
+      `${t("citation.open.page")} · ${await partSource.getAttribute("title")}`,
+    );
     await pointAt(window, partSource);
     await expect
       .poll(() => partSource.evaluate((el) => getComputedStyle(el).textDecorationLine))
@@ -754,11 +783,34 @@ for (const [language, width] of [
     await expect
       .poll(() => quotePlace.evaluate((el) => getComputedStyle(el).textDecorationLine))
       .toContain("underline");
+    // The button lies over the source line, whose name may be cut: its title says the name whole.
+    expect(await titleUnder(window, quoteSource)).toBe(
+      `${t("citation.open.page")} · ${await quoteSource.getAttribute("title")}`,
+    );
     const menu = await openCardMenu(window, card);
     await expect(menu.getByRole("menuitem").first()).toHaveAttribute("data-testid", "claim-open");
     await window.keyboard.press("Escape");
     await expect(menu).toBeHidden();
-    await pointAndClick(window, quoteSource);
+    await close();
+
+    // An older quote kept on the card says its Document whole too.
+    await open(words.replaced);
+    const older = card.getByTestId("claim-replaced-source");
+    expect(await titleUnder(window, older)).toBe(
+      `${t("citation.open.page")} · ${await older.getAttribute("title")}`,
+    );
+    await close();
+
+    // A word the scan may have misread says so under the pointer, and still opens the source.
+    await open(words.scan);
+    const unsure = card.getByTestId("citation-unsure-word");
+    await expect(unsure).toHaveText([words.unsure]);
+    expect(await titleUnder(window, unsure)).toBe(t("citation.scan.unsureWord"));
+    const scanSource = card.getByTestId("claim-source");
+    expect(await titleUnder(window, scanSource)).toBe(
+      `${t("citation.open.page")} · ${await scanSource.getAttribute("title")}`,
+    );
+    await pointAndClick(window, unsure);
     await expect(window.getByTestId("viewer")).toBeVisible();
     await app.close();
   });

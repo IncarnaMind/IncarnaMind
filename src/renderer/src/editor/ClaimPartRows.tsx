@@ -38,9 +38,9 @@ import { type CitationDecision, partDecisions } from "./alreadyCited";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import type { CardAction } from "./cardActions";
 import { useReadableQuote } from "./citationScan";
-import { QuoteSource, QuoteTarget } from "./QuoteSource";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
 
-export { QuoteSource, QuoteTarget };
+export { QuoteSource, QuoteTarget, useOpenQuoteTitle };
 
 import type { ShownClaim } from "./claimChecks";
 import { placeWords } from "./claimSentenceMarks";
@@ -247,6 +247,7 @@ export function PartQuote({
   const documents = useAppStore((store) =>
     store.status.kind === "ready" ? store.documents : null,
   );
+  const openTitle = useOpenQuoteTitle(documents);
   const kept = useAppStore((store) => store.keptCitationTexts);
   const state = citationState(citation, documents, kept);
   const quote = useReadableQuote(citation);
@@ -362,7 +363,7 @@ export function PartQuote({
                 type="button"
                 className="claim-part-citation"
                 data-testid="claim-part-citation"
-                title={t(`citation.open.${openKind(location)}`)}
+                title={openTitle(citation, location)}
                 onClick={open}
               >
                 <span className="claim-part-quote">
