@@ -5,7 +5,6 @@
  * IncarnaMind found in its Document, among the Documents the Note's own Check searches; one worked
  * out stands only on a calculation or a run IncarnaMind made for that agent in this check (#3363).
  */
-
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import type { ChangeProblem } from "../../../shared/claimChange";

@@ -32,7 +32,7 @@ async function dryRun(): Promise<CheckTotalsReport> {
       "--import",
       "./eval/ownAiLive/tsLoader.mjs",
       "eval/ownAiLive/profile.ts",
-      ...["--program", "codex", "--shapes", "check-totals", "--langs", "en,zh", "--dry-run"],
+      ...["--program", "claude-code", "--shapes", "check-totals", "--langs", "en,zh", "--dry-run"],
       ...["--data-dir", join(temp, "data"), "--out", join(temp, "report.md")],
     ],
     {

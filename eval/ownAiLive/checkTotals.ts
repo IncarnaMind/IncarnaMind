@@ -7,6 +7,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getSchema } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { lineSumsReader } from "../../src/core/answers/checks/tableTotals";
@@ -103,8 +104,22 @@ const reportFile = (lang: PromptLang, file: number): Buffer =>
     ].join(""),
   });
 
-const states = (text: string, figure: string): boolean =>
-  text.split(/[^\d.,()%$€£¥-]+/u).includes(figure);
+/** A result on any cell of a row is on the whole row, as a file's check reads it. */
+function checksByRow(root: ProseMirrorNode) {
+  const spans = claimSpans(root, null);
+  const rows: { cells: string[]; checks: (typeof spans)[number]["check"][] }[] = [];
+  root.descendants((node, at) => {
+    if (node.type.name !== "tableRow") return true;
+    rows.push({
+      cells: node.children.map((cell) => cell.textContent.trim()),
+      checks: spans
+        .filter(({ from }) => from > at && from < at + node.nodeSize)
+        .map(({ check }) => check),
+    });
+    return false;
+  });
+  return rows;
+}
 
 /** What the file's check says of each case's total. */
 export function readTotals(state: Uint8Array, cases: readonly TotalCase[]): TotalResult[] {
@@ -112,23 +127,23 @@ export function readTotals(state: Uint8Array, cases: readonly TotalCase[]): Tota
   try {
     Y.applyUpdate(doc, state);
     const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
-    const spans = claimSpans(yXmlFragmentToProseMirrorRootNode(blocks, mindSchema), null);
+    const rows = checksByRow(yXmlFragmentToProseMirrorRootNode(blocks, mindSchema));
     const sumsOf = lineSumsReader(verificationOf(doc));
     const asked = new Set<string>();
-    for (const cell of blocks.createTreeWalker(
-      (node) => node instanceof Y.XmlElement && /^table(Cell|Header)$/u.test(node.nodeName),
+    for (const block of blocks.createTreeWalker(
+      (node) => node instanceof Y.XmlElement && node.nodeName === "paragraph",
     ))
-      for (const gap of sumsOf(cell as Y.XmlElement)?.gaps ?? []) asked.add(gap.total);
+      for (const gap of sumsOf(block as Y.XmlElement)?.gaps ?? []) asked.add(gap.total);
     return cases.map((each) => {
       const total = totalOf(each);
-      const marks = spans.filter(({ sentence }) => states(sentence.text, total));
+      const checks = rows.flatMap((row) => (row.cells.includes(total) ? row.checks : []));
       return {
         kind: each.kind,
         caption: each.caption,
         total,
-        marked: marks.length > 0,
+        marked: checks.length > 0,
         asked: asked.has(total),
-        calledWrong: marks.some(({ check }) => doesntAddUp(check)),
+        calledWrong: checks.some(doesntAddUp),
       };
     });
   } finally {
