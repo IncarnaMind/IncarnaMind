@@ -153,7 +153,6 @@ export function createTurnStart(ctx: TurnStartContext) {
       takeBack: () => null,
       told: () => undefined,
       unsent: () => false,
-      checkDocSaved: () => undefined,
       runRecord: () => undefined,
       landed: () => ({
         reply: "",
