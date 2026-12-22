@@ -124,6 +124,34 @@ test("⌘K finds Add Documents… and Link a folder… by name, and each opens w
   }
 });
 
+// protects=Cancel in a dialog that goes with what showed it gives the focus back to the Note's text (#1741); fails_when=the focus falls to the page and the next words typed go nowhere; no_claim=dialogs that stay mounted while closed.
+test("Cancel on Link a folder… gives the focus back to the Note, so typing goes on where it stopped", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1100, 700);
+    await dismissChatSetup(window);
+    await newMind(window);
+    await enterContent(window);
+    await window.keyboard.type("Before");
+
+    await interceptOpenDialog(app, await writeFolder("Carriers"));
+    await openPalette(window, "link a folder");
+    await expect(commandItem(window, "linkedFolder.add")).toBeVisible();
+    await window.keyboard.press("Enter");
+    const dialog = window.getByTestId("link-folder-dialog");
+    await expect(dialog.getByTestId("link-folder-files")).toBeVisible();
+    await pointAndClick(window, dialog.getByRole("button", { name: "Cancel" }));
+    await expect(dialog).toHaveCount(0);
+
+    const notes = window.getByTestId("mind-editor");
+    await expect(notes).toBeFocused();
+    await window.keyboard.type(" and after");
+    await expect(notes).toContainText("Before and after");
+  } finally {
+    await app.close();
+  }
+});
+
 test("in Chinese ⌘K finds them by pinyin and by its initials, and each opens what its button opens", async () => {
   const { app, window } = await launchApp(dataDir);
   try {

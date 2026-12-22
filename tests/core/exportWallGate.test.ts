@@ -38,7 +38,7 @@ import { checkWellFormed, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { fakePrinter } from "../helpers/printer";
-import { importWordBytes } from "../helpers/wordMinds";
+import { fromAnotherComputer, importWordBytes } from "../helpers/wordMinds";
 
 const ASKED = "2026-10-12T14:30:00.000Z";
 const decode = (data: Uint8Array) => new TextDecoder().decode(data);
@@ -2028,6 +2028,63 @@ describe.each(["en", "zh-CN"] as const)(
       await fx.core.moveToFolder({ mindIds: [mind.id], folderId: folder.id });
       const insideMd = decode((await fx.core.exportMind(mind.id, { format: "markdown" })).data);
       expect(insideMd).toContain(confidentialNote);
+    });
+
+    // protects=a footnote of an imported Word file whose own mark the User deleted, while a cross-reference to it is still in the text, doesn't give its Document's words to anyone once that Document is kept inside a Folder: not in the User's Word export from outside it, nor in an agent's save_as_word (#1381); fails_when=the cross-reference is made the note's mark again and the note's text goes out with it.
+    test("leaves out a footnote whose own mark is gone when its Document may be kept inside a Folder", async () => {
+      const fx = await setupFixture(language, true);
+      const seed = await fx.core.createMind({ title: "Cross-reference seed" });
+      const seedClient = await connectToMind(fx.core, seed.id);
+      const says = `${fx.secretDoc.name}:`;
+      writeMind(seedClient, [
+        paragraph(text("First."), citationNode(fx.secretDoc, "found", fx.secretQuote)),
+        paragraph(text(says), citationNode(fx.secretDoc, "found", fx.secretQuote)),
+        paragraph(text("Last."), citationNode(fx.openDoc, "found", fx.openQuote)),
+      ]);
+      await seedClient.settled();
+      const bytes = Buffer.from((await fx.core.exportMind(seed.id, { format: "docx" })).data);
+      const imported = await importWordBytes(fx.core, fx.sources, fromAnotherComputer(bytes), {
+        origin: "own",
+      });
+      imported.client.doc.transact(() => imported.client.blocks.delete(0, 1));
+      await imported.client.settled();
+
+      const open = await inspectDocx(fx.core, imported.mindId);
+      expect(open.part("word/footnotes.xml")).toContain(fx.secretDoc.name);
+      expect(open.result.footnotes).toBe(2);
+
+      const shared = await fx.core.createLibraryGroup({ name: "Shared", description: "" });
+      await fx.core.moveToFolder({ mindIds: [imported.mindId], folderId: shared.id });
+      const { launch } = await fx.core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [shared.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      const savedByAgent = async () => {
+        const result = await agent.callTool({
+          name: "save_as_word",
+          arguments: { mindId: imported.mindId },
+        });
+        if (!result.structuredContent) throw new Error(resultText(result));
+        const { saved } = result.structuredContent as { saved: string | null };
+        return unzip(await readFile(saved ?? ""));
+      };
+      await fx.core.setOutputLocation(await createTempDataFolder());
+      const footnotesOfAgent = async () =>
+        (await savedByAgent()).get("word/footnotes.xml")?.toString("utf8") ?? "";
+      expect(await footnotesOfAgent()).not.toContain(fx.secretDoc.name);
+
+      await fx.wallSecret();
+      const outside = await inspectDocx(fx.core, imported.mindId);
+      expect(outside.part("word/footnotes.xml")).not.toContain(fx.secretDoc.name);
+      expect(outside.part("word/footnotes.xml")).toContain(fx.openDoc.name);
+      expect(outside.part("word/document.xml")).toContain(says);
+      expect(outside.result.footnotes).toBe(1);
+      const byAgent = await footnotesOfAgent();
+      expect(byAgent).not.toContain(fx.secretDoc.name);
+      expect(byAgent).toContain(fx.openDoc.name);
     });
   },
 );

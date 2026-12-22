@@ -1,14 +1,14 @@
 import { useMemo } from "react";
 import type { CitationAttributes, ClaimCheckAttributes } from "../../../core/api";
 import { citationState, citedSpeakers, liveDocumentOf } from "../../../shared/citations";
-import { citationLocation, formatLocation, openKind } from "../../../shared/locations";
+import { citationLocation, formatLocation } from "../../../shared/locations";
 import { useLanguage, useT } from "../i18n";
 import { openCited, quoteSaysSo } from "../openCited";
 import { useAppStore } from "../store";
 import { useKeptInsideOf } from "../turnWall";
 import { useReadableQuote } from "./citationScan";
 import { useCitedOrigin } from "./mindContext";
-import { QuoteSource } from "./QuoteSource";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
 
 const EMPTY: readonly CitationAttributes[] = [];
 
@@ -43,6 +43,7 @@ function ReplacedQuoteRow({ citation, onOpen }: { citation: CitationAttributes; 
   const documents = useAppStore((store) =>
     store.status.kind === "loading" && store.documents.length === 0 ? null : store.documents,
   );
+  const openTitle = useOpenQuoteTitle(documents);
   const kept = useAppStore((store) => store.keptCitationTexts);
   const keptInsideOf = useKeptInsideOf();
   const live = documents ? liveDocumentOf(citation, documents) : undefined;
@@ -66,37 +67,39 @@ function ReplacedQuoteRow({ citation, onOpen }: { citation: CitationAttributes; 
   };
   return (
     <div data-testid="claim-replaced-receipt" className="claim-quote">
-      {citation.quote &&
-        (canOpen ? (
-          <button
-            type="button"
-            className="claim-part-citation"
-            data-testid="claim-replaced-open-quote"
-            title={t(`citation.open.${openKind(location)}`)}
-            onClick={open}
-          >
-            <span className="claim-part-quote">
-              <span className="citation-card-wash" data-testid="claim-replaced-quote">
-                {quote}
+      <QuoteTarget opens={Boolean(citation.quote && canOpen)}>
+        {citation.quote &&
+          (canOpen ? (
+            <button
+              type="button"
+              className="claim-part-citation"
+              data-testid="claim-replaced-open-quote"
+              title={openTitle(citation, location)}
+              onClick={open}
+            >
+              <span className="claim-part-quote">
+                <span className="citation-card-wash" data-testid="claim-replaced-quote">
+                  {quote}
+                </span>
               </span>
-            </span>
-          </button>
-        ) : (
-          <p className="claim-part-citation">
-            <span className="claim-part-quote">
-              <span className="citation-card-wash" data-testid="claim-replaced-quote">
-                {quote}
+            </button>
+          ) : (
+            <p className="claim-part-citation">
+              <span className="claim-part-quote">
+                <span className="citation-card-wash" data-testid="claim-replaced-quote">
+                  {quote}
+                </span>
               </span>
-            </span>
-          </p>
-        ))}
-      <QuoteSource
-        citation={citation}
-        location={location}
-        documents={documents}
-        testId="claim-replaced-source"
-        lineTestId="claim-replaced-where"
-      />
+            </p>
+          ))}
+        <QuoteSource
+          citation={citation}
+          location={location}
+          documents={documents}
+          testId="claim-replaced-source"
+          lineTestId="claim-replaced-where"
+        />
+      </QuoteTarget>
       {deleted && (
         <p data-testid="claim-replaced-deleted" className="claim-quote-where">
           {t("citation.reason.document-removed")}

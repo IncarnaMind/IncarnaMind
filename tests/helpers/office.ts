@@ -104,6 +104,8 @@ export function xlsxPackage(input: {
   sharedStrings?: readonly string[];
   /** The sheet the workbook opens at, by its place among all sheets. */
   activeTab?: number;
+  /** Whether the workbook uses Excel's 1904 date system (`<workbookPr date1904="1"/>`). */
+  date1904?: boolean;
   parts?: readonly { name: string; data: string | Buffer }[];
 }): Buffer {
   const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`;
@@ -119,6 +121,7 @@ export function xlsxPackage(input: {
     input.theme ? rel("rIdT", "theme", "theme/theme1.xml") : "",
     input.sharedStrings ? rel("rIdSS", "sharedStrings", "sharedStrings.xml") : "",
   ].join("");
+  const workbookPr = input.date1904 ? `<workbookPr date1904="1"/>` : "";
   const view =
     input.activeTab === undefined
       ? ""
@@ -127,7 +130,7 @@ export function xlsxPackage(input: {
     { name: "[Content_Types].xml", data: CONTENT_TYPES("") },
     {
       name: "xl/workbook.xml",
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook ${ns}>${view}<sheets>${input.sheets
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook ${ns}>${workbookPr}${view}<sheets>${input.sheets
         .map(
           (sheet, index) =>
             `<sheet name="${escapeXml(sheet.name)}" sheetId="${index + 1}"${sheet.state ? ` state="${sheet.state}"` : ""} r:id="rId${index + 1}"/>`,

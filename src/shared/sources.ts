@@ -90,7 +90,7 @@ export function sourceParts(
   const t = translator(context.language);
   return {
     name: nameOf(attributes, context, t),
-    location: citedLocation(attributes, t, context.documents),
+    location: citedLocation(attributes, t, context.documents, true),
   };
 }
 
@@ -158,7 +158,7 @@ export function sourcesOf(
       };
       found.set(key, source);
     }
-    const location = citedLocation(attributes, t, context.documents);
+    const location = citedLocation(attributes, t, context.documents, true);
     if (location && !source.locations.includes(location)) source.locations.push(location);
     const fetchedAt = webOf(attributes, context)?.fetchedAt;
     if (fetchedAt) source.fetched.add(fetchedAt);

@@ -8,4 +8,7 @@ export const escapeXml = (text: string): string =>
     char === "&" ? "&amp;" : char === "<" ? "&lt;" : char === ">" ? "&gt;" : "&quot;",
   );
 
-export const escapeXmlForWord = (text: string): string => escapeXml(text.replace(NOT_XML, ""));
+/** The text as a Word file can hold it: without the characters XML does not allow. */
+export const textForWord = (text: string): string => text.replace(NOT_XML, "");
+
+export const escapeXmlForWord = (text: string): string => escapeXml(textForWord(text));

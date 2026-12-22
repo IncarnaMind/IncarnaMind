@@ -100,7 +100,7 @@ import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
-import { insertPagesFast, insertPassagesFast } from "./fastInsert";
+import { deletePages, insertPagesFast, insertPassagesFast } from "./fastInsert";
 import { storedFileProperties } from "./fileProperties";
 import {
   DOCUMENT_EXTENSIONS,
@@ -150,6 +150,7 @@ import {
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
+import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
@@ -1247,12 +1248,18 @@ export function createDocuments(options: DocumentsOptions) {
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a
       // sure reading replaces it. The kept Passages hold the earlier lossy reading, so mark
-      // `characters: true` rather than the unused guessed encoding.
+      // `characters: true` rather than the unused guessed encoding. So does a deck's text when a
+      // Citation quotes a slide that would read otherwise (#4908).
+      const quotedOtherwise = quotedSlideChanges(db, row, result, options.citedUnits);
+      // Its deck came back after another version was read in its place.
+      const restoredQuoted =
+        quotedOtherwise && read.outcome === "ready" && read.contentHash !== row.content_hash;
       const keptReading =
         result.outcome === "ready" &&
         result.contentHash === row.content_hash &&
-        (result.parts?.characters === true || result.parts?.encoding !== undefined) &&
-        !samePassages(row.id, result.passages)
+        (((result.parts?.characters === true || result.parts?.encoding !== undefined) &&
+          !samePassages(row.id, result.passages)) ||
+          quotedOtherwise)
           ? indexedStatus(row)
           : null;
       // A version that can't be read keeps the rows of its last good one, which still hold the
@@ -1275,7 +1282,8 @@ export function createDocuments(options: DocumentsOptions) {
         return storeTheRest(row, result, at);
       }
       if (keptReading !== null && result.outcome === "ready") {
-        const keptParts = result.parts ? keptReadingParts(result.parts) : null;
+        const keptParts =
+          result.parts && row.kind !== "pptx" ? keptReadingParts(result.parts) : result.parts;
         db.run(
           `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
              unread_parts = ?, processing_version = ?, updated_at = ?
@@ -1414,24 +1422,20 @@ export function createDocuments(options: DocumentsOptions) {
         );
         return { status: "failed", replaced: true };
       }
-      if (!staged) {
-        db.run(
-          `UPDATE document_pages SET deleted_at = ?, updated_at = ?
-           WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
-          [at, at, job.documentId, result.contentHash],
-        );
-      }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
-      textCopies.forget(version);
+      if (!staged && !restoredQuoted) deletePages(db, version, at);
+      if (!restoredQuoted) textCopies.forget(version);
       let status: DocumentStatus;
       if (result.outcome === "ready") {
-        if (!unchanged && !staged) {
+        if (restoredQuoted && reviveVersionPassages(db, version, at)) {
+          reindexPassages(job.documentId);
+        } else if (!unchanged && !staged) {
           insertPassages(job.documentId, result.contentHash, result.passages);
         }
-        if (!staged) {
+        if (!staged && !restoredQuoted) {
           insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
         }
-        textCopies.record(version, result.pages, result.shingles);
+        if (!restoredQuoted) textCopies.record(version, result.pages, result.shingles);
         stillReading.stored(job.documentId, result.contentHash, result.pages);
         // Searchable now, by its words: while embeddings are off, that is all there is to do.
         status = unchanged

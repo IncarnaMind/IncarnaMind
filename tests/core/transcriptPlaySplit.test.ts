@@ -169,7 +169,9 @@ describe("Splitting a line of a Transcript (#138)", { timeout: 60_000 }, () => {
     });
     text = await exported(core, mind.id);
     expect(text).not.toContain("Sam");
-    expect(text.split(`Speaker 1 · ${clockTime(cue.startMs)}`)).toHaveLength(3);
+    expect(text).toContain("Head[^1]");
+    expect(text).toContain("Rest[^1]");
+    expect(text.split(`Speaker 1 · ${clockTime(cue.startMs)}`)).toHaveLength(2);
     core.close();
   });
 });

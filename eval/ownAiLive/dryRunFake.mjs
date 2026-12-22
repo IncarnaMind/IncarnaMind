@@ -554,6 +554,7 @@ function makeDryRunHelpers() {
   return {
     isChinese,
     extractHandles,
+    libraryHandles: loadLibraryHandles,
     findHandle,
     judgeSentence: judgeSentenceFromHandles,
     selectReferenceEntries,

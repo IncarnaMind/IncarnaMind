@@ -1900,6 +1900,11 @@ async function run(message) {
  */
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 
+/** The home folder as Claude Code's rules name it: on Windows `C:\Users\x` is `/c/Users/x`. */
+const RULE_HOME = (process.env.HOME ?? "")
+  .replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`)
+  .replaceAll("\\", "/");
+
 const QUESTIONS = {
   command: {
     tool_name: "Bash",
@@ -1956,9 +1961,7 @@ const QUESTIONS = {
     permission_suggestions: [
       {
         type: "addRules",
-        rules: [
-          { toolName: "Read", ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/**` },
-        ],
+        rules: [{ toolName: "Read", ruleContent: `/${RULE_HOME}/Documents/Kestrel Bay/**` }],
         behavior: "allow",
         destination: "session",
       },
@@ -2008,7 +2011,7 @@ const QUESTIONS = {
         rules: [
           {
             toolName: "Read",
-            ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/board/**`,
+            ruleContent: `/${RULE_HOME}/Documents/Kestrel Bay/board/**`,
           },
         ],
         behavior: "allow",
@@ -2127,7 +2130,7 @@ const QUESTIONS = {
         rules: [
           {
             toolName: "Read",
-            ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/board/**`,
+            ruleContent: `/${RULE_HOME}/Documents/Kestrel Bay/board/**`,
           },
         ],
         behavior: "allow",

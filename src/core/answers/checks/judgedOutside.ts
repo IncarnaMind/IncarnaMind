@@ -100,7 +100,6 @@ import { createOnlyCheck } from "./onlyScope";
 import { createOpeningTies } from "./openingTie";
 import {
   carriedMarkSignature,
-  createBasisCache,
   createShareStandingCache,
   type VerifiedStanding,
 } from "./outsideCache";
@@ -118,7 +117,6 @@ import {
 import { contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
-  everySentence,
   hasAiText,
   markedSentences,
   markSentence,
@@ -126,6 +124,7 @@ import {
   unmarkSentence,
 } from "./sentences";
 import {
+  cachedEverySentence,
   fileCheckLines,
   framingPartsReader,
   isPerCellWorkbook,
@@ -133,6 +132,8 @@ import {
   liveSheetText,
   type Reader,
   readingOf,
+  workbookBasesFromBlocks,
+  workbookBasisCacheFromBlocks,
   workbookCellsOf,
   workbookTablesFromBlocks,
 } from "./standing";
@@ -851,7 +852,7 @@ function linesOf(
   const verification = blocks.doc ? verificationOf(blocks.doc) : null;
   if (verification) {
     const { claims } = verification;
-    const sentences = everySentence(blocks, { headings: true });
+    const sentences = cachedEverySentence(blocks, true);
     const allLines = fileCheckLines(blocks, verification, tableCache, sentences);
     const perCellWorkbook = isPerCellWorkbook(verification);
     const lines = allLines
@@ -869,7 +870,7 @@ function linesOf(
       });
     return { verification, lines, every: sentences };
   }
-  const every = everySentence(blocks);
+  const every = cachedEverySentence(blocks, false);
   const lines = every.map((sentence) => ({
     ...sentence,
     said: claimTextOf(sentence),
@@ -913,19 +914,18 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
     return tables;
   };
   const basesOf = () => {
-    const found = tablesOf();
-    if (workbook && found) bases ??= workbookBases(found, workbook.sheets, importedPages);
+    if (workbook) bases ??= workbookBasesFromBlocks(blocks, workbook);
     return bases;
   };
-  const basisCache = createBasisCache(basesOf);
+  const basisCache = workbook ? workbookBasisCacheFromBlocks(blocks, workbook) : undefined;
   return {
     ...read,
     tableCache,
     importedPages,
     tables: tablesOf,
     bases: basesOf,
-    resolveBasis: basisCache.resolve,
-    resolveActiveBasis: basisCache.resolveActive,
+    resolveBasis: (skipped) => basisCache?.resolve(skipped),
+    resolveActiveBasis: (activeSkippedItems) => basisCache?.resolveActive(activeSkippedItems),
     byId: () => {
       if (!byId) {
         byId = new Map();
