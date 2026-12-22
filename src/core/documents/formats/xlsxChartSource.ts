@@ -49,6 +49,8 @@ export function createWorkbookChartResolver(
   workbook: Workbook,
   worked?: WorkedCellMap | null,
   cellIndexArg?: WorkbookCellIndex,
+  /** The system's short date, which cells in Excel's built-in format 14 show (`shortDatePattern`). */
+  shortDate?: string,
 ): ChartValueResolver {
   const index = cellIndexArg ?? createWorkbookCellIndex(workbook);
   const { sheetMap, cellMaps, nameIndex } = index;
@@ -228,7 +230,7 @@ export function createWorkbookChartResolver(
         labels.push(displayAt(sheet, row, col));
         numbers.push(outcome.kind === "number" ? outcome.value : null);
         if (outcome.kind === "number" && (format === null || isDateFormat(format))) {
-          format = formatCodeAt(sheet, workbook, row, col);
+          format = formatCodeAt(sheet, workbook, row, col, shortDate);
         }
       }
       if (pastLimit) return { status: "past-limit", expectedCount: coords.length, range };

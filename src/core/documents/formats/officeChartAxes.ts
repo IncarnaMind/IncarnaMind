@@ -14,7 +14,14 @@ import type {
   ChartSeriesKind,
   ChartTimeUnit,
 } from "./officeChartTypes";
-import { directChartGroups, isDaySerial, lineColour, ownFormat, textStyle } from "./officeChartXml";
+import {
+  boolElementOn,
+  directChartGroups,
+  isDaySerial,
+  lineColour,
+  ownFormat,
+  textStyle,
+} from "./officeChartXml";
 import { child, elements, local, type XmlElement } from "./xml";
 
 export const KINDS: Record<string, Exclude<ChartData["kind"], "combo">> = {
@@ -62,7 +69,9 @@ export function readAxisScale(axis: XmlElement | undefined): ChartAxisScale | un
   const max = maxRaw !== undefined && Number.isFinite(Number(maxRaw)) ? Number(maxRaw) : undefined;
   const logBase =
     logRaw !== undefined && Number.isFinite(Number(logRaw)) ? Number(logRaw) : undefined;
-  if (min === undefined && max === undefined && !reversed && logBase === undefined) {
+  const majorRaw = Number(child(axis, "majorUnit")?.attrs.val);
+  const majorUnit = Number.isFinite(majorRaw) && majorRaw > 0 ? majorRaw : undefined;
+  if ([min, max, logBase, majorUnit].every((each) => each === undefined) && !reversed) {
     return undefined;
   }
   return {
@@ -70,6 +79,7 @@ export function readAxisScale(axis: XmlElement | undefined): ChartAxisScale | un
     ...(max !== undefined && { max }),
     ...(reversed && { reversed: true }),
     ...(logBase !== undefined && { logBase }),
+    ...(majorUnit !== undefined && { majorUnit }),
   };
 }
 
@@ -103,6 +113,9 @@ export function validateValueAxis(
   }
   return { scale: valueAxis, invalid: false };
 }
+
+const isDeleted = (axis: XmlElement | undefined): boolean =>
+  boolElementOn(axis && child(axis, "delete"));
 
 function groupKindOf(group: XmlElement): Exclude<ChartData["kind"], "combo"> | null {
   let kind = KINDS[local(group.name)];
@@ -192,8 +205,12 @@ export function resolvePlotAxes(
     }
   }
 
+  // Excel draws the series of a second axis the file deletes on the first one's scale (#4925).
+  if (isDeleted(secondaryValAxisEl)) secondaryValAxisEl = undefined;
+
   const groups: ParsedChartGroup[] = parsed.map((group, index) => {
-    const valAxisEl = matchedValAxes[index];
+    const own = matchedValAxes[index];
+    const valAxisEl = own === secondaryValAxisEl ? own : primaryValAxisEl;
     const axisRole: "primary" | "secondary" =
       secondaryValAxisEl !== undefined && valAxisEl === secondaryValAxisEl
         ? "secondary"
@@ -204,7 +221,7 @@ export function resolvePlotAxes(
   const catAxes = elements(plot).filter(
     (each) => local(each.name) === "catAx" || local(each.name) === "dateAx",
   );
-  const visibleCatAxes = catAxes.filter((ax) => child(ax, "delete")?.attrs.val !== "1");
+  const visibleCatAxes = catAxes.filter((ax) => !isDeleted(ax));
   const primaryGroup = groups.find((g) => g.axisRole === "primary") ?? groups[0];
   const primaryAxisIds = primaryGroup?.axisIds ?? [];
   const pickCatAxis = (pool: readonly XmlElement[]) =>
@@ -303,14 +320,20 @@ export function buildSecondaryAxis(input: {
   };
 }
 
+/** Whether an axis' `<c:numFmt>` links back to cell formats (true by default for workbooks). */
+export function isSourceLinked(axisEl: XmlElement | undefined, hasResolver: boolean): boolean {
+  const numFmt = axisEl ? child(axisEl, "numFmt") : undefined;
+  return numFmt === undefined ? hasResolver : numFmt.attrs.sourceLinked === "1";
+}
+
 /** Whether data labels are enabled for one series, honouring series-level over group-level flags. */
 export function seriesShowsDataLabels(ser: XmlElement, group: XmlElement): boolean {
   const serDLbls = child(ser, "dLbls");
   const groupDLbls = child(group, "dLbls");
   const flagOf = (tag: "showVal" | "showPercent"): boolean => {
     const serFlag = serDLbls && child(serDLbls, tag);
-    if (serFlag) return serFlag.attrs.val === "1";
-    return groupDLbls ? child(groupDLbls, tag)?.attrs.val === "1" : false;
+    if (serFlag) return boolElementOn(serFlag);
+    return groupDLbls ? boolElementOn(child(groupDLbls, tag)) : false;
   };
   return flagOf("showVal") || flagOf("showPercent");
 }

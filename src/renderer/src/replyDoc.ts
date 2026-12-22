@@ -156,6 +156,15 @@ export interface CheckContext {
   keptInside?: ((documentId: string) => string | null) | null;
 }
 
+/** A file's counts: it has no Citations to add, so what backs a sentence makes it supported (#4956). */
+const nothingToCite = (health: NoteHealth): NoteHealth => ({
+  ...health,
+  supported: health.supported + health.notYetCited.length,
+  supportedAt: [...health.supportedAt, ...health.notYetCited].sort((a, b) => a - b),
+  notYetCited: [],
+  citable: [],
+});
+
 /** Evaluates a check document's health and NoteState by the Note's exact rules (#4170). */
 export function evaluateCheck(
   parsed: Pick<ParsedReply, "root" | "checkRun">,
@@ -185,7 +194,7 @@ export function evaluateCheck(
     keptInside,
     workbook: verification?.workbook ?? null,
   });
-  const health = noteHealth(parsed.root, {
+  const counted = noteHealth(parsed.root, {
     claims,
     citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
     skipped: new Set(parsed.checkRun?.skipped ?? []),
@@ -197,6 +206,7 @@ export function evaluateCheck(
     ...(verification && { verification }),
     ...(headings && { headings: true }),
   });
+  const health = headings ? nothingToCite(counted) : counted;
   return {
     health,
     state: noteStateOf(health, 0, 0),

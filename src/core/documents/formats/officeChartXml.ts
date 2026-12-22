@@ -25,6 +25,33 @@ import { child, elements, local, textOf, type XmlElement } from "./xml";
 export const isGeneralFormat = (code: string | null | undefined): boolean =>
   code !== null && code !== undefined && /^general$/i.test(code.trim());
 
+/** DrawingML `CT_Boolean`: a bare element with no `val` attribute means true. */
+export const boolElementOn = (element: XmlElement | undefined): boolean =>
+  element !== undefined && ["1", "true", undefined].includes(element.attrs.val);
+
+/** Whether the positive section of an Excel number format contains an unquoted `%`. */
+export function isPercentFormat(code: string | null | undefined): boolean {
+  if (!code) return false;
+  for (let at = 0; at < code.length; at++) {
+    const ch = code[at] as string;
+    if (ch === ";") break;
+    if (ch === '"') {
+      const end = code.indexOf('"', at + 1);
+      if (end < 0) break;
+      at = end;
+    } else if (ch === "[") {
+      const end = code.indexOf("]", at + 1);
+      if (end < 0) break;
+      at = end;
+    } else if (ch === "\\" || ch === "_" || ch === "*") {
+      at++;
+    } else if (ch === "%") {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Picks a label's number format in Excel's order: the label's own, the cell's own, the point's
  * saved one, the series' saved one, then the axis' one. Explicit "General" at any step ends the

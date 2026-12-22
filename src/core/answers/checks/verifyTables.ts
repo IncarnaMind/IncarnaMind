@@ -20,6 +20,7 @@ import { findTables, scannedRows, type TableGrid } from "../../documents/tables"
 import type { NodeJSON } from "../blocks";
 import { type DocumentPage, paragraphsOf } from "./claims";
 import { rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
+import { inTextBox } from "./textBox";
 import { firstCellText, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf } from "./workbookCellTree";
 
@@ -151,8 +152,6 @@ export interface WorkbookCells {
 const cellsOf = (row: Y.XmlElement, workbook?: WorkbookCells) =>
   rowCellsOf(row, workbook).map((each) => each.text);
 
-const isSection = isWorkbookSectionRow;
-
 interface CachedRow {
   cells: unknown[];
   rowCells: readonly WorkbookRowCell[];
@@ -209,7 +208,7 @@ function cachedTableOf(
     sections.set(each, currentSection);
     if (/[:：]$/.test(firstCellText(each))) {
       const texts = cellsOf(each, workbook);
-      if (isSection(texts)) currentSection = texts[0];
+      if (isWorkbookSectionRow(texts)) currentSection = texts[0];
     }
   }
   const built: CachedTable = { rows, headings, cellColumns, caption, sections, rowData: new Map() };
@@ -293,7 +292,7 @@ function sectionAbove(
     const each = rows[i];
     if (!each || !/[:：]$/.test(firstCellText(each))) continue;
     const texts = cellsOf(each, workbook);
-    if (isSection(texts)) return texts[0];
+    if (isWorkbookSectionRow(texts)) return texts[0];
   }
   return undefined;
 }
@@ -311,7 +310,7 @@ function rowClaim(
   tableCache?: TableCache,
 ): { claim: string; context: string } | "not-a-claim" | null {
   const found = tableOf(sentence.element, workbook, tableCache);
-  if (!found) return null;
+  if (!found || inTextBox(sentence.element)) return null;
   const { cell, row, table, column, cellColumns, rows, headings, cached } = found;
   const rowCells = cached ? cachedRowOf(cached, row, workbook).rowCells : rowCellsOf(row, workbook);
   if (workbook?.typed && isOnlyWorkedOutRow(rowCells)) return "not-a-claim";
@@ -320,7 +319,7 @@ function rowClaim(
   if (cell.nodeName === "tableHeader" || column !== anchor) {
     return "not-a-claim";
   }
-  if (isSection(texts)) return "not-a-claim";
+  if (isWorkbookSectionRow(texts)) return "not-a-claim";
   const label = anchor === 0 ? (texts[0] ?? "") : "";
   const values = texts.flatMap((text, col) => {
     if (text === "" || (label && col === 0)) return [];
@@ -370,7 +369,8 @@ export interface TableClaim {
  * A table's claim and context: for PDFs, decks and pre-#3920 workbooks (`cells === undefined`),
  * one row-anchored claim on the row's first non-empty cell; for per-cell workbooks (#3920),
  * one claim per eligible cell (excluding headers, section rows and formula cells on formula-only
- * rows) with the whole row in its context. "not-a-claim" for ineligible cells; null outside a table.
+ * rows) with the whole row in its context. "not-a-claim" for ineligible cells; null outside a table
+ * and in a box (`inTextBox`).
  */
 export function tableClaim(
   sentence: SelectedSentence,

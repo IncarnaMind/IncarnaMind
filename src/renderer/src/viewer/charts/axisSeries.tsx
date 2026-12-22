@@ -125,7 +125,7 @@ export function plotAxisSeries(input: {
   secondaryAxis: ValueAxisGeometry | null;
   percentTotals: ReadonlyMap<string, number[]>;
   style: SeriesPlotStyle;
-}): { plotted: ReactElement[]; dataLabels: ReactElement[] } {
+}): { plotted: ReactElement[]; markers: ReactElement[]; dataLabels: ReactElement[] } {
   const {
     chart,
     entries,
@@ -147,6 +147,8 @@ export function plotAxisSeries(input: {
   const plotted: ReactElement[] = [];
   const pushPlot = (node: ReactElement) =>
     plotted.push(cloneElement(node, { key: plotted.length }));
+  // Kept apart from the clipped plot: a point on the highest gridline shows its whole marker.
+  const markers: ReactElement[] = [];
   const dataLabels: ReactElement[] = [];
   const pushLabel = (node: ReactElement) =>
     dataLabels.push(cloneElement(node, { key: dataLabels.length }));
@@ -235,18 +237,23 @@ export function plotAxisSeries(input: {
   const barEntries = entries.filter((e) => e.kind === "column" || e.kind === "bar");
   if (barEntries.length > 0) {
     const allStacked = barEntries.every(isStacked);
-    const barCount = barEntries.length;
+    // Beside clustered columns a whole stack takes the place of one column (#4925).
+    const slots = [
+      ...new Set(barEntries.map((entry) => (isStacked(entry) ? stackOf(entry) : entry))),
+    ];
+    const barCount = slots.length;
     const barSize = dateLayout
       ? dateLayout.barWidthFor(barCount, allStacked)
       : allStacked
         ? bandSize / 2.5
         : bandSize / (barCount + 1.5);
     const stacks = new Map<string, { positive: number; negative: number }[]>();
-    barEntries.forEach((entry, colSlot) => {
+    for (const entry of barEntries) {
       const { series } = entry;
       const geom = axisFor(entry);
       const stacked = isStacked(entry);
       const stackKey = stackOf(entry);
+      const colSlot = slots.indexOf(stacked ? stackKey : entry);
       const stackArr = stacked
         ? (stacks.get(stackKey) ??
           Array.from({ length: count }, () => ({ positive: 0, negative: 0 })))
@@ -315,7 +322,7 @@ export function plotAxisSeries(input: {
           );
         }
       }
-    });
+    }
   }
 
   // Layer 3: Lines (drawn on top of areas and columns so combo lines stay visible)
@@ -350,8 +357,9 @@ export function plotAxisSeries(input: {
             y >= plot.top - 0.5 &&
             y <= plot.bottom + 0.5
           ) {
-            pushPlot(
+            markers.push(
               <circle
+                key={markers.length}
                 cx={x}
                 cy={y}
                 r={3.5}
@@ -367,5 +375,5 @@ export function plotAxisSeries(input: {
     }
   }
 
-  return { plotted, dataLabels };
+  return { plotted, markers, dataLabels };
 }

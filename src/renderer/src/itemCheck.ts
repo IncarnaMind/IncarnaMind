@@ -18,7 +18,7 @@ import { forgetAsked, heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
 import { core } from "./core";
-import { type CheckedItem, noteItemTarget, readCheckDocNow } from "./fileCheckStore";
+import { type CheckedItem, getItemTarget, noteItemTarget, readCheckDocNow } from "./fileCheckStore";
 import { translateNow } from "./i18n";
 import { startCheckAsking } from "./mindCheck";
 import { type OwnAiRefusal, ownAiRefusalOf } from "./ownAiRefusals";
@@ -212,6 +212,12 @@ async function follow(
 const versionedOf = (item: CheckedItem, hash?: string): CheckedItem =>
   item.kind === "file" && !item.contentHash && hash ? { ...item, contentHash: hash } : item;
 
+/** Reads the target of a check of the item as it is now, once the check has one. */
+export function checkTargetOf(item: CheckedItem): () => string | null {
+  const versioned = versionedOf(item, currentHashOf(item));
+  return () => getItemTarget(versioned);
+}
+
 /**
  * Checks the item, one press: its claims found and checked, as the core decides. `pairingId`:
  * on that AI of the User's, in the background. `page`: a Canvas's text, for its first check.
@@ -258,6 +264,48 @@ export async function pressCheck(
   }
 }
 
+/** The longest a check waits for the files added with its own, as the core's own checks do (#3906). */
+const READ_WAIT_MS = 120_000;
+
+const waits = new Map<string, AbortController>();
+
+const beingRead = (documentIds: ReadonlySet<string>): boolean =>
+  useAppStore
+    .getState()
+    .documents.some(
+      ({ id, status }) => documentIds.has(id) && (status === "queued" || status === "extracting"),
+    );
+
+/**
+ * Settles once the files added with the item are read, the item reading as being checked until
+ * then: checked before, its sentences would be "Not found" (#4956). False when it was stopped.
+ */
+export async function addedFilesRead(
+  item: CheckItem,
+  documentIds: ReadonlySet<string>,
+): Promise<boolean> {
+  if (!beingRead(documentIds)) return true;
+  const key = itemKey(item);
+  waits.get(key)?.abort();
+  const stop = new AbortController();
+  waits.set(key, stop);
+  setRunning(key, true);
+  let off = () => {};
+  const late = AbortSignal.any([stop.signal, AbortSignal.timeout(READ_WAIT_MS)]);
+  await new Promise<void>((resolve) => {
+    late.addEventListener("abort", () => resolve(), { once: true });
+    off = useAppStore.subscribe(() => {
+      if (!beingRead(documentIds)) resolve();
+    });
+  });
+  off();
+  if (waits.get(key) === stop) {
+    waits.delete(key);
+    setRunning(key, false);
+  }
+  return !stop.signal.aborted;
+}
+
 /**
  * Checks the item on that AI of the User's in the background (#3606): true when it started, or
  * when that AI can't run it now and the line says why; false when it can only be asked by its link.
@@ -279,6 +327,7 @@ export async function checkInBackground(item: CheckItem, pairingId: string): Pro
 
 /** Stops the item's check, whoever runs it: what is done stays. */
 export async function stopItemCheck(item: CheckItem): Promise<void> {
+  waits.get(itemKey(item))?.abort();
   if (item.kind === "note") stopCheck(item.mindId);
   try {
     await core.stopItemCheck(item);

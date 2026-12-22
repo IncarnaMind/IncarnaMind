@@ -17,7 +17,7 @@ import { createExports, type ExportsDependencies } from "../exports";
 import type { NoteReader } from "../exports/agentWordFiles";
 import { createComparisonExport } from "../exports/comparisonExport";
 import { textOnlyDocuments } from "../exports/sharedPictures";
-import { createWordCitationTracker } from "../exports/wordCitationMarks";
+import { createWordCitationTracker } from "../exports/wordCitationTracker";
 import type { Stage12 } from "./setupCheckHelpers";
 
 export function setupExports(ctx: Stage12) {

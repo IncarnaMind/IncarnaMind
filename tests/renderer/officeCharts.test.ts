@@ -370,7 +370,9 @@ describe("OfficeChartView and SheetChartDrawing", () => {
     const linePlot = parsePlotBox(lineMinHtml);
     const clippedLine = parseClippedGroup(lineMinHtml, linePlot.clipId);
     expect(clippedLine.querySelectorAll("path")).toHaveLength(1);
-    const circles = parseCircles(clippedLine);
+    // A point on the highest gridline shows its whole marker (#4925).
+    expect(parseCircles(clippedLine)).toHaveLength(0);
+    const circles = parseCircles(parseHTML(lineMinHtml).document.documentElement);
     expect(circles).toHaveLength(2);
     for (const dot of circles) {
       expect(dot.cy).toBeGreaterThanOrEqual(linePlot.top - 0.5);

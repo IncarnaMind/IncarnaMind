@@ -22,12 +22,8 @@ import {
   type WordAtomKind,
 } from "../../api";
 import { kindAt, type WordDocument } from "../../documents/formats/docxImport";
-import { importedFootnoteText, noterefTargetBookmark } from "../../wordCitationRestore";
-import {
-  isCitationBookmark,
-  normalizeCitationBookmark,
-  type WordCitationTracker,
-} from "../wordCitationMarks";
+import { type WordCitationPlace, wordCitationPlaces } from "../../wordCitationPlaces";
+import type { WordCitationTracker } from "../wordCitationTracker";
 import type { AtomPlan } from "./atoms";
 
 export const KEPT_CITATION_SOURCE = "__wordCitationSource";
@@ -75,97 +71,13 @@ export interface KeptCitationMark {
 
 const PART_RE = /^(\d+)\/(\d+)$/;
 
-interface BaseMarkInfo {
-  imBookmark: string | null;
-  refBookmarks: string[];
-  expectedText: string | null;
-}
-
-/** Indexes each footnote / NOTEREF XML source in `base` to its `_im_*` bookmark and footnote text. */
-function indexBaseMarks(base: WordDocument): {
-  marks: Map<string, BaseMarkInfo>;
-  refToFootnoteSource: Map<string, string>;
-  /** Each bookmark's start and end, by its name in lower case. */
-  refBookmarkAtoms: Map<string, string[]>;
-} {
-  const marks = new Map<string, BaseMarkInfo>();
-  const refToFootnoteSource = new Map<string, string>();
-  const refBookmarkAtoms = new Map<string, string[]>();
-  const refText = new Map<string, string>();
-  const noterefs: { source: string; imBookmark: string | null; targetRef: string | null }[] = [];
-  const open: { id: string; name: string }[] = [];
-
-  const visit = (nodes: readonly NodeJSON[]) => {
-    for (const node of nodes) {
-      if (node.type === WORD_ATOM_NODE) {
-        const atom = readWordAtom(node.attrs ?? {});
-        if (atom.kind === "bookmark" && atom.source) {
-          const el = base.places.get(atom.source);
-          const id = el?.attrs["w:id"];
-          if (el?.name === "w:bookmarkStart" && id !== undefined) {
-            const name = el.attrs["w:name"];
-            if (name) {
-              open.push({ id, name });
-              refBookmarkAtoms.set(name.toLowerCase(), [atom.source]);
-            }
-          } else if (el?.name === "w:bookmarkEnd" && id !== undefined) {
-            const at = open.findLastIndex((entry) => entry.id === id);
-            const [closed] = at >= 0 ? open.splice(at, 1) : [];
-            if (closed) refBookmarkAtoms.get(closed.name.toLowerCase())?.push(atom.source);
-          }
-        } else if (atom.kind === "field" && atom.info?.field === "NOTEREF" && atom.source) {
-          const im = open.findLast((entry) => isCitationBookmark(entry.name));
-          noterefs.push({
-            source: atom.source,
-            imBookmark: im ? normalizeCitationBookmark(im.name) : null,
-            targetRef: noterefTargetBookmark(base, atom.source),
-          });
-        }
-        continue;
-      }
-      if (node.type === FOOTNOTE_NODE && node.attrs?.endnote !== true) {
-        const source = typeof node.attrs?.source === "string" ? node.attrs.source : null;
-        if (source) {
-          const im = open.findLast((entry) => isCitationBookmark(entry.name));
-          const refs = open
-            .filter((entry) => !isCitationBookmark(entry.name))
-            .map((entry) => entry.name);
-          const text = importedFootnoteText(node);
-          marks.set(source, {
-            imBookmark: im ? normalizeCitationBookmark(im.name) : null,
-            refBookmarks: refs,
-            expectedText: text,
-          });
-          for (const ref of refs) {
-            const lower = ref.toLowerCase();
-            refToFootnoteSource.set(lower, source);
-            refText.set(lower, text);
-          }
-        }
-        continue;
-      }
-      if (node.content) visit(node.content);
-    }
-  };
-  visit(base.structure.blocks);
-
-  for (const each of noterefs) {
-    const text = each.targetRef ? (refText.get(each.targetRef.toLowerCase()) ?? null) : null;
-    marks.set(each.source, {
-      imBookmark: each.imBookmark,
-      refBookmarks: [],
-      expectedText: text,
-    });
-  }
-  return { marks, refToFootnoteSource, refBookmarkAtoms };
-}
-
 /**
  * Annotates untouched restored `CITATION_NODE`s in `current` so `AtomPlan`,
  * `notesSplices`, and `DocumentPatch` keep their original XML marks byte for byte.
- * Also returns paragraphs to rewrite: those whose `NOTEREF` Citation lost its target
- * footnote or that footnote's bookmark, so no dangling `NOTEREF` stays in the file, and
- * with Citations `listed` at the end, all that hold one, so none stays a footnote.
+ * Also returns paragraphs to rewrite: those whose Citation lost its own bookmark, so it gets
+ * another and comes back; those whose `NOTEREF` Citation lost its target footnote or that
+ * footnote's bookmark, so no dangling `NOTEREF` stays in the file; and with Citations `listed`
+ * at the end, all that hold one, so none stays a footnote.
  */
 export function annotateKeptCitations(
   doc: Y.Doc,
@@ -248,19 +160,27 @@ export function annotateKeptCitations(
     return { kept: [], forceRewrite };
   }
 
-  // A NOTEREF stays kept only while the footnote it refers to and its bookmark are (no dangling NOTEREF).
-  const { refToFootnoteSource, refBookmarkAtoms } = indexBaseMarks(base);
+  const { places, footnoteOf, boundsOf } = wordCitationPlaces(base);
+  const placeOf = new Map(places.map((place) => [place.source, place]));
+  const bookmarkKept = (name: string | null | undefined) =>
+    typeof name === "string" &&
+    (boundsOf.get(name)?.every((atom) => keptBookmarks.has(atom)) ?? false);
+  const marked = (place: WordCitationPlace | undefined) =>
+    place !== undefined && bookmarkKept(place.bookmark);
   const kept: KeptCitationMark[] = [];
   for (const candidate of candidates) {
-    if (candidate.kind === "field") {
-      const targetRef = noterefTargetBookmark(base, candidate.source);
-      const ref = targetRef?.toLowerCase() ?? "";
-      const primary = refToFootnoteSource.get(ref);
-      const bookmarked = refBookmarkAtoms.get(ref)?.every((atom) => keptBookmarks.has(atom));
-      if (!primary || !keptFootnoteSources.has(primary) || !bookmarked) {
-        if (candidate.owner) forceRewrite.add(candidate.owner);
-        continue;
-      }
+    const place = placeOf.get(candidate.source);
+    // A NOTEREF stays kept only while the footnote it refers to and its bookmark are (no dangling NOTEREF).
+    const target = footnoteOf.get(place?.refersTo ?? "");
+    const refers =
+      candidate.kind === "footnote" ||
+      (target !== undefined &&
+        keptFootnoteSources.has(target.source) &&
+        marked(target) &&
+        bookmarkKept(place?.refersTo));
+    if (!marked(place) || !refers) {
+      if (candidate.owner) forceRewrite.add(candidate.owner);
+      continue;
     }
     const [lead, ...rest] = candidate.nodes;
     if (!lead) continue;
@@ -295,11 +215,13 @@ export function recordKeptCitationBookmarks(
   tracker: WordCitationTracker,
 ): void {
   if (kept.length === 0) return;
-  const { marks } = indexBaseMarks(base);
+  const placeOf = new Map(
+    wordCitationPlaces(base).places.map((place) => [place.source, place] as const),
+  );
   for (const mark of kept) {
     if (!plan.written(mark.source)) continue;
-    const info = marks.get(mark.source);
-    if (!info?.imBookmark || info.expectedText === null) continue;
-    tracker.keepExisting(info.imBookmark, info.expectedText, mark.nodes.map(citationAttrsOf));
+    const { bookmark, text } = placeOf.get(mark.source) ?? {};
+    if (!bookmark || typeof text !== "string") continue;
+    tracker.keepExisting(bookmark, text, mark.nodes.map(citationAttrsOf));
   }
 }

@@ -1,7 +1,5 @@
 import { type ReactNode, type RefObject, useContext, useEffect, useRef } from "react";
-import { useAllView } from "../allView";
 import { shortcutLabel } from "../commands/keymap";
-import { commands } from "../commands/registry";
 import { registerDismissable, useDismissOnEscape } from "../escapeDismiss";
 import { useT } from "../i18n";
 import { type Said, saidInLine } from "../lineNames";
@@ -10,14 +8,17 @@ import { useAppStore } from "../store";
 import { type LineAction, lineShownAt, UNDO_SHOWN_MS, type UndoLineState, useUndo } from "../undo";
 import { showsUndoPill } from "../undoPill";
 import { useHeld } from "../useHeld";
+import {
+  AddedFileActions,
+  addedActionClass as actionClass,
+  CheckAddedFile,
+} from "./AddedFileActions";
 import { SidebarControlContext } from "./SidebarToggle";
 
 const lineClass = (inPill: boolean) =>
   `${inPill ? "" : "mx-2 pt-0.5 pb-1 pl-2"} flex min-w-0 shrink-0 gap-1 text-small leading-4 text-ink-secondary`;
 const changeLineClass = (inPill: boolean) =>
   `${inPill ? "" : "mx-2 pt-0.5 pb-1 pl-2"} min-w-0 shrink-0 text-small leading-4 text-ink-secondary`;
-const actionClass =
-  "h-6 shrink-0 rounded-md px-1 text-small leading-5 text-ink-secondary hover:bg-hover hover:text-ink";
 
 /**
  * The undo line (CONTEXT.md) at the foot of the sidebar, above Settings: what
@@ -192,6 +193,7 @@ export function UndoLineBody({
         <span data-testid="undo-message" className="min-w-0 break-words text-balance">
           {message}
         </span>
+        {addedDocuments && <CheckAddedFile ids={addedDocuments} />}
         <span className="-ml-1 flex items-center gap-1">
           {addedDocuments && <AddedFileActions ids={addedDocuments} />}
           {also && (
@@ -244,52 +246,6 @@ function ChangeLine({
         <span className="-my-1 inline-block align-baseline">{undo}</span>
       </span>
     </div>
-  );
-}
-
-function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
-  const t = useT();
-  const file = useAppStore((state) =>
-    ids.size === 1 ? state.documents.find((doc) => ids.has(doc.id)) : undefined,
-  );
-  const label = file ? t("undo.openAdded", { name: file.name }) : t("undo.showAdded");
-  const open = () => {
-    const store = useAppStore.getState();
-    if (file) {
-      void store.openDocument({ documentId: file.id }, { as: "list", focus: true });
-    } else {
-      store.openLibrary("all");
-      useAllView.setState({ batchIds: ids });
-    }
-  };
-  const ask = () => {
-    const selection = Array.from(ids, (id) => ({ kind: "document" as const, id }));
-    commands
-      .run("document.ask", { surface: "library", selection, focus: selection[0] ?? null })
-      .catch(report);
-  };
-  return (
-    <>
-      <button
-        type="button"
-        title={label}
-        data-testid="open-added-documents"
-        className={`${actionClass} min-w-0 shrink! truncate`}
-        onClick={open}
-      >
-        {label}
-      </button>
-      <span aria-hidden="true">·</span>
-      <button
-        type="button"
-        data-testid="ask-added-documents"
-        aria-label={file ? t("documents.ask") : t("library.ask.documents", { count: ids.size })}
-        className={actionClass}
-        onClick={ask}
-      >
-        {t("undo.askAdded")}
-      </button>
-    </>
   );
 }
 

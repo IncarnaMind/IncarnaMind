@@ -238,6 +238,30 @@ for (const language of ["en", "zh-CN"] as const) {
       );
     });
 
+    // protects=#4956: a check that ran to its end with sentences the AI left unreported shows what needs a look, as a file's button does, and one stopped halfway stays Check; fails_when=the button reads Check while the card holds findings of a finished check
+    test("a check that ended with sentences unreported: what needs a look", () => {
+      const state = {
+        ...NOT_CHECKED,
+        kind: "needs-look" as const,
+        look: 2,
+        tone: "warning" as const,
+        mark: "unsupported" as const,
+        toCheck: 1,
+        notChecked: 1,
+      };
+      expect(checkButtonOf(input({ ranToEnd: true, state }), t, language)).toMatchObject({
+        kind: "look",
+        words: words.look,
+      });
+      expect(checkButtonOf(input({ ranToEnd: false, state }), t, language)).toMatchObject({
+        kind: "check",
+        words: words.check,
+      });
+      expect(checkButtonOf(input({ ranToEnd: true }), t, language)).toMatchObject({
+        kind: "check",
+      });
+    });
+
     // protects=#3840: once a whole check has run, a sentence edited or added since leaves what needs a look on the button; the tooltip names what waits
     test("after a whole check, sentences edited or added keep what needs a look", () => {
       const view = checkButtonOf(

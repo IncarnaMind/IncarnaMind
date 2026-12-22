@@ -44,8 +44,8 @@ export const messages = {
   "claim.reason.other-cell":
     "Verdict hidden: the model named another row or column of the table for this number.",
   "claim.reason.out-of-credit": "The model’s service says the credit balance is too low.",
-  "claim.reason.outside-scope": "“{detail}” is outside this note’s Search scope.",
-  "claim.reason.outside-scope.unnamed": "A Document is outside this note’s Search scope.",
+  "claim.reason.outside-scope": "“{detail}” is outside the Search scope.",
+  "claim.reason.outside-scope.unnamed": "A Document is outside the Search scope.",
   "claim.reason.pages-reading": "Not checked yet: pages of “{detail}” are still being read.",
   "claim.reason.pages-reading-many":
     "Not checked yet: pages of {detail} Documents are still being read.",

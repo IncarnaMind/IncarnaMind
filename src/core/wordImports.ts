@@ -29,13 +29,13 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { basename, extname, join } from "node:path";
 import * as Y from "yjs";
 import { numberedName } from "../shared/naming";
-import { recheckCitations } from "../shared/noteBlocks";
 import { recordProposalRequest } from "../shared/proposals";
 import { setTextOrigin } from "../shared/textOrigins";
 import {
   linkWordFileDocument,
   recordWordImportProgress,
   setWordNoteNumbering,
+  setWordReport,
   setWordSource,
   startWordImport,
   wordFileOf,
@@ -80,7 +80,7 @@ import { type createMinds, parseFolderChoice } from "./minds";
 import { redactMessage } from "./redact";
 import type { Database } from "./storage";
 import { takeBlockIds } from "./wordBlockIds";
-import { restoreWordCitations } from "./wordCitationRestore";
+import { type RestoredCitations, restoreCheckedCitations } from "./wordCitationRestore";
 import { applyLook, clearLook, type LookPlan, planLook } from "./wordLookBackfill";
 import { convertWordParts, needsPartsConverted } from "./wordParts";
 
@@ -119,6 +119,8 @@ export interface WordImportsOptions {
   canConvert?(path: string): Promise<boolean>;
   /** Whether a Note may read a Document: a Citation of any other isn't restored into it (#109). */
   mayRead(mindId: string, documentId: string): boolean;
+  /** Whether a Note may read every Document in the Library. */
+  readsAll(mindId: string): boolean;
   /** Re-checks restored Citations against the Library on import (#109). */
   recheckCitation(input: RecheckCitationInput): RecheckResult;
 }
@@ -220,14 +222,12 @@ export function createWordImports(options: WordImportsOptions) {
   const writers = new Map<string, Promise<boolean>>();
   /** Each import going on, resumed ones from before their package is read: whether it wrote every Block. */
   const going = new Map<string, Promise<boolean>>();
-  const restoreCitations = async (document: WordDocument, mindId: string): Promise<void> => {
-    const mayRead = (documentId: string) => options.mayRead(mindId, documentId);
-    if (restoreWordCitations(document, db, mayRead) === 0) return;
-    const { structure } = document;
-    structure.blocks = await recheckCitations(structure.blocks, (each) =>
-      options.recheckCitation({ ...each, mindId }),
-    );
-  };
+  const restoreCitations = (document: WordDocument, bytes: Uint8Array, mindId: string) =>
+    restoreCheckedCitations(document, bytes, db, log, {
+      mayRead: (documentId) => options.mayRead(mindId, documentId),
+      readsAll: () => options.readsAll(mindId),
+      recheck: (each) => options.recheckCitation({ ...each, mindId }),
+    });
   /** Keeps `run` for the Mind until it ends, unless another took its place meanwhile. */
   const until = (map: Map<string, Promise<boolean>>, mindId: string, run: Promise<boolean>) => {
     map.set(mindId, run);
@@ -271,11 +271,13 @@ export function createWordImports(options: WordImportsOptions) {
    * Writes the import's Blocks from `from` on, a batch at a time, after those
    * already written; marks the import complete once all are, and says whether
    * it did. Stops if the Mind is deleted meanwhile, and does nothing for a
-   * Mind that already has a writer.
+   * Mind that already has a writer. What the Note may read is asked again for
+   * each batch: it can move, or a Folder keep its work inside, in between.
    */
   const writeBlocks = async (
     mindId: string,
     structure: WordStructure,
+    citations: RestoredCitations,
     origin: WordOrigin,
     from: number,
     first: boolean,
@@ -295,7 +297,7 @@ export function createWordImports(options: WordImportsOptions) {
         if (!db.get("SELECT 1 FROM minds WHERE id = ? AND deleted_at IS NULL", [mindId])) {
           return false;
         }
-        const batch = structure.blocks.slice(done, done + size);
+        const batch = citations.withinReach(structure.blocks.slice(done, done + size));
         size = Math.min(size * 2, WORD_IMPORT_MOST);
         const written = done;
         content.edit(mindId, (blocks) => {
@@ -313,6 +315,7 @@ export function createWordImports(options: WordImportsOptions) {
             });
             setTextOrigin(doc, ids, "imported");
           }
+          if (structure.report.citations) setWordReport(doc, structuredClone(structure.report));
           recordWordImportProgress(doc, written + batch.length, total);
           last = elements.at(-1) ?? last;
         });
@@ -390,15 +393,18 @@ export function createWordImports(options: WordImportsOptions) {
   const start = (
     mindId: string,
     structure: WordStructure,
+    citations: RestoredCitations,
     origin: WordOrigin,
     from: number,
   ): Promise<boolean> => {
     const writer = writers.get(mindId);
     if (writing.has(mindId) && writer) return writer;
-    const run = writeBlocks(mindId, structure, origin, from, from === 0).catch((error: unknown) => {
-      log.error("word.import.failed", { error: error instanceof Error ? error.name : "unknown" });
-      return false;
-    });
+    const run = writeBlocks(mindId, structure, citations, origin, from, from === 0).catch(
+      (error: unknown) => {
+        log.error("word.import.failed", { error: error instanceof Error ? error.name : "unknown" });
+        return false;
+      },
+    );
     until(writers, mindId, run);
     until(going, mindId, run);
     return run;
@@ -512,14 +518,14 @@ export function createWordImports(options: WordImportsOptions) {
         keeping.delete(sha256);
       }
       if (notAdded) originalNotAdded(mind.id, notAdded.failed);
-      await restoreCitations(document, mind.id);
+      // Before its Citations are looked up: an import that stops there resumes with all of this.
       content.edit(mind.id, (blocks) => {
         if (blocks.doc) {
           startWordImport(
             blocks.doc,
             { name: fileName, sha256, size: bytes.byteLength, part, documentId },
             origin,
-            structure.report,
+            structuredClone(structure.report),
             structure.blocks.length,
           );
           setWordLook(blocks.doc, structure.look);
@@ -542,8 +548,9 @@ export function createWordImports(options: WordImportsOptions) {
         images: structure.report.images,
         kept: Object.values(structure.report.kept).reduce((sum, count) => sum + (count ?? 0), 0),
       });
+      const citations = await restoreCitations(document, bytes, mind.id);
       // The first batch is written before this returns, so the Mind never opens empty.
-      start(mind.id, structure, origin, 0);
+      start(mind.id, structure, citations, origin, 0);
       options.mindsChanged();
       if (documentId !== null) options.documentChanged(documentId);
       return {
@@ -610,13 +617,13 @@ export function createWordImports(options: WordImportsOptions) {
           const bytes = await readFile(packagePath(sha256));
           const pkg = await openWordPackage(bytes);
           const wordDoc = await readWordDocument(pkg, await reviewOf(pkg));
-          await restoreCitations(wordDoc, mindId);
+          const citations = await restoreCitations(wordDoc, bytes, mindId);
           const { structure } = wordDoc;
           const { done, origin } = content.peek(mindId, (blocks) => ({
             done: blocks.doc ? wordImportDone(blocks.doc) : 0,
             origin: (blocks.doc && wordOriginOf(blocks.doc)) ?? "own",
           }));
-          return start(mindId, structure, origin, done);
+          return start(mindId, structure, citations, origin, done);
         })();
         until(
           going,

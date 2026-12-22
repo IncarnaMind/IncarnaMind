@@ -9903,8 +9903,11 @@
   .claim-card-end:empty {
     display: none;
   }
-  /* A card of IncarnaMind's own check opens its folded parts under its buttons, so it scrolls whole. */
-  .claim-card[data-parts] .claim-card-scroll {
+  /*
+   * A card of IncarnaMind's own check opens its folded parts under its buttons, and one too short
+   * for a few lines of its quote has no room to scroll them in: both scroll whole.
+   */
+  .claim-card:is([data-parts], [data-whole]) .claim-card-scroll {
     flex: none;
     overflow: visible;
   }

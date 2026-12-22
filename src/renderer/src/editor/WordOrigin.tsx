@@ -104,6 +104,13 @@ function reportLines(
               : "wordImport.citations.tracked.other",
             { count: citations.tracked },
           ),
+        !!citations.missing &&
+          t(
+            citations.missing === 1
+              ? "wordImport.citations.missing.one"
+              : "wordImport.citations.missing.other",
+            { count: citations.missing },
+          ),
       ].filter((item): item is string => typeof item === "string")
     : [];
   const citationsLine = citationParts.join(language === "zh-CN" ? "" : " ");

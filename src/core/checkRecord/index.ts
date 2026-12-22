@@ -124,11 +124,15 @@ export interface CheckRecordMaker {
 }
 
 export function createCheckRecord(deps: CheckRecordDependencies) {
-  /** `reach`: the Documents an outside agent the record is for reaches; null for the User. */
+  /**
+   * `reach`: the Documents an outside agent the record is for reaches; null for the User.
+   * `listKept`: see `RecordSources`.
+   */
   async function build(
     mindId: unknown,
     reach: ReadonlySet<string> | null = null,
     libraryVersion: string | null = null,
+    listKept = false,
   ): Promise<CheckRecord> {
     const mind = deps.mind(mindId);
     const language = deps.language();
@@ -190,6 +194,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         language,
         documents: loadedDocuments,
         kept: deps.keptCitationTexts(),
+        listKept,
         folderId: mind.folderId,
         title: resolvedTitle,
         t,
@@ -302,7 +307,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
 
     /** The record's files, the PDF first, each made when asked so that one failing leaves the other. */
     async files(mindId: unknown): Promise<CheckRecordMaker[]> {
-      const record = await build(mindId);
+      const record = await build(mindId, null, null, true);
       const { language } = record;
       const t = translatorFor(language);
       const base = t("checkRecord.fileName", { name: safeFileName(record.mind, "Note") });

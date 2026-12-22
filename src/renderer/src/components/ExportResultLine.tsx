@@ -155,6 +155,7 @@ function ResultBody({
                     { count: result.hiddenColumns },
                   ),
           },
+          { testId: "export-edits-tracked", text: result.editsTracked && t("export.editsTracked") },
           { testId: "export-tracked", text: trackedChanges(result.tracked, t) },
         ].flatMap(({ testId, text }) => (text ? [{ testId, text }] : []))
       : [];

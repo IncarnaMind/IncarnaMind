@@ -60,10 +60,14 @@ export interface ReviewChoices {
   authorName: string;
 }
 
+/** Who made a tracked change and when, as the file says it. */
+export const changedBy = ({ author, date }: Tracking): string =>
+  ` w:author="${escapeXml(author)}"${dateAttribute(date)}`;
+
 /** A tracked change's mark, as a paragraph mark or a table row carries it. */
 function mark(tracking: Tracking, ids: WordIds): string {
   const name = tracking.kind === "insert" ? "w:ins" : "w:del";
-  return `<${name} w:id="${ids.take("annotation")}" w:author="${escapeXml(tracking.author)}"${dateAttribute(tracking.date)}/>`;
+  return `<${name} w:id="${ids.take("annotation")}"${changedBy(tracking)}/>`;
 }
 
 /** A tracked change's start tag, around runs. */

@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import type { ShownClaim } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { checkedRowCells } from "../../src/renderer/src/editor/rowResults";
 
 const schema = getSchema(noteExtensions());
 
@@ -67,4 +68,15 @@ test("a table's row in a file counts once, as its check reads it", () => {
 
 test("a Note's own table still counts each cell with a figure", () => {
   expect(toCheck([claimOn("January to March")], false)).toContain(placeOf("74,200"));
+});
+
+test("a row's result stands for its filled cells, on the first one alone", () => {
+  expect(checkedRowCells(doc, placeOf("January to March"))).toEqual([
+    "January to March",
+    "74,200",
+    "18%",
+  ]);
+  expect(checkedRowCells(doc, placeOf("142,900"))).toEqual(["142,900", "34%"]);
+  expect(checkedRowCells(doc, placeOf("74,200"))).toBeNull();
+  expect(checkedRowCells(doc, placeOf("Trips by quarter are below."))).toBeNull();
 });

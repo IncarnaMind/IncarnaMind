@@ -4,7 +4,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
-import type { Plugin } from "vite";
+import { normalizePath, type Plugin } from "vite";
 import { buildId } from "./scripts/buildId";
 import { createBundledNoticesCollector } from "./scripts/bundledNotices.mjs";
 import { preparePythonRuntime } from "./scripts/pythonRuntime";
@@ -122,15 +122,11 @@ function pythonRuntime(): Plugin {
 
 /** Routes renderer imports of shared i18n and model catalog to their lazy loaders (#2006). */
 function lazyRendererModules(): Plugin {
+  // Vite's module ids have forward slashes on Windows too.
+  const id = (path: string) => normalizePath(resolve(__dirname, path));
   const swaps = new Map([
-    [
-      resolve(__dirname, "src/shared/i18n/index.ts"),
-      resolve(__dirname, "src/shared/i18n/renderer.ts"),
-    ],
-    [
-      resolve(__dirname, "src/core/providers/catalog/index.ts"),
-      resolve(__dirname, "src/core/providers/catalog/renderer.ts"),
-    ],
+    [id("src/shared/i18n/index.ts"), id("src/shared/i18n/renderer.ts")],
+    [id("src/core/providers/catalog/index.ts"), id("src/core/providers/catalog/renderer.ts")],
   ]);
   const targets = new Set(swaps.values());
   return {

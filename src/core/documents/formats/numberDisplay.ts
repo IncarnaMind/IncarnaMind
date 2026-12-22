@@ -68,7 +68,7 @@ interface Section {
 }
 
 /** A section's colour and condition, taken out of its brackets; what is left is its body. */
-function parseSection(code: string): Section {
+export function parseSection(code: string): Section {
   const section: Section = { body: "" };
   let body = "";
   for (let at = 0; at < code.length; at++) {
@@ -123,7 +123,7 @@ function meets(value: number, { op, value: limit }: Condition): boolean {
  * The section a number is shown with, and whether it shows its own minus
  * sign: not in the section for negative numbers, which shows it its own way.
  */
-function chooseSection(sections: readonly Section[], value: number): [Section, boolean] {
+export function chooseSection(sections: readonly Section[], value: number): [Section, boolean] {
   const [first, second, third] = sections.slice(0, 3) as [
     Section,
     Section | undefined,

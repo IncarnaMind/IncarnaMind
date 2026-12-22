@@ -9,9 +9,9 @@ import type {
 } from "../../core/api";
 import { revealExistingTab } from "../../shared/layoutReveal";
 import { isViewerBesideNote, predictViewerBesideNote } from "../../shared/sidebarFold";
-import { core, files } from "./core";
+import { core } from "./core";
 import { groupsMergedAt } from "./groupWidths";
-import { windowButtonsReach } from "./windowButtons";
+import { mergedWhenFolded } from "./stripEnds";
 
 /*
  * The window's tabs and groups, as the core keeps them (see src/core/layout.ts):
@@ -34,21 +34,6 @@ export const useCardWidth = create<{
   lead: number;
   trail: number;
 }>()(() => ({ width: null, groups: 1, lead: 0, trail: 0 }));
-
-/**
- * What the first group's strip keeps before its tabs (`.tab-strip > .sidebar-toggle` in
- * styles.css): the sidebar's 28px button with its 8px and 6px, and on macOS, where the button
- * stands in the sidebar while it shows, the traffic lights' 76px beside it while it is hidden.
- */
-export const firstGroupLead = (sidebarHidden: boolean): number =>
-  files.titleBar !== "inset" ? 42 : sidebarHidden ? 76 + 34 : 0;
-
-/**
- * What the last group's strip keeps for Windows' window buttons past the 4px every strip ends with
- * (`.tab-strip` in styles.css).
- */
-export const lastGroupTrail = (): number =>
-  files.titleBar === "overlay" ? Math.max(0, windowButtonsReach().right - 4) : 0;
 
 /**
  * Whether there is no room for groups side by side right now: the window is
@@ -166,7 +151,9 @@ export function createLayoutSlice(
       const keep = keepPlacingsSince();
       const previous = get().layout;
       const immediate = previous ? revealExistingTab(previous, change) : null;
-      const merged = groupsMerged();
+      const merged = previous
+        ? mergedWhenFolded(window.innerWidth, previous.groups.length, useCardWidth.getState().trail)
+        : false;
       const currentBeside = previous ? isViewerBesideNote(previous, merged) : false;
       const predicted = previous ? predictViewerBesideNote(previous, change, merged) : null;
       const foldsNow =

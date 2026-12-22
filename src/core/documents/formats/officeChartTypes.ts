@@ -24,6 +24,8 @@ export interface ChartSeries {
   labelFormat?: string | null;
   /** Per-point number formats when points in one series carry different formats. */
   pointFormats?: (string | null)[];
+  /** Per-point percentage formats when pie/doughnut slices carry different label formats. */
+  pointPercentFormats?: (string | null)[];
   /** Plot kind for this series in a combination chart (#4908). */
   kind?: ChartSeriesKind;
   /** Stacking/clustering grouping of this series' chart group in a combination chart (#4908). */
@@ -41,6 +43,8 @@ export interface ChartAxisScale {
   max?: number;
   reversed?: boolean;
   logBase?: number;
+  /** The step between ticks the file sets (`<c:majorUnit>`). */
+  majorUnit?: number;
 }
 
 export interface ChartSecondaryAxis {
@@ -76,8 +80,14 @@ export interface ChartData {
   legend: "right" | "left" | "top" | "bottom" | null;
   /** Whether each value is written on its bar, point or slice. */
   dataLabels: boolean;
-  /** Whether pie/doughnut data labels show percentages instead of raw values. */
+  /** Whether pie/doughnut data labels show percentages. */
   dataLabelPercent?: boolean;
+  /** Whether pie/doughnut data labels show raw values (defaults to `!dataLabelPercent`). */
+  dataLabelValue?: boolean;
+  /** Explicit percentage number format on pie/doughnut data labels (defaults to `"0%"`). */
+  percentLabelFormat?: string | null;
+  /** Separator between value and percentage on pie/doughnut labels (defaults to `", "`). */
+  dataLabelSeparator?: string;
   /** Whether the value axis draws its major gridlines. */
   gridlines: boolean;
   /** The text colour of the axes and labels, if the chart sets one. */
@@ -101,6 +111,8 @@ export interface ChartData {
   categoryReversed?: boolean;
   /** Explicit category-label interval (`<c:tickLblSkip val="N"/>`). */
   categoryLabelSkip?: number;
+  /** Draw each category label once per change when daily dates repeat under a coarse format. */
+  dedupeCategoryLabels?: true;
   /** Whether serial dates in number formats use the 1904 epoch. */
   date1904?: boolean;
   /** Workbook pies/doughnuts use absolute values for slice sizes and percentages, keeping sign on value labels. */

@@ -141,7 +141,7 @@ function purge(
   const list = JSON.stringify(ids);
   const IN = "IN (SELECT value FROM json_each(?))";
   if (kind === "mind") {
-    for (const table of ["ai_use", "mind_updates", "word_export_citations"])
+    for (const table of ["ai_use", "mind_updates", "word_export_citations", "word_export_files"])
       db.run(`DELETE FROM ${table} WHERE mind_id ${IN}`, [list]);
     // Its Checkpoints hold its content too, and no longer keep the Document versions they quote.
     db.run(

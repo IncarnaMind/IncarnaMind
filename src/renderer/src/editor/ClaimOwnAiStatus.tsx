@@ -7,11 +7,13 @@ import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { measureCardRoom, scrollsWhole } from "./claimCardRoom";
 import { setOwnAiClaimProblem, useOwnAiClaimProblems } from "./followClaimCheck";
 
 /**
  * Keeps a multi-part card's height steady while its rows settle (#2313), lets a whole-sentence
- * check grow to its full result (#4265), and tracks whether the quote scroll area overflows.
+ * check grow to its full result (#4265), and tracks whether the quote scroll area overflows, or
+ * the card scrolls whole (`data-whole`) for want of room for a quote (#4956).
  */
 export function useClaimCardBox(
   rootRef: RefObject<HTMLDivElement | null>,
@@ -36,9 +38,15 @@ export function useClaimCardBox(
   useEffect(() => {
     const area = scrollRef.current;
     if (!area || typeof ResizeObserver !== "function") return;
-    const measure = () => setScrolls(area.scrollHeight > area.clientHeight + 1);
+    const card = rootRef.current;
+    const measure = () => {
+      const room = card && measureCardRoom(card, area);
+      card?.toggleAttribute("data-whole", room !== null && scrollsWhole(room));
+      setScrolls(area.scrollHeight > area.clientHeight + 1);
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(area);
+    for (const each of card ? [card, ...card.children] : []) observer.observe(each);
     const observed = new Set<Element>();
     const syncChildren = () => {
       const current = new Set(area.children);
@@ -65,7 +73,7 @@ export function useClaimCardBox(
       observer.disconnect();
       children.disconnect();
     };
-  }, []);
+  }, [rootRef]);
 
   return { heldHeight, scrollRef, scrolls };
 }

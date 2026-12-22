@@ -1,8 +1,12 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import type { CoreBridge, LayoutChange } from "../src/core/api";
 import type { TestHooks } from "../src/shared/testHooks";
+import { openDocumentBeside } from "./all";
 import {
+  addDocuments,
+  capture,
   createDataFolder,
   dismissChatSetup,
   frontMindName,
@@ -357,6 +361,73 @@ const sidebarSeen = (window: Page) =>
   window
     .getByTestId("sidebar")
     .evaluate((aside) => aside.checkVisibility({ opacityProperty: true }));
+
+// protects=a Document opened beside one Note, or beside two, folds the sidebar away and shows in its own group, in a window whose groups fit only without the sidebar, and closing it brings the sidebar back; fails_when=the fold and the merged strip undo each other until the window says this panel stopped working
+test("a Document opened beside Notes folds the sidebar, in a window whose groups fit only without it", async () => {
+  const { app, window } = await launchApp(dataDir);
+  const problems: string[] = [];
+  window.on("pageerror", (error) => problems.push(error.message));
+  try {
+    await dismissChatSetup(window);
+    const file = join(dataDir, "Tide tables.txt");
+    await writeFile(file, "High water at the harbour is at 07:40.\n");
+    await addDocuments(window, [file]);
+    await newMind(window);
+    const groups = window.getByTestId("tab-group");
+    const layout = (change: LayoutChange) =>
+      window.evaluate(async (wanted) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.changeLayout("main", wanted);
+      }, change);
+
+    // Two groups at 1,040 px: with Windows' window buttons over the last one's strip, too narrow
+    // beside the sidebar. Three at 1,130 px, everywhere.
+    for (const { width, notes } of [
+      { width: 1040, notes: 1 },
+      { width: 1130, notes: 2 },
+    ]) {
+      if (notes === 2) {
+        await setWindowSize(app, window, 1440, 800);
+        await newMind(window);
+        const { groups: now } = await window.evaluate(() =>
+          (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getLayout("main"),
+        );
+        await layout({
+          type: "split",
+          tabId: now[0]?.activeTabId ?? "",
+          side: "right",
+          copy: false,
+        });
+        await layout({ type: "focus", groupId: now[0]?.id ?? "" });
+      }
+      await setWindowSize(app, window, width, 800);
+      await motionSettled(window);
+      expect(await isHidden(window)).toBe(false);
+
+      await openDocumentBeside(window, "Tide tables");
+      await expect(window.getByTestId("viewer")).toBeVisible();
+      await motionSettled(window);
+      await expect(window.getByTestId("panel-failed")).toHaveCount(0);
+      await expect(groups).toHaveCount(notes + 1);
+      expect(await isHidden(window)).toBe(true);
+      await capture(window, `document-beside-${notes}-at-${width}`);
+
+      const { groups: open } = await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getLayout("main"),
+      );
+      const viewer = open
+        .flatMap((group) => group.tabs)
+        .find((tab) => tab.item.kind === "document");
+      await layout({ type: "close", tabId: viewer?.id ?? "" });
+      await expect.poll(() => isHidden(window)).toBe(false);
+      await motionSettled(window);
+      await expect(window.getByTestId("panel-failed")).toHaveCount(0);
+    }
+    expect(problems).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
 
 test("hiding and showing slide the sidebar and the card's edge together, 8px apart, at 1,440 and 1,100 px in English and Chinese", async () => {
   const { app, window } = await launchApp(dataDir);
