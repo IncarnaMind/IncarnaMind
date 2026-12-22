@@ -16,6 +16,10 @@ import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 const MAX_ANCESTOR_DEPTH = 16;
 // PowerShell's first start takes 2.5 s on an idle Windows computer, and 4.5 s on a busy one.
 const SNAPSHOT_TIMEOUT_MS = process.platform === "win32" ? 15_000 : 2_000;
+// Get-CimInstance is in a module, and without a module cache PowerShell looks for it in every
+// installed one, which takes 23 to 33 s. This query needs no module.
+const WINDOWS_PARENTS =
+  '([wmisearcher]"SELECT ProcessId,ParentProcessId FROM Win32_Process").Get() | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }';
 
 const activeHostedPids = new Set<number>();
 
@@ -212,7 +216,7 @@ export async function isInHostedProcessTree(
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }',
+          WINDOWS_PARENTS,
         ])
       : await readSnapshot("ps", ["-eo", "pid=,ppid="]);
   if (!table || table.size === 0) return "indeterminate";
