@@ -199,10 +199,10 @@ function retain(key: string, item: CheckedItem): () => void {
 }
 
 /** Subscribes to a file or Canvas version's check document; null while loading or never checked. */
-export function useCheckDoc(item: CheckedItem): CheckDoc | null {
-  const key = checkedItemKey(item);
-  useEffect(() => retain(key, JSON.parse(key) as CheckedItem), [key]);
-  return useCheckDocStore((state) => state.docs[key] ?? null);
+export function useCheckDoc(item: CheckedItem | null): CheckDoc | null {
+  const key = item && checkedItemKey(item);
+  useEffect(() => (key === null ? undefined : retain(key, JSON.parse(key) as CheckedItem)), [key]);
+  return useCheckDocStore((state) => (key === null ? null : (state.docs[key] ?? null)));
 }
 
 export function useCheckDocUnreadable(item: CheckedItem): boolean {

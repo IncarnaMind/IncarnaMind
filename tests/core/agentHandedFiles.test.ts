@@ -230,7 +230,7 @@ describe("files an outside agent hands over", () => {
       supported: 1,
       claims: [
         expect.objectContaining({
-          where: "sheet “Inputs”",
+          where: "cell B3 of the sheet “Inputs”",
           text: "Moorings | 2500",
           result: "contradicted",
         }),
@@ -294,7 +294,7 @@ describe("files an outside agent hands over", () => {
       needLook: 1,
       claims: [
         expect.objectContaining({
-          where: "sheet “Summary”",
+          where: "cell B3 of the sheet “Summary”",
           text: "Notice period | 14 days",
           result: "contradicted",
           says: "Agreement states the notice period is 30 days, not 14 days.",

@@ -295,6 +295,17 @@ describe("one Check renderer follow-ups (#4188)", () => {
   });
 
   // protects=a workbook mark without a cell shows the sheet's name (EN and ZH) instead of the sheet's whole text (#4188); fails_when=the whole sheet text or Row 1 appears in .file-check-place
+  // protects=Next goes round what needs a look in the file's order; fails_when=it stops at the last, goes to a supported one, or offers the one that is open
+  test("Next on a file's sentence card goes round what needs a look (#4972)", async () => {
+    const path = "../../src/renderer/src/viewer/fileClaims";
+    const { nextToLook } = await import(path);
+    const mark = (checkId: string, state = "look") => ({ checkId, state });
+    const marks = [mark("a"), mark("b", "supported"), mark("c", "contradicted")];
+    expect(nextToLook(marks, "a").checkId).toBe("c");
+    expect(nextToLook(marks, "c").checkId).toBe("a");
+    expect(nextToLook([mark("a")], "a")).toBeUndefined();
+  });
+
   test("FileCheckList shows the sheet name instead of whole sheet text for a workbook mark with no cell", async () => {
     const { useAppStore } = await import("../../src/renderer/src/store");
     await act(() => {
@@ -306,12 +317,21 @@ describe("one Check renderer follow-ups (#4188)", () => {
     });
     const listPath = "../../src/renderer/src/viewer/FileCheckList.tsx";
     const { FileCheckList } = await import(listPath);
+    const drawn = { heading: "claim.state.not-checked", quiet: false, wash: null } as const;
     const marks: FileCheckMark[] = [
-      { checkId: "c1", blockId: "heading-1", text: "Costs", state: "look", page: 1 },
-      { checkId: "c2", blockId: null, text: "预算", state: "look", page: 2 },
-      { checkId: "c3", blockId: "cell-b2", text: "14000", state: "contradicted", page: 1 },
+      { ...drawn, checkId: "c1", blockId: "heading-1", text: "Costs", state: "look", page: 1 },
+      { ...drawn, checkId: "c2", blockId: null, text: "预算", state: "look", page: 2 },
+      {
+        ...drawn,
+        checkId: "c3",
+        blockId: "cell-b2",
+        text: "14000",
+        state: "contradicted",
+        page: 1,
+      },
     ];
     const file = {
+      checkDoc: { targetId: "file:doc-xlsx" },
       marks,
       cellNames: { "cell-b2": "Rent · 2026" },
       verification: {
@@ -343,6 +363,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
           file,
           everyResult: true,
           goTo: () => undefined,
+          onShown: () => undefined,
         }),
       ),
     );
@@ -389,7 +410,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
         sheet: "",
         range: null,
         formulaBlocks: ["cell-b6", "cell-b7"],
-        cells: { "cell-b6": "All stations · Build cost" },
+        cells: { "cell-b6": "Costs!B6" },
         checked: 2,
         unchecked: 0,
         differs: [],
@@ -410,9 +431,15 @@ describe("one Check renderer follow-ups (#4188)", () => {
       root.render(
         createElement(FileCheckList, {
           kind: "workbook",
-          file: { marks: [], cellNames: {}, verification } as unknown as FileCheckView,
+          file: {
+            marks: [],
+            cellNames: { "cell-b6": "All stations · Build cost" },
+            checkDoc: { targetId: "file:costs" },
+            verification,
+          } as unknown as FileCheckView,
           everyResult: false,
           goTo,
+          onShown: () => undefined,
         }),
       ),
     );

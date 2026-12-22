@@ -377,7 +377,7 @@ function MoreStatuses({ others }: { others: Status[] }) {
           } else exitToward(list, button.current);
           setOpen(event.newState === "open");
         }}
-        className="inset-auto m-0 rounded-lg border-0 bg-sheet p-1 font-normal shadow-popover [&>*+*]:border-t [&>*+*]:border-rule"
+        className="inset-auto m-0 rounded-lg border-0 bg-sheet p-1 font-normal shadow-popover [&>:where(:not(:first-child))]:border-t [&>:where(:not(:first-child))]:border-rule"
       >
         {/* Only while open, so a closed list adds nothing for screen readers to announce. */}
         {open && others.map((status) => <StatusRow key={status.testId} status={status} />)}

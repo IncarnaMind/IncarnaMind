@@ -7,14 +7,17 @@ import type { WorkbookCheck } from "../../../shared/verification";
 import { sheetNameOfHeader } from "../../../shared/workbookTable";
 import { ClaimMarkIcon, type ClaimMarkState } from "../components/icons";
 import { MetaLine } from "../components/MetaLine";
+import { useCardPlace } from "../editor/checkPlace";
 import { shownPair } from "../editor/formulaShown";
 import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
+import { showCell, showClaim } from "./fileClaims";
 
-const MARK_ICON = {
+export const MARK_ICON = {
   supported: "supported",
   look: "unsupported",
   contradicted: "contradicted",
+  "own-view": "own-view",
   checking: "checking",
   "not-checked": "not-checked",
 } as const satisfies Record<FileCheckMark["state"], ClaimMarkState>;
@@ -24,6 +27,7 @@ const ORDER: readonly FileCheckMark["state"][] = [
   "look",
   "checking",
   "not-checked",
+  "own-view",
   "supported",
 ];
 
@@ -35,15 +39,21 @@ export function FileCheckList({
   file,
   everyResult,
   goTo,
+  onShown,
 }: {
   kind: ListKind;
   file: FileCheckView;
   everyResult: boolean;
   /** Shows the file at the page a row came from, its words found there. */
   goTo(page: number | null, quote: string): void;
+  /** A row opened its sentence's card in the file itself (#4972). */
+  onShown(): void;
 }) {
   const t = useT();
   const { verification } = file;
+  const tab = useCardPlace(file.checkDoc.targetId);
+  // A workbook checked before its cells kept their addresses is gone to by its words.
+  const inPlace = kind === "deck" || (kind === "workbook" && verification?.workbook?.cells);
   const shown = file.marks
     .filter((each) => everyResult || each.state === "look" || each.state === "contradicted")
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
@@ -71,7 +81,11 @@ export function FileCheckList({
                 data-testid="file-check-item"
                 data-state={mark.state}
                 className="check-row"
-                onClick={() => goTo(mark.page, mark.text)}
+                onClick={() => {
+                  if (!inPlace) return goTo(mark.page, mark.text);
+                  onShown();
+                  showClaim(tab, mark.checkId);
+                }}
               >
                 <span className="check-row-mark">
                   <ClaimMarkIcon state={MARK_ICON[mark.state]} className="mind-health-icon" />
@@ -90,7 +104,12 @@ export function FileCheckList({
           workbook={verification.workbook}
           pages={verification.pages}
           names={file.cellNames}
-          goTo={goTo}
+          goTo={(cell, page, quote) => {
+            // A total that leaves out a figure holds no mark on the sheet: its row is lit as a quote.
+            if (!inPlace || cell === null) return goTo(page, quote);
+            onShown();
+            showCell(tab, cell);
+          }}
         />
       )}
     </>
@@ -107,7 +126,7 @@ function FileFormulas({
   workbook: WorkbookCheck;
   pages: Readonly<Record<string, number>>;
   names: Readonly<Record<string, string>>;
-  goTo(page: number | null, quote: string): void;
+  goTo(cell: string | null, page: number | null, quote: string): void;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -139,8 +158,10 @@ function FileFormulas({
         count(unchecked),
       ),
   ];
+  const addressOf = (each: { blockId: string; cell: string }) =>
+    workbook.cells?.[each.blockId] ?? each.cell;
   const nameOf = (each: { blockId: string; cell: string }) =>
-    names[each.blockId] ?? workbook.cells?.[each.blockId] ?? each.cell;
+    names[each.blockId] ?? addressOf(each);
   const list = new Intl.ListFormat(language, { type: "conjunction" });
   return (
     <div data-testid="file-check-formulas" className="check-rows">
@@ -151,7 +172,7 @@ function FileFormulas({
           cell={each.cell}
           name={nameOf(each)}
           state="contradicted"
-          onPress={() => goTo(pages[each.blockId] ?? null, each.saved)}
+          onPress={() => goTo(addressOf(each), pages[each.blockId] ?? null, each.saved)}
         >
           {t("verify.formulas.cell", {
             cell: nameOf(each),
@@ -165,7 +186,7 @@ function FileFormulas({
           cell={each.cell}
           name={nameOf(each)}
           state="unsupported"
-          onPress={() => goTo(pages[each.blockId] ?? null, each.quote)}
+          onPress={() => goTo(null, pages[each.blockId] ?? null, each.quote)}
         >
           {t(each.more > 0 ? "verify.formulas.leftOut.more" : "verify.formulas.leftOut", {
             cell: nameOf(each),

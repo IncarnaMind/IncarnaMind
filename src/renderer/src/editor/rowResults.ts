@@ -44,7 +44,11 @@ function rowNodeAt(
   return null;
 }
 
-const wordsOf = (row: ProseMirrorNode): string => row.children.map(cellText).join(" | ");
+/** Without the empty cells it ends with, as many as its table is wide. */
+const wordsOf = (row: ProseMirrorNode): string => {
+  const cells = row.children.map(cellText);
+  return cells.slice(0, cells.findLastIndex((words) => words !== "") + 1).join(" | ");
+};
 
 /**
  * The filled cells of the table row a file's result at `at` stands for, which is on the row's first

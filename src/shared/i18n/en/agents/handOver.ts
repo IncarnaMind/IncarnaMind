@@ -48,6 +48,7 @@ export const messages = {
   "agents.handOver.unreadable":
     "IncarnaMind reads only the file at the path you named, and couldn’t read one there: give the full path of the file itself, not of a folder or a link.",
   "agents.handOver.untitled": "Untitled file",
+  "agents.handOver.where.cell": "cell {cell} of the sheet “{sheet}”",
   "agents.handOver.where.page": "page {n}",
   "agents.handOver.where.sheet": "sheet “{sheet}”",
   "agents.handOver.where.slide": "slide {n}",
