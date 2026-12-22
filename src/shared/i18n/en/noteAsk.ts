@@ -217,6 +217,8 @@ export const messages = {
   "noteAsk.problem.offline": "{agent} couldn’t connect. Check your internet connection.",
   "noteAsk.problem.outside": "{agent} stopped because it asked for something outside this request.",
   "noteAsk.problem.plan-limit": "Your {agent} plan or API key has reached its limit.",
+  "noteAsk.problem.org-plan-off":
+    "Your organization has switched off Claude plans in {agent}. Use an API key in {agent}, or ask your admin.",
   "noteAsk.problem.planLimit.key": "Your {agent} API key has reached its limit.",
   "noteAsk.problem.planLimit.plan": "Your {agent} plan has reached its limit.",
   "noteAsk.problem.planLimit.resetsAt": "Resets at {time}.",

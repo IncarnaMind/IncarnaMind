@@ -1,0 +1,53 @@
+import { homedir } from "node:os";
+import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
+import { REDACTED, redactSecrets } from "../core/redact";
+import { escapeRegExp } from "../shared/escaping";
+import { object } from "./agentCommand";
+import { extractOwnAiLimit } from "./ownAiLimit";
+
+const MOST = 200;
+const LEAST_LETTERS = 8;
+const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]+/gu;
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
+const EMAIL = /[^\s<>"'“”‘’(),;:@]+@[^\s<>"'“”‘’(),;:@]+\.[\p{L}\d-]{2,}/gu;
+const HOME_PATH =
+  /(?:file:\/\/)?(?:\/(?:Users|home|root|var\/root)\/|[A-Za-z]:[\\/]+Users[\\/]+|~[\\/])[^\s"'“”‘’`]*/gi;
+/** Shorter than `redactSecrets` takes out, or cut or masked by the program: no word looks so. */
+const KEY_LIKE =
+  /(?<![\p{L}\p{N}])(?:(?:sk|pk|rk|key|ghp|gho|xox[a-z])[-_][\w*.…-]+|(?=[\w+/=*-]*\d)(?=[\w+/=*-]*[A-Za-z])[\w+/=*-]{20,}|[\w-]*\*{3,}[\w-]*)/giu;
+
+/**
+ * A program's own sentence about why it stopped, for the screen alone (#4995): one line, short, and
+ * without what it may quote of the User's: an email address, a path in their home folder, a key.
+ * Null when little is left.
+ */
+export function programSaid(raw: unknown, home = homedir()): string | null {
+  if (typeof raw !== "string") return null;
+  let line = raw.replace(ANSI, "").trim().split(/\r?\n/, 1)[0] ?? "";
+  if (home.length > 1) {
+    line = line.replace(new RegExp(`${escapeRegExp(home)}[^\\s"'“”‘’\`]*`, "gi"), "");
+  }
+  line = redactSecrets(line)
+    .replaceAll(REDACTED, "")
+    .replace(HOME_PATH, "")
+    .replace(EMAIL, "")
+    .replace(KEY_LIKE, "")
+    .replace(CONTROL, " ")
+    .replace(/\(\s*\)|"\s*"|'\s*'|“\s*”|‘\s*’|`\s*`/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .trim();
+  if ((line.match(/\p{L}/gu)?.length ?? 0) < LEAST_LETTERS) return null;
+  return line.length > MOST ? `${line.slice(0, MOST - 1).trimEnd()}…` : line;
+}
+
+/** How an ACP program's own error ends a run: why, with its limit, or its words where we have none. */
+export function acpFailedWith(
+  reason: OwnAiFailure,
+  error: unknown,
+): Pick<Extract<OwnAiEnd, { kind: "failed" }>, "reason" | "limit" | "said"> {
+  const limit = reason === "plan-limit" ? extractOwnAiLimit([error]) : undefined;
+  const said =
+    reason === "service" || reason === "other" ? programSaid(object(error).message) : null;
+  return { reason, ...(limit && { limit }), ...(said && { said }) };
+}

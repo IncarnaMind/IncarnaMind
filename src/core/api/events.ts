@@ -38,6 +38,7 @@ import type {
   AskedCheckEnd,
   NoteCheckRunningEvent,
   OwnAiCheckProgress,
+  OwnAiCheckQuiet,
   ReplyCheckEnd,
 } from "./noteCheckEvents";
 import type {
@@ -306,6 +307,8 @@ export interface CoreEvents {
   /** A check on the User's own AI ended (see `checkWithOwnAi`). */
   "agents.ownCheck": OwnAiCheckEnd;
   "agents.ownCheckProgress": OwnAiCheckProgress;
+  /** Nothing has come from a check's program for a minute, or something came again (#4995). */
+  "agents.ownCheckQuiet": OwnAiCheckQuiet;
   /** A check the User asked of their AI in its own chat ended (#3961). */
   "agents.askedCheckEnded": AskedCheckEnd;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */

@@ -26,6 +26,7 @@ import type {
   RunEstimateInput,
   SetChatModelInMenuInput,
 } from "./accounts";
+import type { AgentPairing } from "./agents";
 import type { CheckClaimInput, ClaimCheckResult } from "./answerEvents";
 import type { AgentOpened } from "./canvases";
 import type {
@@ -219,6 +220,11 @@ export interface ChecksCoreApi {
   checkItem(input: CheckItemInput): Promise<CheckItemStart>;
   /** Stops the check running on the item, whoever runs it: what is done stays. */
   stopItemCheck(item: CheckItem): Promise<void>;
+  /**
+   * The User's own AIs that can check the item now, connected and allowed to read it, one a program
+   * in Settings' order: who else to press Check on when one can't (#4995).
+   */
+  listItemCheckers(item: Exclude<CheckItem, { kind: "reply" }>): Promise<AgentPairing[]>;
   /** Where each item's check stands, the one count every list shows (#4170). */
   checkStates(items: readonly CheckItem[]): Promise<CheckItemState[]>;
   /** A file's or a Canvas's version's check document, a file's current one when no hash is given; null when it has none. */
@@ -510,6 +516,7 @@ export const checksCoreApiMethods: Record<keyof ChecksCoreApi, true> = {
   chooseRecordCiteSource: true,
   checkItem: true,
   stopItemCheck: true,
+  listItemCheckers: true,
   checkStates: true,
   readCheckDoc: true,
   editFileAsNote: true,

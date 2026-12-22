@@ -98,6 +98,7 @@ import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { oversizedResultLogger } from "./mcpResults";
+import { createOneOffUses } from "./oneOffUses";
 import { createPassageCiteRegistry } from "./passageCites";
 import { prepareCheckTaskOn, prepareMeetingTranscriptOn } from "./preloadMeetingTranscript";
 import { createAgentRequests, type KeptRequest } from "./requests";
@@ -700,8 +701,10 @@ export function createAgents(options: AgentsOptions) {
   const refusal = (problem: "off" | "unpaired" | "local-mode" | "consent") =>
     new AgentRefusedError(problem, say(`agents.problem.${problem}`));
 
+  const oneOffUses = createOneOffUses();
   /** Notes that a pairing called, at most once a minute. */
   const touch = (pairingId: string) => {
+    if (oneOffUses.holds(pairingId)) return;
     const now = options.clock();
     if (now - (lastWritten.get(pairingId) ?? Number.NEGATIVE_INFINITY) < LAST_USED_EVERY_MS) return;
     lastWritten.set(pairingId, now);
@@ -1738,6 +1741,7 @@ export function createAgents(options: AgentsOptions) {
 
     /** The User asked this agent to check the Note: its marks land there while the ask stands (#3622). */
     askedToCheck: askedChecks.asked,
+    oneOffUses,
 
     /**
      * A check the User pressed, for IncarnaMind to start this agent with (ADR-0032): its server's

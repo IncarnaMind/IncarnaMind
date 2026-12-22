@@ -61,6 +61,8 @@ export interface CheckItemsOptions {
   };
   /** Where no program of the User's runs a background Check: the Note's conversation (#4343). */
   inConversation(): ConversationChecks | undefined;
+  /** The User's programs that can check what this target holds now. */
+  checkers: ConversationChecks["checkers"];
   /** The marks of a check's document, a Note's or a file's; null when there is none. */
   marksOf(targetId: string): CheckMarks | null;
   /** The Note a version an agent handed over was checked in, before checks were kept with files. */
@@ -317,6 +319,12 @@ export function createCheckItems(options: CheckItemsOptions) {
     /** Stops every run a press started: the core is closing. */
     close(): void {
       for (const press of presses.values()) press.stop.abort();
+    },
+
+    /** The User's programs that can check the item now; none for one with no check made yet. */
+    async itemCheckers(given: unknown) {
+      const targetId = targetOf(parseItem(given));
+      return targetId === null ? [] : options.checkers(targetId);
     },
 
     /** Where each item's check stands, the one count every list shows. */

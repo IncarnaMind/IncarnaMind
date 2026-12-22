@@ -13,6 +13,7 @@ import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } fr
 const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "signed-out",
   "billing",
+  "org-plan-off",
   "update",
   "unsupported",
   "check-unsupported",

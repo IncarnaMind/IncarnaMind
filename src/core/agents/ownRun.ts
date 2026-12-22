@@ -17,13 +17,13 @@ import type {
   OwnAiCheckEnd,
   OwnAiCheckProblem,
   OwnAiCheckProgress,
+  OwnAiCheckQuiet,
   OwnAiCheckStart,
   OwnAiCheckStarted,
   ReplyCheckEnd,
 } from "../api";
 import { TranslatableError } from "../errors";
-import { checkRunFields, createCheckVerdictTracker } from "../ownAiUsage";
-import { aiProgramOf, type UsageEventFields } from "../usageEvents";
+import type { UsageEventFields } from "../usageEvents";
 import {
   CHECK_RUN_TOOLS,
   type CheckRefusalCause,
@@ -47,7 +47,11 @@ import {
   lostConnection,
   PROBLEM_OF,
   resolveOwnCheckOutcome,
+  saidOf,
+  tracedEnd,
 } from "./ownCheckProblems";
+import { createCheckQuiet } from "./ownCheckQuiet";
+import { createOwnCheckUsage } from "./ownCheckUsage";
 import {
   type CheckAttempt,
   type CheckTarget,
@@ -167,6 +171,8 @@ export interface OwnAiChecksOptions {
   ended(end: OwnAiCheckEnd): void;
   /** How many of a Note's sentences its check has judged, as each report lands. */
   progressed?(progress: OwnAiCheckProgress): void;
+  /** Nothing has come from a check's program for a minute, or something came again (#4995). */
+  quiet?(event: OwnAiCheckQuiet): void;
   replyEnded?(end: ReplyCheckEnd): void;
   titleOf(mindId: string): string;
   /** Clock in milliseconds, for `check_run` duration bands (#4048); defaults to `Date.now`. */
@@ -410,14 +416,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         ? target.conversationId
         : (fileCheckIdOf(target.scopeMindId) ?? target.scopeMindId);
     const trace = traceBackgroundCheck(options, traceScope, pairing.id, client, signal);
-    const clock = options.clock ?? Date.now;
-    const startedAtMs = clock();
-    const verdicts = createCheckVerdictTracker();
-    let trackUsage = options.usageEnabled?.() ?? true;
-    const dropUsage = () => {
-      trackUsage = false;
-    };
-    if (trackUsage) activeUsage.add(dropUsage);
+    const usage = createOwnCheckUsage(options, activeUsage, { startedBy, pairing });
+    const { verdicts } = usage;
     let over = false;
     const stopped = () => signal.aborted || over;
     let markEnded: () => void = () => undefined;
@@ -466,6 +466,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     let runs = 0;
     let live = 0;
     let firstEnd: OwnAiEnd | null = null;
+    let failedEnd: Extract<OwnAiEnd, { kind: "failed" }> | null = null;
     let failed: OwnAiFailure | null = null;
     const halted = () => failed !== null && HALTING_FAILURES.includes(failed);
     const { progressOf, feedback } = createSharedCheckFeedback(options, {
@@ -476,9 +477,15 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       wholeNote,
       publishObservation: (next) => observation.publish(next),
     });
+    const quiet = wholeNote
+      ? createCheckQuiet((now) =>
+          options.quiet?.({ mindId: target.scopeMindId, pairingId: pairing.id, quiet: now }),
+        )
+      : undefined;
     // Only the check's own calls count for it: the agent's other connections, the User's own
     // session among them, may check the same Note meanwhile (#3955).
     const called = (call: RunCall) => {
+      quiet?.heard();
       if (checkCameBack(call)) landed = true;
       if (call.tool === "check_mind_yourself" && call.outcome === "done" && call.checkReport) {
         verdicts.record(call.checkReport.verdicts);
@@ -549,7 +556,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
 
     async function finish(): Promise<void> {
       over = true;
-      activeUsage.delete(dropUsage);
+      quiet?.end();
+      usage.end();
       let result: OwnAiCheckEnd | undefined;
       try {
         offReach();
@@ -593,6 +601,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           notChecked,
         });
         trace?.close(outcome.outcome, outcome);
+        const said = saidOf(failedEnd, outcome.problem);
         if (!begun) {
           // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
           // is leaves the check to the link with nothing said; any other says why in the press's line.
@@ -608,32 +617,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             }
           } else {
             options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
-            if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
-              options.onCheckRun?.(
-                checkRunFields({
-                  startedBy,
-                  program: aiProgramOf(pairing.client),
-                  outcome: "failed",
-                  durationMs: clock() - startedAtMs,
-                  verdicts: verdicts.summary(),
-                }),
-              );
-            }
-            told({ kind: "problem", pairing, problem: outcome.problem ?? "failed" });
+            usage.count("failed");
+            told({ kind: "problem", pairing, problem: outcome.problem ?? "failed", ...said });
           }
           return;
         }
-        if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
-          options.onCheckRun?.(
-            checkRunFields({
-              startedBy,
-              program: aiProgramOf(pairing.client),
-              outcome: outcome.outcome === "landed" ? "done" : outcome.outcome,
-              durationMs: clock() - startedAtMs,
-              verdicts: verdicts.summary(),
-            }),
-          );
-        }
+        usage.count(outcome.outcome === "landed" ? "done" : outcome.outcome);
         if (outcome.outcome === "failed" || failed !== null) {
           options.log.warn("agents.ownCheckEnded", {
             problem: outcome.problem ?? (failed ? PROBLEM_OF[failed] : "failed"),
@@ -650,7 +639,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           });
         } else {
           feedback?.clear();
-          result = { mindId: target.scopeMindId, pairingId: pairing.id, ...outcome };
+          result = { mindId: target.scopeMindId, pairingId: pairing.id, ...outcome, ...said };
           if (wholeNote) options.ended(result);
         }
       } finally {
@@ -733,12 +722,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           prompt,
           signal: runSignal,
           progress(step) {
+            quiet?.heard(step);
             if (step.kind === "model") runGrant.setModel?.(step.model);
           },
           started() {
             if (!first) return;
             begun = true;
             active.begun = true;
+            quiet?.heard();
             startOwnCheckFeedback(options, {
               mindId: target.scopeMindId,
               wholeNote,
@@ -764,7 +755,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           // End this run's grant as soon as it settles so its token never outlives its run (#3961).
           await endRunGrant();
           feedback?.releaseWorkerTasks(runTasks);
-          recorded?.record("run.end", { stopped: runSignal.aborted, result: end });
+          recorded?.record("run.end", { stopped: runSignal.aborted, result: tracedEnd(end) });
           if (!runSignal.aborted && shouldRecheckOwnAiPreflight(end)) {
             runner.invalidatePreflight?.(client);
             options.onPreflightInvalidated?.(client);
@@ -777,6 +768,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             (failed === null || failureRank(end.reason) < failureRank(failed))
           ) {
             failed = end.reason;
+            failedEnd = end;
           }
           if (
             live === 0 &&

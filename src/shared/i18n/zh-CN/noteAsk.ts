@@ -201,6 +201,8 @@ export const messages = {
   "noteAsk.problem.offline": "{agent} 无法连接。请检查网络连接。",
   "noteAsk.problem.outside": "{agent} 要做这次请求以外的事，已停止。",
   "noteAsk.problem.plan-limit": "{agent} 订阅或 API 密钥已达用量上限。",
+  "noteAsk.problem.org-plan-off":
+    "你所在的组织已在 {agent} 中停用 Claude 订阅。可在 {agent} 中改用 API 密钥，或联系管理员。",
   "noteAsk.problem.planLimit.key": "{agent} API 密钥已达用量上限。",
   "noteAsk.problem.planLimit.plan": "{agent} 订阅已达用量上限。",
   "noteAsk.problem.planLimit.resetsAt": "将于 {time} 重置。",

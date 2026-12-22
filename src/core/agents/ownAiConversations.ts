@@ -2202,13 +2202,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const outcomeOf = (
       of: Taken,
       end: OwnAiEnd,
-    ): Pick<NoteTurnEvent, "state" | "problem" | "limit"> =>
+    ): Pick<NoteTurnEvent, "state" | "problem" | "limit" | "said"> =>
       end.kind === "failed"
         ? {
             // What it made or changed stays: the request is told as landed, with why it stopped (#3955).
             state: landedIn(of) ? "landed" : "failed",
             problem: turnProblemOf(end.reason),
             ...(end.reason === "plan-limit" && end.limit && { limit: end.limit }),
+            ...(end.said && { said: end.said }),
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
           ? { state: "failed", problem: "read-only" }
@@ -2226,7 +2227,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const answeredOf = (
       of: Taken,
       end: OwnAiEnd,
-    ): Pick<NoteTurnEvent, "state" | "problem" | "limit"> => {
+    ): Pick<NoteTurnEvent, "state" | "problem" | "limit" | "said"> => {
       // Ended early after its words (#3955): what it changed lands with why, and with nothing
       // changed it failed, its words kept, so that sending it again never writes twice.
       if (end.kind === "finished" && end.endedBy !== undefined) {
@@ -2267,7 +2268,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     /** Ends a request of the run: its record, and every window told. */
     const close = (
       of: Taken,
-      outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">,
+      outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit" | "said">,
       reply: string,
       endedAtAsk = false,
       newest?: string,
@@ -2277,7 +2278,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const trim = outcome.state !== "landed" || incomplete;
       const finalReply = shown(reply, trim);
       const finalNewest = newest !== undefined ? shown(newest, trim).trim() : undefined;
-      trace?.finish(of.turnId, outcome.state, { ...outcome, reply: finalReply });
+      trace?.finish(of.turnId, outcome.state, { ...outcome, said: undefined, reply: finalReply });
       const checkEnds = of.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
       if (current === of) current = null;
       if (options.lifetime.aborted) {
