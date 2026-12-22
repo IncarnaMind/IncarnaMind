@@ -4,7 +4,8 @@
  * inheriting categories across combo groups and formatting date serials (#4908). Pure.
  */
 import { numberAttr } from "./drawingml";
-import { isoDateToSerial } from "./numbers";
+import { displayNumber } from "./numberDisplay";
+import { isDateFormat, isoDateToSerial } from "./numbers";
 import {
   type CachedEntries,
   type ChartSourceRange,
@@ -13,6 +14,7 @@ import {
   MAX_FORMULA_LENGTH,
 } from "./officeChartTypes";
 import {
+  boolElementOn,
   cached,
   cachedCategoryFormat,
   cachedEntries,
@@ -44,12 +46,12 @@ function dateSerials(
   });
 }
 
-/** Resolves a `<c:cat>` element's labels, their dates on a `<c:dateAx>` and their cell/cache format. */
+/** Resolves a `<c:cat>` element's labels, their dates where the axis or the cells write dates, and their cell/cache format. */
 export function resolveCategoryData(input: {
   cat: XmlElement;
   plotVisOnly: boolean;
   date1904: boolean;
-  dateAxisEl: XmlElement | undefined;
+  categoryAxisEl: XmlElement | undefined;
   maxPoints: number;
   valOrientation: "rows" | "columns" | undefined;
   resolver: ChartValueResolver | undefined;
@@ -63,7 +65,7 @@ export function resolveCategoryData(input: {
       sourceRange: ChartSourceRange | null;
     }
   | { ok: false; reason: ChartUnsupportedReason; sourceRange: ChartSourceRange | null } {
-  const { cat, plotVisOnly, date1904, dateAxisEl, maxPoints, valOrientation, resolver } = input;
+  const { cat, plotVisOnly, date1904, categoryAxisEl, maxPoints, valOrientation, resolver } = input;
   const fromCache = (entries: CachedEntries) => {
     const format = cachedCategoryFormat(cat, entries);
     const numbers = entries.values.map((raw) => {
@@ -73,8 +75,8 @@ export function resolveCategoryData(input: {
     return {
       ok: true as const,
       categories: formatCachedCategories(cat, entries.values, date1904),
-      dateSerials: dateAxisEl
-        ? dateSerials(dateAxisEl, entries.values, numbers, format, date1904)
+      dateSerials: categoryAxisEl
+        ? dateSerials(categoryAxisEl, entries.values, numbers, format, date1904)
         : [],
       categoryFormat: format,
       sourceRange,
@@ -95,9 +97,9 @@ export function resolveCategoryData(input: {
       return {
         ok: true,
         categories: resolvedCat.labels,
-        dateSerials: dateAxisEl
+        dateSerials: categoryAxisEl
           ? dateSerials(
-              dateAxisEl,
+              categoryAxisEl,
               resolvedCat.labels,
               resolvedCat.numbers,
               resolvedCat.format,
@@ -122,6 +124,61 @@ export function resolveCategoryData(input: {
     };
   }
   return fromCache(cachedEntries(cat, maxPoints));
+}
+
+/**
+ * Writes the dates on a `<c:catAx>` in the axis' own date format, and flags the ones a coarse
+ * format such as `yyyy-mm` makes read the same, so that the axis names each change once (#4925).
+ * Labels that all read the same stay as they are, on every point, as in Excel.
+ */
+export function refineCategoryDates(input: {
+  categories: string[];
+  dateSerials: readonly (number | null)[];
+  categoryFormat: string | null;
+  catAxisOwnFormat: string | null;
+  date1904: boolean;
+}): { categories: string[]; dedupeCategoryLabels: boolean } {
+  const { categories, dateSerials, categoryFormat, catAxisOwnFormat, date1904 } = input;
+  const effectiveFmt = catAxisOwnFormat ?? categoryFormat;
+  if (
+    categories.length < 2 ||
+    dateSerials.length === 0 ||
+    !effectiveFmt ||
+    !isDateFormat(effectiveFmt)
+  ) {
+    return { categories, dedupeCategoryLabels: false };
+  }
+  const serialSet = new Set<number>();
+  for (const s of dateSerials) {
+    if (s !== null && Number.isFinite(s)) serialSet.add(s);
+  }
+  if (serialSet.size < 2) return { categories, dedupeCategoryLabels: false };
+
+  // A year written as a plain number is no serial: 2021 would read 1905.
+  const cellsAreDates = categoryFormat !== null && isDateFormat(categoryFormat);
+  const holdsYears = !cellsAreDates && [...serialSet].some((s) => s >= 1000 && s < 3000);
+  const formatted =
+    catAxisOwnFormat && isDateFormat(catAxisOwnFormat) && !holdsYears
+      ? categories.map((raw, at) => {
+          const s = dateSerials[at];
+          return s !== null && s !== undefined && Number.isFinite(s)
+            ? displayNumber(s, catAxisOwnFormat, { date1904, generalWidth: 11 }).text
+            : raw;
+        })
+      : categories;
+
+  const labelSet = new Set<string>();
+  let hasConsecutiveRepeat = false;
+  for (let at = 0; at < formatted.length; at++) {
+    const s = dateSerials[at];
+    if (s === null || s === undefined || !Number.isFinite(s)) continue;
+    const label = formatted[at] ?? "";
+    if (label !== "") labelSet.add(label);
+    if (at > 0 && label !== "" && label === formatted[at - 1] && s !== dateSerials[at - 1]) {
+      hasConsecutiveRepeat = true;
+    }
+  }
+  return { categories: formatted, dedupeCategoryLabels: hasConsecutiveRepeat && labelSet.size > 1 };
 }
 
 /**
@@ -167,8 +224,7 @@ function readSeriesLines(xml: string): {
   const title = chartTitleOf(chart);
   const plot = child(chart, "plotArea");
   if (!plot) return { title, axisTitles: [], series: [] };
-  const date1904Attr = child(root, "date1904")?.attrs.val;
-  const date1904 = date1904Attr === "1" || date1904Attr === "true";
+  const date1904 = boolElementOn(child(root, "date1904"));
   const firstDateAxis = elements(plot).find((each) => local(each.name) === "dateAx");
   const axisTitles = elements(plot)
     .filter((each) => /Ax$/.test(local(each.name)))

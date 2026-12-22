@@ -423,7 +423,7 @@ function Sheets({
         {find.bar}
         {sheet && isChartSheet ? (
           <SheetChartSheet
-            drawings={sheet.layout?.drawings ?? []}
+            drawings={sheet.layout?.drawings}
             charts={charts}
             t={t}
             onSelectSource={selectChartSource}
@@ -697,6 +697,7 @@ function Grid({
   } | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<VirtualElement | null>(null);
   const keys = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef(false);
   const { measured, onSize: measuredMark } = useMarkMeasure(mark);
   const gutter = measured ? markGutter(measured, view.width - ROW_HEADER_WIDTH) : 0;
   /** The scroll asked for last: an opening's, or a step's to a quote in rows not drawn. */
@@ -875,7 +876,7 @@ function Grid({
         focus: { row: scrollTo.bottom, column: scrollTo.right },
       });
       setMenuAnchor(null);
-      keys.current?.focus();
+      pendingFocus.current = true;
     }
     const frozenHeight = rows.start(model.frozen.rows + 1);
     const body = element.clientHeight - HEADER_HEIGHT - frozenHeight;
@@ -899,6 +900,7 @@ function Grid({
       gutter,
     );
     updateView();
+    if (scrollTo.select) keys.current?.focus({ preventScroll: true });
   }, [
     scrollTo,
     updateView,
@@ -912,6 +914,13 @@ function Grid({
     gutter,
     capturing,
   ]);
+  useEffect(() => {
+    if (pendingFocus.current) {
+      pendingFocus.current = false;
+      if (window.document.activeElement !== keys.current)
+        keys.current?.focus({ preventScroll: true });
+    }
+  });
 
   /** The cell under a pointer or an event's target, if it is one of the grid's. */
   const cellAt = useCallback((target: EventTarget | null) => {
@@ -964,7 +973,7 @@ function Grid({
     if (!cell) return;
     // Cells are selected, not the words in them.
     event.preventDefault();
-    keys.current?.focus();
+    keys.current?.focus({ preventScroll: true });
     pickedWithKeys.current = false;
     const anchor = event.shiftKey && pick ? pick.anchor : cell;
     setPick({ anchor, focus: cell });
