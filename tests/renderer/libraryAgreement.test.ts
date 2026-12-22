@@ -259,6 +259,52 @@ describe("a change the core refuses", () => {
   });
 });
 
+it("does a move again after an Undo pressed while it waited", async () => {
+  await start();
+  const folderId = await folder("F");
+  const noteId = await note("A");
+  await both.read();
+  const answer = here.hold("moveToFolder");
+  const moving = app().moveToFolder({ mindIds: [noteId] }, folderId);
+  await sent();
+  const undoing = undo();
+  await sent();
+  answer();
+  await Promise.all([moving, undoing]);
+  expect((await agrees()).notes).toEqual(["A"]);
+  await redo();
+  expect((await agrees()).notes).toEqual(["A in F"]);
+});
+
+it("brings a Note back under its own name when it was deleted while a refused rename waited", async () => {
+  await start();
+  const noteId = await note("A");
+  await both.read();
+  here.refuse("renameMind");
+  const answer = here.hold("renameMind");
+  const renaming = app().renameMind(noteId, "B");
+  await sent();
+  const deleting = app().deleteMind(noteId);
+  await sent();
+  answer();
+  await Promise.all([renaming, deleting]);
+  expect((await agrees()).notes).toEqual([]);
+  await undo();
+  expect((await agrees()).notes).toEqual(["A"]);
+});
+
+it("shows a name with spaces and line breaks as the core keeps it", async () => {
+  const [documentId = ""] = await start(1);
+  const noteId = await note("A");
+  const folderId = await folder("F");
+  await both.read();
+  const name = "  Two \n  words  ";
+  await app().renameMind(noteId, name);
+  await app().renameDocument(documentId, name);
+  await app().renameFolder(folderId, name);
+  await agrees();
+});
+
 it("takes the Folders inside a deleted Folder with it at once, and brings them back", async () => {
   const [documentId = ""] = await start(1);
   const outer = await folder("Outer");
