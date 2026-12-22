@@ -459,9 +459,8 @@ describe("Whole-Note check counts agree with the Check card (#4138 box 2)", () =
     expect(Object.keys(thisNoteResult?.status === "checked" ? thisNoteResult.counts : {})).toEqual([
       "canBeCited",
     ]);
-    if (reportCounts) {
-      expect(reportCounts).toEqual({ canBeCited: 6 });
-    }
+    // Sealed background check runs omit counts from report_check (check_this_note delivers them).
+    expect(reportCounts).toBeUndefined();
 
     // Also verify check_mind on an agent-written copy omits every zero row.
     const directAgent = await connectLegacyAgent(launch);
@@ -507,6 +506,7 @@ describe("Whole-Note check counts agree with the Check card (#4138 box 2)", () =
         }),
       );
       expect(rep.counts).toEqual({ canBeCited: 6 });
+      expect(Object.keys(rep.counts ?? {})).toEqual(["canBeCited"]);
 
       const checked = structured<Record<string, unknown>>(
         await directAgent.callTool({
