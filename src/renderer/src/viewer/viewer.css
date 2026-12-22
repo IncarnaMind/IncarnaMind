@@ -595,6 +595,41 @@
       box-shadow: none;
     }
 
+    /* Obsidian vault notes (#576): folded properties, wikilinks, highlights, muted comments, callouts. */
+    .obsidian-properties {
+      @apply mb-6 border-b border-rule pb-3 font-sans text-ui;
+    }
+    .obsidian-properties-toggle {
+      @apply cursor-pointer text-small font-medium text-ink-secondary hover:text-ink;
+    }
+    .obsidian-properties > pre.document-front-matter {
+      @apply mt-2;
+    }
+    .obsidian-wikilink {
+      @apply inline cursor-pointer border-0 bg-transparent p-0 text-left text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-accent;
+      font: inherit;
+    }
+    .obsidian-highlight {
+      @apply rounded-[2px] text-inherit;
+      background: var(--color-warning-wash);
+      padding: 1px 2px;
+      margin-inline: -2px;
+      box-decoration-break: clone;
+    }
+    .obsidian-comment {
+      @apply text-ink-meta;
+    }
+    pre.obsidian-comment--block {
+      @apply bg-transparent px-0 py-0 font-serif text-body whitespace-pre-wrap text-ink-meta;
+      box-shadow: none;
+    }
+    .obsidian-callout {
+      @apply rounded-md border-l-2 border-rule-strong bg-frame/60 px-4 py-3 text-ink;
+    }
+    .obsidian-callout-title {
+      @apply font-sans text-ui font-semibold text-ink;
+    }
+
     hr {
       @apply my-8 border-0 border-t border-rule;
     }

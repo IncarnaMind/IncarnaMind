@@ -22,6 +22,10 @@ function show(source: string, blocks: readonly Block[]): unknown[] {
           return { image: inline.src, alt: inline.alt };
         case "break":
           return "break";
+        case "vaultComment":
+          return { vaultComment: source.slice(inline.start, inline.end) };
+        case "vaultEmbed":
+          return { vaultEmbed: inline.target };
         default:
           return { [inline.kind]: inlines(inline.children) };
       }

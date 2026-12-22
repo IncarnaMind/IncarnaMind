@@ -162,7 +162,7 @@ export interface CoreEvents {
   "ollama.pullProgress": OllamaPullProgress;
   /**
    * Documents whose file moved to another Folder on disk, or into or out of
-   * a Linked folder. Carries each moved Document whole.
+   * a Linked folder, or notes whose Obsidian vault came or went. Carries each Document whole.
    */
   "documents.moved": Document[];
   /** Documents removed from the index, by the User or with their Linked folder: their ids. */

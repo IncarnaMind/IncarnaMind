@@ -66,11 +66,20 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
         onChange(paths) {
           const current = opts.folderRow(row.id);
           if (!current || current.paused) return;
-          const relevant = paths.filter((path) => {
-            if (!opts.ownsPath(row, path) || opts.readsTimedByWriter(path)) return false;
-            if (iCloudStubTarget(basename(path))) return true;
-            return !ignore(relativePath(row.path, path));
-          });
+          const relevant: string[] = [];
+          for (const path of paths) {
+            if (!opts.ownsPath(row, path) || opts.readsTimedByWriter(path)) continue;
+            if (basename(path) === ".obsidian") {
+              const parent = dirname(path);
+              if (opts.ownsPath(row, parent) && !ignore(relativePath(row.path, parent))) {
+                relevant.push(parent);
+              }
+              continue;
+            }
+            if (iCloudStubTarget(basename(path)) || !ignore(relativePath(row.path, path))) {
+              relevant.push(path);
+            }
+          }
           if (relevant.length > 0) opts.request({ paths: relevant });
         },
         onError() {

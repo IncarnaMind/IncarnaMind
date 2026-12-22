@@ -337,8 +337,11 @@ function CalculationQuote({ citation }: { citation: Citation }) {
   const language = useLanguage();
   const documents = useAppStore((state) => state.documents);
   const scanned = useScannedQuote(citation);
-  const isMarkdown = documents.find((each) => each.id === citation.documentId)?.kind === "markdown";
-  const quote = isMarkdown ? plainMarkdownQuote(citation.quote) : citation.quote;
+  const doc = documents.find((each) => each.id === citation.documentId);
+  const quote =
+    doc?.kind === "markdown"
+      ? plainMarkdownQuote(citation.quote, { vault: doc.obsidianVault === true })
+      : citation.quote;
   const state = citationState(citation, documents);
   const badge = badgeMessage(state, citation, t);
   return (

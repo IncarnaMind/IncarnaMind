@@ -8,10 +8,27 @@ import {
   iCloudStubTarget,
   isDataless,
   isGone,
+  isInside,
   kindOf,
   relativePath,
   UNREAD_FORMATS,
 } from "./files";
+
+/** Whether `folder` is an Obsidian vault: it holds a folder named .obsidian, never a link to one. */
+const isVault = (folder: string): Promise<boolean> =>
+  lstat(join(folder, ".obsidian")).then(
+    (info) => info.isDirectory(),
+    () => false,
+  );
+
+/** The nearest vault at or above `start` in the folder `root`, as `FoundFile.vaultRoot`. */
+export async function vaultRootAbove(root: string, start: string): Promise<string | null> {
+  for (let folder = start; isInside(root, folder); folder = dirname(folder)) {
+    if (await isVault(folder)) return relativePath(root, folder);
+    if (folder === root) break;
+  }
+  return null;
+}
 
 export interface WalkOptions {
   /** The Linked folder `start` is in: ignore rules apply to paths relative to it. */
@@ -57,7 +74,12 @@ const LOOKS_AT_ONCE = 64;
  */
 export async function walk(start: string, options: WalkOptions): Promise<WalkResult> {
   const looks = slots(LOOKS_AT_ONCE);
-  const consider = async (path: string, result: WalkResult, stats?: Stats): Promise<void> => {
+  const consider = async (
+    path: string,
+    vaultRoot: string | null,
+    result: WalkResult,
+    stats?: Stats,
+  ): Promise<void> => {
     if (options.skip?.(path)) return;
     const name = basename(path);
     const stubTarget = iCloudStubTarget(name);
@@ -68,7 +90,14 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       if (!kind || options.ignore(relativePath(options.root, target))) return;
       const info = stats ?? (await looks.run(() => lstat(path)));
       if (!info.isFile()) return;
-      result.files.push({ path: target, kind, size: 0, mtimeMs: info.mtimeMs, onlineOnly: true });
+      result.files.push({
+        path: target,
+        kind,
+        size: 0,
+        mtimeMs: info.mtimeMs,
+        onlineOnly: true,
+        ...(kind === "markdown" && { vaultRoot }),
+      });
       return;
     }
     if (options.ignore(relativePath(options.root, path))) return;
@@ -83,11 +112,15 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
         if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
         return;
       }
+      const vaultHere =
+        entries.includes(".obsidian") && (await looks.run(() => isVault(path)))
+          ? relativePath(options.root, path)
+          : vaultRoot;
       for (let from = 0; from < entries.length; from += LOOKS_AT_ONCE) {
         const batch = entries.slice(from, from + LOOKS_AT_ONCE).map(async (entry) => {
           const found = nothingFound();
           try {
-            await consider(join(path, entry), found);
+            await consider(join(path, entry), vaultHere, found);
           } catch {
             // gone meanwhile, or can't be read: left out
           }
@@ -114,9 +147,15 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       size: info.size,
       mtimeMs: info.mtimeMs,
       onlineOnly: options.detectDataless && isDataless(info),
+      ...(kind === "markdown" && { vaultRoot }),
     });
   };
   const result = nothingFound();
-  await consider(start, result, await lstat(start));
+  const stats = await lstat(start);
+  const vaultRoot = await vaultRootAbove(
+    options.root,
+    stats.isDirectory() ? start : dirname(start),
+  );
+  await consider(start, vaultRoot, result, stats);
   return result;
 }
