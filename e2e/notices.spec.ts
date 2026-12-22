@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { allItem, allPage, openAll } from "./all";
+import { allItem, allPage, createFolderTooLong, openAll } from "./all";
 import {
   addDocuments,
   controlReads,
@@ -47,21 +47,6 @@ async function aDocumentInAll(window: Page): Promise<Locator> {
   await addDocuments(window, [path]);
   await openAll(window);
   return allItem(window, "Tides");
-}
-
-/** Creates a Folder with a name the core refuses as too long (through Move to… › New folder). */
-async function createFolderTooLong(
-  window: Page,
-  row: Locator,
-  length = 101,
-  letter = "x",
-): Promise<void> {
-  await row.getByTestId("all-open").focus();
-  await window.keyboard.press("Shift+ControlOrMeta+m");
-  const picker = window.getByTestId("move-to-picker");
-  await expect(picker).toBeVisible();
-  await picker.getByTestId("move-to-search").fill(letter.repeat(length));
-  await window.keyboard.press("Enter");
 }
 
 /** The words the core gives for a Folder name over 100 characters. */

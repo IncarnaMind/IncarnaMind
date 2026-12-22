@@ -3,9 +3,10 @@
  * Folders updates the store immediately, coordinates with Undo/Redo, and rolls back with an
  * in-place problem line when the core refuses.
  */
-import type { DocumentGroupAssignment, FolderMove, LibraryGroup } from "../../core/api";
+import type { FolderMove, LibraryGroup } from "../../core/api";
 import { core } from "./core";
 import { folderPathLabel, folderWallOf, isInsideFolder } from "./folders";
+import { type MovePlan, planMove } from "./libraryMovePlan";
 import type { LibraryMutationHost } from "./libraryRenames";
 import {
   foldersMovedFrom,
@@ -14,8 +15,6 @@ import {
   movedLocally,
   moveMessage,
   moveName,
-  namesOfFolders,
-  namesOfMoving,
   undoMoves,
 } from "./moves";
 import {
@@ -27,7 +26,7 @@ import {
   withOverlay,
 } from "./mutate";
 import { type Undoable, useUndo } from "./undo";
-import { wallChange, wallLines } from "./walls";
+import { wallLines } from "./walls";
 
 /** Optimistically moves Minds and Documents into a Folder (or unfiled), with instant Undo/Redo. */
 export async function optimisticMoveToFolder(
@@ -35,24 +34,18 @@ export async function optimisticMoveToFolder(
   items: MoveItems,
   folderId: string | null,
 ): Promise<Undoable | null> {
-  const { minds, documents, library } = host.get();
-  const folderOf = new Map(library?.assignments.map((each) => [each.documentId, each.groupId]));
-  const mindIds = itemsOf(items).mindIds.filter(
-    (id) => minds.find((mind) => mind.id === id)?.folderId !== folderId,
-  );
-  const documentIds = itemsOf(items).documentIds.filter(
-    (id) => (folderOf.get(id) ?? null) !== folderId,
-  );
-  if (mindIds.length + documentIds.length === 0) return null;
+  const plan = planMove(host.get(), items, folderId);
+  return plan ? runMove(host, items, folderId, plan) : null;
+}
 
-  const moving = { mindIds, documentIds };
+async function runMove(
+  host: LibraryMutationHost,
+  items: MoveItems,
+  folderId: string | null,
+  { moving, priorMindFolders, priorAssignments, folderName, named, names, walls }: MovePlan,
+): Promise<Undoable | null> {
+  const { documentIds } = moving;
   const place = activeActionPlace("library");
-  const priorMindFolders = new Map<string, string | null>(
-    mindIds.map((id) => [id, minds.find((m) => m.id === id)?.folderId ?? null]),
-  );
-  const priorAssignments = new Map<string, DocumentGroupAssignment | undefined>(
-    documentIds.map((id) => [id, library?.assignments.find((each) => each.documentId === id)]),
-  );
   const restoreLocally = () => {
     host.set((state) => {
       const nextMinds = state.minds.map((mind) =>
@@ -71,15 +64,6 @@ export async function optimisticMoveToFolder(
       return { minds: nextMinds, library: { ...state.library, assignments: kept } };
     });
   };
-
-  const fromFolders = [
-    ...priorMindFolders.values(),
-    ...[...priorAssignments.values()].map((each) => each?.groupId ?? null),
-  ];
-  const folderName = library?.groups.find((group) => group.id === folderId)?.name ?? "";
-  const named = namesOfMoving(moving, { minds, documents });
-  const names = namesOfFolders(library, [folderId, ...fromFolders]);
-  const walls = wallChange(library?.groups ?? [], fromFolders, folderId);
 
   const control = createMutationControl();
   let done: FolderMove | null = null;

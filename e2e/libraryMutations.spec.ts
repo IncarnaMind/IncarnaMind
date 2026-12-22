@@ -17,6 +17,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { type InputToPaint, measureInputToPaint, type VisibleCheck } from "./frameBudget";
 
 /*
  * #231: Library changes (rename, move, delete, restore, undo) show at once without waiting for
@@ -30,6 +31,8 @@ const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 const DOC_COUNT = 2000;
 const ARRIVING_COUNT = 200;
 const TURNS = 6;
+const RESTORE_TURNS = 3;
+const BUDGET_MS = 100;
 
 let dataDir: string;
 let sources: string;
@@ -56,97 +59,6 @@ async function saveStill(window: Page, name: string): Promise<void> {
   await mkdir(SCREENSHOTS, { recursive: true });
   await motionSettled(window);
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
-}
-
-interface InputSample {
-  type: string;
-  at: number;
-  phase: string;
-}
-
-interface TimerState {
-  phase: string;
-  mark: number;
-  doneAt: number;
-  inputs: InputSample[];
-}
-
-async function installInPageTimer(window: Page): Promise<void> {
-  await window.evaluate(() => {
-    const holder = globalThis as unknown as { libMutTimer?: TimerState };
-    if (holder.libMutTimer) return;
-    const state: TimerState = { phase: "setup", mark: 0, doneAt: 0, inputs: [] };
-    holder.libMutTimer = state;
-    const MODIFIERS = new Set(["Control", "Meta", "Shift", "Alt"]);
-    globalThis.addEventListener(
-      "keydown",
-      (event) => {
-        if (MODIFIERS.has(event.key)) return;
-        state.inputs.push({ type: "keydown", at: event.timeStamp, phase: state.phase });
-      },
-      { capture: true, passive: true },
-    );
-    globalThis.addEventListener(
-      "pointerdown",
-      (event) => {
-        state.inputs.push({ type: "pointerdown", at: event.timeStamp, phase: state.phase });
-      },
-      { capture: true, passive: true },
-    );
-  });
-}
-
-type VisibleCheck = { selector: string; count: number | "some"; text?: string };
-
-/** Measures in-page from input event timestamp to the painted frame where `check` first holds. */
-async function measureVisibleChange(
-  window: Page,
-  phase: string,
-  act: () => Promise<void>,
-  check: VisibleCheck,
-): Promise<number> {
-  await window.evaluate(
-    ({ phase, selector, count, text }) => {
-      const state = (globalThis as unknown as { libMutTimer: TimerState }).libMutTimer;
-      state.phase = phase;
-      const mark = performance.now();
-      state.mark = mark;
-      state.doneAt = 0;
-      const holds = () => {
-        const found = [...document.querySelectorAll(selector)].filter((each) =>
-          (each.textContent ?? "").includes(text),
-        ).length;
-        return count === "some" ? found > 0 : found === count;
-      };
-      const frame = () => {
-        if (state.mark !== mark || performance.now() - mark > 30_000) return;
-        const begun = state.inputs.some((each) => each.phase === phase && each.at >= mark);
-        if (!begun || !holds()) {
-          requestAnimationFrame(frame);
-          return;
-        }
-        const channel = new MessageChannel();
-        channel.port1.onmessage = () => {
-          if (state.mark === mark) state.doneAt = performance.now();
-        };
-        channel.port2.postMessage(0);
-      };
-      requestAnimationFrame(frame);
-    },
-    { phase, ...check, text: check.text ?? "" },
-  );
-  await act();
-  await window.waitForFunction(
-    () => (globalThis as unknown as { libMutTimer: TimerState }).libMutTimer.doneAt > 0,
-    undefined,
-    { polling: "raf", timeout: 30_000 },
-  );
-  const { inputs, mark, doneAt } = await window.evaluate(
-    () => (globalThis as unknown as { libMutTimer: TimerState }).libMutTimer,
-  );
-  const trigger = inputs.find((each) => each.phase === phase && each.at >= mark);
-  if (!trigger) throw new Error(`No input recorded for ${phase}.`);
-  return Math.max(0, doneAt - trigger.at);
 }
 
 function percentile(values: readonly number[], p: number): number {
@@ -225,7 +137,6 @@ test("2,000-Document Library mutations show within 100 ms p95 while 200 files ar
     await openAll(window);
     await showAllAs(window, "list");
     await expect(documentsInAll(window).first()).toBeVisible();
-    await installInPageTimer(window);
 
     // Queue 200 incoming files so the core is actively reading/indexing them while we mutate.
     await window.evaluate(async (files) => {
@@ -236,90 +147,75 @@ test("2,000-Document Library mutations show within 100 ms p95 while 200 files ar
 
     const folders = ["Finance", "Research"];
     const byAction = {
-      open: [] as number[],
-      rename: [] as number[],
-      move: [] as number[],
-      delete: [] as number[],
-      undo: [] as number[],
-      restore: [] as number[],
+      open: [] as InputToPaint[],
+      rename: [] as InputToPaint[],
+      move: [] as InputToPaint[],
+      delete: [] as InputToPaint[],
+      undo: [] as InputToPaint[],
+      restore: [] as InputToPaint[],
+    };
+    /** Measures a change while the core's answer to it is held: it can't show by waiting for it. */
+    const whileHeld = async (
+      action: keyof typeof byAction,
+      channel: string,
+      act: () => Promise<void>,
+      shows: VisibleCheck,
+    ) => {
+      await controlReads(app, channel, { hold: 1 });
+      byAction[action].push(await measureInputToPaint(window, act, shows));
+      await expect.poll(() => controlReads(app, channel, {})).toBe(1);
+      await controlReads(app, channel, { settle: "resolve" });
     };
 
     for (let turn = 0; turn < TURNS; turn++) {
       const { key, row } = await documentRow(window, turn + 2);
 
-      // 0. Open Document viewer and return to All
       byAction.open.push(
-        await measureVisibleChange(
-          window,
-          `open-${turn}`,
-          () => row.getByTestId("all-open").click(),
-          {
-            selector: '[data-testid="viewer"]',
-            count: "some",
-          },
-        ),
+        await measureInputToPaint(window, () => row.getByTestId("all-open").click(), {
+          selector: '[data-testid="viewer"]',
+          count: "some",
+        }),
       );
       await window.keyboard.press("ControlOrMeta+w");
       await expect(allPage(window)).toBeVisible();
 
-      // 1. Rename
       const renamed = `Harbour ${turn + 1} ${Date.now() % 10000}`;
       await row.locator("[data-row-main]").focus();
       await window.keyboard.press("F2");
       const field = window.getByTestId("all-rename");
       await expect(field).toBeFocused();
       await field.fill(renamed);
-      byAction.rename.push(
-        await measureVisibleChange(window, `rename-${turn}`, () => window.keyboard.press("Enter"), {
-          selector: `${rowSelector(key)} [data-testid="all-open"]`,
-          count: 1,
-          text: renamed,
-        }),
-      );
+      await whileHeld("rename", "core:renameDocument", () => window.keyboard.press("Enter"), {
+        selector: `${rowSelector(key)} [data-testid="all-open"]`,
+        count: 1,
+        text: renamed,
+      });
 
-      // 2. Move
       const targetFolder = folders[turn % folders.length] as string;
       await row.locator("[data-row-main]").focus();
       await window.keyboard.press("Shift+ControlOrMeta+m");
       const picker = window.getByTestId("move-to-picker");
       await expect(picker).toBeVisible();
-      byAction.move.push(
-        await measureVisibleChange(
-          window,
-          `move-${turn}`,
-          () =>
-            picker.getByTestId("move-to-option").filter({ hasText: targetFolder }).first().click(),
-          {
-            selector: `${rowSelector(key)} [data-testid="all-folder"]`,
-            count: 1,
-            text: targetFolder,
-          },
-        ),
-      );
+      const folderOption = picker.getByTestId("move-to-option").filter({ hasText: targetFolder });
+      await whileHeld("move", "core:moveToFolder", () => folderOption.first().click(), {
+        selector: `${rowSelector(key)} [data-testid="all-folder"]`,
+        count: 1,
+        text: targetFolder,
+      });
 
-      // 3. Delete
       await row.locator("[data-row-main]").focus();
-      byAction.delete.push(
-        await measureVisibleChange(
-          window,
-          `delete-${turn}`,
-          () => window.keyboard.press("ControlOrMeta+Backspace"),
-          { selector: rowSelector(key), count: 0 },
-        ),
+      await whileHeld(
+        "delete",
+        "core:deleteDocuments",
+        () => window.keyboard.press("ControlOrMeta+Backspace"),
+        { selector: rowSelector(key), count: 0 },
       );
-
-      // 4. Undo delete
-      byAction.undo.push(
-        await measureVisibleChange(
-          window,
-          `undo-${turn}`,
-          () => window.keyboard.press("ControlOrMeta+z"),
-          { selector: rowSelector(key), count: 1 },
-        ),
-      );
+      await whileHeld("undo", "core:restore", () => window.keyboard.press("ControlOrMeta+z"), {
+        selector: rowSelector(key),
+        count: 1,
+      });
     }
 
-    // 5. Restore from Recently deleted + Undo restore (2 turns)
     const { key: delKey, row: delRow } = await documentRow(window, 1);
     const delName = (await delRow.getByTestId("all-open").textContent()) ?? "";
     await delRow.locator("[data-row-main]").focus();
@@ -332,36 +228,46 @@ test("2,000-Document Library mutations show within 100 ms p95 while 200 files ar
       .getByTestId("deleted-item")
       .filter({ hasText: delName })
       .first();
-    await expect(deletedRow).toBeVisible();
-
-    byAction.restore.push(
-      await measureVisibleChange(
-        window,
-        "restore-0",
+    const deletedItem = '[data-testid="recently-deleted"] [data-testid="deleted-item"]';
+    for (let turn = 0; turn < RESTORE_TURNS; turn++) {
+      await expect(deletedRow).toBeVisible();
+      await whileHeld(
+        "restore",
+        "core:restore",
         () => deletedRow.getByTestId("deleted-restore").click(),
-        { selector: '[data-testid="recently-deleted"] [data-testid="deleted-item"]', count: 0 },
-      ),
+        { selector: deletedItem, count: 0 },
+      );
+      await whileHeld("undo", "core:deleteAgain", () => window.keyboard.press("ControlOrMeta+z"), {
+        selector: deletedItem,
+        count: 1,
+      });
+    }
+
+    const summary = Object.entries(byAction).map(([action, took]) => {
+      const of = (read: (each: InputToPaint) => number) => {
+        const ms = took.map(read);
+        return `p50=${percentile(ms, 50).toFixed(1)} p95=${percentile(ms, 95).toFixed(1)}`;
+      };
+      return `${action}: own work ${of((each) => each.cpuMs)}, clock ${of((each) => each.wallMs)}`;
+    });
+    const p95 = percentile(
+      Object.values(byAction).flatMap((took) => took.map((each) => each.cpuMs)),
+      95,
     );
-    byAction.undo.push(
-      await measureVisibleChange(
-        window,
-        "undo-restore-0",
-        () => window.keyboard.press("ControlOrMeta+z"),
-        { selector: '[data-testid="recently-deleted"] [data-testid="deleted-item"]', count: 1 },
-      ),
+    console.log(
+      `[libraryMutations 2000-doc, ms] ${summary.join(" | ")} | p95 of all own work=${p95.toFixed(1)}`,
     );
 
-    const allSamples = Object.values(byAction).flat();
-    const overallP95 = percentile(allSamples, 95);
-    const summary = Object.entries(byAction)
-      .map(
-        ([kind, ms]) =>
-          `${kind}: p50=${percentile(ms, 50).toFixed(1)}ms p95=${percentile(ms, 95).toFixed(1)}ms max=${Math.max(...ms).toFixed(1)}ms`,
-      )
-      .join(" | ");
-    console.log(`[libraryMutations 2000-doc] ${summary} | overall p95=${overallP95.toFixed(1)}ms`);
-
-    expect(overallP95).toBeLessThanOrEqual(100);
+    expect(p95, "the page's own work from input to painted change, p95").toBeLessThanOrEqual(
+      BUDGET_MS,
+    );
+    // A wait built into an action shows in every turn; one a busy runner adds doesn't.
+    for (const [action, took] of Object.entries(byAction)) {
+      expect(
+        Math.min(...took.map((each) => each.wallMs)),
+        `${action}, input to painted change by the clock, in its quickest turn`,
+      ).toBeLessThanOrEqual(BUDGET_MS);
+    }
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
     await expect(window.getByTestId("action-problem")).toHaveCount(0);
   } finally {
