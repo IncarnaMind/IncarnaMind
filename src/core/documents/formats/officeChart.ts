@@ -104,7 +104,7 @@ export function readChartWithFallback(
   if (!plotAxes.ok) {
     return unsupported(explicitTitle, firstType, plotAxes.reason, sourceFallback);
   }
-  const { groups, kind, primaryValAxisEl, secondaryValAxisEl, categoryAxisEl, isDateAxis } =
+  const { groups, kind, primaryValAxisEl, secondaryValAxisEl, categoryAxisEl, dateAxisEl } =
     plotAxes.resolved;
   const isCombo = kind === "combo";
   const round = kind === "pie" || kind === "doughnut";
@@ -141,7 +141,7 @@ export function readChartWithFallback(
       initialSource: sourceRange,
       axisOwnFormat: ownFormat(grp.valAxisEl),
       axisSourceLinked: isSourceLinked(grp.valAxisEl, isWorkbook),
-      isDateAxis,
+      dateAxisEl,
       seriesIndexOffset: series.length,
       priorPoints: totalPoints,
       ...(isCombo && {
@@ -154,7 +154,7 @@ export function readChartWithFallback(
     sourceRange = read.sourceRange;
     totalPoints = read.totalPoints;
     if (categories.length === 0 && read.categories.length > 0) categories = read.categories;
-    if (isDateAxis) {
+    if (dateAxisEl) {
       if (dateSerials.length === 0 && read.dateSerials.length > 0) {
         dateSerials = read.dateSerials;
         categoryFormat = read.categoryFormat;
@@ -188,6 +188,9 @@ export function readChartWithFallback(
   if (isWorkbook && !hasAnyNumber && dispBlanksAs !== "zero") {
     return unsupported(explicitTitle, kind, "no-data", sourceRange);
   }
+
+  const dateAxis =
+    dateAxisEl && buildDateAxis(dateAxisEl, dateSerials, categories, series, categoryFormat);
 
   const longest = Math.max(...series.map((each) => each.values.length));
   if (categories.length < longest) {
@@ -228,11 +231,6 @@ export function readChartWithFallback(
   });
   if (!secondaryBuilt.ok) return unsupported(title, kind, "unsupported-axis", sourceRange);
   const secondaryAxis = secondaryBuilt.axis;
-
-  const dateAxis =
-    isDateAxis && categoryAxisEl
-      ? buildDateAxis(categoryAxisEl, dateSerials, categoryFormat, isWorkbook)
-      : undefined;
 
   const categoryReversed =
     categoryAxisEl !== undefined &&

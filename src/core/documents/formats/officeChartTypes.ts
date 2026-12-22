@@ -54,13 +54,14 @@ export interface ChartSecondaryAxis {
 }
 
 export interface ChartDateAxis {
-  /** Excel serial date per category index (null when unparseable). */
+  /** Excel serial date per category index; null only where a row has neither a date nor a value. */
   dates: (number | null)[];
   /** Explicit axis bounds in Excel serial days. */
   min?: number;
   max?: number;
   /** Number format code for date-axis tick labels. */
   format: string | null;
+  /** What the axis counts in: all dates of one month stand at that month's place when "months". */
   baseUnit?: ChartTimeUnit;
   majorUnit?: number;
   majorTimeUnit?: ChartTimeUnit;
@@ -125,8 +126,10 @@ export type ResolvedCategories =
   | {
       status: "ok";
       labels: string[];
-      serials?: (number | null)[];
-      format?: string | null;
+      /** Each cell's number; null for text and blank cells. */
+      numbers: (number | null)[];
+      /** The numbers' format, one that isn't a date's when any cell has such a one; null without numbers. */
+      format: string | null;
       range: ChartSourceRange | null;
     }
   | { status: "unreadable" | "too-many-points"; range: ChartSourceRange | null }

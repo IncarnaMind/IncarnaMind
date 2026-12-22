@@ -150,6 +150,7 @@ import {
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
+import { quotedSlideChanges } from "./quotedSlides";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
@@ -1247,12 +1248,14 @@ export function createDocuments(options: DocumentsOptions) {
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a
       // sure reading replaces it. The kept Passages hold the earlier lossy reading, so mark
-      // `characters: true` rather than the unused guessed encoding.
+      // `characters: true` rather than the unused guessed encoding. So does a deck's text when a
+      // Citation quotes a slide that would read otherwise (#4908).
       const keptReading =
         result.outcome === "ready" &&
         result.contentHash === row.content_hash &&
-        (result.parts?.characters === true || result.parts?.encoding !== undefined) &&
-        !samePassages(row.id, result.passages)
+        (((result.parts?.characters === true || result.parts?.encoding !== undefined) &&
+          !samePassages(row.id, result.passages)) ||
+          quotedSlideChanges(db, row, result, options.citedUnits))
           ? indexedStatus(row)
           : null;
       // A version that can't be read keeps the rows of its last good one, which still hold the
@@ -1275,7 +1278,8 @@ export function createDocuments(options: DocumentsOptions) {
         return storeTheRest(row, result, at);
       }
       if (keptReading !== null && result.outcome === "ready") {
-        const keptParts = result.parts ? keptReadingParts(result.parts) : null;
+        const keptParts =
+          result.parts && row.kind !== "pptx" ? keptReadingParts(result.parts) : result.parts;
         db.run(
           `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
              unread_parts = ?, processing_version = ?, updated_at = ?

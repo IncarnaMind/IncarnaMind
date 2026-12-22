@@ -7,43 +7,20 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { extractPptx } from "../../src/core/documents/formats/pptx";
-import {
-  type ChartItem,
-  type DeckDrawing,
-  drawPptx,
-  type SlideDrawing,
-} from "../../src/core/documents/formats/pptxDrawing";
+import { drawPptx } from "../../src/core/documents/formats/pptxDrawing";
 import { readWorkbook } from "../../src/core/documents/formats/xlsx";
 import { readWorkbookChartPart } from "../../src/core/documents/formats/xlsxChartSource";
 import { openPackage } from "../../src/core/documents/formats/zip";
 import { OfficeChartView } from "../../src/renderer/src/viewer/charts/OfficeChartView";
-import { xlsxPackage } from "../helpers/office";
-import { pptxOf } from "../helpers/pptx";
-
-const REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships";
-const rel = (id: string, type: string, target: string) =>
-  `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
-const relsXml = (items: string) =>
-  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${REL_NS}">${items}</Relationships>`;
-
-const chartTitleXml = (title: string) =>
-  `<c:title><c:tx><c:rich><a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:t>${title}</a:t></a:r></a:p></c:rich></c:tx></c:title>`;
-
-const strCache = (items: readonly string[]) =>
-  `<c:strCache><c:ptCount val="${items.length}"/>${items
-    .map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`)
-    .join("")}</c:strCache>`;
-
-const numCache = (items: readonly number[], formatCode?: string) =>
-  `<c:numCache>${formatCode ? `<c:formatCode>${formatCode}</c:formatCode>` : ""}<c:ptCount val="${items.length}"/>${items
-    .map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`)
-    .join("")}</c:numCache>`;
-
-const slideChartFrame = (rId = "rId1") =>
-  `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Chart"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="457200" y="914400"/><a:ext cx="8229600" cy="4572000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rId}"/></a:graphicData></a:graphic></p:graphicFrame>`;
-
-const sheetChartDrawing = (rId = "rId1") =>
-  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>12</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>16</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="${rId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`;
+import {
+  buildSlideBytes,
+  buildWorkbookBytes,
+  chartTitleXml,
+  firstChartOf,
+  numCache,
+  strCache,
+  stripClipIds,
+} from "../helpers/charts";
 
 /** Builds a column + line dual-axis combo chart XML usable in both .pptx and .xlsx. */
 function revenueMarginComboXml(
@@ -81,57 +58,6 @@ function dateAxisChartXml(input: {
   const date1904Tag = input.date1904 ? `<c:date1904 val="1"/>` : "";
   return `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">${date1904Tag}<c:chart>${chartTitleXml(input.title ?? "Readings")}<c:plotArea>${groupOpen}<c:ser><c:idx val="0"/><c:tx><c:strRef><c:f>Data!$B$1</c:f>${strCache(["Readings"])}</c:strRef></c:tx><c:cat><c:numRef><c:f>Data!$A$2:$A$${input.serials.length + 1}</c:f>${numCache(input.serials, fmt)}</c:numRef></c:cat><c:val><c:numRef><c:f>Data!$B$2:$B$${input.values.length + 1}</c:f>${numCache(input.values)}</c:numRef></c:val></c:ser><c:axId val="10"/><c:axId val="20"/>${groupClose}<c:dateAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:numFmt formatCode="${fmt}" sourceLinked="0"/></c:dateAx><c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
 }
-
-function buildWorkbookBytes(sheetXml: string, chartXml: string, date1904 = false): Uint8Array {
-  const styles = `<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs>`;
-  const bytes = xlsxPackage({
-    sheets: [
-      {
-        name: "Data",
-        xml: `${sheetXml}<drawing r:id="rId1"/>`,
-        rels: rel("rId1", "drawing", "../drawings/drawing1.xml"),
-      },
-    ],
-    styles,
-    ...(date1904 ? { date1904: true } : {}),
-    parts: [
-      { name: "xl/drawings/drawing1.xml", data: sheetChartDrawing("rId1") },
-      {
-        name: "xl/drawings/_rels/drawing1.xml.rels",
-        data: relsXml(rel("rId1", "chart", "../charts/chart1.xml")),
-      },
-      { name: "xl/charts/chart1.xml", data: chartXml },
-    ],
-  });
-  return new Uint8Array(bytes);
-}
-
-function buildSlideBytes(chartXml: string): Uint8Array {
-  return new Uint8Array(
-    pptxOf({
-      slides: [
-        {
-          shapes: slideChartFrame("rId1"),
-          rels: rel("rId1", "chart", "../charts/chart1.xml"),
-        },
-      ],
-      parts: [{ name: "ppt/charts/chart1.xml", data: chartXml }],
-    }),
-  );
-}
-
-function firstChartOf(deck: DeckDrawing): ChartItem {
-  const slide = deck.slides[0];
-  if (!slide || "failed" in slide) throw new Error("Expected drawn slide 1.");
-  const item = (slide as SlideDrawing).items.find(
-    (each): each is ChartItem => each.kind === "chart",
-  );
-  if (!item) throw new Error("Expected chart item on slide 1.");
-  return item;
-}
-
-const stripClipIds = (svg: string) =>
-  svg.replace(/id="[^"]*"/g, 'id="c"').replace(/url\(#[^)]*\)/g, "url(#c)");
 
 describe("combo charts, dual axes, date axes, and full chart text (#4908)", () => {
   // protects=column + line dual-axis combo charts read every group, series, and both axes with identical SVG on slides and spreadsheets; fails_when=line series is lost, second axis is ignored, or slide and workbook diverge
