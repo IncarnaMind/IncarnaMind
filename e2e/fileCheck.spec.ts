@@ -6,13 +6,14 @@ import { unzip } from "../tests/helpers/docx";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
-import { paragraph, wordFile } from "../tests/helpers/word";
+import { note, noteMark, paragraph, run, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
   interceptOpenDialog,
+  interceptOpenExternal,
   launchApp,
   motionSettled,
   pointAndClick,
@@ -21,11 +22,13 @@ import {
   setLanguage,
   useOutputLocation as setOutputLocation,
   setWindowSize,
+  urlsOpened,
 } from "./app";
 import {
   assertNoBuiltInChatModel,
   connectOwnAiStandIn,
   installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
 } from "./ownAiStandIn";
 
 /*
@@ -65,6 +68,25 @@ const WORD_REPORT = wordFile({
     paragraph(SUPPORTED),
     paragraph(CONTRADICTED),
     paragraph(UNSUPPORTED),
+  ].join(""),
+});
+
+const row = (...cells: string[]) =>
+  `<w:tr>${cells.map((cell) => `<w:tc><w:p>${run(cell)}</w:p></w:tc>`).join("")}</w:tr>`;
+
+/** A report with footnotes and a table, whose first cells' words also stand in its text. */
+const FOOTNOTED_REPORT = wordFile({
+  body: [
+    paragraph("Harbour report", { style: "Heading1" }),
+    paragraph("Spring and Autumn are counted below."),
+    paragraph(`${run(CONTRADICTED)}${noteMark("footnote", 1)}`),
+    paragraph(`${run("Penguins nest")}${noteMark("footnote", 2)}${run(" on the harbour cliffs.")}`),
+    `<w:tbl>${row("Season", "Boats", "Crews")}${row("Spring", "120", "31")}${row("Autumn", "90", "24")}</w:tbl>`,
+    paragraph(""),
+  ].join(""),
+  footnotes: [
+    note("footnote", 1, ["Harbour times, p. 2."]),
+    note("footnote", 2, ["Bird survey, p. 1."]),
   ].join(""),
 });
 
@@ -218,6 +240,66 @@ for (const language of ["en", "zh-CN"] as const) {
           ?.toString("utf8") ?? "";
       expect(commentsXml).toContain('w:author="IncarnaMind"');
       expect(commentsXml).toContain(language === "zh-CN" ? "与文档矛盾" : "Contradicted");
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`a Word file with footnotes and a table (${language}): every sentence has its mark, the card goes from one to the next, and Check again reads what was added since`, async () => {
+    const { app, window } = await launch(
+      { "Tides.pdf": TIDES, "Harbour report.docx": FOOTNOTED_REPORT },
+      language,
+    );
+    const boats = "Spring: 120 boats and 31 crews.";
+    const truth = [
+      { match: "Harbour report", verdict: "nothing to check" },
+      { match: "Spring and Autumn are counted", verdict: "nothing to check" },
+      { match: "Season", verdict: "nothing to check" },
+      {
+        match: "every 6 months",
+        verdict: "contradicted",
+        sourceQuote: "Harbours publish the times of high water every 12 months.",
+      },
+      { match: "Penguins", verdict: "not found" },
+      { match: "120", verdict: "not found" },
+      { match: "90", verdict: "not found" },
+    ];
+    try {
+      await writeOwnAiCheckConfig(scenarioDir, { truth });
+      await interceptOpenExternal(app);
+      const check = await openFile(window, "Harbour report");
+      const card = await checkFile(window, check);
+      const look = card.getByTestId("file-health-look");
+      await expect(look).toHaveAttribute("data-count", "4");
+      await expect(card.getByTestId("file-health-toCheck")).toHaveCount(0);
+      const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
+      await expect(marks).toHaveCount(4);
+      const washed = window.locator("mark.claim-wash");
+      await expect(washed.filter({ hasText: "every 6 months" })).toHaveCount(1);
+      await expect(window.locator("td mark.claim-wash")).toHaveText(["Spring", "Autumn"]);
+      await screenshot(window, `4170-word-footnotes-${language}`);
+
+      const shownWords = async () =>
+        (await window.locator(".quote-highlight").allTextContents()).join("");
+      for (const words of ["every 6 months", "Penguins nest on the harbour cliffs."]) {
+        if (!(await card.isVisible())) await pointAndClick(window, check);
+        await pointAndClick(window, look);
+        await expect.poll(shownWords).toContain(words);
+      }
+
+      await writeFile(join(sources, "Boats.md"), `# Boats\n\n${boats}\n`);
+      await addDocuments(window, [join(sources, "Boats.md")]);
+      await writeOwnAiCheckConfig(scenarioDir, {
+        truth: truth.map((each) =>
+          each.match === "120" ? { ...each, verdict: "supported", sourceQuote: boats } : each,
+        ),
+      });
+      if (!(await card.isVisible())) await pointAndClick(window, check);
+      await pointAndClick(window, card.getByTestId("file-check-again"));
+      await expect(look).toHaveAttribute("data-count", "3", { timeout: 30_000 });
+
+      await pointAndClick(window, card.getByTestId("badge-ask-agent-all"));
+      await expect.poll(() => urlsOpened(app)).toEqual([expect.stringMatching(/^claude/)]);
     } finally {
       await app.close();
     }

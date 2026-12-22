@@ -4,7 +4,7 @@
  * - Two first presses at once on a file never checked before share one check build instead of
  *   racing to create two check documents.
  */
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkGenerate, checkingModel, checkReply, type Plan } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -169,6 +169,97 @@ describe("one Check core follow-ups (#4188)", () => {
       expect(second.targetId).toBe(first.targetId);
       expect(own.runs).toHaveLength(1);
       expect((await core.readCheckDoc(item))?.targetId).toBe(first.targetId);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("checking a file again gives the User's own AI every sentence, so a Document added since is read", async () => {
+    const given: string[][] = [];
+    let verdict: "not found" | "supported" = "not found";
+    const own = runner(async (agent) => {
+      const call = async <T>(name: string, args: Record<string, unknown>) =>
+        (await agent.callTool({ name, arguments: args })).structuredContent as T;
+      try {
+        const mindId = await vi.waitUntil(() => targetId);
+        const cites: string[] = [];
+        if (verdict === "supported") {
+          const { passages } = await call<{ passages: { passageId: string }[] }>("search", {
+            query: "spring tides new moon",
+          });
+          const { citations } = await call<{ citations: { cite: string | null }[] }>("cite", {
+            citations: passages.map(({ passageId }) => ({
+              passageId,
+              quote: "Spring tides happen at new moon and at full moon.",
+            })),
+          });
+          cites.push(...citations.flatMap(({ cite }) => cite ?? []).slice(0, 1));
+        }
+        const task = await call<{ task: string; sentences: { n: number; text: string }[] }>(
+          "check_mind_yourself",
+          { mindId },
+        );
+        given.push(task.sentences.map(({ text }) => text));
+        if (task.sentences.length > 0) {
+          await call("report_check", {
+            mindId,
+            task: task.task,
+            results: task.sentences.map(({ n }) => ({
+              n,
+              verdict,
+              ...(cites.length > 0 && { cites }),
+              explanation: "As the Documents say.",
+            })),
+          });
+        }
+        return { kind: "finished", reply: "" };
+      } finally {
+        await agent.close();
+      }
+    });
+    let targetId = "";
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: own.adapter },
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      const folder = await core.createLibraryGroup({ name: "Coast", description: "Coast." });
+      const add = async (name: string, text: string) => {
+        const [document] = await addAndProcess(core, [await writeSourceFile(sources, name, text)]);
+        if (!document) throw new Error(`${name} was not added.`);
+        await core.assignDocumentGroup(document.id, folder.id);
+        return document;
+      };
+      await add("Moorings.md", "# Moorings\n\nThe north quay has nine berths.\n");
+      const report = await add("Report.md", `${CLAIM}\n`);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: false,
+      });
+      const item = { kind: "file", documentId: report.id } as const;
+      const check = async (again?: boolean) => {
+        const ended = new Promise<void>((resolve) => {
+          const off = core.on("agents.ownCheck", () => {
+            off();
+            resolve();
+          });
+        });
+        const started = await core.checkItem({ item, ...(again && { again }) });
+        targetId = started.kind === "own-ai" ? started.targetId : "";
+        await ended;
+        return core.checkStates([item]);
+      };
+
+      expect(await check()).toMatchObject([{ kind: "checked", look: 1 }]);
+      await add("Harbour.md", SOURCE);
+      verdict = "supported";
+      expect(await check(true)).toMatchObject([{ kind: "checked", look: 0 }]);
+      expect(given).toEqual([[CLAIM], [CLAIM]]);
     } finally {
       core.close();
     }

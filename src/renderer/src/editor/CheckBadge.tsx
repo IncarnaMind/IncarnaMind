@@ -242,7 +242,9 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       ? state.notChecked
       : null;
   const checkNote = () =>
-    void (verification ? pressCheck({ kind: "note", mindId }) : startCheckAsking(mindId));
+    void (verification
+      ? pressCheck({ kind: "note", mindId }, undefined, undefined, { again: again === 0 })
+      : startCheckAsking(mindId));
   return (
     <BadgeFrame
       mindId={mindId}
