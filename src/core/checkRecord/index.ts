@@ -12,7 +12,7 @@ import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { readableQuoteText } from "../../shared/readableQuote";
 import { SCOPE_KINDS, type ScopeKind, scopeIds } from "../../shared/searchScope";
-import { checkUnreadOf } from "../../shared/unreadFiles";
+import type { UnreadPlace } from "../../shared/unreadPlaces";
 import type { Printer } from "../adapters";
 import type {
   ChatProvider,
@@ -36,6 +36,7 @@ import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
 import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
 import { collectDocumentRefs, type DocumentRefs } from "./recordRefs";
+import { leftUnread } from "./unread";
 import {
   createWallGate,
   gateFigureScheduleRow,
@@ -102,6 +103,8 @@ export interface CheckRecord {
   unread: UnreadFile[];
   /** Unread files kept in the count without naming them when walled or outside reach (#4050). */
   unreadUnnamed?: number;
+  /** What says something and no check reads (#4978); none when left out. */
+  unreadPlaces?: readonly UnreadPlace[];
   sentences: SentenceItem[];
   citations: CitationItem[];
   recordCites: RecordCiteItem[];
@@ -162,6 +165,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       recordCites,
       unread,
       unreadUnnamed,
+      unreadPlaces,
       notChecked,
       rawFigures,
     } = deps.read(mind.id, (fragment) => {
@@ -211,22 +215,6 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         ...(hasWall !== undefined && { hasWall }),
         gate: loadedGate,
       });
-      const rawUnread = fragment.doc ? checkUnreadOf(fragment.doc, record.requests) : [];
-      const gatedUnread: UnreadFile[] = [];
-      let unnamed = 0;
-      for (const file of rawUnread) {
-        if (!file.documentId) {
-          if (loadedGate.hasWall) unnamed += 1;
-          else gatedUnread.push(file);
-          continue;
-        }
-        const outcome = loadedGate.checkId(file.documentId);
-        if (outcome.walledFolder === null && !outcome.outsideReach && !outcome.goneUnderWall) {
-          gatedUnread.push(file);
-        } else {
-          unnamed += 1;
-        }
-      }
       const loadedFigures =
         reach === null
           ? deps.figures(mind.id, {
@@ -239,8 +227,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         documents: loadedDocuments,
         gate: loadedGate,
         ...record,
-        unread: gatedUnread,
-        unreadUnnamed: unnamed,
+        ...leftUnread(fragment, record.requests, loadedGate),
         rawFigures: loadedFigures,
       };
     });
@@ -292,6 +279,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         ),
       unread,
       ...(unreadUnnamed > 0 && { unreadUnnamed }),
+      unreadPlaces,
       sentences,
       citations,
       recordCites,

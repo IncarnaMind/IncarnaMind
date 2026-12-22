@@ -33,6 +33,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import { checkUnreadOf } from "../../shared/unreadFiles";
+import { namedUnreadPlaces, type UnreadPlace, unreadPlacesParts } from "../../shared/unreadWords";
 import { type Verification, verificationOf } from "../../shared/verification";
 import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
@@ -86,6 +87,8 @@ export interface NoteState {
   notChecked: number;
   /** Retryable failed checks inside `notChecked` (e.g. no-evidence), not caused by a later edit. */
   unsettledFailed?: number;
+  /** The places that say something and no check reads (#4978): with one, never the green. */
+  unreadPlaces?: readonly UnreadPlace[];
 }
 
 /**
@@ -129,13 +132,14 @@ export function noteStateOf(
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
     ...(unsettledFailed > 0 && { unsettledFailed }),
+    ...namedUnreadPlaces(health),
   };
   const waiting: NoteStateMark = health.recheck.length > 0 ? "recheck" : "notChecked";
   // Never the green while a sentence is Supported, not yet cited: the state names them (#3019).
   const rested = (state: NoteState): NoteState =>
     state.notYetCited > 0
       ? { ...state, kind: "not-yet-cited", tone: "neutral", mark: "notYetCited" }
-      : state.cantCheck + state.notRecalculated + state.notChecked > 0
+      : state.cantCheck + state.notRecalculated + state.notChecked > 0 || state.unreadPlaces
         ? { ...state, tone: "neutral", mark: waiting }
         : state;
   if (health.contradicted.length > 0) {
@@ -309,6 +313,7 @@ export function noteStateParts(
             })
           : t("health.state.notChecked"),
       ...citable,
+      ...unreadPlacesParts(state, t, language),
     ];
   if (state.kind === "needs-look") {
     const parts: string[] = [];
@@ -333,7 +338,7 @@ export function noteStateParts(
       parts.push(...citable);
     }
     if (unread !== null) parts.push(unread);
-    return parts;
+    return [...parts, ...unreadPlacesParts(state, t, language)];
   }
   const time =
     state.checkedAt === null ? "" : formatDateTime(state.checkedAt, language, now ? { now } : {});
@@ -371,6 +376,7 @@ export function noteStateParts(
           }),
         ]
       : []),
+    ...unreadPlacesParts(state, t, language),
   ];
 }
 
@@ -579,7 +585,8 @@ export const nothingLeft = (state: NoteState | null): boolean =>
     state.unread === 0 &&
     state.cantCheck === 0 &&
     state.notRecalculated === 0 &&
-    state.needsCheck === 0);
+    state.needsCheck === 0 &&
+    state.unreadPlaces === undefined);
 
 export interface HomeReadingContext {
   documents: Parameters<typeof readNoteState>[0]["documents"];
