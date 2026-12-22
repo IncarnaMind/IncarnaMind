@@ -861,10 +861,6 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       }
       expect(given).toContain(edited);
       expect(next.counts).toEqual({
-        supported: 0,
-        needLook: 0,
-        notChecked: 0,
-        canBeCited: 0,
         ownViews: note.length,
       });
       const view = await noteCheckView(core, mindId);
@@ -897,10 +893,7 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       }
       expect(pages).toBeGreaterThanOrEqual(2);
       expect(next.counts).toEqual({
-        supported: 0,
         needLook: firstCount,
-        notChecked: 0,
-        canBeCited: 0,
         ownViews: PIERS.length - firstCount,
       });
       expect(next.next).toContain("Tell the User these numbers, not a count of your own.");
