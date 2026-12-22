@@ -159,9 +159,10 @@ export function HealthCard({
     return card;
   };
   const goToUnread = ({ at }: UnreadPlace) => {
+    if (editor.isDestroyed) return;
     const { doc } = editor.state;
-    const node = doc.nodeAt(at);
-    if (editor.isDestroyed || !node) return;
+    const node = at < doc.content.size ? doc.nodeAt(at) : null;
+    if (!node) return;
     goTo(
       NodeSelection.isSelectable(node)
         ? NodeSelection.create(doc, at)

@@ -32,6 +32,8 @@ describe("the places a check doesn't read", () => {
     ["a Chinese sentence", atom("textBox", "五月起过路费上涨。"), 1],
     ["a figure", atom("textBox", "Tolls\n£4.20"), 1],
     ["a Chinese figure", atom("textBox", "营收增长42%"), 1],
+    ["an amount in words", atom("textBox", "42 million"), 1],
+    ["a numbered title", atom("textBox", "4. Harbour report"), 0],
     ["a title", atom("textBox", "Harbour report"), 0],
     ["a date", atom("textBox", "12 March 2026"), 0],
     ["a Chinese date", atom("textBox", "2026年3月12日"), 0],
@@ -49,6 +51,8 @@ describe("the places a check doesn't read", () => {
     ["a footnote with a link", footnote("See https://harbour.example/2026."), 0],
     ["a footnote with a page", footnote("Harbour office, p. 12."), 0],
     ["a footnote with a Chinese source", footnote("港务处：《统计》[M]，2026。"), 0],
+    ["a footnote kept closed", atom("footnote", "The count leaves out school trips."), 1],
+    ["a closed endnote with a source", atom("endnote", "Harbour office, p. 12."), 0],
   ])("%s", (_name, node, count) => {
     expect(kindsIn(paragraph(node))).toHaveLength(count);
   });

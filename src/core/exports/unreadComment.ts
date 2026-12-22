@@ -2,14 +2,28 @@ import { child, elements, parseXml, walk, type XmlElement } from "../documents/f
 import { applySplices, endOf, startOf } from "./packagePatch/text";
 import { commentEnd, commentStart } from "./wordml";
 
-/** The first run with words that stands in a paragraph itself, not in a link, a change or a box. */
-function firstRun(body: XmlElement): XmlElement | undefined {
-  for (const element of walk(body, (each) => each.name !== "w:p")) {
-    if (element.name !== "w:p") continue;
-    const run = elements(element).find(
-      (each) => each.name === "w:r" && child(each, "w:t") !== undefined,
-    );
-    if (run) return run;
+/**
+ * The first paragraph's child with words to comment on: a run of its own, or in a file with none, a
+ * link; never a change or a box.
+ */
+function firstWords(body: XmlElement): XmlElement | undefined {
+  const paragraphs = [...walk(body, (each) => each.name !== "w:p")].filter(
+    (each) => each.name === "w:p",
+  );
+  const holdsWords = (each: XmlElement) => each.name === "w:r" && child(each, "w:t") !== undefined;
+  return (
+    firstOf(paragraphs, holdsWords) ??
+    firstOf(paragraphs, (each) => each.name === "w:hyperlink" && elements(each).some(holdsWords))
+  );
+}
+
+function firstOf(
+  paragraphs: readonly XmlElement[],
+  is: (each: XmlElement) => boolean,
+): XmlElement | undefined {
+  for (const paragraph of paragraphs) {
+    const found = elements(paragraph).find(is);
+    if (found) return found;
   }
   return undefined;
 }
@@ -17,7 +31,7 @@ function firstRun(body: XmlElement): XmlElement | undefined {
 /** The main part with a comment on its first words, `add` making it; as it is when it has none. */
 export function commentOnFirstWords(text: string, add: () => number, reference: string): string {
   const body = child(parseXml(text), "w:body");
-  const run = body && firstRun(body);
+  const run = body && firstWords(body);
   if (!run) return text;
   const id = add();
   return applySplices(text, [

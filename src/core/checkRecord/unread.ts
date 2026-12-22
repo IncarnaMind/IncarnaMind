@@ -1,7 +1,8 @@
 /** What a Note's checks didn't read: the files they couldn't, and the places of the Note itself. */
 import type * as Y from "yjs";
 import { checkUnreadOf, unreadRecordLines } from "../../shared/unreadFiles";
-import { type UnreadPlace, unreadPlaceWords } from "../../shared/unreadPlaces";
+import type { UnreadPlace } from "../../shared/unreadPlaces";
+import { unreadPlaceWords } from "../../shared/unreadWords";
 import { unreadPlacesOfChecked } from "../answers/checks/unreadPlaces";
 import type { UnreadFile } from "../api";
 import type { CheckRecord } from "./index";

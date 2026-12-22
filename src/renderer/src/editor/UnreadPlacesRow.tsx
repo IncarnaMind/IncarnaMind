@@ -1,4 +1,5 @@
-import { type UnreadPlace, unreadPlaceWords } from "../../../shared/unreadPlaces";
+import type { UnreadPlace } from "../../../shared/unreadPlaces";
+import { unreadPlaceWords } from "../../../shared/unreadWords";
 import { ClaimMarkIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
 

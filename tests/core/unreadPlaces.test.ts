@@ -5,7 +5,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import { createElement, type NodeJSON } from "../../src/core/answers/blocks";
 import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
+import { unreadPlacesOfChecked } from "../../src/core/answers/checks/unreadPlaces";
+import { CLAIM_CHECK_MARK } from "../../src/core/api";
+import { commentOnFirstWords } from "../../src/core/exports/unreadComment";
 import type { Language } from "../../src/core/language";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { cardStageOf } from "../../src/renderer/src/editor/checkCardStage";
@@ -222,7 +227,7 @@ describe("what a check doesn't read", () => {
     expect(stateShown(file, "en").parts).toContain("Not read: 1 sentence with an equation");
   });
 
-  // protects=a check made when a control's value was a hole in its sentence no longer stands: the sentence asks for a check again (#4978); fails_when=a verdict on words the sentence doesn't say still shows
+  // protects=a check made when a control's value was a hole in its sentence no longer stands: the sentence asks for a check again, and what wasn't read stays named (#4978); fails_when=a verdict on words the sentence doesn't say still shows, or the line goes until the next check
   test("a result on a sentence with a hole no longer stands", async () => {
     const { core, files, coast, checked } = await checkedFilesCore(
       EN.trips.join(""),
@@ -233,19 +238,56 @@ describe("what a check doesn't read", () => {
         files,
         "Report.docx",
         wordFile({
-          body: paragraph(`${run(EN.trips[0])}${control(run(EN.trips[1]))}${run(EN.trips[2])}`),
+          body: [
+            paragraph(`${run(EN.trips[0])}${control(run(EN.trips[1]))}${run(EN.trips[2])}`),
+            paragraph(textBox([EN.box])),
+          ].join(""),
         }),
       ),
     );
     const [marked] = checkedSentences(check.blocks);
     if (!marked) throw new Error("Nothing was checked.");
     expect((await countsOf(core, check, check.targetId, coast.id)).health.toCheck).toEqual([]);
+    // Its parts are read by their places in the text it judged.
+    const { parts: _parts, ...judged } = marked.check;
     const holed = `${EN.trips[0]}￼${EN.trips[2]}`;
     check.doc.transact(() =>
-      markSentence(marked.element, marked.from, marked.to, { ...marked.check, text: holed }),
+      markSentence(marked.element, marked.from, marked.to, { ...judged, text: holed }),
     );
     const now = await countsOf(core, check, check.targetId, coast.id);
     expect(now.health.supportedAt).toEqual([]);
     expect(now.health.recheck).toHaveLength(1);
+    expect(stateShown(now, "en").parts).toContain("Not read: 1 text box");
+  });
+
+  // protects=a file whose words all stand in links still gets the comment that says what wasn't read (#4978); fails_when=the exported file says nothing of it, or the comment's marks land inside the box
+  test("the comment stands on a link where the file has no other words", () => {
+    const link = `<w:hyperlink r:id="rId9">${run("Harbour report")}</w:hyperlink>`;
+    const parts = unzip(wordFile({ body: paragraph(textBox([EN.box])) + paragraph(link) }));
+    const out = commentOnFirstWords(part(parts, "word/document.xml"), () => 4, "Reference");
+    expect(out).toMatch(
+      /<w:commentRangeStart w:id="4"\/><w:hyperlink [^>]*>.*?<\/w:hyperlink><w:commentRangeEnd w:id="4"\/>/u,
+    );
+  });
+
+  // protects=a check whose only result stood on a sentence no check asks now still names what wasn't read (#4978); fails_when=the line is missing from the record of a file checked before
+  test("what wasn't read is named for a check whose only result no longer counts", () => {
+    const blocks = new Y.Doc().getXmlFragment("blocks");
+    const atom = (kind: string, text: string): NodeJSON => ({
+      type: "wordAtom",
+      attrs: { kind, label: "", text, source: "x", hash: "h", info: null },
+    });
+    const mark = { type: CLAIM_CHECK_MARK, attrs: { id: "one", state: "supported" } };
+    const paragraphOf = (...content: NodeJSON[]) =>
+      createElement({ type: "paragraph", attrs: { id: crypto.randomUUID() }, content });
+    blocks.insert(0, [
+      paragraphOf(
+        { type: "text", text: "Tolls rose ", marks: [mark] },
+        atom("control", "3%. A new pier"),
+      ),
+      paragraphOf(atom("textBox", EN.box)),
+    ]);
+    expect(checkedSentences(blocks)).toEqual([]);
+    expect(unreadPlacesOfChecked(blocks).map(({ kind }) => kind)).toContain("textBox");
   });
 });
