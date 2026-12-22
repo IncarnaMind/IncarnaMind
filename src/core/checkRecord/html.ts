@@ -15,7 +15,7 @@ import {
   personCheck,
   recordCiteResultLabel,
   recordTime,
-  resultKey,
+  resultText,
   shownSays,
   type Translator,
   translatorFor,
@@ -105,7 +105,7 @@ export function renderRecordHtml(record: CheckRecord): string {
   const count = (items: readonly RecordItem[]) => {
     const counts = new Map<string, number>();
     for (const item of items) {
-      const label = t(resultKey(item));
+      const label = resultText(item, t);
       counts.set(label, (counts.get(label) ?? 0) + 1);
     }
     return [...counts].map(([label, total]) => `${label} ${number(total)}`).join(" · ") || none;
@@ -311,7 +311,7 @@ function renderItem(each: RecordItem, context: RenderContext): string {
   return [
     '<div class="record-item">',
     ...(each.text ? [`<p class="record-text">${escapeHtml(each.text)}</p>`] : []),
-    `<p class="record-result"><span class="record-shape">${shapeOf(each.result)}</span><b>${escapeHtml(t(resultKey(each)))}</b> · ${escapeHtml(t(KIND_LABELS[each.kind]))}${each.origin ? ` · ${escapeHtml(t(ORIGIN_LABELS[each.origin]))}` : ""}</p>`,
+    `<p class="record-result"><span class="record-shape">${shapeOf(each.result)}</span><b>${escapeHtml(resultText(each, t))}</b> · ${escapeHtml(t(KIND_LABELS[each.kind]))}${each.origin ? ` · ${escapeHtml(t(ORIGIN_LABELS[each.origin]))}` : ""}</p>`,
     ...present([
       source.document,
       source.passage,

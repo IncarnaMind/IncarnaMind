@@ -160,6 +160,7 @@ const BASE_SAVED: Extract<ExportResult, { state: "saved" }> = {
     comments: 0,
   },
   tracked: 0,
+  editsTracked: false,
   kept: [],
   notKept: [],
   needsDetails: [],
@@ -322,6 +323,21 @@ describe("Saved line disclosure for original Word file comments (#3821)", () => 
     expect(container.querySelector('[data-testid="export-file-comments"]')?.textContent).toBe(
       "已保留原文件中的 3 条批注",
     );
+  });
+
+  // protects=#4956: the Saved line says the User's edits went in as tracked changes, in EN and zh-CN, and nothing when none did
+  test("says the User's edits are tracked, only when the file holds some", async () => {
+    const said = async (language: typeof state.language, editsTracked: boolean) => {
+      state.language = language;
+      await act(() => {
+        useExports.setState({ result: { ...BASE_SAVED, at: Date.now(), editsTracked } });
+        root?.render(createElement(ExportResultLine, { mindId: MIND.id }));
+      });
+      return container.querySelector('[data-testid="export-edits-tracked"]')?.textContent ?? null;
+    };
+    expect(await said("en", true)).toBe("Your edits tracked");
+    expect(await said("zh-CN", true)).toBe("你的修改已显示为修订");
+    expect(await said("en", false)).toBeNull();
   });
 
   test("omits the part when fileComments is zero or the saved format is not Word", async () => {

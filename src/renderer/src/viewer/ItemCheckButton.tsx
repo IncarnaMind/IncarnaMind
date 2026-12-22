@@ -12,7 +12,7 @@ import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
-import { type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
+import { type CardNeedsAi, type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
@@ -20,24 +20,16 @@ import { useEveryCheckResult } from "../editor/useEveryCheckResult";
 import type { FileCheckView } from "../fileCheck";
 import {
   type CheckedItem,
-  checkedItemKey,
-  getItemTarget,
-  onOwnCheckSettled,
   readCheckDocNow,
   useCheckDocUnreadable,
   useItemTarget,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
 import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
-import {
-  dismissItemOutcome,
-  itemKey,
-  pressCheck,
-  stopItemCheck,
-  useItemChecks,
-} from "../itemCheck";
+import { dismissItemOutcome, itemKey, stopItemCheck, useItemChecks } from "../itemCheck";
 import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
+import { claudeSignIn } from "./claudeSignIn";
 import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
@@ -77,7 +69,6 @@ export function ItemCheckButton({
   const versionedItem: CheckedItem =
     item.kind === "file" && !item.contentHash && version ? { ...item, contentHash: version } : item;
   const key = itemKey(item);
-  const checkedKey = checkedItemKey(versionedItem);
   const appRunning = useItemChecks((state) => state.running[key] === true);
   const rawOutcome = useItemChecks((state) => state.outcomes[key]);
   const outcomeHash = useItemChecks((state) => state.outcomeHashes[key]);
@@ -92,22 +83,7 @@ export function ItemCheckButton({
   const [open, setOpen] = useState(false);
   const [retryingRead, setRetryingRead] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
-  const autoOpenOnEnd = useRef(false);
   const lastShown = useRef<{ row: CheckRow; place: number } | null>(null);
-  const targetRef = useRef<string | null>(null);
-  targetRef.current = targetId;
-
-  useEffect(
-    () =>
-      onOwnCheckSettled((end) => {
-        const currentTarget =
-          targetRef.current ?? getItemTarget(JSON.parse(checkedKey) as CheckedItem);
-        if (!currentTarget || end.mindId !== currentTarget || !autoOpenOnEnd.current) return;
-        autoOpenOnEnd.current = false;
-        if (end.outcome !== "stopped" && anchor.current) setOpen(true);
-      }),
-    [checkedKey],
-  );
 
   const evaluation = file?.evaluation ?? null;
   const backgroundRun = asked?.asked.background === true && asked.asked.state === "working";
@@ -189,20 +165,9 @@ export function ItemCheckButton({
 
   const runCheck = (again = false) => {
     setOpen(false);
-    autoOpenOnEnd.current = true;
     void (async () => {
       const page = file === null && readPage ? await readPage() : undefined;
-      if (page === null) {
-        autoOpenOnEnd.current = false;
-        return;
-      }
-      const started = await pressCheck(item, undefined, page, { again });
-      if (useItemChecks.getState().outcomes[key]) {
-        autoOpenOnEnd.current = false;
-        if (cardAfterPress(item) && anchor.current) setOpen(true);
-      } else if (!started) {
-        autoOpenOnEnd.current = false;
-      }
+      if (page !== null) await pressCheckFrom(item, page, { again });
     })();
   };
   const checkNewVersion = () => {
@@ -225,7 +190,7 @@ export function ItemCheckButton({
   useEffect(() => {
     if (!cardWanted || !pill.current) return;
     cardShown(key);
-    if (!cardAfterPress(item) && !changed) return;
+    if (cardWanted === "outcome" && !cardAfterPress(item) && !changed) return;
     anchor.current = pill.current;
     setOpen(true);
   }, [cardWanted, changed, key, item]);
@@ -244,51 +209,52 @@ export function ItemCheckButton({
           problem: problem !== null || askedFailed,
         })
       : null;
-  const cardProblem: CardProblem | null = problem
-    ? {
-        text: problem.words,
-        action:
-          problem.next === "again"
-            ? {
-                label: t("checks.tryAgain"),
-                testId: "file-check-try-again",
-                onClick: readProblem ? retryRead : () => runCheck(),
-              }
-            : problem.next === "add-documents"
+  const before = claudeSignIn(asked?.asked ?? null, outcome, t("noteAsk.signIn"));
+  const closeProblem = () => {
+    dismissItemOutcome(item);
+    setOpen(false);
+  };
+  const cardProblem: CardProblem | CardNeedsAi | null = problem
+    ? problem.next === "connect"
+      ? { needsAi: true, onLeave: closeProblem, onClose: closeProblem }
+      : {
+          text: problem.words,
+          before,
+          action:
+            problem.next === "again"
               ? {
-                  label: t("sidebar.plus.addDocuments"),
-                  testId: "file-check-add-documents",
-                  onClick: () => {
-                    dismissItemOutcome(item);
-                    setOpen(false);
-                    const { folderId } = problem;
-                    const store = useAppStore.getState();
-                    void (folderId
-                      ? store.pickDocumentsIntoFolder(folderId)
-                      : store.pickDocuments());
-                  },
+                  label: t("checks.tryAgain"),
+                  testId: "file-check-try-again",
+                  onClick: readProblem ? retryRead : () => runCheck(),
                 }
-              : {
-                  label: t(
-                    problem.next === "connect"
-                      ? "agents.install.connectYourAi"
-                      : "agents.ownCheck.openSettings",
-                  ),
-                  testId:
-                    problem.next === "connect" ? "checks-connect-ai" : "file-check-open-settings",
-                  onClick: () => {
-                    setOpen(false);
-                    useAppStore.getState().openSettings("ai");
+              : problem.next === "add-documents"
+                ? {
+                    label: t("sidebar.plus.addDocuments"),
+                    testId: "file-check-add-documents",
+                    onClick: () => {
+                      dismissItemOutcome(item);
+                      setOpen(false);
+                      const { folderId } = problem;
+                      const store = useAppStore.getState();
+                      void (folderId
+                        ? store.pickDocumentsIntoFolder(folderId)
+                        : store.pickDocuments());
+                    },
+                  }
+                : {
+                    label: t("agents.ownCheck.openSettings"),
+                    testId: "file-check-open-settings",
+                    onClick: () => {
+                      setOpen(false);
+                      useAppStore.getState().openSettings("ai");
+                    },
                   },
-                },
-        onClose: () => {
-          dismissItemOutcome(item);
-          setOpen(false);
-        },
-      }
+          onClose: closeProblem,
+        }
     : askedFailed && asked
       ? {
           text: asked.words,
+          before,
           action: {
             label: t("checks.tryAgain"),
             testId: "file-check-try-again",

@@ -26,15 +26,24 @@ export async function prepareLanguage(language: Language): Promise<void> {
   }
 }
 
-export async function langReady<T extends { language: Language }>(settings: T): Promise<T> {
+async function langReady<T extends { language: Language }>(settings: T): Promise<T> {
   await prepareLanguage(settings.language);
   return settings;
 }
 
+/**
+ * Hands settings to `apply` once their language is there, in the order they came: older ones whose
+ * language takes longer to load never replace newer ones.
+ */
+export function newestSettings<T extends { language: Language }>(apply: (settings: T) => void) {
+  let last = 0;
+  return async (settings: T): Promise<void> => {
+    last += 1;
+    const mine = last;
+    const ready = await langReady(settings);
+    if (mine === last) apply(ready);
+  };
+}
+
 export const readSettings = (core: Pick<CoreBridge, "getSettings">) =>
   core.getSettings().then(langReady);
-
-export const writeSettings = (
-  core: Pick<CoreBridge, "updateSettings">,
-  patch: Parameters<CoreBridge["updateSettings"]>[0],
-) => core.updateSettings(patch).then(langReady);

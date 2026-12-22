@@ -21,7 +21,7 @@ import { useGroupsMerged } from "../../useWindowWidth";
 import { ExportDialog } from "../ExportDialog";
 import { ResizeRod } from "../ResizeRod";
 import { ShareDialog } from "../ShareDialog";
-import { NoTabOpen } from "./MindTab";
+import { NoTabOpen } from "./NoTabOpen";
 import { TabContent } from "./TabContent";
 import { TabStrip } from "./TabStrip";
 import { type DropTarget, type TabDrag, useTabDrag } from "./useTabDrag";
@@ -289,6 +289,7 @@ function GroupDivider({
 }) {
   const t = useT();
   const lead = useCardWidth((state) => state.lead);
+  const trail = useCardWidth((state) => state.trail);
   const before = shares[index - 1] ?? 0;
   const pair = before + (shares[index] ?? 0);
   const sharesWith = (px: number) => {
@@ -298,9 +299,13 @@ function GroupDivider({
     return next;
   };
   const pairPx = Math.round(pair * room);
-  // Two groups too narrow for their minimum each keep half; the first keeps its lead as well.
+  // Two groups too narrow for their minimum each keep half; the first keeps its lead as well,
+  // the last its trail.
   const min = Math.min(GROUP_MIN_WIDTH + (index === 1 ? lead : 0), Math.floor(pairPx / 2));
-  const minAfter = Math.min(GROUP_MIN_WIDTH, Math.floor(pairPx / 2));
+  const minAfter = Math.min(
+    GROUP_MIN_WIDTH + (index === shares.length - 1 ? trail : 0),
+    Math.floor(pairPx / 2),
+  );
   return (
     <ResizeRod
       testId="group-divider"

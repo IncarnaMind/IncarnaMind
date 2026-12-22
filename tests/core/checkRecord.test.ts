@@ -57,7 +57,12 @@ import { migrate, openDatabase } from "../../src/core/storage";
 import { pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { checkReadOf } from "../../src/shared/checkRead";
-import { checkWithParts, partWithResult, pendingPart } from "../../src/shared/claimParts";
+import {
+  checkWithParts,
+  keepCheckAsView,
+  partWithResult,
+  pendingPart,
+} from "../../src/shared/claimParts";
 import { emptyFigureFinding } from "../../src/shared/figureChecks";
 import { readFigures } from "../../src/shared/figures";
 import { FORMULA_VERSION } from "../../src/shared/formula";
@@ -778,6 +783,67 @@ describe("The check record as CSV", () => {
     expect(recordRows(csv).map((row) => row.Quote)).toEqual([
       "The committee will review the case for the existence",
     ]);
+  });
+
+  // protects=#4956: a sentence the User kept against its check is in their record with what the check found and what contradicts it, one kept as an opinion is not, and an outside agent still reads neither; fails_when=a kept sentence is missing from the PDF or the CSV, reads as an ordinary result, or loses its source
+  test("a sentence kept against the check is listed with what contradicts it", async () => {
+    const { printer, printed } = fakePrinter();
+    const setup = await setUp({ printer });
+    const { client, tides, localModel, core } = setup;
+    const kept = "Spring tides happen at every half moon.";
+    const parted = "Spring tides happen at half moon and at new moon.";
+    const view = "Spring tides are the finest sight on the coast.";
+    const whole = checked(tides, parted, "contradicted", localModel);
+    const inParts = checkWithParts(whole, [
+      {
+        ...pendingPart({ span: { start: 0, end: 34 }, kind: "fact" }),
+        verdict: "contradicted",
+        says: whole.says,
+        evidence: whole.evidence ? [whole.evidence] : [],
+        decidingEvidence: 0,
+        versions: whole.versions,
+      },
+      {
+        ...pendingPart({ span: { start: 39, end: parted.length }, kind: "fact" }),
+        verdict: "supported",
+        evidence: whole.evidence ? [whole.evidence] : [],
+        decidingEvidence: 0,
+        versions: whole.versions,
+      },
+    ]);
+    const mark = (sentence: string, attrs: ClaimCheckAttributes) =>
+      paragraph(
+        randomUUID(),
+        text(sentence, { type: "claimCheck", attrs: keepCheckAsView(attrs) }),
+      );
+    writeMind(client, [
+      mark(kept, checked(tides, kept, "contradicted", localModel)),
+      mark(parted, inParts),
+      mark(
+        view,
+        checked(tides, view, "unsupported", localModel, {
+          unsupported: { word: "own-view", reason: null, covered: null, uncovered: null },
+        }),
+      ),
+    ]);
+    await client.settled();
+
+    for (const [language, result] of [
+      ["en", "Contradicted, kept by you"],
+      ["zh-CN", "与文档矛盾（你保留了原句）"],
+    ] as const) {
+      await core.updateSettings({ user: { language } });
+      const rows = parseCsv(readFileSync((await saveRecord(setup, "csv")).path, "utf8"));
+      const listed = rows.filter((row) => row[2] === result);
+      expect(listed.map((row) => row[1])).toEqual([kept, parted]);
+      expect(listed[0]).toContain("Tides");
+      expect(listed[0]).toContain(QUOTE);
+      expect(rows.flat().join(" ")).not.toContain(view);
+      const body = printed.at(-1)?.body ?? "";
+      expect(body).toContain(result);
+      expect(body).toContain(QUOTE);
+      expect(body).not.toContain(view);
+    }
   });
 
   test("in Chinese, the summary, headings, results and file name are Chinese", async () => {
@@ -9818,16 +9884,16 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     {
       language: "en" as const,
       dict: en,
-      unnamed: "A Document is outside this note’s Search scope.",
-      namedOpen: "“Open C” is outside this note’s Search scope.",
-      namedLegacy: "“Legacy Vault Ledger” is outside this note’s Search scope.",
+      unnamed: "A Document is outside the Search scope.",
+      namedOpen: "“Open C” is outside the Search scope.",
+      namedLegacy: "“Legacy Vault Ledger” is outside the Search scope.",
     },
     {
       language: "zh-CN" as const,
       dict: zhCN,
-      unnamed: "有一份文档不在这篇笔记的搜索范围内。",
-      namedOpen: "“Open C”不在这篇笔记的搜索范围内。",
-      namedLegacy: "“Legacy Vault Ledger”不在这篇笔记的搜索范围内。",
+      unnamed: "有一份文档不在搜索范围内。",
+      namedOpen: "“Open C”不在搜索范围内。",
+      namedLegacy: "“Legacy Vault Ledger”不在搜索范围内。",
     },
   ])(
     "gates walled and legacy outside-scope Document names in CSV, PDF, and check_mind ($language)",

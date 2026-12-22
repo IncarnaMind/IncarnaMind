@@ -71,12 +71,25 @@ export function isoDateToSerial(text: string, date1904: boolean): number | null 
   const hour = Number(match[4] ?? 0);
   const minute = Number(match[5] ?? 0);
   const second = Number(match[6] ?? 0);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    return null;
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
   const frac = match[7] ? Number(`0.${match[7]}`) * 1000 : 0;
   let ms = Date.UTC(year, month - 1, day, hour, minute, second, Math.round(frac));
   if (match[8]) {
+    const offHour = Math.abs(Number(match[8]));
+    const offMin = Number(match[9] ?? 0);
+    if (offHour > 23 || offMin > 59) return null;
     const sign = match[8].startsWith("-") ? -1 : 1;
-    const offsetMinutes = Math.abs(Number(match[8])) * 60 + Number(match[9] ?? 0);
-    ms -= sign * offsetMinutes * 60_000;
+    ms -= sign * (offHour * 60 + offMin) * 60_000;
   }
   const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
   return Number.isFinite(ms) ? (ms - epoch) / 86_400_000 : null;

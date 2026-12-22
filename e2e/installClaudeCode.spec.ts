@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
-import { expectDocumentStatus } from "./all";
+import { expectDocumentStatus, openDocumentFromAll } from "./all";
 import {
   acceptPlainTextKeys,
+  addDocuments,
   checkCard,
   checkNote,
   createDataFolder,
@@ -15,6 +16,7 @@ import {
   launchApp,
   newMind,
   openSettings,
+  pointAndClick,
   removeDataFolder,
   setWindowSize,
 } from "./app";
@@ -258,6 +260,43 @@ test("empty states and Settings › AI offer Install Claude Code, Cancel restore
     "Turn it off and install",
   );
   expect(standIn.installCalls).toBe(1);
+});
+
+// protects=a file's card with no AI connected offers what the Note's does, installing Claude Code or connecting one, and downloads nothing before the press (#4956); fails_when=only Connect your AI is left, which takes someone with no AI at all to a page they can't use
+test("a file's card offers Install Claude Code as a Note's does (#4956)", async () => {
+  standIn = await startInstallerStandIn({ install: "hold" });
+  const launched = await launchApp(dataDir, {
+    ...STAND_INS,
+    home,
+    claudeInstaller: standIn.origin,
+  });
+  app = launched.app;
+  const { window } = launched;
+  await assertNoBuiltInChatModel(window);
+  await dismissChatSetup(window);
+  await setWindowSize(app, window, 1440, 900);
+  const paths = ["Estuary report", "Tide tables"].map((name) => join(home, `${name}.md`));
+  for (const path of paths) {
+    await writeFile(path, "# Estuary\n\nSalinity stayed stable across all four weeks.\n");
+  }
+  await addDocuments(window, paths);
+  await openDocumentFromAll(window, "Estuary report");
+  await pointAndClick(window, window.getByTestId("file-check").getByTestId("note-check"));
+  const problem = window.getByTestId("file-check-problem");
+  const install = problem.getByTestId("checks-install-claude-code");
+  await expect(install).toHaveText("Install Claude Code");
+  await expect(problem.getByTestId("checks-connect-ai")).toHaveText("Connect your AI");
+  await expect(problem).toContainText("Downloads and installs Claude Code from Anthropic");
+  await shot(window, "file-card-en-1440");
+  await setWindowSize(app, window, 900, 760);
+  await setLanguage(window, "zh-CN");
+  await expect(problem).toContainText("核对需要连接你的 AI");
+  await assertNoHorizontalOverflow(window);
+  await shot(window, "file-card-zh-900");
+  expect(standIn.installCalls).toBe(0);
+  await pointAndClick(window, install);
+  await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
+  await expect(window.getByTestId("claude-code-install-progress")).toBeVisible();
 });
 
 test("failure, retry, browser sign-in handoff, plan without Claude Code, and Connect consent flow (#3638)", async () => {
