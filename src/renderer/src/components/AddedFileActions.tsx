@@ -1,9 +1,11 @@
 /**
  * What the undo line of an add offers beside Undo: Open the file, or show the batch, and Ask about
- * it. With one Word file among them, Check takes Ask's place: the file the others were added for.
+ * it. With a draft among them, Check takes Ask's place, or stands beside it for a workbook, which is
+ * as often a source (#4972).
  */
 import type { Document } from "../../../core/api";
 import { nameInLine } from "../../../shared/naming";
+import { addedDraft } from "../addedDraft";
 import { useAllView } from "../allView";
 import { commands } from "../commands/registry";
 import { useT } from "../i18n";
@@ -16,15 +18,11 @@ export const addedActionClass =
 
 const report = (error: unknown) => useAppStore.getState().reportError(error);
 
-/** The one Word file of an add; undefined with none, or several: no guess which is the draft. */
-function useAddedWordFile(ids: ReadonlySet<string>): Document | undefined {
-  return useAppStore((state) => {
-    const files = state.documents.filter((each) => ids.has(each.id) && each.kind === "docx");
-    return files.length === 1 ? files[0] : undefined;
-  });
-}
+export const useAddedDraft = (ids: ReadonlySet<string>): Document | undefined =>
+  useAppStore((state) => addedDraft(state.documents, ids));
 
-async function checkAdded(file: Document, ids: ReadonlySet<string>): Promise<void> {
+/** Opens the file and checks it, once the files added with it are read. */
+export async function checkAdded(file: Document, ids: ReadonlySet<string>): Promise<void> {
   const item = { kind: "file", documentId: file.id } as const;
   await useAppStore.getState().openDocument({ documentId: file.id }, { as: "list", focus: true });
   if (await addedFilesRead(item, ids)) await pressCheckFrom(item);
@@ -57,7 +55,7 @@ function CheckButton({
 
 /** Check, with the file's name on a line of its own, when it was added with others. */
 export function CheckAddedFile({ ids }: { ids: ReadonlySet<string> }) {
-  const file = useAddedWordFile(ids);
+  const file = useAddedDraft(ids);
   if (!file || ids.size === 1) return null;
   return (
     <span className="-mb-1 -ml-1 flex">
@@ -71,7 +69,7 @@ export function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
   const file = useAppStore((state) =>
     ids.size === 1 ? state.documents.find((doc) => ids.has(doc.id)) : undefined,
   );
-  const wordFile = useAddedWordFile(ids);
+  const draft = useAddedDraft(ids);
   const label = file ? t("undo.openAdded", { name: file.name }) : t("undo.showAdded");
   const open = () => {
     const store = useAppStore.getState();
@@ -99,13 +97,13 @@ export function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
       >
         {label}
       </button>
-      {wordFile && file && (
+      {draft && file && (
         <>
           <span aria-hidden="true">·</span>
-          <CheckButton file={wordFile} ids={ids} named={false} />
+          <CheckButton file={draft} ids={ids} named={false} />
         </>
       )}
-      {!wordFile && (
+      {(!draft || draft.kind === "xlsx") && (
         <>
           <span aria-hidden="true">·</span>
           <button

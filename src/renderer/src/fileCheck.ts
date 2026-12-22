@@ -3,6 +3,7 @@
  * as it changes, and evaluated by the Note's exact rules, so the file's Check button, its card and
  * the marks beside its text say what a Note's would.
  */
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { useMemo } from "react";
 import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
 import { mindCheckOf } from "../../shared/mindCheck";
@@ -20,6 +21,7 @@ import type { ShownClaim } from "./editor/claimChecks";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { listBlocksOf } from "./editor/referenceBlocks";
 import { referencesLeftOutOf } from "./editor/referencesLeftOut";
+import { checkedRowCells } from "./editor/rowResults";
 import { type CheckedItem, useCheckDoc } from "./fileCheckStore";
 import {
   type CheckContext,
@@ -39,6 +41,8 @@ export interface FileCheckMark {
   blockId: string | null;
   /** The sentence as the check read it: what is found again in the file's text. */
   text: string;
+  /** Its whole row, where one result stands for a table's row: "All stations · 194,500". */
+  row?: string;
   state: FileMarkState;
   /** The page, slide or sheet page the sentence came from; null where the file has none. */
   page: number | null;
@@ -79,7 +83,10 @@ const markStateOf = (claim: ShownClaim): FileMarkState => {
 export function fileCheckMarks(
   claims: readonly ShownClaim[],
   verification: Verification | null,
+  root: ProseMirrorNode,
 ): FileCheckMark[] {
+  // A workbook's cells have a result each, named by its row and column (`cellNamesOf`).
+  const byRow = verification?.workbook?.cells === undefined;
   return claims
     .filter((claim) => claim.kind !== "chart")
     .map((claim) => {
@@ -87,7 +94,15 @@ export function fileCheckMarks(
       const page = blockId ? (verification?.pages[blockId] ?? null) : null;
       const state = markStateOf(claim);
       const text = claim.sentence.text.replaceAll(INLINE_NODE, "");
-      return { checkId: claim.check.id, blockId, text, state, page };
+      const row = byRow ? checkedRowCells(root, claim.sentence.from)?.join(" · ") : undefined;
+      return {
+        checkId: claim.check.id,
+        blockId,
+        text,
+        ...(row !== undefined && { row }),
+        state,
+        page,
+      };
     });
 }
 
@@ -190,7 +205,7 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
       checkDoc,
       evaluation,
       verification,
-      marks: fileCheckMarks(evaluation.claims, verification),
+      marks: fileCheckMarks(evaluation.claims, verification, parsed.root),
       references,
       referencesWithheld: withheld,
       // Not cached with the structure: what is left out changes with the marks (#4244).

@@ -228,8 +228,7 @@ describe("A workbook's row label, no item of its check (#3506)", () => {
       ["Budget!B7", "9000", "营业额"],
       ["Budget!A8", "租金由董事会批准", null],
       ["Budget!B8", "1260", "租金由董事会批准"],
-      // Its row's only number is the workbook's own working, no item: the label stays one.
-      ["Budget!A9", "Total", null],
+      // "Total" labels a formula, worked out again and no item: a label is none beside it either.
       ["Budget!A10", "Figures are budgets.", null],
       ["Budget!B11", "£ thousands", "Units"],
       // Each sentence of a label is read as its own: "Rent." only labels the row, the other counts.

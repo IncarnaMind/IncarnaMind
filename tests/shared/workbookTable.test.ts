@@ -123,6 +123,12 @@ describe("workbookTable shared rules (#3920)", () => {
     expect(isWorkbookClaimCell(totalWithNote, 1, undefined, "Amount")).toBe(false);
     expect(isWorkbookClaimCell(totalWithNote, 2, undefined, "Sign-off")).toBe(true);
 
+    // A total's label is its row's label though nothing else in the row is an item.
+    const total = [textCell("All stations"), formulaCell("132,500")];
+    expect(isWorkbookClaimCell(total, 0, undefined, "Station")).toBe(false);
+    const saidOfTotal = [textCell("Costs rose after the second quarter"), formulaCell("132,500")];
+    expect(isWorkbookClaimCell(saidOfTotal, 0, undefined, "Finding")).toBe(true);
+
     const section = [textCell("Expenses:"), textCell("")];
     expect(isWorkbookClaimCell(section, 0, undefined, "Item")).toBe(false);
   });

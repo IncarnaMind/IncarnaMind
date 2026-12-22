@@ -11,6 +11,7 @@ import type { FoundClaim } from "../agents/handedFiles";
 import { createSkillFiles, NO_SKILL_FILES } from "../agents/skillFiles";
 import { checkedSentences } from "../answers/checks/sentences";
 import { readingOf } from "../answers/checks/standing";
+import { inTextBox } from "../answers/checks/textBox";
 import { fragmentHasUncheckedText } from "../answers/checks/uncheckedText";
 import { BLOCK_ID_ATTRIBUTE } from "../api";
 import { markReadSet } from "../checkRecord/markReadSet";
@@ -129,7 +130,10 @@ export function setupAgentPrep(ctx: Stage29) {
         const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
         const page = typeof id === "string" ? pages[id] : undefined;
         const sheet = typeof id === "string" ? sheets.get(id) : undefined;
-        const row = element.parent instanceof Y.XmlElement ? element.parent.parent : null;
+        const row =
+          element.parent instanceof Y.XmlElement && !inTextBox(element)
+            ? element.parent.parent
+            : null;
         const fixedNoReading =
           shown.state === "not-checked" &&
           shown.reason !== null &&
