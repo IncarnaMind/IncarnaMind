@@ -12,8 +12,9 @@ import {
 } from "../../src/core/api";
 import { applyCorrection } from "../../src/renderer/src/correctionFixes";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
-import { paragraphPlaces, shownClaims } from "../../src/renderer/src/editor/claimChecks";
+import { shownClaims } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
 import { checkedWith } from "../../src/shared/claimChecks";
 import { checkingModel } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";

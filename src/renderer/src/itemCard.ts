@@ -4,7 +4,15 @@ import { checkAsked } from "./askedAgent";
 import { useVersionView } from "./components/versions/useVersions";
 import { dialogOrMenuOpen } from "./escapeDismiss";
 import { type CheckedItem, onOwnCheckSettled } from "./fileCheckStore";
-import { type CheckItem, checkTargetOf, itemKey, pressCheck, useItemChecks } from "./itemCheck";
+import {
+  type CheckItem,
+  checkTargetOf,
+  type FileCheckOutcome,
+  itemKey,
+  pressCheck,
+  useItemChecks,
+} from "./itemCheck";
+import { useLastChecked } from "./lastChecked";
 import { currentTabOf, sameTabItem } from "./layoutSlice";
 import { useAppStore } from "./store";
 import { typesText } from "./undo";
@@ -19,6 +27,11 @@ export function cardAfterPress(item: CheckItem): boolean {
   const outcome = useItemChecks.getState().outcomes[itemKey(item)];
   return outcome !== undefined && outcome.kind !== "nothing";
 }
+
+const needsDocuments = (outcome: FileCheckOutcome | undefined): boolean =>
+  outcome?.kind === "no-documents" ||
+  outcome?.kind === "only-cited" ||
+  (outcome?.kind === "not-asked" && outcome.reason === "no-documents");
 
 /** Whether the User is still at the item as it is now, with nothing open over it and no words being typed. */
 function isWatching(item: CheckedItem): boolean {
@@ -46,6 +59,10 @@ export async function pressCheckFrom(
   page?: CanvasPageText,
   { pairingId, ...options }: { again?: boolean; pairingId?: string } = {},
 ): Promise<void> {
+  if (item.kind === "file") {
+    const at = new Date().toISOString();
+    useLastChecked.setState({ documentId: item.documentId, at, waiting: false });
+  }
   const target = checkTargetOf(item);
   const openResults = () => {
     if (isWatching(item)) openCardOf(item, "results");
@@ -57,6 +74,9 @@ export async function pressCheckFrom(
   });
   const started = await pressCheck(item, pairingId, page, options);
   const outcome = useItemChecks.getState().outcomes[itemKey(item)];
+  if (item.kind === "file" && useLastChecked.getState().documentId === item.documentId) {
+    useLastChecked.setState({ waiting: needsDocuments(outcome) });
+  }
   if (outcome || !started || !checkAsked(target() ?? "")) off();
   if (outcome?.kind === "checked") openResults();
   else if (cardAfterPress(item)) openCardOf(item);

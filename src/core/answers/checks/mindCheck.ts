@@ -108,6 +108,7 @@ import {
   marksASourceName,
   noteTextOf,
   recordCiteParagraphs,
+  recordPlaceOf,
   type SelectedSentence,
   sourceNamesIn,
   topLevelBlockId,
@@ -972,7 +973,7 @@ export function createMindCheck(options: MindCheckOptions) {
           ...said,
           cited: options.citedNow(sentence.cited),
           recordClaim: noteTextOf(sentence),
-          place: { blockId: sentence.blockId, from: sentence.from },
+          place: recordPlaceOf(sentence),
           scope: within.scope,
           ...(previousParts && {
             previous: earlierOf(
@@ -1307,7 +1308,7 @@ export function createMindCheck(options: MindCheckOptions) {
         windowGone: held?.windowGone ?? false,
         action: "whole-mind",
       });
-      if (!held || held.action !== "whole-mind") {
+      if (held?.action !== "whole-mind") {
         options.onRunning?.({
           mindId: parsed.mindId,
           requestId: parsed.requestId,

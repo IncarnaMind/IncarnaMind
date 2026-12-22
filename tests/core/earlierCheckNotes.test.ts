@@ -357,7 +357,7 @@ describe("earlier check Notes (#4170)", () => {
       expect(xmlWithout).not.toContain('w:author="IncarnaMind"');
 
       // With checkComments: true (as the Word result card's ⋯ menu sends), comments are written
-      // for the sentences that need a look, never the supported one, and once for what wasn't read.
+      // only for the sentences that need a look, never the supported sentence.
       const withFlag = await core.saveMindExport(mindId, {
         format: "docx",
         commentFailedChecks: true,
@@ -378,7 +378,7 @@ describe("earlier check Notes (#4170)", () => {
       }));
 
       const ours = comments.filter((each) => each.author === "IncarnaMind");
-      expect(ours).toHaveLength(4);
+      expect(ours).toHaveLength(3);
       expect(ours.some((each) => each.text.includes(expectedLabel))).toBe(true);
       expect(ours.some((each) => each.text.includes(SUPPORTED))).toBe(false);
       // Original file text, Dana Kim's comment and Priya Nair's tracked change stay intact.

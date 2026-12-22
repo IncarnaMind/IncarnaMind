@@ -1,8 +1,8 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { BLOCK_ID_ATTRIBUTE, CALCULATED_FIGURE_NODE } from "../../../core/api";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
-import { paragraphPlaces } from "./claimChecks";
 import { resolveDocPos } from "./docPos";
+import { paragraphPlaces, readPlaces } from "./paragraphPlaces";
 
 export interface CitationSentenceSpan {
   blockId: string;
@@ -70,7 +70,7 @@ export function sentenceAround(
 ): { from: number; to: number; text: string } | null {
   const $pos = resolveTextblockPos(doc, pos);
   if (!$pos) return null;
-  const places = paragraphPlaces($pos.parent, $pos.before());
+  const places = readPlaces($pos.parent, $pos.before());
   const at = places.inline.find((each) => each.pos === pos)?.at;
   if (at === undefined) return null;
   const figures = places.inline.flatMap(({ node, at: place }) =>

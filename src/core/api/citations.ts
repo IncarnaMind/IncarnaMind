@@ -95,7 +95,7 @@ export const DEFAULT_ASSISTANT: AssistantPlace = {
  *   there are fewer than three, else the one to its left; revealed instead if it
  *   is open in another group than `from`;
  * - "beside": revealed where it is open, else in the focused group if that shows a
- *   Document, else to the side of it (Documents opened from a list);
+ *   Document, Home or All, else to the side of it (Documents opened from a list);
  * - "group": a new tab in that group (the focused one by default), before `before`
  *   (at the end for null; after the active tab when left out).
  */
