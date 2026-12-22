@@ -530,7 +530,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { unseenTurns, markSeen, mindIdOfTurn, turnForCheck, saveCheckDoc } = createStoredTurns({
     options,
     db,
-    running,
     lastEnded,
     get tellEndAgain() {
       return tellEndAgain;
@@ -1732,8 +1731,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const callStop = new AbortController();
     const callSignal = AbortSignal.any([signal, callStop.signal]);
     // The request its AI works on now: the first, then each sent meanwhile as its AI takes it; none
-    // between a request's end and the taking of the next (#3765). Widened with `as`, as this and
-    // `lastEnd` change in the callbacks below, which the compiler's narrowing doesn't follow.
+    // between a request's end and the taking of the next (#3765). Widened with `as`, as it
+    // changes in the callbacks below, which the compiler's narrowing doesn't follow.
     const initial = turn.live.usage();
     let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks(), turn.scope);
     latest.checkAtSend = turn.checkAtSend;
@@ -1866,7 +1865,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ...(noteAskPurpose.isMeetingNotesPurpose(turn.purpose) && { meetingNotes: true as const }),
       ...(liveInitialRevise && { reviseProposal: liveInitialRevise }),
     };
-    let lastEnd = null as NoteTurnEvent | null;
+    let lastEndTurnId: string | null = null;
+    const currentLastEnd = (): NoteTurnEvent | null => {
+      if (lastEndTurnId === null) return null;
+      const last = lastEnded.get(conversation.id);
+      return last && last.turnId === lastEndTurnId ? last : null;
+    };
     let lost: NoteTurnProblem | null = null;
     let answeredOn: string | null = null;
     const runSteps = createNoteRunSteps();
@@ -2355,7 +2359,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       of.checks.clear();
       of.ended = true;
       of.endedStopped = outcome.state === "stopped";
-      lastEnd = ended ?? told;
+      lastEndTurnId = of.turnId;
+      if (!ended && !isDeleting(conversation.id)) lastEnded.set(conversation.id, told);
     };
     // Requests whose AI took a later one while a call of theirs still ran, and their ends.
     const closingLater = new Set<Taken>();
@@ -3136,7 +3141,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
     turn.live.turnId = () => current?.turnId ?? null;
     turn.live.questions = () => [...waitingOn.values()].map(questionOf);
-    turn.live.now = () => (over ? null : current ? event(current, { state: "working" }) : lastEnd);
+    turn.live.now = () =>
+      over ? null : current ? event(current, { state: "working" }) : currentLastEnd();
     turn.live.answer = (questionId, answer) => {
       const waiting = waitingOn.get(questionId);
       if (!waiting || over || signal.aborted || !questionOf(waiting).answers.includes(answer))
@@ -3172,20 +3178,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     turn.live.told = () => {
       if (over) return;
       if (current) tell(event(current, { state: "working" }));
-      else if (lastEnd) {
-        lastEnd = {
-          ...lastEnd,
-          queued: sent.map((each) => each.turnId),
-          held: heldIds(conversation.id),
-        };
-        tell(lastEnd);
+      else {
+        const last = currentLastEnd();
+        if (last) {
+          tellEndAgain({
+            ...last,
+            queued: sent.map((each) => each.turnId),
+            held: heldIds(conversation.id),
+          });
+        }
       }
     };
     turn.live.unsent = () => unsent();
-    turn.live.checkDocSaved = (id, bytes) => {
-      if (over || !lastEnd || lastEnd.turnId !== id) return;
-      lastEnd = { ...lastEnd, checkDoc: new Uint8Array(bytes) };
-    };
     turn.live.runRecord = () => {
       const of = current ?? latest;
       runSteps.settle(of.steps, "failed");
@@ -4143,12 +4147,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         !lost && !signal.aborted && finalEnd.kind === "finished" && finalEnd.endedAtAsk === true,
         finalEnd.kind === "finished" ? finalEnd.newest : undefined,
       );
-    } else if (
-      (neverTaken || next.length > 0 || heldCleared) &&
-      lastEnd &&
-      !options.lifetime.aborted
-    ) {
-      tell({ ...lastEnd, queued: [], held: heldIds(conversation.id) });
+    } else if ((neverTaken || next.length > 0 || heldCleared) && !options.lifetime.aborted) {
+      const last = currentLastEnd();
+      if (last) tellEndAgain({ ...last, queued: [], held: heldIds(conversation.id) });
     }
     grant.settlePreloadedNote?.(false);
     trace?.close(signal.aborted ? "stopped" : finalEnd.kind, finalEnd);

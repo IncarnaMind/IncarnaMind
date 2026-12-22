@@ -426,7 +426,7 @@ function docIdsFromToolResult(result: Record<string, unknown>): string[] {
   return [...new Set(out)];
 }
 
-function extractScopedTraceInfo(
+export function extractScopedTraceInfo(
   traceEvents: readonly TraceEvent[],
   scopeActive: boolean,
   folderNameById: ReadonlyMap<string, string>,
@@ -488,18 +488,14 @@ function extractScopedTraceInfo(
             ? (result.structuredContent as Record<string, unknown>)
             : result;
         const rawCounts =
-          payload.counts && typeof payload.counts === "object"
+          payload.counts && typeof payload.counts === "object" && !Array.isArray(payload.counts)
             ? (payload.counts as Record<string, unknown>)
             : null;
-        if (
-          rawCounts &&
-          typeof rawCounts.supported === "number" &&
-          typeof rawCounts.notChecked === "number"
-        ) {
+        if (rawCounts) {
           checkToolCounts = {
-            supported: rawCounts.supported,
+            supported: typeof rawCounts.supported === "number" ? rawCounts.supported : 0,
             needLook: typeof rawCounts.needLook === "number" ? rawCounts.needLook : 0,
-            notChecked: rawCounts.notChecked,
+            notChecked: typeof rawCounts.notChecked === "number" ? rawCounts.notChecked : 0,
             canBeCited: typeof rawCounts.canBeCited === "number" ? rawCounts.canBeCited : 0,
           };
         }
