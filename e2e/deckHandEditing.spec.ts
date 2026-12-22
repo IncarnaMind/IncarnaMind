@@ -669,7 +669,17 @@ test("a change made while the deck is being read is saved once the reading ends"
   try {
     await first.locator('[data-shape-id="4"]').click();
     await window.keyboard.press("Shift+ArrowDown");
-    await window.waitForTimeout(800);
+    // Let go only once the new file stands beside the deck and has been refused for a while.
+    const started = await readFile(path);
+    await expect
+      .poll(
+        async () =>
+          (await readdir(sources)).some((name) => name.endsWith(".partial")) ||
+          Buffer.compare(await readFile(path), started) !== 0,
+        { timeout: 15_000, intervals: [20] },
+      )
+      .toBe(true);
+    await window.waitForTimeout(500);
     await letGo();
     await expect
       .poll(async () => placeOf(await slideOnDisk(path, 1), 4).y)
