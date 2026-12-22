@@ -1,5 +1,5 @@
 import type { Editor } from "@tiptap/core";
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { createElement as createYElement } from "../../src/core/answers/blocks";
@@ -238,6 +238,7 @@ describe("file check counts at start and end (#4374)", () => {
       },
       readCheckDoc: (item: CheckItem) => readCheckDocImpl(item),
       checkItem: (input: { item: CheckItem }) => checkItemImpl(input),
+      stopItemCheck: async () => undefined,
       listAgentPairings: async () => [CLAUDE_PAIRING],
       listItemCheckers: async () => [],
     });
@@ -1543,5 +1544,224 @@ describe("file check counts at start and end (#4374)", () => {
 
     fileDoc.destroy();
     noteDoc.destroy();
+  });
+
+  describe("a check the window reads slowly (#4972)", () => {
+    const doc = docxDocument("doc-slow", "hash-slow");
+    const targetId = "file:slow";
+    let asked = 0;
+    let read = 0;
+
+    const landed = () =>
+      emit("checkDoc.changed", {
+        targetId,
+        of: { kind: "file", documentId: doc.id, contentHash: doc.contentHash },
+      });
+    const wait = async (ms: number) => {
+      await act(async () => {
+        vi.advanceTimersByTime(ms);
+      });
+      await flushMicrotasks();
+    };
+
+    /** The file's button and its marks, both reading its check, each reading taking the window `ms`. */
+    async function running(ms: number) {
+      asked = 0;
+      read = 0;
+      readCheckDocImpl = async () => {
+        asked += 1;
+        return makeCheckDoc(doc.id, doc.contentHash, targetId, ["contradicted"], false);
+      };
+      checkItemImpl = async () => ({
+        kind: "own-ai",
+        targetId,
+        start: { kind: "started", pairing: CLAUDE_PAIRING },
+      });
+      const replyDoc = await import("../../src/renderer/src/replyDoc");
+      const { evaluateCheck } = replyDoc;
+      const clock = performance.now.bind(performance);
+      let spent = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => clock() + spent);
+      vi.spyOn(replyDoc, "evaluateCheck").mockImplementation((...given) => {
+        read += 1;
+        spent += ms;
+        return evaluateCheck(...given);
+      });
+      const { FileCheckButton } = await import("../../src/renderer/src/viewer/FileCheckButton");
+      const { useFileCheck } = await import("../../src/renderer/src/fileCheck");
+      const Marks = () => createElement("i", null, useFileCheck(doc.id, null)?.marks.length);
+      const show = (marks: number) =>
+        act(() =>
+          mounted?.root.render(
+            createElement(
+              Fragment,
+              null,
+              createElement(FileCheckButton, { document: doc, contentHash: null }),
+              ...Array.from({ length: marks }, (_, key) => createElement(Marks, { key })),
+            ),
+          ),
+        );
+      const ui = await mountButton("en", doc);
+      await show(1);
+      const { heardOwnCheckStarted } = await import("../../src/renderer/src/askedAgent");
+      await act(() => {
+        heardOwnCheckStarted({
+          mindId: targetId,
+          pairing: CLAUDE_PAIRING,
+          at: new Date().toISOString(),
+        });
+      });
+      await wait(10_000);
+      asked = 0;
+      read = 0;
+      landed();
+      await wait(150);
+      expect({ asked, read }).toEqual({ asked: 1, read: 1 });
+      return { ui, show };
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    // protects=a change to a file's check is read once for its button and its marks (#4972); fails_when=each place that shows the check reads it again
+    // protects=the window is free five times as long as a slow reading took it (#4972); fails_when=results landing one after another have it read without a pause
+    test("a slow reading is made once for every place and leaves a pause after it", async () => {
+      await running(400);
+      for (let at = 0; at < 9; at++) {
+        landed();
+        await wait(200);
+      }
+      expect({ asked, read }).toEqual({ asked: 1, read: 1 });
+      await wait(200);
+      expect({ asked, read }).toEqual({ asked: 2, read: 2 });
+    });
+
+    test("a quick reading leaves none", async () => {
+      await running(90);
+      landed();
+      await wait(150);
+      expect({ asked, read }).toEqual({ asked: 2, read: 2 });
+    });
+
+    // protects=the pause of a slow reading (#4972); fails_when=a result that lands while the reading is on its way has it made again at once
+    test("a result that lands while a slow reading is on its way waits too", async () => {
+      await running(400);
+      const slow = deferred<CheckDoc | null>();
+      const now = readCheckDocImpl;
+      readCheckDocImpl = async (item) => {
+        const found = await now(item);
+        await slow.promise;
+        return found;
+      };
+      landed();
+      await wait(2_000);
+      expect(asked).toBe(2);
+      landed();
+      await wait(400);
+      expect(asked).toBe(2);
+      slow.resolve(null);
+      await flushMicrotasks();
+      await wait(1_900);
+      expect({ asked, read }).toEqual({ asked: 2, read: 2 });
+      await wait(200);
+      expect(asked).toBe(3);
+    });
+
+    // protects=what the User does shows the check as it is now (#4972); fails_when=it waits for the pause of a slow reading
+    test.each<{
+      what: string;
+      act: (made: Awaited<ReturnType<typeof running>>) => Promise<void> | void;
+    }>([
+      {
+        what: "opening its card",
+        act: ({ ui }) =>
+          act(() => {
+            ui.button()?.click();
+          }),
+      },
+      {
+        what: "opening a sentence's card",
+        act: async () => {
+          const { setOpenClaim } = await import("../../src/renderer/src/checks");
+          await act(() => setOpenClaim(targetId, "chk-1"));
+        },
+      },
+      { what: "showing the file in another place", act: ({ show }) => show(2) },
+      {
+        what: "pressing Check",
+        act: async () => {
+          const { pressCheck } = await import("../../src/renderer/src/itemCheck");
+          await act(async () => {
+            await pressCheck({ kind: "file", documentId: doc.id });
+          });
+        },
+      },
+      {
+        what: "Stop",
+        act: async () => {
+          const { stopItemCheck } = await import("../../src/renderer/src/itemCheck");
+          await act(() => stopItemCheck({ kind: "file", documentId: doc.id }));
+        },
+      },
+      ...(["landed", "stopped", "failed"] as const).map((outcome) => ({
+        what: `a check that ends, ${outcome}`,
+        act: () =>
+          emit("agents.ownCheck", {
+            mindId: targetId,
+            pairingId: CLAUDE_PAIRING.id,
+            outcome,
+            problem: null,
+          }),
+      })),
+      {
+        what: "a check asked for in the AI's own chat that ends",
+        act: () =>
+          emit("agents.askedCheckEnded", {
+            mindId: targetId,
+            pairingId: CLAUDE_PAIRING.id,
+            outcome: "landed",
+            problem: null,
+          }),
+      },
+    ])("$what reads what waits at once", async ({ act }) => {
+      const made = await running(400);
+      landed();
+      await wait(150);
+      expect(asked).toBe(1);
+      await act(made);
+      await flushMicrotasks();
+      expect({ asked, read }).toEqual({ asked: 2, read: 2 });
+    });
+
+    test("what lands after a check has ended doesn't wait", async () => {
+      await running(400);
+      emit("agents.ownCheck", {
+        mindId: targetId,
+        pairingId: CLAUDE_PAIRING.id,
+        outcome: "landed",
+        problem: null,
+      });
+      await flushMicrotasks();
+      landed();
+      await wait(150);
+      expect({ asked, read }).toEqual({ asked: 3, read: 3 });
+    });
+
+    // protects=the running count beside marks that are a pause behind (#4972); fails_when=it says what was found, which the marks don't show yet
+    test("the running count says how far the check is, not what it found", async () => {
+      const { ui } = await running(400);
+      emit("agents.ownCheckProgress", {
+        mindId: targetId,
+        pairingId: CLAUDE_PAIRING.id,
+        done: 4,
+        total: 6,
+      });
+      landed();
+      await wait(150);
+      expect(asked).toBe(1);
+      expect(ui.button()?.getAttribute("data-state")).toBe("checking");
+      expect(ui.history.at(-1)?.words).toBe("Checking… 4 of 6");
+    });
   });
 });

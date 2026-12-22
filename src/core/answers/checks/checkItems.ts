@@ -18,52 +18,13 @@ import type {
   CheckItemInput,
   CheckItemStart,
   CheckItemState,
-  Document,
-  FileCheckResult,
   OwnAiCheckStart,
-  RunningNoteCheck,
 } from "../../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { optionalText, parseItem, parseModel } from "./checkItemInput";
-import type { CheckMarks } from "./checkMarks";
-import type { FileChecks } from "./fileChecks";
-import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
-import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
+import type { CheckItemsOptions } from "./checkItemsOptions";
 import { publicFileCheckMade } from "./verifyUnits";
-
-export interface CheckItemsOptions {
-  fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content">;
-  document(documentId: string): Document;
-  makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
-  /** A Canvas's title and newest version; null once it is removed. */
-  canvas(canvasId: string): { title: string; version: number } | null;
-  /** The file's check, one press, on IncarnaMind's own model. */
-  checkTarget(request: FileCheckRequest, stop: AbortSignal): Promise<FileCheckResult>;
-  /** Whether no model is set up in IncarnaMind, so the User's own AI checks. */
-  noModelSetUp(): Promise<boolean>;
-  cancel(requestId: string): void;
-  runningBuiltIn(): RunningNoteCheck[];
-  ownAi: {
-    check: OwnAiNoteCheckStart;
-    checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
-    stop(targetId: string): void;
-    stopReply(turnId: string): void;
-    running(): readonly { mindId: string }[];
-  };
-  /** Where no program of the User's runs a background Check: the Note's conversation (#4343). */
-  inConversation(): ConversationChecks | undefined;
-  /** The User's programs that can check what this target holds now. */
-  checkers: ConversationChecks["checkers"];
-  /** The marks of a check's document, a Note's or a file's; null when there is none. */
-  marksOf(targetId: string): CheckMarks | null;
-  /** The Note a version an agent handed over was checked in, before checks were kept with files. */
-  noteOfVersion(documentId: string, contentHash: string): string | null;
-  /** A Note's whole document, as one update. */
-  noteState(mindId: string): Uint8Array;
-  /** Whether a Note holds a file's check, made before checks were kept with files. */
-  checksFile(mindId: string): boolean;
-}
 
 interface PressedCheck {
   requestId: string;
@@ -87,17 +48,20 @@ export function createCheckItems(options: CheckItemsOptions) {
   const canvasCheckOf = (item: Extract<CheckItem, { kind: "canvas" }>) =>
     fileChecks.find(item.canvasId, String(item.version), "canvas");
 
+  const targetOfVersion = (documentId: string, hash: string): string | null =>
+    fileChecks.find(documentId, hash)?.targetId ?? options.noteOfVersion(documentId, hash);
+
   /** Where an item's check is kept: null for a file version or reply never checked. */
   const targetOf = (item: CheckItem): string | null => {
     if (item.kind === "note") return item.mindId;
     if (item.kind === "reply") return replyTargetId(item.turnId);
     if (item.kind === "canvas") return canvasCheckOf(item)?.targetId ?? null;
-    const hash = versionOf(item);
-    return (
-      fileChecks.find(item.documentId, hash)?.targetId ??
-      options.noteOfVersion(item.documentId, hash)
-    );
+    return targetOfVersion(item.documentId, versionOf(item));
   };
+
+  /** A version seen without a check starts on what it keeps of the one before: "checkDoc.changed" says when. */
+  const keepResults = (item: Extract<CheckItem, { kind: "file" }>): void =>
+    void options.keepResults(item.documentId, versionOf(item));
 
   const withOwnAi = (targetId: string, start: OwnAiCheckStart): CheckItemStart =>
     start.kind === "link" ? { kind: "ask", targetId } : { kind: "own-ai", targetId, start };
@@ -110,8 +74,11 @@ export function createCheckItems(options: CheckItemsOptions) {
   ): Promise<CheckItemStart> {
     const document = options.document(item.documentId);
     const hash = versionOf(item);
-    let targetId =
-      fileChecks.find(document.id, hash)?.targetId ?? options.noteOfVersion(document.id, hash);
+    let targetId = targetOfVersion(document.id, hash);
+    if (targetId === null) {
+      await options.keepResults(document.id, hash);
+      targetId = targetOfVersion(document.id, hash);
+    }
     if (targetId === null) {
       // Only the version the Library holds now has its text to make a check of.
       if (hash !== document.contentHash) {
@@ -125,6 +92,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       if (!made.ok) return { kind: "refused", made: publicFileCheckMade(made) };
       targetId = made.targetId;
     }
+    fileChecks.used(targetId);
     return checkWhole(targetId, input, pairingId, stop);
   }
 
@@ -173,7 +141,11 @@ export function createCheckItems(options: CheckItemsOptions) {
       }
       appRuns.set(targetId, input.requestId);
       try {
-        const result = await options.checkTarget({ ...input, mindId: targetId }, stop);
+        const result = await options.checkTarget(
+          { ...input, mindId: targetId },
+          stop,
+          !input.again,
+        );
         return { kind: "app", targetId, result };
       } finally {
         if (appRuns.get(targetId) === input.requestId) appRuns.delete(targetId);
@@ -208,6 +180,7 @@ export function createCheckItems(options: CheckItemsOptions) {
 
   const stateOf = (item: CheckItem, running: ReadonlySet<string>): CheckItemState => {
     const targetId = targetOf(item);
+    if (targetId === null && item.kind === "file") keepResults(item);
     const marks = targetId === null ? null : options.marksOf(targetId);
     const base = { item, targetId, done: 0, total: 0, look: 0, checkedAt: null };
     if (targetId === null || marks === null) return { ...base, kind: "not-checked" };
@@ -234,8 +207,12 @@ export function createCheckItems(options: CheckItemsOptions) {
   };
 
   return {
-    /** Where the check of a file's version is kept; null when it was never checked. */
-    targetOf: (given: unknown): string | null => targetOf(parseItem(given)),
+    /** The check of a file's version, to make something of; null when it was never checked. */
+    useCheckOf(given: unknown): string | null {
+      const targetId = targetOf(parseItem(given));
+      if (targetId !== null) fileChecks.used(targetId);
+      return targetId;
+    },
 
     /** The one Check of an item: who checks it, and where its result is kept. */
     async checkItem(given: unknown): Promise<CheckItemStart> {
@@ -347,6 +324,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       const check = fileChecks.find(item.documentId, contentHash);
       if (check) return { targetId: check.targetId, of, state: fileChecks.state(check.targetId) };
       const note = options.noteOfVersion(item.documentId, contentHash);
+      if (note === null) keepResults(item);
       return note === null ? null : { targetId: note, of, state: options.noteState(note) };
     },
   };

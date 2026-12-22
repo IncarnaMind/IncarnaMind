@@ -22,6 +22,8 @@ import { createOwnAiChecks } from "../agents/ownRun";
 import { createCheckItems } from "../answers/checks/checkItems";
 import { createCheckMarks } from "../answers/checks/checkMarks";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
+import { holdWhileChecked } from "../answers/checks/heldWhileChecked";
+import { createKeptResults } from "../answers/checks/keptResults";
 import { type AgentPairing, CONTENT_SCHEMA_VERSION } from "../api";
 import { meetingRecord } from "../meetings";
 import type { Stage33 } from "./setupMeetingBriefs";
@@ -110,6 +112,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
   const everInstalledOwnAi = new Set<OwnAiClient>();
   const isTickedOnlyOwnAi = (pairing: AgentPairing) =>
     agents.settings().tickedOnly?.includes(pairing.id) === true;
+  const log = adapters.log ?? silentLogger;
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
@@ -150,23 +153,25 @@ export function setupOwnAiChecks(ctx: Stage33) {
     isTickedOnly: isTickedOnlyOwnAi,
     everInstalled: everInstalledOwnAi,
     lifetime: lifetime.signal,
-    log: adapters.log ?? silentLogger,
+    log,
   });
-  bind({ ownAiChecks });
-  bind({ acpNarrowChecks: undefined });
+  bind({ ownAiChecks, acpNarrowChecks: undefined });
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
   const noModelForChecks = async () => {
     const readiness = await chat.readiness(undefined, "checks");
     return !readiness.ready && readiness.reason === "no-provider";
   };
+  const document = (documentId: string) => documents.get(documentId);
   const checkItems = createCheckItems({
     fileChecks,
-    document: (documentId) => documents.get(documentId),
+    document,
     makeCheck: (input) => checks.makeCheck(input),
+    keepResults: createKeptResults({ fileChecks, checks, document, log }),
     canvas: (canvasId) => canvases.get(canvasId),
-    checkTarget: (request, signal) =>
-      withWholeTableRelease(() => checks.checkTarget(request, { signal })),
+    checkTarget: holdWhileChecked(fileChecks, events.on, (request, signal, keep) =>
+      withWholeTableRelease(() => checks.checkTarget(request, { signal, keep })),
+    ),
     noModelSetUp: noModelForChecks,
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),

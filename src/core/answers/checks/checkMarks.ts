@@ -3,17 +3,8 @@ import type * as Y from "yjs";
 import { mindCheckOf, readWhole } from "../../../shared/mindCheck";
 import { verificationOf } from "../../../shared/verification";
 import { NotFoundError } from "../../errors";
-import { checkedSentences } from "./sentences";
-
-export interface CheckMarks {
-  checking: number;
-  judged: number;
-  look: number;
-  /** The newest result's time. */
-  at: string | null;
-  /** No check read it all, and sentences still wait (#4995). */
-  partly: boolean;
-}
+import type { CheckMarks } from "./checkItemsOptions";
+import { newestCheckedAt } from "./newestCheck";
 
 export interface CheckMarksOptions {
   marked(targetId: string): { checking: number; judged: number; needLook: readonly unknown[] };
@@ -38,13 +29,7 @@ export function createCheckMarks({ marked, peek, unmarked }: CheckMarksOptions) 
     try {
       const { checking, judged, needLook } = marked(targetId);
       const { at, doc } = peek(targetId, (fragment) => ({
-        at: checkedSentences(fragment).reduce<string | null>(
-          (newest, { check }) =>
-            check.state !== "checking" && (newest === null || check.checkedAt > newest)
-              ? check.checkedAt
-              : newest,
-          null,
-        ),
+        at: newestCheckedAt(fragment, ({ state }) => state !== "checking"),
         // A file's text stays as it was checked; a Note's sentences written since leave it checked.
         doc:
           fragment.doc && (verificationOf(fragment.doc) || !readWhole(mindCheckOf(fragment.doc)))

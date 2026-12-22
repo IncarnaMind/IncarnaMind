@@ -140,6 +140,11 @@ export function createYjsUpdateStore(options: YjsUpdateStoreOptions) {
       db.run(softDeleteSql, [at, at, ownerId]);
     },
 
+    /** Drops the owner's live rows for good, as folding does, where nothing is left to restore. */
+    dropLive(ownerId: string): void {
+      db.run(deleteLiveSql, [ownerId]);
+    },
+
     restore(ownerId: string, at: string, deletedAt: string): void {
       db.run(restoreSql, [at, ownerId, deletedAt]);
     },

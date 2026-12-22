@@ -3,7 +3,7 @@ import type { CanvasPageText } from "../../core/api";
 import { checkAsked } from "./askedAgent";
 import { useVersionView } from "./components/versions/useVersions";
 import { dialogOrMenuOpen } from "./escapeDismiss";
-import { type CheckedItem, onOwnCheckSettled } from "./fileCheckStore";
+import type { CheckedItem } from "./fileCheckStore";
 import {
   type CheckItem,
   checkTargetOf,
@@ -14,6 +14,7 @@ import {
 } from "./itemCheck";
 import { useLastChecked } from "./lastChecked";
 import { currentTabOf, sameTabItem } from "./layoutSlice";
+import { onOwnCheckSettled } from "./ownCheckSettled";
 import { useAppStore } from "./store";
 import { typesText } from "./undo";
 

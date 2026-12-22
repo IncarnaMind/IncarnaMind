@@ -18,7 +18,13 @@ import { forgetAsked, heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
 import { core } from "./core";
-import { type CheckedItem, getItemTarget, noteItemTarget, readCheckDocNow } from "./fileCheckStore";
+import {
+  type CheckedItem,
+  getItemTarget,
+  noteItemTarget,
+  readCheckDocNow,
+  readWaitingCheckDoc,
+} from "./fileCheckStore";
 import { translateNow } from "./i18n";
 import { startCheckAsking } from "./mindCheck";
 import { type OwnAiRefusal, ownAiRefusalOf } from "./ownAiRefusals";
@@ -260,7 +266,10 @@ export async function pressCheck(
     useAppStore.getState().reportError(error);
     return false;
   } finally {
-    if (runs) setRunning(key, false);
+    if (runs) {
+      readWaitingCheckDoc(versionedOf(item, startHash));
+      setRunning(key, false);
+    }
   }
 }
 
@@ -335,6 +344,7 @@ export async function stopItemCheck(item: CheckItem): Promise<void> {
   if (item.kind === "note") stopCheck(item.mindId);
   try {
     await core.stopItemCheck(item);
+    if (item.kind === "file" || item.kind === "canvas") readWaitingCheckDoc(item);
   } catch (error) {
     useAppStore.getState().reportError(error);
   }
