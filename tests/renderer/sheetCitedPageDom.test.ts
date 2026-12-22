@@ -28,7 +28,6 @@ vi.mock("../../src/renderer/src/core", () => ({
 
 let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
-  readCheckDoc.mockClear();
   await cleanup?.();
   cleanup = null;
   vi.unstubAllGlobals();
@@ -98,6 +97,7 @@ async function renderCapture(
     await act(() => root.unmount());
     container.remove();
   };
+  readCheckDoc.mockClear();
   const view = createElement(SheetView, { document: doc, target });
   await act(async () => {
     root.render(
