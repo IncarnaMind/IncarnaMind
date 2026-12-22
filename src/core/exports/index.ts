@@ -43,7 +43,7 @@ import type { ScopeKind } from "../../shared/searchScope";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
 import { type SourceDocument, sourcesOf } from "../../shared/sources";
 import type { UnitText } from "../../shared/units";
-import { type UnreadPlace, unreadPlaceWords } from "../../shared/unreadPlaces";
+import { type UnreadPlace, unreadPlaceWords } from "../../shared/unreadWords";
 import { verificationOf } from "../../shared/verification";
 import { wordFileOf, wordImportProgressOf, wordOriginOf } from "../../shared/wordFiles";
 import type { Logger, Pictures, Printer } from "../adapters";

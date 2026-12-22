@@ -1,7 +1,8 @@
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { listOf } from "../../../shared/i18n/join";
-import { type UnreadPlace, unreadPlacesParts } from "../../../shared/unreadPlaces";
+import type { UnreadPlace } from "../../../shared/unreadPlaces";
+import { unreadPlacesParts } from "../../../shared/unreadWords";
 import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
 import type { FileCheckOutcome } from "../itemCheck";

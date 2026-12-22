@@ -1,7 +1,7 @@
 import type { ChatReadiness } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
-import { unreadPlacesParts } from "../../../shared/unreadPlaces";
+import { unreadPlacesParts } from "../../../shared/unreadWords";
 import type { CheckProblem } from "../checks";
 import { noModelSetUp } from "../noModelSetUp";
 import {
@@ -278,7 +278,8 @@ export function checkButtonOf(
   if (
     state.kind === "checked" &&
     state.cantCheck + state.notRecalculated > 0 &&
-    state.checkable <= state.cantCheck + state.notRecalculated
+    state.checkable <= state.cantCheck + state.notRecalculated &&
+    state.unreadPlaces === undefined
   ) {
     return {
       ...base,

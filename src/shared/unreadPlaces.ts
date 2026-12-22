@@ -13,10 +13,7 @@ import {
   WORD_BLOCK_NODE,
   WORD_CHANGE_ID,
 } from "../core/api";
-import type { Language } from "../core/language";
 import { claimSentenceFrame } from "./claimSentences";
-import type { MessageKey, MessageParams } from "./i18n";
-import { listOf } from "./i18n/join";
 import { type InlineTextPiece, nodePiece } from "./inlineText";
 import { markValueOf } from "./markKeys";
 import { readProposalAttribute, readProposalRef } from "./proposals";
@@ -24,7 +21,7 @@ import { namesASource, saidIn } from "./saidIn";
 import { sentenceSpans } from "./sentences";
 import { readWordAtom, WORD_PLACEHOLDER, wordAtomInSentence } from "./wordFiles";
 
-const KINDS = [
+export const UNREAD_KINDS = [
   "textBox",
   "control",
   "table",
@@ -35,7 +32,7 @@ const KINDS = [
   "endnote",
 ] as const;
 
-export type UnreadPlaceKind = (typeof KINDS)[number];
+export type UnreadPlaceKind = (typeof UNREAD_KINDS)[number];
 
 export interface UnreadPlace {
   kind: UnreadPlaceKind;
@@ -63,6 +60,8 @@ const CLOSED: Partial<Record<string, UnreadPlaceKind>> = {
   control: "control",
   table: "table",
   insertion: "change",
+  footnote: "footnote",
+  endnote: "endnote",
 };
 
 /** A node of either document: a text node is a stretch of text of the same tracked change, or of none. */
@@ -109,9 +108,11 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
       ? "field"
       : CLOSED[atom.kind];
   if (!kind) return null;
-  // A drawing's label is its alt text, which isn't on the page.
-  const own = kind === "textBox" ? atom.text : atom.text || atom.label;
+  // A drawing's label is its alt text, which isn't on the page, and a note's is its number.
+  const isNote = kind === "footnote" || kind === "endnote";
+  const own = kind === "textBox" || isNote ? atom.text : atom.text || atom.label;
   if (WORD_PLACEHOLDER.test(own)) return null;
+  if (isNote && namesASource(own)) return null;
   const words =
     saidIn(own) ?? (around !== undefined && saidIn(around) !== null ? own.trim() : null);
   return words === null ? null : { kind, at, words };
@@ -316,31 +317,3 @@ export const unreadPlacesIn = (blocks: Y.XmlFragment): UnreadPlace[] =>
   storedNodes(blocks)
     .flatMap((block) => placesIn(block))
     .map((place, at) => ({ ...place, at }));
-
-/** "1 text box and 2 footnotes". */
-export function unreadPlaceWords(
-  places: readonly Pick<UnreadPlace, "kind">[],
-  t: (key: MessageKey, params?: MessageParams) => string,
-  language: Language,
-): string {
-  const named = KINDS.flatMap((kind) => {
-    const count = places.filter((place) => place.kind === kind).length;
-    if (count === 0) return [];
-    return [
-      t(count === 1 ? `unreadPlaces.${kind}.one` : `unreadPlaces.${kind}`, {
-        count: new Intl.NumberFormat(language).format(count),
-      }),
-    ];
-  });
-  return listOf(named, language);
-}
-
-/** "Not read: 1 text box and 2 footnotes", as one of a state's parts; nothing for no place. */
-export const unreadPlacesParts = (
-  { unreadPlaces }: { unreadPlaces?: readonly UnreadPlace[] | undefined },
-  t: (key: MessageKey, params?: MessageParams) => string,
-  language: Language,
-): string[] =>
-  unreadPlaces?.length
-    ? [t("unreadPlaces.notRead", { places: unreadPlaceWords(unreadPlaces, t, language) })]
-    : [];

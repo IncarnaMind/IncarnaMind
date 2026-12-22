@@ -33,7 +33,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import { checkUnreadOf } from "../../shared/unreadFiles";
-import { type UnreadPlace, unreadPlacesParts } from "../../shared/unreadPlaces";
+import { namedUnreadPlaces, type UnreadPlace, unreadPlacesParts } from "../../shared/unreadWords";
 import { type Verification, verificationOf } from "../../shared/verification";
 import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
@@ -132,8 +132,7 @@ export function noteStateOf(
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
     ...(unsettledFailed > 0 && { unsettledFailed }),
-    ...(health.checkedAt !== null &&
-      health.unreadPlaces?.length && { unreadPlaces: health.unreadPlaces }),
+    ...namedUnreadPlaces(health),
   };
   const waiting: NoteStateMark = health.recheck.length > 0 ? "recheck" : "notChecked";
   // Never the green while a sentence is Supported, not yet cited: the state names them (#3019).
@@ -314,6 +313,7 @@ export function noteStateParts(
             })
           : t("health.state.notChecked"),
       ...citable,
+      ...unreadPlacesParts(state, t, language),
     ];
   if (state.kind === "needs-look") {
     const parts: string[] = [];
