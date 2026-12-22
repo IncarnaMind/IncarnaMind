@@ -898,9 +898,10 @@ async function execute(
         if (item.server === SERVER) bare.ours(item.tool, id);
         if (message.type === "item.started") {
           calls.add(id);
-          progress?.({ kind: "tool", name: String(item.tool) });
+          progress?.({ kind: "tool", name: String(item.tool), id });
         } else if (message.type === "item.completed") {
           calls.delete(id);
+          progress?.({ kind: "tool", name: String(item.tool), id, done: true });
           const found = listAll(item) ? listed(item) : "ours";
           if (found === "elsewhere") {
             throw new OutsideError("outside", "a resource list that reached another server");
