@@ -1440,15 +1440,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const notHeld = draw?.onlyIds
           ? ordered.filter((each) => draw.onlyIds?.has(lineId(each)))
           : ordered;
-        const beside = besideReferences(
-          note.references(),
-          draw,
-          direct,
-          open,
-          unheld,
-          notHeld,
-          lineId,
-        );
+        const lists = { open, unheld, notHeld };
+        const beside = besideReferences(note.references(), draw, direct, lists, lineId);
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
         const takeCount = draw

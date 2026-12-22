@@ -61,9 +61,7 @@ export function besideReferences<L extends { blockId: string }>(
   proposal: ReferenceProposal | null,
   draw: CheckDraw | undefined,
   direct: DirectRefs | undefined,
-  open: readonly L[],
-  unheld: readonly L[],
-  notHeld: readonly L[],
+  { open, unheld, notHeld }: Record<"open" | "unheld" | "notHeld", readonly L[]>,
   idOf: (line: L) => string,
 ): { lines: readonly L[]; offer: OfferedEntry[] | null; asks?: string } {
   if (draw) {
