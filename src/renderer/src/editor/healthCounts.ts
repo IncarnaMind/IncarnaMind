@@ -18,6 +18,7 @@ import {
   CHART_NODE,
   type CitationAttributes,
   type CitationCheck,
+  WORD_CHANGE_ID,
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
 import { isAppRecordLine } from "../../../shared/appRecordLines";
@@ -187,7 +188,7 @@ function inValueCell(doc: ProseMirrorNode, pos: number): boolean {
   for (let depth = $pos.depth - 2; depth > 0; depth--) {
     const table = $pos.node(depth);
     if (table.type.name !== "table") continue;
-    const grid = grids.get(table) ?? gridOfTable(table.toJSON());
+    const grid = grids.get(table) ?? gridOfTable(table.toJSON(), WORD_CHANGE_ID);
     grids.set(table, grid);
     return givesValue(grid, $pos.index(depth), $pos.index(depth + 1));
   }

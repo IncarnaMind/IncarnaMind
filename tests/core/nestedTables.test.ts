@@ -72,7 +72,7 @@ describe("a table inside a table's cell", () => {
       ["Summer", "142"],
       ["Tolls", "Paid on the ramp"],
     ]);
-    expect(JSON.stringify(found[0])).toMatch(/"text":"Van\s*(?:\\n)?£4"/u);
+    expect(JSON.stringify(found[0])).toContain('"text":"Van\\t£4"');
     const { data } = await core.exportMind(mindId, { format: "markdown" });
     const lines = new TextDecoder().decode(data).split("\n");
     expect(lines).toContain(

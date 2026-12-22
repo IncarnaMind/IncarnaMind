@@ -240,10 +240,12 @@ export function recordWordImportProgress(doc: Y.Doc, done: number, total: number
   wordMap(doc).set("import", { done, total } satisfies WordImportProgress);
 }
 
-/** How many top-level Blocks the import has written so far: all of them once it is done. */
-export function wordImportDone(doc: Y.Doc): number {
-  const progress = wordMap(doc).get("import");
-  return isRecord(progress) && typeof progress.done === "number" ? progress.done : 0;
+/** How many of its top-level Blocks the import has written so far: all of them once it is done. */
+export function wordImportCounts(doc: Y.Doc | null): WordImportProgress {
+  const progress = doc && wordMap(doc).get("import");
+  const count = (key: string) =>
+    isRecord(progress) && typeof progress[key] === "number" ? progress[key] : 0;
+  return { done: count("done"), total: count("total") };
 }
 
 export function wordSourceOf(doc: Y.Doc, nodeId: string): WordSource | null {

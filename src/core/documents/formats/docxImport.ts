@@ -97,7 +97,7 @@ import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
 import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
-import { opensControl } from "./wordControls";
+import { type KeptWhole, opensControl } from "./wordControls";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -286,7 +286,7 @@ export function kindAt(file: PlaceFile, source: string, kind: WordAtomKind): boo
 export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
-  closed: ReadonlySet<string> = new Set(),
+  closed: KeptWhole = new Set(),
 ): Promise<WordDocument> {
   try {
     const reader = await Reader.open(pkg, review);
@@ -679,7 +679,7 @@ class Reader {
   /** Each element name's elements, in document order: a place's element is at its number. */
   private readonly byName = new Map<string, XmlElement[]>();
   readonly origins = new Map<NodeJSON, XmlElement>();
-  keptWhole: ReadonlySet<string> = new Set();
+  keptWhole: KeptWhole = new Set();
   /** How many tables what is being read is in. */
   private tablesAround = 0;
   private readonly merged = new Map<NodeJSON, XmlElement[]>();
@@ -1380,7 +1380,11 @@ class Reader {
   private table(tbl: XmlElement): NodeJSON {
     const rows = rowsOf(tbl, this.promptRuns, (element) => this.marker(element));
     const place = this.place(tbl);
-    if (rows.length === 0 || this.tablesAround >= OPEN_TABLE_DEPTH || this.keptWhole.has(place))
+    if (
+      rows.length === 0 ||
+      this.tablesAround >= OPEN_TABLE_DEPTH ||
+      (this.tablesAround > 0 && this.keptWhole.has(place))
+    )
       return this.blockAtom("table", place, { text: blockText(tbl) });
     this.tablesAround++;
     const gridColumns = descendants(child(tbl, "w:tblGrid") ?? tbl, "w:gridCol").length;

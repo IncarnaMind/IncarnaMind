@@ -40,8 +40,8 @@ import { drawnParagraphs, wordFixtures } from "../helpers/wordLookResolved";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const FIXTURES = join(__dirname, "../fixtures/word-look");
-/** Every content control as one Block, as version 4 had them (#4978). */
-const CONTROLS_CLOSED = new Set(Array.from({ length: 1_000 }, (_, index) => `w:sdt#${index}`));
+/** Every content control and table in a cell as one Block, as version 4 had them (#4978). */
+const KEPT_WHOLE = { has: () => true };
 
 const MARK_TYPES: readonly string[] = [TEXT_COLOR_MARK, SUPERSCRIPT_MARK, SUBSCRIPT_MARK];
 
@@ -62,7 +62,7 @@ describe("a Word file's direct formatting is the paragraph's format and the text
       const was = before[name];
       if (was === undefined) continue;
       const pkg = await openWordPackage(bytes);
-      const { structure } = await readWordDocument(pkg, await reviewOf(pkg), CONTROLS_CLOSED);
+      const { structure } = await readWordDocument(pkg, await reviewOf(pkg), KEPT_WHOLE);
       for (const block of structure.blocks) count(block);
       const now = drawnParagraphs(structure.blocks, structure.look).split(" ");
       const differs = was.split(" ").findIndex((hash, index) => hash !== now[index]);

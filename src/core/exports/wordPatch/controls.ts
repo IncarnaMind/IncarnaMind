@@ -64,7 +64,13 @@ export function withoutEmptyControls(
   visit(container);
   return [
     ...splices.filter(
-      ({ from, to }) => !gone.some((each) => startOf(each) <= from && to <= endOf(each)),
+      ({ from, to }) =>
+        // What is put right before or after a control stands outside it.
+        !gone.some((each) =>
+          from === to
+            ? startOf(each) < from && to < endOf(each)
+            : startOf(each) <= from && to <= endOf(each),
+        ),
     ),
     ...gone.map((each) => ({ from: startOf(each), to: endOf(each), text: "" })),
     ...added,

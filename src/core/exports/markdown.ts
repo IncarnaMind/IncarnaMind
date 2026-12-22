@@ -466,15 +466,10 @@ class MarkdownWriter {
 
   /** A table in a table's cell, which Markdown has no table for: a line a row. */
   private tableInCell(rows: Extract<Block, { kind: "table" }>["rows"], context: Context): string {
-    return rows
-      .map((row) =>
-        row
-          .map((cell) => this.blocks(cell.content, context).replace(/\n+/g, " "))
-          .filter((cell) => cell !== "")
-          .join(" \\| "),
-      )
-      .filter((row) => row !== "")
-      .join("\n");
+    const lines = rows.map((row) =>
+      row.map((cell) => this.blocks(cell.content, context).replace(/\n+/g, " ")).filter(Boolean),
+    );
+    return lines.flatMap((cells) => cells.join(" \\| ") || []).join("\n");
   }
 
   /** Inline content, someone's changes in it as CriticMarkup with who made each and when. */
