@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { isRecord } from "../errors";
 import { parseOurTool } from "./ourToolAskTarget";
+import { parseCheckStep } from "./wholeCheckStep";
 
 const KNOWN_TOOLS = new Set<string>(AGENT_TOOLS);
 const OWN_ANSWERED = new Set<string>([
@@ -130,8 +131,14 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
   for (const step of steps) {
     if (step.kind === "said" || step.kind === "reasoning") continue;
     // A turn Stop ended keeps the calls it cut off, so it reads the same reopened; in any other
-    // turn such a call never ran. A program's own step may have done its work, so it always stays.
-    if ((step.kind === "call" || step.kind === "libraryIndex") && step.stopped && !stoppedTurn) {
+    // turn such a call never ran. A program's own step or a whole-Note check step always stays.
+    const keepStoppedCheck = step.kind === "call" && step.check !== undefined;
+    if (
+      (step.kind === "call" || step.kind === "libraryIndex") &&
+      step.stopped &&
+      !stoppedTurn &&
+      !keepStoppedCheck
+    ) {
       continue;
     }
     if (step.kind === "libraryIndex") {
@@ -169,12 +176,14 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
     }
     const readBatch = parseReadBatch(step.readBatch);
     const handed = parseHandedFile(step.handed);
+    const check = parseCheckStep(step.check);
     const durationMs = parseDurationMs(step.durationMs);
     const documentIds = step.documentIds?.filter((id) => typeof id === "string");
     out.push({
       kind: "call",
       tool: step.tool,
       summary: step.summary,
+      ...(check?.state === "checking" && { going: true as const }),
       ...(readBatch && { readBatch }),
       ...(typeof step.documentId === "string" && { documentId: step.documentId }),
       ...(documentIds && documentIds.length > 0 && { documentIds }),
@@ -188,6 +197,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       ...(durationMs !== undefined && { durationMs }),
       ...(step.writeProblem && { writeProblem: step.writeProblem }),
       ...(handed && { handed }),
+      ...(check && { check }),
       ...(step.stopped && { stopped: true as const }),
     });
   }
@@ -248,6 +258,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
       ) {
         const readBatch = parseReadBatch(each.readBatch);
         const handed = parseHandedFile(each.handed);
+        const check = parseCheckStep(each.check);
         const durationMs = parseDurationMs(each.durationMs);
         const writeProblem = NOTE_WRITE_PROBLEMS.find((problem) => problem === each.writeProblem);
         const documentIds = Array.isArray(each.documentIds)
@@ -257,6 +268,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           kind: "call",
           tool: each.tool as AgentToolName,
           summary: each.summary,
+          ...(check?.state === "checking" && { going: true as const }),
           ...(readBatch && { readBatch }),
           ...(typeof each.documentId === "string" && { documentId: each.documentId }),
           ...(documentIds && documentIds.length > 0 && { documentIds }),
@@ -270,6 +282,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           ...(durationMs !== undefined && { durationMs }),
           ...(writeProblem && { writeProblem }),
           ...(handed && { handed }),
+          ...(check && { check }),
           ...(each.stopped === true && { stopped: true as const }),
         });
       }

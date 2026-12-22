@@ -1041,7 +1041,7 @@ describe("A cell's paragraphs after its first, read as further lines of it (#402
       sheets,
       asked,
       marks: await note.marks(),
-      notChecked: [counts?.notChecked, await note.pageNotChecked()],
+      notChecked: [counts?.notChecked ?? 0, await note.pageNotChecked()],
     };
   };
 
