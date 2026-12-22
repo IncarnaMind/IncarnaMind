@@ -57,7 +57,10 @@ import { plainDeck } from "../helpers/pptx";
 const tempDirs: string[] = [];
 
 afterEach(async () => {
-  for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  // A write under way when the core closes can still land in the folder being removed.
+  for (const dir of tempDirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
 });
 
 function extractClosestPlacesBlock(prompt: string): { lead: string; lines: string[] } | null {

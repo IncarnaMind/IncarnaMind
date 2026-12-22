@@ -155,8 +155,8 @@ describe("Quitting with a hand edit of a deck that waits to be saved", () => {
   test("Save a copy beside it saves the change beside the file, then quits", async () => {
     const { core, folder, quit } = await waiting({ note: false });
     await quitAnswering(["Save a copy beside it"]);
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce(), { timeout: 10_000 });
     expect(dialogs.asked).toHaveLength(1);
-    expect(quit).toHaveBeenCalledOnce();
     expect(core.deckChangesWaiting()).toHaveLength(0);
     expect((await readdir(folder)).filter((name) => name.endsWith(".pptx")).sort()).toEqual([
       "Plan 2.pptx",
