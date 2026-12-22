@@ -6,13 +6,15 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { type Core, DATABASE_FILE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { carryChecks } from "../../src/core/answers/checks/carryChecks";
+import { rowKeyOf } from "../../src/core/answers/checks/rowResults";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { openDatabase } from "../../src/core/storage";
 import { madeForFootnote } from "../../src/shared/footnoteChecks";
+import { readMindCheck } from "../../src/shared/mindCheck";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { structured } from "../helpers/checkInConversation";
 import { checkingModel } from "../helpers/checks";
@@ -25,7 +27,7 @@ import {
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { type SheetBuilder, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { type PlainSlide, plainDeck } from "../helpers/pptx";
-import { paragraph, run, wordFile } from "../helpers/word";
+import { paragraph, run, table, wordFile } from "../helpers/word";
 
 const SOURCE = "Kestrel 100. Heron 200. Dunlin 300. The harbour has 14 berths.";
 
@@ -476,6 +478,79 @@ describe("results a checked file keeps (#4972)", () => {
       "Dunlin ran 999.: contradicted",
     ]);
     expect(await check("Plan.docx")).toEqual(["Plover ran 14.", "Heron ran 250."]);
+  }, 60_000);
+
+  /** One row of All: whether the file counts as checked, and how many of its results need a look. */
+  const stateOf = async (name: string) => {
+    const { id: documentId } = await fileNamed(name);
+    const [state] = await core.checkStates([{ kind: "file", documentId }]);
+    return [state?.partly ? "partly" : state?.kind, state?.look];
+  };
+  const word = (...rows: [string, number][]) =>
+    wordFile({
+      body: [
+        paragraph("Ferries"),
+        ...rows.map(([ferry, n]) => paragraph(`${ferry} ran ${n}.`)),
+      ].join(""),
+    });
+  const deck = (...rows: [string, number][]) =>
+    plainDeck([
+      { title: "Ferries" },
+      ...rows.map(([ferry, n]) => ({ lines: [`${ferry} ran ${n}.`] })),
+    ]);
+
+  // protects=#4972: a version with a line its kept results say nothing of isn't called checked, and is again once that line has its result; fails_when=All and Versions say Checked of words nobody checked, or go on saying a checked file isn't
+  test.each([
+    ["Plan.docx", word],
+    ["Plan.pptx", deck],
+    ["Plan.xlsx", (...rows: [string, number][]) => sheets({ Plan: rows })],
+  ])(
+    "%s isn't called checked while a line of its new version is left",
+    async (name, file) => {
+      await begin(name, file(["Kestrel", 100], ["Heron", 200], ["Dunlin", 300]));
+      expect(await stateOf(name)).toEqual(["checked", 0]);
+      await save(name, file(["Kestrel", 100], ["Heron", 250], ["Dunlin", 300]));
+      expect((await resultsOf(name)).length).toBe(2);
+      expect(await stateOf(name)).toEqual(["partly", 0]);
+      expect((await check(name)).length).toBe(1);
+      expect(await stateOf(name)).toEqual(["checked", 1]);
+      await save(name, file(["Kestrel", 100], ["Heron", 14], ["Dunlin", 300]));
+      expect(await stateOf(name)).toEqual(["partly", 0]);
+      expect((await check(name)).length).toBe(1);
+      expect(await stateOf(name)).toEqual(["checked", 0]);
+    },
+    60_000,
+  );
+
+  // protects=#4972: a heading under a changed line and a table's row of names stay left out, so that a new version asks for what changed alone; fails_when=the card counts headings or column names as not checked yet
+  test("headings and a table's names aren't asked about again when a line near them changes", async () => {
+    const heading = (words: string) => paragraph(words, { style: "Heading1" });
+    const rows = [
+      ["Station", "Build cost"],
+      ["Mill Lane", "200"],
+      ["Railway", "100"],
+    ];
+    const page = (trips: string, riders: string) =>
+      wordFile({
+        body: [
+          heading("Trips"),
+          paragraph(trips),
+          heading("Riders"),
+          paragraph(riders),
+          paragraph("Heron ran 200."),
+          table(rows),
+        ].join(""),
+      });
+    await begin("Plan.docx", page("Kestrel ran 250.", "Dunlin ran 999."));
+    await save("Plan.docx", page("Kestrel ran 100.", "Dunlin ran 300."));
+    const { id } = await fileNamed("Plan.docx");
+    const { doc, blocks } = await connectToFileCheck(core, id);
+    const run = readMindCheck(doc.getMap(MIND_SETTINGS_FIELD));
+    expect(run?.unchecked).toHaveLength(2);
+    let name: unknown = blocks.toArray().at(-1);
+    while (name instanceof Y.XmlElement && name.nodeName !== "paragraph") name = name.get(0);
+    expect(run?.skipped).toContain(name instanceof Y.XmlElement && rowKeyOf(name));
+    expect(await check("Plan.docx")).toEqual(["Kestrel ran 100.", "Dunlin ran 300."]);
   }, 60_000);
 
   // protects=#4978: a footnote keeps its result when the body is edited, still as the footnote's own and not its paragraph's; fails_when=an edit of the body has every footnote asked again, or its result comes back on the sentence it is noted on

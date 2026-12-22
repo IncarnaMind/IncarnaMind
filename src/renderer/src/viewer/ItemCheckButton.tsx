@@ -135,6 +135,7 @@ export function ItemCheckButton({
     {
       state: evaluation?.state ?? null,
       wholeCheck: evaluation?.wholeCheck ?? false,
+      ranToEnd: evaluation?.checkRun?.stop === null,
       hasCheckDoc: file !== null,
       referenceCount: file?.references.length ?? 0,
       referencesLeftOut: file?.referencesLeftOut ?? 0,
