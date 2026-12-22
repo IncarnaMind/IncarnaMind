@@ -37,7 +37,7 @@ import { useDragState } from "./dragDrop";
 import { useEscapeToDismiss } from "./escapeDismiss";
 import { useExamplesMenu, useExportMenu } from "./exportMenu";
 import { useT } from "./i18n";
-import { currentTabOf } from "./layoutSlice";
+import { CARD_GAP, currentTabOf, mergedWhenFolded, useCardWidth } from "./layoutSlice";
 import type { Words } from "./lineNames";
 import { useMeetingHelpInWindow } from "./meetingHelp";
 import { useMeetingOffers } from "./meetingOffers";
@@ -47,13 +47,11 @@ import { useAppStore } from "./store";
 import { tabTitle } from "./tabs";
 import { useSidebarControl } from "./useSidebarControl";
 import { useSidebarSlide } from "./useSidebarSlide";
-import { useGroupsMerged, useWindowWidth } from "./useWindowWidth";
+import { useWindowWidth } from "./useWindowWidth";
 import "./viewer/viewer.css";
 import { sidebarFrameClass } from "./components/ui";
 import { useWebPages } from "./webPages";
 
-/** The card's distance from the sidebar, and from the window's top, right and bottom edges. */
-const CARD_GAP = 8;
 const SIDEBAR = { min: 165, max: 480 };
 /** What the card keeps beside the sidebar (and an assistant docked beside it), at least. */
 const CARD_MIN = 300;
@@ -196,13 +194,12 @@ export function Workspace() {
   }, [settingsOpen, SettingsComponent]);
   const sidebarWidth = layout?.sidebarWidth ?? device?.sidebarWidth;
   const sidebarHidden = layout?.sidebarHidden ?? device?.sidebarHidden ?? false;
-  const merged = useGroupsMerged();
+  const trail = useCardWidth((state) => state.trail);
   const optimisticViewerBesideNote = useAppStore((state) => state.optimisticViewerBesideNote);
   const viewerBesideNote = useMemo(() => {
-    if (merged) return false;
-    if (optimisticViewerBesideNote !== null) return optimisticViewerBesideNote;
-    return layout ? isViewerBesideNote(layout, false) : false;
-  }, [merged, layout, optimisticViewerBesideNote]);
+    if (!layout || mergedWhenFolded(windowWidth, layout.groups.length, trail)) return false;
+    return optimisticViewerBesideNote ?? isViewerBesideNote(layout, false);
+  }, [windowWidth, trail, layout, optimisticViewerBesideNote]);
   useWindowTitle();
   useKeymap();
   useMeetingHelpInWindow();

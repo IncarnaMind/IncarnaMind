@@ -59,6 +59,16 @@ export const groupsMerged = () => {
   return groupsMergedAt(window.innerWidth, width, groups, lead, trail);
 };
 
+/** What the window keeps free on each side of the card (`.workbench` in styles.css). */
+export const CARD_GAP = 8;
+
+/**
+ * Whether `groups` groups share one strip even with the sidebar folded away. The fold is decided on
+ * this, not on the card as it is: folding widens the card, so its own answer would undo itself.
+ */
+export const mergedWhenFolded = (windowWidth: number, groups: number, trail: number): boolean =>
+  groupsMergedAt(windowWidth, windowWidth - 2 * CARD_GAP, groups, firstGroupLead(true), trail);
+
 /** A line about the tabs, shown in the sidebar foot's one slot. */
 export type TabNotice =
   | { kind: "maxGroups" }
@@ -166,7 +176,9 @@ export function createLayoutSlice(
       const keep = keepPlacingsSince();
       const previous = get().layout;
       const immediate = previous ? revealExistingTab(previous, change) : null;
-      const merged = groupsMerged();
+      const merged =
+        previous !== null &&
+        mergedWhenFolded(window.innerWidth, previous.groups.length, useCardWidth.getState().trail);
       const currentBeside = previous ? isViewerBesideNote(previous, merged) : false;
       const predicted = previous ? predictViewerBesideNote(previous, change, merged) : null;
       const foldsNow =
