@@ -21,15 +21,16 @@ const WHEEL_QUIET_MS = 140;
  *
  * A strip too full for its tabs makes room in steps, each only while the one before isn't
  * enough, and takes them back in reverse when the room returns (`data-fit` in styles.css):
- * tabs hidden at the strip's ends and the shown tab narrowed to its least width. The steps are
+ * tabs hidden at the strip's ends and the shown tab narrowed to its least width; then the Version
+ * chip leaves (`data-version-away`), then Export (`data-tight`), both in the ⋯ menu. These are
  * measured with the Check holding the room it will have when it runs, so a press moves nothing to
  * its right (#3765). The tabs are cut to that room only while a run is on or its room is held:
  * beside a resting Check they take what it leaves (#3957). Short even of those steps, the Note's
- * Check gives up its word, keeping its mark and number (`data-check-compact`, #3794); short still,
- * the strip is tight (`data-tight`): Export, which the ⋯ menu holds, and the Version chip leave
- * it, and only then the shown tab goes under its least width down to its icon and ✕. Short even of
- * those, the Note's other controls give up their room, and then the Check its start, keeping its
- * end, where its number or its Stop is. The shown tab, the Check and the ⋯ never leave (#3765).
+ * Check gives up its word, keeping its mark and number (`data-check-compact`, #3794): at rest only
+ * without room for the word Check itself (#4163). Only then the shown tab goes under its least
+ * width down to its icon and ✕. Short even of those, the Note's other controls give up their room,
+ * and then the Check its start, keeping its end, where its number or its Stop is. The shown tab,
+ * the Check and the ⋯ never leave (#3765).
  * Returns how many tabs it hides, so the strip can offer them in a list (#2244).
  */
 export function useTabStripFit(

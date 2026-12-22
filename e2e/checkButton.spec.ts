@@ -44,8 +44,8 @@ import {
  * with no card first; while it runs, how far it has got, with Stop; then "2 need a look" in the
  * warning colour, which opens the card of results, or "Checked", quietly. Where the User's own AI
  * has just written into the Note, the same Check stands on the line above the input, beside Undo.
- * When the row runs out of room Export loses its word first and Check keeps its mark and number; it
- * never goes into the ⋯ menu. A check that can't run yet says why from the same button, with the
+ * When the row runs out of room Version leaves it first, then Export; only then does Check give up
+ * its word, keeping its mark and number, and it never goes into the ⋯ menu. A check that can't run yet says why from the same button, with the
  * way to fix it. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) finds a sentence supported when
  * it shares three words with a line of a Document, and otherwise unsupported. Set
  * INCARNAMIND_SCREENSHOTS to a folder to also save full-window captures, light and dark.
@@ -323,6 +323,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(button.locator(".note-check-words")).toHaveText(words.check);
       await expect.poll(() => wordDrawn(button)).toBe(true);
       expect(await hittable(button)).toBe(true);
+      // Version gives way before Export, which stays in the row at the narrowest window (#4163).
+      expect(await hittable(frontStrip(window).getByTestId("export-mind"))).toBe(true);
       await shot(window, `tight-full-strip-${language}-900`);
 
       // A comment on the Note puts a control in its row that never leaves it; its author is named
