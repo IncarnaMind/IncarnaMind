@@ -28,6 +28,7 @@ import {
   tabTo,
   transcriptSaved,
 } from "./app";
+import { recordFreezes } from "./freezeRecorder";
 
 /**
  * Pause my mic (#1003), with the fake capture and transcriber every smoke test gets: the
@@ -549,10 +550,13 @@ test("the meeting's keys work with IncarnaMind in front: with the notes focused 
   );
   await expect.poll(() => heldGlobalKeys(app, MIC_KEYS)).toBe(true);
   await expect.poll(() => heldGlobalKeys(app, PANEL_KEYS)).toBe(true);
+  const windowAnswers = await recordFreezes(app, window);
   await pressHeldKeys(app, "mic");
+  await windowAnswers();
   await expect(mic).toHaveAttribute("aria-pressed", "true");
   await expect.poll(async () => (await capture(app)).microphoneOn).toBe(false);
   await pressHeldKeys(app, "mic");
+  await windowAnswers();
   await expect(mic).toHaveAttribute("aria-pressed", "false");
   await expect.poll(async () => (await capture(app)).microphoneOn).toBe(true);
   await expect(notes).toContainText("Agenda");

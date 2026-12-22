@@ -66,6 +66,8 @@ export function backgroundStartResultEntry(
           problem: started.problem,
           ...(started.versions && { versions: started.versions }),
           ...(started.chosen && { chosen: started.chosen }),
+          ...(started.limit && { limit: started.limit }),
+          ...(started.said !== undefined && { said: started.said }),
         }
       : undefined;
   return {

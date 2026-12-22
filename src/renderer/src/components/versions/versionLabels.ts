@@ -202,6 +202,7 @@ export function versionCheckBadge(
 ): { label: string; tone: "ok" | "warn" | "neutral" } | null {
   if (!check) return null;
   if (check.status === "checked") return { label: t("versions.check.checked"), tone: "ok" };
+  if (check.status === "partly") return { label: t("checks.head.partly"), tone: "neutral" };
   if (check.status === "issues") {
     return {
       label: t(check.count === 1 ? "versions.check.issues.one" : "versions.check.issues.other", {

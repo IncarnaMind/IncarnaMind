@@ -28,8 +28,9 @@ import { useAppStore } from "../store";
 import { useCheckUnread } from "../unreadFiles";
 import { AddedDocumentsLine } from "./AddedDocumentsLine";
 import { AnswerError } from "./AnswerView";
+import { AskedCheckLine } from "./AskedCheckLine";
 import { CheckCardHead, checkedByOf } from "./CheckCardHead";
-import { AskedCheckLine, CheckNotReady } from "./CheckNotReady";
+import { CheckNotReady } from "./CheckNotReady";
 import { Counted } from "./Counted";
 import { roomBeside, textUnder } from "./checkCardHold";
 import { type CardStage, rowShownAt } from "./checkCardStage";
@@ -361,7 +362,14 @@ export function HealthCard({
       {!running && problem?.kind === "not-ready" && (
         <CheckNotReady mindId={mindId} readiness={problem.readiness} />
       )}
-      {!running && <AskedCheckLine mindId={mindId} />}
+      {!running && (
+        <AskedCheckLine
+          mindId={mindId}
+          waiting={
+            stage?.kind === "partly-checked" ? "rest" : state?.notChecked === 0 ? "none" : null
+          }
+        />
+      )}
       {!running && problem?.kind === "local-mode" && (
         <ProblemLine
           testId="checks-problem"

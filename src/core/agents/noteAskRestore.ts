@@ -26,6 +26,7 @@ const NOTE_TURN_PROBLEMS = {
   "no-answer": true,
   "plan-limit": true,
   billing: true,
+  "org-plan-off": true,
   timeout: true,
   stalled: true,
   compaction: true,

@@ -26,7 +26,7 @@ const silent: Script = async (request) => {
   return { kind: "failed", reason: "other" };
 };
 
-async function setup(scripts: Script[]) {
+async function setup(scripts: Script[], client: "codex" | "claude-code" = "codex") {
   const dataDir = await createTempDataFolder();
   const runs: OwnAiRunRequest[] = [];
   const runWaiters: { count: number; resolve(): void }[] = [];
@@ -64,8 +64,8 @@ async function setup(scripts: Script[]) {
   const mind = await core.createMind({ title: "Harbour notes", folderId: folder.id });
   await core.setAgentsEnabled(true);
   const { pairing } = await core.connectAgent({
-    name: "Codex",
-    client: "codex",
+    name: client === "codex" ? "Codex" : "Claude Code",
+    client,
     folderIds: [folder.id],
     propose: true,
   });
@@ -234,12 +234,12 @@ describe("a request held behind one that is stopped (#4213)", () => {
   it("checks the program again before a held follow-up begins", async () => {
     const checked = Promise.withResolvers<void>();
     let checks = 0;
-    const env = await setup([]);
+    const env = await setup([], "claude-code");
     const runner = env.runner;
     runner.status = async () => {
       checks += 1;
       if (checks === 1) await checked.promise;
-      return { kind: "too-old", found: "0.169.0", lowest: "0.170.0" };
+      return { kind: "too-old", found: "2.1.100", lowest: "2.1.248" };
     };
     try {
       const first = env.core.askInNote({ mindId: env.mindId, words: "Sum up the ferry plan" });
@@ -259,7 +259,7 @@ describe("a request held behind one that is stopped (#4213)", () => {
       expect(env.ends.get(held.turnId)).toMatchObject({
         state: "failed",
         problem: "too-old",
-        versions: { found: "0.169.0", lowest: "0.170.0" },
+        versions: { found: "2.1.100", lowest: "2.1.248" },
       });
       expect(env.runs).toHaveLength(0);
       const turns = await env.core.noteConversation(conversationId);
