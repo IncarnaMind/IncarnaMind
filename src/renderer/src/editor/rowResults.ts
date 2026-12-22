@@ -8,6 +8,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { rowResultStands, rowSkipKey } from "../../../shared/rowResults";
 import type { ShownClaim } from "./claimChecks";
 import { claimOverlapping, claimsWithin } from "./claimLookup";
+import type { KeptPlace } from "./keptMarks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { cellText } from "./workbookCells";
 
@@ -38,8 +39,7 @@ function rowNodeAt(
   return null;
 }
 
-const wordsOf = (row: ProseMirrorNode): string =>
-  row.children.map((cell) => cell.textContent.trim()).join(" | ");
+const wordsOf = (row: ProseMirrorNode): string => row.children.map(cellText).join(" | ");
 
 /**
  * The table row the text at `at` is in, its cells as the agent is told them: "Fuel | 4,215 | 3,900";
@@ -67,7 +67,7 @@ export function rowLeftOut(row: ProseMirrorNode, skipped: ReadonlySet<string>): 
 export function cellsOfCheckedRow(
   row: ProseMirrorNode,
   pos: number,
-  claims: readonly ShownClaim[],
+  { claims, kept = [] }: { claims: readonly ShownClaim[]; kept?: readonly KeptPlace[] },
   disjoint: boolean,
   skipped: ReadonlySet<string>,
 ): number[] {
@@ -77,10 +77,18 @@ export function cellsOfCheckedRow(
     const at = pos + 1 + offset;
     cells.push({ cell, at, claim: claimOverlapping(claims, disjoint, at, at + cell.nodeSize) });
   });
-  const result = cells.find((each) => each.cell === first)?.claim;
+  const keptIn = (place: (typeof cells)[number] | undefined) =>
+    place
+      ? kept.filter((mark) => mark.from < place.at + place.cell.nodeSize && mark.to > place.at)
+      : [];
+  const head = cells.find((each) => each.cell === first);
   const covered =
-    result?.check.judgedWith?.file !== undefined
-      ? rowResultStands(result.shown)
-      : rowLeftOut(row, skipped);
-  return covered ? cells.filter((each) => each.claim === null).map((each) => each.at) : [];
+    head?.claim?.check.judgedWith?.file !== undefined
+      ? rowResultStands(head.claim.shown)
+      : keptIn(head).some((mark) => mark.standsForRow) || rowLeftOut(row, skipped);
+  return covered
+    ? cells
+        .filter((each) => each.claim === null && keptIn(each).length === 0)
+        .map((each) => each.at)
+    : [];
 }

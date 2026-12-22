@@ -56,6 +56,11 @@ export function createFileNotes(options: FileNotesOptions) {
     return made ? options.mind(made.mind_id) : null;
   };
 
+  /** Word may save the file again while it is imported. */
+  const madeFrom = (mindId: string, version: string): boolean =>
+    db.get("SELECT 1 FROM word_packages WHERE mind_id = ? AND sha256 = ?", [mindId, version]) !==
+    undefined;
+
   async function make(
     document: Document,
     version: string,
@@ -81,6 +86,10 @@ export function createFileNotes(options: FileNotesOptions) {
     const { mind } = imported;
     try {
       if (!(await wordImports.written(mind.id))) throw new Error("The Note wasn't written whole.");
+      if (!madeFrom(mind.id, version)) {
+        options.removeMind(mind.id);
+        return { kind: "changed" };
+      }
       const unplaced = content.edit(mind.id, (fragment) => {
         fragment.doc?.getMap(MIND_SETTINGS_FIELD).set(MADE_FROM_KEY, targetId);
         return carryCheck(fragment, check, mind.title);

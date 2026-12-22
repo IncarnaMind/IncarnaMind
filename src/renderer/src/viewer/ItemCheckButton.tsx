@@ -133,7 +133,11 @@ export function ItemCheckButton({
   const shownAsked = asked !== null && !backgroundRun;
   const asNote = useEditAsNote(
     item,
-    wordFile !== null && counted.length > 0 && !progress && !unreadable && !shownAsked
+    wordFile !== null &&
+      counted.length > 0 &&
+      !progress &&
+      !unreadable &&
+      (!shownAsked || askedFailed)
       ? (version ?? null)
       : null,
     { name: wordFile ?? "", onOpened: () => setOpen(false) },

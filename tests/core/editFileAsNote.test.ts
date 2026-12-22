@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import type { Core } from "../../src/core";
-import { checkedSentences } from "../../src/core/answers/checks/sentences";
+import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import type { CheckItem, OwnAiCheckEnd } from "../../src/core/api";
 import { readNoteState } from "../../src/renderer/src/noteState";
+import { keepCheckAsView } from "../../src/shared/claimParts";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -258,6 +259,32 @@ describe("Edit as a note", () => {
     );
     expect(asked.passages.join(" ")).not.toContain("a good year for the harbour");
     expect(await count()).toBe(0);
+  });
+
+  // protects=a table row kept as the User's own view speaks for its other cells as any checked row does, until one of them is edited: then they ask for a check, with Check too (#4956); fails_when=keeping a row turns its other cells into sentences not checked, or an edit beside a kept result is never checked
+  test("a row kept as the User's view covers its cells until one is edited", async () => {
+    const { core, files, coast, checked, press, asked } = await started(
+      (text) => verdictOf(text) ?? "not found",
+    );
+    const { document } = await checked(await writeSourceFile(files, "Report.docx", REPORT));
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const client = await connectToMind(core, made.mind.id);
+    const count = async () =>
+      (await countsOf(core, client, made.mind.id, coast.id)).health.toCheck.length;
+    const row = checkedSentences(client.blocks).find(({ sentence }) => sentence === "Spring");
+    if (!row) throw new Error("The row has no result.");
+    client.doc.transact(() =>
+      markSentence(row.element, row.from, row.to, keepCheckAsView(row.check)),
+    );
+    expect(await count()).toBe(0);
+
+    replaceIn(client, "120", "210");
+    expect(await count()).toBeGreaterThan(0);
+    asked.sentences.length = 0;
+    await press({ kind: "note", mindId: made.mind.id });
+    expect(asked.sentences.join(" | ")).toContain("210");
+    expect(asked.sentences.join(" | ")).not.toMatch(/Summer|Winter|Dredging/);
   });
 
   // protects=a file changed since its check makes no Note of words nobody checked: the User is told, and the Note already made still opens (#4956); fails_when=the changed file is imported with the old results, or the earlier Note is lost

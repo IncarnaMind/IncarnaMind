@@ -932,8 +932,11 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
         ...read.every.map((each) => sentenceKey(each.text)),
         ...read.lines
           .filter((each) => !each.inWorkbookCell)
-          .flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
-        ...(verification ? read.lines.flatMap((each) => rowKeyOf(each.element) ?? []) : []),
+          .flatMap((each) => [
+            each.key,
+            blockLineKey(each.blockId, each.key),
+            (verification && rowKeyOf(each.element)) || each.key,
+          ]),
       ]);
       return staticKeys;
     },

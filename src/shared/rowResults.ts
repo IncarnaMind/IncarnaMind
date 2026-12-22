@@ -21,10 +21,10 @@ const STANDING: ReadonlySet<ClaimCheckShown["state"]> = new Set([
   "unsupported",
   "contradicted",
   "own-view",
-  "kept",
 ]);
 
 /** Whether a row's result, as it shows now, still speaks for all of the row's cells. */
 export const rowResultStands = (shown: ClaimCheckShown): boolean =>
   STANDING.has(shown.state) ||
+  (shown.state === "kept" && !shown.framedOtherwise) ||
   (shown.state === "not-checked" && shown.reason === "library-unsettled");

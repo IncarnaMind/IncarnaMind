@@ -5,7 +5,13 @@
  * sentence whose Block doesn't say the same gets no result, so the Note counts it as not checked.
  */
 import type * as Y from "yjs";
-import { isSkippedLine, mindCheckOf, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
+import {
+  blockLineKey,
+  isSkippedLine,
+  mindCheckOf,
+  sentenceKey,
+  writeMindCheck,
+} from "../../../shared/mindCheck";
 import { matchesClaim, VERIFICATION_KEY, verificationOf } from "../../../shared/verification";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -64,13 +70,18 @@ function leftOutOf(blocks: Y.XmlFragment): string[] {
     const judged = marks.some(
       (mark) => mark.element === line.element && mark.from < line.to && mark.to > line.from,
     );
+    const said = sentenceKey(line.said);
     const out =
       !judged &&
-      (isSkippedLine(skipped, line.blockId, sentenceKey(line.said)) ||
+      (isSkippedLine(skipped, line.blockId, said) ||
         (verification.claims !== null && !matchesClaim(line, verification.claims)));
     if (row !== null && !out) read.add(row);
     if (row !== null && out) rows.add(row);
-    if (row === null && out) lines.push(sentenceKey(line.text));
+    if (row === null && out) {
+      const key = sentenceKey(line.text);
+      const withItsBlock = skipped.has(blockLineKey(line.blockId, said));
+      lines.push(withItsBlock ? blockLineKey(line.blockId, key) : key);
+    }
   }
   return [...lines, ...[...rows].filter((row) => !read.has(row))];
 }

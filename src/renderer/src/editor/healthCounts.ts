@@ -75,6 +75,7 @@ import {
 } from "../../../shared/workbookTable";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { chartClaimAt, claimOverlapping, claimsDisjoint, claimsWithin } from "./claimLookup";
+import type { KeptPlace } from "./keptMarks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { skippedOn } from "./referenceBlocks";
 import {
@@ -129,7 +130,7 @@ export interface SentenceInput {
   /** Unchanged sentences the app wrote from its own record (AI use statement, #4872). */
   appRecordLines?: ReadonlySet<string>;
   /** The marks the User keeps as their own view, at their places. */
-  kept?: readonly KeptMark[];
+  kept?: readonly KeptPlace[];
   omitted?: readonly KeptMark[];
   /** Whether the Note keeps the run a bound table names; one it lost is counted as a typed table. */
   tableKept?: (table: ProseMirrorNode) => boolean;
@@ -475,7 +476,7 @@ function eachSentence(
       return;
     }
     if (inNote && node.type.name === "tableRow") {
-      for (const cell of cellsOfCheckedRow(node, pos, input.claims, disjointClaims, skipped))
+      for (const cell of cellsOfCheckedRow(node, pos, input, disjointClaims, skipped))
         skippedCells.add(cell);
     }
     if (node.type.name === "tableCell" && skippedCells.has(pos)) return;
