@@ -33,6 +33,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import { checkUnreadOf } from "../../shared/unreadFiles";
+import { namedUnreadPlaces, type UnreadPlace, unreadPlacesParts } from "../../shared/unreadWords";
 import { type Verification, verificationOf } from "../../shared/verification";
 import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
@@ -86,6 +87,8 @@ export interface NoteState {
   notChecked: number;
   /** Retryable failed checks inside `notChecked` (e.g. no-evidence), not caused by a later edit. */
   unsettledFailed?: number;
+  /** The places that say something and no check reads (#4978): with one, never the green. */
+  unreadPlaces?: readonly UnreadPlace[];
 }
 
 /**
@@ -101,7 +104,7 @@ export interface NoteState {
  * card and the Saved line name them in every state. Its green is the ✓ every place shows, Home's
  * row and both Check buttons alike: only with no sentence left to check and none a check couldn't
  * settle (#3986). `differs` counts a workbook's formulas whose saved result differs, which need a
- * look as its claims do (#3278).
+ * look as its claims do (#3278), also in one with nothing typed in to check.
  */
 export function noteStateOf(
   health: NoteHealth,
@@ -110,7 +113,7 @@ export function noteStateOf(
   differs = 0,
 ): NoteState | null {
   const unreadMatters = narrowUnread > 0;
-  if (health.checkable === 0) return null;
+  if (health.checkable === 0 && differs === 0) return null;
   const look = health.lookClaims.length + differs;
   const rows = checkRows(health);
   const rowCount = (name: CheckRow) => rows.find((each) => each.row === name)?.places.length ?? 0;
@@ -129,13 +132,14 @@ export function noteStateOf(
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
     ...(unsettledFailed > 0 && { unsettledFailed }),
+    ...namedUnreadPlaces(health),
   };
   const waiting: NoteStateMark = health.recheck.length > 0 ? "recheck" : "notChecked";
   // Never the green while a sentence is Supported, not yet cited: the state names them (#3019).
   const rested = (state: NoteState): NoteState =>
     state.notYetCited > 0
       ? { ...state, kind: "not-yet-cited", tone: "neutral", mark: "notYetCited" }
-      : state.cantCheck + state.notRecalculated + state.notChecked > 0
+      : state.cantCheck + state.notRecalculated + state.notChecked > 0 || state.unreadPlaces
         ? { ...state, tone: "neutral", mark: waiting }
         : state;
   if (health.contradicted.length > 0) {
@@ -271,9 +275,9 @@ export function notCheckedOf(state: NoteState): number {
   return state.notChecked > 0 ? state.notChecked : state.toCheck;
 }
 
-/** A workbook's formulas whose saved result differs, which `noteStateOf` counts as needing a look. */
+/** A workbook's formulas that differ from their saved result or leave a figure out, which `noteStateOf` counts as needing a look. */
 export const differsOf = (verification: Verification | null): number =>
-  verification?.workbook?.differs.length ?? 0;
+  (verification?.workbook?.differs.length ?? 0) + (verification?.workbook?.leftOut?.length ?? 0);
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -309,6 +313,7 @@ export function noteStateParts(
             })
           : t("health.state.notChecked"),
       ...citable,
+      ...unreadPlacesParts(state, t, language),
     ];
   if (state.kind === "needs-look") {
     const parts: string[] = [];
@@ -333,7 +338,7 @@ export function noteStateParts(
       parts.push(...citable);
     }
     if (unread !== null) parts.push(unread);
-    return parts;
+    return [...parts, ...unreadPlacesParts(state, t, language)];
   }
   const time =
     state.checkedAt === null ? "" : formatDateTime(state.checkedAt, language, now ? { now } : {});
@@ -371,6 +376,7 @@ export function noteStateParts(
           }),
         ]
       : []),
+    ...unreadPlacesParts(state, t, language),
   ];
 }
 
@@ -579,7 +585,8 @@ export const nothingLeft = (state: NoteState | null): boolean =>
     state.unread === 0 &&
     state.cantCheck === 0 &&
     state.notRecalculated === 0 &&
-    state.needsCheck === 0);
+    state.needsCheck === 0 &&
+    state.unreadPlaces === undefined);
 
 export interface HomeReadingContext {
   documents: Parameters<typeof readNoteState>[0]["documents"];

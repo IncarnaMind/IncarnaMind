@@ -484,7 +484,7 @@ function WebPageContent({
                   style={{ top: markTop, left: "calc(100% + 12px)" }}
                 />
               )}
-              <FileCheckMarks documentId={document.id} root={host} layer={column} drawn={page} />
+              <FileCheckMarks document={document} root={host} layer={column} drawn={page} />
             </div>
           </article>
           <AnnotationNoteLayer

@@ -42,6 +42,7 @@ import { messages as undoMessages } from "./undo";
 import { messages as unexpectedEndMessages } from "./unexpectedEnd";
 import { messages as unitsMessages } from "./units";
 import { messages as unreadMessages } from "./unread";
+import { messages as unreadPlacesMessages } from "./unreadPlaces";
 import { messages as unsavedMessages } from "./unsaved";
 import { messages as updateMessages } from "./update";
 import { messages as usageDataMessages } from "./usageData";
@@ -99,6 +100,7 @@ export const messages = {
   ...unexpectedEndMessages,
   ...unitsMessages,
   ...unreadMessages,
+  ...unreadPlacesMessages,
   ...unsavedMessages,
   ...updateMessages,
   ...usageDataMessages,

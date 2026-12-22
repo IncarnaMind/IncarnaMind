@@ -7,14 +7,17 @@ import type { WorkbookCheck } from "../../../shared/verification";
 import { sheetNameOfHeader } from "../../../shared/workbookTable";
 import { ClaimMarkIcon, type ClaimMarkState } from "../components/icons";
 import { MetaLine } from "../components/MetaLine";
-import { shownPair } from "../editor/formulaShown";
+import { useCardPlace } from "../editor/checkPlace";
 import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
+import { showClaim } from "./fileClaims";
+import { type FormulaResult, formulaResults } from "./formulaResults";
 
-const MARK_ICON = {
+export const MARK_ICON = {
   supported: "supported",
   look: "unsupported",
   contradicted: "contradicted",
+  "own-view": "own-view",
   checking: "checking",
   "not-checked": "not-checked",
 } as const satisfies Record<FileCheckMark["state"], ClaimMarkState>;
@@ -24,6 +27,7 @@ const ORDER: readonly FileCheckMark["state"][] = [
   "look",
   "checking",
   "not-checked",
+  "own-view",
   "supported",
 ];
 
@@ -35,15 +39,26 @@ export function FileCheckList({
   file,
   everyResult,
   goTo,
+  onShown,
 }: {
   kind: ListKind;
   file: FileCheckView;
   everyResult: boolean;
   /** Shows the file at the page a row came from, its words found there. */
   goTo(page: number | null, quote: string): void;
+  /** A row opened its sentence's card in the file itself (#4972). */
+  onShown(): void;
 }) {
   const t = useT();
   const { verification } = file;
+  const tab = useCardPlace(file.checkDoc.targetId);
+  // A workbook checked before its cells kept their addresses is gone to by its words.
+  const inPlace = kind === "deck" || (kind === "workbook" && verification?.workbook?.cells);
+  const press = (row: { checkId: string; page: number | null }, words: string) => {
+    if (!inPlace) return goTo(row.page, words);
+    onShown();
+    showClaim(tab, row.checkId);
+  };
   const shown = file.marks
     .filter((each) => everyResult || each.state === "look" || each.state === "contradicted")
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
@@ -71,7 +86,7 @@ export function FileCheckList({
                 data-testid="file-check-item"
                 data-state={mark.state}
                 className="check-row"
-                onClick={() => goTo(mark.page, mark.text)}
+                onClick={() => press(mark, mark.text)}
               >
                 <span className="check-row-mark">
                   <ClaimMarkIcon state={MARK_ICON[mark.state]} className="mind-health-icon" />
@@ -87,45 +102,47 @@ export function FileCheckList({
       )}
       {kind === "workbook" && verification?.workbook && (
         <FileFormulas
+          file={file}
           workbook={verification.workbook}
-          pages={verification.pages}
-          names={file.cellNames}
-          goTo={goTo}
+          onPress={(result) => press(result, result.quote)}
         />
       )}
     </>
   );
 }
 
-/** A workbook's formulas worked out again: how many, and each whose saved result differs. */
+/** A workbook's formulas worked out again: how many, and each whose saved result differs or that leaves out a figure. */
 function FileFormulas({
+  file,
   workbook,
-  pages,
-  names,
-  goTo,
+  onPress,
 }: {
+  file: FileCheckView;
   workbook: WorkbookCheck;
-  pages: Readonly<Record<string, number>>;
-  names: Readonly<Record<string, string>>;
-  goTo(page: number | null, quote: string): void;
+  onPress(result: FormulaResult): void;
 }) {
   const t = useT();
   const language = useLanguage();
-  const { checked, unchecked, differs } = workbook;
+  const { checked, unchecked, differs, leftOut = [] } = workbook;
   const unsaved = workbook.unsaved ?? 0;
   const worked = checked + unsaved;
+  const totalsLeavingOut = leftOut.reduce((sum, { more }) => sum + 1 + more, 0);
   if (worked === 0 && unchecked === 0) return null;
   const count = (value: number) => ({ count: new Intl.NumberFormat(language).format(value) });
   const parts = [
     worked > 0 &&
       t(worked === 1 ? "verify.formulas.checked.one" : "verify.formulas.checked", count(worked)),
-    checked > 0 &&
-      (differs.length === 0
-        ? t("verify.formulas.noneDiffer")
-        : t(
-            differs.length === 1 ? "verify.formulas.differ.one" : "verify.formulas.differ",
-            count(differs.length),
-          )),
+    checked > 0 && differs.length === 0 && leftOut.length === 0 && t("verify.formulas.noneDiffer"),
+    differs.length > 0 &&
+      t(
+        differs.length === 1 ? "verify.formulas.differ.one" : "verify.formulas.differ",
+        count(differs.length),
+      ),
+    totalsLeavingOut > 0 &&
+      t(
+        totalsLeavingOut === 1 ? "verify.formulas.leaveOut.one" : "verify.formulas.leaveOut",
+        count(totalsLeavingOut),
+      ),
     unsaved > 0 &&
       t(unsaved === 1 ? "verify.formulas.unsaved.one" : "verify.formulas.unsaved", count(unsaved)),
     unchecked > 0 &&
@@ -137,27 +154,22 @@ function FileFormulas({
   return (
     <div data-testid="file-check-formulas" className="check-rows">
       <MetaLine className="check-card-summary" parts={parts} />
-      {differs.map((each) => {
-        const cell = names[each.blockId] ?? workbook.cells?.[each.blockId] ?? each.cell;
-        return (
-          <button
-            key={each.blockId}
-            type="button"
-            data-testid="file-check-formula"
-            data-cell={each.cell}
-            className="check-row"
-            aria-label={t("verify.formulas.next", { cell })}
-            onClick={() => goTo(pages[each.blockId] ?? null, each.saved)}
-          >
-            <span className="check-row-mark">
-              <ClaimMarkIcon state="contradicted" className="mind-health-icon" />
-            </span>
-            <span className="check-row-text">
-              {t("verify.formulas.cell", { cell, ...shownPair(each.saved, each.worked, language) })}
-            </span>
-          </button>
-        );
-      })}
+      {formulaResults(file, t, language).map((result) => (
+        <button
+          key={result.checkId}
+          type="button"
+          data-testid="file-check-formula"
+          data-cell={result.address.slice(result.address.lastIndexOf("!") + 1)}
+          className="check-row"
+          aria-label={t("verify.formulas.next", { cell: result.name })}
+          onClick={() => onPress(result)}
+        >
+          <span className="check-row-mark">
+            <ClaimMarkIcon state={MARK_ICON[result.state]} className="mind-health-icon" />
+          </span>
+          <span className="check-row-text">{result.text}</span>
+        </button>
+      ))}
     </div>
   );
 }

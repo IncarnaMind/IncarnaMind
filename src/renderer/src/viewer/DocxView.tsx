@@ -499,12 +499,7 @@ function DocxPages({
               annotations={stored ?? []}
             />
             {rendered === "yes" && (
-              <FileCheckMarks
-                documentId={document.id}
-                root={host}
-                layer={content}
-                drawn={`${zoom}`}
-              />
+              <FileCheckMarks document={document} root={host} layer={content} drawn={`${zoom}`} />
             )}
             {mark && place && (
               <CitationMark

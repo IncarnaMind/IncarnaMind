@@ -8,29 +8,40 @@ import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
+  type ProposalRef,
 } from "../../../core/api";
 import { diffSteps, hunksOf, splitWords } from "../../../core/proposals/diff";
 import { readClaimChange } from "../../../shared/claimChange";
-import { readProposalAttribute } from "../../../shared/proposals";
+import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { placeInSentence, type ShownClaim } from "./claimChecks";
 
 /**
  * Whether a change waiting for review covers these words: someone's tracked change from Word, or
- * one asked for. Writing over it would drop it unreviewed.
+ * one asked for. Writing over it would drop it unreviewed. `counts` narrows which.
  */
-export function underReview(state: EditorState, from: number, to: number): boolean {
+export function underReview(
+  state: Pick<EditorState, "doc">,
+  from: number,
+  to: number,
+  counts = (_change: ProposalRef | null) => true,
+): boolean {
+  const waits = (attribute: unknown) => {
+    const change = readProposalAttribute(attribute);
+    return change !== null && counts(change);
+  };
   const $from = state.doc.resolve(from);
   for (let depth = $from.depth; depth > 0; depth--) {
-    if (readProposalAttribute($from.node(depth).attrs[PROPOSAL_ATTRIBUTE])) return true;
+    if (waits($from.node(depth).attrs[PROPOSAL_ATTRIBUTE])) return true;
   }
   let found = false;
   state.doc.nodesBetween(from, to, (node) => {
     found ||=
-      readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]) !== null ||
+      waits(node.attrs[PROPOSAL_ATTRIBUTE]) ||
       node.marks.some(
-        (mark) =>
-          mark.type.name === PROPOSAL_INSERT_MARK || mark.type.name === PROPOSAL_DELETE_MARK,
+        ({ type, attrs }) =>
+          (type.name === PROPOSAL_INSERT_MARK || type.name === PROPOSAL_DELETE_MARK) &&
+          counts(readProposalRef(attrs)),
       );
     return !found;
   });
@@ -65,6 +76,12 @@ export type PlacedChange =
 
 export const refused = (why: ChangeRefused): PlacedChange => ({ ok: false, why });
 
+/** Whether a result still says what its check's change corrects: one that needs a look, not its writer's own view. */
+export const changeStands = ({ kind, shown, check }: ShownClaim): boolean =>
+  kind !== "chart" &&
+  (shown.state === "contradicted" || shown.state === "unsupported") &&
+  check.unsupported?.word !== "own-view";
+
 /** Where each token of `tokens` starts in their text, and where the last ends. */
 function offsetsOf(tokens: readonly string[]): number[] {
   const offsets = [0];
@@ -87,14 +104,7 @@ const asRead = (token: string) => (WHITE.test(token) ? " " : token);
  */
 export function placeChange(state: EditorState, claim: ShownClaim): PlacedChange {
   const change = readClaimChange(claim.check.change);
-  const shown = claim.shown.state;
-  if (
-    !change ||
-    claim.kind === "chart" ||
-    (shown !== "contradicted" && shown !== "unsupported") ||
-    claim.check.unsupported?.word === "own-view"
-  )
-    return refused("none");
+  if (!change || !changeStands(claim)) return refused("none");
   const { text } = claim.sentence;
   const at = text.indexOf(change.replace);
   if (claim.check.text !== text || at < 0 || at !== text.lastIndexOf(change.replace))

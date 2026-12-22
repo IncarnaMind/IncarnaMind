@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID } from "../src/core/api";
@@ -25,6 +25,7 @@ import {
   setWindowSize,
 } from "./app";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 
 /*
  * UI audit fixes for the Document viewer (4.1, 4.2, 4.3, 4.4) and new-window focus (12.1).
@@ -116,11 +117,7 @@ test.beforeEach(async () => {
       `@echo off\r\n"${process.execPath}" "${fakeClaude}" %*\r\n`,
     );
   } else {
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${fakeClaude}" "$@"\n`,
-    );
-    await chmod(join(bin, "claude"), 0o755);
+    await installProgram(programAt(bin, "claude"), fakeClaude);
   }
 });
 
@@ -388,10 +385,6 @@ for (const cfg of MATRIX) {
 }
 
 test("new window puts focus on Home's first control: composer when AI is set up, first start action otherwise (12.1)", async () => {
-  test.skip(
-    process.platform === "win32",
-    "The stand-in for Claude Code uses a POSIX shell script.",
-  );
   test.setTimeout(120_000);
 
   // Case 1: No AI set up -> focus lands on the first start action (Add Documents...).
@@ -426,7 +419,7 @@ test("new window puts focus on Home's first control: composer when AI is set up,
   await claudeCodeInHome(home);
   const { app, window: win1 } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: {
       ...NO_FOCUS,
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),

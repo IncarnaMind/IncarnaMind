@@ -4,8 +4,10 @@
  * the marks beside its text say what a Note's would.
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
+import { claimHeadStateKey } from "../../shared/claimReason";
+import type { MessageKey } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
 import {
   type ReferenceAnswers,
@@ -17,12 +19,12 @@ import {
 import type { ListedReference } from "../../shared/referenceList";
 import { INLINE_NODE } from "../../shared/sentences";
 import { readVerification, type Verification } from "../../shared/verification";
-import type { ShownClaim } from "./editor/claimChecks";
+import { claimWash, markOf, markShown, type ShownClaim } from "./editor/claimChecks";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { listBlocksOf } from "./editor/referenceBlocks";
 import { referencesLeftOutOf } from "./editor/referencesLeftOut";
 import { checkedRowCells } from "./editor/rowResults";
-import { type CheckedItem, useCheckDoc } from "./fileCheckStore";
+import { type CheckedItem, checkDocTook, useCheckDoc } from "./fileCheckStore";
 import {
   type CheckContext,
   evaluateCheck,
@@ -31,9 +33,16 @@ import {
 } from "./replyDoc";
 import { useAppStore } from "./store";
 import { useKeptInsideOf } from "./turnWall";
+import { CitedAreaContext } from "./viewer/citedArea";
 
 /** How a sentence's result is drawn beside the file's text. */
-export type FileMarkState = "supported" | "look" | "contradicted" | "checking" | "not-checked";
+export type FileMarkState =
+  | "supported"
+  | "look"
+  | "contradicted"
+  | "own-view"
+  | "checking"
+  | "not-checked";
 
 export interface FileCheckMark {
   checkId: string;
@@ -46,6 +55,12 @@ export interface FileCheckMark {
   state: FileMarkState;
   /** The page, slide or sheet page the sentence came from; null where the file has none. */
   page: number | null;
+  /** What its card is headed with. */
+  heading: MessageKey;
+  /** Shown only with every result shown (`markShown`). */
+  quiet: boolean;
+  /** The wash behind its words with every result shown (`claimWash`). */
+  wash: string | null;
 }
 
 export interface FileCheckView {
@@ -72,6 +87,7 @@ const markStateOf = (claim: ShownClaim): FileMarkState => {
     case "checking":
       return "checking";
     case "own-view":
+      return "own-view";
     case "not-checked":
       return "not-checked";
     default:
@@ -102,6 +118,9 @@ export function fileCheckMarks(
         ...(row !== undefined && { row }),
         state,
         page,
+        heading: claimHeadStateKey(claim.shown, claim.check, 0, markOf(claim)),
+        quiet: !markShown(claim, false),
+        wash: claimWash(claim.shown, claim.check, true),
       };
     });
 }
@@ -217,11 +236,34 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
   }
 }
 
+const readings = new WeakMap<CheckDoc, { context: CheckContext; view: FileCheckView }>();
+
+/**
+ * `checkDoc` read once for every place that shows it, as the Check button and the marks on a sheet
+ * do: a large workbook's reading holds the window for the better part of a second (#4972).
+ */
+function readingFor(checkDoc: CheckDoc, context: CheckContext): FileCheckView {
+  const known = readings.get(checkDoc);
+  if (
+    known &&
+    known.context.documents === context.documents &&
+    known.context.keptCitationTexts === context.keptCitationTexts &&
+    known.context.folderId === context.folderId &&
+    known.context.keptInside === context.keptInside
+  )
+    return known.view;
+  const began = performance.now();
+  const view = evaluateFileCheck(checkDoc, context);
+  checkDocTook(checkDoc, performance.now() - began);
+  readings.set(checkDoc, { context, view });
+  return view;
+}
+
 /**
  * A version of a file's or a Canvas's check as it is now, read again whenever it changes; null
  * while it is read, and when the version was never checked. `folderId`: where it reads from.
  */
-function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView | null {
+function useCheckView(item: CheckedItem | null, folderId: string | null): FileCheckView | null {
   const checkDoc = useCheckDoc(item);
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
@@ -232,12 +274,15 @@ function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView
     () =>
       checkDoc === null
         ? null
-        : evaluateFileCheck(checkDoc, { documents, keptCitationTexts, folderId, keptInside }),
+        : readingFor(checkDoc, { documents, keptCitationTexts, folderId, keptInside }),
     [checkDoc, documents, keptCitationTexts, folderId, keptInside],
   );
 }
 
-/** A file's check: `contentHash`, the version shown; null, the current one. */
+/**
+ * A file's check: `contentHash`, the version shown; null, the current one. None in the picture
+ * taken of a cited page, which holds the page as the file has it (#133).
+ */
 export function useFileCheck(documentId: string, contentHash: string | null): FileCheckView | null {
   const folderId = useAppStore(
     (state) =>
@@ -249,8 +294,11 @@ export function useFileCheck(documentId: string, contentHash: string | null): Fi
       : null,
   );
   const version = contentHash ?? currentHash;
+  const pictured = useContext(CitedAreaContext) !== null;
   return useCheckView(
-    { kind: "file", documentId, ...(version !== null && { contentHash: version }) },
+    pictured
+      ? null
+      : { kind: "file", documentId, ...(version !== null && { contentHash: version }) },
     folderId,
   );
 }

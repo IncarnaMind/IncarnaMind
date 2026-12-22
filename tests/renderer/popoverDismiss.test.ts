@@ -71,6 +71,7 @@ Object.assign(view.HTMLElement.prototype, {
 });
 
 const { Popover } = await import("../../src/renderer/src/editor/Popover");
+const { pointerMayAsk } = await import("../../src/renderer/src/editor/pointerRest");
 
 const rect = (): DOMRect =>
   ({
@@ -125,9 +126,11 @@ describe("Popover outside-press and Escape dismissal (#4309)", () => {
 
       pressEscape(outside, { isComposing: true });
       expect(dismissed).toEqual(["outside"]);
+      expect(pointerMayAsk()).toBe(true);
 
       pressEscape(outside);
       expect(dismissed).toEqual(["outside", "escape"]);
+      expect(pointerMayAsk()).toBe(false);
     } finally {
       await act(async () => root.unmount());
       anchor.remove();

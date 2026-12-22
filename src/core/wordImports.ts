@@ -73,6 +73,7 @@ import {
   type WordReview,
 } from "./documents/formats/docxPackage";
 import { ExtractionError } from "./documents/formats/errors";
+import { closedControlsIn, closedToResume } from "./documents/formats/wordControls";
 import { packageSizeError } from "./documents/formats/zip";
 import { InvalidInputError, isRecord, MindReadOnlyError, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
@@ -222,6 +223,11 @@ export function createWordImports(options: WordImportsOptions) {
   const writers = new Map<string, Promise<boolean>>();
   /** Each import going on, resumed ones from before their package is read: whether it wrote every Block. */
   const going = new Map<string, Promise<boolean>>();
+  /** A Note's package read again, as the Note has it. */
+  const readFor = async (mindId: string, bytes: Uint8Array, closedIn = closedControlsIn) => {
+    const pkg = await openWordPackage(bytes);
+    return readWordDocument(pkg, await reviewOf(pkg), content.peek(mindId, closedIn));
+  };
   const restoreCitations = (document: WordDocument, bytes: Uint8Array, mindId: string) =>
     restoreCheckedCitations(document, bytes, db, log, {
       mayRead: (documentId) => options.mayRead(mindId, documentId),
@@ -615,8 +621,7 @@ export function createWordImports(options: WordImportsOptions) {
       for (const { mind_id: mindId, sha256 } of unfinished) {
         const resumed = (async () => {
           const bytes = await readFile(packagePath(sha256));
-          const pkg = await openWordPackage(bytes);
-          const wordDoc = await readWordDocument(pkg, await reviewOf(pkg));
+          const wordDoc = await readFor(mindId, bytes, closedToResume);
           const citations = await restoreCitations(wordDoc, bytes, mindId);
           const { structure } = wordDoc;
           const { done, origin } = content.peek(mindId, (blocks) => ({
@@ -749,8 +754,7 @@ export function createWordImports(options: WordImportsOptions) {
             log.info("word.look.packageMissing", { mindId });
             continue;
           }
-          const pkg = await openWordPackage(bytes);
-          const { structure } = await readWordDocument(pkg, await reviewOf(pkg));
+          const { structure } = await readFor(mindId, bytes);
           if (closed) return;
           const wasLoaded = content.isLoaded(mindId);
           let plan: LookPlan | null;
@@ -819,8 +823,7 @@ export function createWordImports(options: WordImportsOptions) {
           log.info("word.parts.packageMissing", { mindId });
           return;
         }
-        const pkg = await openWordPackage(bytes);
-        const { structure } = await readWordDocument(pkg, await reviewOf(pkg));
+        const { structure } = await readFor(mindId, bytes);
         const converted = content.edit(mindId, (blocks) =>
           blocks.doc ? convertWordParts(blocks.doc, blocks, structure) : null,
         );

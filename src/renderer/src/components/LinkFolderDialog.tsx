@@ -152,7 +152,7 @@ function PreviewFacts({ preview }: { preview: LinkedFolderPreview }) {
   const merged = preview.containsLinkedFolderIds.map(nameOf).filter((name) => name !== "");
   const { onlineOnly, estimatedSeconds } = preview;
   return (
-    <div className="flex flex-col border-y border-rule [&>*+*]:border-t [&>*+*]:border-rule">
+    <div className="flex flex-col border-y border-rule [&>:where(:not(:first-child))]:border-t [&>:where(:not(:first-child))]:border-rule">
       <p data-testid="link-folder-files" className={`py-2 ${factClass}`}>
         {preview.files === 0
           ? t("linkedFolders.preview.noFiles")

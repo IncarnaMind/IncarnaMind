@@ -16,9 +16,11 @@ import {
   foundElsewhere,
   supportedByOwnNotesOnly,
 } from "./claimChecks";
+import { onlyNamesASlide } from "./deckTitles";
 import { ANALYSIS_REASONS } from "./figureChecks";
 import { sentenceKey } from "./mindCheck";
 import { isClaim } from "./sentences";
+import type { UnreadPlace } from "./unreadPlaces";
 
 /**
  * Where each part's sentences or Citations are, top to bottom: its count is
@@ -49,6 +51,8 @@ export interface NoteHealth {
   unsupported: number[];
   contradicted: number[];
   toCheck: number[];
+  /** The headings among it that claim nothing: a deck's own titles are left out (`deckTitles.ts`). */
+  titles?: number[];
   failed: number[];
   /** The failed checks running again cannot settle: a Citation kept inside another Folder. */
   uncheckable: number[];
@@ -91,6 +95,8 @@ export interface NoteHealth {
   unchecked: number[];
   /** Sentences a check judged "nothing to check" that still sit in the Note (#4278). */
   skipped: number;
+  /** What no check reads though it says something (#4978); none when left out. */
+  unreadPlaces?: readonly UnreadPlace[];
 }
 
 /** A check that landed a verdict: an edit of its sentence is a re-check, not an upgrade of one that never ran. */
@@ -120,6 +126,8 @@ export interface CountedSentence {
   }[];
   /** It is in a table cell. */
   inTable: boolean;
+  /** It is a heading, which a slide's own title is in its deck's check. */
+  heading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
@@ -168,6 +176,7 @@ export function countSentence(
     claim,
     citations,
     inTable: table,
+    heading,
     state,
     kind,
     inUncheckedBlock,
@@ -220,6 +229,7 @@ export function countSentence(
     health.checkable++;
     lookFor(true);
     health.toCheck.push(from);
+    if (heading && onlyNamesASlide(state, text)) health.titles = [...(health.titles ?? []), from];
     const cantSettle =
       (claim !== null && cantBeChecked(claim.shown)) ||
       (claim?.shown.state === "not-checked" && ANALYSIS_REASONS.has(claim.shown.reason));

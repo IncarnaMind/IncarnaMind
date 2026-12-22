@@ -38,13 +38,13 @@ const checked = (text: string, judgedWith?: ClaimCheckAttributes["judgedWith"]):
   ],
 });
 
-const paragraph = (content: JSONContent): JSONContent => ({
+const paragraph = (content: JSONContent | null): JSONContent => ({
   type: "paragraph",
-  content: [content],
+  ...(content && { content: [content] }),
 });
 const plain = (text: string): JSONContent => ({ type: "text", text });
 
-// protects=a table row a file's check found wrong is named whole in the request to fix it and on its card, not by its first cell alone, while a cell a Note's own check judged and a sentence in a box keep their own words (#4956, #4967); fails_when=the User's AI is asked to correct "Spring", a Note's cell is named by its row, or a sentence by all the text of its box
+// protects=a table row a file's check found wrong is named whole in the request to fix it and on its card, not by its first cell alone, while a cell a Note's own check judged and a sentence in a box keep their own words (#4956, #4967); fails_when=the User's AI is asked to correct "Spring", a Note's cell is named by its row, a sentence by all the text of its box, or a row ends in the bars of its empty cells
 test("a row a file's check judged is named whole, any other result by its own words", () => {
   const file = { file: "f1" } as NonNullable<ClaimCheckAttributes["judgedWith"]>;
   const doc = schema.nodeFromJSON({
@@ -54,7 +54,7 @@ test("a row a file's check judged is named whole, any other result by its own wo
       {
         type: "table",
         content: [
-          [checked("Spring", file), plain("120")],
+          [checked("Spring", file), plain("120"), null, null],
           [plain("Autumn"), checked("95")],
           [plain("Winter"), checked("80", file)],
         ].map((cells) => ({

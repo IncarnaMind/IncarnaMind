@@ -226,6 +226,37 @@ describe("tables on a page", () => {
     ]);
   });
 
+  test.each([
+    ["Table 2", " Budget"],
+    ["表2", "2025年预算与支出"],
+  ])("a caption close under the last row is no part of its label (%s)", (number, name) => {
+    const parts = textLayerParts([
+      ...line(700, [
+        ["Item", 72],
+        ["2025", 260, "right"],
+      ]),
+      ...line(686, [
+        ["Cash", 72],
+        ["3,820", 260, "right"],
+      ]),
+      ...line(672, [
+        ["Receivables", 72],
+        ["2,610", 260, "right"],
+      ]),
+      ...line(658, [
+        ["Total", 72],
+        ["6,430", 260, "right"],
+      ]),
+      ...line(645, [
+        [number, 72],
+        [name, 72 + (number.length + 2) * CHARACTER],
+      ]),
+    ]);
+    expect(parts?.map((part) => part.kind)).toEqual(["table", "text"]);
+    const [table] = parts ?? [];
+    expect(table?.kind === "table" && table.grid.rows.at(-1)?.cells).toEqual(["Total", "6,430"]);
+  });
+
   test("two columns of prose, or references set in columns, are no table", () => {
     const prose = [0, 1, 2, 3].flatMap((row) =>
       line(700 - row * 14, [

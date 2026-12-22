@@ -7,26 +7,31 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
+import { useChecks } from "../checks";
 import { buttonStyle } from "../components/ui";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
+import { useCardPlace } from "../editor/checkPlace";
 import { type CardNeedsAi, type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
+import { UnreadPlacesRow } from "../editor/UnreadPlacesRow";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
 import type { FileCheckView } from "../fileCheck";
 import {
   type CheckedItem,
   readCheckDocNow,
+  readWaitingCheckDoc,
   useCheckDocUnreadable,
   useItemTarget,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
 import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
 import { dismissItemOutcome, itemKey, stopItemCheck, useItemChecks } from "../itemCheck";
+import { differsOf } from "../noteState";
 import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
 import { claudeSignIn } from "./claudeSignIn";
@@ -81,6 +86,13 @@ export function ItemCheckButton({
   });
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
+  const tab = useCardPlace(targetId ?? key);
+  const sentenceCard = useChecks((state) => state.openClaim[tab] ?? null);
+  const cardOpen = open ? key : sentenceCard;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read each time another card opens, not for each new object of the same item
+  useEffect(() => {
+    if (cardOpen !== null) readWaitingCheckDoc(versionedItem);
+  }, [cardOpen]);
   const [retryingRead, setRetryingRead] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const lastShown = useRef<{ row: CheckRow; place: number } | null>(null);
@@ -126,6 +138,7 @@ export function ItemCheckButton({
       hasCheckDoc: file !== null,
       referenceCount: file?.references.length ?? 0,
       referencesLeftOut: file?.referencesLeftOut ?? 0,
+      unreadPlaces: evaluation?.health.unreadPlaces ?? [],
       running: progress,
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
       outcome,
@@ -318,6 +331,7 @@ export function ItemCheckButton({
             stage={stage}
             more={!running && more ? more(() => setOpen(false)) : undefined}
             rows={health && !unreadable ? checkRows(health) : []}
+            formulasToLook={unreadable ? 0 : differsOf(file?.verification ?? null)}
             neutralCount={listKind === "workbook"}
             onRow={listKind ? null : goToNext}
             canGo={(places) => places.some((place) => markAt(place) !== undefined)}
@@ -325,6 +339,15 @@ export function ItemCheckButton({
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
             onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
           >
+            {!unreadable && !running && health?.unreadPlaces && (
+              <div className="check-rows">
+                <UnreadPlacesRow
+                  places={health.unreadPlaces}
+                  testId="file-unread-places"
+                  onShow={({ words }) => shownAt(null, words)}
+                />
+              </div>
+            )}
             {!unreadable && note}
             {!unreadable && file && file.referencesLeftOut > 0 && (
               <p data-testid="file-check-references-left-out" className="check-card-note">
@@ -334,7 +357,13 @@ export function ItemCheckButton({
               </p>
             )}
             {!unreadable && listKind && file && (
-              <FileCheckList kind={listKind} file={file} everyResult={everyResult} goTo={shownAt} />
+              <FileCheckList
+                kind={listKind}
+                file={file}
+                everyResult={everyResult}
+                goTo={shownAt}
+                onShown={() => setOpen(false)}
+              />
             )}
             {!unreadable && file && !running && (
               <FileAskAll

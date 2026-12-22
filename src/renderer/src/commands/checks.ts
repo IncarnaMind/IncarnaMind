@@ -12,6 +12,7 @@ import {
 } from "../checks";
 import { chooseCitationIn, requestCitationPicker } from "../citationPick";
 import { applyCorrection, correctionAt } from "../correctionFixes";
+import { cuttableSentenceAt, offersCut } from "../cutPart";
 import { type ShownClaim, shownClaims } from "../editor/claimChecks";
 import { selectionForEdit } from "../editor/editSelection";
 import { checkOpinion, opinionAt } from "../editor/opinionChecks";
@@ -35,7 +36,6 @@ import {
   searchAllDocuments,
   searchedLess,
   sentenceOf,
-  uncoveredOf,
   unsupportedAt,
 } from "../unsupportedFixes";
 import { noteHandle } from "./handles";
@@ -108,8 +108,8 @@ const withNothingBacking = () => withUnsupported() ?? withNotFound();
 const withKeepable = () => withNothingBacking() ?? withContradicted();
 
 // A Mind made to verify someone else's document keeps their words.
-function withCuttable() {
-  const at = withNotFound();
+function withCuttable(find = notFoundAt) {
+  const at = withClaim(find);
   return at && verificationOf(at.doc) === null ? at : null;
 }
 
@@ -253,7 +253,7 @@ export const checkCommands: readonly Command[] = [
     reversible: true,
     when: () => {
       const at = withUnsupported();
-      return at !== null && uncoveredOf(at.claim) !== null;
+      return at !== null && offersCut(at.editor, at.claim);
     },
     run() {
       const at = withUnsupported();
@@ -300,9 +300,9 @@ export const checkCommands: readonly Command[] = [
     keywords: ["claim.cutSentence.keywords"],
     group: "main",
     reversible: true,
-    when: () => withCuttable() !== null,
+    when: () => withCuttable(cuttableSentenceAt) !== null,
     run() {
-      const at = withCuttable();
+      const at = withCuttable(cuttableSentenceAt);
       if (at) cutSentence(at.editor, at.claim);
     },
   },

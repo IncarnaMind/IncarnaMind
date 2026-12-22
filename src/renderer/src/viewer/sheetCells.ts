@@ -1,0 +1,161 @@
+/** Where a workbook's check marks its cells, and what shows of one (#4972): read by `sheetCheck.tsx`. */
+import { cellIndex } from "../../../core/documents/formats/sheetLayout";
+import type { MessageKey } from "../../../shared/i18n";
+import { parseCellRef } from "../../../shared/units";
+import type { FileCheckView, FileMarkState } from "../fileCheck";
+import type { FormulaResult } from "./formulaResults";
+import type { Axis } from "./sheetGeometry";
+import type { Merge } from "./sheetModel";
+
+export interface CellMark {
+  /** The result whose card it opens. */
+  checkId: string;
+  state: FileMarkState;
+  wash: string | null;
+  /** What it says, on hover and to a screen reader. */
+  label: string;
+}
+
+export interface CellPlace {
+  sheet: string;
+  row: number;
+  column: number;
+}
+
+/** A cell by the address its check keeps, `Budget!B7`; a sheet's name can hold a "!" itself. */
+export function placeOfAddress(address: string): CellPlace | null {
+  const split = address.lastIndexOf("!");
+  const ref = parseCellRef(address.slice(split + 1));
+  return split < 0 || !ref
+    ? null
+    : { sheet: address.slice(0, split), row: ref.row, column: ref.column };
+}
+
+/** What each cell shows, by sheet and `cellIndex`. */
+export type CellMarks = ReadonlyMap<string, ReadonlyMap<number, CellMark>>;
+
+const RANK: Readonly<Record<FileMarkState, number>> = {
+  contradicted: 0,
+  look: 1,
+  checking: 2,
+  "not-checked": 3,
+  "own-view": 4,
+  supported: 5,
+};
+
+/**
+ * The marks of `file` on a workbook's cells: one a cell, the one that most needs a look; and every
+ * result that has a cell, in the order of the sheets, for Next.
+ */
+export function cellMarksOf(
+  file: FileCheckView,
+  everyResult: boolean,
+  label: (heading: MessageKey) => string,
+  formulas: readonly FormulaResult[],
+): {
+  marks: CellMarks;
+  cells: ReadonlyMap<string, CellPlace>;
+  results: readonly { checkId: string; state: FileMarkState }[];
+} {
+  const marks = new Map<string, Map<number, CellMark>>();
+  const cells = new Map<string, CellPlace>();
+  const workbook = file.verification?.workbook;
+  const add = (at: CellPlace, mark: CellMark) => {
+    const sheet = marks.get(at.sheet) ?? new Map<number, CellMark>();
+    marks.set(at.sheet, sheet);
+    const index = cellIndex(at.row, at.column);
+    const held = sheet.get(index);
+    if (!held || RANK[mark.state] < RANK[held.state]) sheet.set(index, mark);
+  };
+  for (const mark of file.marks) {
+    const address = mark.blockId === null ? undefined : workbook?.cells?.[mark.blockId];
+    const at = address === undefined ? null : placeOfAddress(address);
+    if (!at) continue;
+    cells.set(mark.checkId, at);
+    if (mark.quiet && !everyResult) continue;
+    add(at, {
+      checkId: mark.checkId,
+      state: mark.state,
+      wash: mark.wash === "worked-out" && !everyResult ? null : mark.wash,
+      label: label(mark.heading),
+    });
+  }
+  for (const { checkId, address, state, text } of formulas) {
+    const at = placeOfAddress(address);
+    if (!at) continue;
+    cells.set(checkId, at);
+    add(at, {
+      checkId,
+      state,
+      wash: state === "contradicted" ? "contradicted" : "unsupported",
+      label: text,
+    });
+  }
+  const results = [...file.marks, ...formulas]
+    .flatMap(({ checkId, state, page }) => {
+      const at = cells.get(checkId);
+      return at ? [{ checkId, state, page: page ?? 0, at }] : [];
+    })
+    .sort((a, b) => a.page - b.page || a.at.row - b.at.row || a.at.column - b.at.column);
+  return { marks, cells, results };
+}
+
+interface Axes {
+  rows: Axis;
+  columns: Axis;
+}
+
+/** `index`, or the nearest one shown where it is hidden: the next, else the one before. */
+function nearestShown(axis: Axis, index: number): number {
+  for (let at = index; at <= axis.last; at++) if (axis.size(at) > 0) return at;
+  for (let at = index; at >= axis.first; at--) if (axis.size(at) > 0) return at;
+  return index;
+}
+
+function span(
+  axis: Axis,
+  from: number,
+  to: number,
+  frozen: number,
+  scroll: { at: number; size: number; header: number },
+): { start: number; size: number } | null {
+  const held = scroll.at + scroll.header;
+  const start = axis.start(from);
+  const end = axis.start(Math.min(to, axis.last) + 1);
+  // A frozen one stays where it is as the rest scrolls under it.
+  if (from < axis.first + frozen) return { start: held + start, size: end - start };
+  const first = Math.max(scroll.header + start, held + axis.start(axis.first + frozen));
+  const last = Math.min(scroll.header + end, scroll.at + scroll.size);
+  return last > first ? { start: first, size: last - first } : null;
+}
+
+/** What shows of a cell, in the grid's own pixels; null while it is scrolled away. */
+export function cellBox(
+  at: { row: number; column: number },
+  merge: Merge | undefined,
+  { rows, columns }: Axes,
+  frozen: { rows: number; columns: number },
+  view: { top: number; left: number; width: number; height: number },
+  headers: { width: number; height: number },
+): { top: number; left: number; width: number; height: number } | null {
+  const size = (axis: Axis, from: number, to: number) =>
+    axis.start(Math.min(to, axis.last) + 1) - axis.start(from);
+  const extent = (axis: Axis, from: number, to: number) => {
+    if (size(axis, from, to) > 0) return { from, to };
+    const shown = nearestShown(axis, from);
+    return { from: shown, to: shown };
+  };
+  const down = extent(rows, merge?.top ?? at.row, merge?.bottom ?? at.row);
+  const across = extent(columns, merge?.left ?? at.column, merge?.right ?? at.column);
+  const y = span(rows, down.from, down.to, frozen.rows, {
+    at: view.top,
+    size: view.height,
+    header: headers.height,
+  });
+  const x = span(columns, across.from, across.to, frozen.columns, {
+    at: view.left,
+    size: view.width,
+    header: headers.width,
+  });
+  return x && y ? { top: y.start, left: x.start, height: y.size, width: x.size } : null;
+}

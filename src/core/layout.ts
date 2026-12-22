@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { documentOpensOver } from "../shared/documentPlace";
 import { MOST_QUOTES_AT_ONCE } from "../shared/documentViewer";
 import { findOpenTab, firstOfOneTabEach, oneTabEach, sameTabItem } from "../shared/layoutReveal";
 import { parseCitedArea, parseLocation } from "../shared/locations";
@@ -448,7 +449,6 @@ function readSavedLayout(value: unknown): Layout | null {
 // The changes.
 
 const sameItem = sameTabItem;
-const findOpen = findOpenTab;
 
 function emptyLayout(newId: () => string): Layout {
   const group: LayoutGroup = { id: newId(), tabs: [], activeTabId: null, width: 1 };
@@ -628,7 +628,7 @@ function open(
   const shown = from.tabs.find((tab) => tab.id === from.activeTabId);
   // The Library and Home have one tab per window; anything else is revealed wherever it is
   // open, and only a tab asked for in a group (Open in a new tab) can be a second one.
-  const found = where.in !== "group" || oneTabEach(item) ? findOpen(layout, item) : null;
+  const found = where.in !== "group" || oneTabEach(item) ? findOpenTab(layout, item) : null;
   // Showing a Document that is behind the Mind in the group it is opened from would replace
   // the Mind in view: its tab moves to the group a new tab would open in.
   const behindMind =
@@ -654,7 +654,7 @@ function open(
   } else if (where.in === "side") {
     target = side(from);
   } else if (where.in === "beside") {
-    target = shown?.item.kind === "document" ? from : side(from);
+    target = documentOpensOver(shown?.item) ? from : side(from);
   } else {
     target = from;
   }
@@ -834,7 +834,7 @@ class WindowState {
     const { tab, index } = closed;
     // Opened again since it closed: that tab is shown, not a second one. The
     // Library and Home have one tab per window; anything else one per group.
-    const single = oneTabEach(tab.item) ? findOpen(layout, tab.item) : null;
+    const single = oneTabEach(tab.item) ? findOpenTab(layout, tab.item) : null;
     if (single) {
       show(layout, single.group, single.tab, true);
       return;

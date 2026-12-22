@@ -28,6 +28,7 @@ import { mindScopeIn } from "../../../shared/mindScope";
 import { setTextOrigin } from "../../../shared/textOrigins";
 import {
   type FormulaDifference,
+  type FormulaLeftOut,
   isVerifiedBlock,
   readVerification,
   type Verification,
@@ -44,7 +45,6 @@ import {
   parseWorkbookSkipKey,
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
-  resolveWorkbookBasisForCarry,
   resolveWorkbookBasisWithActiveSkips,
   workbookItemKey,
 } from "../../../shared/workbookTable";
@@ -70,10 +70,13 @@ import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
 import { recordChanges, recordSources } from "../../wordImports";
+import { leftOutOfTotals } from "../../workbooks/leftOut";
 import type { WorkbookSheet } from "../../workbooks/model";
 import { cellName } from "../../workbooks/parse";
+import { WorkbookEngine } from "../../workbooks/recalculate";
 import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
+import { carryChecks } from "./carryChecks";
 import { checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
 import { fileCheckIdOf } from "./fileChecks";
@@ -112,7 +115,6 @@ import {
   type VerifyUnitsOptions,
 } from "./verifyUnits";
 import {
-  cellBlockId,
   checkFormulas,
   type FormulaCheck,
   parseRange,
@@ -124,11 +126,10 @@ import {
   type TableRow,
   workbookOf,
 } from "./verifyWorkbook";
+import { cellBlockIds } from "./workbookCellIds";
+import { formulasToLookAt } from "./workbookFormulas";
 
 export type { MakeFileCheckInput, MakeFileCheckResult } from "./verifyUnits";
-
-/** A result a check landed, which a later version of the file may keep. */
-const LANDED = new Set(["supported", "unsupported", "contradicted"]);
 
 /** What an unasked check is given (#3412). */
 export interface UnaskedOptions {
@@ -765,10 +766,12 @@ export function createVerify(options: VerifyOptions) {
     if (shapes.length === 0) return { ok: false, reason: "no-text" };
 
     const checked: { sheet: WorkbookSheet; formulas: FormulaCheck; table: SheetTable }[] = [];
+    const engine = new WorkbookEngine(model);
     for (const { sheet } of shapes) {
-      const formulas = await checkFormulas(model, sheet, range);
+      const formulas = await checkFormulas(engine, sheet, range);
       checked.push({ sheet, formulas, table: sheetTable(sheet, range, formulas.worked) });
     }
+    const leftOut = leftOutOfTotals(engine);
     if (options.document(document.id).contentHash !== expectedHash) {
       return VERSION_CHANGED_UNREADABLE;
     }
@@ -792,19 +795,19 @@ export function createVerify(options: VerifyOptions) {
       const typedBlocks: string[] = [];
       const cells: Record<string, string> = {};
       const differs: FormulaDifference[] = [];
+      const leavesOut: FormulaLeftOut[] = [];
       for (const { sheet, formulas, table } of checked) {
         const page = units.find((unit) => unit.label?.sheet === sheet.name)?.page ?? 1;
         sheetTexts[String(page)] = sheetText(sheet, range, formulas.worked);
-        const elements = [
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [
-              { type: "text", text: range ? `${sheet.name}!${rangeName(range)}` : sheet.name },
-            ],
-          },
-          table.node,
-        ].map((node) => createElement(node));
+        const heading = createElement({
+          type: "heading",
+          attrs: { level: 2 },
+          content: [
+            { type: "text", text: range ? `${sheet.name}!${rangeName(range)}` : sheet.name },
+          ],
+        });
+        const grid = createElement(table.node);
+        const elements = [heading, grid];
         blocks.insert(blocks.length, elements);
         for (const element of elements) {
           for (const each of [element, ...element.createTreeWalker(() => true)]) {
@@ -812,54 +815,37 @@ export function createVerify(options: VerifyOptions) {
             if (typeof id === "string") pages[id] = page;
           }
         }
-        const grid = elements[1];
+        const ids = cellBlockIds(grid, table);
         const idsOf = (pick: (row: TableRow) => number[]) =>
           table.rows.flatMap((row, at) =>
             pick(row).flatMap((column) => {
-              const id = grid && cellBlockId(grid, table, at, column);
+              const id = ids.cell(at, column);
               return id ? [id] : [];
             }),
           );
         formulaBlocks.push(...idsOf((row) => row.formulas));
         typedBlocks.push(...idsOf((row) => row.typed));
-        if (grid && table.headed && table.headerRow !== undefined) {
-          const headerRowEl = grid.toArray()[table.headerRowIndex ?? 0];
-          if (headerRowEl instanceof Y.XmlElement) {
-            const excelRow = table.headerRow;
-            table.columns.forEach((column, colIndex) => {
-              const cellEl = headerRowEl.toArray()[colIndex];
-              const para = cellEl instanceof Y.XmlElement ? cellEl.toArray()[0] : null;
-              const id =
-                para instanceof Y.XmlElement ? para.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-              if (typeof id === "string") cells[id] = `${sheet.name}!${cellName(excelRow, column)}`;
-            });
-          }
+        if (table.headed && table.headerRow !== undefined) {
+          const excelRow = table.headerRow;
+          table.columns.forEach((column, colIndex) => {
+            const id = ids.heading(colIndex);
+            if (id) cells[id] = `${sheet.name}!${cellName(excelRow, column)}`;
+          });
         }
         table.rows.forEach((row, at) => {
           table.columns.forEach((column, colIndex) => {
-            const id = grid && cellBlockId(grid, table, at, colIndex);
+            const id = ids.cell(at, colIndex);
             if (id) cells[id] = `${sheet.name}!${cellName(row.row, column)}`;
           });
         });
-        for (const each of formulas.differs) {
-          const id =
-            grid &&
-            cellBlockId(
-              grid,
-              table,
-              table.rows.findIndex((row) => row.row === each.row),
-              table.columns.indexOf(each.column),
-            );
-          const cell = cellName(each.row, each.column);
-          if (id) {
-            differs.push({
-              blockId: id,
-              cell: chosen.allSheets ? `${sheet.name}!${cell}` : cell,
-              saved: each.saved,
-              worked: each.worked,
-            });
-          }
-        }
+        const toLookAt = formulasToLookAt(
+          ids.cell,
+          { sheet, table, formulas },
+          leftOut,
+          chosen.allSheets,
+        );
+        differs.push(...toLookAt.differs);
+        leavesOut.push(...toLookAt.leftOut);
       }
       setTextOrigin(doc, Object.keys(pages), "checked-document");
       const sum = (pick: (formulas: FormulaCheck) => number) =>
@@ -880,98 +866,12 @@ export function createVerify(options: VerifyOptions) {
           unsaved: sum((formulas) => formulas.unsaved),
           unchecked: sum((formulas) => formulas.unchecked),
           differs,
+          ...(leavesOut.length > 0 && { leftOut: leavesOut }),
         },
         ...(Object.keys(sheetTexts).length > 0 && { sheets: sheetTexts }),
       });
     });
     return { ok: true, targetId, documentId: document.id };
-  }
-
-  /**
-   * Copies the results of `fromMindId`'s checked lines onto the same lines of `toMindId`, a later
-   * version of the same file (#3412). A result goes only to a line whose claim and what frames it
-   * read as what the result stands on, as the result keeps it (`standsOn`): a table row with its
-   * headings, caption and section label, a deck's line with its slide, a line with what frames it
-   * in the Note. One whose heading changed ("2025" to "2026") since, in either Note, is checked
-   * again. Whether each result still stands is the check's to decide (`readingOf`), as it decides
-   * for Check this Note. Returns how many took one.
-   */
-  function carryChecks(fromMindId: string, toMindId: string): number {
-    const landed = content.read(fromMindId, (blocks) => {
-      const byJudged = new Map<string, ClaimCheckAttributes[]>();
-      const seen = new Set<string>();
-      for (const { check } of markedSentences(blocks)) {
-        const judged = check.judgedWith?.file;
-        if (seen.has(check.id) || !judged || !LANDED.has(check.state)) continue;
-        seen.add(check.id);
-        byJudged.set(judged, [...(byJudged.get(judged) ?? []), check]);
-      }
-      return byJudged;
-    });
-    const fromVer = content.readSettings(fromMindId, readVerification);
-    const fromCheck = content.readSettings(fromMindId, readMindCheck);
-    const fromSkippedByCell = new Map<string, Set<string>>();
-    if (fromVer && isPerCellWorkbook(fromVer) && fromCheck?.skipped?.length) {
-      const fromCells = fromVer.workbook?.cells;
-      for (const entry of fromCheck.skipped) {
-        const parsed = parseWorkbookSkipKey(entry);
-        const cellRef = parsed ? fromCells?.[parsed.blockId] : undefined;
-        // A skip kept by the rows it was read by carries, as a figure does, by its whole-sheet key
-        // kept beside it (#3986).
-        if (!parsed?.basisHash || !cellRef) continue;
-        const cellKey = `${cellRef}\u0000${parsed.sentenceIndex}`;
-        let set = fromSkippedByCell.get(cellKey);
-        if (!set) {
-          set = new Set();
-          fromSkippedByCell.set(cellKey, set);
-        }
-        set.add(parsed.basisHash);
-      }
-    }
-    const to = verificationOf(toMindId);
-    let carriedSkips: string[] = [];
-    const carried = content.edit(toMindId, (blocks) => {
-      const tableCache = createTableCache();
-      const resolvedTo = isPerCellWorkbook(to)
-        ? resolveWorkbookBasisForCarry(
-            workbookTablesFromBlocks(blocks, to),
-            to.sheets,
-            fromSkippedByCell,
-            importedSheetPages(to.pages),
-          )
-        : undefined;
-      if (resolvedTo) carriedSkips = [...resolvedTo.validSkipKeys];
-      const taken = new Map<string, number>();
-      let count = 0;
-      for (const sentence of everySentence(blocks, { headings: true })) {
-        const judged = judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
-        const at = taken.get(judged) ?? 0;
-        const check = landed.get(judged)?.[at];
-        if (!check) continue;
-        taken.set(judged, at + 1);
-        markSentence(sentence.element, sentence.from, sentence.to, {
-          ...check,
-          id: randomUUID(),
-        });
-        count++;
-      }
-      return count;
-    });
-    if (carriedSkips.length > 0) {
-      content.editSettings(toMindId, (settings) => {
-        const previous = readMindCheck(settings);
-        writeMindCheck(settings, {
-          at: previous?.at ?? fromCheck?.at ?? options.now().toISOString(),
-          sentences: previous?.sentences ?? carried,
-          stop: previous?.stop ?? null,
-          skipped: [...new Set([...(previous?.skipped ?? []), ...carriedSkips])],
-          unexamined: previous?.unexamined ?? [],
-          ...(previous?.unchecked && { unchecked: previous.unchecked }),
-          ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
-        });
-      });
-    }
-    return carried;
   }
 
   /**
@@ -1098,7 +998,7 @@ export function createVerify(options: VerifyOptions) {
   ): Promise<UnaskedCheck> {
     const { mindId } = request;
     // Carried only now that the check runs, which says whether each result still stands.
-    const carried = unasked.carryFrom ? carryChecks(unasked.carryFrom, mindId) : 0;
+    const carried = unasked.carryFrom ? carryChecks(options, unasked.carryFrom, mindId) : 0;
     return oneAtATime(request.requestId, mindId, (signal) =>
       verifyClaims(
         request,
@@ -1111,6 +1011,8 @@ export function createVerify(options: VerifyOptions) {
   }
 
   return {
+    carryChecks: (from: string, to: string) => carryChecks(options, from, to),
+
     /**
      * The check document of the Document's version now, its lines written in (#4170): a workbook
      * a sheet at a time, every other file read as pages.

@@ -158,6 +158,7 @@ import {
   marksASourceName,
   noteTextOf,
   recordCiteParagraphs,
+  recordPlaceOf,
   type SelectedSentence,
   selectedSentences,
   unmarkSourceNames,
@@ -1258,7 +1259,7 @@ export function createChecks(given: ChecksOptions) {
         ...checkText(sentence),
         cited: sentence.cited,
         recordClaim: noteTextOf(sentence),
-        place: { blockId: sentence.blockId, from: sentence.from },
+        place: recordPlaceOf(sentence),
         ...(previous && { previous }),
         ...((owner?.parts ?? physicalPrior?.parts) && {
           priorParts: owner?.parts ?? physicalPrior?.parts,

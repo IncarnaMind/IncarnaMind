@@ -5,7 +5,6 @@
  * holds a typed-in number and which a formula is read from the file's structure here, never from a
  * word; what a number means is the checking model's reading, row by row.
  */
-import * as Y from "yjs";
 import { columnName, parseCellRef, type UnitText } from "../../../shared/units";
 import {
   isOnlyWorkedOutRow,
@@ -17,7 +16,6 @@ import {
   type WorkbookRowCell,
   workbookCellSpans,
 } from "../../../shared/workbookTable";
-import { BLOCK_ID_ATTRIBUTE } from "../../api";
 
 export { isTyped } from "./workbookHeaderRow";
 
@@ -31,7 +29,7 @@ import {
   workbookModel,
 } from "../../workbooks/model";
 import type { CellRange } from "../../workbooks/parse";
-import { cellsIn, placeKey, recalculate, WorkbookEngine } from "../../workbooks/recalculate";
+import { cellsIn, placeKey, recalculate, type WorkbookEngine } from "../../workbooks/recalculate";
 import type { Scalar } from "../../workbooks/values";
 import { workedText } from "../../workbooks/worked";
 import type { NodeJSON } from "../blocks";
@@ -417,7 +415,7 @@ const shownValue = (value: unknown): string => {
  * one that differs is worked from the value worked out, so it is compared on its own formula.
  */
 export async function checkFormulas(
-  model: WorkbookModel,
+  engine: WorkbookEngine,
   sheet: WorkbookSheet,
   range: CellRange | null,
   signal?: AbortSignal,
@@ -426,7 +424,7 @@ export async function checkFormulas(
   const worked = new Map<number, WorkedCell>();
   if (cells.length === 0) return { checked: 0, unsaved: 0, unchecked: 0, differs: [], worked };
   const keys = cells.map((cell) => placeKey(sheet, cell.row, cell.column));
-  const run = await recalculate(new WorkbookEngine(model), keys, {
+  const run = await recalculate(engine, keys, {
     fromWorked: true,
     ...(signal && { signal }),
   });
@@ -451,28 +449,9 @@ export async function checkFormulas(
     else if (result.problem.kind === "no-saved-value" && result.worked !== undefined)
       worked.set(cellIndex(cell.row, cell.column), {
         value: result.worked,
-        shown: workedText(result.worked, cell.format, model.date1904),
+        shown: workedText(result.worked, cell.format, engine.model.date1904),
       });
     else unchecked++;
   }
   return { checked, unsaved: worked.size, unchecked, differs, worked };
-}
-
-const paragraphIdOf = (cell: unknown): string | null => {
-  const paragraph = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
-  const id = paragraph instanceof Y.XmlElement ? paragraph.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-  return typeof id === "string" ? id : null;
-};
-
-/** The paragraph of a cell of the table as made into Blocks: `row` and `column` count from the table's data rows and columns. */
-export function cellBlockId(
-  element: Y.XmlElement,
-  table: SheetTable,
-  row: number,
-  column: number,
-): string | null {
-  const headerIdx = table.headed ? (table.headerRowIndex ?? 0) : -1;
-  const nodeRow = headerIdx >= 0 && row >= headerIdx ? row + 1 : row;
-  const at = element.toArray()[nodeRow];
-  return at instanceof Y.XmlElement ? paragraphIdOf(at.toArray()[column]) : null;
 }

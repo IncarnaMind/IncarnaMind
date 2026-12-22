@@ -73,9 +73,12 @@ export function setupAgentPrep(ctx: Stage29) {
   ): Omit<HandedMarks, "needLook"> & { needLook: (FoundClaim & { checkId: string })[] } {
     const say = (key: MessageKey, params?: MessageParams) =>
       translate(settings.get().language, key, params);
-    const kind = handedFiles.ofMind(mindId)?.file.kind;
+    const handed = handedFiles.ofMind(mindId)?.file.kind;
     return checkTargets.peek(mindId, (fragment) => {
       const verification = fragment.doc ? verificationOf(fragment.doc) : null;
+      // The User's own file, by what its check keeps of it.
+      const kind =
+        handed ?? (verification?.workbook ? "xlsx" : verification?.slides ? "pptx" : undefined);
       const pages = verification?.pages ?? {};
       // A workbook's tables each come under their sheet's name.
       const sheets = new Map<string, string>();
@@ -98,6 +101,18 @@ export function setupAgentPrep(ctx: Stage29) {
         title: checkTargets.title(mindId),
       });
       const liveDocs = documents.names();
+      // A wide sheet's row holds many results, and is read once for them all (#4972).
+      const rowTexts = new Map<Y.XmlElement, string>();
+      const textOfRow = (row: Y.XmlElement): string => {
+        const known = rowTexts.get(row);
+        if (known !== undefined) return known;
+        const text = row
+          .toArray()
+          .map((cell) => (cell instanceof Y.XmlElement ? textOfBlock(cell) : ""))
+          .join(" | ");
+        rowTexts.set(row, text);
+        return text;
+      };
       let supported = 0;
       let checking = 0;
       let judged = 0;
@@ -129,6 +144,7 @@ export function setupAgentPrep(ctx: Stage29) {
               : shown.state;
         const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
         const page = typeof id === "string" ? pages[id] : undefined;
+        const cell = typeof id === "string" ? verification?.workbook?.cells?.[id] : undefined;
         const sheet = typeof id === "string" ? sheets.get(id) : undefined;
         const row =
           element.parent instanceof Y.XmlElement && !inTextBox(element)
@@ -146,19 +162,19 @@ export function setupAgentPrep(ctx: Stage29) {
         needLook.push({
           where:
             kind === "xlsx" && sheet
-              ? say("agents.handOver.where.sheet", { sheet })
+              ? cell === undefined
+                ? say("agents.handOver.where.sheet", { sheet })
+                : say("agents.handOver.where.cell", {
+                    sheet,
+                    cell: cell.slice(cell.lastIndexOf("!") + 1),
+                  })
               : kind === "pptx" && page !== undefined
                 ? say("agents.handOver.where.slide", { n: page })
                 : kind === "pdf" && page !== undefined
                   ? say("agents.handOver.where.page", { n: page })
                   : null,
           text:
-            row instanceof Y.XmlElement && row.nodeName === "tableRow"
-              ? row
-                  .toArray()
-                  .map((cell) => (cell instanceof Y.XmlElement ? textOfBlock(cell) : ""))
-                  .join(" | ")
-              : sentence,
+            row instanceof Y.XmlElement && row.nodeName === "tableRow" ? textOfRow(row) : sentence,
           result,
           // Unknown reads may include a Document since deleted that was out of reach (#4080).
           says: readSet.unknown && reach !== null ? null : rawSays,

@@ -108,7 +108,8 @@ export const messages = {
   "agents.ask.request.fixFileAll":
     "在 IncarnaMind 中，你提交的文件{title}（第 {version} 版，来自 {path}）经核对，有 {count} 处需要留意：\n\n{sentences}\n\n请根据我的文档在文件里逐一改正，其他内容不要改动，然后用 hand_over_file 重新提交这个文件。",
   "agents.ask.request.fixMyFile":
-    "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，这句话{verdict}：\n\n{sentence}{quote}\n\n请根据我的文档改正这句话，在对话里告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。如果我的文档不足以改正这句话，请直接告诉我。",
+    "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，这句话{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档改正这句话，在对话里告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。如果我的文档不足以改正这句话，请直接告诉我。",
+  "agents.ask.request.fixMyFile.item": "{n}. {where}这句话{verdict}：{sentence}{quote}",
   "agents.ask.request.fixMyFileAll":
     "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，有 {count} 句需要留意：\n\n{sentences}\n\n请根据我的文档逐句改正，在对话里按同样的编号告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。哪一句我的文档不足以改正，请直接告诉我。",
   "agents.ask.request.fixWordDeletedNote":

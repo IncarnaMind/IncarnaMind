@@ -4,7 +4,6 @@
  * Carrying a result to a file's next version, the counts an outside agent is told, a record of the
  * Note's checks and Check this Note's choice of what to check again all read results through it.
  */
-import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import {
   type ClaimCheckShown,
@@ -62,6 +61,7 @@ import {
   cachedPerVerification,
   createWorkbookBasisCache,
 } from "./standingCache";
+import { fingerprintOf, sumsDigest } from "./standingDigest";
 import { sumsReadNow } from "./tableTotals";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
 import { cellBlockIdOf, cellTree } from "./workbookCellTree";
@@ -398,14 +398,6 @@ export function standsOn(
   };
 }
 
-/** The fingerprint of what a result stands on (`standsOn`, `ClaimCheckBasis.judgedWith`). */
-export const fingerprintOf = ({ claim, context }: { claim: string; context: string }): string =>
-  createHash("sha256").update(`${claim}\n\n${context}`).digest("base64url").slice(0, 22);
-
-/** The digest of what a line's totals add up (`KeptSums.read`), and nothing where it has none (#2994). */
-export const sumsDigest = (read: string): string =>
-  read && fingerprintOf({ claim: "sums:v1", context: read.normalize("NFC") });
-
 /**
  * Whether the Note's title, as the sidebar and its tab name it, frames its sentences (#3986). Not
  * yet: renaming a Note asks for no new check of them, while a "# Title" heading in its text frames
@@ -636,7 +628,13 @@ export function readingOf(
   skippedOverride?: ReadonlySet<string>,
   resolved?: ResolvedWorkbookBasis,
 ) {
-  const { figureContexts } = figuresNow(blocks);
+  // Only what holds figures is compared with them, and a workbook has one in every cell.
+  let contexts: ReadonlyMap<string, string> | undefined;
+  const figureContextsFor = (check: ClaimCheckAttributes) => {
+    if (!check.figures?.length) return null;
+    contexts ??= figuresNow(blocks).figureContexts;
+    return contexts;
+  };
   const note = recordCiteNote(blocks);
   const verification = verificationIn(blocks);
   const skipped = skippedOverride ?? skippedIn(blocks);
@@ -661,7 +659,6 @@ export function readingOf(
     versions: reader.versions,
     folderId: reader.folderId,
     scope: reader.scope,
-    figureContexts,
     reach: reader.reach,
   };
   return {
@@ -669,6 +666,7 @@ export function readingOf(
     ofSentence: (sentence: SelectedSentence, check: ClaimCheckAttributes): ClaimCheckShown =>
       claimCheckShown(check, {
         ...now,
+        figureContexts: figureContextsFor(check),
         text: sentence.text,
         citations: sentence.citations,
         note: note({ blockId: sentence.blockId, from: sentence.from }),
@@ -686,6 +684,7 @@ export function readingOf(
     ofMarked: (marked: MarkedPlace, check: ClaimCheckAttributes): ClaimCheckShown =>
       claimCheckShown(check, {
         ...now,
+        figureContexts: figureContextsFor(check),
         text: marked.sentence,
         citations: marked.citations,
         note: note(marked.place),

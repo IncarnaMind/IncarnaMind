@@ -32,6 +32,7 @@ import {
   sentenceReasonText,
   unsupportedReasonText,
 } from "../../shared/claimReason";
+import { withoutTitles } from "../../shared/deckTitles";
 import { keptBinding } from "../../shared/figureRuns";
 import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
@@ -960,6 +961,7 @@ export function readRecord(sources: RecordSources): {
         check: citationState(attributes, documents, sources.kept).check,
       })),
       inTable: false,
+      heading: sentence.element.nodeName === "heading",
       state: checkedSentence({
         text: isWorkbookCell ? workbookClaim : sentence.text,
         hasFigures: chart || (sentence.figures?.length ?? 0) > 0 || isWorkbookCell,
@@ -988,7 +990,7 @@ export function readRecord(sources: RecordSources): {
       );
     }
   }
-  const notChecked = checkRows(uncounted)
+  const notChecked = checkRows(withoutTitles(uncounted, verification, checked.length))
     .filter(({ row }) => row === "toCheck" || row === "cantCheck")
     .reduce((sum, { places }) => sum + places.length, 0);
 

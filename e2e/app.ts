@@ -3601,7 +3601,12 @@ export async function slideSelect(
     // After a drag, ProseMirror puts its selection back into the page in a task queued as the
     // mouse comes up; a key pressed before that task runs is undone by it. This waits for it.
     await window.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
-    if (!to) expect(await window.evaluate(() => getSelection()?.toString())).toBe(words);
+    const selected = (await window.evaluate(() => getSelection()?.toString())) ?? "";
+    if (to) {
+      const letters = (text: string) => text.replace(/\s+/g, "");
+      expect(letters(selected).startsWith(letters(words)), `selected "${selected}"`).toBe(true);
+      expect(letters(selected).endsWith(letters(to.words)), `selected "${selected}"`).toBe(true);
+    } else expect(selected).toBe(words);
   }).toPass({ timeout: 20_000 });
 }
 

@@ -20,6 +20,7 @@ import { citationNode, type MarkJSON, type NodeJSON } from "../../shared/blockJs
 import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationState, type LiveDocument } from "../../shared/citations";
 import type { KeptMark, NoteFooting } from "../../shared/claimChecks";
+import { withoutTitles } from "../../shared/deckTitles";
 import { readMindCheck } from "../../shared/mindCheck";
 import { replyBlocks } from "../../shared/replyBlocks";
 import type { Verification } from "../../shared/verification";
@@ -27,7 +28,7 @@ import { wholeCheckStands } from "./editor/checkCardStage";
 import { claimsOf, type ShownClaim } from "./editor/claimChecks";
 import { type NoteHealth, noteHealth } from "./editor/healthCounts";
 import { noteExtensions } from "./editor/noteSchema";
-import { type NoteState, noteStateOf } from "./noteState";
+import { differsOf, type NoteState, noteStateOf } from "./noteState";
 
 const NO_FOOTING: NoteFooting = new Map();
 
@@ -206,10 +207,10 @@ export function evaluateCheck(
     ...(verification && { verification }),
     ...(headings && { headings: true }),
   });
-  const health = headings ? nothingToCite(counted) : counted;
+  const health = withoutTitles(headings ? nothingToCite(counted) : counted, verification);
   return {
     health,
-    state: noteStateOf(health, 0, 0),
+    state: noteStateOf(health, 0, 0, differsOf(verification)),
     wholeCheck: wholeCheckStands(parsed.checkRun, health),
     claims,
     checkRun: parsed.checkRun,

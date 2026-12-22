@@ -7,7 +7,7 @@ import type {
 } from "../../api";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
 import { checkingMark } from "./checkingMark";
-import { sumsDigest } from "./standing";
+import { sumsDigest } from "./standingDigest";
 import type { KeptSums } from "./tableTotals";
 
 export interface OutsidePendingMarkInput {

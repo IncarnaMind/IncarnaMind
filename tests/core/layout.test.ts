@@ -450,6 +450,20 @@ describe("Tabs and groups", () => {
     expect(focusedIndex(layout)).toBe(0);
   });
 
+  // protects=#4956: a new User with only Home or All open gets the whole window for the file they open; fails_when=opening it splits the window beside an empty Home
+  test.each(["home", "library"] as const)("a Document from a list opens over %s", async (kind) => {
+    const { change, shown, report } = await setUp();
+    const list = await change({ type: "open", item: { kind } });
+    const layout = await change({
+      type: "open",
+      item: report,
+      where: { in: "beside" },
+      preview: true,
+    });
+    expect(layout.groups).toHaveLength(1);
+    expect(shown(layout)).toEqual([`${shown(list)[0]?.replace("*", "")} *~Report`]);
+  });
+
   test("tabs move between groups and split off new ones, three at most; a group whose last tab goes goes too", async () => {
     const { mind, change, shown } = await setUp();
     const alpha = await mind("Alpha");

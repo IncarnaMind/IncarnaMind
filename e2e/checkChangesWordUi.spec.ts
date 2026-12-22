@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -38,6 +38,7 @@ import {
   slideSelect,
 } from "./app";
 import { assertNoBuiltInChatModel, connectOwnAiStandIn } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -77,14 +78,8 @@ test.beforeEach(async () => {
   out = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
   const fixture = join(__dirname, "fixtures", "fakeClaudeCode.mjs");
-  if (process.platform === "win32") {
-    claudeBin = join(bin, "claude.cmd");
-    await writeFile(claudeBin, `@echo off\r\n"${process.execPath}" "${fixture}" %*\r\n`);
-  } else {
-    claudeBin = join(bin, "claude");
-    await writeFile(claudeBin, `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`);
-    await chmod(claudeBin, 0o755);
-  }
+  claudeBin = programAt(bin, "claude");
+  await installProgram(claudeBin, fixture);
 });
 
 test.afterEach(async () => {
@@ -97,7 +92,6 @@ test.afterEach(async () => {
 
 test("waiting changes foot bar over Note input, compact change control, out-of-date pill, waiting-only Check card, and Word author changes", async () => {
   test.skip(!SHOW_AGENT_CONNECTION, "Agent connection is hidden.");
-  test.skip(process.platform === "win32", "Stand-in claude binary uses a shell wrapper.");
   test.setTimeout(180_000);
 
   const { app, window } = await launchApp(dataDir, {
