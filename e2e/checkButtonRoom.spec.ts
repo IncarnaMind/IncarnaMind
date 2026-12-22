@@ -616,8 +616,16 @@ for (const language of ["en", "zh-CN"] as const) {
           expect(strip.close?.right ?? 0, about).toBeLessThanOrEqual((strip.plus?.left ?? 0) + 0.5);
         }
       };
-      for (const width of [1400, 1250, 1100]) {
+      // Three groups merge rather than squeeze: with Windows' window buttons over the last one's
+      // strip, that much sooner (#4163).
+      const buttons = await groups
+        .last()
+        .getByTestId("tab-strip")
+        .evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingRight) - 4);
+      const narrowest = 1100 + Math.ceil(buttons);
+      for (const width of [1400, 1250, narrowest]) {
         await setWindowSize(app, window, width, 900);
+        await expect(groups).toHaveCount(3);
         await motionSettled(window);
         // Once the strips have fitted the new width.
         await expect(async () => holds(await stripsNow(window), width)).toPass();
@@ -631,7 +639,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await motionSettled(window);
       await expect(async () => {
         const running = await stripsNow(window);
-        holds(running, 1100);
+        holds(running, narrowest);
         for (const [at, strip] of running.entries()) {
           const about = `running, strip ${at + 1}: ${JSON.stringify(strip)}`;
           expect(strip.stopHit, about).toBe(true);
