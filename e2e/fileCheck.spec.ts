@@ -387,6 +387,13 @@ for (const language of ["en", "zh-CN"] as const) {
       const leftOut = card.getByTestId("file-check-formula");
       await expect(leftOut).toHaveText([words.row]);
       await expect(card.getByTestId("file-check-formulas")).not.toContainText(words.fine);
+      // The card and the button count the formula with the cells it lists.
+      const listed = await card.getByTestId("file-check-item").count();
+      await expect(card.getByTestId("file-health-look")).toHaveAttribute(
+        "data-count",
+        String(listed + 1),
+      );
+      await expect(check.locator(".note-check-words")).toContainText(String(listed + 1));
       await screenshot(window, `4972-left-out-card-${language}`);
 
       await pointAndClick(window, leftOut);

@@ -769,11 +769,12 @@ export function createVerify(options: VerifyOptions) {
     if (shapes.length === 0) return { ok: false, reason: "no-text" };
 
     const checked: { sheet: WorkbookSheet; formulas: FormulaCheck; table: SheetTable }[] = [];
+    const engine = new WorkbookEngine(model);
     for (const { sheet } of shapes) {
-      const formulas = await checkFormulas(model, sheet, range);
+      const formulas = await checkFormulas(engine, sheet, range);
       checked.push({ sheet, formulas, table: sheetTable(sheet, range, formulas.worked) });
     }
-    const leftOut = leftOutOfTotals(new WorkbookEngine(model));
+    const leftOut = leftOutOfTotals(engine);
     if (options.document(document.id).contentHash !== expectedHash) {
       return VERSION_CHANGED_UNREADABLE;
     }
