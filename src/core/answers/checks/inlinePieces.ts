@@ -29,6 +29,11 @@ interface Stretch {
   changes: { kind: ProposalAttribute["kind"]; ref: ProposalRef | null }[];
 }
 
+const changesOnText = (attributes: Record<string, unknown> | undefined): Stretch["changes"] => [
+  { kind: "insert", ref: readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, attributes)) },
+  { kind: "delete", ref: readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, attributes)) },
+];
+
 function changeOn(element: Y.XmlElement): Stretch["changes"] {
   const change = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
   return change ? [{ kind: change.kind, ref: change }] : [];
@@ -53,16 +58,7 @@ function stretchesOf(element: Y.XmlElement): Stretch[] {
         node,
         from,
         to: from + text.length,
-        changes: [
-          {
-            kind: "insert" as const,
-            ref: readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, attributes)),
-          },
-          {
-            kind: "delete" as const,
-            ref: readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, attributes)),
-          },
-        ],
+        changes: changesOnText(attributes),
       };
       from = stretch.to;
       return stretch;
@@ -70,8 +66,21 @@ function stretchesOf(element: Y.XmlElement): Stretch[] {
   });
 }
 
+/** Whether words or a node are part of the Block's text while the changes made in the app wait. */
+export function isInText(on: Y.XmlElement | Record<string, unknown> | undefined): boolean {
+  const changes = on instanceof Y.XmlElement ? changeOn(on) : changesOnText(on);
+  const change = changeForChecks(changes);
+  return change === "waiting"
+    ? changes.every(({ kind, ref }) => kind === "delete" || ref === null)
+    : change === null;
+}
+
+/** Whether a Word file's own tracked change deletes a Block, or what holds it. */
+export const isRemoved = (element: Y.XmlElement): boolean =>
+  changeForChecks(changesAround(element)) === "removed";
+
 export function inlinePieces(element: Y.XmlElement): InlineTextPiece[] {
-  const gone = changeForChecks(changesAround(element)) === "removed";
+  const gone = isRemoved(element);
   const pieces: InlineTextPiece[] = [];
   for (const { text, node, from, to, changes } of stretchesOf(element)) {
     const last = pieces.at(-1);

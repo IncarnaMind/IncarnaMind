@@ -20,12 +20,13 @@ import { languageNow, translateNow } from "../i18n";
 import type { WordsInLine } from "../lineNames";
 import { useAppStore } from "../store";
 import { type Undoable, useUndo } from "../undo";
-import { type ClaimSpan, claimSpansIn, paragraphPlaces } from "./claimChecks";
+import { type ClaimSpan, claimSpansIn } from "./claimChecks";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
-import { type FigurePlace, figurePlace, writeSentenceCheck } from "./figurePlaces";
+import { type FigurePlace, figurePlace, textBetween, writeSentenceCheck } from "./figurePlaces";
 import { setTableRoles } from "./figureTableRoles";
 import { noteExtensions } from "./noteSchema";
 import { mindEditor } from "./openEditors";
+import { paragraphPlaces } from "./paragraphPlaces";
 
 /** A change the Figure schedule makes in its note, and what its Undo line says. */
 export interface FigureEdit {
@@ -112,7 +113,7 @@ function unreadOwner(
       const from = places.starts[stretch.from.offset];
       const to = places.ends[stretch.to.offset - 1];
       if (from !== undefined && to !== undefined)
-        sentence = { from, to, text: places.text.slice(stretch.from.offset, stretch.to.offset) };
+        sentence = { from, to, text: textBetween(node, pos, from, to) };
       return false;
     });
   }

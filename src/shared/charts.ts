@@ -18,10 +18,6 @@ import {
   type CitationCheck,
   type FigureInput,
   FOOTNOTE_NODE,
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-  type ProposalRef,
 } from "../core/api";
 import type { AnalysisTableMatch } from "./analysisTables";
 import type { NodeJSON } from "./blockJson";
@@ -29,8 +25,8 @@ import { readCalculatedFigureAttributes } from "./calculatedFigures";
 import { type Figure, type FigureUnit, figureContextOf, readFigures } from "./figures";
 import type { MessageKey, MessageParams } from "./i18n";
 import { holdsPeriods, isPeriod } from "./periods";
-import { readProposalAttribute, readProposalRef } from "./proposals";
 import { isRecord } from "./record";
+import { waits } from "./waitingText";
 
 export const CHART_KINDS = ["bar", "line", "pie", "scatter"] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
@@ -1143,21 +1139,6 @@ const BLOCK_TYPES = new Set([
   "taskItem",
   "codeBlock",
 ]);
-
-/**
- * Text still waiting to be accepted isn't the User's yet, but read as the change `drawnWith`
- * leaves it: a chart that change adds is drawn from it (#3429).
- */
-function waits(node: NodeJSON, drawnWith: string | null): boolean {
-  const mine = (ref: ProposalRef | null) => drawnWith !== null && ref?.request === drawnWith;
-  const whole = readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE]);
-  if (whole && (whole.kind === "insert" ? !mine(whole) : mine(whole))) return true;
-  return (node.marks ?? []).some((mark) =>
-    mark.type === PROPOSAL_INSERT_MARK
-      ? !mine(readProposalRef(mark.attrs))
-      : mark.type === PROPOSAL_DELETE_MARK && mine(readProposalRef(mark.attrs)),
-  );
-}
 
 /**
  * A line of text as a chart reads it, from a node as ProseMirror writes it in JSON (`toJSON()`,

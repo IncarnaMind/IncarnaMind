@@ -14,13 +14,10 @@ import {
   MIND_CONTENT_FIELD,
 } from "../../src/core/api";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
-import {
-  ClaimChecks,
-  paragraphPlaces,
-  shownClaims,
-} from "../../src/renderer/src/editor/claimChecks";
+import { ClaimChecks, shownClaims } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { registerMindEditor } from "../../src/renderer/src/editor/openEditors";
+import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
 import { useNotices } from "../../src/renderer/src/notices";
 import { INLINE_NODE } from "../../src/shared/sentences";
 

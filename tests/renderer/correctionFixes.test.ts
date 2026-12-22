@@ -25,12 +25,9 @@ import {
   correctionsFor,
 } from "../../src/renderer/src/correctionFixes";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
-import {
-  ClaimChecks,
-  paragraphPlaces,
-  shownClaims,
-} from "../../src/renderer/src/editor/claimChecks";
+import { ClaimChecks, shownClaims } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
 import { saidInLine } from "../../src/renderer/src/lineNames";
 import { useNotices } from "../../src/renderer/src/notices";
 import type { Translate } from "../../src/renderer/src/objects";

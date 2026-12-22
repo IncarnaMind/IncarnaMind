@@ -3,12 +3,12 @@ import { prosemirrorToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from "@t
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 import { createElement } from "../../src/core/answers/blocks";
+import { textOf } from "../../src/core/answers/checks/readText";
 import {
   everySentence,
   markedSentences,
   markSentence,
   selectedSentences,
-  textOf,
   unmarkSentence,
   updateCheck,
 } from "../../src/core/answers/checks/sentences";

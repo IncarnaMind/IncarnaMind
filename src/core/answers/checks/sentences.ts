@@ -6,7 +6,7 @@
  */
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../../shared/aiText";
-import { chartCheckText, chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
+import { chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
 import {
   keptOn,
@@ -15,10 +15,7 @@ import {
   storedCheck,
 } from "../../../shared/claimChecks";
 import { partCitations, readClaimParts } from "../../../shared/claimParts";
-import {
-  checkableSentenceSpans,
-  claimSentenceFrame,
-} from "../../../shared/claimSentences";
+import { checkableSentenceSpans, claimSentenceFrame } from "../../../shared/claimSentences";
 import { keptBinding } from "../../../shared/figureRuns";
 import { countFigureSteps } from "../../../shared/figures";
 import {
@@ -28,14 +25,9 @@ import {
   projectInlineText,
   sliceInlineText,
 } from "../../../shared/inlineText";
-import {
-  countingCheckOf,
-  hasMarkIn,
-  isCheckKey,
-  keyedFormats,
-} from "../../../shared/markKeys";
+import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
 import { perBlockText, perElement } from "../../../shared/memo";
-import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/sentences";
+import { onlyNamesItsTable } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
@@ -76,13 +68,18 @@ import {
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
-import { inlinePieces, type Run, waitingChangesIn, waitingProposalRanges } from "./inlinePieces";
+import {
+  inlinePieces,
+  isInText,
+  type Run,
+  waitingChangesIn,
+  waitingProposalRanges,
+} from "./inlinePieces";
+import { readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
 import { updateMarkedChecks } from "./updateChecks";
 import type { WorkbookCells } from "./verifyTables";
 import { cellAround, rowCellOf } from "./workbookCellTree";
-
-const BREAK = "hardBreak";
 
 function writeCheck(
   element: Y.XmlElement<Record<string, string | StoredClaimCheck>>,
@@ -90,13 +87,6 @@ function writeCheck(
 ): void {
   if (check) element.setAttribute(CLAIM_CHECK_MARK, storedCheck(check));
   else element.removeAttribute(CLAIM_CHECK_MARK);
-}
-
-type Attributes = Record<string, unknown>;
-
-interface Run {
-  insert: unknown;
-  attributes?: Attributes;
 }
 
 const blank = (run: Run): boolean => typeof run.insert === "string" && run.insert.trim() === "";
@@ -137,33 +127,7 @@ export type SelectedSentences =
  * where its `text` leaves its Citations out (#2002).
  */
 export const noteTextOf = (sentence: Pick<SelectedSentence, "element" | "from" | "to">): string =>
-  textOf(sentence.element).slice(sentence.from, sentence.to);
-
-/** A Block's text as checks read it. */
-export function textOf(element: Y.XmlElement): string {
-  if (element.nodeName === CHART_NODE) return chartCheckText(readChart(element.getAttributes()));
-  return layout(element)
-    .map(({ node }) =>
-      node instanceof Y.XmlText
-        ? (node.toDelta() as Run[])
-            .map((run) => (typeof run.insert === "string" ? run.insert : INLINE_NODE))
-            .join("")
-        : node.nodeName === BREAK
-          ? "\n"
-          : INLINE_NODE,
-    )
-    .join("");
-}
-
-export function sentenceSpansIn(element: Y.XmlElement) {
-  if (element.nodeName === CHART_NODE) return [{ from: 0, to: 1 }];
-  return sentenceSpans(
-    textOf(element),
-    layout(element).flatMap(({ node, start }) =>
-      node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE ? [start] : [],
-    ),
-  );
-}
+  readTextOf(sentence.element).within(sentence.from, sentence.to);
 
 // A projection is never changed once made, so where what it leaves out starts and ends is worked out
 // once, and each sentence's words cost no more than its own length (#2523).
@@ -216,6 +180,22 @@ export function wordsReader(element: Y.XmlElement): (from: number, to: number) =
   const projection = projectInlineText(pieces);
   return (from, to) => projectedRange(projection, pieces, from, to)?.text ?? "";
 }
+
+/** Where a sentence starts in its paragraph as `recordCiteParagraphs` gives it. */
+export const recordPlaceOf = ({
+  element,
+  blockId,
+  from,
+}: Pick<SelectedSentence, "element" | "blockId" | "from">): RecordCitePlace => ({
+  blockId,
+  from: readTextOf(element).offsetOf(from) ?? from,
+});
+
+/** What a sentence's record cites are read by: its words, and where they are in the Note. */
+export const recordReadingOf = (sentence: SelectedSentence) => ({
+  noteText: noteTextOf(sentence),
+  place: recordPlaceOf(sentence),
+});
 
 /** A sentence's words as its check judges them: `checkText`'s claim, without the reading around it. */
 export const claimTextOf = (sentence: SelectedSentence): string =>
@@ -327,7 +307,11 @@ function citationNodesIn(
   to: number,
 ): Record<string, unknown>[] {
   return layout(element).flatMap(({ node, start }) =>
-    start >= from && start < to && node instanceof Y.XmlElement && node.nodeName === CITATION_NODE
+    start >= from &&
+    start < to &&
+    node instanceof Y.XmlElement &&
+    node.nodeName === CITATION_NODE &&
+    isInText(node)
       ? [node.getAttributes()]
       : [],
   );
@@ -504,7 +488,7 @@ export function recordCiteParagraphs(blocks: Y.XmlFragment): NoteParagraph[] {
   return textBlocks(blocks).flatMap(({ element }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (element.nodeName !== "paragraph" || typeof blockId !== "string") return [];
-    return [{ blockId, text: textOf(element) }];
+    return [{ blockId, text: readTextOf(element).text }];
   });
 }
 
@@ -1113,8 +1097,10 @@ const checkedOfBlock = cachedPerBlockAndRecord(
         sentence,
         cited: touched.flatMap((span) => span.cited),
         citations: touched.flatMap((span) => span.citations),
-        noteText: textOf(element).slice(start, touched.at(-1)?.to ?? 0),
-        ...(typeof blockId === "string" && { place: { blockId, from: start } }),
+        noteText: readTextOf(element).within(start, touched.at(-1)?.to ?? 0),
+        ...(typeof blockId === "string" && {
+          place: recordPlaceOf({ element, blockId, from: start }),
+        }),
         sentences: {
           from: Math.min(touched[0]?.from ?? from, from),
           to: Math.max(touched.at(-1)?.to ?? to, to),
@@ -1145,14 +1131,16 @@ export function citationSentences(blocks: Y.XmlFragment): Map<
       ({ node }) => node instanceof Y.XmlElement && node.nodeName === CITATION_NODE,
     );
     if (citations.length === 0) continue;
-    const text = textOf(element);
-    const spans = sentenceSpansIn(element);
-    for (const { node, start } of citations) {
+    const read = readTextOf(element);
+    const spans = sentenceSpansIn(element, read);
+    for (const { node, start: at } of citations) {
+      const start = read.offsetOf(at);
+      if (start === null) continue;
       const id = node instanceof Y.XmlElement ? node.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
       const span = spans.find((each) => each.from <= start && start < each.to);
       if (typeof id === "string" && span && node instanceof Y.XmlElement)
         found.set(id, {
-          sentence: text.slice(span.from, span.to),
+          sentence: read.text.slice(span.from, span.to),
           citation: { ...citationAttributesOf(node.getAttributes()), id },
           element,
         });

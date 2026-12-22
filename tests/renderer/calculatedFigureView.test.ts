@@ -8,7 +8,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { createElement } from "../../src/core/answers/blocks";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
-import { markSentence, textOf, wordsOf } from "../../src/core/answers/checks/sentences";
+import { textOf } from "../../src/core/answers/checks/readText";
+import { markSentence, wordsOf } from "../../src/core/answers/checks/sentences";
 import type { ClaimCheckAttributes, FigureCheckAttributes } from "../../src/core/api";
 import {
   type CalculatedFigure,

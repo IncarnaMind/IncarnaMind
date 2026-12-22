@@ -22,18 +22,25 @@ import {
   workbookCellRowNumber,
 } from "../../../shared/workbookTable";
 import type { ChangedTextBlock } from "./changedBlocks";
+import { changeOf } from "./changesForChecks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 
 /** Words or a node a change adds: not the Mind's until it is accepted. */
-export const proposed = (node: ProseMirrorNode) =>
+const proposed = (node: ProseMirrorNode) =>
   readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert" ||
   node.marks.some((mark) => mark.type.name === PROPOSAL_INSERT_MARK);
+
+/** Words or a node that aren't the Mind's: added by a change that waits, or removed in a Word file (#4978). */
+const notRead = (node: ProseMirrorNode) => {
+  const change = changeOf(node);
+  return change === "removed" || (change === "waiting" && proposed(node));
+};
 
 /** A cell paragraph's projected text matching core `wordsOf` (Citations omitted, calculated figures expanded). */
 export function cellRawWords(paragraph: ProseMirrorNode): string {
   let out = "";
   paragraph.forEach((child) => {
-    if (proposed(child)) return;
+    if (notRead(child)) return;
     if (child.isText) out += child.text ?? "";
     else if (child.type.name === CITATION_NODE) return;
     else if (child.type.name === "hardBreak") out += "\n";
@@ -178,7 +185,7 @@ export function workbookTablesFromDoc(
   const tables: WorkbookTableInput[] = [];
   let previousNonTable = "";
   doc.forEach((child) => {
-    if (proposed(child)) return;
+    if (notRead(child)) return;
     if (child.type.name !== "table") {
       previousNonTable = child.isTextblock ? cellWords(child) : "";
       return;
