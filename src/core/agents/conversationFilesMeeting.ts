@@ -220,6 +220,7 @@ export function readTranscriptKey(contentKey: string): string | null {
 export function snapshotLiveMeetingTranscripts(deps: {
   readonly meetings: readonly Meeting[];
   readonly minds: readonly Mind[];
+  gatedAutoTitle(mind: Mind): string;
   readonly docById: ReadonlyMap<string, { readonly name: string; readonly status: string }>;
   transcriptName(meetingId: string): string;
   confirmedCues(meetingId: string): readonly Cue[];
@@ -244,7 +245,7 @@ export function snapshotLiveMeetingTranscripts(deps: {
     const speakers = documentId !== null ? deps.speakersOf(documentId) : null;
     const text = hasWords ? formatLiveMeetingCues(cues, speakers, deps.formatUnits) : "";
     const mind = mindById.get(meeting.mindId);
-    const title = (mind?.title || mind?.autoTitle || "").trim();
+    const title = (mind ? mind.title || deps.gatedAutoTitle(mind) : "").trim();
     const name = doc?.name ?? deps.transcriptName(meeting.id);
     const live: LiveTranscriptStatus | null = isLive
       ? {

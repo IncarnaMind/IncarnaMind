@@ -26,11 +26,13 @@ function findQuoteUnits(
   units: ReturnType<typeof namedUnitsOf>,
   quote: string,
   allowed?: readonly number[],
+  lastFirst = false,
 ): { start: number; end: number } | null {
   const needle = normalizeMatch(quote);
   if (needle === "") return null;
   const indices = allowed ?? units.map((_, i) => i);
-  const single = indices.find((idx) => {
+  const starts = lastFirst ? indices.toReversed() : indices;
+  const single = starts.find((idx) => {
     const unit = units[idx];
     return (
       unit !== undefined && normalizeMatch(markdown.slice(unit.start, unit.end)).includes(needle)
@@ -43,9 +45,9 @@ function findQuoteUnits(
     .filter((line) => line !== "");
   if (lines.length >= 2) {
     const firstLine = lines[0] ?? "";
-    for (let a = 0; a < indices.length; a += 1) {
-      const startIdx = indices[a];
-      const u = startIdx !== undefined ? units[startIdx] : undefined;
+    for (const startIdx of starts) {
+      const a = indices.indexOf(startIdx);
+      const u = units[startIdx];
       if (!u || !normalizeMatch(markdown.slice(u.start, u.end)).includes(firstLine)) continue;
       let matched = 1;
       let lastIdx = startIdx;
@@ -59,7 +61,7 @@ function findQuoteUnits(
           lastIdx = nextIdx;
         }
       }
-      if (matched === lines.length && startIdx !== undefined && lastIdx !== undefined) {
+      if (matched === lines.length) {
         return { start: startIdx, end: lastIdx };
       }
     }
@@ -67,11 +69,18 @@ function findQuoteUnits(
   return null;
 }
 
+interface ContextSpan {
+  start: number;
+  end: number;
+  /** The words before stopped matching, as after an edit, while the words after reach the selection. */
+  endOnly: boolean;
+}
+
 /** Narrows a legacy top-level container selection by its `before`/`after` plain text. */
 function narrowContainerByContext(
   paragraphs: readonly { paragraph: NamedParagraph; unitIdx: number }[],
   entry: NoteSelectionBlock,
-): { start: number; end: number } | null {
+): ContextSpan | null {
   const before = normalizeMatch(entry.before);
   const after = normalizeMatch(entry.after);
   if (before === "" && after === "") return null;
@@ -113,12 +122,18 @@ function narrowContainerByContext(
     break;
   }
   if (first === 0 && last === plains.length - 1) return null;
+  const startFound = (plains[first] ?? "").startsWith(before.slice(bPos));
+  const endFound = (plains[last] ?? "").endsWith(after.slice(0, aEnd));
   const clampedFirst = Math.min(first, paragraphs.length - 1);
   const clampedLast = Math.max(clampedFirst, Math.min(last, paragraphs.length - 1));
   const startUnit = paragraphs[clampedFirst]?.unitIdx;
   const endUnit = paragraphs[clampedLast]?.unitIdx;
   return startUnit !== undefined && endUnit !== undefined
-    ? { start: Math.min(startUnit, endUnit), end: Math.max(startUnit, endUnit) }
+    ? {
+        start: Math.min(startUnit, endUnit),
+        end: Math.max(startUnit, endUnit),
+        endOnly: endFound && !startFound,
+      }
     : null;
 }
 
@@ -162,31 +177,37 @@ export function findPreloadAnchor(
       const allContainerIndices = [
         ...new Set([...byContainer.values()].flatMap((list) => list.map((each) => each.unitIdx))),
       ].sort((a, b) => a - b);
-      const quoteHit = focus?.quote
-        ? findQuoteUnits(markdown, units, focus.quote, allContainerIndices)
-        : null;
+      const spans: ContextSpan[] = [];
+      for (const entry of selectionList) {
+        const list = byContainer.get(entry.blockId);
+        const span = list ? narrowContainerByContext(list, entry) : null;
+        if (span) spans.push(span);
+      }
+      const first = Math.min(...spans.map((span) => span.start));
+      const last = Math.max(...spans.map((span) => span.end));
+      const quote = focus?.quote ?? "";
+      // The same words can stand twice in a list: the copy the words around the selection reach is it.
+      const quoteHit =
+        findQuoteUnits(
+          markdown,
+          units,
+          quote,
+          allContainerIndices.filter((idx) => idx >= first && idx <= last),
+          spans.length > 0 && spans.every((span) => span.endOnly),
+        ) ?? findQuoteUnits(markdown, units, quote, allContainerIndices);
       if (quoteHit) {
         start = quoteHit.start;
         end = quoteHit.end;
         around = "selection";
-      } else {
-        const narrowed: number[] = [];
-        for (const entry of selectionList) {
-          const list = byContainer.get(entry.blockId);
-          if (!list) continue;
-          const span = narrowContainerByContext(list, entry);
-          if (span) narrowed.push(span.start, span.end);
-        }
-        if (narrowed.length > 0) {
-          start = Math.min(...narrowed);
-          end = Math.max(...narrowed);
-          around = "selection";
-        } else if (allContainerIndices.length > 0) {
-          containerFallback = {
-            start: allContainerIndices[0] ?? 0,
-            end: allContainerIndices.at(-1) ?? 0,
-          };
-        }
+      } else if (spans.length > 0) {
+        start = first;
+        end = last;
+        around = "selection";
+      } else if (allContainerIndices.length > 0) {
+        containerFallback = {
+          start: allContainerIndices[0] ?? 0,
+          end: allContainerIndices.at(-1) ?? 0,
+        };
       }
     }
   }
