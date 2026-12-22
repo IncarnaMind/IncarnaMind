@@ -15,6 +15,9 @@ const del = (id: number, text: string) => tracked("del", id, "Mira", text);
 /** An insertion whose words someone else deleted, which Word keeps with nothing left in it. */
 const insertedThenDeleted = (id: number, text: string) =>
   `<w:ins w:id="${id}" w:author="Mira">${tracked("del", id + 1, "Ben", text)}</w:ins>`;
+/** Text Word marks as moved, at the place it left or the place it went to. */
+const moved = (kind: "moveFrom" | "moveTo", id: number, text: string) =>
+  `<w:${kind}RangeStart w:id="${id}" w:author="Mira" w:name="move1"/><w:${kind} w:id="${id + 1}" w:author="Mira">${run(text)}</w:${kind}><w:${kind}RangeEnd w:id="${id}"/>`;
 const wholeParagraph = (kind: "ins" | "del", id: number, text: string) =>
   `<w:p><w:pPr><w:rPr><w:${kind} w:id="${id}" w:author="Mira"/></w:rPr></w:pPr>${tracked(kind, id + 1, "Mira", text)}</w:p>`;
 
@@ -26,6 +29,8 @@ const CASES = {
     added: "Two more piers open next year.",
     kept: "The quay was rebuilt in 2024.",
     berths: ["Berths number ", "1", "8", "4 in all."],
+    around: ["Cargo grew 4% in 2022.", " Two cranes were sold.", " Ferries ran 40 trips."],
+    moved: ["The dock has 9 berths.", " Six are leased."],
     row: ["Spring", "120", "142"],
     held: ["The harbour office answers within 5 days.", "Letters are kept for a year."],
     sentences: [
@@ -34,6 +39,10 @@ const CASES = {
       "Two more piers open next year.",
       "The quay was rebuilt in 2024.",
       "Berths number 14 in all.",
+      "Cargo grew 4% in 2022.",
+      "Ferries ran 40 trips.",
+      "The dock has 9 berths.",
+      "Six are leased.",
       "Spring — 142",
       "The harbour office answers within 5 days.",
       "Letters are kept for a year.",
@@ -46,6 +55,8 @@ const CASES = {
     added: "明年还将新开两座码头。",
     kept: "码头于2024年重建。",
     berths: ["泊位共有", "1", "8", "4个。"],
+    around: ["货运量2022年增长4%。", "两台起重机已售出。", "渡轮共开行40班。"],
+    moved: ["船坞有9个泊位。", "其中六个已出租。"],
     row: ["春季", "120", "142"],
     held: ["港务处在5天内答复来信。", "信件保存一年。"],
     sentences: [
@@ -54,6 +65,10 @@ const CASES = {
       "明年还将新开两座码头。",
       "码头于2024年重建。",
       "泊位共有14个。",
+      "货运量2022年增长4%。",
+      "渡轮共开行40班。",
+      "船坞有9个泊位。",
+      "其中六个已出租。",
       "春季 — 142",
       "港务处在5天内答复来信。",
       "信件保存一年。",
@@ -68,7 +83,19 @@ describe("a check of a Word file with tracked changes", () => {
 
   // protects=a sentence is asked, counted and commented on as it reads with the file's tracked changes accepted, a figure or a full stop they change included, in the file and in the Note made from it (#4978); fails_when=deleted words are asked, a sentence is cut where a change starts, the Note's results differ from the file's, or a comment stands on other words
   test.each(["en", "zh-CN"] as const)("reads them as accepted, %s", async (language) => {
-    const { figure, joined, gone, added, kept, berths, row, held, sentences } = CASES[language];
+    const {
+      figure,
+      joined,
+      gone,
+      added,
+      kept,
+      berths,
+      around,
+      moved: to,
+      row,
+      held,
+      sentences,
+    } = CASES[language];
     const { core, files, coast, checked, asked } = await checkedFilesCore(
       sentences.join("\n\n"),
       () => "contradicted",
@@ -88,6 +115,8 @@ describe("a check of a Word file with tracked changes", () => {
             paragraph(
               `${run(berths[0])}${ins(12, berths[1])}${insertedThenDeleted(13, berths[2])}${run(berths[3])}`,
             ),
+            paragraph(`${run(around[0])}${moved("moveFrom", 20, around[1])}${run(around[2])}`),
+            paragraph(`${run(to[0])}${moved("moveTo", 22, around[1])}${run(to[1])}`),
             table([[row[0], `${del(10, row[1])}${ins(11, row[2])}`]]),
             `<w:sdt><w:sdtPr/><w:sdtContent>${paragraph(held[0])}${paragraph(held[1])}</w:sdtContent></w:sdt>`,
           ].join(""),
@@ -97,7 +126,9 @@ describe("a check of a Word file with tracked changes", () => {
     expect(asked.sentences).toEqual(sentences);
     const file = await countsOf(core, check, check.targetId, coast.id);
     expect(file.health.toCheck).toEqual([]);
-    expect(file.health.unreadPlaces).toEqual([]);
+    expect(file.health.unreadPlaces).toEqual([
+      { kind: "change", at: expect.any(Number), words: around[1].trim() },
+    ]);
 
     const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
     if (made.kind !== "opened") throw new Error(JSON.stringify(made));
