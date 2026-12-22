@@ -13,8 +13,6 @@ export function apiFilesAgents(
   | "openDocumentImage"
   | "readCellNumber"
   | "showLinked"
-  | "openDocumentInApp"
-  | "showDocumentInFolder"
   | "showSavedFile"
   | "openSavedFile"
   | "getAgents"
@@ -91,19 +89,6 @@ export function apiFilesAgents(
       if (item && windowTookLinked) events.emit("agents.opened", { item, front: true });
       else if (item) heldLinked = item;
       return item !== null;
-    },
-    openDocumentInApp: async (documentId) => {
-      const address = documents.get(documentId).web?.address;
-      if (address) return adapters.browser.open(address);
-      const path = await documents.filePath(documentId);
-      if (!adapters.shell)
-        throw new Error("This copy of IncarnaMind can't open files in other apps.");
-      await adapters.shell.openPath(path);
-    },
-    showDocumentInFolder: async (documentId) => {
-      const path = await documents.filePath(documentId);
-      if (!adapters.shell) throw new Error("This copy of IncarnaMind can't show files.");
-      adapters.shell.showItemInFolder(path);
     },
     showSavedFile: async (path) => {
       if (!outputs.saved(path)) throw new NotFoundError({ key: "error.files.notSaved.show" });

@@ -79,7 +79,8 @@ export interface Core extends CoreApi, CoreEventSource {
    * Opens a live Document's file, where it is, in the default app for its
    * type, through the `shell` adapter; a web page opens live, at its
    * address, through the `browser` adapter. Throws NotFoundError as
-   * `openDocumentFile` does.
+   * `openDocumentFile` does. A file an agent handed over opens where the agent keeps it, as long
+   * as it holds what its Document does, never IncarnaMind's copy of it (#5002).
    */
   openDocumentInApp(documentId: string): Promise<void>;
   /**
