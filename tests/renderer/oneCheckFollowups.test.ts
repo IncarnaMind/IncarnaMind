@@ -426,8 +426,6 @@ describe("one Check renderer follow-ups (#4188)", () => {
       },
     };
     const goTo = vi.fn();
-    const onShown = vi.fn();
-    const { useAskedPlaces } = await import("../../src/renderer/src/viewer/fileClaims");
     const { root, container } = dom();
     await act(() =>
       root.render(
@@ -441,7 +439,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
           } as unknown as FileCheckView,
           everyResult: false,
           goTo,
-          onShown,
+          onShown: () => undefined,
         }),
       ),
     );
@@ -451,11 +449,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
     const rows = [...container.querySelectorAll<HTMLElement>('[data-testid="file-check-formula"]')];
     expect(rows.map((row) => row.textContent)).toEqual([words.row]);
     await act(() => rows[0]?.click());
-    expect(onShown).toHaveBeenCalled();
-    expect(Object.values(useAskedPlaces.getState().byTab)).toContainEqual({
-      checkId: null,
-      cell: "Costs!B6",
-    });
+    expect(goTo).toHaveBeenCalledWith(2, "All stations\t108,500");
     expect(differsOf(verification)).toBe(1);
   });
 
