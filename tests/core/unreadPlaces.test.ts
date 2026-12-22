@@ -290,6 +290,67 @@ describe("what a check doesn't read", () => {
     expect(xml.split(row[1] ?? "")).toHaveLength(3);
   });
 
+  // protects=a table row with a cell nobody filled in or an equation the app can't read is asked for its other cells, that cell left empty, and the Note made from it counts the same (#4978); fails_when=nobody checks the row's figures, a cell is asked with a hole in it, a row left with its label alone is asked, or the Note asks for a check the file doesn't
+  test.each([
+    {
+      language: "en" as const,
+      rows: { vans: "Vans", trips: "Trips", berths: "Berths", pier: "Pier 12" },
+      prompt: "[number]",
+      beside: " metres of quay. Tolls rose 3% in May.",
+      places: "5 content controls and 2 equations",
+    },
+    {
+      language: "zh-CN" as const,
+      rows: { vans: "货车", trips: "班次", berths: "泊位", pier: "12号码头" },
+      prompt: "【数量】",
+      beside: "米岸线。5月过路费上涨3%。",
+      places: "5 个内容控件和 2 个公式",
+    },
+  ])("a row is asked without the cell that has a hole, $language", async (words) => {
+    const { language, rows, beside, places } = words;
+    const unfilled = `<w:sdt><w:sdtPr><w:showingPlcHdr/><w:text/></w:sdtPr><w:sdtContent>${run(words.prompt)}</w:sdtContent></w:sdt>`;
+    const equation = `${run("≈ ")}<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:phant><m:e><m:r><m:t>h=2</m:t></m:r></m:e></m:phant></m:oMath>`;
+    const { core, files, coast, checked, asked } = await checkedFilesCore(
+      "Vans 120, 142.",
+      () => "supported",
+    );
+    await core.updateSettings({ user: { language } });
+    const { document, check } = await checked(
+      await writeSourceFile(
+        files,
+        "Table.docx",
+        wordFile({
+          body: `${table([
+            [rows.vans, "120", unfilled, "142"],
+            [rows.trips, "210", equation, "225"],
+            [rows.berths, `${unfilled}${run(beside)}`, "31", ""],
+            [rows.pier, unfilled, equation, ""],
+            [unfilled, "52", "61", ""],
+            [`${unfilled}${run(rows.pier)}`, "", "", ""],
+          ])}${paragraph("")}`,
+        }),
+      ),
+    );
+    expect(asked.sentences).toEqual([
+      `${rows.vans} — 120; 142`,
+      `${rows.trips} — 210; 225`,
+      `${rows.berths} — 31`,
+      "52; 61",
+    ]);
+    const file = await countsOf(core, check, check.targetId, coast.id);
+    expect(file.health.toCheck).toEqual([]);
+    const shown = stateShown(file, language);
+    expect(shown.parts).toContain(translate(language, "unreadPlaces.notRead", { places }));
+
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const client = await connectToMind(core, made.mind.id);
+    expect(resultsIn(client)).toEqual(resultsIn(check));
+    const note = await countsOf(core, client, made.mind.id, coast.id);
+    expect(note.health.toCheck).toEqual([]);
+    expect(stateShown(note, language)).toEqual(shown);
+  });
+
   // protects=a file whose check found no sentence to check still says in its record and in its Word file with comments what wasn't read, as its button does (#4978); fails_when=either says nothing of a text box nobody read
   test("what wasn't read is named where no sentence was checked", async () => {
     const { core, files, checked, asked } = await checkedFilesCore(EN.box, () => "supported");

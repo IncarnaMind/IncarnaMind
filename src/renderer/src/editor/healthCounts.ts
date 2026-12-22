@@ -54,6 +54,7 @@ import {
   emptyHealth,
   type NoteHealth,
 } from "../../../shared/noteHealth";
+import { isLabelAlone } from "../../../shared/rowResults";
 import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
@@ -82,7 +83,6 @@ import {
   isTextBox,
   rowLeftOut,
 } from "./rowResults";
-import { holdsHole } from "./wordValues";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
@@ -469,8 +469,9 @@ function eachSentence(
         cells.push({ at, words: cellText(cell), claimed });
       });
       const claimed = cells.some((cell) => cell.claimed);
-      if (!claimed && isWorkbookSectionRow(cells.map((cell) => cell.words))) return;
-      if (!claimed && (rowLeftOut(node, skipped) || holdsHole(node))) return;
+      const words = cells.map((cell) => cell.words);
+      if (!claimed && (isWorkbookSectionRow(words) || isLabelAlone(words))) return;
+      if (!claimed && rowLeftOut(node, skipped)) return;
       const first = cells.find((cell) => cell.words !== "");
       for (const cell of cells) if (cell !== first && !cell.claimed) skippedCells.add(cell.at);
       if (first && cells.some((cell) => cell !== first && cell.words !== ""))
