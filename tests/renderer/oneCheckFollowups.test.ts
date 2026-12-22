@@ -353,6 +353,79 @@ describe("one Check renderer follow-ups (#4188)", () => {
     expect(container.textContent).not.toContain('Sheet "');
   });
 
+  // protects=a sum that leaves out the figure beside its range has a row that goes to it, and "none differ" isn't said (#4972); fails_when=no row, the wrong place, or the line reads as if everything were fine
+  test.each([
+    {
+      language: "en",
+      summary: ["2 formulas worked out again", "1 leaves out a figure beside it"],
+      row: "All stations · Build cost leaves out Railway Station (52,000)",
+      fine: "none differ",
+    },
+    {
+      language: "zh-CN",
+      summary: ["已重新计算 2 个公式", "1 个没有算进旁边的数字"],
+      row: "All stations · Build cost没有算进Railway Station（52,000）",
+      fine: "结果都一致",
+    },
+  ])("the workbook card names a sum that leaves a row out ($language)", async (words) => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    await act(() => {
+      useAppStore.setState({
+        status: { kind: "ready" },
+        documents: [],
+        settings: { language: words.language, device: {} } as never,
+      });
+    });
+    const listPath = "../../src/renderer/src/viewer/FileCheckList.tsx";
+    const { FileCheckList } = await import(listPath);
+    const { differsOf } = await import("../../src/renderer/src/noteState");
+    const verification = {
+      documentId: "doc-xlsx",
+      documentName: "Costs.xlsx",
+      pages: { "cell-b6": 2 },
+      claims: null,
+      comments: false,
+      workbook: {
+        sheet: "",
+        range: null,
+        formulaBlocks: ["cell-b6", "cell-b7"],
+        cells: { "cell-b6": "All stations · Build cost" },
+        checked: 2,
+        unchecked: 0,
+        differs: [],
+        leftOut: [
+          {
+            blockId: "cell-b6",
+            cell: "Costs!B6",
+            quote: "All stations\t108,500",
+            figures: [{ heading: "Railway Station", shown: "52,000" }],
+            more: 0,
+          },
+        ],
+      },
+    };
+    const goTo = vi.fn();
+    const { root, container } = dom();
+    await act(() =>
+      root.render(
+        createElement(FileCheckList, {
+          kind: "workbook",
+          file: { marks: [], cellNames: {}, verification } as unknown as FileCheckView,
+          everyResult: false,
+          goTo,
+        }),
+      ),
+    );
+    const formulas = container.querySelector('[data-testid="file-check-formulas"]');
+    for (const part of words.summary) expect(formulas?.textContent).toContain(part);
+    expect(formulas?.textContent).not.toContain(words.fine);
+    const rows = [...container.querySelectorAll<HTMLElement>('[data-testid="file-check-formula"]')];
+    expect(rows.map((row) => row.textContent)).toEqual([words.row]);
+    await act(() => rows[0]?.click());
+    expect(goTo).toHaveBeenCalledWith(2, "All stations\t108,500");
+    expect(differsOf(verification)).toBe(1);
+  });
+
   // protects=opening an older version from a Citation shows only that version's check/marks (or none), never the current version's (#4188); fails_when=current version's check or marks appear on an older version
   test("older version opened from a Citation shows its own version's marks or none, never current version's", async () => {
     const v2Doc = makeCheckDoc("doc-1", "hash-v2", "Current version claim.");

@@ -31,7 +31,7 @@ import {
   workbookModel,
 } from "../../workbooks/model";
 import type { CellRange } from "../../workbooks/parse";
-import { cellsIn, placeKey, recalculate, WorkbookEngine } from "../../workbooks/recalculate";
+import { cellsIn, placeKey, recalculate, type WorkbookEngine } from "../../workbooks/recalculate";
 import type { Scalar } from "../../workbooks/values";
 import { workedText } from "../../workbooks/worked";
 import type { NodeJSON } from "../blocks";
@@ -417,7 +417,7 @@ const shownValue = (value: unknown): string => {
  * one that differs is worked from the value worked out, so it is compared on its own formula.
  */
 export async function checkFormulas(
-  model: WorkbookModel,
+  engine: WorkbookEngine,
   sheet: WorkbookSheet,
   range: CellRange | null,
   signal?: AbortSignal,
@@ -426,7 +426,7 @@ export async function checkFormulas(
   const worked = new Map<number, WorkedCell>();
   if (cells.length === 0) return { checked: 0, unsaved: 0, unchecked: 0, differs: [], worked };
   const keys = cells.map((cell) => placeKey(sheet, cell.row, cell.column));
-  const run = await recalculate(new WorkbookEngine(model), keys, {
+  const run = await recalculate(engine, keys, {
     fromWorked: true,
     ...(signal && { signal }),
   });
@@ -451,7 +451,7 @@ export async function checkFormulas(
     else if (result.problem.kind === "no-saved-value" && result.worked !== undefined)
       worked.set(cellIndex(cell.row, cell.column), {
         value: result.worked,
-        shown: workedText(result.worked, cell.format, model.date1904),
+        shown: workedText(result.worked, cell.format, engine.model.date1904),
       });
     else unchecked++;
   }
