@@ -252,7 +252,7 @@ export async function removeStaleWrite(write: StaleWrite): Promise<boolean> {
   if (write.closed()) return true;
   const existing = await state.get(conversationKey).catch(() => null);
   if (!(await canSafelyClearDir(folder, root, folder))) return true;
-  if (!existing?.pendingClear) await state.delete(conversationKey);
+  const deleted = await state.deleteUnlessPending(conversationKey);
   const outcome = await removeMirroredFolder(
     folder,
     { folder, libraryDir: write.libraryDir, fileCount: write.readBudget },
@@ -264,9 +264,9 @@ export async function removeStaleWrite(write: StaleWrite): Promise<boolean> {
       log: write.log,
     },
   );
-  if (existing?.pendingClear && outcome !== "skipped") {
+  if (!deleted && outcome !== "skipped") {
     await state.delete(conversationKey);
-  } else if (!existing?.pendingClear && outcome === "skipped" && existing) {
+  } else if (deleted && outcome === "skipped" && existing) {
     await state.set(conversationKey, existing);
   }
   return true;
