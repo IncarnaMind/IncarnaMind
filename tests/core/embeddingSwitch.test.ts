@@ -121,7 +121,7 @@ function seedDocuments(
   }
 }
 
-/** Counts the Passages written, and the most in one go, which nothing else in the process gets between. */
+/** Counts the Passages written, and the most in one turn of the event loop, while the app can do nothing else. */
 function passagesWrittenAtOnce() {
   const { run, get } = StatementSync.prototype;
   let total = 0;
@@ -681,7 +681,7 @@ describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
     expect(done.provider.modelId).toBe("model-b");
   });
 
-  test("a 5,000-Passage Library flips and empties the old slot at most 100 Passages at a time", async () => {
+  test("a 5,000-Passage Library flips and empties the old slot a few Passages at a time", async () => {
     const dataDir = await createTempDataFolder();
     const sources = await createTempDataFolder();
     const embeddings = mockEmbeddingModels({ dimensions: 64 });
@@ -713,7 +713,8 @@ describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
 
     // Each of the 5,001 is written once with its new vector and once to empty its old one.
     expect(written.total()).toBeGreaterThanOrEqual(2 * 5_001);
-    expect(written.most()).toBeLessThanOrEqual(100);
+    // One batch of each can share a turn: 100 emptied and the model's own.
+    expect(written.most()).toBeLessThanOrEqual(200);
     expect(slotCounts(dataDir)).toMatchObject({ slot0: 0, slot1: 5_001 });
     restarted.close();
   });

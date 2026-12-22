@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
@@ -38,6 +39,7 @@ const SERVER_B = {
   modelId: "model-b",
   apiKey: "key-beta",
 } as const;
+const withoutKey = <T extends { apiKey: string }>({ apiKey: _apiKey, ...provider }: T) => provider;
 const OPENAI_ID = "https://api.openai.com";
 const GOOGLE_ID = "https://generativelanguage.googleapis.com";
 
@@ -372,52 +374,41 @@ describe("A search model that can't be used (#2879)", { timeout: 30_000 }, () =>
   });
 });
 
-/** A keychain that can be slow to answer: `holdNext` holds the answer to one read or write already made. */
+/** A keychain that answers one call to the core slowly, and every other at once. */
 function slowKeychain() {
+  interface Wait {
+    step: "get" | "set";
+    reached(): void;
+    letGo: Promise<void>;
+  }
+  const calling = new AsyncLocalStorage<Wait>();
   const keychain = createMemoryKeychain();
   const { get, set } = keychain;
-  let held: { step: "get" | "set"; reached: () => void; letGo: Promise<void> } | null = null;
-  const answer = async <T>(step: "get" | "set", result: Promise<T>): Promise<T> => {
-    if (held?.step !== step) return result;
-    const { reached, letGo } = held;
-    held = null;
+  const answer = async <T>(step: Wait["step"], result: Promise<T>): Promise<T> => {
+    const wait = calling.getStore();
+    if (wait?.step !== step) return result;
     await result;
-    reached();
-    await letGo;
+    wait.reached();
+    await wait.letGo;
     return result;
   };
   keychain.get = (name) => answer("get", get(name));
   keychain.set = (name, secret) => answer("set", set(name, secret));
   return {
     keychain,
-    holdNext(step: "get" | "set") {
-      let letGo = () => {};
-      let reach = () => {};
-      const reached = new Promise<void>((resolve) => {
-        reach = resolve;
-      });
-      const going = new Promise<void>((resolve) => {
-        letGo = resolve;
-      });
-      held = { step, reached: reach, letGo: going };
-      return { reached, letGo: () => letGo() };
+    /** Starts `call` and comes back once the keychain has read or written for it; `finish` lets it answer. */
+    async during<T>(step: Wait["step"], call: () => Promise<T>) {
+      const reached = Promise.withResolvers<void>();
+      const letGo = Promise.withResolvers<void>();
+      const done = calling.run({ step, reached: reached.resolve, letGo: letGo.promise }, call);
+      await reached.promise;
+      return {
+        finish: () => {
+          letGo.resolve();
+          return done;
+        },
+      };
     },
-  };
-}
-
-/** Holds every change of the search model behind a Test connection still reading the key `saved` has. */
-async function holdChanges(
-  core: Core,
-  { holdNext }: ReturnType<typeof slowKeychain>,
-  saved: typeof OPENAI | typeof SERVER_A,
-) {
-  const { reached, letGo } = holdNext("get");
-  const { apiKey: _saved, ...withoutKey } = saved;
-  const testing = core.testEmbeddingConnection(withoutKey);
-  await reached;
-  return async () => {
-    letGo();
-    await testing;
   };
 }
 
@@ -428,13 +419,9 @@ describe("While a search model change waits its turn (#2879)", { timeout: 30_000
     embeddings.hold();
     await core.saveEmbeddingProvider(SERVER_A);
     await embeddings.passageRequests(1);
-    const write = slow.holdNext("set");
-    const saving = core.saveEmbeddingProvider(SERVER_B);
-    await write.reached;
-    const { apiKey: _own, ...withoutKey } = SERVER_A;
-    const testing = core.testEmbeddingConnection(withoutKey);
-    write.letGo();
-    await Promise.all([saving, testing]);
+    const saving = await slow.during("set", () => core.saveEmbeddingProvider(SERVER_B));
+    const testing = core.testEmbeddingConnection(withoutKey(SERVER_A));
+    await Promise.all([saving.finish(), testing]);
     const sentToA = embeddings.calls.filter(({ spec }) => spec.baseUrl === LOCAL_SERVER_A);
     expect(sentToA.length).toBeGreaterThan(1);
     expect(sentToA.map(({ spec }) => spec.apiKey)).not.toContain(SERVER_B.apiKey);
@@ -443,20 +430,23 @@ describe("While a search model change waits its turn (#2879)", { timeout: 30_000
 
   test("the new model doesn't take over once the User took its service's permission back", async () => {
     const slow = slowKeychain();
-    const { core, embeddings } = await setUp({ overrides: { keychain: slow.keychain } });
+    const { core, dataDir, embeddings } = await setUp({ overrides: { keychain: slow.keychain } });
     const onOpenAi = rebuildFinished(core);
     await core.saveEmbeddingProvider(OPENAI);
     await onOpenAi;
     embeddings.hold();
     const { rebuild } = await core.saveEmbeddingProvider(GOOGLE);
     await embeddings.passageRequests(3);
-    const letChangesGo = await holdChanges(core, slow, OPENAI);
+    const before = await slow.during("get", () => core.testEmbeddingConnection(withoutKey(OPENAI)));
     embeddings.release();
-    await vi.waitFor(async () => {
-      expect((await core.getEmbeddingSettings()).rebuild?.done).toBe(2);
+    await embeddings.passageRequests(4);
+    // Reading the settings would wait for the flip, which waits its turn.
+    await vi.waitFor(() => {
+      const left = "SELECT count(*) AS count FROM passages WHERE embedding IS NULL";
+      expect(queryDatabase(dataDir, left)).toEqual([{ count: 0 }]);
     });
     await core.revokeConsent("embeddings", GOOGLE_ID);
-    await letChangesGo();
+    await before.finish();
 
     const kept = await core.cancelEmbeddingSwitch(rebuild?.switchId ?? "");
     expect(kept).toMatchObject({ provider: { kind: "openai" }, rebuild: null });
@@ -490,11 +480,13 @@ describe("While a search model change waits its turn (#2879)", { timeout: 30_000
     await vi.waitFor(async () => {
       expect((await core.getEmbeddingSettings()).error?.kind).toBe("auth");
     });
-    const letChangesGo = await holdChanges(core, slow, SERVER_A);
+    const before = await slow.during("get", () =>
+      core.testEmbeddingConnection(withoutKey(SERVER_A)),
+    );
     await core.deleteDocuments([plants.id, markets.id, orbit]);
     await new Promise((resolve) => setTimeout(resolve, 60));
     await core.restore([{ kind: "document", id: orbit }]);
-    await letChangesGo();
+    await before.finish();
 
     expect(await core.getEmbeddingSettings()).toMatchObject({
       rebuild: { previous: { kind: "built-in" } },
