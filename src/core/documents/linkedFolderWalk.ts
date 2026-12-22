@@ -1,4 +1,5 @@
-import { errorCodeOf, type FoundFile, isGone, isInside, statFile, walk } from "./files";
+import { errorCodeOf, type FoundFile, isGone, isInside, statFile } from "./files";
+import { walk } from "./folderWalk";
 import type { WatchedLinkedFolder } from "./libraryWatchers";
 
 /**
