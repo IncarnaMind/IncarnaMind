@@ -2128,18 +2128,18 @@ export async function runAcpSealedCheck(
         going.delete(callId);
         toldStart.delete(callId);
         toldInput.delete(callId);
+        progress?.({ kind: "tool", name: directTool, id: callId, done: true });
         return undefined;
       }
       going.set(callId, performance.now());
       const rawInput = object(merged.rawInput);
-      const hasInput = Object.keys(rawInput).length > 0;
       if (!toldStart.has(callId)) {
         toldStart.add(callId);
-        progress?.({ kind: "tool", name: directTool });
+        progress?.({ kind: "tool", name: directTool, id: callId });
       }
-      if (hasInput && !toldInput.has(callId)) {
+      if (Object.keys(rawInput).length > 0 && !toldInput.has(callId)) {
         toldInput.add(callId);
-        progress?.({ kind: "tool", name: directTool, input: rawInput });
+        progress?.({ kind: "tool", name: directTool, id: callId, input: rawInput });
       }
       return undefined;
     };

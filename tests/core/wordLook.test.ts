@@ -710,6 +710,26 @@ describe("a Mind imported before gets its look once", () => {
     expect(Buffer.from(Y.encodeStateVector(third.doc))).toEqual(Buffer.from(state));
   });
 
+  test("is no edit of the User's: the Note keeps when it was edited, on Home and in its versions", async () => {
+    const { dataDir, core, mindId, client } = await imported(contractFile());
+    withoutLook(client, dataDir, mindId);
+    await client.settled();
+    const edited = "2026-10-02T09:00:00.000Z";
+    core.close();
+    queryDatabase(dataDir, "UPDATE minds SET updated_at = ? WHERE id = ?", [edited, mindId]);
+
+    const { log, entries } = recordingLog();
+    const restarted = startCore(dataDir, { log });
+    await vi.waitFor(() =>
+      expect(entries).toContainEqual(expect.objectContaining({ event: "word.look.added" })),
+    );
+    expect((await restarted.listMinds()).map((mind) => mind.updatedAt)).toEqual([edited]);
+    expect((await restarted.listVersions({ kind: "mind", id: mindId })).versions[0]).toMatchObject({
+      current: true,
+      createdAt: edited,
+    });
+  });
+
   test("a look an earlier version read is cleared and read again; keys it named are gone, and a paragraph edited since has the look again", async () => {
     const { dataDir, core, mindId, client } = await imported(contractFile());
     const clause = client.blocks

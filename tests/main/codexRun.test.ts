@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { OwnAiProgress } from "../../src/core/agents/ownAiProgress";
 import {
   createRequestTraceChannel,
   type RequestTraceChannel,
@@ -248,6 +249,26 @@ describe("a check run on the User's own Codex (#3639)", () => {
       });
     }
     expect(existsSync(folder)).toBe(false);
+  });
+
+  // protects=every call of a Tool is told as it starts and as it ends, so a Codex that then sends nothing is said to be silent; fails_when=a call's end isn't told and the check waits on it for good (#5003)
+  it("tells each Tool call as it starts and as it ends", async () => {
+    const steps: OwnAiProgress[] = [];
+    await createOwnAi({ command: null, codexCommand: "codex" }).run({
+      client: "codex",
+      server: server(),
+      tools: TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "The User pressed Check on their note “Tides” (mindId: m1). Check it.",
+      signal: new AbortController().signal,
+      progress: (step) => steps.push(step),
+    });
+    const calls = steps.filter((step) => step.kind === "tool");
+    const ended = calls.filter((step) => step.done);
+    expect(ended.length).toBeGreaterThan(0);
+    expect(calls.filter((step) => !step.done).map(({ id, name }) => ({ id, name }))).toEqual(
+      ended.map(({ id, name }) => ({ id, name })),
+    );
   });
 
   // protects=a preflight that lists any tool besides IncarnaMind's allowed Tools and Codex's resource operations (a Codex that changed, a catalog field it no longer reads) ends the run before anything reaches a model, for the check to go by its link, and says nothing to the User; fails_when=exec starts beside a tool of Codex's own

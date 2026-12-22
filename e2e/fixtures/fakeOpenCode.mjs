@@ -775,6 +775,14 @@ async function runPrompt(promptMode, promptText) {
     sendText("Checked.");
     return { stopReason: "end_turn" };
   }
+  if (promptMode === "check-called") {
+    const name = "incarnamind_note_report_check";
+    const call = { toolCallId: "call_done_1", name, title: name, kind: "other" };
+    sendUpdate({ sessionUpdate: "tool_call", ...call, status: "pending" });
+    sendUpdate({ sessionUpdate: "tool_call_update", ...call, status: "completed" });
+    sendText("Checked.");
+    return { stopReason: "end_turn" };
+  }
   if (promptMode.startsWith("check-titled:")) {
     const title = promptMode.slice("check-titled:".length);
     sendUpdate({

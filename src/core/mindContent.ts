@@ -22,6 +22,8 @@ export { COMPACT_AFTER_UPDATES };
 
 /** The origin of the core's own changes to a Mind's document. */
 const CORE_ORIGIN = Symbol("the core");
+/** The origin of an upgrade: stored and reported, but not as an edit of the User's (#5003). */
+const UPGRADE_ORIGIN = Symbol("an upgrade");
 
 /** What is stored for a Mind doesn't decode as a Yjs document. */
 export class MindDamagedError extends Error {
@@ -73,7 +75,7 @@ interface LoadedMind {
   /** Rows stored for this Mind, a compacted one included. */
   storedRows: number;
   /** Updates the document emitted that aren't reported and stored yet. */
-  outbox: { update: Uint8Array; cause: EditCause | undefined }[];
+  outbox: { update: Uint8Array; cause: EditCause | undefined; upgrade: boolean }[];
   /** Whether the document holds just what is stored: no change it made waits to be stored. */
   stored: boolean;
   cause: EditCause | undefined;
@@ -146,7 +148,12 @@ export const hasPendingMindChanges = (doc: Y.Doc) =>
 export function createMindContent(
   db: Database,
   now: () => string,
-  onChanged: (mindId: string, update: Uint8Array, cause: EditCause | undefined) => void,
+  onChanged: (
+    mindId: string,
+    update: Uint8Array,
+    cause: EditCause | undefined,
+    upgrade: boolean,
+  ) => void,
   options: MindContentOptions = {},
 ) {
   const loaded = new Map<string, LoadedMind>();
@@ -231,9 +238,9 @@ export function createMindContent(
     };
     // Listening only after loading, so the stored rows aren't stored again. The
     // listener must not throw: Yjs calls it while finishing a transaction.
-    doc.on("update", (update: Uint8Array) => {
+    doc.on("update", (update: Uint8Array, origin: unknown) => {
       mind.cachedState = null;
-      mind.outbox.push({ update, cause: mind.cause });
+      mind.outbox.push({ update, cause: mind.cause, upgrade: origin === UPGRADE_ORIGIN });
       mind.stored = false;
     });
     loaded.set(mindId, mind);
@@ -279,9 +286,9 @@ export function createMindContent(
   const flush = (mindId: string, mind: LoadedMind) => {
     if (mind.outbox.length === 0) return;
     const updates = mind.outbox.splice(0);
-    for (const { update, cause } of updates) {
+    for (const { update, cause, upgrade } of updates) {
       try {
-        onChanged(mindId, update, cause);
+        onChanged(mindId, update, cause, upgrade);
       } catch (error) {
         // What follows a change (its index, the Mind's title) mustn't keep it from being stored.
         console.error(`Mind ${mindId}: what follows a change failed`, error);
@@ -646,6 +653,11 @@ export function createMindContent(
         flush(mindId, mind);
       }
       return result as T;
+    },
+
+    /** As `edit`, for an upgrade the User didn't make: the Note keeps when they last edited it. */
+    upgrade<T>(mindId: string, change: (blocks: Y.XmlFragment) => T): T {
+      return this.edit(mindId, change, UPGRADE_ORIGIN);
     },
 
     /**
