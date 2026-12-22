@@ -741,6 +741,7 @@ describe("changes the User can take back", () => {
   test("an Undo the core refuses takes the rows out again", async () => {
     await useAppStore.getState().deleteDocuments(["a", "b"]);
     method("restore").mockRejectedValue(new Error("The folder was unlinked."));
+    method("listDocuments").mockResolvedValue([doc("c")]);
     await useUndo.getState().undo();
     expect(ids()).toEqual(["c"]);
     expect(useUndo.getState().line?.problem?.step).toBe("undo");
@@ -802,6 +803,7 @@ describe("changes the User can take back", () => {
     expect(problem?.fix?.label(words)).toBe("Restore Research");
     expect(method("restoreAssignment")).not.toHaveBeenCalled();
     method("getLibrary").mockResolvedValue(snapshot([]));
+    method("restoreAssignment").mockResolvedValue(filed);
     await problem?.fix?.run();
     expect(method("restore")).toHaveBeenCalledWith([{ kind: "folder", id: "g" }]);
     expect(method("restoreAssignment")).toHaveBeenCalledWith(
