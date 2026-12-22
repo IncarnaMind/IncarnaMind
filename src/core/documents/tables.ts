@@ -14,10 +14,12 @@ import {
   CJK_EDGE,
   figureColumns,
   firstRowHoldsValues,
+  isCaption,
   isDatum,
   isFigure,
   join,
   MAX_HEADING_ROWS,
+  median,
   placeholder,
   shiftedDigits,
   unitWord,
@@ -477,9 +479,6 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
   return { grid: { headings, rows: body, numeric }, dropped };
 }
 
-const median = (values: readonly number[]) =>
-  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
-
 function fits(row: Row, rows: readonly Row[]): boolean {
   const previous = rows.at(-1);
   if (!previous) return true;
@@ -490,11 +489,11 @@ function fits(row: Row, rows: readonly Row[]): boolean {
   if (pitch !== undefined && gap > pitch * 1.8 + size * 0.2) return false;
   const before = spansOf(rows.map((each) => each.fragments));
   const [lone] = row.fragments;
-  if (row.fragments.length === 1 && lone) {
-    if (overlapping(lone, before).length !== 1) return false;
-    // A section's name, or a cell that wrapped onto a line close under its row.
-    return /[:：]$/.test(lone.text) || gap <= size * 1.5;
-  }
+  const columns = new Set(row.fragments.flatMap((each) => overlapping(each, before))).size;
+  if (columns <= 1 && isCaption(lone?.text ?? "")) return false;
+  // Alone, a section's name, or a cell that wrapped onto a line close under its row.
+  if (row.fragments.length === 1 && lone)
+    return columns === 1 && (/[:：]$/.test(lone.text) || gap <= size * 1.5);
   // A row that joins two columns into one is no row of theirs.
   return spansOf([...rows.map((each) => each.fragments), row.fragments]).length >= before.length;
 }

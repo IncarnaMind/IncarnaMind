@@ -8,16 +8,31 @@ export const unmarkChecksInDom = (root: Element): void =>
 
 const inCell = (node: Node): boolean => Boolean(node.parentElement?.closest("td, th"));
 
+/** Where the check read a claim's sentence. */
+export interface ClaimPlace {
+  /** A table's cell. */
+  inCell: boolean;
+  /** The words of the whole row its result stands for. */
+  row: string | null;
+  /** The file's page its line is on. */
+  page: number | null;
+}
+
+const pageTexts = (root: Element, page: number): Text[] =>
+  [...root.querySelectorAll(`[data-page-number="${page}"]`)].flatMap((each) => textNodes(each));
+
 /**
  * Marks each claim's sentence in `root`, washed as the Note washes it; returns the first piece of
- * each, by check id. `isInCell`: a row's claim is marked by its first cell's words alone, which may
- * also stand in the text around the table, so each kind is looked for in its own place first.
+ * each, by check id. A row's claim is marked by its first cell's words alone, which may also stand
+ * in the text around the table, so each kind is looked for in its own place first. A PDF draws only
+ * the pages near the one in view, and its tables as loose text: a claim is looked for on its own
+ * page, by its whole row first, and has no mark until that page is drawn.
  */
 export function markChecksInDom(
   root: HTMLElement,
   claims: readonly ShownClaim[],
   everyResult: boolean,
-  isInCell: (claim: ShownClaim) => boolean = () => false,
+  placeOf: (claim: ShownClaim) => ClaimPlace,
 ): Map<string, HTMLElement> {
   const first = new Map<string, HTMLElement>();
   const unique: ShownClaim[] = [];
@@ -28,7 +43,12 @@ export function markChecksInDom(
     unique.push(claim);
   }
   if (unique.length === 0) return first;
-  const mark = (wanted: readonly ShownClaim[], nodes: () => readonly Text[]) => {
+  const sentenceOf = (claim: ShownClaim) => claim.sentence.text.replaceAll(INLINE_NODE, "");
+  const mark = (
+    wanted: readonly ShownClaim[],
+    nodes: () => readonly Text[],
+    quoteOf: (claim: ShownClaim) => string = sentenceOf,
+  ) => {
     const left = wanted.filter((claim) => !first.has(claim.check.id));
     if (left.length === 0) return;
     const marked = markTexts(
@@ -36,7 +56,7 @@ export function markChecksInDom(
       left.map((claim) => {
         const wash = claimWash(claim.shown, claim.check, everyResult);
         return {
-          quote: claim.sentence.text.replaceAll(INLINE_NODE, ""),
+          quote: quoteOf(claim),
           style: {
             className: wash ? `file-check-text claim-wash claim-wash--${wash}` : "file-check-text",
             data: { fileCheck: claim.check.id },
@@ -49,16 +69,34 @@ export function markChecksInDom(
       if (at) first.set(claim.check.id, at);
     }
   };
-  const cells = new Set(unique.filter(isInCell));
+  const places = new Map(unique.map((claim) => [claim, placeOf(claim)]));
+  const paged = root.querySelector("[data-page-number]") !== null;
+  const byPage = new Map<number, ShownClaim[]>();
+  const anywhere: ShownClaim[] = [];
+  for (const claim of unique) {
+    const page = places.get(claim)?.page ?? null;
+    if (!paged || page === null) anywhere.push(claim);
+    else byPage.set(page, [...(byPage.get(page) ?? []), claim]);
+  }
+  for (const [page, wanted] of byPage) {
+    const nodes = () => pageTexts(root, page);
+    mark(
+      wanted.filter((claim) => places.get(claim)?.row),
+      nodes,
+      (claim) => places.get(claim)?.row ?? "",
+    );
+    mark(wanted, nodes);
+  }
+  const cells = new Set(anywhere.filter((claim) => places.get(claim)?.inCell));
   mark([...cells], () => textNodes(root).filter(inCell));
   mark(
-    unique.filter((claim) => !cells.has(claim)),
+    anywhere.filter((claim) => !cells.has(claim)),
     () => textNodes(root).filter((node) => !inCell(node)),
   );
-  mark(unique, () => textNodes(root));
+  mark(anywhere, () => textNodes(root));
   // A footnote inside a sentence draws its number there, which the check's text doesn't hold.
   mark(
-    unique.filter((claim) => claim.sentence.text.includes(INLINE_NODE)),
+    anywhere.filter((claim) => claim.sentence.text.includes(INLINE_NODE)),
     () => withoutFootnoteNumbers(root, () => textNodes(root)),
   );
   return first;
