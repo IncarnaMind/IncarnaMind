@@ -16,6 +16,7 @@ const KIND_KEY: Record<ChartData["kind"], MessageKey> = {
   area: "viewer.sheet.chart.kind.area",
   pie: "viewer.sheet.chart.kind.pie",
   doughnut: "viewer.sheet.chart.kind.doughnut",
+  combo: "viewer.sheet.chart.kind.combo",
 };
 
 function chartAltText(chart: ChartData, t: ReturnType<typeof useT>): string {

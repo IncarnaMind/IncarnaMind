@@ -42,6 +42,7 @@ import {
   type RecordFigureRow,
   withheldDocumentLabel,
 } from "./wallGate";
+import { wallWording } from "./wallWording";
 
 export interface CheckRecordDependencies {
   /** Throws `NotFoundError` unless the Mind exists. */
@@ -174,8 +175,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       });
       const figureWriting = {
         gate: loadedGate,
-        withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-        partsSeparator: t("export.parts.separator"),
+        ...wallWording(t),
       };
       if (!loadedGate.seesAllDocuments && mind.title === "") {
         resolvedTitle =

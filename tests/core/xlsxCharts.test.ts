@@ -289,8 +289,18 @@ describe("workbook charts (#2079)", () => {
       source: { sheet: "Data", top: 1, bottom: 2, left: 1, right: 1 },
     });
 
+    // Column + line dual-axis combo is now drawn whole (#4908); an unsupported combo (column + scatter) falls back.
     const combo = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:ser><c:idx val="0"/><c:val><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:val></c:ser></c:barChart><c:lineChart><c:ser><c:idx val="1"/><c:val><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:val></c:ser></c:lineChart><c:catAx/><c:valAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
-    expect(readWorkbookChart(combo, wb)).toMatchObject({
+    const comboRes = readWorkbookChart(combo, wb);
+    expect(comboRes.kind).toBe("chart");
+    if (comboRes.kind === "chart") {
+      expect(comboRes.data.kind).toBe("combo");
+      expect(comboRes.data.series).toHaveLength(2);
+      expect(comboRes.data.secondaryAxis).toBeDefined();
+    }
+
+    const unsupportedCombo = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:ser><c:idx val="0"/><c:val><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:val></c:ser></c:barChart><c:scatterChart><c:ser><c:idx val="1"/><c:xVal><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:xVal><c:yVal><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:yVal></c:ser></c:scatterChart><c:catAx/><c:valAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
+    expect(readWorkbookChart(unsupportedCombo, wb)).toMatchObject({
       kind: "unsupported",
       reason: "unsupported-kind",
       source: { sheet: "Data", top: 1, bottom: 2, left: 1, right: 1 },

@@ -17,6 +17,7 @@ import {
   isWallBlocked,
   withheldDocumentLabel,
 } from "../checkRecord/wallGate";
+import { wallWording } from "../checkRecord/wallWording";
 import { NotFoundError } from "../errors";
 import { safeFileName } from "../fileNames";
 import { type Footnote, type ReadOptions, readComparisonTable, reviewReading } from "../mindText";
@@ -81,8 +82,7 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
     });
     const figureWriting = {
       gate,
-      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-      partsSeparator: t("export.parts.separator"),
+      ...wallWording(t),
     };
     const live = new Set(documents.map((document) => document.id));
     const versions = new Map(documents.map((document) => [document.id, document.contentHash]));
