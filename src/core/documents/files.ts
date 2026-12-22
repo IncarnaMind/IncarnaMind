@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { type BigIntStats, createReadStream, type Stats } from "node:fs";
-import { lstat, opendir, readdir, realpath, stat } from "node:fs/promises";
+import { opendir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import type { DocumentKind } from "../api";
@@ -195,89 +195,6 @@ export interface FoundFile {
   mtimeMs: number;
   /** A cloud placeholder, not downloaded: never read unless the User asks. */
   onlineOnly: boolean;
-}
-
-export interface WalkOptions {
-  /** The Linked folder `start` is in: ignore rules apply to paths relative to it. */
-  root: string;
-  ignore: (relative: string) => boolean;
-  /** Absolute paths to leave out whole, never walked into (#3566). */
-  skip?: (path: string) => boolean;
-  /** Check for dataless placeholders (macOS). */
-  detectDataless: boolean;
-}
-
-/** What `walk` found: supported files, files of formats not read, and the folders it went through. */
-export interface WalkResult {
-  files: FoundFile[];
-  /** Files in a format IncarnaMind doesn't read (`UNREAD_FORMATS`): their absolute paths. */
-  unsupported: string[];
-  /** Absolute paths of the folders walked, `start` included if it is one. */
-  folders: string[];
-  /** Subfolders whose `readdir` failed for a reason other than being gone (e.g. `EACCES`) (#4407). */
-  unreadableDirs: { path: string; code: string }[];
-}
-
-/**
- * Lists the supported files at `start` and, if it is a folder, below it, at
- * any depth, from their metadata. Ignored names and symbolic links (which
- * could loop) are skipped; a folder that can't be listed is recorded in
- * `unreadableDirs` so callers never mark its Documents missing.
- * Rejects only if `start` itself can't be checked, or if `start` is `options.root` and can't be listed.
- */
-export async function walk(start: string, options: WalkOptions): Promise<WalkResult> {
-  const result: WalkResult = { files: [], unsupported: [], folders: [], unreadableDirs: [] };
-  const consider = async (path: string, stats?: Stats): Promise<void> => {
-    if (options.skip?.(path)) return;
-    const name = basename(path);
-    const stubTarget = iCloudStubTarget(name);
-    if (stubTarget) {
-      const target = join(dirname(path), stubTarget);
-      if (options.skip?.(target)) return;
-      const kind = kindOf(target);
-      if (!kind || options.ignore(relativePath(options.root, target))) return;
-      const info = stats ?? (await lstat(path));
-      if (!info.isFile()) return;
-      result.files.push({ path: target, kind, size: 0, mtimeMs: info.mtimeMs, onlineOnly: true });
-      return;
-    }
-    if (options.ignore(relativePath(options.root, path))) return;
-    const info = stats ?? (await lstat(path));
-    if (info.isDirectory()) {
-      result.folders.push(path);
-      let entries: string[];
-      try {
-        entries = await readdir(path);
-      } catch (error) {
-        if (path === options.root) throw error;
-        if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
-        return;
-      }
-      for (const entry of entries) {
-        try {
-          await consider(join(path, entry));
-        } catch {
-          // gone meanwhile, or can't be read: left out
-        }
-      }
-      return;
-    }
-    if (!info.isFile()) return;
-    const kind = kindOf(path);
-    if (!kind) {
-      if (UNREAD_FORMATS.has(extname(path).toLowerCase())) result.unsupported.push(path);
-      return;
-    }
-    result.files.push({
-      path,
-      kind,
-      size: info.size,
-      mtimeMs: info.mtimeMs,
-      onlineOnly: options.detectDataless && isDataless(info),
-    });
-  };
-  await consider(start, await lstat(start));
-  return result;
 }
 
 /** A file's size and modified time, or undefined if there is no file at the path. */

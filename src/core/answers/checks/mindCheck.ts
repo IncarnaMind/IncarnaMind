@@ -33,7 +33,7 @@ import { lineKeys, readMindCheck, sentenceKey, writeMindCheck } from "../../../s
 import { mindModelOf } from "../../../shared/mindModel";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
-import { readOpinionSentences, resolveOpinions } from "../../../shared/opinions";
+import { isOpinion, readOpinionSentences, resolveOpinions } from "../../../shared/opinions";
 import { readRecordCiteChoices } from "../../../shared/recordCiteChoices";
 import { oneFolderOf } from "../../../shared/searchScope";
 import { isClaim } from "../../../shared/sentences";
@@ -84,6 +84,7 @@ import { cellHeadings, inValueCell, type TableLayout } from "./figureOccurrences
 import { type ClaimsFound, claimsAmong } from "./findClaims";
 import type { Searched } from "./judgedOutside";
 import { recordOpinions, type SortedSentence } from "./opinions";
+import { rowCoveredFor } from "./rowResults";
 import { checkRunOf } from "./runCheck";
 import {
   type ChecksRun,
@@ -604,12 +605,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const leftOut = (sentence: SelectedSentence) =>
         (lineKeys(sentence.blockId, sentence.text).some((key) => skipped.has(key)) &&
           !inValueCell(sentence.figures)) ||
-        opinions.some(
-          (each) =>
-            each.blockId === sentence.blockId &&
-            each.text === sentence.text &&
-            each.occurrence === sentence.occurrence,
-        );
+        isOpinion(opinions, sentence);
       // Any line left out with its Block stays so, a claim or not, for its entry's count (#4244).
       const keys = withBlockTextKeys(
         blocks,
@@ -667,8 +663,10 @@ export function createMindCheck(options: MindCheckOptions) {
       const fresh: SelectedSentence[] = [];
       const again: SelectedSentence[] = [];
       const held: string[] = [];
+      const inCheckedRow = rowCoveredFor(blocks, skipped, theUsers);
       for (const sentence of sentences) {
         const mark = markOf(sentence);
+        if (!mark && inCheckedRow(sentence.element)) continue;
         if (added) {
           if (!mark || !added.has(mark.check.id)) continue;
           again.push(sentence);

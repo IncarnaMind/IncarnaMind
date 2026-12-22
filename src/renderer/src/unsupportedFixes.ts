@@ -42,6 +42,7 @@ import {
 } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { sentenceFigureContext, writeSentenceCheck } from "./editor/figurePlaces";
+import { checkedRowWords } from "./editor/rowResults";
 import { requestEdit } from "./editWithAi";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
@@ -259,16 +260,15 @@ export function fixQuoteOf(editor: Editor, claim: ShownClaim): string | null {
 
 /**
  * A sentence that needs a look, as a request to the User's own AI names it; null for one that
- * doesn't. Its words are the claim's own, read with its positions: a card drawn while the document
- * moves on holds positions the document no longer has.
+ * doesn't. Its words are the claim's own, or its whole table row's where the row was checked, read
+ * with its positions: a card drawn while the document moves on holds positions it no longer has.
  */
 export function askedSentenceOf(editor: Editor, claim: ShownClaim): AskedSentence | null {
   const verdict = askVerdictOf(editor, claim);
-  const sentence = comparableSentence(claim.sentence.text);
+  const sentence = comparableSentence(checkedRowWords(editor, claim) ?? claim.sentence.text);
   const quote = verdict === "not-found" ? null : fixQuoteOf(editor, claim);
-  return verdict && sentence
-    ? { sentence, verdict, checkId: claim.check.id, ...(quote && { quote }) }
-    : null;
+  if (!verdict || !sentence) return null;
+  return { sentence, verdict, checkId: claim.check.id, ...(quote && { quote }) };
 }
 
 /**

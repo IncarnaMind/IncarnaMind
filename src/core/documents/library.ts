@@ -71,9 +71,9 @@ import {
   type StatIdentity,
   statFile,
   unknownKindReason,
-  walk,
 } from "./files";
 import { createFolderAccess } from "./folderAccess";
+import { walk } from "./folderWalk";
 import {
   canOpen,
   closeInSize,
@@ -251,7 +251,8 @@ function parseLinkedFolderId(idInput: unknown): string {
 export function createLibrary(options: LibraryOptions) {
   const { db, now, folders, hooks } = options;
   /** The data folder as given, then with links resolved, as the files added from it are. */
-  const dataFolders = [...new Set([options.dataDir, realpathSync(options.dataDir)])];
+  // `.native`, as `realpath` on an added file: on Windows only it gives a short 8.3 name its long one.
+  const dataFolders = [...new Set([options.dataDir, realpathSync.native(options.dataDir)])];
   const realDataFolder = dataFolders.at(-1) ?? options.dataDir;
 
   /** The app's own folders: the data folder, and those outside it where its own AI works (#3959). */
@@ -643,39 +644,42 @@ export function createLibrary(options: LibraryOptions) {
     if (!current || current.path !== row.path) return true; // removed or moved meanwhile
     const newVersion = hashed.contentHash !== current.content_hash;
     const recovered = isRecoveredFromFailure(newVersion, current.status, current.failure_reason);
-    if (
-      newVersion ||
-      fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity)
-    ) {
-      db.run(
-        `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
-           ${PLACE_COLUMNS}, ${IDENTITY_COLUMNS}, updated_at = ?
-         WHERE id = ?`,
-        [
-          hashed.size,
-          file.mtimeMs,
-          ...placeValues(place),
-          ...identityValues(identity),
-          now(),
-          row.id,
-        ],
-      );
-    }
-    if (recovered) {
-      db.run(
-        `UPDATE documents SET failure_reason = NULL, failure_message = NULL
-         WHERE id = ? AND status <> 'failed'`,
-        [row.id],
-      );
-    }
+    const seenAnew =
+      newVersion || fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity);
+    // One write: stopped between noting the file as seen and queueing its reading, the app would
+    // never compare it again (#4952).
+    db.transaction(() => {
+      if (seenAnew) {
+        db.run(
+          `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
+             ${PLACE_COLUMNS}, ${IDENTITY_COLUMNS}, updated_at = ?
+           WHERE id = ?`,
+          [
+            hashed.size,
+            file.mtimeMs,
+            ...placeValues(place),
+            ...identityValues(identity),
+            now(),
+            row.id,
+          ],
+        );
+      }
+      if (recovered) {
+        db.run(
+          `UPDATE documents SET failure_reason = NULL, failure_message = NULL
+           WHERE id = ? AND status <> 'failed'`,
+          [row.id],
+        );
+      }
+      // Its text replaces the old one's in search once indexed.
+      if (newVersion) hooks.process(row.id, true, hashed.contentHash);
+    });
     // A new version is announced as it is queued; a modified time that moved alone, as it was.
     const shown = placeChanged || recovered || current.file_status !== "available";
     if (shown) changes.announced.add(row.id);
     else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
-    // A new version is processed; its text replaces the old one's in search once indexed.
-    if (newVersion) hooks.process(row.id, true, hashed.contentHash);
-    else if (current.status === "queued" || current.status === "extracting") {
+    if (!newVersion && (current.status === "queued" || current.status === "extracting")) {
       hooks.stillQueued(row.id, hashed.contentHash);
     }
     return true;
@@ -888,25 +892,28 @@ export function createLibrary(options: LibraryOptions) {
     const place = placeOf(file.path, file.owner);
     // A name that was the file's name follows the file; one the User chose stays.
     const name = row.name === nameFromPath(row.path) ? nameFromPath(file.path) : row.name;
-    db.run(
-      `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
-         size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL`,
-      [
-        file.path,
-        ...placeValues(place),
-        seen.size,
-        file.mtimeMs,
-        name,
-        ...identityValues(seen.identity),
-        now(),
-        row.id,
-      ],
-    );
-    changes.announced.add(row.id);
-    noteMoved(row, place, changes);
-    if (name !== row.name) hooks.renamed(row.id);
-    if (seen.newVersion || current.status === "queued") hooks.process(row.id);
+    // One write, as in `checkKnown` (#4952).
+    db.transaction(() => {
+      db.run(
+        `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
+           size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, updated_at = ?
+         WHERE id = ? AND deleted_at IS NULL`,
+        [
+          file.path,
+          ...placeValues(place),
+          seen.size,
+          file.mtimeMs,
+          name,
+          ...identityValues(seen.identity),
+          now(),
+          row.id,
+        ],
+      );
+      changes.announced.add(row.id);
+      noteMoved(row, place, changes);
+      if (name !== row.name) hooks.renamed(row.id);
+      if (seen.newVersion || current.status === "queued") hooks.process(row.id);
+    });
     // A copy in the data folder isn't needed once the original is linked: the old layout's, or a
     // handed file's, whose versions keep what was handed over (#3499).
     if (isLegacyCopy(options.dataDir, row.path) || handedCopy) {

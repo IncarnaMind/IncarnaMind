@@ -1,10 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { allItem, allPage, fromFolderMenu, openAll, openFolderInAll } from "./all";
+import { allItem, allPage, createFolderTooLong, openAll } from "./all";
 import {
   addDocuments,
-  coreOf,
+  controlReads,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -14,10 +14,11 @@ import {
 } from "./app";
 
 /*
- * Notices by kind (#157). An error from the core is said in plain words, with the technical text
- * one click away under Details, and stays until the User dismisses it. What worked ("Copied")
- * goes by itself after a few seconds. Esc closes either, the newest first. Set
- * INCARNAMIND_SCREENSHOTS to a folder to also save screenshots of the notices there.
+ * Notices by kind (#157). An error from the core where the action has no line of its own is said
+ * in plain words in the corner, with the technical text one click away under Details, and stays
+ * until the User dismisses it. What worked ("Copied") goes by itself after a few seconds. Esc
+ * closes either, the newest first. Set INCARNAMIND_SCREENSHOTS to a folder to also save
+ * screenshots of the notices there.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -48,21 +49,8 @@ async function aDocumentInAll(window: Page): Promise<Locator> {
   return allItem(window, "Tides");
 }
 
-/** Renames the Document to a name the core refuses as too long. */
-async function renameTooLong(
-  window: Page,
-  row: Locator,
-  length = 501,
-  letter = "x",
-): Promise<void> {
-  await row.getByTestId("all-open").focus();
-  await window.keyboard.press("F2");
-  await allPage(window).getByTestId("all-rename").fill(letter.repeat(length));
-  await window.keyboard.press("Enter");
-}
-
-/** The words the core gives for it. */
-const TOO_LONG = "A Document’s name can’t be longer than 500 characters.";
+/** The words the core gives for a Folder name over 100 characters. */
+const TOO_LONG = "Use a name of 1–100 characters and a description of at most 500 characters.";
 
 /** Stands in for the clipboard, so Copy path works in a window nobody is looking at. */
 async function stubClipboard(window: Page): Promise<void> {
@@ -87,7 +75,7 @@ test("an error from the core says it in plain words, with what was tried and wha
     await dismissChatSetup(window);
     await stubClipboard(window);
     const row = await aDocumentInAll(window);
-    await renameTooLong(window, row);
+    await createFolderTooLong(window, row);
 
     const notice = window.getByTestId("error-notice");
     await expect(notice).toHaveCount(1);
@@ -103,10 +91,10 @@ test("an error from the core says it in plain words, with what was tried and wha
     await details.getByText("Details").click();
     await expect(details).toHaveJSProperty("open", true);
     await expect(details).toContainText(TOO_LONG);
-    await expect(details).toContainText("IncarnaMind was renaming Documents when this happened.");
+    await expect(details).toContainText("IncarnaMind was creating Folders when this happened.");
     await expect(details).toContainText("Try again. If it keeps happening, restart IncarnaMind.");
     await expect(details).not.toContainText("core:");
-    await expect(details).not.toContainText("renameDocument");
+    await expect(details).not.toContainText("createLibraryGroup");
     await expect(details).not.toContainText("InvalidInputError");
     await screenshot(window, "notice-details-open");
     const said = (await notice.textContent()) ?? "";
@@ -135,22 +123,17 @@ test("Esc closes the newest notice, an error or a confirmation, one at a time; t
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await stubClipboard(window);
-    await (await coreOf(window)).evaluate((core) =>
-      core.createLibraryGroup({ name: "Finance", description: "Invoices" }),
-    );
     const row = await aDocumentInAll(window);
 
     // Two different failures: both stay, the older above.
-    await renameTooLong(window, row);
+    await createFolderTooLong(window, row);
     const notices = window.getByTestId("error-notice");
     await expect(notices).toHaveCount(1);
-    const line = await openFolderInAll(window, "Finance");
-    await fromFolderMenu(window, "folder.rename");
-    await line.getByRole("textbox").fill("x".repeat(101));
-    await window.keyboard.press("Enter");
+    await controlReads(app, "core:createMind", { failNext: 1 });
+    await window.keyboard.press("ControlOrMeta+n");
     await expect(notices).toHaveCount(2);
     await expect(notices.first().getByTestId("error-notice-message")).toContainText(TOO_LONG);
-    await expect(notices.last().getByTestId("error-notice-message")).toContainText("1–100");
+    await expect(notices.last().getByTestId("error-notice-message")).toContainText("unavailable");
     await screenshot(window, "notices-two-errors");
 
     // A confirmation is the newest: Esc closes it, and both errors stay.
@@ -178,7 +161,7 @@ test("Esc closes a menu before it closes a notice", async () => {
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     const row = await aDocumentInAll(window);
-    await renameTooLong(window, row);
+    await createFolderTooLong(window, row);
     const notice = window.getByTestId("error-notice");
     await expect(notice).toHaveCount(1);
 
@@ -208,9 +191,9 @@ for (const { width, label } of [
       await setWindowSize(app, window, width, 700);
       await setLanguage(window, "zh-CN");
       await dismissChatSetup(window);
-      // A name of 501 characters with no space: the core refuses it.
+      // A name of 101 characters with no space: the core refuses it.
       const row = await aDocumentInAll(window);
-      await renameTooLong(window, row, 501, "月");
+      await createFolderTooLong(window, row, 101, "月");
 
       const notice = window.getByTestId("error-notice");
       const message = notice.getByTestId("error-notice-message");
@@ -218,7 +201,7 @@ for (const { width, label } of [
       await expect(notice.getByTestId("error-notice-dismiss")).toHaveText("关闭");
       const details = notice.getByTestId("error-notice-details");
       await details.getByText("详情").click();
-      await expect(details).toContainText("500");
+      await expect(details).toContainText("1–100");
       await screenshot(window, `notice-zh-long-${width}`);
 
       // It sits inside the window and its words stay inside it.
@@ -239,19 +222,19 @@ for (const { width, label } of [
 }
 
 for (const width of [900, 1600]) {
-  test(`in Chinese, a Document's name that is too long is refused in Chinese, and its Details say what was tried and what to do in Chinese, at ${width}px`, async () => {
+  test(`in Chinese, a Folder's name that is too long is refused in Chinese, and its Details say what was tried and what to do in Chinese, at ${width}px`, async () => {
     const { app, window } = await launchApp(dataDir);
     try {
       await setWindowSize(app, window, width, 700);
       await setLanguage(window, "zh-CN");
       await dismissChatSetup(window);
       const row = await aDocumentInAll(window);
-      await renameTooLong(window, row, 600);
+      await createFolderTooLong(window, row, 120);
 
       // The core's own sentence in the interface language (#627): nothing it says is English.
       const notice = window.getByTestId("error-notice");
       await expect(notice.getByTestId("error-notice-message")).toHaveText(
-        "无法完成操作：文档名称不能超过 500 个字符。",
+        "无法完成操作：名称需为 1–100 个字符，描述最多 500 个字符。",
       );
       await expect(notice.getByTestId("error-notice-dismiss")).toHaveText("关闭");
       const details = notice.getByTestId("error-notice-details");
@@ -259,8 +242,8 @@ for (const width of [900, 1600]) {
 
       // Details say it in Chinese too: nothing of the method, the class or the English sentence.
       await details.getByText("详情").click();
-      await expect(details).toContainText("文档名称不能超过 500 个字符。");
-      await expect(details).toContainText("出错时，IncarnaMind 正在重命名文档。");
+      await expect(details).toContainText("名称需为 1–100 个字符，描述最多 500 个字符。");
+      await expect(details).toContainText("出错时，IncarnaMind 正在新建文件夹。");
       await expect(details).toContainText("请重试；如果仍然出错，请重启 IncarnaMind。");
       await expect(details).not.toContainText("core:");
       await expect(details).not.toContainText("InvalidInputError");
@@ -279,7 +262,7 @@ test("Esc closes All's empty search field first, then the error notice behind it
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     const row = await aDocumentInAll(window);
-    await renameTooLong(window, row);
+    await createFolderTooLong(window, row);
     const notice = window.getByTestId("error-notice");
     await expect(notice).toHaveCount(1);
 

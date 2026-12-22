@@ -46,7 +46,7 @@ import {
 } from "../shared/wordFiles";
 import { setWordLook, wordLookOf } from "../shared/wordLook";
 import type { LogFields, Logger } from "./adapters";
-import { createElement } from "./answers/blocks";
+import { createElement, type NodeJSON } from "./answers/blocks";
 import {
   BLOCK_ID_ATTRIBUTE,
   type CheckedDocument,
@@ -79,6 +79,7 @@ import type { MindContent } from "./mindContent";
 import { type createMinds, parseFolderChoice } from "./minds";
 import { redactMessage } from "./redact";
 import type { Database } from "./storage";
+import { takeBlockIds } from "./wordBlockIds";
 import { restoreWordCitations } from "./wordCitationRestore";
 import { applyLook, clearLook, type LookPlan, planLook } from "./wordLookBackfill";
 import { convertWordParts, needsPartsConverted } from "./wordParts";
@@ -438,11 +439,11 @@ export function createWordImports(options: WordImportsOptions) {
 
     /**
      * See `CoreApi.importWordFile`. With `original`, the file is already in the Library as that
-     * Document, and the Mind takes its title (Verify, #110).
+     * Document, and the Mind takes its title and the ids its Blocks have in the file's check (#4956).
      */
     async import(
       input: unknown,
-      original?: { documentId: string; title: string },
+      original?: { documentId: string; title: string; blocks: readonly NodeJSON[] },
     ): Promise<ImportWordFileResult> {
       if (!isRecord(input)) throw new InvalidInputError("importWordFile expects an object.");
       const path = parsePath(input.path);
@@ -462,6 +463,7 @@ export function createWordImports(options: WordImportsOptions) {
       }
       const { bytes, document, part } = read;
       const { structure } = document;
+      if (original) takeBlockIds(structure, original.blocks);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       keeping.add(sha256);
       const fileName = basename(path);

@@ -11,6 +11,7 @@ import {
   standingBlocks,
 } from "../../shared/referenceEntries";
 import type { ListBlock, ListedReference } from "../../shared/referenceList";
+import { isRowSkipKey } from "../../shared/rowResults";
 import { INLINE_NODE } from "../../shared/sentences";
 import { textOf } from "../answers/checks/sentences";
 import { BLOCK_ID_ATTRIBUTE } from "../api";
@@ -59,7 +60,9 @@ export const skippedIn = (blocks: Y.XmlFragment): Set<string> => {
 
 /**
  * `keys` with each reference Block's `blockTextKey` as it reads now (#4244): what a check that
- * rewrites its record keeps, so a Block left out that still says the same stays left out.
+ * rewrites its record keeps, so a Block left out that still says the same stays left out, as a table row does (#4956).
  */
-export const withBlockTextKeys = (blocks: Y.XmlFragment, keys: Iterable<string>): Set<string> =>
-  new Set([...keys, ...blockTextKeysOf(proposalIn(blocks))]);
+export const withBlockTextKeys = (blocks: Y.XmlFragment, keys: Iterable<string>): Set<string> => {
+  const rows = ((blocks.doc && mindCheckOf(blocks.doc)?.skipped) ?? []).filter(isRowSkipKey);
+  return new Set([...keys, ...rows, ...blockTextKeysOf(proposalIn(blocks))]);
+};

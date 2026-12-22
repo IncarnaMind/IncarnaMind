@@ -23,6 +23,30 @@ export interface FrameCpuStats {
 
 let frameBudgetSeq = 0;
 
+/** Chromium's own trace of the main thread's tasks and frames while `run` executes. */
+async function traceTasks(window: Page, run: () => Promise<void>): Promise<TraceEvent[]> {
+  const cdp = await window.context().newCDPSession(window);
+  const events: TraceEvent[] = [];
+  const complete = new Promise<void>((resolve) => {
+    cdp.on("Tracing.tracingComplete", () => resolve());
+  });
+  cdp.on("Tracing.dataCollected", (payload: { value?: TraceEvent[] }) => {
+    if (Array.isArray(payload.value)) events.push(...payload.value);
+  });
+  await cdp.send("Tracing.start", {
+    categories: "toplevel,cc,blink.user_timing",
+    transferMode: "ReportEvents",
+  });
+  try {
+    await run();
+  } finally {
+    await cdp.send("Tracing.end");
+    await complete;
+    await cdp.detach();
+  }
+  return events;
+}
+
 /**
  * Measures the renderer main thread's actual CPU work per frame (`tdur` from CDP Tracing) while
  * `run` executes, so `< 50 ms` frame bars catch real JS/layout/paint stalls without flaking when
@@ -40,16 +64,6 @@ export async function measureFrameCpu(
   const startMark = `frame-budget-start-${seq}`;
   const endMark = `frame-budget-end-${seq}`;
   const startOnSelector = options?.startOnSelector;
-  const cdp = await window.context().newCDPSession(window);
-  const events: TraceEvent[] = [];
-  let doneResolve: (() => void) | null = null;
-  const donePromise = new Promise<void>((resolve) => {
-    doneResolve = resolve;
-  });
-  cdp.on("Tracing.dataCollected", (payload: { value?: TraceEvent[] }) => {
-    if (Array.isArray(payload.value)) events.push(...payload.value);
-  });
-  cdp.on("Tracing.tracingComplete", () => doneResolve?.());
 
   if (startOnSelector) {
     await window.evaluate(
@@ -75,11 +89,7 @@ export async function measureFrameCpu(
     );
   }
 
-  await cdp.send("Tracing.start", {
-    categories: "toplevel,cc,blink.user_timing",
-    transferMode: "ReportEvents",
-  });
-  try {
+  const events = await traceTasks(window, async () => {
     if (!startOnSelector) {
       await window.evaluate((markName) => {
         performance.mark(markName);
@@ -95,11 +105,7 @@ export async function measureFrameCpu(
       ).__frameMarkWatch;
       w?.observer?.disconnect();
     }, endMark);
-  } finally {
-    await cdp.send("Tracing.end");
-    await donePromise;
-    await cdp.detach();
-  }
+  });
 
   const startEvent = events.find(
     (e) => e.name === startMark && typeof e.ts === "number" && typeof e.pid === "number",
@@ -197,4 +203,106 @@ export async function measureFrameCpu(
     p95FrameCpuMs: pick(0.95),
     p50FrameCpuMs: pick(0.5),
   };
+}
+
+/** What the page shows once a change is done: `count` elements of `selector`, holding `text`. */
+export interface VisibleCheck {
+  selector: string;
+  count: number | "some";
+  text?: string;
+}
+
+export interface InputToPaint {
+  /** The main thread's CPU time in every task from the input until the change is painted. */
+  cpuMs: number;
+  /** The clock's time for the same, with what else the computer ran meanwhile. */
+  wallMs: number;
+}
+
+/**
+ * What a change costs from the input event `act` makes to the painted frame in which `shows` first
+ * holds. The clock also counts the times a shared runner gave the processor to something else;
+ * the main thread's CPU time (`tdur`, as `measureFrameCpu` reads it) doesn't, nor does it count a
+ * wait: hold the core's answer to prove the change doesn't wait for it.
+ */
+export async function measureInputToPaint(
+  window: Page,
+  act: () => Promise<void>,
+  shows: VisibleCheck,
+): Promise<InputToPaint> {
+  const seq = ++frameBudgetSeq;
+  const inputMark = `input-to-paint-input-${seq}`;
+  const paintMark = `input-to-paint-paint-${seq}`;
+  let wallMs = 0;
+  const events = await traceTasks(window, async () => {
+    await window.evaluate(
+      ({ inputMark, paintMark, selector, count, text }) => {
+        const holder = globalThis as unknown as { inputToPaintMs: number | null };
+        holder.inputToPaintMs = null;
+        const holds = () => {
+          const found = [...document.querySelectorAll(selector)].filter((each) =>
+            (each.textContent ?? "").includes(text),
+          ).length;
+          return count === "some" ? found > 0 : found === count;
+        };
+        const onInput = (event: Event) => {
+          if (
+            event instanceof KeyboardEvent &&
+            ["Control", "Meta", "Shift", "Alt"].includes(event.key)
+          )
+            return;
+          globalThis.removeEventListener("keydown", onInput, true);
+          globalThis.removeEventListener("pointerdown", onInput, true);
+          const at = event.timeStamp;
+          performance.mark(inputMark, { startTime: at });
+          const frame = () => {
+            if (!holds()) {
+              if (performance.now() - at < 30_000) requestAnimationFrame(frame);
+              return;
+            }
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => {
+              performance.mark(paintMark);
+              holder.inputToPaintMs = performance.now() - at;
+            };
+            channel.port2.postMessage(0);
+          };
+          requestAnimationFrame(frame);
+        };
+        globalThis.addEventListener("keydown", onInput, true);
+        globalThis.addEventListener("pointerdown", onInput, true);
+      },
+      { inputMark, paintMark, ...shows, text: shows.text ?? "" },
+    );
+    await act();
+    const took = await window.waitForFunction(
+      () => (globalThis as unknown as { inputToPaintMs: number | null }).inputToPaintMs,
+      undefined,
+      { polling: "raf", timeout: 30_000 },
+    );
+    wallMs = (await took.jsonValue()) ?? 0;
+  });
+
+  const input = events.find((each) => each.name === inputMark);
+  const paint = events.find((each) => each.name === paintMark && each.tid === input?.tid);
+  if (input?.ts === undefined || paint?.ts === undefined) {
+    throw new Error("The trace holds no input or no paint for this change.");
+  }
+  const from = input.ts;
+  const to = paint.ts;
+  const tasks = events.filter(
+    (each) =>
+      each.pid === input.pid &&
+      each.tid === input.tid &&
+      each.ph === "X" &&
+      each.name === "ThreadControllerImpl::RunTask" &&
+      each.ts !== undefined &&
+      each.ts < to &&
+      each.ts + (each.dur ?? 0) > from,
+  );
+  if (tasks.length === 0)
+    throw new Error("The trace holds no task between the input and the paint.");
+  // A processor that can't count a thread's own time leaves `tdur` out: the clock's is the bound then.
+  const cpuUs = tasks.reduce((sum, each) => sum + (each.tdur ?? each.dur ?? 0), 0);
+  return { cpuMs: cpuUs / 1000, wallMs };
 }
