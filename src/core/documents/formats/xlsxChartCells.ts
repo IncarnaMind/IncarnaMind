@@ -159,15 +159,23 @@ export function isColHidden(sheet: Sheet, col: number): boolean {
 }
 
 /** Cell's own number format; returns "General" when no custom format is set so it ends format fallback. */
-export function formatCodeAt(sheet: Sheet, workbook: Workbook, row: number, col: number): string {
+export function formatCodeAt(
+  sheet: Sheet,
+  workbook: Workbook,
+  row: number,
+  col: number,
+  shortDate?: string,
+): string {
   const at = cellIndex(row, col);
   const styleIdx =
     sheet.layout?.styles.get(at) ??
     sheet.layout?.rows.get(row)?.style ??
     sheet.layout?.columns.get(col)?.style;
-  const code =
-    (styleIdx !== undefined ? workbook.layout?.styles[styleIdx]?.numberFormat?.code : undefined) ??
-    sheet.formats?.get(cellName(row, col));
+  const format =
+    styleIdx !== undefined ? workbook.layout?.styles[styleIdx]?.numberFormat : undefined;
+  if (shortDate && format?.builtIn === 14) return shortDate;
+  if (shortDate && format?.builtIn === 22) return `${shortDate} h:mm`;
+  const code = format?.code ?? sheet.formats?.get(cellName(row, col));
   const trimmed = code?.trim();
   return trimmed && !/^general$/i.test(trimmed) ? trimmed : "General";
 }

@@ -43,6 +43,8 @@ export interface ChartAxisScale {
   max?: number;
   reversed?: boolean;
   logBase?: number;
+  /** The step between ticks the file sets (`<c:majorUnit>`). */
+  majorUnit?: number;
 }
 
 export interface ChartSecondaryAxis {

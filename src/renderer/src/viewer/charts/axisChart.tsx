@@ -70,22 +70,37 @@ export function axisChart(
     chart.dispBlanksAs,
     percentTotals,
   );
+  const totalWidth = area.right - area.left;
+  const maxHorizontalCategoryWidth = Math.max(48, totalWidth - Math.min(96, totalWidth * 0.35) - 4);
+  const categoryLabelWidth = horizontal
+    ? measureHorizontalCategoryWidth(
+        chart.categories,
+        Math.max(10, area.bottom - style.size * 1.6 - (area.top + 4)),
+        maxHorizontalCategoryWidth,
+        style.size,
+        chart.categoryLabelSkip,
+      )
+    : 0;
+  const tickWith = (value: number, format: string | null) =>
+    style.tickWith ? style.tickWith(value, format) : style.tick(value);
+  const tickRoom = (size: number) =>
+    horizontal
+      ? (totalWidth - categoryLabelWidth) /
+        (chartTextWidth(tickWith(primaryRange.highest, chart.axisFormat), size) + size)
+      : (area.bottom - area.top) / (size * 1.4);
   const primaryScale = axisScaleFor(
     primaryRange.lowest,
     primaryRange.highest,
     chart.valueAxis,
     chart.axisFormat,
     primaryPercent,
+    tickRoom(style.size),
   );
-  const tickWith = (value: number, format: string | null) =>
-    style.tickWith ? style.tickWith(value, format) : style.tick(value);
-  const primaryTickLabels = primaryScale.ticks.map((value) =>
-    primaryPercent
-      ? chart.axisFormat
-        ? tickWith(value, chart.axisFormat)
-        : formatPercentFraction(value)
-      : tickWith(value, chart.axisFormat),
-  );
+  const tickLabels = (scale: AxisTicks, percent: boolean, format: string | null) =>
+    scale.ticks.map((value) =>
+      percent && !format ? formatPercentFraction(value) : tickWith(value, format),
+    );
+  const primaryTickLabels = tickLabels(primaryScale, primaryPercent, chart.axisFormat);
 
   let secondaryScale: AxisTicks | null = null;
   let secondaryTickLabels: string[] = [];
@@ -108,31 +123,15 @@ export function axisChart(
       secCfg.scale,
       secCfg.axisFormat,
       secPercent,
+      tickRoom(secSize),
     );
-    secondaryTickLabels = secondaryScale.ticks.map((value) =>
-      secPercent
-        ? secCfg.axisFormat
-          ? tickWith(value, secCfg.axisFormat)
-          : formatPercentFraction(value)
-        : tickWith(value, secCfg.axisFormat),
-    );
+    secondaryTickLabels = tickLabels(secondaryScale, secPercent, secCfg.axisFormat);
     secondaryLabelWidth =
       Math.max(...secondaryTickLabels.map((label) => chartTextWidth(label, secSize))) + 10;
   }
 
   const valueLabelWidth =
     Math.max(...primaryTickLabels.map((label) => chartTextWidth(label, style.size))) + 8;
-  const totalWidth = area.right - area.left;
-  const maxHorizontalCategoryWidth = Math.max(48, totalWidth - Math.min(96, totalWidth * 0.35) - 4);
-  const categoryLabelWidth = horizontal
-    ? measureHorizontalCategoryWidth(
-        chart.categories,
-        Math.max(10, area.bottom - style.size * 1.6 - (area.top + 4)),
-        maxHorizontalCategoryWidth,
-        style.size,
-        chart.categoryLabelSkip,
-      )
-    : 0;
   const plot: PlotBox = {
     left: area.left + (horizontal ? categoryLabelWidth : valueLabelWidth),
     right: area.right - (secondaryScale ? secondaryLabelWidth : 4),

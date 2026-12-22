@@ -227,21 +227,27 @@ export function plotAxisSeries(input: {
   // Layer 2: Columns / Bars
   const barEntries = entries.filter((e) => e.kind === "column" || e.kind === "bar");
   if (barEntries.length > 0) {
-    const allStacked = barEntries.every(
-      (e) => e.grouping === "stacked" || e.grouping === "percentStacked",
-    );
-    const barCount = barEntries.length;
+    const isStacked = (entry: AxisSeriesEntry) =>
+      entry.grouping === "stacked" || entry.grouping === "percentStacked";
+    const stackOf = (entry: AxisSeriesEntry) => `${entry.kind}:${entry.axis}`;
+    const allStacked = barEntries.every(isStacked);
+    // Beside clustered columns a whole stack takes the place of one column (#4925).
+    const slots = [
+      ...new Set(barEntries.map((entry) => (isStacked(entry) ? stackOf(entry) : entry))),
+    ];
+    const barCount = slots.length;
     const barSize = dateLayout
       ? dateLayout.barWidthFor(barCount, allStacked)
       : allStacked
         ? bandSize / 2.5
         : bandSize / (barCount + 1.5);
     const stacks = new Map<string, { positive: number; negative: number }[]>();
-    barEntries.forEach((entry, colSlot) => {
+    for (const entry of barEntries) {
       const { series } = entry;
       const geom = axisFor(entry);
-      const stacked = entry.grouping === "stacked" || entry.grouping === "percentStacked";
-      const stackKey = `${entry.kind}:${entry.axis}`;
+      const stacked = isStacked(entry);
+      const stackKey = stackOf(entry);
+      const colSlot = slots.indexOf(stacked ? stackKey : entry);
       const stackArr = stacked
         ? (stacks.get(stackKey) ??
           Array.from({ length: count }, () => ({ positive: 0, negative: 0 })))
@@ -310,7 +316,7 @@ export function plotAxisSeries(input: {
           );
         }
       }
-    });
+    }
   }
 
   // Layer 3: Lines (drawn on top of areas and columns so combo lines stay visible)

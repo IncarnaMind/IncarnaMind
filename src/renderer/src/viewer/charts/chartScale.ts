@@ -50,6 +50,15 @@ export function niceScale(
   return { min: Math.floor(min / step) * step, max: Math.ceil(max / step) * step, step };
 }
 
+const MOST_TICKS = 24;
+
+/** The least of 1, 2, 5, 10, 20… that is no less than `least`. */
+function niceMultiple(least: number): number {
+  if (least <= 1 + 1e-9) return 1;
+  const magnitude = 10 ** Math.floor(Math.log10(least));
+  return ([1, 2, 5].find((each) => each * magnitude >= least - 1e-9) ?? 10) * magnitude;
+}
+
 export interface AxisTicks {
   min: number;
   max: number;
@@ -57,13 +66,17 @@ export interface AxisTicks {
   logBase?: number;
 }
 
-/** Value-axis bounds and ticks, honouring explicit min/max, log scale and axis format precision. */
+/**
+ * Value-axis bounds and ticks, honouring explicit min/max, step, log scale and axis format precision.
+ * A step of the file's own that would write more than `room` ticks takes a multiple of itself.
+ */
 export function axisScaleFor(
   lowest: number,
   highest: number,
   explicit?: ChartAxisScale,
   axisFormat?: string | null,
   percentStacked = false,
+  room = MOST_TICKS,
 ): AxisTicks {
   const base = explicit?.logBase;
   if (base !== undefined && base > 1) {
@@ -85,18 +98,28 @@ export function axisScaleFor(
   }
 
   const minStep = minExactStepForFormat(axisFormat, percentStacked);
-  const auto = niceScale(lowest, highest, 5, minStep);
+  const own = explicit?.majorUnit;
+  const auto = own
+    ? {
+        min: Math.floor(lowest / own + 1e-9) * own,
+        max: Math.max(Math.ceil(highest / own - 1e-9), Math.floor(lowest / own + 1e-9) + 1) * own,
+        step: own,
+      }
+    : niceScale(lowest, highest, 5, minStep);
   const min = explicit?.min ?? auto.min;
   const max = explicit?.max ?? auto.max;
   const effectiveMax = max > min ? max : min + Math.max(1, minStep);
-  const step =
-    explicit?.min !== undefined || explicit?.max !== undefined
+  const most = Math.max(1, Math.min(room, MOST_TICKS) - 1);
+  const step = own
+    ? own * niceMultiple((effectiveMax - min) / own / most)
+    : explicit?.min !== undefined || explicit?.max !== undefined
       ? niceScale(min, effectiveMax, 5, minStep).step
       : auto.step;
+  const lastTick = effectiveMax + (own ? step * 1e-9 : step / 2);
   const ticks: number[] = [];
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < MOST_TICKS; i++) {
     const raw = min + i * step;
-    if (raw > effectiveMax + step / 2) break;
+    if (raw > lastTick) break;
     const clean = Math.abs(raw) < step * 1e-9 ? 0 : Number(raw.toPrecision(12));
     ticks.push(clean);
   }

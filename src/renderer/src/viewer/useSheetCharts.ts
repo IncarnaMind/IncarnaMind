@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Workbook } from "../../../core/documents/formats/grid";
+import { shortDatePattern } from "../../../core/documents/formats/numberDisplay";
 import {
   type ChartReadResult,
   readChartWithFallback,
@@ -131,7 +132,12 @@ export function useSheetCharts(
   const resolver = useMemo(
     () =>
       cellIndex && !waitingForWorked
-        ? createWorkbookChartResolver(workbook, worked, cellIndex)
+        ? createWorkbookChartResolver(
+            workbook,
+            worked,
+            cellIndex,
+            shortDatePattern(navigator.language),
+          )
         : null,
     [workbook, worked, cellIndex, waitingForWorked],
   );

@@ -5,6 +5,7 @@
  * - Pie percentages honour `0.0%` and show alongside values when both are enabled.
  * - Blank/shorter category ranges stay empty (no position numbers).
  * - Impossible ISO date `2024-02-31` stays literal text, and bare `<c:date1904/>` means on.
+ * - A stack beside clustered columns, a deleted second axis, the file's own axis step and short dates.
  * - "Select source cells" moves keyboard focus to the selected cells when its own button scrolls away.
  */
 import { mkdir, realpath, writeFile } from "node:fs/promises";
@@ -72,13 +73,13 @@ const wsDr = (items: string[]) =>
   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">${items.join("")}</xdr:wsDr>`;
 
 function buildWorkbook(): Buffer {
-  // Style 1: yyyy-mm, Style 2: "$"#,##0
+  // Style 1: yyyy-mm, Style 2: "$"#,##0, Style 3: Excel's built-in short date
   const styles =
     `<numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy-mm"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0"/></numFmts>` +
     `<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>` +
     `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
     `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
-    `<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/></cellXfs>`;
+    `<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/></cellXfs>`;
 
   // Sheet 1: Daily dates (90 days Jan-Mar 2013 in A1:B90) + 8 quarters in C1:D8.
   const quarters = [
@@ -135,6 +136,45 @@ function buildWorkbook(): Buffer {
   ].join("");
   const scatterXml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${titleXml("Far Source Scatter")}<c:plotArea><c:scatterChart><c:ser><c:idx val="0"/><c:xVal><c:numRef><c:f>'Source Focus'!$A$120:$A$124</c:f></c:numRef></c:xVal><c:yVal><c:numRef><c:f>'Source Focus'!$B$120:$B$124</c:f></c:numRef></c:yVal></c:ser></c:scatterChart></c:plotArea></c:chart></c:chartSpace>`;
 
+  // Sheet 4: a stack beside clustered columns, a deleted second axis, majorUnit and short dates.
+  const regions = [
+    ["North", 42, 18, 12, 45292],
+    ["South", 56, 24, 9, 45299],
+    ["East", 38, 15, 20, 45306],
+    ["West", 61, 27, 14, 45313],
+  ] as const;
+  const sheet4Rows = regions
+    .map(
+      ([name, plan, online, store, day], at) =>
+        `<row r="${at + 1}"><c r="A${at + 1}" t="inlineStr"><is><t>${name}</t></is></c><c r="B${at + 1}"><v>${plan}</v></c><c r="C${at + 1}"><v>${online}</v></c><c r="D${at + 1}"><v>${store}</v></c><c r="E${at + 1}" s="3"><v>${day}</v></c></row>`,
+    )
+    .join("");
+  const axisSer = (at: number, name: string, column: string, names = "A") =>
+    `<c:ser><c:idx val="${at}"/><c:tx><c:v>${name}</c:v></c:tx><c:cat><c:strRef><c:f>'Axis Gaps'!$${names}$1:$${names}$4</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>'Axis Gaps'!$${column}$1:$${column}$4</c:f></c:numRef></c:val></c:ser>`;
+  const columns = (grouping: string, series: string) =>
+    `<c:barChart><c:barDir val="col"/><c:grouping val="${grouping}"/>${series}<c:axId val="1"/><c:axId val="2"/></c:barChart>`;
+  const axisChart = (title: string, groups: string, valueAxis = "", more = "", names = "catAx") =>
+    `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${titleXml(title)}<c:plotArea>${groups}<c:${names}><c:axId val="1"/><c:scaling/><c:axPos val="b"/></c:${names}><c:valAx><c:axId val="2"/><c:scaling/><c:axPos val="l"/><c:majorGridlines/>${valueAxis}</c:valAx>${more}</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
+  const axisCharts = [
+    axisChart(
+      "Plan Beside Sales by Channel",
+      columns("clustered", axisSer(0, "Plan", "B")) +
+        columns("stacked", axisSer(1, "Online", "C") + axisSer(2, "Store", "D")),
+    ),
+    axisChart(
+      "Second Axis Deleted",
+      `${columns("clustered", axisSer(0, "Plan", "B"))}<c:lineChart><c:grouping val="standard"/>${axisSer(1, "Online", "C")}<c:axId val="3"/><c:axId val="4"/></c:lineChart>`,
+      "",
+      `<c:catAx><c:axId val="3"/><c:scaling/><c:delete val="1"/><c:axPos val="b"/></c:catAx><c:valAx><c:axId val="4"/><c:scaling/><c:delete val="1"/><c:axPos val="r"/></c:valAx>`,
+    ),
+    axisChart(
+      "Steps of 25",
+      columns("clustered", axisSer(0, "Plan", "B")),
+      `<c:majorUnit val="25"/>`,
+    ),
+    axisChart("Weekly Dates", columns("clustered", axisSer(0, "Plan", "B", "E")), "", "", "dateAx"),
+  ];
+
   return xlsxPackage({
     styles,
     sheets: [
@@ -152,6 +192,11 @@ function buildWorkbook(): Buffer {
         name: "Source Focus",
         xml: `<sheetData>${sheet3Rows}</sheetData><drawing r:id="rId1"/>`,
         rels: rel("rId1", "drawing", "../drawings/drawing3.xml"),
+      },
+      {
+        name: "Axis Gaps",
+        xml: `<sheetData>${sheet4Rows}</sheetData><drawing r:id="rId1"/>`,
+        rels: rel("rId1", "drawing", "../drawings/drawing4.xml"),
       },
     ],
     parts: [
@@ -209,6 +254,24 @@ function buildWorkbook(): Buffer {
         data: relsXml(rel("rId1", "chart", "../charts/chart8.xml")),
       },
       { name: "xl/charts/chart8.xml", data: scatterXml },
+      {
+        name: "xl/drawings/drawing4.xml",
+        data: wsDr([
+          anchor("rId1", 10, "StackBeside", 0, 5, 6, 18),
+          anchor("rId2", 11, "DeletedAxis", 6, 5, 12, 18),
+          anchor("rId3", 12, "OwnStep", 0, 19, 6, 31),
+          anchor("rId4", 13, "ShortDates", 6, 19, 12, 31),
+        ]),
+      },
+      {
+        name: "xl/drawings/_rels/drawing4.xml.rels",
+        data: relsXml(
+          axisCharts
+            .map((_, at) => rel(`rId${at + 1}`, "chart", `../charts/chart${at + 9}.xml`))
+            .join(""),
+        ),
+      },
+      ...axisCharts.map((data, at) => ({ name: `xl/charts/chart${at + 9}.xml`, data })),
     ],
   });
 }
@@ -293,6 +356,35 @@ test("spreadsheet chart gaps: daily yyyy-mm, narrow skip=1, pie 0.0%+value, blan
       await snap(window, "gaps-pie-dates-zh-dark");
       await setAppearance(window, "light");
       await snap(window, "gaps-pie-dates-zh-light");
+      await setLanguage(window, "en");
+    }
+
+    // Sheet 4: the stack is one column, the deleted axis is gone, the step and the short dates are the file's.
+    await window.getByRole("tab", { name: "Axis Gaps" }).click();
+    await expect(viewer.getByTestId("viewer-sheet-chart")).toHaveCount(4, { timeout: 15_000 });
+    const lefts = await viewer
+      .getByTestId("viewer-sheet-chart")
+      .nth(0)
+      .locator('svg rect[data-series-kind="column"]')
+      .evaluateAll((rects) => rects.map((rect) => rect.getAttribute("x")));
+    expect(lefts).toHaveLength(12);
+    expect(lefts.slice(8)).toEqual(lefts.slice(4, 8));
+    expect(new Set(lefts).size).toBe(8);
+    await expect(
+      viewer.getByTestId("viewer-sheet-chart").nth(1).locator('svg [data-axis="secondary"]'),
+    ).toHaveCount(0);
+    expect(await chartTexts(2)).toEqual(expect.arrayContaining(["0", "25", "50", "75"]));
+    const shortDate = await viewer.locator('td[data-ref="E1"]').innerText();
+    expect(await chartTexts(3)).toContain(shortDate.trim());
+
+    await snap(window, "gaps-axes-en-light");
+    if (SCREENSHOTS) {
+      await setAppearance(window, "dark");
+      await snap(window, "gaps-axes-en-dark");
+      await setLanguage(window, "zh-CN");
+      await snap(window, "gaps-axes-zh-dark");
+      await setAppearance(window, "light");
+      await snap(window, "gaps-axes-zh-light");
       await setLanguage(window, "en");
     }
 

@@ -69,7 +69,9 @@ export function readAxisScale(axis: XmlElement | undefined): ChartAxisScale | un
   const max = maxRaw !== undefined && Number.isFinite(Number(maxRaw)) ? Number(maxRaw) : undefined;
   const logBase =
     logRaw !== undefined && Number.isFinite(Number(logRaw)) ? Number(logRaw) : undefined;
-  if (min === undefined && max === undefined && !reversed && logBase === undefined) {
+  const majorRaw = Number(child(axis, "majorUnit")?.attrs.val);
+  const majorUnit = Number.isFinite(majorRaw) && majorRaw > 0 ? majorRaw : undefined;
+  if ([min, max, logBase, majorUnit].every((each) => each === undefined) && !reversed) {
     return undefined;
   }
   return {
@@ -77,6 +79,7 @@ export function readAxisScale(axis: XmlElement | undefined): ChartAxisScale | un
     ...(max !== undefined && { max }),
     ...(reversed && { reversed: true }),
     ...(logBase !== undefined && { logBase }),
+    ...(majorUnit !== undefined && { majorUnit }),
   };
 }
 
@@ -202,8 +205,12 @@ export function resolvePlotAxes(
     }
   }
 
+  // Excel draws the series of a second axis the file deletes on the first one's scale (#4925).
+  if (isDeleted(secondaryValAxisEl)) secondaryValAxisEl = undefined;
+
   const groups: ParsedChartGroup[] = parsed.map((group, index) => {
-    const valAxisEl = matchedValAxes[index];
+    const own = matchedValAxes[index];
+    const valAxisEl = own === secondaryValAxisEl ? own : primaryValAxisEl;
     const axisRole: "primary" | "secondary" =
       secondaryValAxisEl !== undefined && valAxisEl === secondaryValAxisEl
         ? "secondary"
