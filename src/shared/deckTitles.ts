@@ -1,12 +1,23 @@
+import { holdsFigures } from "./figures";
 import type { NoteHealth } from "./noteHealth";
+import { wordsIn } from "./sentences";
 import type { Verification } from "./verification";
 
 /**
- * `health` with a deck's slides' own titles left out (#4972), and as it is for any other file: they
- * are read with its claims and most get no result, so counted they would stay "not checked" after
- * its check. Any other line without a result stays, "Market leader in northern ports" too, and so
- * does a title that holds a figure. A deck of titles alone keeps them. `elsewhere`: how many of its
- * lines have a result that `health` doesn't count.
+ * Whether a title only names its slide: no figure, and at most two words or four characters of
+ * Chinese, Japanese or Korean ("Harbour plan", "港口规划"). A longer one may be the slide's claim.
+ */
+export function onlyNames(title: string): boolean {
+  const { words, cjk } = wordsIn(title);
+  return words * 2 + cjk <= 4 && !holdsFigures(title);
+}
+
+/**
+ * `health` with the titles that only name a deck's slides left out (#4972), and as it is for any
+ * other file: they are read with its claims and most get no result, so counted they would stay
+ * "not checked" after its check. Any other line without a result stays: a bullet, and a title that
+ * says more. A deck of such titles alone keeps them. `elsewhere`: how many of its lines have a
+ * result that `health` doesn't count.
  */
 export function withoutTitles(
   health: NoteHealth,

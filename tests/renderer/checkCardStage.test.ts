@@ -356,7 +356,7 @@ describe("where the card says the Note's check stands", () => {
     expect(noteStateOf(counted, 0)).toBeNull();
   });
 
-  // protects=#4972: a deck's titles, which most checks give no result, are never counted as not checked, before its check or after, and a bullet with no verb is; fails_when=a checked deck says its titles are not checked, a bullet nobody reported goes unsaid, or a deck of titles alone counts nothing
+  // protects=#4972: a deck's titles that only name their slides, which most checks give no result, are never counted as not checked, before its check or after, and a longer title and a bullet are; fails_when=a checked deck says such a title is not checked, a title that makes a claim goes unsaid, a bullet nobody reported goes unsaid, or a deck of titles alone counts nothing
   test("a deck's titles are left out of what isn't checked (#4972)", () => {
     const deck = (...lines: { text: string; heading?: boolean; checked?: boolean }[]) => {
       const counted = emptyHealth();
@@ -393,6 +393,9 @@ describe("where the card says the Note's check stands", () => {
     const figure = { text: "Cargo grew 9% in 2023.", heading: true };
     expect(deck(title, figure, { ...claim, checked: true })).toMatchObject({ rows: [1], said: 1 });
     expect(deck(title, { text: "Tides", heading: true })).toMatchObject({ rows: [0, 1], said: 2 });
+    for (const text of ["Exports overtook imports in the north", "北部地区出口超过进口"])
+      expect(deck({ text, heading: true }, { ...claim, checked: true })).toMatchObject({ said: 1 });
+    expect(deck({ text: "港口规划", heading: true }, { ...claim, checked: true }).said).toBe(0);
   });
 
   // protects=#4863: when two sentences were checked at different times and the later one was edited since, the card shows the newest check's time (lastCheckedAt); fails_when=cardStageOf keeps the older checkedAt
