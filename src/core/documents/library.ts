@@ -251,7 +251,8 @@ function parseLinkedFolderId(idInput: unknown): string {
 export function createLibrary(options: LibraryOptions) {
   const { db, now, folders, hooks } = options;
   /** The data folder as given, then with links resolved, as the files added from it are. */
-  const dataFolders = [...new Set([options.dataDir, realpathSync(options.dataDir)])];
+  // `.native`, as `realpath` on an added file: on Windows only it gives a short 8.3 name its long one.
+  const dataFolders = [...new Set([options.dataDir, realpathSync.native(options.dataDir)])];
   const realDataFolder = dataFolders.at(-1) ?? options.dataDir;
 
   /** The app's own folders: the data folder, and those outside it where its own AI works (#3959). */

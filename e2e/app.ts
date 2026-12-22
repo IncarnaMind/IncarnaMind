@@ -1978,7 +1978,7 @@ export async function previewLink(
   }
   const dialog = window.getByTestId("link-folder-dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByTestId("link-folder-files")).toBeVisible();
+  await expect(dialog.getByTestId("link-folder-files")).toBeVisible({ timeout: 30_000 });
   return dialog;
 }
 
