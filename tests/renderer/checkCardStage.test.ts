@@ -16,7 +16,7 @@ import type { NoteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noteStateOf } from "../../src/renderer/src/noteState";
 import { formatDateTime } from "../../src/shared/dates";
 import { translate } from "../../src/shared/i18n";
-import { countSentence, emptyHealth } from "../../src/shared/noteHealth";
+import { checkRows, countSentence, emptyHealth } from "../../src/shared/noteHealth";
 
 const CHECKED_AT = "2026-11-02T21:00:00.000Z";
 const RUN_AT = "2026-11-02T21:04:00.000Z";
@@ -352,6 +352,32 @@ describe("where the card says the Note's check stands", () => {
     expect(counted.skipped).toBe(1);
     expect(counted.checkable).toBe(0);
     expect(noteStateOf(counted, 0)).toBeNull();
+  });
+
+  // protects=#4972: a file's titles, which most checks give no result, aren't promised as "not checked yet" while a claim waits, and a figure in a table is a claim; fails_when=the card says 3 not checked for one claim, a title and a table's figure, or nothing waits where only titles do
+  test("a title waits under not checked only where no claim does (#4972)", () => {
+    const waiting = (...lines: [text: string, inTable: boolean][]) => {
+      const counted = emptyHealth();
+      lines.forEach(([text, inTable], at) => {
+        countSentence(counted, {
+          from: at,
+          text,
+          claim: null,
+          citations: [],
+          inTable,
+          state: { kind: "to-check", fresh: false, why: "none" },
+        });
+      });
+      return checkRows(counted).find(({ row }) => row === "toCheck")?.places;
+    };
+    expect(
+      waiting(
+        ["Harbour plan", false],
+        ["The office closes on Sundays.", false],
+        ["North quay", true],
+      ),
+    ).toEqual([1, 2]);
+    expect(waiting(["Harbour plan", false], ["Tides", false])).toEqual([0, 1]);
   });
 
   // protects=#4863: when two sentences were checked at different times and the later one was edited since, the card shows the newest check's time (lastCheckedAt); fails_when=cardStageOf keeps the older checkedAt

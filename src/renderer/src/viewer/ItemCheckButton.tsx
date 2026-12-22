@@ -334,7 +334,13 @@ export function ItemCheckButton({
               </p>
             )}
             {!unreadable && listKind && file && (
-              <FileCheckList kind={listKind} file={file} everyResult={everyResult} goTo={shownAt} />
+              <FileCheckList
+                kind={listKind}
+                file={file}
+                everyResult={everyResult}
+                goTo={shownAt}
+                onShown={() => setOpen(false)}
+              />
             )}
             {!unreadable && file && !running && (
               <FileAskAll

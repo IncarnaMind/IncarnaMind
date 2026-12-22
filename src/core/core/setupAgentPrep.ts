@@ -73,9 +73,12 @@ export function setupAgentPrep(ctx: Stage29) {
   ): Omit<HandedMarks, "needLook"> & { needLook: (FoundClaim & { checkId: string })[] } {
     const say = (key: MessageKey, params?: MessageParams) =>
       translate(settings.get().language, key, params);
-    const kind = handedFiles.ofMind(mindId)?.file.kind;
+    const handed = handedFiles.ofMind(mindId)?.file.kind;
     return checkTargets.peek(mindId, (fragment) => {
       const verification = fragment.doc ? verificationOf(fragment.doc) : null;
+      // The User's own file, by what its check keeps of it.
+      const kind =
+        handed ?? (verification?.workbook ? "xlsx" : verification?.slides ? "pptx" : undefined);
       const pages = verification?.pages ?? {};
       // A workbook's tables each come under their sheet's name.
       const sheets = new Map<string, string>();
@@ -129,6 +132,7 @@ export function setupAgentPrep(ctx: Stage29) {
               : shown.state;
         const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
         const page = typeof id === "string" ? pages[id] : undefined;
+        const cell = typeof id === "string" ? verification?.workbook?.cells?.[id] : undefined;
         const sheet = typeof id === "string" ? sheets.get(id) : undefined;
         const row =
           element.parent instanceof Y.XmlElement && !inTextBox(element)
@@ -146,7 +150,12 @@ export function setupAgentPrep(ctx: Stage29) {
         needLook.push({
           where:
             kind === "xlsx" && sheet
-              ? say("agents.handOver.where.sheet", { sheet })
+              ? cell === undefined
+                ? say("agents.handOver.where.sheet", { sheet })
+                : say("agents.handOver.where.cell", {
+                    sheet,
+                    cell: cell.slice(cell.lastIndexOf("!") + 1),
+                  })
               : kind === "pptx" && page !== undefined
                 ? say("agents.handOver.where.slide", { n: page })
                 : kind === "pdf" && page !== undefined

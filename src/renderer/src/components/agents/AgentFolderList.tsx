@@ -76,7 +76,7 @@ export function AgentFolderList({
     <>
       <div
         data-testid="agent-folder-list"
-        className="mt-1 flex max-h-48 flex-col overflow-y-auto rounded-lg border border-rule [&>*+*]:border-t [&>*+*]:border-rule"
+        className="mt-1 flex max-h-48 flex-col overflow-y-auto rounded-lg border border-rule [&>:where(:not(:first-child))]:border-t [&>:where(:not(:first-child))]:border-rule"
       >
         {rows.map((row) => {
           const name = row.name ?? t("library.unsorted");

@@ -45,6 +45,7 @@ export const messages = {
   "agents.handOver.unreadable":
     "IncarnaMind 只读取你给出的路径上的文件，但那里没有能读取的文件：请给出文件本身的完整路径，不要给文件夹或链接。",
   "agents.handOver.untitled": "未命名文件",
+  "agents.handOver.where.cell": "工作表“{sheet}”的 {cell} 单元格",
   "agents.handOver.where.page": "第 {n} 页",
   "agents.handOver.where.sheet": "工作表“{sheet}”",
   "agents.handOver.where.slide": "第 {n} 张幻灯片",

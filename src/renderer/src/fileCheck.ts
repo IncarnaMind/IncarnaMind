@@ -6,6 +6,8 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { useMemo } from "react";
 import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
+import { claimHeadStateKey } from "../../shared/claimReason";
+import type { MessageKey } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
 import {
   type ReferenceAnswers,
@@ -17,7 +19,7 @@ import {
 import type { ListedReference } from "../../shared/referenceList";
 import { INLINE_NODE } from "../../shared/sentences";
 import { readVerification, type Verification } from "../../shared/verification";
-import type { ShownClaim } from "./editor/claimChecks";
+import { claimWash, markOf, markShown, type ShownClaim } from "./editor/claimChecks";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { listBlocksOf } from "./editor/referenceBlocks";
 import { referencesLeftOutOf } from "./editor/referencesLeftOut";
@@ -33,7 +35,13 @@ import { useAppStore } from "./store";
 import { useKeptInsideOf } from "./turnWall";
 
 /** How a sentence's result is drawn beside the file's text. */
-export type FileMarkState = "supported" | "look" | "contradicted" | "checking" | "not-checked";
+export type FileMarkState =
+  | "supported"
+  | "look"
+  | "contradicted"
+  | "own-view"
+  | "checking"
+  | "not-checked";
 
 export interface FileCheckMark {
   checkId: string;
@@ -46,6 +54,12 @@ export interface FileCheckMark {
   state: FileMarkState;
   /** The page, slide or sheet page the sentence came from; null where the file has none. */
   page: number | null;
+  /** What its card is headed with. */
+  heading: MessageKey;
+  /** Shown only with every result shown (`markShown`). */
+  quiet: boolean;
+  /** The wash behind its words with every result shown (`claimWash`). */
+  wash: string | null;
 }
 
 export interface FileCheckView {
@@ -72,6 +86,7 @@ const markStateOf = (claim: ShownClaim): FileMarkState => {
     case "checking":
       return "checking";
     case "own-view":
+      return "own-view";
     case "not-checked":
       return "not-checked";
     default:
@@ -102,6 +117,9 @@ export function fileCheckMarks(
         ...(row !== undefined && { row }),
         state,
         page,
+        heading: claimHeadStateKey(claim.shown, claim.check, 0, markOf(claim)),
+        quiet: !markShown(claim, false),
+        wash: claimWash(claim.shown, claim.check, true),
       };
     });
 }

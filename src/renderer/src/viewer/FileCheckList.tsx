@@ -7,14 +7,17 @@ import type { WorkbookCheck } from "../../../shared/verification";
 import { sheetNameOfHeader } from "../../../shared/workbookTable";
 import { ClaimMarkIcon, type ClaimMarkState } from "../components/icons";
 import { MetaLine } from "../components/MetaLine";
+import { useCardPlace } from "../editor/checkPlace";
 import { shownPair } from "../editor/formulaShown";
 import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
+import { showCell, showClaim } from "./fileClaims";
 
-const MARK_ICON = {
+export const MARK_ICON = {
   supported: "supported",
   look: "unsupported",
   contradicted: "contradicted",
+  "own-view": "own-view",
   checking: "checking",
   "not-checked": "not-checked",
 } as const satisfies Record<FileCheckMark["state"], ClaimMarkState>;
@@ -24,6 +27,7 @@ const ORDER: readonly FileCheckMark["state"][] = [
   "look",
   "checking",
   "not-checked",
+  "own-view",
   "supported",
 ];
 
@@ -35,15 +39,21 @@ export function FileCheckList({
   file,
   everyResult,
   goTo,
+  onShown,
 }: {
   kind: ListKind;
   file: FileCheckView;
   everyResult: boolean;
   /** Shows the file at the page a row came from, its words found there. */
   goTo(page: number | null, quote: string): void;
+  /** A row opened its sentence's card in the file itself (#4972). */
+  onShown(): void;
 }) {
   const t = useT();
   const { verification } = file;
+  const tab = useCardPlace(file.checkDoc.targetId);
+  // A workbook checked before its cells kept their addresses is gone to by its words.
+  const inPlace = kind === "deck" || (kind === "workbook" && verification?.workbook?.cells);
   const shown = file.marks
     .filter((each) => everyResult || each.state === "look" || each.state === "contradicted")
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
@@ -71,7 +81,11 @@ export function FileCheckList({
                 data-testid="file-check-item"
                 data-state={mark.state}
                 className="check-row"
-                onClick={() => goTo(mark.page, mark.text)}
+                onClick={() => {
+                  if (!inPlace) return goTo(mark.page, mark.text);
+                  onShown();
+                  showClaim(tab, mark.checkId);
+                }}
               >
                 <span className="check-row-mark">
                   <ClaimMarkIcon state={MARK_ICON[mark.state]} className="mind-health-icon" />
@@ -90,7 +104,11 @@ export function FileCheckList({
           workbook={verification.workbook}
           pages={verification.pages}
           names={file.cellNames}
-          goTo={goTo}
+          goTo={(cell, page, saved) => {
+            if (!inPlace) return goTo(page, saved);
+            onShown();
+            showCell(tab, cell);
+          }}
         />
       )}
     </>
@@ -107,7 +125,7 @@ function FileFormulas({
   workbook: WorkbookCheck;
   pages: Readonly<Record<string, number>>;
   names: Readonly<Record<string, string>>;
-  goTo(page: number | null, quote: string): void;
+  goTo(cell: string, page: number | null, saved: string): void;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -147,7 +165,13 @@ function FileFormulas({
             data-cell={each.cell}
             className="check-row"
             aria-label={t("verify.formulas.next", { cell })}
-            onClick={() => goTo(pages[each.blockId] ?? null, each.saved)}
+            onClick={() =>
+              goTo(
+                workbook.cells?.[each.blockId] ?? each.cell,
+                pages[each.blockId] ?? null,
+                each.saved,
+              )
+            }
           >
             <span className="check-row-mark">
               <ClaimMarkIcon state="contradicted" className="mind-health-icon" />
