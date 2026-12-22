@@ -9,6 +9,18 @@ import { child, elements, local, textOf, type XmlElement } from "./xml";
 /** It is drawn once per slice, so a file can't make thousands of labels endlessly long with it. */
 const MAX_SEPARATOR_LENGTH = 32;
 
+/**
+ * What stands between a label's value and percentage. One that shows nothing would run the two
+ * into another number ("117%"), so it is a line break where the file has one, else a comma.
+ */
+function separatorOf(element: XmlElement, xml: string): string {
+  const written = textOf(element).slice(0, MAX_SEPARATOR_LENGTH);
+  if (/[\p{L}\p{N}\p{P}\p{S}]/u.test(written)) return written;
+  // The parser drops a line break that stands alone between two tags.
+  const raw = written || xml.slice(element.openEnd, element.end).replace(/<\/[^<]*$/, "");
+  return /[\r\n]/.test(raw) ? "\n" : ", ";
+}
+
 /** Reads a `<c:dLbls>` boolean flag with series-over-group precedence. */
 export function dLblFlag(
   ser: XmlElement | undefined,
@@ -98,8 +110,12 @@ export function resolveSeriesLabelFormats(input: {
   };
 }
 
-/** Reads chart-level data-label flags, pie percentage format, separator and text holder. */
+/**
+ * Reads chart-level data-label flags, pie percentage format, separator and text holder. A round
+ * chart's labels are those of its first series that has any: a doughnut may name only its second.
+ */
 export function readChartLabelOptions(input: {
+  xml: string;
   groups: readonly XmlElement[];
   allDirectSer: readonly XmlElement[];
   round: boolean;
@@ -111,7 +127,12 @@ export function readChartLabelOptions(input: {
   labelHolder: XmlElement | undefined;
   valueOwnFormat: string | null;
 } {
-  const { groups, allDirectSer, round } = input;
+  const { xml, groups, allDirectSer, round } = input;
+  const group = groups[0];
+  const labelled =
+    allDirectSer.find(
+      (ser) => dLblFlag(ser, group, "showVal") || dLblFlag(ser, group, "showPercent"),
+    ) ?? allDirectSer[0];
   const labelEls = [
     ...groups.map((g) => child(g, "dLbls")),
     ...allDirectSer.map((ser) => child(ser, "dLbls")),
@@ -120,19 +141,19 @@ export function readChartLabelOptions(input: {
     allDirectSer.map((ser) => child(ser, "dLbls")).find((each) => each !== undefined) ??
     groups.map((g) => child(g, "dLbls")).find((each) => each !== undefined);
   const showVal = round
-    ? dLblFlag(allDirectSer[0], groups[0], "showVal")
+    ? dLblFlag(labelled, group, "showVal")
     : labelEls.some((each) => boolElementOn(child(each, "showVal")));
   const showPercent = round
-    ? dLblFlag(allDirectSer[0], groups[0], "showPercent")
+    ? dLblFlag(labelled, group, "showPercent")
     : labelEls.some((each) => boolElementOn(child(each, "showPercent")));
-  const rawOwn = round ? seriesOwnFormat(allDirectSer[0], groups[0]) : ownFormat(labelHolder);
+  const rawOwn = round ? seriesOwnFormat(labelled, group) : ownFormat(labelHolder);
   const percentLabelFormat =
     round && showPercent && rawOwn && (!showVal || isPercentFormat(rawOwn)) ? rawOwn : null;
-  const serDLbls = allDirectSer[0] && child(allDirectSer[0], "dLbls");
-  const grpDLbls = groups[0] && child(groups[0], "dLbls");
+  const serDLbls = labelled && child(labelled, "dLbls");
+  const grpDLbls = group && child(group, "dLbls");
   const sepEl =
     (serDLbls && child(serDLbls, "separator")) ?? (grpDLbls && child(grpDLbls, "separator"));
-  const dataLabelSeparator = sepEl ? textOf(sepEl).slice(0, MAX_SEPARATOR_LENGTH) : undefined;
+  const dataLabelSeparator = sepEl && separatorOf(sepEl, xml);
   const valueOwnFormat = round && showVal && showPercent && isPercentFormat(rawOwn) ? null : rawOwn;
   return {
     showVal,

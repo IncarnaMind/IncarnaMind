@@ -4,7 +4,7 @@
  * - Pie percentages honour the label's own format (0.0% -> 33.3%) and show alongside values when both are on.
  * - Impossible ISO dates (e.g. 2024-02-31) are rejected so cells keep their literal text.
  * - Bare `<c:date1904/>` without a `val` attribute means on, for the values the chart saved itself.
- * - Daily dates under a `yyyy-mm` `<c:catAx>` either refine to `yyyy-mm-dd` or flag once-per-change deduplication.
+ * - Daily dates under a `yyyy-mm` `<c:catAx>` keep the month, and flag once-per-change deduplication across months.
  */
 import { describe, expect, test } from "vitest";
 import { isoDateToSerial } from "../../src/core/documents/formats/numbers";
@@ -146,7 +146,7 @@ describe("Spreadsheet chart gaps — core (#4925)", () => {
     }
   });
 
-  test("a pie series with only a text style keeps its group's percentage format; an empty separator stays empty", async () => {
+  test("a pie series with only a text style keeps its group's percentage format; an empty separator is a comma", async () => {
     const pie = (separator: string) =>
       `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:pieChart><c:ser><c:idx val="0"/><c:dLbls><c:txPr/></c:dLbls><c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>100</c:v></c:pt><c:pt idx="1"><c:v>200</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:dLbls><c:numFmt formatCode="0.0%" sourceLinked="0"/>${separator}<c:showVal/><c:showPercent/></c:dLbls></c:pieChart></c:plotArea></c:chart></c:chartSpace>`;
     const read = (separator: string) => {
@@ -156,7 +156,7 @@ describe("Spreadsheet chart gaps — core (#4925)", () => {
     };
     expect(read("").percentLabelFormat).toBe("0.0%");
     expect(read("").dataLabelSeparator).toBeUndefined();
-    expect(read("<c:separator/>").dataLabelSeparator).toBe("");
+    expect(read("<c:separator/>").dataLabelSeparator).toBe(", ");
     expect(read(`<c:separator>${"-".repeat(9000)}</c:separator>`).dataLabelSeparator).toHaveLength(
       32,
     );
@@ -229,7 +229,7 @@ describe("Spreadsheet chart gaps — core (#4925)", () => {
     }
   });
 
-  test("daily dates under yyyy-mm on c:catAx refine to yyyy-mm-dd when all identical, or flag deduplication across months", async () => {
+  test("daily dates under yyyy-mm on c:catAx keep the month on every day, or flag deduplication across months", async () => {
     const styles = stylesWith([{ id: 164, code: "yyyy-mm" }], [0, 164]);
     // Serial 41275 is 2013-01-01 in 1900 epoch.
     const oneMonthRows = Array.from({ length: 10 }, (_, i) => {
@@ -246,8 +246,7 @@ describe("Spreadsheet chart gaps — core (#4925)", () => {
     );
     expect(oneRes.kind).toBe("chart");
     if (oneRes.kind === "chart") {
-      expect(oneRes.data.categories[0]).toBe("2013-01-01");
-      expect(oneRes.data.categories[9]).toBe("2013-01-10");
+      expect(oneRes.data.categories).toEqual(Array(10).fill("2013-01"));
       expect(oneRes.data.dedupeCategoryLabels).toBeUndefined();
     }
 

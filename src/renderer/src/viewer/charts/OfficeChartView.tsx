@@ -1,4 +1,4 @@
-import { type ReactNode, useId } from "react";
+import { Fragment, type ReactNode, useId } from "react";
 import { displayNumber } from "../../../../core/documents/formats/numberDisplay";
 import type { ChartData, ChartSeries } from "../../../../core/documents/formats/officeChart";
 import { axisChart, type ChartArea, type ChartStyle } from "./axisChart";
@@ -33,6 +33,20 @@ function chartStyle(chart: ChartData): ChartStyle {
     tick: (value) => formatWith(value, chart.axisFormat),
     tickWith: (value, format) => formatWith(value, format),
   };
+}
+
+/** A label's lines around the height of a single one; a line break between them keeps its text whole. */
+function centredLines(lines: readonly string[], x: number, lineHeight: number): ReactNode {
+  if (lines.length === 1) return lines[0];
+  return lines.map((line, at) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: lines never reorder
+    <Fragment key={at}>
+      {at > 0 && "\n"}
+      <tspan x={x} dy={at === 0 ? (-(lines.length - 1) / 2) * lineHeight : lineHeight}>
+        {line}
+      </tspan>
+    </Fragment>
+  ));
 }
 
 function roundChart(chart: ChartData, area: ChartArea, style: ChartStyle) {
@@ -72,11 +86,11 @@ function roundChart(chart: ChartData, area: ChartArea, style: ChartStyle) {
           : `M${cx} ${cy} L${point(radius, start)} A${radius} ${radius} 0 ${large} 1 ${point(radius, end)} Z`;
     const mid = (start + end) / 2;
     const labelRadius = hole > 0 ? (radius + hole) / 2 : radius * 0.65;
-    const sliceText = () => {
+    const sliceLines = () => {
       const parts: string[] = [];
       if (showVal) parts.push(style.label(rawValues[at] ?? 0, series, at));
       if (showPercent) parts.push(formatPercent(value / total, at));
-      return parts.join(separator);
+      return parts.join(separator).split(/\r\n?|\n/);
     };
     return (
       // biome-ignore lint/suspicious/noArrayIndexKey: slices never reorder
@@ -95,7 +109,7 @@ function roundChart(chart: ChartData, area: ChartArea, style: ChartStyle) {
             fontSize={style.labelSize}
             fill={style.labelColour}
           >
-            {sliceText()}
+            {centredLines(sliceLines(), cx + labelRadius * Math.cos(mid), style.labelSize * 1.2)}
           </text>
         )}
       </g>

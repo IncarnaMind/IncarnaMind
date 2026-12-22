@@ -27,7 +27,7 @@ export const isGeneralFormat = (code: string | null | undefined): boolean =>
 
 /** DrawingML `CT_Boolean`: a bare element with no `val` attribute means true. */
 export const boolElementOn = (element: XmlElement | undefined): boolean =>
-  element !== undefined && element.attrs.val !== "0" && element.attrs.val !== "false";
+  element !== undefined && ["1", "true", undefined].includes(element.attrs.val);
 
 /** Whether the positive section of an Excel number format contains an unquoted `%`. */
 export function isPercentFormat(code: string | null | undefined): boolean {

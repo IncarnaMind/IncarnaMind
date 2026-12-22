@@ -253,6 +253,7 @@ export function readChartWithFallback(
   const legend: ChartData["legend"] =
     pos === "b" ? "bottom" : pos === "t" ? "top" : pos === "l" ? "left" : pos ? "right" : null;
   const labels = readChartLabelOptions({
+    xml,
     groups: groups.map((g) => g.element),
     allDirectSer: groups.flatMap((g) => directSeries(g.element)),
     round,

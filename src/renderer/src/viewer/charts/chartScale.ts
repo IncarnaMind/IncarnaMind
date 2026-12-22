@@ -1,3 +1,4 @@
+import { chooseSection, parseSection } from "../../../../core/documents/formats/numberDisplay";
 import { isDateFormat, splitSections } from "../../../../core/documents/formats/numbers";
 import type { ChartAxisScale } from "../../../../core/documents/formats/officeChart";
 
@@ -52,24 +53,66 @@ export function niceScale(
 
 const MOST_TICKS = 24;
 
-/** The least of 1, 2, 5, 10, 20… that is no less than `least`. */
-function niceMultiple(least: number): number {
-  if (least <= 1 + 1e-9) return 1;
-  const magnitude = 10 ** Math.floor(Math.log10(least));
-  return ([1, 2, 5].find((each) => each * magnitude >= least - 1e-9) ?? 10) * magnitude;
+const isWhole = (value: number) => Math.abs(value - Math.round(value)) <= Math.abs(value) * 1e-11;
+
+/** Whether `format` writes `value` itself, not one it is rounded to. */
+function writesExactly(value: number, format: string | null | undefined): boolean {
+  const code = format?.trim();
+  if (!code || value === 0 || isDateFormat(code)) return true;
+  const [{ body }] = chooseSection(splitSections(code).map(parseSection), value);
+  const shown = body.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, "");
+  const mantissa = /[0#?](?:\.([0#?]*))?E[+-]/i.exec(shown);
+  if (mantissa) {
+    const digits = Math.min(15, 1 + (mantissa[1]?.length ?? 0));
+    return Math.abs(Number(value.toPrecision(digits)) - value) <= Math.abs(value) * 1e-9;
+  }
+  const denominator = /[0#?]\s*\/\s*([0#?]+|\d+)/.exec(shown)?.[1];
+  if (denominator !== undefined) {
+    if (/\d*[1-9]/.test(denominator)) return isWhole(value * Number(denominator));
+    const most = 10 ** Math.min(3, denominator.length) - 1;
+    return Array.from({ length: most }, (_, at) => at + 1).some((each) => isWhole(value * each));
+  }
+  const step = minExactStepForFormat(body);
+  return step === 0 || isWhole(value / step);
 }
 
-/** The file's own step, unless it is so small or so large beside the values that no axis is read by it. */
-function usableStep(
-  explicit: ChartAxisScale | undefined,
+/**
+ * The axis by the file's own step. Where its ticks need more than `room`, or its format can't
+ * write them, it takes the first multiple of the step that fits and is written exactly. Null when
+ * there is none, or the step is far too small or too large for the values to be read by it.
+ */
+function ticksByOwnStep(
   lowest: number,
   highest: number,
-): number | undefined {
-  const step = explicit?.majorUnit;
-  if (step === undefined) return undefined;
-  const steps = ((explicit?.max ?? highest) - (explicit?.min ?? lowest) || 1) / step;
-  return steps >= 1e-3 && steps <= 1e3 * MOST_TICKS ? step : undefined;
+  explicit: ChartAxisScale | undefined,
+  axisFormat: string | null | undefined,
+  room: number,
+): AxisTicks | null {
+  const own = explicit?.majorUnit;
+  if (own === undefined) return null;
+  const steps = ((explicit?.max ?? highest) - (explicit?.min ?? lowest) || 1) / own;
+  if (steps < 0.1 || steps > 1e3 * MOST_TICKS) return null;
+  const first = Math.floor(lowest / own + 1e-9);
+  const min = explicit?.min ?? first * own;
+  const max = explicit?.max ?? Math.max(Math.ceil(highest / own - 1e-9), first + 1) * own;
+  const span = max - min;
+  const least = span / own / Math.max(1, Math.min(room, MOST_TICKS) - 1);
+  for (let ten = 10 ** Math.max(0, Math.floor(Math.log10(least))); own * ten <= span; ten *= 10) {
+    for (const each of [1, 2, 5, 4]) {
+      const step = own * ten * each;
+      if (ten * each < least - 1e-9 || step > span * (1 + 1e-9)) continue;
+      const ticks = Array.from({ length: Math.floor(span / step + 1e-9) + 1 }, (_, at) =>
+        cleanTick(min + at * step, step),
+      );
+      if (ticks.every((tick) => writesExactly(tick, axisFormat))) return { min, max, ticks };
+    }
+  }
+  return null;
 }
+
+/** A tick without the noise of floating-point steps. */
+const cleanTick = (raw: number, step: number): number =>
+  Math.abs(raw) < step * 1e-9 ? 0 : Number(raw.toPrecision(12));
 
 export interface AxisTicks {
   min: number;
@@ -80,7 +123,7 @@ export interface AxisTicks {
 
 /**
  * Value-axis bounds and ticks, honouring explicit min/max, step, log scale and axis format precision.
- * A step of the file's own that would write more than `room` ticks takes a multiple of itself.
+ * `room` is how many tick labels fit without touching.
  */
 export function axisScaleFor(
   lowest: number,
@@ -109,31 +152,23 @@ export function axisScaleFor(
     return { min, max, ticks, logBase: base };
   }
 
+  const byOwnStep = ticksByOwnStep(lowest, highest, explicit, axisFormat, room);
+  if (byOwnStep) return byOwnStep;
+
   const minStep = minExactStepForFormat(axisFormat, percentStacked);
-  const own = usableStep(explicit, lowest, highest);
-  const auto = own
-    ? {
-        min: Math.floor(lowest / own + 1e-9) * own,
-        max: Math.max(Math.ceil(highest / own - 1e-9), Math.floor(lowest / own + 1e-9) + 1) * own,
-        step: own,
-      }
-    : niceScale(lowest, highest, 5, minStep);
+  const auto = niceScale(lowest, highest, 5, minStep);
   const min = explicit?.min ?? auto.min;
   const max = explicit?.max ?? auto.max;
   const effectiveMax = max > min ? max : min + Math.max(1, minStep);
-  const most = Math.max(1, Math.min(room, MOST_TICKS) - 1);
-  const step = own
-    ? own * niceMultiple((effectiveMax - min) / own / most)
-    : explicit?.min !== undefined || explicit?.max !== undefined
+  const step =
+    explicit?.min !== undefined || explicit?.max !== undefined
       ? niceScale(min, effectiveMax, 5, minStep).step
       : auto.step;
-  const lastTick = effectiveMax + (own ? step * 1e-9 : step / 2);
   const ticks: number[] = [];
   for (let i = 0; i < MOST_TICKS; i++) {
     const raw = min + i * step;
-    if (raw > lastTick) break;
-    const clean = Math.abs(raw) < step * 1e-9 ? 0 : Number(raw.toPrecision(12));
-    ticks.push(clean);
+    if (raw > effectiveMax + step / 2) break;
+    ticks.push(cleanTick(raw, step));
   }
   if (ticks.length === 0) ticks.push(min, effectiveMax);
   return { min, max: effectiveMax, ticks };

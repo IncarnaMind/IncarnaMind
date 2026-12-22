@@ -2,7 +2,7 @@
  * Renderer tests for spreadsheet chart gaps (#4925):
  * - Progressive chart readiness in `useSheetCharts` (each chart appears when ready, stable refs).
  * - Keyboard focus stays on the grid when "Select source cells" scrolls its own button out of view.
- * - Daily dates under `yyyy-mm` show once per change or refine to `yyyy-mm-dd` (both `c:dateAx` and `c:catAx`).
+ * - Daily dates under `yyyy-mm` show once per change, or refine to `yyyy-mm-dd` on a `c:dateAx`.
  * - Narrow charts with `tickLblSkip = 1` skip labels instead of cutting "Q1 2023" to "Q1…".
  * - Blank/missing category names render nothing (no position numbers).
  * - Pie percentages honour `0.0%` and show alongside values when both are enabled.

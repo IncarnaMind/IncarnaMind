@@ -5,7 +5,7 @@
  */
 import { numberAttr } from "./drawingml";
 import { displayNumber } from "./numberDisplay";
-import { isDateFormat, isoDateToSerial, serialToIso } from "./numbers";
+import { isDateFormat, isoDateToSerial } from "./numbers";
 import {
   type CachedEntries,
   type ChartSourceRange,
@@ -127,9 +127,9 @@ export function resolveCategoryData(input: {
 }
 
 /**
- * Refines daily-date labels on a `<c:catAx>` when a coarse format such as `yyyy-mm` makes
- * distinct dates read the same (#4925): switches to `yyyy-mm-dd` if every date collapses to one
- * string, or flags consecutive repeats so the axis draws a label once per change.
+ * Writes the dates on a `<c:catAx>` in the axis' own date format, and flags the ones a coarse
+ * format such as `yyyy-mm` makes read the same, so that the axis names each change once (#4925).
+ * Labels that all read the same stay as they are, on every point, as in Excel.
  */
 export function refineCategoryDates(input: {
   categories: string[];
@@ -154,8 +154,11 @@ export function refineCategoryDates(input: {
   }
   if (serialSet.size < 2) return { categories, dedupeCategoryLabels: false };
 
+  // A year written as a plain number is no serial: 2021 would read 1905.
+  const cellsAreDates = categoryFormat !== null && isDateFormat(categoryFormat);
+  const holdsYears = !cellsAreDates && [...serialSet].some((s) => s >= 1000 && s < 3000);
   const formatted =
-    catAxisOwnFormat && isDateFormat(catAxisOwnFormat)
+    catAxisOwnFormat && isDateFormat(catAxisOwnFormat) && !holdsYears
       ? categories.map((raw, at) => {
           const s = dateSerials[at];
           return s !== null && s !== undefined && Number.isFinite(s)
@@ -175,14 +178,7 @@ export function refineCategoryDates(input: {
       hasConsecutiveRepeat = true;
     }
   }
-  if (labelSet.size === 1) {
-    const refined = formatted.map((raw, at) => {
-      const s = dateSerials[at];
-      return s !== null && s !== undefined && Number.isFinite(s) ? serialToIso(s, date1904) : raw;
-    });
-    return { categories: refined, dedupeCategoryLabels: false };
-  }
-  return { categories: formatted, dedupeCategoryLabels: hasConsecutiveRepeat };
+  return { categories: formatted, dedupeCategoryLabels: hasConsecutiveRepeat && labelSet.size > 1 };
 }
 
 /**
