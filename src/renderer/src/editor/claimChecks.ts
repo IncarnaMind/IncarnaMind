@@ -891,7 +891,8 @@ function claimDecorationsFor(
       attrs: { class: INLINE_ROOM, style: `padding-right: ${room + trailing}px` },
     });
   }
-  return items;
+  // `applyChangedBlocks` takes them block by block, in the order they stand.
+  return items.sort((a, b) => a.from - b.from);
 }
 
 function materializeClaimDecorations(items: readonly ClaimDecoration[]): Decoration[] {
