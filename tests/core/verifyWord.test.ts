@@ -166,6 +166,12 @@ describe("Word export of a checked Word file with results as comments", () => {
         on: NOT_FOUND,
         marked: true,
       },
+      {
+        author: "IncarnaMind",
+        comment: "Check didn’t read these places in this file: 1 sentence with a tracked change.",
+        on: "Harbour report",
+        marked: true,
+      },
     ]);
     expect(result.sentenceChecks).toEqual({
       contradicted: 1,
@@ -218,6 +224,7 @@ describe("Word export of a checked Word file with results as comments", () => {
       "与文档矛盾：Tides 写的是港口每年公布一次高潮时间，不是每周（“Harbours publish the times of high water every year.”，Tides，第 1 页）",
       "无依据（“The harbour wall was raised in 1984.”，Tides，第 2 页）",
       "未找到：未在“全部文档”中找到。",
+      "核对没有读取这个文件中的以下内容：1 个含修订的句子。",
     ]);
     expect(result.sentenceChecks.comments).toBe(3);
   });
