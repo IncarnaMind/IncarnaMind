@@ -1142,8 +1142,8 @@ const BLOCK_TYPES = new Set([
 
 /**
  * A line of text as a chart reads it, from a node as ProseMirror writes it in JSON (`toJSON()`,
- * or the core's Blocks): its words, without Citations, footnotes or text still waiting (`waits`),
- * and its first Citation.
+ * or the core's Blocks): its words, without Citations, footnotes, a table inside it or text still
+ * waiting (`waits`), and its first Citation.
  */
 export function sourceLineOf(node: NodeJSON, drawnWith: string | null = null): SourceLine {
   let text = "";
@@ -1163,7 +1163,7 @@ export function sourceLineOf(node: NodeJSON, drawnWith: string | null = null): S
       citations.push(read);
       return;
     }
-    if (child.type === FOOTNOTE_NODE) return;
+    if (child.type === FOOTNOTE_NODE || child.type === "table") return;
     if (child.type === CALCULATED_FIGURE_NODE) {
       const figure = readCalculatedFigureAttributes(child.attrs);
       if (!figure) return;

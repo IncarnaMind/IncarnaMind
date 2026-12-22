@@ -114,6 +114,8 @@ import {
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 /** The most picture bytes one import puts into a Mind; the rest are kept as is. */
 const MAX_IMAGES_BYTES = 64 * 1024 * 1024;
+/** A table and one inside it open; Word files can nest them thousands deep. */
+const OPEN_TABLE_DEPTH = 2;
 
 /** A Word document read as a Mind's Blocks. */
 export interface WordStructure {
@@ -280,7 +282,7 @@ export function kindAt(file: PlaceFile, source: string, kind: WordAtomKind): boo
   }
 }
 
-/** `closed`: the content controls to keep as one Block each, as the Note read for has them (`closedControlsIn`). */
+/** `closed`: the content controls and tables to keep as one Block each, as the Note read for has them (`keptWholeIn`). */
 export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
@@ -288,7 +290,7 @@ export async function readWordDocument(
 ): Promise<WordDocument> {
   try {
     const reader = await Reader.open(pkg, review);
-    reader.closedControls = closed;
+    reader.keptWhole = closed;
     return reader.readDocument();
   } catch (error) {
     throw refusalOf(error);
@@ -677,7 +679,9 @@ class Reader {
   /** Each element name's elements, in document order: a place's element is at its number. */
   private readonly byName = new Map<string, XmlElement[]>();
   readonly origins = new Map<NodeJSON, XmlElement>();
-  closedControls: ReadonlySet<string> = new Set();
+  keptWhole: ReadonlySet<string> = new Set();
+  /** How many tables what is being read is in. */
+  private tablesAround = 0;
   private readonly merged = new Map<NodeJSON, XmlElement[]>();
   /** The run whose content is being read. */
   private currentRun: XmlElement | null = null;
@@ -1194,10 +1198,10 @@ class Reader {
           items.push(this.paragraph(element, inCell));
           break;
         case "w:tbl":
-          items.push({ node: this.table(element, inCell), list: null });
+          items.push({ node: this.table(element), list: null });
           break;
         case "w:sdt":
-          if (opensControl(element) && !this.closedControls.has(this.place(element)))
+          if (opensControl(element) && !this.keptWhole.has(this.place(element)))
             this.collect(child(element, "w:sdtContent") ?? element, items, inCell);
           else items.push({ node: this.blockControl(element), list: null });
           break;
@@ -1373,11 +1377,12 @@ class Reader {
   // -------------------------------------------------------------------------
   // Tables
 
-  private table(tbl: XmlElement, nested: boolean): NodeJSON {
+  private table(tbl: XmlElement): NodeJSON {
     const rows = rowsOf(tbl, this.promptRuns, (element) => this.marker(element));
-    if (nested || rows.length === 0) {
-      return this.blockAtom("table", this.place(tbl), { text: blockText(tbl) });
-    }
+    const place = this.place(tbl);
+    if (rows.length === 0 || this.tablesAround >= OPEN_TABLE_DEPTH || this.keptWhole.has(place))
+      return this.blockAtom("table", place, { text: blockText(tbl) });
+    this.tablesAround++;
     const gridColumns = descendants(child(tbl, "w:tblGrid") ?? tbl, "w:gridCol").length;
 
     interface Placed {
@@ -1463,6 +1468,7 @@ class Reader {
       if (!empty) this.blocks(cell.cell, content.get(into) ?? [], true);
     }
     this.tableLook = outer;
+    this.tablesAround--;
 
     const tableRows: NodeJSON[] = placed.map((row, r) => {
       const trPr = rows[r] && child(rows[r].element, "w:trPr");

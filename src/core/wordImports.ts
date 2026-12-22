@@ -73,7 +73,7 @@ import {
   type WordReview,
 } from "./documents/formats/docxPackage";
 import { ExtractionError } from "./documents/formats/errors";
-import { closedControlsIn } from "./documents/formats/wordControls";
+import { keptWholeIn } from "./documents/formats/wordControls";
 import { packageSizeError } from "./documents/formats/zip";
 import { InvalidInputError, isRecord, MindReadOnlyError, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
@@ -226,7 +226,7 @@ export function createWordImports(options: WordImportsOptions) {
   /** A Note's package read again, as the Note has it. */
   const readFor = async (mindId: string, bytes: Uint8Array): Promise<WordDocument> => {
     const pkg = await openWordPackage(bytes);
-    return readWordDocument(pkg, await reviewOf(pkg), content.peek(mindId, closedControlsIn));
+    return readWordDocument(pkg, await reviewOf(pkg), content.peek(mindId, keptWholeIn));
   };
   const restoreCitations = (document: WordDocument, bytes: Uint8Array, mindId: string) =>
     restoreCheckedCitations(document, bytes, db, log, {

@@ -33,9 +33,9 @@ interface PlaceNode {
   children(): PlaceNode[];
 }
 
-/** What a check reads of a node: a Word atom's words, and none that a tracked change removes. */
+/** What a check reads of a node: a Word atom's words, and none that a tracked change removes or a table in it asks. */
 const textOf = (node: PlaceNode): string => {
-  if (node.change === "removed") return "";
+  if (node.change === "removed" || node.name === "table") return "";
   if (node.text !== null) return node.text;
   if (node.name === WORD_ATOM_NODE) return wordAtomInSentence(node.attributes) ?? "";
   return node.children().map(textOf).join("");
@@ -152,7 +152,7 @@ function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[
   const children = node.text === null ? node.children() : [];
   if (!children.some((child) => child.text === null)) return [];
   const { read, around: broken, holes } = readInSentences(children, node.name === FOOTNOTE_NODE);
-  const asked = inRow || isAskedWhole(node, children);
+  const asked = (inRow && node.name !== "table") || isAskedWhole(node, children);
   return children.flatMap((child): UnreadPlace[] => {
     if (read.has(child)) return [];
     const hole = holes.get(child);

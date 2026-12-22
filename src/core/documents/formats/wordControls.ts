@@ -46,15 +46,15 @@ export const closedControl = (sdt: XmlElement): XmlElement | null =>
 export const takesOneParagraph = (sdt: XmlElement): boolean =>
   sdt.name === "w:sdt" && propertiesOf(sdt).some(({ name }) => name === "w:text");
 
-/** The controls a Note holds as kept-as-is Blocks, by place: one imported before they opened keeps them so. */
-export function closedControlsIn(blocks: Y.XmlFragment): ReadonlySet<string> {
+/** The controls and tables a Note holds as kept-as-is Blocks, by place: one imported before they opened keeps them so. */
+export function keptWholeIn(blocks: Y.XmlFragment): ReadonlySet<string> {
   const closed = new Set<string>();
   const visit = (node: Y.XmlFragment) => {
     for (const each of node.toArray()) {
       if (!(each instanceof Y.XmlElement)) continue;
       const source: unknown =
         each.nodeName === WORD_BLOCK_NODE ? each.getAttribute("source") : undefined;
-      if (typeof source === "string" && source.startsWith("w:sdt#")) closed.add(source);
+      if (typeof source === "string" && /^w:(?:sdt|tbl)#/u.test(source)) closed.add(source);
       visit(each);
     }
   };
