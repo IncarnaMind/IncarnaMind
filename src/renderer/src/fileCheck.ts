@@ -4,7 +4,7 @@
  * the marks beside its text say what a Note's would.
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
 import { claimHeadStateKey } from "../../shared/claimReason";
 import type { MessageKey } from "../../shared/i18n";
@@ -33,6 +33,7 @@ import {
 } from "./replyDoc";
 import { useAppStore } from "./store";
 import { useKeptInsideOf } from "./turnWall";
+import { CitedAreaContext } from "./viewer/citedArea";
 
 /** How a sentence's result is drawn beside the file's text. */
 export type FileMarkState =
@@ -239,7 +240,7 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
  * A version of a file's or a Canvas's check as it is now, read again whenever it changes; null
  * while it is read, and when the version was never checked. `folderId`: where it reads from.
  */
-function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView | null {
+function useCheckView(item: CheckedItem | null, folderId: string | null): FileCheckView | null {
   const checkDoc = useCheckDoc(item);
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
@@ -255,7 +256,10 @@ function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView
   );
 }
 
-/** A file's check: `contentHash`, the version shown; null, the current one. */
+/**
+ * A file's check: `contentHash`, the version shown; null, the current one. None in the picture
+ * taken of a cited page, which holds the page as the file has it (#133).
+ */
 export function useFileCheck(documentId: string, contentHash: string | null): FileCheckView | null {
   const folderId = useAppStore(
     (state) =>
@@ -267,8 +271,11 @@ export function useFileCheck(documentId: string, contentHash: string | null): Fi
       : null,
   );
   const version = contentHash ?? currentHash;
+  const pictured = useContext(CitedAreaContext) !== null;
   return useCheckView(
-    { kind: "file", documentId, ...(version !== null && { contentHash: version }) },
+    pictured
+      ? null
+      : { kind: "file", documentId, ...(version !== null && { contentHash: version }) },
     folderId,
   );
 }

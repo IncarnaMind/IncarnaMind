@@ -201,8 +201,7 @@ import {
   waitingParts,
 } from "./claimChecks";
 import { sentenceMarks } from "./claimSentenceMarks";
-import { useFileCardChange } from "./fileCardChange";
-import { FileCardContext, fileCardActions, NEXT_RESULT } from "./fileCardContext";
+import { FileCardContext, fileCardActions, fileCardChange, NEXT_RESULT } from "./fileCardContext";
 import { LibrarySource } from "./LibrarySource";
 import {
   ConversationIdContext,
@@ -1834,7 +1833,7 @@ export function ClaimCard({
   const folded = useQuotesFolded();
   const fileCard = useContext(FileCardContext);
   const filePlace = fileCard?.placeOf(check.id) ?? null;
-  const fileChange = useFileCardChange(claim.check);
+  const fileChange = fileCard && fileCardChange(fileCard, claim.check);
   const given = change ?? fileChange;
   const changeShown = given && !checking ? changeView(claim.sentence.text, given) : null;
   const accept = change && changeShown ? onAccept : null;

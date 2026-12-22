@@ -11,6 +11,8 @@ import type { FileCard } from "../editor/fileCardContext";
 import type { FileCheckMark } from "../fileCheck";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { useWalls } from "../turnWall";
+import { keptInsideName } from "../walls";
 import { canOpenExternally } from "./openExternally";
 import { useVersionContentHash } from "./useDocumentFile";
 
@@ -65,9 +67,11 @@ export function useFileCard(
 ): FileCard {
   const t = useT();
   const oldVersion = useVersionContentHash() !== null;
+  const walls = useWalls();
   return useMemo(
     () => ({
       placeOf,
+      keptInside: (documentId) => keptInsideName(walls, documentId, null),
       next(checkId) {
         const next = nextToLook(marks, checkId);
         return next ? () => showClaim(tab, next.checkId) : null;
@@ -87,6 +91,6 @@ export function useFileCard(
             }
           : null,
     }),
-    [document, tab, marks, placeOf, oldVersion, t],
+    [document, tab, marks, placeOf, walls, oldVersion, t],
   );
 }
