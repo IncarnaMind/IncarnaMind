@@ -7,6 +7,7 @@
  * Lost typing has no Undo, so this one asks first.
  */
 import { writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { app, type BrowserWindow, type SaveDialogOptions } from "electron";
 import type { Core, UnsavedChanges } from "../core";
@@ -15,6 +16,7 @@ import { TranslatableError } from "../core/errors";
 import { quitCopyOptions } from "../shared/exportOptions";
 import { type MessageKey, type MessageParams, translate } from "../shared/i18n";
 import { systemReason } from "../shared/systemReasons";
+import { documentsFolder } from "./documentsFolder";
 import { settleSummaries, summariesWaiting } from "./meetings/summaryClosing";
 import { showMessageBox, showSaveDialog } from "./systemDialogs";
 
@@ -42,9 +44,10 @@ export async function saveMindCopy(
 ): Promise<boolean> {
   const [{ language, user }, minds] = await Promise.all([core.getSettings(), core.listMinds()]);
   const title = minds.find((mind) => mind.id === mindId)?.title ?? "";
+  const documents = documentsFolder(() => app.getPath("documents"), homedir(), console);
   const options: SaveDialogOptions = {
     title: translate(language, "unsaved.saveCopy.title"),
-    defaultPath: join(app.getPath("documents"), `${fileNameOf(title)}.docx`),
+    defaultPath: join(documents, `${fileNameOf(title)}.docx`),
     filters: [{ name: "Word", extensions: ["docx"] }],
   };
   const { canceled, filePath } = await showSaveDialog(window, options);
