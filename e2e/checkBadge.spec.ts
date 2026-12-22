@@ -264,7 +264,8 @@ test("a checked Note with a sentence a check cannot settle says Checked with tha
   await splitFromPageMenu(window);
   const pages = window.locator(".mind-scroller:visible");
   await expect(pages).toHaveCount(2);
-  await setWindowSize(app, window, 1040, 900);
+  // Wide enough for two groups on Windows too, where the last keeps the window buttons' room.
+  await setWindowSize(app, window, 1064, 900);
   for (const width of await pages.evaluateAll((all) => all.map((page) => page.clientWidth))) {
     expect(width).toBeLessThan(400);
   }
@@ -329,7 +330,7 @@ test("in Chinese and a narrow pane the button keeps its word and number; the key
   await splitFromPageMenu(window);
   const pages = window.locator(".mind-scroller:visible");
   await expect(pages).toHaveCount(2);
-  await setWindowSize(app, window, 1040, 900);
+  await setWindowSize(app, window, 1064, 900);
   for (const width of await pages.evaluateAll((all) => all.map((page) => page.clientWidth))) {
     expect(width).toBeLessThan(400);
   }

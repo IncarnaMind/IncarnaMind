@@ -30,7 +30,11 @@ const styleFor = (id: string) => ({
   data: { fileCheck: id },
 });
 
-function makeFileView(marks: FileCheckMark[]): FileCheckView {
+/** What the marks here are drawn as, which none of these tests reads. */
+const DRAWN = { heading: "claim.state.not-checked", quiet: false, wash: null } as const;
+
+function makeFileView(given: Omit<FileCheckMark, "heading" | "quiet" | "wash">[]): FileCheckView {
+  const marks = given.map((mark) => ({ ...mark, ...DRAWN }));
   return {
     checkDoc: {
       targetId: "file:doc-1",
@@ -592,7 +596,13 @@ describe("File check marking paths across Word, PDF, Deck, and Workbook (#4241)"
     ]);
     await act(async () => {
       dom.root.render(
-        createElement(FileCheckList, { kind: "deck", file, everyResult: true, goTo: vi.fn() }),
+        createElement(FileCheckList, {
+          kind: "deck",
+          file,
+          everyResult: true,
+          goTo: vi.fn(),
+          onShown: vi.fn(),
+        }),
       );
     });
     const rows = dom.container.querySelectorAll('[data-testid="file-check-item"]');
@@ -633,7 +643,13 @@ describe("File check marking paths across Word, PDF, Deck, and Workbook (#4241)"
     ]);
     await act(async () => {
       dom.root.render(
-        createElement(FileCheckList, { kind: "workbook", file, everyResult: true, goTo: vi.fn() }),
+        createElement(FileCheckList, {
+          kind: "workbook",
+          file,
+          everyResult: true,
+          goTo: vi.fn(),
+          onShown: vi.fn(),
+        }),
       );
     });
     const rows = dom.container.querySelectorAll('[data-testid="file-check-item"]');

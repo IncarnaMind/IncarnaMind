@@ -121,6 +121,9 @@ const WORD_PLACEHOLDER =
 export const showsPrompt = ({ kind, label, text, info }: WordAtomAttributes): boolean =>
   info?.prompt === true || (kind === "control" && WORD_PLACEHOLDER.test(text || label));
 
+/** Where Word marks the start or end of text a tracked change moves. */
+const MOVE_MARKER = /w:(?:m|customXmlM)ove(?:From|To)Range(?:Start|End)#/;
+
 /**
  * What an atom inside a sentence adds to it, its tracked changes accepted: a control's, a field's or
  * an insertion's words, nothing for a deletion; null for an atom that holds no words of the
@@ -128,10 +131,13 @@ export const showsPrompt = ({ kind, label, text, info }: WordAtomAttributes): bo
  */
 export function wordAtomInSentence(attributes: Record<string, unknown>): string | null {
   const atom = readWordAtom(attributes);
-  if (atom.kind === "deletion") return "";
+  if (atom.kind === "deletion" || MOVE_MARKER.test(atom.source ?? "")) return "";
   if (atom.kind !== "control" && atom.kind !== "insertion" && atom.kind !== "field") return null;
   const words = wordAtomText(atom);
-  if (atom.info?.field === "TOC" || showsPrompt(atom) || words.trim() === "") return null;
+  if (atom.info?.field === "TOC" || showsPrompt(atom)) return null;
+  // Word keeps an insertion someone else then deleted as an insertion with no words left.
+  if (atom.kind === "insertion") return words;
+  if (words.trim() === "") return null;
   return atom.kind === "control" && !/[\p{L}\p{N}]/u.test(words) ? null : words;
 }
 

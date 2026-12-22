@@ -151,22 +151,29 @@ export function markButtonFor(layer: HTMLElement | null, key: string): HTMLButto
 
 /**
  * Places file-check margin marks left of their block, staggering horizontally by `room` whenever
- * another placed mark overlaps vertically (`|a.top - b.top| < MARK_HEIGHT`) and horizontally.
+ * another placed mark overlaps vertically (`|a.top - b.top| < MARK_HEIGHT`) and horizontally. A
+ * mark with no room before `leftEdge`, where the view ends, goes over the block's own margin.
  */
 export function layoutFileMarks<T>(
   entries: readonly { item: T; top: number; blockLeft: number }[],
   room: number,
+  leftEdge: number,
 ): { item: T; top: number; left: number }[] {
   const placed: { item: T; top: number; left: number }[] = [];
   for (const entry of entries) {
     let left = Math.round(entry.blockLeft - room);
+    let step = -room;
     while (
       placed.some(
         (other) =>
           Math.abs(other.top - entry.top) < MARK_HEIGHT && Math.abs(other.left - left) < room,
       )
     ) {
-      left -= room;
+      left += step;
+      if (step < 0 && left < leftEdge) {
+        left = Math.round(entry.blockLeft);
+        step = room;
+      }
     }
     placed.push({ item: entry.item, top: entry.top, left });
   }

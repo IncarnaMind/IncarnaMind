@@ -17,6 +17,7 @@ import {
 } from "react";
 import { enterFrom, useExitToward } from "../motion";
 import { clearOfBadge, clearOfNoteAsk, noteAskBoxOf, noteCardPadding } from "./claimCardPlace";
+import { escapeTakesOver } from "./pointerRest";
 
 export function fixedAnchor(element: Element | null): VirtualElement | null {
   const rect = element?.getBoundingClientRect();
@@ -113,6 +114,7 @@ export function Popover({
   const triggerRef = useRef(trigger);
   triggerRef.current = trigger;
   const dismissByEscape = useRef((from: Element | VirtualElement) => {
+    escapeTakesOver();
     if (returning.current && from instanceof HTMLElement) from.focus({ preventScroll: true });
     dismiss.current("escape");
   });
