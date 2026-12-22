@@ -6,6 +6,7 @@ import {
   projectInlineText,
   sliceInlineText,
 } from "./inlineText";
+import { readNote } from "./noteSources";
 import { ENDS_A_SENTENCE } from "./saidIn";
 import { INLINE_NODE, sentenceSpans } from "./sentences";
 import { workbookCellSpans } from "./workbookTable";
@@ -76,15 +77,21 @@ export function claimSentenceFrame(
   {
     waitingProposals = [],
     workbookCell = false,
+    footnote = false,
   }: {
     waitingProposals?: readonly WaitingProposalRange[];
     workbookCell?: boolean;
+    footnote?: boolean;
   } = {},
 ): ClaimSentenceFrame {
   const projection = projectInlineText(pieces);
   const { text } = projection;
   const citations = pieces.filter((piece) => piece.kind === "citation");
-  const rawSpans = workbookCell ? workbookCellSpans(text) : sentenceSpans(text);
+  const rawSpans = workbookCell
+    ? workbookCellSpans(text)
+    : footnote
+      ? readNote(text).asked
+      : sentenceSpans(text);
   const holes = holesOf(projection, pieces, rawSpans);
   const holed: ClaimSentenceFrame["holed"] = [];
   const occurrences = new Map<string, number>();

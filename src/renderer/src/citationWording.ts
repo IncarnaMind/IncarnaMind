@@ -50,7 +50,7 @@ export function citationWordingFix(editor: Editor, citation: number): CitationWo
   const words = quoted.answer.map((piece) => piece.text).join("");
   // Marks are one character each, so the sentence keeps its length and nothing after it moves.
   if (!differsOnlyInMarks(words, wording) || wording.length !== words.length) return null;
-  const claim = shownClaims(editor.state).find(
+  const claim = shownClaims(editor.state).findLast(
     (each) => each.sentence.from <= citation && citation < each.sentence.to,
   );
   if (!claim) return null;

@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
-import { note, noteMark, paragraph, run, textBox, wordFile } from "../tests/helpers/word";
+import { paragraph, run, textBox, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
@@ -31,8 +31,10 @@ const CASES = [
     after: " passengers in 2025.",
     filler: "The harbour office is open on weekdays.",
     box: "Tolls rose 3% in May.",
-    footnote: "The count leaves out school trips.",
-    places: "1 text box and 1 footnote",
+    form: "The harbour master is ",
+    prompt: "[name]",
+    stop: ".",
+    places: "1 text box and 1 content control",
   },
   {
     language: "zh-CN",
@@ -41,8 +43,10 @@ const CASES = [
     after: "人次。",
     filler: "港务处工作日照常办公。",
     box: "5月过路费上涨3%。",
-    footnote: "该数字不包括学校团体。",
-    places: "1 个文本框和 1 条脚注",
+    form: "港务长是",
+    prompt: "［姓名］",
+    stop: "。",
+    places: "1 个文本框和 1 个内容控件",
   },
 ] as const;
 
@@ -56,7 +60,7 @@ test.afterEach(async () => {
 });
 
 for (const words of CASES) {
-  // protects=a checked Word file with a text box and a footnote says on its card and its button what Check didn't read, never that all is supported, and a press shows the first of them, in the file and in the Note made from it (#4978); fails_when=either reads as all supported, the line is missing, or its press leaves the place out of sight
+  // protects=a checked Word file with a text box and a control nobody filled in says on its card and its button what Check didn't read, never that all is supported, and a press shows the first of them, in the file and in the Note made from it (#4978); fails_when=either reads as all supported, the line is missing, or its press leaves the place out of sight
   test(`what Check didn't read is named and shown (${words.language})`, async () => {
     test.setTimeout(120_000);
     const { language } = words;
@@ -77,14 +81,15 @@ for (const words of CASES) {
     await writeFile(
       join(files, "Harbour report.docx"),
       wordFile({
-        footnotes: note("footnote", 2, [words.footnote]),
         body: [
           paragraph(
             `${run(words.before)}<w:sdt><w:sdtContent>${run(words.value)}</w:sdtContent></w:sdt>${run(words.after)}`,
           ),
           ...Array.from({ length: 60 }, () => paragraph(words.filler)),
           paragraph(textBox([words.box])),
-          paragraph(`${run(words.filler)}${noteMark("footnote", 2)}`),
+          paragraph(
+            `${run(words.form)}<w:sdt><w:sdtPr><w:showingPlcHdr/><w:text/></w:sdtPr><w:sdtContent>${run(words.prompt)}</w:sdtContent></w:sdt>${run(words.stop)}`,
+          ),
         ].join(""),
       }),
     );
