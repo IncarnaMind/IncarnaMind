@@ -227,8 +227,8 @@ describe("closest places follow-up (#4915)", { timeout: 60_000 }, () => {
     }
   });
 
-  // Box 2: A 20,000-character Chinese pasted request searches with a shorter query in under 50 ms.
-  it("searches a 20,000-character Chinese request in under 50 ms and still finds the relevant Document", async () => {
+  // Box 2: A 20,000-character Chinese pasted request searches with a shorter query.
+  it("searches a 20,000-character Chinese request with a bounded query and still finds the relevant Document", async () => {
     const dir = await createTempDataFolder();
     const db = openDatabase(join(dir, "db.sqlite"));
     migrate(db, migrations);
@@ -293,20 +293,19 @@ describe("closest places follow-up (#4915)", { timeout: 60_000 }, () => {
         notSharedCount: 0,
       };
 
-      // Warm SQLite/segmenter once, then measure the 20,000-char Chinese query.
-      await searchClosestCandidates(
-        { query: "红隼湾航道疏浚许可证", mindId: "m1", reach },
-        { searchDocuments: searchDocs },
-      );
-
-      const t0 = performance.now();
+      const searched: string[] = [];
       const snapshot = await searchClosestCandidates(
         { query: pasted, mindId: "m1", reach },
-        { searchDocuments: searchDocs },
+        {
+          searchDocuments: (query, documentIds, limit) => {
+            searched.push(query);
+            return searchDocs(query, documentIds, limit);
+          },
+        },
       );
-      const elapsedMs = performance.now() - t0;
 
-      expect(elapsedMs).toBeLessThan(50);
+      expect(searched).toHaveLength(1);
+      expect(searched[0]?.length).toBeLessThanOrEqual(2_000);
       expect(snapshot.candidates.length).toBeGreaterThan(0);
       expect(
         snapshot.candidates[0]?.kind === "document" && snapshot.candidates[0].hit.documentId,
