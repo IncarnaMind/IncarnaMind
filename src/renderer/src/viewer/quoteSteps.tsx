@@ -21,6 +21,8 @@ import { QuoteStepper } from "./QuoteStepper";
 /** A quote's highlight in a text, with its place among the quotes opened together. */
 export interface QuoteRange extends TextRange {
   quote?: number;
+  /** A sentence of the file's check, not a quote (#4972): its wash, and the text it was found in. */
+  check?: { id: string; wash: string | null; of: string };
 }
 
 /** The class of another quote's highlights than the one the viewer is on. */

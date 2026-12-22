@@ -114,6 +114,22 @@ describe("the shards", () => {
     expect(perShard.flat().sort()).toEqual([...specs].sort());
   });
 
+  // protects=the Windows sweep before a release runs every spec, each once; fails_when=a spec is in no batch or in two, or a batch is empty
+  test("the Windows sweep's batches hold every spec once", () => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, "batches", "20"], {
+      encoding: "utf8",
+    });
+    expect(status, stderr).toBe(0);
+    const batches: { number: number; specs: string }[] = JSON.parse(
+      stdout.trim().slice("batches=".length),
+    );
+    expect(batches.map(({ number }) => number)).toEqual(
+      Array.from({ length: 20 }, (_, i) => i + 1),
+    );
+    for (const { specs } of batches) expect(specs).not.toBe("");
+    expect(batches.flatMap(({ specs }) => specs.split(" ")).sort()).toEqual([...EVERY_SPEC].sort());
+  });
+
   test("a pull request's specs go only to its shards", () => {
     expect(shardOf(["e2e/tabNames.spec.ts", "e2e/titleBar.spec.ts"], 1, 1)).toEqual([
       "e2e/tabNames.spec.ts",

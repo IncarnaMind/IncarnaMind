@@ -92,17 +92,19 @@ export function setupFinalWiring(ctx: Stage35) {
     askable: (mindId, documentId) => agents.askable(mindId, documentId),
     reads: (pairingId, ids, mindId) => agents.reads(pairingId, ids, mindId),
     nameOf: (kind, id) => scopeItemName(kind, id),
-    handedFile(mindId) {
-      const found = handedFiles.ofMind(mindId);
-      if (!found) return null;
+    whereIn(mindId) {
       const wheres = new Map(
         handedMarks(mindId, null).needLook.map((claim) => [claim.checkId, claim.where]),
       );
+      return (checkId) => (checkId === null ? null : (wheres.get(checkId) ?? null));
+    },
+    handedFile(mindId) {
+      const found = handedFiles.ofMind(mindId);
+      if (!found) return null;
       return {
         title: found.file.title,
         version: found.version.number,
         from: wordFileFrom(found.file),
-        whereOf: (checkId) => (checkId === null ? null : (wheres.get(checkId) ?? null)),
       };
     },
     allowFixQuote,

@@ -25,7 +25,7 @@ import { assertNoBuiltInChatModel } from "./ownAiStandIn";
  * sits in one card, 8px from the sidebar and from the window's top, right and
  * bottom edges, with its 36px tab band inside, and the sidebar header has one
  * "+" menu. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots
- * of the shell at 1440 and 1000px, in English and in Chinese.
+ * of the shell at 1440 and 1064px, in English and in Chinese.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -63,7 +63,8 @@ test("the Mind sits in a card 8px from the sidebar and the window's edges, with 
 
   for (const [width, requested] of [
     [1440, 860],
-    [1000, 700],
+    // Two groups fit here on Windows too, where the last keeps the window buttons' room.
+    [1064, 700],
   ] as const) {
     await setWindowSize(app, window, width, requested);
     // The screen may not have room for the height asked for: the card follows the page's.
