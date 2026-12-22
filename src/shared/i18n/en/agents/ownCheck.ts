@@ -1,6 +1,11 @@
 export const messages = {
-  "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
+  "agents.ownCheck.checkRestWith": "Check the rest with {agent}",
+  "agents.ownCheck.checkWith": "Check with {agent}",
+  "agents.ownCheck.marksStay": "{why} What it checked keeps its result.",
   "agents.ownCheck.openSettings": "Open Settings",
+  // The User's organization switched off its plans in Claude Code, by its own code for it (#4995).
+  "agents.ownCheck.problem.org-plan-off":
+    "Your organization has switched off Claude plans in {agent}. Use an API key, or ask your admin.",
   "agents.ownCheck.problem.access": "{agent} can no longer read this note, so the check stopped.",
   "agents.ownCheck.problem.access.item": "{agent} can no longer read this, so the check stopped.",
   "agents.ownCheck.problem.bad-config":
@@ -66,8 +71,13 @@ export const messages = {
     "1 sentence wasn’t checked. The other marks stand. Try again.",
   "agents.ownCheck.problem.plan-limit":
     "{agent} stopped: your Claude plan or API key has reached its limit. Try again later.",
+  "agents.ownCheck.problem.plan-limit.plan": "Your {plan} plan has reached its limit.",
   "agents.ownCheck.problem.plan-limit.other":
     "{agent} stopped: your {agent} plan or API key has reached its limit. Try again later.",
+  "agents.ownCheck.quiet": "No answer from {agent} for a minute",
+  "agents.ownCheck.resetsAt": "{why} It resets at {time}.",
+  "agents.ownCheck.resetsOn": "{why} It resets {time}.",
+  "agents.ownCheck.said": "{agent} said: {words}",
   "agents.ownCheck.problem.reading": "The Documents are still being read. Check again in a minute.",
   "agents.ownCheck.problem.refused":
     "This check stopped because the same report couldn’t be accepted. Try again.",
