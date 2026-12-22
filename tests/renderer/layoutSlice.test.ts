@@ -54,7 +54,10 @@ let widths: number[];
 let stopWatching: () => void;
 
 beforeAll(async () => {
-  (globalThis as unknown as { window: unknown }).window = { incarnamind: bridge };
+  (globalThis as unknown as { window: unknown }).window = {
+    incarnamind: bridge,
+    incarnamindFiles: { titleBar: "inset" },
+  };
   const { createLayoutSlice } = await import("../../src/renderer/src/layoutSlice");
   store = create<LayoutSlice>()((set, get) =>
     createLayoutSlice(set, get, (error) => {
