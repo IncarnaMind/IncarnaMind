@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
+import { MIND_WORD_FIELD } from "../../src/core/api";
 import { recordWordImportProgress } from "../../src/shared/wordFiles";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { checkWellFormed, part, unzip } from "../helpers/docx";
@@ -169,7 +170,7 @@ describe("content controls around paragraphs", () => {
     expect(xml).toMatch(/Before\..*Tolls fell\..*Ferries run daily\..*After\./su);
   });
 
-  // protects=an import begun while a control was one closed Block, and cut short, goes on by that count, every paragraph written once (#4978); fails_when=after an update the rest is counted with the control open, and words of the file are skipped or written twice
+  // protects=an import begun while a control was one closed Block, and cut short, goes on by its own count, every paragraph written once, also where the control open gives as many Blocks (#4978); fails_when=after an update the rest is counted with the control open, and words of the file are skipped or written twice
   test("an import cut short before controls opened ends as it began", async () => {
     const dataDir = await createTempDataFolder();
     const first = startCore(dataDir);
@@ -179,7 +180,7 @@ describe("content controls around paragraphs", () => {
       body:
         lines.map((text) => paragraph(text)).join("") +
         paragraph("One.", { numId: 1 }) +
-        control(paragraph("Two.", { numId: 1 }) + paragraph("Three.", { numId: 1 })) +
+        control(paragraph("Two.", { numId: 1 }) + paragraph("A pier opened.")) +
         paragraph("End."),
     });
     const { mindId, client } = await importWordBytes(first, await createTempDataFolder(), bytes, {
@@ -192,6 +193,7 @@ describe("content controls around paragraphs", () => {
       })),
     );
     recordWordImportProgress(client.doc, 4, 6);
+    client.doc.getMap(MIND_WORD_FIELD).delete("controls");
     await client.settled();
     first.close();
     queryDatabase(dataDir, "UPDATE word_packages SET completed_at = NULL WHERE mind_id = ?", [
@@ -200,7 +202,7 @@ describe("content controls around paragraphs", () => {
 
     const again = await connectToMind(startCore(dataDir), mindId);
     await vi.waitFor(() =>
-      expect(linesOf(again).flat()).toEqual([...lines, "One.", "[Two.\nThree.]", "End."]),
+      expect(linesOf(again).flat()).toEqual([...lines, "One.", "[Two.\nA pier opened.]", "End."]),
     );
   });
 
