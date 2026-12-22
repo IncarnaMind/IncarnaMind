@@ -1,0 +1,107 @@
+/**
+ * A check reads a Word file's tracked changes as if accepted (#4978): inserted words in, deleted
+ * words out, in the file and in the Note made from it, with each result and comment on its sentence.
+ */
+import { beforeAll, describe, expect, test } from "vitest";
+import { buildAgentShim } from "../helpers/agents";
+import { checkedFilesCore, countsOf, resultsIn } from "../helpers/checkedFiles";
+import { writeSourceFile } from "../helpers/documents";
+import { part, unzip } from "../helpers/docx";
+import { connectToMind } from "../helpers/mindClient";
+import { paragraph, run, table, tracked, wordFile } from "../helpers/word";
+
+const ins = (id: number, text: string) => tracked("ins", id, "Mira", text);
+const del = (id: number, text: string) => tracked("del", id, "Mira", text);
+const wholeParagraph = (kind: "ins" | "del", id: number, text: string) =>
+  `<w:p><w:pPr><w:rPr><w:${kind} w:id="${id}" w:author="Mira"/></w:rPr></w:pPr>${tracked(kind, id + 1, "Mira", text)}</w:p>`;
+
+const CASES = {
+  en: {
+    figure: ["Dredging took 3", "6", "8", ".6% of annual spend."],
+    joined: ["Tolls rose in May", ".", " by 3%", " The pier stays open."],
+    gone: "The north pier closed in May.",
+    added: "Two more piers open next year.",
+    kept: "The quay was rebuilt in 2024.",
+    row: ["Spring", "120", "142"],
+    sentences: [
+      "Dredging took 38.6% of annual spend.",
+      "Tolls rose in May by 3% The pier stays open.",
+      "Two more piers open next year.",
+      "The quay was rebuilt in 2024.",
+      "Spring — 142",
+    ],
+  },
+  "zh-CN": {
+    figure: ["疏浚占年度支出的3", "6", "8", ".6%。"],
+    joined: ["过路费五月上涨", "。", "3%，", "码头照常开放。"],
+    gone: "北码头已于五月关闭。",
+    added: "明年还将新开两座码头。",
+    kept: "码头于2024年重建。",
+    row: ["春季", "120", "142"],
+    sentences: [
+      "疏浚占年度支出的38.6%。",
+      "过路费五月上涨3%，码头照常开放。",
+      "明年还将新开两座码头。",
+      "码头于2024年重建。",
+      "春季 — 142",
+    ],
+  },
+} as const;
+
+describe("a check of a Word file with tracked changes", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=a sentence is asked, counted and commented on as it reads with the file's tracked changes accepted, a figure or a full stop they change included, in the file and in the Note made from it (#4978); fails_when=deleted words are asked, a sentence is cut where a change starts, the Note's results differ from the file's, or a comment stands on other words
+  test.each(["en", "zh-CN"] as const)("reads them as accepted, %s", async (language) => {
+    const { figure, joined, gone, added, kept, row, sentences } = CASES[language];
+    const { core, files, coast, checked, asked } = await checkedFilesCore(
+      sentences.join("\n\n"),
+      () => "contradicted",
+    );
+    await core.updateSettings({ user: { language } });
+    const { document, check } = await checked(
+      await writeSourceFile(
+        files,
+        "Report.docx",
+        wordFile({
+          body: [
+            paragraph(`${run(figure[0])}${del(1, figure[1])}${ins(2, figure[2])}${run(figure[3])}`),
+            paragraph(`${run(joined[0])}${del(3, joined[1])}${ins(4, joined[2])}${run(joined[3])}`),
+            wholeParagraph("del", 5, gone),
+            wholeParagraph("ins", 7, added),
+            paragraph(`${del(9, gone)}${run(kept)}`),
+            table([[row[0], `${del(10, row[1])}${ins(11, row[2])}`]]),
+          ].join(""),
+        }),
+      ),
+    );
+    expect(asked.sentences).toEqual(sentences);
+    const file = await countsOf(core, check, check.targetId, coast.id);
+    expect(file.health.toCheck).toEqual([]);
+    expect(file.health.unreadPlaces).toEqual([]);
+
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const client = await connectToMind(core, made.mind.id);
+    expect(resultsIn(client)).toEqual(resultsIn(check));
+    expect((await countsOf(core, client, made.mind.id, coast.id)).health).toEqual(file.health);
+
+    const { data } = await core.exportMind(check.targetId, {
+      format: "docx",
+      commentFailedChecks: true,
+    });
+    const xml = part(unzip(data), "word/document.xml");
+    const commented = [
+      ...xml.matchAll(
+        /<w:commentRangeStart w:id="(\d+)"\/>(.*?)<w:commentRangeEnd w:id="\1"\/>/gsu,
+      ),
+    ].map(([, , on = ""]) =>
+      [...on.matchAll(/<w:t[ >][^<]*?>?([^<>]*)<\/w:t>/gu)].map((m) => m[1]).join(""),
+    );
+    expect(commented).toEqual(sentences.map((text) => text.replace(" — ", "")));
+    expect(xml.match(/<w:ins /gu)).toHaveLength(5);
+    expect(xml.match(/<w:del /gu)).toHaveLength(6);
+  });
+});
