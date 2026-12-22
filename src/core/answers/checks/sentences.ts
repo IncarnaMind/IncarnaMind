@@ -613,13 +613,14 @@ export function topLevelBlockId(sentence: Pick<SelectedSentence, "element" | "bl
 /**
  * Every sentence of the Mind's paragraphs, in order, but those holding a change still waiting.
  * With `headings`, its headings' too: in someone else's file a heading, such as a slide's title,
- * may state a claim, and whether it does is the model's to decide (#3412).
+ * may state a claim, and whether it does is the model's to decide (#3412). `figures: false` leaves
+ * out the figures in them, slow to read on a large sheet.
  */
 export function everySentence(
   blocks: Y.XmlFragment,
-  options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string> } = {},
+  options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string>; figures?: boolean } = {},
 ): SelectedSentence[] {
-  const figures = options.onlyBlockIds ? null : figuresByBlock(blocks);
+  const figures = options.onlyBlockIds || options.figures === false ? null : figuresByBlock(blocks);
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   return textBlocks(blocks, { charts: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);

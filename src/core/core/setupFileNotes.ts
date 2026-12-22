@@ -8,7 +8,7 @@ export function setupFileNotes(ctx: Stage34) {
     db,
     content,
     wordImports: ctx.wordImports,
-    targetOf: checkItems.targetOf,
+    targetOf: checkItems.useCheckOf,
     peek: checkTargets.peek,
     document: (documentId) => documents.get(documentId),
     filePath: (documentId) => documents.filePath(documentId),

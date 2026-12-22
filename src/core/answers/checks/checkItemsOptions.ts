@@ -14,7 +14,7 @@ export interface CheckMarks {
 }
 
 export interface CheckItemsOptions {
-  fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content">;
+  fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content" | "used">;
   document(documentId: string): Document;
   makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   /** Resolves once a new version of a checked file holds the results that still speak for it. */

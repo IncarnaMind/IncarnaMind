@@ -1594,7 +1594,7 @@ function computeItemBasis(
 type SkipMatcher = (basis: ItemBasis) => readonly string[];
 
 /** A sheet's lines without what a row put in or taken out elsewhere on it changes. */
-const unnumbered = (text: string): string =>
+export const unnumbered = (text: string): string =>
   text
     .split("\n")
     .filter((line) => !OMITTED_ROWS_FOOTER.test(line))
