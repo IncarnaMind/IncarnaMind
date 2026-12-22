@@ -60,7 +60,11 @@ describe("the places a check doesn't read", () => {
     ["an equation held as text", { type: "inlineMath", attrs: { latex: "r=7" } }, 1],
     ["a picture", atom("picture", ""), 0],
     ["a footnote's sentence", footnote("The count leaves out school trips."), 0],
-    ["words after a footnote's source", footnote("See annex.pdf. The council agreed."), 1],
+    [
+      "words after a footnote's source",
+      footnote("Works cost £2.1 million. See annex.pdf. The council agreed."),
+      1,
+    ],
     ["a footnote with a link", footnote("See https://harbour.example/2026/annual-7."), 0],
     ["a footnote with a page", footnote("Harbour office, 2019, pp. 12–14."), 0],
     ["a footnote with a report's number", footnote("Report NE-2291 (2026), p. 4."), 0],

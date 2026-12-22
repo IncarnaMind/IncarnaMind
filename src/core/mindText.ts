@@ -223,6 +223,8 @@ export type FailedSentence = {
   recordCites?: RecordCiteComment[];
   /** A verified document's table row checked as one claim: its comment covers the whole row. */
   row?: true;
+  /** A footnote's: its comment is on the footnote's number, so it says these words of it. */
+  inNote?: string;
 } & (
   | { check: "record-cites" }
   | {

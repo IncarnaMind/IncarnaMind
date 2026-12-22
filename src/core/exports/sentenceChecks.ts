@@ -5,6 +5,7 @@ import { headUnsupportedWord } from "../../shared/claimReason";
 import { type ScopeKind, scopeName } from "../../shared/searchScope";
 import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
+import { isFootnote } from "../answers/checks/footnotes";
 import { checkedSentences } from "../answers/checks/sentences";
 import { readingOf } from "../answers/checks/standing";
 import { inTextBox } from "../answers/checks/textBox";
@@ -42,6 +43,8 @@ export interface SentenceCheckContext {
   sourceOf(passage: Partial<CitationAttributes>): string;
   /** What a Citation quotes, in the export's words when it is a file's property (#2458). */
   quoteOf(passage: Partial<CitationAttributes>): string;
+  /** Whether an export leaves a footnote's words out, as they come from behind a wall. */
+  withholdsNote?(footnote: Y.XmlElement): boolean;
 }
 
 function recordCiteComments(
@@ -209,6 +212,8 @@ export function failedSentences(
     const found = failed.get(id);
     if (found && rowClaims && inTableCell(marked.element) && !inTextBox(marked.element))
       failed.set(id, { ...found, row: true });
+    else if (found && isFootnote(marked.element) && !context.withholdsNote?.(marked.element))
+      failed.set(id, { ...found, inNote: marked.sentence.trim() });
   }
   return failed;
 }

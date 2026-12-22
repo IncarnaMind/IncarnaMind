@@ -58,14 +58,9 @@ import {
   startOf,
 } from "../packagePatch/text";
 import { changedElement, formatChanges } from "../paragraphFormat";
+import type { Authorship, Piece } from "../passages";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
-import {
-  type Authorship,
-  type Piece,
-  type Review,
-  type Tracking,
-  trackBlocks,
-} from "../wordReview";
+import { type Review, type Tracking, trackBlocks } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
 import { placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
@@ -79,6 +74,7 @@ import {
   alignTokens,
   asCharacters,
   baseTokens,
+  failedOn,
   keptKindOf,
   lineBreak,
   type ParagraphContext,
@@ -298,7 +294,8 @@ export class DocumentPatch {
     if (!based || counterpart.kind !== "paragraph") return;
     const tokens = this.input.tokensOf(counterpart.node);
     const sentence =
-      this.input.review.choices.commentFailedChecks && tokens.some((token) => token.sentence);
+      this.input.review.choices.commentFailedChecks &&
+      tokens.some((token) => failedOn(token).length > 0);
     // A comment made here needs the paragraph written again, to hold its range (#328).
     const comment = tokens.some((token) =>
       token.marks.comments.some((id) => this.input.review.renewsComment(id)),
@@ -431,7 +428,7 @@ export class DocumentPatch {
           yield {
             key: token,
             authorship,
-            sentence: token.sentence,
+            sentences: failedOn(token),
             ...(token.marks.comments.length > 0 && { comments: [...token.marks.comments] }),
           };
         }
