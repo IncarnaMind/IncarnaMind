@@ -464,15 +464,24 @@ const paragraphIdOf = (cell: unknown): string | null => {
   return typeof id === "string" ? id : null;
 };
 
-/** The paragraph of a cell of the table as made into Blocks: `row` and `column` count from the table's data rows and columns. */
-export function cellBlockId(
+/**
+ * The paragraph of each cell of the table as made into Blocks: `row` and `column` count from the
+ * table's data rows and columns. Each row is read once: a Yjs element walks all its children for one.
+ */
+export function cellBlockIds(
   element: Y.XmlElement,
   table: SheetTable,
-  row: number,
-  column: number,
-): string | null {
+): {
+  cell(row: number, column: number): string | null;
+  heading(column: number): string | null;
+} {
   const headerIdx = table.headed ? (table.headerRowIndex ?? 0) : -1;
-  const nodeRow = headerIdx >= 0 && row >= headerIdx ? row + 1 : row;
-  const at = element.toArray()[nodeRow];
-  return at instanceof Y.XmlElement ? paragraphIdOf(at.toArray()[column]) : null;
+  const rows = element
+    .toArray()
+    .map((row) => (row instanceof Y.XmlElement ? row.toArray().map(paragraphIdOf) : []));
+  return {
+    cell: (row, column) =>
+      rows[headerIdx >= 0 && row >= headerIdx ? row + 1 : row]?.[column] ?? null,
+    heading: (column) => rows[headerIdx]?.[column] ?? null,
+  };
 }

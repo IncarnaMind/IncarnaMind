@@ -186,6 +186,8 @@ export interface TableLayout {
   captionRead?: HeaderRead;
   rows: TableRowLayout[];
   rowIndex: Map<Y.XmlElement, number>;
+  /** Where each cell stands in its row: its row is read once, not once for each of its cells (#4972). */
+  cellIndex: Map<Y.XmlElement, number>;
   headerReads: Map<number, { row: HeaderRow; under: Map<string, HeaderRead> }>;
 }
 
@@ -227,6 +229,7 @@ interface TableStructure {
   grid: SourceGrid;
   rows: TableRowLayout[];
   rowIndex: Map<Y.XmlElement, number>;
+  cellIndex: Map<Y.XmlElement, number>;
 }
 
 /** A top-level table's own grid and row metadata, built once until the table changes (#2512, #2523). */
@@ -239,10 +242,13 @@ const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
   const headings = Array.from({ length: columns }, () => ({ seen: new Set<string>(), text: "" }));
   const placed: TableRowLayout[] = [];
   const rowIndex = new Map<Y.XmlElement, number>();
+  const cellIndex = new Map<Y.XmlElement, number>();
   let section = "";
   for (const [index, row] of rows.entries()) {
     const slots = grid[index] ?? [];
     rowIndex.set(row, index);
+    let at = 0;
+    for (const cell of row.toArray()) if (cell instanceof Y.XmlElement) cellIndex.set(cell, at++);
     placed.push({
       rowLabel: rowLabelOf(slots, headings),
       rowText: slots.map((slot) => slot?.text ?? "").join(" | "),
@@ -261,13 +267,13 @@ const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
       heading.text = heading.text ? `${heading.text}\n${slot.text}` : slot.text;
     }
   }
-  return { grid, rows: placed, rowIndex };
+  return { grid, rows: placed, rowIndex, cellIndex };
 });
 
 function tableLayout(table: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout>): TableLayout {
   const known = layouts.get(table);
   if (known) return known;
-  const { grid, rows, rowIndex } = tableStructureOf(table);
+  const { grid, rows, rowIndex, cellIndex } = tableStructureOf(table);
   const before = table.prevSibling;
   const caption =
     before instanceof Y.XmlElement && before.nodeName !== "table" ? plainText(before) : "";
@@ -278,6 +284,7 @@ function tableLayout(table: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout
     captionFromHeading: before instanceof Y.XmlElement && before.nodeName === "heading",
     rows,
     rowIndex,
+    cellIndex,
     headerReads: new Map(),
   };
   layouts.set(table, layout);
@@ -330,12 +337,9 @@ function tableContext(element: Y.XmlElement, layouts: Map<Y.XmlElement, TableLay
   if (rowIndex === undefined) return null;
   const placed = layout.rows[rowIndex];
   if (!placed) return null;
-  const cellIndex = row
-    .toArray()
-    .filter((each) => each instanceof Y.XmlElement)
-    .indexOf(cell);
-  const column = placed.anchors[cellIndex];
-  if (column === undefined) return null;
+  const cellIndex = layout.cellIndex.get(cell);
+  const column = cellIndex === undefined ? undefined : placed.anchors[cellIndex];
+  if (cellIndex === undefined || column === undefined) return null;
   const columnLabel = placed.columnLabels[column] ?? "";
   const rowHeader = [columnLabel, placed.section, placed.rowText].filter(Boolean).join("\n");
   return {
