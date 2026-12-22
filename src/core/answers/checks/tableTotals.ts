@@ -96,21 +96,14 @@ function readTable(table: Y.XmlElement): TableSums {
 
 const tableSums = perBlockText(readTable);
 
-/** Every row added is named, up to a length one item of a page can take. */
-const ROWS_NAMED = 1_500;
+/**
+ * How long the rows named on one line may be together: a gap whose rows go past it is left unsaid,
+ * as the AI can only be sure of rows it is shown, and the line still has to fit on a page.
+ */
+const ROWS_NAMED = 3_000;
 
-function rowsNamed(rows: TotalSum["rows"]): string[] {
-  const named = rows.map(({ label, figure }) => (label ? `${label}: ${figure}` : figure));
-  if (named.join().length <= ROWS_NAMED) return named;
-  const kept: string[] = [];
-  let left = ROWS_NAMED;
-  for (const row of named) {
-    left -= row.length;
-    if (left < 0) break;
-    kept.push(row);
-  }
-  return [...kept, `… ${named.length - kept.length} more`];
-}
+const rowsNamed = (rows: TotalSum["rows"]): string[] =>
+  rows.map(({ label, figure }) => (label ? `${label}: ${figure}` : figure));
 
 /**
  * The totals each line of a Note or a Word file states: a Note's cell its own, a file's row all of
@@ -141,15 +134,23 @@ export function lineSumsReader(
         (isWord || (sum.column >= at.column && sum.column < at.column + at.span)),
     );
     if (sums.length === 0) return null;
+    let left = ROWS_NAMED;
     const gaps = sums
-      .filter((sum) => !sum.agrees)
-      .map((sum, index) => ({
+      .flatMap((sum) => {
+        if (sum.agrees) return [];
+        const rows = rowsNamed(sum.rows);
+        const size = rows.join().length;
+        if (size > left) return [];
+        left -= size;
+        return [{ sum, rows }];
+      })
+      .map(({ sum, rows }, index) => ({
         sum,
         gap: {
           id: index + 1,
           ...(sum.heading && { column: sum.heading }),
           total: sum.says,
-          rows: rowsNamed(sum.rows),
+          rows,
           addsTo: sum.adds,
         },
       }));

@@ -372,23 +372,34 @@ describe("what a total's result says afterwards", () => {
     await at.core.close();
   }, 60_000);
 
-  test("rows changed while the AI reads them are given again before its word on the total counts", async () => {
-    const site = (at: number) =>
-      `Site ${at}, ${"past the lighthouse and the old harbour wall ".repeat(2).trim()}`;
-    const sites = Array.from({ length: 20 }, (_, at) => [site(at), "21"]);
-    const rows = [["Site", "Boats"], ...sites, ["Total", "431"]];
-    const at = await checkTotals("note", "en", rows, none, { headed: true });
-    retype(at.client, site(0), "Site zero");
+  test("a row changed while the AI reads it is given again before its word on the total counts", async () => {
+    const at = await checkTotals("note", "en", sales("en", "410"), none, { headed: true });
+    retype(at.client, "150", "165");
     let asked = 0;
     await at.check((line) => {
       if (!line.sums) return [];
       asked++;
-      expect(line.sums[0]?.rows.at(-1)).toMatch(/^… \d+ more$/u);
-      if (asked === 1) retype(at.client, site(19), "Site last");
+      if (asked === 1) retype(at.client, "South", "Exports");
       return all(line);
     });
     expect(asked).toBe(2);
-    expect(await shownOn(at, "en", "431")).toMatchObject({ shown: { state: "supported" } });
+    expect((await shownOn(at, "en", "410")).lines).toEqual([
+      "The rows above add to 415; the total says 410",
+    ]);
+    await at.core.close();
+  }, 60_000);
+
+  test("a gap over more rows than a page can name is left unsaid, and the total checked as ever", async () => {
+    const site = (at: number) =>
+      `Site ${at}, ${"past the lighthouse and the old harbour wall ".repeat(4).trim()}`;
+    const sites = Array.from({ length: 20 }, (_, at) => [site(at), "21"]);
+    const at = await checkTotals("note", "en", [["Site", "Boats"], ...sites, ["Total", "431"]]);
+    expect(lineOf(at, "431")).toBeDefined();
+    expect(at.lines.filter((line) => line.sums)).toEqual([]);
+    expect(await shownOn(at, "en", "431")).toMatchObject({
+      shown: { state: "supported" },
+      lines: [],
+    });
     await at.core.close();
   }, 60_000);
 

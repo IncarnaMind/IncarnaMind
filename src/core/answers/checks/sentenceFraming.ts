@@ -139,7 +139,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.cell ?? "",
         ctx.row ?? "",
         ctx.column ?? "",
-        ...(ctx.sums?.gaps ? [ctx.sums.checked().read] : []),
+        ...(ctx.sums?.gaps ?? []),
       ])
     : "";
   return JSON.stringify([structuralKey, opening]);
