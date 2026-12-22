@@ -5,7 +5,8 @@ import type { SelectedSentence } from "./sentences";
 import { cellAround } from "./workbookCellTree";
 
 const hasOneColumn = perBlockText((table: Y.XmlElement) =>
-  table.toArray().every((row) => row instanceof Y.XmlElement && row.length === 1),
+  // A row whose only cell goes on from the row above holds none.
+  table.toArray().every((row) => row instanceof Y.XmlElement && row.length <= 1),
 );
 
 /**

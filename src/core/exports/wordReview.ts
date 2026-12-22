@@ -25,6 +25,7 @@ import {
   selfClosing,
   startOf,
 } from "./packagePatch/text";
+import { commentOnFirstWords } from "./unreadComment";
 import {
   type CommentStyles,
   comment,
@@ -52,6 +53,8 @@ export interface ReviewChoices {
   trackAs: string | null;
   markAiText: boolean;
   commentFailedChecks: boolean;
+  /** What the check left unread (#4978), as the comment on the file's first words says it; none when left out. */
+  unread?: string | null;
   /** When the file is written, ISO 8601: the date of the User's changes and of comments. */
   now: string;
   /** Writing back into an imported file (#105): its own comments are kept, and only new ones are added. */
@@ -589,7 +592,8 @@ export class Review {
       );
       out = out.replace(commentStart(id), "");
     }
-    return out;
+    const { unread } = this.choices;
+    return unread ? commentOnFirstWords(out, () => this.add(unread), this.styles().reference) : out;
   }
 
   commentedSentences(): FailedSentence[] {

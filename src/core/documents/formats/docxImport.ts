@@ -75,6 +75,7 @@ import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
 import { paragraphHeadingLevel, textIn } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
+import { holdsUnfilled, isUnfilled, rowsOf } from "./docxControls";
 import {
   type ImportListInfo,
   ImportListTracker,
@@ -675,6 +676,8 @@ class Reader {
   private readonly merged = new Map<NodeJSON, XmlElement[]>();
   /** The run whose content is being read. */
   private currentRun: XmlElement | null = null;
+  /** The runs of table cells' controls that nobody filled in. */
+  private readonly promptRuns = new Set<XmlElement>();
   private readonly duplicateParaIds = new Set<string>();
   private readonly sources = new Map<string, Omit<WordSource, "f">>();
   private readonly report: WordImportReport;
@@ -1229,6 +1232,7 @@ class Reader {
     return this.blockAtom("control", this.place(sdt), {
       text,
       ...(toc && { info: { field: "TOC", ...(looks && { looks }) } }),
+      ...(isUnfilled(sdt) && { info: { prompt: true } }),
     });
   }
 
@@ -1363,7 +1367,7 @@ class Reader {
   // Tables
 
   private table(tbl: XmlElement, nested: boolean): NodeJSON {
-    const rows = rowsOf(tbl, (element) => this.marker(element));
+    const rows = rowsOf(tbl, this.promptRuns, (element) => this.marker(element));
     if (nested || rows.length === 0) {
       return this.blockAtom("table", this.place(tbl), { text: blockText(tbl) });
     }
@@ -1552,7 +1556,8 @@ class Reader {
           break;
         }
         case "w:r":
-          this.run(element, this.withComments(marks), out);
+          if (this.promptRuns.has(element)) out.push(this.control(element, element));
+          else this.run(element, this.withComments(marks), out);
           break;
         case "w:hyperlink": {
           const href = this.hrefOf(element);
@@ -1571,11 +1576,7 @@ class Reader {
           break;
         }
         case "w:sdt":
-          out.push(
-            this.atom("control", this.place(element), {
-              label: textIn(child(element, "w:sdtContent") ?? element),
-            }),
-          );
+          out.push(this.control(element, child(element, "w:sdtContent") ?? element));
           break;
         case "w:ins":
         case "w:moveTo":
@@ -1655,7 +1656,19 @@ class Reader {
       // A move's old place keeps its text in w:t, a deletion in w:delText.
       label:
         kind === "deletion" && element.name === "w:del" ? deletedText(element) : textIn(element),
-      info: { ...(author && { author }), ...(date && { date }) },
+      info: {
+        ...(author && { author }),
+        ...(date && { date }),
+        ...(kind === "insertion" && holdsUnfilled(element) && { prompt: true }),
+      },
+    });
+  }
+
+  private control(element: XmlElement, content: XmlElement): NodeJSON {
+    const prompt = this.promptRuns.has(element) || holdsUnfilled(element);
+    return this.atom("control", this.place(element), {
+      label: textIn(content),
+      ...(prompt && { info: { prompt } }),
     });
   }
 
@@ -2178,31 +2191,6 @@ function fieldBalance(paragraph: XmlElement, depth: number): number {
   };
   walk(paragraph);
   return at;
-}
-
-/** A table's rows and each row's cells, past the controls and custom XML that may wrap them. */
-function rowsOf(
-  tbl: XmlElement,
-  other: (element: XmlElement) => void,
-): { element: XmlElement; cells: XmlElement[] }[] {
-  const rows: { element: XmlElement; cells: XmlElement[] }[] = [];
-  const unwrap = (node: XmlElement, name: string, into: XmlElement[]) => {
-    for (const element of elements(node)) {
-      if (element.name === name) into.push(element);
-      else if (element.name === "w:sdt")
-        unwrap(child(element, "w:sdtContent") ?? element, name, into);
-      else if (element.name === "w:customXml") unwrap(element, name, into);
-      else other(element);
-    }
-  };
-  const trs: XmlElement[] = [];
-  unwrap(tbl, "w:tr", trs);
-  for (const tr of trs) {
-    const cells: XmlElement[] = [];
-    unwrap(tr, "w:tc", cells);
-    if (cells.length > 0) rows.push({ element: tr, cells });
-  }
-  return rows;
 }
 
 function groupLists(

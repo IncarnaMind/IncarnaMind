@@ -630,7 +630,7 @@ export function partFix(
     checking: boolean;
     correction?: ClaimCorrection;
     onCorrect(span: ClaimPartSpan): void;
-    onUseWording(part: ClaimCheckPart): void;
+    onUseWording?: ((part: ClaimCheckPart) => void) | undefined;
     onCheck(span: ClaimPartSpan): void;
   },
 ): CardAction | null {
@@ -656,18 +656,15 @@ export function partFix(
       primary: true,
       onClick: () => onCorrect(part.span),
     };
-  if (
-    part.unsupported?.kind === "forecast-certainty" &&
-    (part.unsupported.quoted?.quote ?? part.evidence[0]?.quote)
-  )
-    return {
-      key: `wording:${row.key}`,
-      testId: "claim-use-wording",
-      icon: QuoteIcon,
-      label: t("claim.useDocumentWording"),
-      onClick: () => onUseWording(part),
-    };
-  return null;
+  if (!onUseWording || part.unsupported?.kind !== "forecast-certainty") return null;
+  if (!(part.unsupported.quoted?.quote ?? part.evidence[0]?.quote)) return null;
+  return {
+    key: `wording:${row.key}`,
+    testId: "claim-use-wording",
+    icon: QuoteIcon,
+    label: t("claim.useDocumentWording"),
+    onClick: () => onUseWording(part),
+  };
 }
 
 /** What a quantified part covers, above its rows, and the quotes that say what its domain is. */
