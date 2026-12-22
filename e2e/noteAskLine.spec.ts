@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -16,6 +16,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 /*
  * The line above a Note's input while a long request runs (#3677), with the stand-in for Claude
@@ -35,11 +36,7 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
@@ -117,7 +114,7 @@ for (const [language, words] of Object.entries(LANGUAGES) as [
     test.setTimeout(150_000);
     const { app, window } = await launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: {
         INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
         INCARNAMIND_TEST_OWN_AI_STALL_MS: "3000",

@@ -41,7 +41,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { messageOf } from "../../shared/errorMessage";
@@ -90,6 +90,7 @@ import type { AudioPart } from "./audioFiles";
 import { echoedBy, isEcho, repeats } from "./echoLines";
 import type { CaptureHealthRecords } from "./health";
 import { addRange, partsIn, type Range } from "./ranges";
+import { replaceFile } from "./replaceFile";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio, type Tracks } from "./tracks";
@@ -479,13 +480,10 @@ export function createTranscripts(options: TranscriptsOptions) {
     return true;
   }
 
-  /** Writes a file whole or not at all. */
   function writeWhole(path: string, data: string): SnapshotFile {
     mkdirSync(folder, { recursive: true });
     const bytes = Buffer.from(data, "utf8");
-    const partial = `${path}.${randomUUID()}.part`;
-    writeFileSync(partial, bytes);
-    renameSync(partial, path);
+    replaceFile(path, bytes);
     return { path, contentHash: hashBytes(bytes), size: bytes.byteLength, mtimeMs: Date.now() };
   }
 

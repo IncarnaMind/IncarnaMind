@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -13,6 +13,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -22,8 +23,7 @@ async function shot(window: Page, name: string): Promise<void> {
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
-const FAKE_CUSTOM_ACP = `#!/usr/bin/env node
-import { createInterface } from "node:readline";
+const FAKE_CUSTOM_ACP = `import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   if (!line.trim()) return;
@@ -52,9 +52,9 @@ test.beforeEach(async () => {
   home = await realpath(await createDataFolder());
   apps = await realpath(await createDataFolder());
   await installAgent("claude-code", { applications: apps, commands: apps, home }, "command");
-  const fakeBin = join(apps, "mytool");
-  await writeFile(fakeBin, FAKE_CUSTOM_ACP, "utf8");
-  await chmod(fakeBin, 0o755);
+  const script = join(apps, "mytool.mjs");
+  await writeFile(script, FAKE_CUSTOM_ACP, "utf8");
+  await installProgram(programAt(apps, "mytool"), script);
 });
 
 test.afterEach(async () => {

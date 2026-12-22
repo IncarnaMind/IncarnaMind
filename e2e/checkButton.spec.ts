@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
@@ -38,6 +38,7 @@ import {
   installOwnAiDriverShim,
   writeOwnAiCheckConfig,
 } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 
 /*
  * The check on a Note is one button in the Note's row of controls (#3794): the word Check and the
@@ -542,21 +543,15 @@ async function connected(window: Page, home: string): Promise<string> {
 
 test.describe("with the User's own AI", () => {
   test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-  test.skip(
-    process.platform === "win32",
-    "The stand-in for Claude Code starts from a shell script.",
-  );
-
   let home: string;
   let bin: string;
   test.beforeEach(async () => {
     home = await realpath(await createDataFolder());
     bin = await realpath(await createDataFolder());
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+    await installProgram(
+      programAt(bin, "claude"),
+      join(__dirname, "fixtures", "fakeClaudeCode.mjs"),
     );
-    await chmod(join(bin, "claude"), 0o755);
   });
   test.afterEach(async () => {
     for (const folder of [home, bin]) await removeDataFolder(folder);
@@ -571,7 +566,7 @@ test.describe("with the User's own AI", () => {
       const nextRun = (mode: "summary" | "wait" | "check") => writeFile(join(bin, "mode"), mode);
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
       });
       try {
@@ -656,7 +651,7 @@ test.describe("with the User's own AI", () => {
       test.setTimeout(180_000);
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         examples: true,
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
       });
@@ -715,7 +710,7 @@ test.describe("with the User's own AI", () => {
           .filter((line) => line.startsWith("run")).length;
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         examples: true,
         holdReading: true,
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: mode },
@@ -807,7 +802,7 @@ test.describe("with the User's own AI", () => {
       const mode = join(bin, "mode");
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: mode },
       });
       try {
