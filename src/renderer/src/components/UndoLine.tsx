@@ -12,6 +12,8 @@ import {
   AddedFileActions,
   addedActionClass as actionClass,
   CheckAddedFile,
+  CheckNamedFile,
+  useLinkedDraft,
 } from "./AddedFileActions";
 import { SidebarControlContext } from "./SidebarToggle";
 
@@ -96,6 +98,7 @@ export function UndoLineBody({
   const t = useT();
   const shown = useRef<HTMLDivElement>(null);
   const working = useRef<HTMLSpanElement>(null);
+  const linked = useLinkedDraft(line.change?.linkedFolderId);
   useFade(shown, fade);
   useBreathing(working, Boolean(line.note && line.busy));
 
@@ -187,13 +190,14 @@ export function UndoLineBody({
       {t("move.undo")}
     </button>
   );
-  if (also || addedDocuments) {
+  if (also || addedDocuments || linked) {
     return (
       <div ref={shown} className={`${lineClass(inPill)} flex-col`}>
         <span data-testid="undo-message" className="min-w-0 break-words text-balance">
           {message}
         </span>
         {addedDocuments && <CheckAddedFile ids={addedDocuments} />}
+        {linked && <CheckNamedFile {...linked} />}
         <span className="-ml-1 flex items-center gap-1">
           {addedDocuments && <AddedFileActions ids={addedDocuments} />}
           {also && (
@@ -206,7 +210,7 @@ export function UndoLineBody({
               {also.label(t)}
             </button>
           )}
-          <span aria-hidden="true">·</span>
+          {!linked && <span aria-hidden="true">·</span>}
           {undo}
         </span>
       </div>

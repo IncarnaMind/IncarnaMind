@@ -38,6 +38,7 @@ export const messages = {
   "export.comment.sentence.notFound": "Not found: I didn’t find this in “{scope}”.",
   "export.comment.sentence.notFound.more":
     "Not found: I didn’t find this in “{scope}” or {count} more.",
+  "export.comment.sentence.inNote": "In this note: “{sentence}”",
   "export.comment.sentence.ownWorkings": "Unsupported: only your own working file says this.",
   "export.comment.sentence.placed": "{said} ({source})",
   "export.comment.sentence.quoted": "{said} (“{quote}”, {source})",

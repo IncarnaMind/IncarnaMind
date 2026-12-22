@@ -56,6 +56,7 @@ import {
   type NoteParagraphs,
   partsFigureContext,
 } from "../calculations";
+import { holderOf, isFootnote, notedWords } from "./footnotes";
 import { plainWords, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { splitSectionLines } from "./sectionLines";
 import { isTableCaption, type SelectedSentence, wordsOf, wordsReader } from "./sentences";
@@ -304,6 +305,7 @@ function tableHeaderRead(
 }
 
 function tableContext(element: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout>) {
+  if (isFootnote(element)) return null;
   let cell: unknown = element.parent;
   while (
     cell instanceof Y.XmlElement &&
@@ -418,6 +420,8 @@ export function tableCellContext(
     .join("\n");
 }
 
+const isRead = (element: Y.XmlElement) => element.nodeName === "paragraph" || isFootnote(element);
+
 /**
  * A figure's id and the context its check rests on are its own sentence's
  * (and, in a table, its row's and column's headings), so editing another
@@ -429,7 +433,7 @@ function inSentence(
   layouts: Map<Y.XmlElement, TableLayout>,
   note: FigureContext,
 ): FigureOccurrence[] {
-  if (sentence.element.nodeName !== "paragraph") return [];
+  if (!isRead(sentence.element)) return [];
   const table = tableContext(sentence.element, layouts);
   if (table?.place.header) return [];
   const read = readTextOf(sentence.element);
@@ -858,7 +862,7 @@ function listLeadIns(block: Y.XmlElement, stopAt: Y.XmlElement | null = null): s
  */
 export function framesAbove(node: Y.XmlElement): string[] {
   const block = outsideTable(node);
-  const frames: string[] = listLeadIns(block);
+  const frames = [notedWords(node) ?? "", ...listLeadIns(block)];
   let under = block.nodeName === "heading" ? headingLevel(block) : Number.POSITIVE_INFINITY;
   let inOwn = under === Number.POSITIVE_INFINITY;
   // Only the lines it keeps are read: a Note's every line is passed for each of its lines.
@@ -894,8 +898,8 @@ function linesAbove(block: Y.XmlElement): string[] {
 
 /** The table a node is in, whose cells say what they are by their headings, else the node. */
 function outsideTable(node: Y.XmlElement): Y.XmlElement {
-  let from = node;
-  for (let at = node; at.parent instanceof Y.XmlElement; at = at.parent)
+  let from = holderOf(node);
+  for (let at = from; at.parent instanceof Y.XmlElement; at = at.parent)
     if (at.parent.nodeName === "table") from = at.parent;
   return from;
 }
@@ -1147,7 +1151,10 @@ export function sentenceContext(
   );
   const { opening, above, merged, openingScopes } = splitSectionLines(
     sections,
-    outerList !== null ? listLeadIns(block, outerList).reverse() : [],
+    [
+      ...(outerList !== null ? listLeadIns(block, outerList).reverse() : []),
+      notedWords(element, layouts) ?? "",
+    ],
     ABOVE_CHARACTERS,
   );
   if (!includeTable) {
@@ -1319,7 +1326,7 @@ function figuresInTextBlock(
     found.push(...inChart(element));
     return;
   }
-  if (element.nodeName !== "paragraph" || isTableCaption(element)) return;
+  if (!isRead(element) || isTableCaption(element)) return;
   const blockId = element.getAttribute("id");
   if (typeof blockId !== "string") return;
   const text = textOf(element);
@@ -1359,7 +1366,7 @@ function figuresOfBlock(
   if (read.readWith === key) return read.figures;
   const layouts = new Map<Y.XmlElement, TableLayout>();
   const found: FigureOccurrence[] = [];
-  for (const { element, busy } of textBlocksOf(block, { charts: true })) {
+  for (const { element, busy } of textBlocksOf(block, { charts: true, notes: true })) {
     if (busy) continue;
     figuresInTextBlock(element, layouts, note, found);
   }
@@ -1447,7 +1454,7 @@ export async function tableFiguresInBlocksAsync(
     }
     const layouts = new Map<Y.XmlElement, TableLayout>();
     const found: FigureOccurrence[] = [];
-    for (const { element, busy } of textBlocksOf(block, { charts: true })) {
+    for (const { element, busy } of textBlocksOf(block, { charts: true, notes: true })) {
       if (busy) continue;
       figuresInTextBlock(element, layouts, note, found);
       await maybeYield();
