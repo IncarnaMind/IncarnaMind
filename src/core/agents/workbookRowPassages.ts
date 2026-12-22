@@ -2,8 +2,9 @@
  * Passage preloading for sealed workbook Checks (#4232):
  * runs each cell's search (reusing identical queries), keeps every Passage holding the cell's row
  * label (covering Passages first, then same-Document corrections and other-Document restatements)
- * while trimming same-Document non-row noise, and returns window spans so `fitWorkbookCheckPassages`
- * deduplicates Passages once per page with in-place window widening.
+ * while trimming same-Document non-row noise, adds those that give the cell another figure, and
+ * returns window spans so `fitWorkbookCheckPassages` deduplicates Passages once per page with
+ * in-place window widening.
  */
 import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckFrame, AgentCheckSentence, AgentPassage } from "./access";
@@ -27,6 +28,12 @@ import {
   figureQueryOf,
   shortenedPassagesOf,
 } from "./workbookFigurePassages";
+import {
+  DEEPER_SEARCH_PARAMETERS,
+  otherFigureFinder,
+  otherFigurePassages,
+  PassageStatements,
+} from "./workbookOtherFigures";
 import { hasWorkbookCells } from "./workbookPageSize";
 
 export { stripCiteMarkers, workbookPassagesCoverCell };
@@ -187,7 +194,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     params: typeof CHECK_PASSAGE_SEARCH_PARAMETERS,
   ): Promise<readonly P[]> => {
     if (deps.scope.length === 0 || query === "") return [];
-    const key = `${params.candidates}:${query}`;
+    const key = `${params.candidates}:${params.maxWindowsPerDocument}:${query}`;
     const cached = byQuery.get(key);
     if (cached !== undefined) return cached;
     turnStarted = await yieldTurnIfLong(turnStarted);
@@ -206,10 +213,18 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     foundByForm.push(await searched(query, FIGURE_SEARCH_PARAMETERS));
   }
 
+  const otherFigureIn = sentences.map((sentence) =>
+    sentence.cell ? otherFigureFinder(sentence) : null,
+  );
+  const foundDeeper: (readonly P[])[] = [];
+  for (const [at, query] of queries.entries())
+    foundDeeper.push(otherFigureIn[at] ? await searched(query, DEEPER_SEARCH_PARAMETERS) : []);
+
   await yieldTurnIfLong(turnStarted);
   const state = deps.refreshScope();
   const ofCitations = state.resolveCited(sentences);
   const resolved: WorkbookSentencePassages[] = [];
+  const statements = new PassageStatements();
   for (let at = 0; at < sentences.length; at += 1) {
     const sentence = sentences[at];
     if (!sentence) continue;
@@ -260,6 +275,21 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
       }
     }
     const selected = selectPassagesForWorkbookCell(sentence, formatted);
+    const correcting = otherFigurePassages(
+      otherFigureIn[at] ?? null,
+      [...byRank(inScopeCandidates), ...byRank(foundDeeper[at] ?? [])].filter((each) =>
+        state.inScope.has(each.documentId),
+      ),
+      selected,
+      statements,
+    );
+    for (const { passage, shown } of correcting) {
+      const format = (start: number, end: number) => state.formatWindow(passage, { start, end });
+      selected.push({
+        passage: format(shown.start, shown.end),
+        span: { ...shown, format },
+      });
+    }
     const spans = new Map<AgentPassage, PassageWindowSpan>();
     const required = new Set<AgentPassage>();
     for (const item of selected) {

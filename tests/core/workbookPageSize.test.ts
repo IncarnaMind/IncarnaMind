@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fitWorkbookCheckPassages } from "../../src/core/agents/fitWorkbookPassages";
 import * as resultBound from "../../src/core/agents/resultBound";
 import { ANTIGRAVITY_RESULT_BYTES, RESULT_BYTES } from "../../src/core/agents/resultBound";
+import { DEEPER_SEARCH_PARAMETERS } from "../../src/core/agents/workbookOtherFigures";
 import {
   alignWorkbookRowBoundary,
   MAX_WHOLE_WORKBOOK_ROW_CELLS,
@@ -354,6 +355,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     const crewText = "Terminal T001 headcount report: assigned crew totaled 72.";
     const noiseText = "Terminal T099 unrelated harbour maintenance memo.";
     const queries: string[] = [];
+    const deeper: string[] = [];
     const sentences = [
       { n: 1, text: "14.4", cell: "Schedule!B2", row: "Terminal T001", column: "Revenue" },
       { n: 2, text: "197", cell: "Schedule!C2", row: "Terminal T001", column: "Cargo" },
@@ -364,8 +366,9 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     const resolved = await resolveWorkbookRowPassages(sentences, {
       scope: ["doc-ledger", "doc-crew"],
       frameById: new Map(),
-      async search(query) {
-        queries.push(query);
+      async search(query, _scope, { maxWindowsPerDocument }) {
+        const isDeeper = maxWindowsPerDocument === DEEPER_SEARCH_PARAMETERS.maxWindowsPerDocument;
+        (isDeeper ? deeper : queries).push(query);
         if (query.includes("Crew")) {
           return [
             { passageId: "p-crew", documentId: "doc-crew", rank: 1, text: crewText },
@@ -413,6 +416,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     });
 
     expect(queries).toHaveLength(5);
+    expect(deeper).toEqual(queries);
     expect(queries[2]).toContain("Crew");
 
     const packed = fitWorkbookCheckPassages(
