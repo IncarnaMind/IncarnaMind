@@ -14,7 +14,8 @@ import type { AgentPeerProcess, HostedDescendantResult } from "../core/adapters"
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 
 const MAX_ANCESTOR_DEPTH = 16;
-const SNAPSHOT_TIMEOUT_MS = 2_000;
+// PowerShell's first start takes 2.5 s on an idle Windows computer, and 4.5 s on a busy one.
+const SNAPSHOT_TIMEOUT_MS = process.platform === "win32" ? 15_000 : 2_000;
 
 const activeHostedPids = new Set<number>();
 
