@@ -1,4 +1,4 @@
-import { chmod, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -25,6 +25,7 @@ import {
   setWindowSize,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 /*
  * What the User's own OpenCode asks in a Note's conversation, and does with its own tools (#3653):
@@ -43,11 +44,7 @@ test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "opencode"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeOpenCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "opencode"), 0o755);
+  await installProgram(programAt(bin, "opencode"), join(__dirname, "fixtures", "fakeOpenCode.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, home, bin]) await removeDataFolder(folder);
@@ -162,7 +159,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
   test.setTimeout(150_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownOpenCode: join(bin, "opencode"),
+    ownOpenCode: programAt(bin, "opencode"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
@@ -297,7 +294,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await fromConversationMenu(window, panel, "note-ask-fold");
     before = (await outcomesOf(window, mindId)).length;
     const unaskedAt = new Date(Date.now() + 2000);
-    await utimes(join(bin, "opencode"), unaskedAt, unaskedAt);
+    await utimes(programAt(bin, "opencode"), unaskedAt, unaskedAt);
     await send(window, "conv-unasked", "Count them unasked");
     await ended(window, mindId, before);
     before = (await outcomesOf(window, mindId)).length;
@@ -363,7 +360,7 @@ test("OpenCode hosted model (opencode/*): connect sheet and pairing consent disc
   test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownOpenCode: join(bin, "opencode"),
+    ownOpenCode: programAt(bin, "opencode"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   const sentMethods = async () => {

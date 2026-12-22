@@ -1,4 +1,4 @@
-import { chmod, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -23,6 +23,7 @@ import {
   writeNote,
 } from "./app";
 import { cardWidth, detailsPressedTwice, foldedRoomTo, pushNoteTop } from "./ownAskDetails";
+import { installProgram, programAt } from "./program";
 
 /*
  * What the User's own Codex asks in a Note's conversation, and does with its own tools (#3653):
@@ -38,11 +39,7 @@ test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "codex"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCodex.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "codex"), 0o755);
+  await installProgram(programAt(bin, "codex"), join(__dirname, "fixtures", "fakeCodex.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, home, bin]) await removeDataFolder(folder);
@@ -200,7 +197,7 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
   test.setTimeout(150_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownCodex: join(bin, "codex"),
+    ownCodex: programAt(bin, "codex"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
@@ -294,7 +291,7 @@ test("on the User's own Codex, Details pressed and then pressed again where it w
   test.setTimeout(600_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownCodex: join(bin, "codex"),
+    ownCodex: programAt(bin, "codex"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   const zoom = (factor: number) =>
@@ -394,7 +391,7 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
   test.setTimeout(150_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownCodex: join(bin, "codex"),
+    ownCodex: programAt(bin, "codex"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {

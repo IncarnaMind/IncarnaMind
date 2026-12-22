@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge, WorkKind } from "../src/core/api";
@@ -22,10 +22,9 @@ import {
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
 import { chooseMeetings } from "./firstRunSetup";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
-
 /*
  * End-to-end coverage for every finding from the new-person first-run walk (#3819), in English and
  * Simplified Chinese, through the window as a User sees it.
@@ -56,11 +55,7 @@ test.beforeEach(async () => {
   bin = await realpath(await createDataFolder());
   modeFile = join(home, "own-ai-mode.txt");
   await writeFile(modeFile, "explain");
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 
 test.afterEach(async () => {
@@ -109,7 +104,7 @@ async function start(
     agentApps: options.agentApps === false ? [] : [apps],
     ...(options.installer && { claudeInstaller: options.installer.origin }),
     ...(options.ownAi && {
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile },
     }),
   });

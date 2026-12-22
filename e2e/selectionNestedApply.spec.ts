@@ -4,7 +4,7 @@
  * Runs with a scripted stand-in for Claude Code on Linux, macOS, and Windows in English and
  * Simplified Chinese.
  */
-import { chmod, readFile, realpath, writeFile } from "node:fs/promises";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor, JSONContent } from "@tiptap/core";
@@ -24,6 +24,7 @@ import {
   setWindowSize,
   slideSelect,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -41,14 +42,8 @@ test.beforeEach(async () => {
   bin = await realpath(await createDataFolder());
   planFile = join(bin, "plan.json");
   const fixture = join(__dirname, "fixtures", "fakeSelectionNested.mjs");
-  if (process.platform === "win32") {
-    claudeBin = join(bin, "claude.cmd");
-    await writeFile(claudeBin, `@echo off\r\n"${process.execPath}" "${fixture}" %*\r\n`);
-  } else {
-    claudeBin = join(bin, "claude");
-    await writeFile(claudeBin, `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`);
-    await chmod(claudeBin, 0o755);
-  }
+  claudeBin = programAt(bin, "claude");
+  await installProgram(claudeBin, fixture);
 });
 
 test.afterEach(async () => {

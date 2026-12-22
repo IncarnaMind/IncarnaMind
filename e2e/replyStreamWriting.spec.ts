@@ -1,4 +1,4 @@
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -16,10 +16,9 @@ import {
   setWindowSize,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The ACP stand-in starts from a shell script.");
-
 let dataDir: string;
 let sources: string;
 let home: string;
@@ -30,11 +29,10 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "fake-acp"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeAcpReplyWriting.mjs")}" "$@"\n`,
+  await installProgram(
+    programAt(bin, "fake-acp"),
+    join(__dirname, "fixtures", "fakeAcpReplyWriting.mjs"),
   );
-  await chmod(join(bin, "fake-acp"), 0o755);
 });
 
 test.afterEach(async () => {
@@ -88,7 +86,7 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
       docPath,
       "# Harbour Interviews\n\nCommuters requested earlier departures and cargo crews requested wider loading bays.\n",
     );
-    const customBin = join(bin, "fake-acp");
+    const customBin = programAt(bin, "fake-acp");
     const folderId = await window.evaluate(
       async ({ file, cmd }) => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
