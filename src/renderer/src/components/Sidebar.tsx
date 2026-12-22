@@ -6,6 +6,7 @@ import { usePruneSelection } from "../selection";
 import { useAppStore } from "../store";
 import { moveThroughRows } from "../treeKeys";
 import { linksIn, useWebPages } from "../webPages";
+import { ActionProblemLine } from "./ActionProblemLine";
 import { CopiedLine } from "./CopiedLine";
 import { SettingsLineIcon } from "./icons";
 import { LinkFolderDialog } from "./LinkFolderDialog";
@@ -73,6 +74,7 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
       <SidebarMoveTo />
 
       <NudgeSlot />
+      <ActionProblemLine place="sidebar" className="mx-2 px-2 pb-1.5 text-small leading-4" />
       <UndoLine />
       <CopiedLine />
       <footer

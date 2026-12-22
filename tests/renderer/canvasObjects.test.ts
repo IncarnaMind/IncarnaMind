@@ -1,5 +1,6 @@
-import { afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { Canvas, LayoutChange } from "../../src/core/api";
+import type * as Canvases from "../../src/renderer/src/canvases";
 import type * as Menus from "../../src/renderer/src/commands/menus";
 import type * as Registry from "../../src/renderer/src/commands/registry";
 import type * as Palette from "../../src/renderer/src/palette";
@@ -42,6 +43,7 @@ const CANVAS_TAB = {
 let menus: typeof Menus;
 let registry: typeof Registry;
 let palette: typeof Palette;
+let canvases: typeof Canvases;
 
 beforeAll(async () => {
   const answers: Record<string, (...args: unknown[]) => unknown> = {
@@ -78,8 +80,12 @@ beforeAll(async () => {
   menus = await import("../../src/renderer/src/commands/menus");
   registry = await import("../../src/renderer/src/commands/registry");
   palette = await import("../../src/renderer/src/palette");
-  const { useCanvases } = await import("../../src/renderer/src/canvases");
-  useCanvases.setState({ canvases: [TIDES, REPORT] });
+  canvases = await import("../../src/renderer/src/canvases");
+});
+
+// A delete takes the Canvas off the list at once (#231), so each test starts from both.
+beforeEach(() => {
+  canvases.useCanvases.setState({ canvases: [TIDES, REPORT] });
 });
 
 afterEach(() => {
