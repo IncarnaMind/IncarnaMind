@@ -32,7 +32,7 @@ export const doesntAddUp = ({ sums }: WithSums): boolean =>
  */
 export function sumLines(t: Translate, { sums = [] }: WithSums): string[] {
   const differing = sums.filter((each) => each.differs);
-  return (differing.length > 0 ? differing : sums).map((each) => {
+  const lines = (differing.length > 0 ? differing : sums).map((each) => {
     const line = t(each.differs ? "figures.foot.rowsNotTotal" : "figures.foot.rows", {
       value: each.adds,
       total: each.says,
@@ -41,6 +41,7 @@ export function sumLines(t: Translate, { sums = [] }: WithSums): string[] {
       ? t("figures.foot.inColumn", { column: each.column, line })
       : line;
   });
+  return [...new Set(lines)];
 }
 
 /** That a check's total doesn't add up, and how, as a sentence outside its card. */
