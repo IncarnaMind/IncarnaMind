@@ -151,23 +151,19 @@ export function plotAxisSeries(input: {
     return dateLayout.posForDate(serial);
   };
 
-  // Layer 1: Areas
-  const areaEntries = entries.filter((e) => e.kind === "area");
-  const areaRunning = new Map<string, number[]>();
-  for (const entry of areaEntries) {
-    const { series } = entry;
+  type PlottedPoint = [x: number, y: number, at: number, level: number];
+  /** A line's or an area's points in order, stacked on the series before it, split where a blank leaves a gap. */
+  const segmentsOf = (entry: AxisSeriesEntry, stacks: Map<string, number[]>): PlottedPoint[][] => {
     const geom = axisFor(entry);
     const stacked = entry.grouping === "stacked" || entry.grouping === "percentStacked";
-    const stackKey = `area:${entry.axis}`;
     const running = stacked
-      ? (areaRunning.get(stackKey) ?? Array.from({ length: count }, () => 0))
+      ? (stacks.get(entry.axis) ?? Array.from({ length: count }, () => 0))
       : null;
-    if (running) areaRunning.set(stackKey, running);
-    const indices = orderedIndicesFor(series, count, dateLayout, chart.dateAxis?.dates);
-    const segments: [number, number, number, number][][] = [];
-    let current: [number, number, number, number][] = [];
-    for (const at of indices) {
-      const center = pointCenter(series, at);
+    if (running) stacks.set(entry.axis, running);
+    const segments: PlottedPoint[][] = [];
+    let current: PlottedPoint[] = [];
+    for (const at of orderedIndicesFor(entry.series, count, dateLayout, chart.dateAxis?.dates)) {
+      const center = pointCenter(entry.series, at);
       if (center === null) continue;
       const raw = seriesValueAt(entry, at, blanks, percentTotals);
       if (raw === null && !stacked) {
@@ -183,7 +179,33 @@ export function plotAxisSeries(input: {
       current.push([center, geom.valuePos(level), at, level]);
     }
     if (current.length > 0) segments.push(current);
-    for (const points of segments) {
+    return segments;
+  };
+  const pushPointLabels = (entry: AxisSeriesEntry, points: readonly PlottedPoint[]) => {
+    if (!entry.dataLabels) return;
+    for (const [x, y, at, level] of points) {
+      if (!axisFor(entry).inScaleRange(level)) continue;
+      pushLabel(
+        <text
+          x={x}
+          y={y - 8}
+          textAnchor="middle"
+          fontSize={style.labelSize}
+          fill={style.labelColour}
+        >
+          {style.label(entry.series.values[at] ?? 0, entry.series, at)}
+        </text>,
+      );
+    }
+  };
+
+  // Layer 1: Areas
+  const areaEntries = entries.filter((e) => e.kind === "area");
+  const areaStacks = new Map<string, number[]>();
+  for (const entry of areaEntries) {
+    const { series } = entry;
+    const geom = axisFor(entry);
+    for (const points of segmentsOf(entry, areaStacks)) {
       const line = points.map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x} ${y}`).join(" ");
       const first = points[0];
       const last = points[points.length - 1];
@@ -198,22 +220,7 @@ export function plotAxisSeries(input: {
           />,
         );
       }
-      if (entry.dataLabels) {
-        for (const [x, y, at, level] of points) {
-          if (!geom.inScaleRange(level)) continue;
-          pushLabel(
-            <text
-              x={x}
-              y={y - 8}
-              textAnchor="middle"
-              fontSize={style.labelSize}
-              fill={style.labelColour}
-            >
-              {style.label(series.values[at] ?? 0, series, at)}
-            </text>,
-          );
-        }
-      }
+      pushPointLabels(entry, points);
     }
   }
 
@@ -308,37 +315,10 @@ export function plotAxisSeries(input: {
 
   // Layer 3: Lines (drawn on top of areas and columns so combo lines stay visible)
   const lineEntries = entries.filter((e) => e.kind === "line");
-  const lineRunning = new Map<string, number[]>();
+  const lineStacks = new Map<string, number[]>();
   for (const entry of lineEntries) {
     const { series } = entry;
-    const geom = axisFor(entry);
-    const stacked = entry.grouping === "stacked" || entry.grouping === "percentStacked";
-    const stackKey = `line:${entry.axis}`;
-    const running = stacked
-      ? (lineRunning.get(stackKey) ?? Array.from({ length: count }, () => 0))
-      : null;
-    if (running) lineRunning.set(stackKey, running);
-    const indices = orderedIndicesFor(series, count, dateLayout, chart.dateAxis?.dates);
-    const segments: [number, number, number, number][][] = [];
-    let current: [number, number, number, number][] = [];
-    for (const at of indices) {
-      const center = pointCenter(series, at);
-      if (center === null) continue;
-      const raw = seriesValueAt(entry, at, blanks, percentTotals);
-      if (raw === null && !stacked) {
-        if (blanks === "gap" && current.length > 0) {
-          segments.push(current);
-          current = [];
-        }
-        continue;
-      }
-      const value = raw ?? 0;
-      const level = running ? (running[at] ?? 0) + value : value;
-      if (running) running[at] = level;
-      current.push([center, geom.valuePos(level), at, level]);
-    }
-    if (current.length > 0) segments.push(current);
-    for (const points of segments) {
+    for (const points of segmentsOf(entry, lineStacks)) {
       const line = points.map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x} ${y}`).join(" ");
       if (points.length > 1) {
         pushPlot(
@@ -378,22 +358,7 @@ export function plotAxisSeries(input: {
           }
         }
       }
-      if (entry.dataLabels) {
-        for (const [x, y, at, level] of points) {
-          if (!geom.inScaleRange(level)) continue;
-          pushLabel(
-            <text
-              x={x}
-              y={y - 8}
-              textAnchor="middle"
-              fontSize={style.labelSize}
-              fill={style.labelColour}
-            >
-              {style.label(series.values[at] ?? 0, series, at)}
-            </text>,
-          );
-        }
-      }
+      pushPointLabels(entry, points);
     }
   }
 

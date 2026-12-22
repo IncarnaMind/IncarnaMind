@@ -12,6 +12,7 @@ import type {
   NoteRequestPurpose,
   NoteTurnEvent,
   NoteTurnLimit,
+  NoteTurnStepsEvent,
   RecordAiUseInput,
   SearchScope,
 } from "../../api";
@@ -162,6 +163,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   turned(event: NoteTurnEvent): void;
+  /** Steps-only update when a background Check settles after a turn ended (#4138). */
+  stepsChanged?(event: NoteTurnStepsEvent): void;
   /** Live streamed Note draft updates pushed to windows (#4046). */
   drafted?(event: NoteDraftEvent): void;
   /** The mode the input shows for a conversation may have changed: every window reads it again. */
@@ -196,6 +199,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   checksWritten?(): boolean;
   checkThisNote?(mindId: string): OwnAiNoteCheck;
   checkInProgress?(mindId: string): OwnAiNoteCheck | undefined;
+  /** Sentences in `mindId` still needing judgement (changed or never judged; #4138). */
+  toJudge?(mindId: string): number;
   /** Acquires the Note's active shared check so the Check control and conversations never overlap (#4057). */
   acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
   /** Read-only peek of any active CheckShare on `mindId`, without acquiring a lease (#4213). */

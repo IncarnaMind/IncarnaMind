@@ -65,15 +65,13 @@ export function readChartSeries(input: {
   initialSource: ChartSourceRange | null;
   axisOwnFormat: string | null;
   axisSourceLinked: boolean;
-  isDateAxis?: boolean;
-  wantDateSerials?: boolean;
+  categoryAxisEl: XmlElement | undefined;
   seriesIndexOffset?: number;
   priorPoints?: number;
   comboMeta?: { kind: ChartSeriesKind; axis: "primary" | "secondary" };
 }): ReadSeriesOutcome {
   const { group, kind, grouping, round, plotVisOnly, date1904, context, resolver } = input;
   const isWorkbook = resolver !== undefined;
-  const isDateAxis = input.isDateAxis === true;
   const allSeries = directSeries(group);
   const groupNoMarkers = kind === "line" && child(group, "marker")?.attrs.val === "0";
   const maxPoints = isWorkbook ? MAX_CHART_POINTS : MAX_SLIDE_POINTS;
@@ -175,8 +173,7 @@ export function readChartSeries(input: {
         cat,
         plotVisOnly,
         date1904,
-        isDateAxis,
-        wantDateSerials: input.wantDateSerials,
+        categoryAxisEl: input.categoryAxisEl,
         maxPoints,
         valOrientation,
         resolver,

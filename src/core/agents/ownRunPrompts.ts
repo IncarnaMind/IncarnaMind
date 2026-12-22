@@ -59,8 +59,11 @@ export interface OwnAiNoteCheck {
   readonly userJoined: boolean;
   joinByUser(): void;
   result: Promise<OwnAiNoteCheckEnd>;
+  settled(): OwnAiNoteCheckEnd | undefined;
+  pairing(): AgentPairing | undefined;
   progress(): ProgressFloor | undefined;
   watch(listener: (progress: ProgressFloor) => void): () => void;
+  watchPairing(listener: (pairing: AgentPairing) => void): () => void;
   stop(): void;
 }
 
@@ -106,8 +109,22 @@ export function observeCheck(startedBy: OwnAiNoteCheck["startedBy"]) {
   const cancel = new AbortController();
   let userJoined = startedBy === "button";
   const listeners = new Set<(progress: ProgressFloor) => void>();
+  const pairingListeners = new Set<(pairing: AgentPairing) => void>();
   let latest: ProgressFloor | undefined;
-  const { promise: result, resolve: settle } = Promise.withResolvers<OwnAiNoteCheckEnd>();
+  let currentPairing: AgentPairing | undefined;
+  let settledEnd: OwnAiNoteCheckEnd | undefined;
+  const { promise: result, resolve } = Promise.withResolvers<OwnAiNoteCheckEnd>();
+  const setPairing = (pairing: AgentPairing) => {
+    if (currentPairing?.id === pairing.id && currentPairing.name === pairing.name) return;
+    currentPairing = pairing;
+    for (const listener of pairingListeners) listener(pairing);
+  };
+  const settle = (end: OwnAiNoteCheckEnd) => {
+    if (settledEnd !== undefined) return;
+    settledEnd = end;
+    if (end.kind === "complete" || end.kind === "problem") setPairing(end.pairing);
+    resolve(end);
+  };
   const note: OwnAiNoteCheck = {
     startedBy,
     get userJoined() {
@@ -117,17 +134,25 @@ export function observeCheck(startedBy: OwnAiNoteCheck["startedBy"]) {
       userJoined = true;
     },
     result,
+    settled: () => settledEnd,
+    pairing: () => currentPairing,
     progress: () => latest,
     watch(listener) {
       listeners.add(listener);
       if (latest) listener(latest);
       return () => listeners.delete(listener);
     },
+    watchPairing(listener) {
+      pairingListeners.add(listener);
+      if (currentPairing) listener(currentPairing);
+      return () => pairingListeners.delete(listener);
+    },
     stop: () => cancel.abort(),
   };
   return {
     note,
     signal: cancel.signal,
+    setPairing,
     publish(progress: ProgressFloor) {
       latest = progress;
       for (const listener of listeners) listener(progress);

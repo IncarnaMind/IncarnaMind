@@ -294,4 +294,29 @@ describe("the quit waits for what the core still writes (#1741)", () => {
       process.off("unhandledRejection", onUnhandled);
     }
   });
+
+  test("a failed update's own exit closes the core once, and a stuck close ends at the limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const warn = vi.fn();
+      const { core } = fakeCore(null);
+      const close = vi.fn(() => new Promise<void>(() => undefined));
+      core.close = close;
+      const wait = createQuitWait(() => core, { warn, exception: vi.fn() }, 50);
+      let ended = false;
+      void wait.closeBeforeOwnExit().then(() => {
+        ended = true;
+      });
+      await vi.advanceTimersByTimeAsync(49);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(ended).toBe(true);
+      expect(warn).toHaveBeenCalledWith("app.quitCloseTimedOut", { limitMs: 50 });
+      expect(wait.holdClose(willQuit(), vi.fn())).toBe(false);
+      await wait.closeBeforeOwnExit();
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

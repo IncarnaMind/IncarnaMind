@@ -1,7 +1,8 @@
 /**
  * Time-axis (`c:dateAx`) layout helpers for `axisChart` (#4908): maps Excel serial dates onto
- * proportional positions, orders points chronologically, bounds bar width by the shortest gap
- * between distinct dates, and generates evenly spaced date tick labels respecting 1900/1904 epochs.
+ * the axis in its base unit (proportional days, or whole months and years), orders points
+ * chronologically, bounds bar width by the shortest gap between distinct dates, and picks evenly
+ * stepped date labels respecting 1900/1904 epochs.
  */
 import { displayNumber } from "../../../../core/documents/formats/numberDisplay";
 import { isDateFormat } from "../../../../core/documents/formats/numbers";
@@ -9,6 +10,10 @@ import type { ChartDateAxis, ChartTimeUnit } from "../../../../core/documents/fo
 import { chartTextWidth } from "./chartLabels";
 
 const MS_PER_DAY = 86_400_000;
+/** Dates at least this far apart are one to a month, so their labels step by months. */
+const SHORTEST_MONTH = 28;
+const MONTH_STEPS = [1, 2, 3, 6, 12, 24, 36, 60, 120, 240, 600, 1200];
+const MULTIPLES = [1, 2, 3, 4, 5, 6, 10, 12, 20, 50, 100, 200, 500, 1000];
 
 function epochMs(date1904: boolean): number {
   return date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
@@ -22,111 +27,149 @@ function utcToSerial(year: number, month: number, day: number, date1904: boolean
   return (Date.UTC(year, month, day) - epochMs(date1904)) / MS_PER_DAY;
 }
 
-function addTimeUnit(
-  serial: number,
-  amount: number,
-  unit: ChartTimeUnit,
-  date1904: boolean,
-): number {
-  if (unit === "days") return serial + amount;
-  const d = serialToUtc(serial, date1904);
-  if (unit === "months") {
-    return utcToSerial(d.getUTCFullYear(), d.getUTCMonth() + amount, d.getUTCDate(), date1904);
-  }
-  return utcToSerial(d.getUTCFullYear() + amount, d.getUTCMonth(), d.getUTCDate(), date1904);
+function monthOf(serial: number, date1904: boolean): number {
+  const date = serialToUtc(serial, date1904);
+  return date.getUTCFullYear() * 12 + date.getUTCMonth();
 }
 
-function calendarTicks(
+/** The same day `amount` months on; a month's last day lands on the last day of the other month. */
+function addMonths(serial: number, amount: number, date1904: boolean): number {
+  const date = serialToUtc(serial, date1904);
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth();
+  const lastDay = (at: number) => new Date(Date.UTC(year, at + 1, 0)).getUTCDate();
+  const day = date.getUTCDate();
+  const target = lastDay(month + amount);
+  return utcToSerial(
+    year,
+    month + amount,
+    day === lastDay(month) ? target : Math.min(day, target),
+    date1904,
+  );
+}
+
+interface TickRange {
+  min: number;
+  max: number;
+  date1904: boolean;
+  place(serial: number): number;
+}
+
+/** Where a date stands on an axis of `unit`: its day, its month or its year, one apart each. */
+function unitOf(serial: number, unit: ChartTimeUnit, date1904: boolean): number {
+  if (unit === "days") return serial;
+  const month = monthOf(serial, date1904);
+  return unit === "months" ? month : Math.floor(month / 12);
+}
+
+function shortestGap(sorted: readonly number[]): number {
+  let least = Number.POSITIVE_INFINITY;
+  sorted.forEach((value, at) => {
+    const gap = value - (sorted[at - 1] ?? value);
+    if (gap > 0) least = Math.min(least, gap);
+  });
+  return least;
+}
+
+function commonStep(values: readonly number[]): number {
+  let step = 0;
+  for (const value of values) {
+    let a = Math.abs(value - (values[0] ?? 0));
+    while (a > 0) [step, a] = [a, step % a];
+  }
+  return step;
+}
+
+function firstOfMonthTicks(
   minSerial: number,
   maxSerial: number,
-  unit: "months" | "years",
   step: number,
   date1904: boolean,
 ): number[] {
-  const start = serialToUtc(minSerial, date1904);
-  let y = start.getUTCFullYear();
-  let m = unit === "years" ? 0 : start.getUTCMonth();
-  let current = utcToSerial(y, m, 1, date1904);
-  if (current < minSerial - 1e-6) {
-    if (unit === "years") y += step;
-    else m += step;
-    current = utcToSerial(y, m, 1, date1904);
-  }
+  const firstDay = (month: number) => utcToSerial(Math.floor(month / 12), month % 12, 1, date1904);
+  let month = monthOf(minSerial, date1904);
+  if (step % 12 === 0) month -= month % 12;
+  if (firstDay(month) < minSerial - 1e-6) month += step;
   const out: number[] = [];
-  while (current <= maxSerial + 1e-6 && out.length < 48) {
-    out.push(current);
-    if (unit === "years") y += step;
-    else m += step;
-    current = utcToSerial(y, m, 1, date1904);
-  }
+  for (; firstDay(month) <= maxSerial + 1e-6; month += step) out.push(firstDay(month));
   return out;
 }
 
-function dayTicks(minSerial: number, maxSerial: number, stepDays: number): number[] {
+function dayTicks(from: number, maxSerial: number, step: number): number[] {
   const out: number[] = [];
-  const start = Math.ceil(minSerial - 1e-9);
-  for (let t = start; t <= maxSerial + 1e-6 && out.length < 48; t += stepDays) {
-    out.push(t);
-  }
+  for (let t = from; t <= maxSerial + 1e-6; t += step) out.push(t);
   return out;
 }
 
-/** Picks evenly spaced serial date ticks across `[minSerial, maxSerial]`. */
-export function buildDateTicks(
-  minSerial: number,
-  maxSerial: number,
-  date1904: boolean,
-  majorUnit?: number,
-  majorTimeUnit?: ChartTimeUnit,
-): number[] {
-  const span = Math.max(0, maxSerial - minSerial);
-  if (span === 0) return [minSerial];
+/** Every `step` months from `anchor`, across the axis on both sides of it. */
+function monthTicks(anchor: number, step: number, range: TickRange): number[] {
+  const { min, max, place, date1904 } = range;
+  const at = (count: number) => addMonths(anchor, count * step, date1904);
+  let count = Math.floor((monthOf(min, date1904) - monthOf(anchor, date1904)) / step);
+  if (place(at(count)) < place(min)) count++;
+  const out: number[] = [];
+  for (; place(at(count)) <= place(max); count++) out.push(at(count));
+  return out;
+}
 
-  if (majorUnit !== undefined && majorUnit > 0) {
-    const unit: ChartTimeUnit = majorTimeUnit ?? "days";
-    const out: number[] = [];
-    let current = minSerial;
-    while (current <= maxSerial + 1e-6 && out.length < 48) {
-      out.push(current);
-      const next = addTimeUnit(current, majorUnit, unit, date1904);
-      if (next <= current) break;
-      current = next;
-    }
-    return out.length > 0 ? out : [minSerial, maxSerial];
-  }
-
-  if (span <= 14) {
-    for (const step of [1, 2, 3, 5]) {
-      const ticks = dayTicks(minSerial, maxSerial, step);
-      if (ticks.length <= 7) return ticks;
-    }
-    return dayTicks(minSerial, maxSerial, 7);
-  }
+/** Evenly spaced dates across days that share months: every few days, or the first of a month or year. */
+function denseTicks(minSerial: number, maxSerial: number, date1904: boolean): number[] {
+  const span = maxSerial - minSerial;
   if (span <= 50) {
-    for (const step of [5, 7, 10, 14]) {
-      const ticks = dayTicks(minSerial, maxSerial, step);
+    for (const step of span <= 14 ? [1, 2, 3] : [5, 7, 10]) {
+      const ticks = dayTicks(Math.ceil(minSerial - 1e-9), maxSerial, step);
       if (ticks.length <= 7) return ticks;
     }
-    return dayTicks(minSerial, maxSerial, 14);
   }
-  if (span <= 730) {
-    for (const step of [1, 2, 3, 6]) {
-      const ticks = calendarTicks(minSerial, maxSerial, "months", step, date1904);
-      if (ticks.length >= 2 && ticks.length <= 7) return ticks;
-    }
-    return dayTicks(minSerial, maxSerial, Math.max(14, Math.ceil(span / 5)));
-  }
-  for (const step of [1, 2, 5, 10, 20]) {
-    const ticks = calendarTicks(minSerial, maxSerial, "years", step, date1904);
+  for (const step of span <= 730 ? [1, 2, 3, 6] : [12, 24, 60, 120, 240]) {
+    const ticks = firstOfMonthTicks(minSerial, maxSerial, step, date1904);
     if (ticks.length >= 2 && ticks.length <= 7) return ticks;
   }
-  return [minSerial, maxSerial];
+  return span <= 730
+    ? dayTicks(minSerial, maxSerial, Math.max(14, Math.ceil(span / 5)))
+    : [minSerial, maxSerial];
+}
+
+/** The dates an axis could name, closest step first: the file's own step and its multiples, else ours. */
+function* tickChoices(input: {
+  dateAxis: ChartDateAxis;
+  dates: readonly number[];
+  range: TickRange;
+  most: number;
+}): Generator<number[]> {
+  const { dateAxis, dates, range, most } = input;
+  const { min, max, date1904 } = range;
+  const base = dateAxis.baseUnit ?? "days";
+  const onePerMonth = base !== "days" || shortestGap(dates) >= SHORTEST_MONTH;
+  const anchor = onePerMonth ? (dates[0] ?? min) : min;
+  const months = monthOf(max, date1904) - monthOf(min, date1904);
+
+  const majorTimeUnit = dateAxis.majorTimeUnit ?? base;
+  if (dateAxis.majorUnit !== undefined && (majorTimeUnit !== "days" || base === "days")) {
+    for (const multiple of MULTIPLES) {
+      const step = dateAxis.majorUnit * multiple;
+      if (majorTimeUnit === "days") {
+        if ((max - min) / step <= most) yield dayTicks(min, max, step);
+      } else {
+        const inMonths = Math.max(1, Math.round(majorTimeUnit === "years" ? step * 12 : step));
+        if (months / inMonths <= most) yield monthTicks(anchor, inMonths, range);
+      }
+    }
+  } else if (onePerMonth) {
+    const own =
+      base === "years"
+        ? 12 * (commonStep(dates.map(range.place)) || 1)
+        : commonStep(dates.map((date) => monthOf(date, date1904))) || 1;
+    for (const step of [own, ...MONTH_STEPS.filter((each) => each > own && each % own === 0)]) {
+      if (months / step <= most) yield monthTicks(anchor, step, range);
+    }
+  } else {
+    yield denseTicks(min, max, date1904);
+  }
 }
 
 export interface DateAxisLayout {
-  domainMin: number;
-  domainMax: number;
-  minStep: number;
+  /** Pixels between the two closest dates. */
   stepPx: number;
   /** Category indices sorted in ascending date order. */
   orderedIndices: number[];
@@ -151,106 +194,94 @@ export function planDateAxis(input: {
   fontSize: number;
 }): DateAxisLayout | null {
   const { dateAxis, hasBars, horizontal, plotStart, plotEnd, date1904, reversed, fontSize } = input;
-  const allDates: number[] = [];
-  for (const d of dateAxis.dates) {
-    if (d !== null && Number.isFinite(d)) allDates.push(d);
-  }
-  for (const list of input.extraSeriesDates ?? []) {
-    for (const d of list ?? []) {
-      if (d !== null && Number.isFinite(d)) allDates.push(d);
-    }
-  }
-  if (allDates.length === 0) return null;
+  const base = dateAxis.baseUnit ?? "days";
+  const place = (serial: number) => unitOf(serial, base, date1904);
+  const dates = [
+    ...new Set(
+      [dateAxis.dates, ...(input.extraSeriesDates ?? [])].flatMap((list) =>
+        (list ?? []).filter((date) => date !== null),
+      ),
+    ),
+  ].sort((a, b) => a - b);
+  const first = dates[0];
+  const last = dates[dates.length - 1];
+  if (first === undefined || last === undefined) return null;
 
-  const unique = [...new Set(allDates)].sort((a, b) => a - b);
-  const dataMin = unique[0] as number;
-  const dataMax = unique[unique.length - 1] as number;
-  let minStep = Number.POSITIVE_INFINITY;
-  for (let i = 1; i < unique.length; i++) {
-    const gap = (unique[i] as number) - (unique[i - 1] as number);
-    if (gap > 0 && gap < minStep) minStep = gap;
-  }
-  if (!Number.isFinite(minStep)) minStep = 1;
+  const gap = shortestGap(dates.map(place));
+  const minStep = Number.isFinite(gap) ? gap : 1;
 
-  const rawMin = dateAxis.min ?? dataMin;
-  const rawMax =
-    dateAxis.max !== undefined && dateAxis.max > rawMin ? dateAxis.max : Math.max(dataMax, rawMin);
-  const pad = hasBars || rawMax === rawMin ? minStep / 2 : 0;
-  const domainMin = dateAxis.min !== undefined ? dateAxis.min : rawMin - pad;
-  const domainMax =
-    dateAxis.max !== undefined && dateAxis.max > domainMin
+  const minSerial = dateAxis.min ?? first;
+  const maxSerial =
+    dateAxis.max !== undefined && dateAxis.max > minSerial
       ? dateAxis.max
-      : rawMax + (pad > 0 ? pad : rawMax === domainMin ? 1 : 0);
+      : Math.max(last, minSerial);
+  const rawMin = place(minSerial);
+  const rawMax = place(maxSerial);
+  const pad = hasBars || rawMax === rawMin ? minStep / 2 : 0;
+  const domainMin = rawMin - pad;
+  const domainMax = rawMax + pad;
 
   const inset = hasBars ? 0 : Math.min(4, Math.max(0, (plotEnd - plotStart) / 20));
   const innerStart = plotStart + inset;
   const innerEnd = plotEnd - inset;
   const plotSpan = Math.max(1, innerEnd - innerStart);
-  const domainSpan = Math.max(1e-9, domainMax - domainMin);
   const posForDate = (serial: number): number => {
-    const frac = (serial - domainMin) / domainSpan;
+    const frac = (place(serial) - domainMin) / (domainMax - domainMin);
     const adjusted = reversed ? 1 - frac : frac;
     return horizontal ? innerEnd - adjusted * plotSpan : innerStart + adjusted * plotSpan;
   };
 
   const orderedIndices = dateAxis.dates
-    .map((d, index) => ({ d, index }))
-    .filter(
-      (entry): entry is { d: number; index: number } =>
-        entry.d !== null && Number.isFinite(entry.d),
-    )
-    .sort((a, b) => a.d - b.d || a.index - b.index)
+    .flatMap((date, index) => (date === null ? [] : [{ date, index }]))
+    .sort((a, b) => a.date - b.date || a.index - b.index)
     .map((entry) => entry.index);
 
-  const stepPx = unique.length >= 2 ? (minStep / domainSpan) * plotSpan : plotSpan / 3;
   const dateFormat =
     dateAxis.format && isDateFormat(dateAxis.format) ? dateAxis.format : "yyyy-mm-dd";
-  const formatWith = (serial: number, fmt: string) =>
-    displayNumber(serial, fmt, { date1904, generalWidth: 11 }).text;
-
-  const tickSerials = buildDateTicks(
-    rawMin,
-    rawMax,
-    date1904,
-    dateAxis.majorUnit,
-    dateAxis.majorTimeUnit,
+  // An axis of months or years names the date its point has, not another day of that month.
+  const dateAt = new Map(
+    base === "days" ? [] : dates.map((date) => [place(date), date] as const).reverse(),
   );
-  let rawTicks = tickSerials.map((serial) => ({
+  const tickAt = (serial: number, format = dateFormat) => ({
     serial,
     pos: posForDate(serial),
-    label: formatWith(serial, dateFormat),
-  }));
-  // When a coarse format such as `yyyy-mm` collapses daily ticks into one repeated string,
-  // switch to `yyyy-mm-dd`; when labels change across periods, show each label once per change (#4925).
-  if (rawTicks.length >= 2) {
-    const distinctLabels = new Set(rawTicks.map((tick) => tick.label));
-    if (distinctLabels.size === 1 && dateFormat !== "yyyy-mm-dd") {
-      rawTicks = tickSerials.map((serial) => ({
-        serial,
-        pos: posForDate(serial),
-        label: formatWith(serial, "yyyy-mm-dd"),
-      }));
-    } else if (distinctLabels.size < rawTicks.length) {
-      rawTicks = rawTicks.filter(
-        (tick, idx) => idx === 0 || tick.label !== rawTicks[idx - 1]?.label,
-      );
+    label: displayNumber(dateAt.get(place(serial)) ?? serial, format, {
+      date1904,
+      generalWidth: 11,
+    }).text,
+  });
+  type Tick = ReturnType<typeof tickAt>;
+  // A format coarser than the step, such as `yyyy-mm` over days, names each change once, or whole
+  // dates where every label would read the same (#4925).
+  const ticksAt = (serials: readonly number[]): Tick[] => {
+    const named = serials.map((serial) => tickAt(serial));
+    if (named.length > 1 && named.every((tick) => tick.label === named[0]?.label)) {
+      return serials.map((serial) => tickAt(serial, "yyyy-mm-dd"));
     }
-  }
+    return named.filter((tick, at) => tick.label !== named[at - 1]?.label);
+  };
+  const fits = (tick: Tick, before: Tick | undefined) =>
+    !before ||
+    Math.abs(tick.pos - before.pos) >=
+      (horizontal
+        ? fontSize * 1.35
+        : (chartTextWidth(before.label, fontSize) + chartTextWidth(tick.label, fontSize)) / 2 + 8);
 
-  // Thin ticks cleanly when adjacent labels would collide.
-  const ticks: { serial: number; pos: number; label: string }[] = [];
-  for (const tick of rawTicks) {
-    const prev = ticks[ticks.length - 1];
-    if (!prev) {
-      ticks.push(tick);
-      continue;
-    }
-    const minDist = horizontal
-      ? fontSize * 1.35
-      : (chartTextWidth(prev.label, fontSize) + chartTextWidth(tick.label, fontSize)) / 2 + 8;
-    if (Math.abs(tick.pos - prev.pos) >= minDist) ticks.push(tick);
+  let ticks: Tick[] = ticksAt([minSerial, maxSerial]);
+  for (const serials of tickChoices({
+    dateAxis,
+    dates,
+    range: { min: minSerial, max: maxSerial, date1904, place },
+    most: plotSpan / fontSize,
+  })) {
+    if (serials.length === 0) continue;
+    ticks = ticksAt(serials);
+    if (ticks.every((tick, at) => fits(tick, ticks[at - 1]))) break;
   }
+  const shown: Tick[] = [];
+  for (const tick of ticks) if (fits(tick, shown[shown.length - 1])) shown.push(tick);
 
+  const stepPx = dates.length >= 2 ? (minStep / (domainMax - domainMin)) * plotSpan : plotSpan / 3;
   const barWidthFor = (columnCount: number, stacked: boolean): number => {
     const count = Math.max(1, columnCount);
     if (stacked) {
@@ -260,14 +291,5 @@ export function planDateAxis(input: {
     return maxCluster / count;
   };
 
-  return {
-    domainMin,
-    domainMax,
-    minStep,
-    stepPx,
-    orderedIndices,
-    posForDate,
-    ticks,
-    barWidthFor,
-  };
+  return { stepPx, orderedIndices, posForDate, ticks: shown, barWidthFor };
 }

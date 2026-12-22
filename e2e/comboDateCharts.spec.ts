@@ -64,6 +64,97 @@ const numCache = (items: readonly number[], fmt?: string) =>
     .map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`)
     .join("")}</c:numCache>`;
 
+const anchor = (c1: number, r1: number, c2: number, r2: number, id: number, rId: string) =>
+  `<xdr:twoCellAnchor><xdr:from><xdr:col>${c1}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${r1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${c2}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${r2}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="${id}" name="Chart ${id}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="${rId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+
+const sheetDrawing = (anchors: string) =>
+  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">${anchors}</xdr:wsDr>`;
+
+const frame = (x: number, y: number, cx: number, cy: number, id: number, rId: string) =>
+  `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Chart ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rId}"/></a:graphicData></a:graphic></p:graphicFrame>`;
+
+/** Columns at the month ends of 2024, and a table whose third row says "Forecast" instead of a date. */
+function monthEndFixtures(lang: "en" | "zh"): { xlsx: Buffer; pptx: Buffer } {
+  const words =
+    lang === "zh"
+      ? {
+          date: "月末",
+          sales: "销售额",
+          monthEnds: "各月末销售额",
+          withForecast: "销售额（含预测）",
+          forecast: "预测",
+          format: "yyyy&quot;年&quot;m&quot;月&quot;",
+        }
+      : {
+          date: "Month end",
+          sales: "Sales",
+          monthEnds: "Sales at each month end",
+          withForecast: "Sales with a forecast",
+          forecast: "Forecast",
+          format: "mmm-yy",
+        };
+  const sales = [42, 47, 51, 49, 58, 63];
+  const dates = [45322, 45351, 45382, 45412, 45443, 45473];
+  const mixed = [45322, 45351, words.forecast, 45412];
+  const chart = (title: string, column: string, categories: readonly (number | string)[]) => {
+    const last = categories.length + 1;
+    const cells = categories
+      .map((value, at) => `<c:pt idx="${at}"><c:v>${value}</c:v></c:pt>`)
+      .join("");
+    return `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${titleXml(title)}<c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:tx><c:strRef><c:f>Data!$B$1</c:f>${strCache([words.sales])}</c:strRef></c:tx><c:cat><c:numRef><c:f>Data!$${column}$2:$${column}$${last}</c:f><c:numCache><c:formatCode>${words.format}</c:formatCode><c:ptCount val="${categories.length}"/>${cells}</c:numCache></c:numRef></c:cat><c:val><c:numRef><c:f>Data!$B$2:$B$${last}</c:f>${numCache(sales.slice(0, categories.length))}</c:numRef></c:val></c:ser><c:axId val="10"/><c:axId val="20"/></c:barChart><c:dateAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:numFmt formatCode="${words.format}" sourceLinked="1"/><c:baseTimeUnit val="months"/></c:dateAx><c:valAx><c:axId val="20"/><c:axPos val="l"/><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
+  };
+  const charts = [
+    { name: "chart1.xml", data: chart(words.monthEnds, "A", dates) },
+    { name: "chart2.xml", data: chart(words.withForecast, "C", mixed) },
+  ];
+  const chartRels =
+    rel("rId1", "chart", "../charts/chart1.xml") + rel("rId2", "chart", "../charts/chart2.xml");
+  const text = (ref: string, value: string) =>
+    `<c r="${ref}" t="inlineStr"><is><t>${value}</t></is></c>`;
+  const day = (ref: string, value: number | string | undefined) =>
+    typeof value === "number"
+      ? `<c r="${ref}" s="1"><v>${value}</v></c>`
+      : value
+        ? text(ref, value)
+        : "";
+  const rows = dates
+    .map(
+      (date, at) =>
+        `<row r="${at + 2}">${day(`A${at + 2}`, date)}<c r="B${at + 2}"><v>${sales[at]}</v></c>${day(`C${at + 2}`, mixed[at])}</row>`,
+    )
+    .join("");
+  const xlsx = xlsxPackage({
+    sheets: [
+      {
+        name: "Data",
+        xml: `<sheetData><row r="1">${text("A1", words.date)}${text("B1", words.sales)}${text("C1", words.date)}</row>${rows}</sheetData><drawing r:id="rId1"/>`,
+        rels: rel("rId1", "drawing", "../drawings/drawing1.xml"),
+      },
+    ],
+    styles: `<numFmts count="1"><numFmt numFmtId="170" formatCode="${words.format}"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="170" applyNumberFormat="1"/></cellXfs>`,
+    parts: [
+      {
+        name: "xl/drawings/drawing1.xml",
+        data: sheetDrawing(anchor(0, 8, 5, 24, 2, "rId1") + anchor(6, 8, 11, 24, 3, "rId2")),
+      },
+      { name: "xl/drawings/_rels/drawing1.xml.rels", data: relsXml(chartRels) },
+      ...charts.map(({ name, data }) => ({ name: `xl/charts/${name}`, data })),
+    ],
+  });
+  const pptx = pptxOf({
+    slides: [
+      {
+        shapes:
+          frame(250000, 500000, 4200000, 3900000, 2, "rId1") +
+          frame(4650000, 500000, 4200000, 3900000, 3, "rId2"),
+        rels: chartRels,
+      },
+    ],
+    parts: charts.map(({ name, data }) => ({ name: `ppt/charts/${name}`, data })),
+  });
+  return { xlsx, pptx };
+}
+
 function buildFixtures(lang: "en" | "zh"): { xlsx: Buffer; pptx: Buffer } {
   const labels =
     lang === "zh"
@@ -118,10 +209,11 @@ function buildFixtures(lang: "en" | "zh"): { xlsx: Buffer; pptx: Buffer } {
     `</sheetData><drawing r:id="rId1"/>`,
   ].join("");
 
-  const anchor = (c1: number, r1: number, c2: number, r2: number, id: number, rId: string) =>
-    `<xdr:twoCellAnchor><xdr:from><xdr:col>${c1}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${r1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${c2}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${r2}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="${id}" name="Chart ${id}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="${rId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
-
-  const drawing = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">${anchor(0, 6, 5, 19, 2, "rId1")}${anchor(6, 6, 11, 19, 3, "rId2")}${anchor(0, 20, 5, 32, 4, "rId3")}</xdr:wsDr>`;
+  const drawing = sheetDrawing(
+    anchor(0, 6, 5, 19, 2, "rId1") +
+      anchor(6, 6, 11, 19, 3, "rId2") +
+      anchor(0, 20, 5, 32, 4, "rId3"),
+  );
 
   const xlsx = xlsxPackage({
     sheets: [
@@ -143,9 +235,6 @@ function buildFixtures(lang: "en" | "zh"): { xlsx: Buffer; pptx: Buffer } {
       { name: "xl/charts/chart3.xml", data: dateBarXml },
     ],
   });
-
-  const frame = (x: number, y: number, cx: number, cy: number, id: number, rId: string) =>
-    `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Chart ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rId}"/></a:graphicData></a:graphic></p:graphicFrame>`;
 
   const pptx = pptxOf({
     slides: [
@@ -257,6 +346,56 @@ test("renders dual-axis combo charts, irregular time axes, and unsupported slide
     await snap(window, "slide-combo-date-zh-light");
     await setAppearance(window, "dark");
     await snap(window, "slide-combo-date-zh-dark");
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=in the app, columns at month ends have their own month's name under them and a "Forecast" row keeps its column, in sheets and slides, English and Chinese; fails_when=31 January is labelled Feb-24 or the Forecast column is missing
+test("names month ends by their month and keeps a Forecast row's column, in xlsx and pptx, EN and zh-CN, light and dark", async () => {
+  test.setTimeout(180_000);
+  for (const lang of ["en", "zh"] as const) {
+    const { xlsx, pptx } = monthEndFixtures(lang);
+    await writeFile(join(linkedDir, `Month Sheet ${lang}.xlsx`), xlsx);
+    await writeFile(join(linkedDir, `Month Deck ${lang}.pptx`), pptx);
+  }
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    await linkFolderFromSidebar(app, window, linkedDir);
+    for (const lang of ["en", "zh"] as const) {
+      const months =
+        lang === "en"
+          ? ["Jan-24", "Feb-24", "Mar-24", "Apr-24", "May-24", "Jun-24"]
+          : ["2024年1月", "2024年2月", "2024年3月", "2024年4月", "2024年5月", "2024年6月"];
+      if (lang === "zh") await setLanguage(window, "zh-CN");
+      for (const kind of ["Sheet", "Deck"] as const) {
+        const name = `Month ${kind} ${lang}`;
+        await openAll(window);
+        await expect(documentInAll(window, name)).toBeVisible({ timeout: 30_000 });
+        await openDocumentFromAll(window, name);
+        const charts =
+          kind === "Sheet"
+            ? window.getByTestId("viewer-sheet-chart")
+            : window.locator(".slide-chart");
+        await expect(charts).toHaveCount(2, { timeout: 20_000 });
+        const named = charts.first().locator("text[data-date-tick]");
+        const shown = await named.allTextContents();
+        expect(shown[0]).toBe(months[0]);
+        for (const label of shown) expect(months).toContain(label);
+        await expect(charts.first().locator('rect[data-series-kind="column"]')).toHaveCount(6);
+        await expect(charts.nth(1).locator('rect[data-series-kind="column"]')).toHaveCount(4);
+        await expect(
+          charts.nth(1).locator("text", { hasText: lang === "en" ? /^Forecast$/ : /^预测$/ }),
+        ).toHaveCount(1);
+        for (const theme of ["light", "dark"] as const) {
+          await setAppearance(window, theme);
+          await snap(window, `${kind.toLowerCase()}-month-ends-${lang}-${theme}`);
+        }
+        await setAppearance(window, "light");
+      }
+    }
   } finally {
     await app.close();
   }

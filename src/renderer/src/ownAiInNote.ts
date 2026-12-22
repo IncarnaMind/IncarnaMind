@@ -78,6 +78,7 @@ import {
   patchDiscardedTurn,
   patchEndedTurn,
   patchHeldTurn,
+  patchTurnSteps,
   restoreRefusalOf,
   turnApplied,
 } from "./ownAiTurnApply";
@@ -792,6 +793,9 @@ export function listen(): void {
     if (state.layout !== previous.layout) markVisibleNotesSeen();
   });
   core.on("agents.noteTurn", heard);
+  core.on("agents.noteTurnSteps", (event) =>
+    useNoteTrails.setState((state) => ({ byTurn: patchTurnSteps(state.byTurn, event) })),
+  );
   core.on("agents.noteConversationsChanged", (changed) => {
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
     void refreshUnseenTurns();

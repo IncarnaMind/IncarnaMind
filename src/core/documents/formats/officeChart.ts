@@ -7,7 +7,6 @@
  * reference cannot be resolved in the workbook. External links are never fetched.
  */
 import type { ColourContext } from "./drawingml";
-import { isDateFormat } from "./numbers";
 import {
   buildDateAxis,
   buildSecondaryAxis,
@@ -95,7 +94,7 @@ export function readChartWithFallback(
   if (!plotAxes.ok) {
     return unsupported(explicitTitle, firstType, plotAxes.reason, sourceFallback);
   }
-  const { groups, kind, primaryValAxisEl, secondaryValAxisEl, categoryAxisEl, isDateAxis } =
+  const { groups, kind, primaryValAxisEl, secondaryValAxisEl, categoryAxisEl, dateAxisEl } =
     plotAxes.resolved;
   const isCombo = kind === "combo";
   const round = kind === "pie" || kind === "doughnut";
@@ -106,8 +105,6 @@ export function readChartWithFallback(
   const chartDate1904 = boolElementOn(child(root, "date1904"));
   const date1904 = isWorkbook ? resolver.date1904 === true || chartDate1904 : chartDate1904;
   const catAxisOwnFormat = ownFormat(categoryAxisEl);
-  const wantDateSerials =
-    isDateAxis || (catAxisOwnFormat !== null && isDateFormat(catAxisOwnFormat));
 
   const series: ChartSeries[] = [];
   let categories: string[] = [];
@@ -134,8 +131,7 @@ export function readChartWithFallback(
       initialSource: sourceRange,
       axisOwnFormat: ownFormat(grp.valAxisEl),
       axisSourceLinked: isSourceLinked(grp.valAxisEl, isWorkbook),
-      isDateAxis,
-      wantDateSerials,
+      categoryAxisEl,
       seriesIndexOffset: series.length,
       priorPoints: totalPoints,
       ...(isCombo && {
@@ -153,7 +149,7 @@ export function readChartWithFallback(
       dateSerials = read.dateSerials;
       categoryFormat = read.categoryFormat;
     } else if (
-      isDateAxis &&
+      dateAxisEl &&
       read.dateSerials.length > 0 &&
       (read.dateSerials.length !== dateSerials.length ||
         read.dateSerials.some((d, i) => d !== dateSerials[i]))
@@ -183,6 +179,9 @@ export function readChartWithFallback(
     return unsupported(explicitTitle, kind, "no-data", sourceRange);
   }
 
+  const dateAxis =
+    dateAxisEl && buildDateAxis(dateAxisEl, dateSerials, categories, series, categoryFormat);
+
   const longest = Math.max(...series.map((each) => each.values.length));
   if (categories.length < longest) {
     categories = Array.from({ length: longest }, (_, at) =>
@@ -190,7 +189,7 @@ export function readChartWithFallback(
     );
   }
   const refinedDates =
-    !isDateAxis && !round
+    !dateAxisEl && !round
       ? refineCategoryDates({
           categories,
           dateSerials,
@@ -235,11 +234,6 @@ export function readChartWithFallback(
   });
   if (!secondaryBuilt.ok) return unsupported(title, kind, "unsupported-axis", sourceRange);
   const secondaryAxis = secondaryBuilt.axis;
-
-  const dateAxis =
-    isDateAxis && categoryAxisEl
-      ? buildDateAxis(categoryAxisEl, dateSerials, categoryFormat, isWorkbook)
-      : undefined;
 
   const categoryReversed =
     categoryAxisEl !== undefined &&

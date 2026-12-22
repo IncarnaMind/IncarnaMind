@@ -7,7 +7,9 @@
 import type { UnitText } from "../../shared/units";
 import type { TranscriptSpeakers } from "../api";
 import type { ClosestPassageHit, ClosestPassagesResult } from "../documents/closestSearch";
-import type { MarkdownBlockRange } from "../exports/markdown";
+import { boundClosestQuery, keywordTerms } from "../documents/keywords";
+import type { MarkdownBlockRange, MarkdownHeadingEntry } from "../exports/markdown";
+import { headingAboveLine } from "../exports/markdownRanges";
 import type { ClosestMindBlockHit, ClosestMindBlocksResult } from "../mindIndexSearch";
 import { foldFileKey } from "./conversationFilesFormat";
 import type { ConversationReachSnapshot } from "./conversationFilesGather";
@@ -71,6 +73,7 @@ export type ClosestCandidate =
 export interface NoteMarkdownCopy {
   readonly text: string;
   readonly blockRanges: ReadonlyMap<string, MarkdownBlockRange>;
+  readonly headings?: readonly MarkdownHeadingEntry[];
 }
 
 export interface ClosestSearchSnapshot {
@@ -79,6 +82,7 @@ export interface ClosestSearchSnapshot {
   readonly searchedDocumentIds: ReadonlySet<string>;
   readonly searchedMindIds: ReadonlySet<string>;
   readonly durationMs: number;
+  readonly queryTerms?: readonly string[];
 }
 
 export interface ClosestPlacesSearchDeps {
@@ -166,16 +170,18 @@ export async function searchClosestCandidates(
     };
   }
 
+  const searchQuery = boundClosestQuery(query);
+  const queryTerms = keywordTerms(searchQuery);
   const [docResult, noteResult] = await Promise.all([
     documentIds.length > 0
-      ? deps.searchDocuments(query, documentIds, CANDIDATE_FETCH_LIMIT)
+      ? deps.searchDocuments(searchQuery, documentIds, CANDIDATE_FETCH_LIMIT)
       : Promise.resolve<ClosestPassagesResult>({
           hits: [],
           unsearchedDocuments: 0,
           searchedDocumentIds: [],
         }),
     noteIds.length > 0 && deps.searchNotes
-      ? Promise.resolve(deps.searchNotes(query, noteIds, CANDIDATE_FETCH_LIMIT))
+      ? Promise.resolve(deps.searchNotes(searchQuery, noteIds, CANDIDATE_FETCH_LIMIT))
       : Promise.resolve<ClosestMindBlocksResult>({
           hits: [],
           unsearchedMinds: 0,
@@ -189,6 +195,7 @@ export async function searchClosestCandidates(
     searchedDocumentIds: new Set(docResult.searchedDocumentIds),
     searchedMindIds: new Set(noteResult.searchedMindIds),
     durationMs: Math.max(0, now() - startedAt),
+    queryTerms,
   };
 }
 
@@ -269,7 +276,7 @@ export function resolveClosestPlaces(
       if (entry.contentHash !== hit.contentHash) continue;
       const blocks = blocksFor(entry);
       if (!blocks) continue;
-      const located = locatePassageInBlocks(blocks, hit);
+      const located = locatePassageInBlocks(blocks, hit, snapshot.queryTerms);
       if (!located) continue;
       const dedupe = `${entry.fullRelPath}:${located.line}`;
       if (seenKey.has(dedupe)) continue;
@@ -278,7 +285,7 @@ export function resolveClosestPlaces(
         path: entry.fullRelPath,
         line: located.line,
         ...(located.location && { location: located.location }),
-        text: trimPlaceExcerpt(hit.text),
+        text: trimPlaceExcerpt(located.excerptText ?? hit.text),
       });
     } else {
       const { hit } = candidate;
@@ -299,7 +306,11 @@ export function resolveClosestPlaces(
       const dedupe = `${entry.fullRelPath}:${range.startLine}`;
       if (seenKey.has(dedupe)) continue;
       seenKey.add(dedupe);
-      const location = formatSectionLocation(hit.heading);
+      const heading =
+        cached.copy.headings !== undefined
+          ? headingAboveLine(cached.copy.headings, range.startLine)
+          : hit.heading;
+      const location = formatSectionLocation(heading);
       places.push({
         path: entry.fullRelPath,
         line: range.startLine,

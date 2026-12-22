@@ -3,45 +3,54 @@
  * shared by PowerPoint search/AI indexing (`pptx.ts`) and slide fallback boxes (`pptxDrawing.ts`),
  * inheriting categories across combo groups and formatting date serials (#4908). Pure.
  */
+import { numberAttr } from "./drawingml";
 import { displayNumber } from "./numberDisplay";
 import { isDateFormat, isoDateToSerial, serialToIso } from "./numbers";
 import {
+  type CachedEntries,
   type ChartSourceRange,
   type ChartUnsupportedReason,
   type ChartValueResolver,
   MAX_FORMULA_LENGTH,
-  MAX_SLIDE_POINTS,
 } from "./officeChartTypes";
 import {
   boolElementOn,
   cached,
+  cachedCategoryFormat,
   cachedEntries,
-  cachedFormat,
   chartTitleOf,
   completeCachedStrings,
   directChartGroups,
   directSeries,
   formatCachedCategories,
   formulaIn,
+  isDaySerial,
+  numbersAreDates,
 } from "./officeChartXml";
 import { child, elements, local, parseXml, textOf, type XmlElement } from "./xml";
 
-/** Parses an Excel serial number or ISO date string into an Excel serial day. */
-export function parseDateSerial(raw: string, date1904: boolean): number | null {
-  const trimmed = raw.trim();
-  if (trimmed === "") return null;
-  const num = Number(trimmed);
-  if (Number.isFinite(num)) return num;
-  return isoDateToSerial(trimmed, date1904);
+/** The day a category stands for on a `<c:dateAx>`; null for text, a blank and a number that isn't a date. */
+function dateSerials(
+  axis: XmlElement,
+  labels: readonly string[],
+  numbers: readonly (number | null)[],
+  format: string | null,
+  date1904: boolean,
+): (number | null)[] {
+  const areDates = numbersAreDates(axis, format);
+  return labels.map((label, at) => {
+    const number = numbers[at] ?? null;
+    if (number === null) return isoDateToSerial(label, date1904);
+    return areDates && isDaySerial(number) ? number : null;
+  });
 }
 
-/** Resolves a `<c:cat>` element's labels, date serials and cell/cache format. */
+/** Resolves a `<c:cat>` element's labels, their dates where the axis or the cells write dates, and their cell/cache format. */
 export function resolveCategoryData(input: {
   cat: XmlElement;
   plotVisOnly: boolean;
   date1904: boolean;
-  isDateAxis: boolean;
-  wantDateSerials?: boolean;
+  categoryAxisEl: XmlElement | undefined;
   maxPoints: number;
   valOrientation: "rows" | "columns" | undefined;
   resolver: ChartValueResolver | undefined;
@@ -55,8 +64,23 @@ export function resolveCategoryData(input: {
       sourceRange: ChartSourceRange | null;
     }
   | { ok: false; reason: ChartUnsupportedReason; sourceRange: ChartSourceRange | null } {
-  const { cat, plotVisOnly, date1904, isDateAxis, maxPoints, valOrientation, resolver } = input;
-  const forceSerials = isDateAxis || input.wantDateSerials === true;
+  const { cat, plotVisOnly, date1904, categoryAxisEl, maxPoints, valOrientation, resolver } = input;
+  const fromCache = (entries: CachedEntries) => {
+    const format = cachedCategoryFormat(cat, entries);
+    const numbers = entries.values.map((raw) => {
+      const number = Number(raw);
+      return raw.trim() !== "" && Number.isFinite(number) ? number : null;
+    });
+    return {
+      ok: true as const,
+      categories: formatCachedCategories(cat, entries.values, date1904),
+      dateSerials: categoryAxisEl
+        ? dateSerials(categoryAxisEl, entries.values, numbers, format, date1904)
+        : [],
+      categoryFormat: format,
+      sourceRange,
+    };
+  };
   let sourceRange = input.sourceRange;
   const catFormula = formulaIn(cat);
   if (resolver !== undefined && catFormula && catFormula.length > MAX_FORMULA_LENGTH) {
@@ -69,33 +93,28 @@ export function resolveCategoryData(input: {
   if (resolvedCat) {
     sourceRange ??= resolvedCat.range;
     if (resolvedCat.status === "ok") {
-      const fmt = resolvedCat.format ?? cachedFormat(cat);
-      const wantSerials = forceSerials || (fmt !== null && isDateFormat(fmt));
       return {
         ok: true,
         categories: resolvedCat.labels,
-        dateSerials: wantSerials
-          ? (resolvedCat.serials ?? resolvedCat.labels.map((s) => parseDateSerial(s, date1904)))
+        dateSerials: categoryAxisEl
+          ? dateSerials(
+              categoryAxisEl,
+              resolvedCat.labels,
+              resolvedCat.numbers,
+              resolvedCat.format,
+              date1904,
+            )
           : [],
-        categoryFormat: fmt,
+        categoryFormat: resolvedCat.format,
         sourceRange,
       };
     }
     if (resolvedCat.status === "past-limit") {
       const catCache = cachedEntries(cat, maxPoints);
-      const saved = completeCachedStrings(catCache, resolvedCat.expectedCount);
-      if (!saved) {
+      if (!completeCachedStrings(catCache, resolvedCat.expectedCount)) {
         return { ok: false, reason: "no-data", sourceRange: resolvedCat.range ?? sourceRange };
       }
-      const fmt = cachedFormat(cat);
-      const wantSerials = forceSerials || (fmt !== null && isDateFormat(fmt));
-      return {
-        ok: true,
-        categories: formatCachedCategories(cat, saved, date1904, isDateAxis),
-        dateSerials: wantSerials ? saved.map((s) => parseDateSerial(s, date1904)) : [],
-        categoryFormat: fmt,
-        sourceRange,
-      };
+      return fromCache(catCache);
     }
     return {
       ok: false,
@@ -103,16 +122,7 @@ export function resolveCategoryData(input: {
       sourceRange: resolvedCat.range ?? sourceRange,
     };
   }
-  const rawCat = cached(cat, maxPoints);
-  const fmt = cachedFormat(cat);
-  const wantSerials = forceSerials || (fmt !== null && isDateFormat(fmt));
-  return {
-    ok: true,
-    categories: formatCachedCategories(cat, rawCat, date1904, isDateAxis),
-    dateSerials: wantSerials ? rawCat.map((s) => parseDateSerial(s, date1904)) : [],
-    categoryFormat: fmt,
-    sourceRange,
-  };
+  return fromCache(cachedEntries(cat, maxPoints));
 }
 
 /**
@@ -174,37 +184,70 @@ export function refineCategoryDates(input: {
   return { categories: formatted, dedupeCategoryLabels: hasConsecutiveRepeat };
 }
 
-/** Reads raw date serials from a category cache (numeric serials or ISO date strings). */
-export function cachedDateSerials(
-  cat: XmlElement | undefined,
-  date1904: boolean,
-  maxPoints = MAX_SLIDE_POINTS,
-): (number | null)[] {
-  if (!cat) return [];
-  return cached(cat, maxPoints).map((raw) => parseDateSerial(raw, date1904));
+/**
+ * The outer levels of two-level categories, each with the inner ones it covers ("FY2023: Q1, Q2"),
+ * apart from the values so that a quote of them reads as it did before the levels were told apart.
+ */
+function outerLevels(cat: XmlElement): string {
+  const ref = child(cat, "multiLvlStrRef");
+  const cache = ref && child(ref, "multiLvlStrCache");
+  const inner = cached(cat);
+  const lines: string[] = [];
+  for (const level of cache ? elements(cache).filter((each) => local(each.name) === "lvl") : []) {
+    const points = elements(level)
+      .filter((each) => local(each.name) === "pt")
+      .map((point) => ({
+        at: numberAttr(point, "idx", 0),
+        label: textOf(child(point, "v") ?? point),
+      }))
+      .sort((a, b) => a.at - b.at);
+    lines.push(
+      points
+        .map(
+          ({ at, label }, index) =>
+            `${label}: ${inner
+              .slice(at, points[index + 1]?.at)
+              .filter(Boolean)
+              .join(", ")}`,
+        )
+        .join("; "),
+    );
+  }
+  return lines.slice(1).join("\n");
 }
 
 function readSeriesLines(xml: string): {
   title: string | null;
-  series: { name: string; pairs: string }[];
+  axisTitles: string[];
+  series: { name: string; pairs: string; levels: string }[];
 } {
   const root = parseXml(xml);
   const chart = child(root, "chart");
-  if (!chart) return { title: null, series: [] };
+  if (!chart) return { title: null, axisTitles: [], series: [] };
   const title = chartTitleOf(chart);
   const plot = child(chart, "plotArea");
-  if (!plot) return { title, series: [] };
+  if (!plot) return { title, axisTitles: [], series: [] };
   const date1904 = boolElementOn(child(root, "date1904"));
-  const hasDateAx = elements(plot).some((each) => local(each.name) === "dateAx");
+  const dateAxisEl = elements(plot).find((each) => local(each.name) === "dateAx");
+  const axisTitles = elements(plot)
+    .filter((each) => /Ax$/.test(local(each.name)))
+    .flatMap((axis) => chartTitleOf(axis) ?? []);
   let firstLabels: string[] = [];
-  const series: { name: string; pairs: string }[] = [];
+  const series: { name: string; pairs: string; levels: string }[] = [];
+  let levelsSaid = "";
   for (const group of directChartGroups(plot)) {
     for (const ser of directSeries(group)) {
       const tx = child(ser, "tx");
       const name = tx ? (cached(tx)[0] ?? textOf(child(tx, "v") ?? "")).trim() : "";
       const catEl = child(ser, "cat") ?? child(ser, "xVal");
       const ownLabels = catEl
-        ? formatCachedCategories(catEl, cached(catEl), date1904, hasDateAx)
+        ? formatCachedCategories(
+            catEl,
+            cached(catEl),
+            date1904,
+            dateAxisEl &&
+              numbersAreDates(dateAxisEl, cachedCategoryFormat(catEl, cachedEntries(catEl))),
+          )
         : [];
       if (firstLabels.length === 0 && ownLabels.length > 0) firstLabels = ownLabels;
       const labels = ownLabels.length > 0 ? ownLabels : firstLabels;
@@ -212,10 +255,12 @@ function readSeriesLines(xml: string): {
       const pairs = numbers
         .map((number, at) => (labels[at] ? `${labels[at]}: ${number}` : number))
         .join(", ");
-      if (name || pairs) series.push({ name, pairs });
+      const outer = catEl ? outerLevels(catEl) : "";
+      if (name || pairs) series.push({ name, pairs, levels: outer === levelsSaid ? "" : outer });
+      if (outer) levelsSaid = outer;
     }
   }
-  return { title, series };
+  return { title, axisTitles, series };
 }
 
 /** A chart's text for its labelled box: title, then each direct shown series with its values. */
@@ -230,16 +275,15 @@ export function chartLines(xml: string): string[] {
 }
 
 /**
- * A chart's full text for search and AI indexing: title, then every direct shown series' name and
- * category/value pairs (sharing categories across combo groups and formatting date serials, #4908).
+ * A chart's full text for search and AI indexing: its title and its axes', then every direct shown
+ * series' name and category/value pairs (sharing categories across combo groups and formatting date
+ * serials, #4908), with the outer level of two-level categories.
  */
 export function chartText(xml: string): string {
-  const { title, series } = readSeriesLines(xml);
-  const pieces: string[] = [];
-  if (title) pieces.push(title);
+  const { title, axisTitles, series } = readSeriesLines(xml);
+  const pieces: string[] = [title ?? "", ...axisTitles];
   for (const each of series) {
-    if (each.name) pieces.push(each.name);
-    if (each.pairs) pieces.push(each.pairs);
+    pieces.push(each.name, each.pairs, each.levels);
   }
   return pieces.filter(Boolean).join("\n");
 }

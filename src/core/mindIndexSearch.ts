@@ -3,7 +3,7 @@
  * closest-Block search for Note conversations (#4854).
  */
 import { countMatchedTerms, isKeywordHitClose } from "./documents/closestSearch";
-import { keywordQuery, keywordTerms } from "./documents/keywords";
+import { keywordQueryFromTerms, keywordTerms } from "./documents/keywords";
 import type { Database } from "./storage";
 import { termQuery } from "./wordSearch";
 
@@ -117,7 +117,7 @@ export function searchScopedMindBlocks(
     .map((row) => row.id)
     .filter((id) => !unsearchedMindIds.has(id));
   const terms = keywordTerms(query);
-  const match = keywordQuery(query);
+  const match = keywordQueryFromTerms(terms);
   if (!match || terms.length === 0 || searchedMindIds.length === 0) {
     return { hits: [], unsearchedMinds, searchedMindIds };
   }

@@ -276,14 +276,34 @@ export function chartTitleOf(chart: XmlElement, resolver?: ChartValueResolver): 
   return str || null;
 }
 
+/** The saved categories' number format: one that isn't a date's when any of them has such a one. */
+export function cachedCategoryFormat(cat: XmlElement, entries: CachedEntries): string | null {
+  return entries.formats.find((code) => code && !isDateFormat(code)) ?? cachedFormat(cat);
+}
+
+/** The last day Excel writes, 31 December 9999. */
+const LAST_SERIAL = 2_958_465;
+
+export const isDaySerial = (value: number): boolean => value >= 0 && value < LAST_SERIAL + 1;
+
+/**
+ * Whether the numbers on a `<c:dateAx>` are dates: by the axis' own number format or their cells',
+ * never by their size, so years written as plain numbers stay numbers.
+ */
+export function numbersAreDates(axis: XmlElement, cellFormat: string | null): boolean {
+  const own = ownFormat(axis);
+  if (own && isDateFormat(own)) return true;
+  return isDateFormat(cellFormat ?? child(axis, "numFmt")?.attrs.formatCode ?? "General");
+}
+
 export function formatCachedCategories(
   cat: XmlElement,
   values: string[],
   date1904: boolean,
-  forceDate = false,
+  areDates = false,
 ): string[] {
   const fmt = cachedFormat(cat);
-  if (!forceDate && (!fmt || !isDateFormat(fmt))) return values;
+  if (!areDates && (!fmt || !isDateFormat(fmt))) return values;
   return values.map((raw) => {
     const n = Number(raw);
     return raw !== "" && Number.isFinite(n) ? serialToIso(n, date1904) : raw;

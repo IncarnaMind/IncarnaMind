@@ -168,56 +168,51 @@ describe("StreamedWriteParser incremental forward parsing (#4046)", () => {
     });
   });
 
-  // protects=Cost bar (#4046): streaming 30,000 and 100,000 characters in small token-sized chunks takes strictly under 100 ms total main-process CPU and reads strictly forward; fails_when=parser rescans from byte 0 or exceeds 100 ms.
-  it("parses 30,000 and 100,000 streamed characters linearly", () => {
-    const makePayload = (targetChars: number) => {
-      const unit =
-        "The harbour authority reported 412 vessel movements in Q3 with total cargo of £18.4 million.\n\n";
-      const text = unit.repeat(Math.ceil(targetChars / unit.length)).slice(0, targetChars);
-      const json = JSON.stringify({
-        mindId: "mind-perf",
-        version: "v10",
-        changes: [{ paragraph: "¶0+", text }],
-      });
-      const chunks: string[] = [];
-      for (let at = 0; at < json.length; at += 16) chunks.push(json.slice(at, at + 16));
-      return { text, chunks };
-    };
-
-    const runOne = (chunks: readonly string[]) => {
-      const parser = new StreamedWriteParser();
-      let decodedChars = 0;
-      for (const chunk of chunks) {
-        const delta = parser.feed(chunk);
-        if (delta) {
-          for (const ch of delta.changes) {
-            if (ch.textDelta) decodedChars += ch.textDelta.length;
-          }
+  /** A piece of streamed input that counts what is read of it, and whether it is taken as a plain string. */
+  function countedPiece(text: string, seen: { read: number; taken: number }): string {
+    const piece = new Proxy(new String(text), {
+      get(_target, key) {
+        if (key === "length") return text.length;
+        if (key === Symbol.toPrimitive || key === "toString" || key === "valueOf") {
+          return () => {
+            seen.taken += 1;
+            return text;
+          };
         }
-      }
-      return decodedChars;
-    };
+        const value: unknown = Reflect.get(Object(text), key);
+        if (typeof value === "string") seen.read += 1;
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          const out: unknown = value.apply(text, args);
+          const oneCharacter = key === "charCodeAt" || key === "codePointAt";
+          seen.read += oneCharacter ? 1 : typeof out === "string" ? out.length : text.length;
+          return out;
+        };
+      },
+    });
+    return piece as unknown as string;
+  }
 
-    const timeRuns = (payloads: readonly ReturnType<typeof makePayload>[]) => {
-      const t0 = performance.now();
-      for (const p of payloads) expect(runOne(p.chunks)).toBe(p.text.length);
-      return performance.now() - t0;
-    };
-
-    const p30k = makePayload(30_000);
-    expect(runOne(p30k.chunks)).toBe(p30k.text.length);
-
-    const p25k = makePayload(25_000);
-    const p100k = makePayload(100_000);
-    // Warm up JIT, then compare four 25k streams (100k total) against one 100k stream, best of three.
-    timeRuns([p25k]);
-    const smallSamples: number[] = [];
-    const largeSamples: number[] = [];
-    for (let i = 0; i < 3; i += 1) {
-      smallSamples.push(timeRuns([p25k, p25k, p25k, p25k]));
-      largeSamples.push(timeRuns([p100k]));
+  // protects=Cost bar (#4046): the parser reads each streamed character a fixed number of times and keeps no input to read again, however long the call; fails_when=it reads an earlier piece again, or adds the pieces up into a buffer it can scan from the start; no_claim=how long parsing takes, and a buffer built from slices of the pieces.
+  it.each([30_000, 100_000])("reads %i streamed characters once, forward", (targetChars) => {
+    const unit =
+      "The harbour authority reported 412 vessel movements in Q3 with total cargo of £18.4 million.\n\n";
+    const text = unit.repeat(Math.ceil(targetChars / unit.length)).slice(0, targetChars);
+    const json = JSON.stringify({
+      mindId: "mind-perf",
+      version: "v10",
+      changes: [{ paragraph: "¶0+", text }],
+    });
+    const parser = new StreamedWriteParser();
+    const seen = { read: 0, taken: 0 };
+    let decoded = "";
+    for (let at = 0; at < json.length; at += 16) {
+      const delta = parser.feed(countedPiece(json.slice(at, at + 16), seen));
+      for (const change of delta?.changes ?? []) decoded += change.textDelta ?? "";
     }
-    // Same 100k total chars: O(N) stays near 1×; O(N²) buffer re-scanning scales ~4×.
-    expect(Math.min(...largeSamples)).toBeLessThan(Math.min(...smallSamples) * 2.5);
+    expect(decoded).toBe(text);
+    expect(seen.taken).toBe(0);
+    // Looked at once to find where the plain text ends, and once more to copy it out.
+    expect(seen.read / json.length).toBeLessThan(2.5);
   });
 });
