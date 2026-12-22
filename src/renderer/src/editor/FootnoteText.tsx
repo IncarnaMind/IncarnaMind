@@ -27,6 +27,8 @@ import { useAppStore } from "../store";
 import { rendererWallGate } from "../walls";
 import { numberedFootnotes } from "./citationNumbers";
 import { Citation } from "./citationSchema";
+import { ClaimCheck } from "./claimChecks";
+import { contentDifference } from "./contentDifference";
 import { gateCopiedCitations } from "./copyNotes";
 import { inspectFootnoteWall, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
 import { FOOTNOTE_CONTENT } from "./footnoteSchema";
@@ -282,7 +284,7 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
 
 /**
  * What a footnote's text can hold, for its own editor: the marks of a Note,
- * line breaks, Citations, and what a Word file's note keeps as is (#746), the
+ * its sentences' checks among them, line breaks, Citations, and what a Word file's note keeps as is (#746), the
  * same node and mark types as in the Mind, so its content moves between the
  * two as it is.
  */
@@ -311,6 +313,7 @@ export function footnoteTextExtensions(
     FootnoteDocument,
     Highlight,
     Citation.configure({ view: citationView }),
+    ClaimCheck,
     WordAtom.configure({ view: wordAtomView }),
     FootnoteTextKeys.configure(keys),
     FootnoteTextWallCopy.configure(wallCopy),
@@ -320,26 +323,6 @@ export function footnoteTextExtensions(
 /** The footnote's node in the Mind, by its ID, from the numbers worked out once per change. */
 const footnoteIn = (mind: Editor, id: string) =>
   numberedFootnotes(mind.state).find((each) => each.id === id) ?? null;
-
-/**
- * The change that turns `from` into `to`, as where it starts and ends in
- * each: unchanged text before and after stays as it is, with its marks and
- * the Citations in it.
- */
-function difference(from: Fragment, to: Fragment) {
-  const start = from.findDiffStart(to);
-  if (start === null) return null;
-  const end = from.findDiffEnd(to);
-  if (!end) return null;
-  let { a: endFrom, b: endTo } = end;
-  // Repeated text can make the two ends overlap the start: move them past it.
-  const overlap = start - Math.min(endFrom, endTo);
-  if (overlap > 0) {
-    endFrom += overlap;
-    endTo += overlap;
-  }
-  return { start, endFrom, endTo };
-}
 
 /** `node`'s content in another schema with the same node and mark types. */
 const contentIn = (schema: Schema, node: ProseMirrorNode) =>
@@ -431,7 +414,7 @@ export function FootnoteText({
         const found = footnoteIn(mind, id);
         if (!found) return;
         const next = contentIn(mind.schema, text.state.doc);
-        const change = difference(found.node.content, next);
+        const change = contentDifference(found.node.content, next);
         if (!change) return;
         const inside = found.pos + 1;
         const tr = mind.state.tr.replace(
@@ -471,7 +454,7 @@ export function FootnoteText({
       if (found.node === seen.current) return;
       seen.current = found.node;
       const next = contentIn(editor.schema, found.node);
-      const change = difference(editor.state.doc.content, next);
+      const change = contentDifference(editor.state.doc.content, next);
       if (!change) return;
       editor.view.dispatch(
         editor.state.tr

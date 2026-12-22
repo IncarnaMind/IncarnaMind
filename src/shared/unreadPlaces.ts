@@ -1,13 +1,14 @@
 /**
  * The places of a Note or a checked file whose words no check reads (#4978): what a Word import
- * keeps closed, and footnotes. One rule for the window, which walks its document, and the core,
+ * keeps closed, and what a footnote says after its source. One rule for the window, which walks its document, and the core,
  * which walks the Yjs one, so the card, the check record and the exported file count the same.
  */
 import * as Y from "yjs";
 import { FOOTNOTE_NODE, WORD_ATOM_NODE } from "../core/api";
 import { claimSentenceFrame } from "./claimSentences";
 import { type InlineTextPiece, nodePiece, SAYS } from "./inlineText";
-import { namesASource, saidIn } from "./saidIn";
+import { isOnlyASource, readNote } from "./noteSources";
+import { saidIn } from "./saidIn";
 import { INLINE_NODE, sentenceSpans } from "./sentences";
 import { type UnreadPlaceKind, unreadKindOf } from "./unreadKinds";
 import { changeForChecks, changeOf, changesOnNode, changesOnText } from "./wordChanges";
@@ -49,8 +50,7 @@ const longest = (words: readonly string[]): string =>
 function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
   const { name, attributes, at } = node;
   if (name === FOOTNOTE_NODE) {
-    const text = textOf(node);
-    const words = namesASource(text) ? null : saidIn(text);
+    const words = readNote(textOf(node)).unread;
     return words === null
       ? null
       : { kind: attributes.endnote === true ? "endnote" : "footnote", at, words };
@@ -62,7 +62,7 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
   // A drawing's label is its alt text, which isn't on the page, and a note's is its number.
   const isNote = kind === "footnote" || kind === "endnote";
   const own = kind === "textBox" || isNote ? atom.text : atom.text || atom.label;
-  if (showsPrompt(atom) || (isNote && namesASource(own))) return null;
+  if (showsPrompt(atom) || (isNote && isOnlyASource(own))) return null;
   const words =
     saidIn(own) ?? (around !== undefined && saidIn(around) !== null ? own.trim() : null);
   return words === null ? null : { kind, at, words };
@@ -72,7 +72,10 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
  * Of a paragraph: the Word atoms whose words a check reads in the sentence around them, the sentences
  * the others break, and the holes a sentence isn't asked for, each with its longest words to find it by.
  */
-function readInSentences(children: readonly PlaceNode[]): {
+function readInSentences(
+  children: readonly PlaceNode[],
+  footnote: boolean,
+): {
   read: ReadonlySet<PlaceNode>;
   around: ReadonlyMap<PlaceNode, string>;
   holes: ReadonlyMap<PlaceNode, UnreadPlace>;
@@ -94,6 +97,7 @@ function readInSentences(children: readonly PlaceNode[]): {
   const { spans, holed, projection } = claimSentenceFrame(
     placed.map(({ piece }) => piece),
     {
+      footnote,
       waitingProposals: placed.flatMap(({ node, piece }) =>
         node.change === "waiting" ? [piece] : [],
       ),
@@ -149,7 +153,7 @@ function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[
   if (place) return [place];
   const children = node.text === null ? node.children() : [];
   if (!children.some((child) => child.text === null)) return [];
-  const { read, around: broken, holes } = readInSentences(children);
+  const { read, around: broken, holes } = readInSentences(children, node.name === FOOTNOTE_NODE);
   const asked = inRow || isAskedWhole(node, children);
   return children.flatMap((child): UnreadPlace[] => {
     if (read.has(child)) return [];

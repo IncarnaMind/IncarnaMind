@@ -583,6 +583,7 @@ describe("changes the User can take back", () => {
           async () => {
             log.push("link");
           },
+          () => "deals",
         ),
       );
       await useUndo.getState().undo();

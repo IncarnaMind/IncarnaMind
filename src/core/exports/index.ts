@@ -109,7 +109,7 @@ import { gatedFigureText, withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
 import { picturesBeside } from "./markdown";
 import { encodeMarkdownExport, resolvedCitedWork } from "./markdownFootnotes";
-import { piecesOf } from "./pieces";
+import { sentencesToComment } from "./pieces";
 import { printedPdf } from "./printedPdf";
 import { failedSentences, type ParsedExportOptions } from "./sentenceChecks";
 import {
@@ -419,6 +419,7 @@ export function createExports(deps: ExportsDependencies) {
         scope: doc ? mindScopeOf(doc) : null,
         title: resolvedTitle,
         scopeItemName: deps.scopeItemName,
+        withholdsNote: (element) => (readOptions.withheldFootnote?.(element) ?? null) !== null,
         sourceOf: (passage) => footnoteOf(passage, documents, kept, language, deps, gate).source,
         quoteOf: (passage) => {
           const location = citationLocation(passage);
@@ -521,8 +522,6 @@ export function createExports(deps: ExportsDependencies) {
       myCommentsOptional: someoneElses,
       fileComments,
     };
-    const failed = new Map<string, FailedSentence>();
-    for (const { sentence } of piecesOf(blocks)) if (sentence) failed.set(sentence.id, sentence);
     return {
       format,
       options,
@@ -532,7 +531,7 @@ export function createExports(deps: ExportsDependencies) {
       word,
       blocks,
       preview,
-      failedSentences: [...failed.values()],
+      failedSentences: sentencesToComment(blocks),
       unread,
       trackedChanges,
       language,

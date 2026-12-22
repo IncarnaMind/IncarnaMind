@@ -3,12 +3,12 @@
  * it. With a draft among them, Check takes Ask's place, or stands beside it for a workbook, which is
  * as often a source (#4972); beside PDFs, the User picks which file to check (#4992).
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Document } from "../../../core/api";
 import { displayName } from "../../../shared/documentNames";
 import { nameInLine } from "../../../shared/naming";
-import { addedDraft, addedToPick } from "../addedDraft";
+import { addedDraft, addedToPick, linkedDraft } from "../addedDraft";
 import { useAllView } from "../allView";
 import { commands } from "../commands/registry";
 import { KIND_LABELS } from "../fileInfo";
@@ -124,11 +124,25 @@ export function CheckAddedFile({ ids }: { ids: ReadonlySet<string> }) {
     );
   }
   if (!file || (ids.size === 1 && ids.has(file.id))) return null;
+  return <CheckNamedFile file={file} ids={ids} />;
+}
+
+export function CheckNamedFile({ file, ids }: { file: Document; ids: ReadonlySet<string> }) {
   return (
     <span className="-mb-1 -ml-1 flex">
       <CheckButton file={file} ids={ids} named />
     </span>
   );
+}
+
+/** What a new Linked folder's line offers to check; null for a line of anything else. */
+export function useLinkedDraft(linkedFolderId: (() => string) | undefined) {
+  const documents = useAppStore((state) => state.documents);
+  const linked = useAppStore((state) =>
+    state.linkedFolders.find((each) => each.id === linkedFolderId?.()),
+  );
+  const waiting = useLastChecked(waitingFile);
+  return useMemo(() => linkedDraft(documents, linked, waiting), [documents, linked, waiting]);
 }
 
 export function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
