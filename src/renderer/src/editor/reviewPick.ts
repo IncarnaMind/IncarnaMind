@@ -2,6 +2,7 @@ import { type Editor, Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changeCardMarksPlugin } from "./changeCardDecorations";
+import { footnoteMarkerAt } from "./marginMarks";
 
 /** A part of what the reviewing pane's selected card is: a run of words, or a node (a Block, a comment's mark). */
 export interface PickedRange {
@@ -60,15 +61,17 @@ const FOOT_PX = 48;
 /**
  * Scrolls the Mind so a range shows whole, a third of the way down, or, when
  * it is taller than the view, from its start; unless it already shows. At
- * once, as the cursor's own scrolling is.
+ * once, as the cursor's own scrolling is. A place in a footnote's text is its number's.
  */
 export function scrollMindTo(editor: Editor, from: number, to = from): void {
   if (editor.isDestroyed) return;
   const scroller = editor.view.dom.closest<HTMLElement>(".mind-scroller");
   if (!scroller) return;
   const size = editor.state.doc.content.size;
-  const start = editor.view.coordsAtPos(Math.min(Math.max(from, 0), size));
-  const end = editor.view.coordsAtPos(Math.min(Math.max(to, from, 0), size));
+  const marker = footnoteMarkerAt(editor, from);
+  const [first, last] = marker ? [marker.at, marker.to] : [from, to];
+  const start = editor.view.coordsAtPos(Math.min(Math.max(first, 0), size));
+  const end = editor.view.coordsAtPos(Math.min(Math.max(last, first, 0), size));
   const box = scroller.getBoundingClientRect();
   // The bar of changes stays at the Mind's top as it scrolls: a change under it doesn't show.
   const covered =

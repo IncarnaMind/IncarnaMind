@@ -19,6 +19,7 @@ import {
   type ClaimCheckAttributes,
   type ClaimCheckPart,
   type ClaimFirstReading,
+  FOOTNOTE_NODE,
   type JudgedWith,
   type RetainedFigureAnalysis,
   type SearchScope,
@@ -166,7 +167,7 @@ export function placeInSentence(
   { from, to }: { from: number; to: number },
 ): { from: number; to: number } | null {
   const $start = state.doc.resolve(claim.sentence.from);
-  if (!$start.parent.isTextblock) return null;
+  if (!$start.parent.inlineContent) return null;
   const places = claimPlaces($start.parent, $start.start() - 1);
   const at = places.starts.indexOf(claim.sentence.from);
   if (at < 0 || places.text.slice(at, at + claim.sentence.text.length) !== claim.sentence.text)
@@ -185,6 +186,20 @@ export interface ClaimSpan {
   sentence: { from: number; to: number; text: string };
   /** A paragraph's sentences: its Block and where they are in its text, as the core places figures. */
   place?: { blockId: string; from: number; to: number };
+  /** Where the footnote's marker is that the sentence is the text of: all the Note draws of it. */
+  footnote?: { from: number; to: number };
+}
+
+export function shiftSpan<Span extends ClaimSpan>(span: Span, by: number): Span {
+  if (by === 0) return span;
+  const { sentence, footnote } = span;
+  return {
+    ...span,
+    from: span.from + by,
+    to: span.to + by,
+    sentence: { ...sentence, from: sentence.from + by, to: sentence.to + by },
+    ...(footnote && { footnote: { from: footnote.from + by, to: footnote.to + by } }),
+  };
 }
 
 /**
@@ -245,9 +260,27 @@ function citationsInBlockRange(
   return found;
 }
 
+/** A block's own checks and those of its footnotes' texts, in reading order. */
 function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
   const known = blockChecks.get(block);
   if (known) return known;
+  const noted: BlockCheck[] = [];
+  block.forEach((child, offset) => {
+    if (child.type.name !== FOOTNOTE_NODE) return;
+    const footnote = { from: 1 + offset, to: 1 + offset + child.nodeSize };
+    for (const each of ownChecksOf(child))
+      noted.push({ ...each, span: { ...shiftSpan(each.span, footnote.from), footnote } });
+  });
+  const own = ownChecksOf(block);
+  const entries =
+    noted.length === 0
+      ? own
+      : [...own, ...noted].sort((a, b) => a.span.sentence.from - b.span.sentence.from);
+  blockChecks.set(block, entries);
+  return entries;
+}
+
+function ownChecksOf(block: ProseMirrorNode): readonly BlockCheck[] {
   const entries: BlockCheck[] = [];
   const found = new Map<string, { check: ClaimCheckAttributes; from: number; to: number }>();
   block.forEach((child, offset) => {
@@ -322,7 +355,6 @@ function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
       });
     }
   }
-  blockChecks.set(block, entries);
   return entries;
 }
 
@@ -366,13 +398,7 @@ export function claimSpans(doc: ProseMirrorNode, workbook: WorkbookCheck | null)
       return false;
     }
     if (!block.isTextblock) return true;
-    for (const { span } of checksAt(doc, block, pos, workbook))
-      spans.push({
-        ...span,
-        from: span.from + pos,
-        to: span.to + pos,
-        sentence: { ...span.sentence, from: span.sentence.from + pos, to: span.sentence.to + pos },
-      });
+    for (const { span } of checksAt(doc, block, pos, workbook)) spans.push(shiftSpan(span, pos));
     return false;
   });
   return spans;
@@ -780,16 +806,7 @@ function readAllClaims(
     }
     if (!block.isTextblock) return true;
     for (const entry of checksAt(doc, block, pos, context.workbook ?? null)) {
-      const span: ClaimSpan = {
-        ...entry.span,
-        from: entry.span.from + pos,
-        to: entry.span.to + pos,
-        sentence: {
-          ...entry.span.sentence,
-          from: entry.span.sentence.from + pos,
-          to: entry.span.sentence.to + pos,
-        },
-      };
+      const span = shiftSpan(entry.span, pos);
       const reading = readingOf(doc, span, context, note, entry.citations);
       if (reading.readNote) hasReadNote = true;
       if (isKept(reading.shown)) kept.push(keptPlace(span, reading.shown));
@@ -834,38 +851,45 @@ function claimDecorationsFor(
   everyResult: boolean,
 ): ClaimDecoration[] {
   const items: ClaimDecoration[] = [];
+  const ends = new Map<number, { to: number; room: number }>();
   for (const claim of claims) {
-    const { shown, check, from, to, kind } = claim;
+    const { shown, check, kind, footnote } = claim;
+    const { from, to } = footnote ?? claim;
     const wash = claimWash(shown, check, everyResult);
     if (wash) {
       items.push({
         from,
         to,
-        kind: kind === "chart" ? "node" : "inline",
+        kind: kind === "chart" || footnote ? "node" : "inline",
         attrs: { class: `claim-wash claim-wash--${wash}` },
       });
     }
-    // A folded Mind draws each mark at its sentence's end, in the text, so the fold's 40px gutter
-    // stays the text's: the sentence's last word or Citation marker keeps the mark's room in its own
-    // box, its width plus 4px before it — and 4px after it too when the next sentence follows without
-    // a space (Chinese full-width punctuation, #3819), so the mark never sits against the next word.
     if (inline && markShown(claim, everyResult)) {
-      const resolved = doc.resolve(claim.sentence.to);
-      const after =
-        resolved.parentOffset < resolved.parent.content.size
-          ? doc.textBetween(claim.sentence.to, claim.sentence.to + 1, "", "")
-          : "";
-      const trailing = after !== "" && !/\s/u.test(after) ? INLINE_GAP : 0;
-      items.push({
-        from: claim.sentence.to - 1,
-        to: claim.sentence.to,
-        kind: "inline",
-        attrs: {
-          class: INLINE_ROOM,
-          style: `padding-right: ${(rooms.get(claim.check.id) ?? 0) + INLINE_GAP + trailing}px`,
-        },
-      });
+      const end = footnote?.to ?? claim.sentence.to;
+      const last = doc.resolve(end).nodeBefore;
+      const start = end - (last && !last.isText ? last.nodeSize : 1);
+      const before = ends.get(start)?.room ?? 0;
+      ends.set(start, { to: end, room: before + (rooms.get(check.id) ?? 0) + INLINE_GAP });
     }
+  }
+  // A folded Mind draws each mark at its sentence's end, in the text, so the fold's 40px gutter
+  // stays the text's: the sentence's last word or Citation marker keeps the mark's room in its own
+  // box, its width plus 4px before it — and 4px after it too when the next sentence follows without
+  // a space (Chinese full-width punctuation, #3819), so the mark never sits against the next word.
+  // Marks that end at one footnote's marker stand side by side after it.
+  for (const [from, { to, room }] of ends) {
+    const resolved = doc.resolve(to);
+    const after =
+      resolved.parentOffset < resolved.parent.content.size
+        ? doc.textBetween(to, to + 1, "", "")
+        : "";
+    const trailing = after !== "" && !/\s/u.test(after) ? INLINE_GAP : 0;
+    items.push({
+      from,
+      to,
+      kind: "inline",
+      attrs: { class: INLINE_ROOM, style: `padding-right: ${room + trailing}px` },
+    });
   }
   return items;
 }
@@ -899,21 +923,6 @@ function stateOf(
     claimDecorations,
     decorations: DecorationSet.create(doc, materializeClaimDecorations(claimDecorations)),
   };
-}
-
-function shiftClaim(claim: ShownClaim, by: number): ShownClaim {
-  return by === 0
-    ? claim
-    : {
-        ...claim,
-        from: claim.from + by,
-        to: claim.to + by,
-        sentence: {
-          ...claim.sentence,
-          from: claim.sentence.from + by,
-          to: claim.sentence.to + by,
-        },
-      };
 }
 
 function shiftKept(kept: KeptPlace, by: number): KeptPlace {
@@ -955,7 +964,7 @@ function applyChangedBlocks(
     while (claimIndex < prev.claims.length) {
       const each = prev.claims[claimIndex];
       if (!each || each.from >= beforeFrom) break;
-      nextClaims.push(shiftClaim(each, shift));
+      nextClaims.push(shiftSpan(each, shift));
       claimIndex++;
     }
     const prevBlockClaims: ShownClaim[] = [];
@@ -995,16 +1004,7 @@ function applyChangedBlocks(
     }
     const blockClaims: ShownClaim[] = [];
     for (const entry of checksAt(doc, block, afterFrom, workbook)) {
-      const span: ClaimSpan = {
-        ...entry.span,
-        from: entry.span.from + afterFrom,
-        to: entry.span.to + afterFrom,
-        sentence: {
-          ...entry.span.sentence,
-          from: entry.span.sentence.from + afterFrom,
-          to: entry.span.sentence.to + afterFrom,
-        },
-      };
+      const span = shiftSpan(entry.span, afterFrom);
       const reading = readingOf(doc, span, context, note, entry.citations);
       if (reading.readNote) hasReadNote = true;
       if (isKept(reading.shown)) {
@@ -1034,7 +1034,7 @@ function applyChangedBlocks(
 
   while (claimIndex < prev.claims.length) {
     const each = prev.claims[claimIndex];
-    if (each) nextClaims.push(shiftClaim(each, shift));
+    if (each) nextClaims.push(shiftSpan(each, shift));
     claimIndex++;
   }
   while (keptIndex < prev.kept.length) {

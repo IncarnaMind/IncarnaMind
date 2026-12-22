@@ -332,7 +332,7 @@ const wordsAt = (doc: ProseMirrorNode, from: number, to: number) => {
 function claimWordsAt(doc: ProseMirrorNode, from: number, to: number): string | null {
   const start = doc.resolve(from);
   const end = doc.resolve(to);
-  if (!start.parent.isTextblock || start.parent !== end.parent) return null;
+  if (!start.parent.inlineContent || start.parent !== end.parent) return null;
   const places = claimPlaces(start.parent, start.start() - 1);
   const sentence = places.sentences.find((each) => each.from === from && each.to === to);
   if (sentence) return sentence.text;

@@ -6,7 +6,7 @@
  * a claim no check covers now is to check.
  *
  * Its own sentences count: in paragraphs, lists, quotes, Answers and table
- * cells added to it, not in headings, Questions, code, formulas or footnotes.
+ * cells added to it, and in footnotes, not in headings, Questions, code or formulas.
  * Changes still waiting don't count: the words and Citations they would add
  * aren't the Mind's yet.
  */
@@ -15,9 +15,7 @@ import type { EditorState } from "@tiptap/pm/state";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
-  CALCULATED_FIGURE_NODE,
   CHART_NODE,
-  CITATION_NODE,
   type CitationAttributes,
   type CitationCheck,
 } from "../../../core/api";
@@ -38,15 +36,7 @@ import {
   type KeptMark,
   keptOn,
 } from "../../../shared/claimChecks";
-import {
-  checkableSentenceSpans,
-  claimSentenceFrame,
-  type WaitingProposalRange,
-} from "../../../shared/claimSentences";
 import { readTableBinding } from "../../../shared/figureRuns";
-import { holdsFigures } from "../../../shared/figures";
-import { atomPiece, type InlineTextPiece } from "../../../shared/inlineText";
-import { memoized } from "../../../shared/memo";
 import { isSkippedLine, sentenceKey } from "../../../shared/mindCheck";
 import {
   countSentence,
@@ -55,7 +45,6 @@ import {
   type NoteHealth,
 } from "../../../shared/noteHealth";
 import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
-import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
 import { changeOf } from "../../../shared/wordChanges";
@@ -72,8 +61,10 @@ import {
 } from "../../../shared/workbookTable";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { chartClaimAt, claimOverlapping, claimsDisjoint, claimsWithin } from "./claimLookup";
+import { footnotePlaces } from "./footnotePlaces";
 import type { KeptPlace } from "./keptMarks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
+import { sentencesOf } from "./paragraphSentences";
 import { skippedOn } from "./referenceBlocks";
 import {
   cellsOfCheckedRow,
@@ -96,9 +87,6 @@ export const HEALTH_PARTS = [
   "noCitation",
 ] as const;
 export type HealthPart = (typeof HEALTH_PARTS)[number];
-
-/** Whether a sentence holds a figure, read once while its words stay the same: the health is counted again after every change. */
-const holdsFiguresOnce = memoized(20_000, (words: string) => words, holdsFigures);
 
 /**
  * Blocks whose text isn't counted: a table's header cell among them, which names its column or
@@ -167,6 +155,8 @@ export interface SentencePlace {
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
+  /** The last check left it out, having found nothing to check in it (#4278). */
+  skippedByCheck?: boolean;
 }
 
 const inBlocks = (
@@ -216,107 +206,21 @@ const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
   return holds;
 };
 
-/** A paragraph's sentence a check reads, its places counted from the paragraph's own position. */
-interface ParagraphSentence {
-  from: number;
-  to: number;
-  text: string;
-  cited: { attributes: CitationAttributes; at: number; pos: number }[];
-  hasFigures: boolean;
-  key: string;
-  occurrence: number;
-}
-
-/**
- * Each paragraph's sentences, read once while the paragraph stays the same: the health is counted
- * again after every change, and a synced change keeps every paragraph it didn't reach (#3943).
- */
-const paragraphSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
-const workbookCellSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
-
-function readParagraphSentences(
-  paragraph: ProseMirrorNode,
-  inWorkbookCell: boolean,
-): readonly ParagraphSentence[] {
-  const pieces: InlineTextPiece[] = [];
-  const waitingProposals: WaitingProposalRange[] = [];
-  const citations: { attributes: CitationAttributes; at: number; pos: number }[] = [];
-  const figures: { from: number; to: number }[] = [];
-  let projectedAt = 0;
-  paragraph.forEach((child, offset) => {
-    const from = 1 + offset;
-    const to = from + child.nodeSize;
-    const change = changeOf(child);
-    if (change === "removed") return;
-    if (change === "waiting") waitingProposals.push({ from, to });
-    if (child.isText) {
-      const words = child.text ?? "";
-      pieces.push({ kind: "text", text: words, from, to });
-      projectedAt += words.length;
-      return;
-    }
-    const type = child.type.name;
-    if (type === CITATION_NODE) {
-      citations.push({ attributes: child.attrs as CitationAttributes, at: projectedAt, pos: from });
-      pieces.push({ kind: "citation", from, to });
-      return;
-    }
-    if (type === "hardBreak") {
-      pieces.push({ kind: "break", from, to });
-      projectedAt += 1;
-      return;
-    }
-    if (type === CALCULATED_FIGURE_NODE) figures.push({ from, to });
-    const piece = atomPiece(type, child.attrs, { from, to });
-    pieces.push(piece);
-    projectedAt += (piece.shown ?? INLINE_NODE).length;
-  });
-  const frame = claimSentenceFrame(pieces, { waitingProposals, workbookCell: inWorkbookCell });
-  return checkableSentenceSpans(frame).flatMap((span) => {
-    const cited = citations.filter((each) => each.pos >= span.from && each.pos < span.extent);
-    // As the core reads it: a sentence that only names its source is no check's (#3093).
-    if (
-      onlyNamesItsSource(
-        span.text,
-        cited.map((each) => each.attributes),
-      )
-    )
-      return [];
-    const hasFigures =
-      figures.some((figure) => figure.from >= span.from && figure.to <= span.to) ||
-      holdsFiguresOnce(span.text);
-    return [
-      {
-        from: span.from,
-        to: span.extent,
-        text: span.text,
-        cited,
-        hasFigures,
-        key: sentenceKey(span.text),
-        occurrence: span.occurrence,
-      },
-    ];
-  });
-}
-
-export function sentencesOf(
-  paragraph: ProseMirrorNode,
-  fallbackToWorkbookCells = false,
-): readonly ParagraphSentence[] {
-  const cache = fallbackToWorkbookCells ? workbookCellSentences : paragraphSentences;
-  const known = cache.get(paragraph);
-  if (known) return known;
-  const read = readParagraphSentences(paragraph, fallbackToWorkbookCells);
-  cache.set(paragraph, read);
-  return read;
-}
-
+/** Hears each sentence a check reads, a footnote's where its number stands, and each Analysis's table. */
 function eachSentence(
   doc: ProseMirrorNode,
-  input: SentenceInput,
-  visit: (place: SentencePlace) => void,
-  visitTable?: (table: ProseMirrorNode, pos: number) => void,
+  given: SentenceInput,
+  hear: (place: SentencePlace) => void,
+  hearTable?: (table: ProseMirrorNode, pos: number) => void,
 ): void {
+  const input = { ...given, claims: given.claims.filter((claim) => !claim.footnote) };
+  const heard: { at: number; hear(): void }[] = [];
+  const visit = (place: SentencePlace) => {
+    heard.push({ at: place.from, hear: () => hear(place) });
+  };
+  const visitTable = (table: ProseMirrorNode, at: number) => {
+    heard.push({ at, hear: () => hearTable?.(table, at) });
+  };
   const disjointClaims = claimsDisjoint(input.claims);
   const skipped = skippedOn(doc, input.skipped ?? []);
   const uncheckedBlocks = input.uncheckedBlocks ?? new Set<string>();
@@ -372,7 +276,7 @@ function eachSentence(
       readTableBinding(node.attrs[ANALYSIS_TABLE_ATTRIBUTE]) &&
       (input.tableKept?.(node) ?? true)
     ) {
-      visitTable?.(node, pos);
+      visitTable(node, pos);
       return;
     }
     if (workbook) {
@@ -603,6 +507,12 @@ function eachSentence(
   doc.forEach((child, offset) => {
     walk(child, offset, child.attrs[BLOCK_ID_ATTRIBUTE], false, null);
   });
+  const noted = given.claims.filter((claim) => claim.footnote);
+  footnotePlaces(doc, input, noted, skipped, (pos, node) =>
+    inBlocks(doc, pos, node, uncheckedBlocks),
+  ).forEach(visit);
+  heard.sort((a, b) => a.at - b.at);
+  for (const each of heard) each.hear();
 }
 
 export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHealth {

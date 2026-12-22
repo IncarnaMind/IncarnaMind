@@ -5,6 +5,7 @@
  */
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { FOOTNOTE_NODE } from "../../../core/api";
 import { rowResultStands, rowSkipKey } from "../../../shared/rowResults";
 import type { ShownClaim } from "./claimChecks";
 import { claimOverlapping, claimsWithin } from "./claimLookup";
@@ -35,6 +36,7 @@ function rowNodeAt(
   at: number,
 ): { row: ProseMirrorNode; cell: ProseMirrorNode } | null {
   const place = doc.resolve(Math.min(at, doc.content.size));
+  if (place.parent.type.name === FOOTNOTE_NODE) return null;
   for (let depth = place.depth - 1; depth > 0; depth--) {
     if (place.node(depth).type.name === "tableRow") {
       if (isTextBox(place.node(depth - 1))) return null;

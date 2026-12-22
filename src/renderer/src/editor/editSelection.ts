@@ -5,7 +5,7 @@
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
-import type { TextPlace } from "../../../core/api";
+import { FOOTNOTE_NODE, type TextPlace } from "../../../core/api";
 import { VisibleTextSelection } from "./myNotes";
 
 export { QUOTE_CHARACTERS, quoteOf } from "../../../shared/naming";
@@ -52,7 +52,7 @@ function readBlock(node: ProseMirrorNode, start: number, from: number, to: numbe
 
 /**
  * The text from `from` to `to` (the selection by default) as Edit with AI
- * changes it, or null: nothing but spaces is selected, or it starts or ends
+ * changes it, or a footnote's as a check reads it, or null: nothing but spaces is selected, or it starts or ends
  * outside a paragraph or heading (in a Question, in code), or an Answer
  * being written holds it.
  */
@@ -64,6 +64,19 @@ export function selectionForEdit(
   if (from >= to) return null;
   // Across lines My notes hides: its from and to are only the first part that shows.
   if (range === state.selection && state.selection instanceof VisibleTextSelection) return null;
+  const { parent: holder, pos: start, parentOffset } = state.doc.resolve(from);
+  if (holder.type.name === FOOTNOTE_NODE) {
+    const read = readBlock(holder, start - parentOffset, from, to);
+    const id: unknown = holder.attrs.id;
+    return typeof id !== "string" || read.text.trim() === ""
+      ? null
+      : {
+          from: { blockId: id, offset: read.from },
+          to: { blockId: id, offset: read.to },
+          text: read.text,
+          range: { from, to },
+        };
+  }
   const blocks: { id: string; from: number; to: number; text: string }[] = [];
   let refused = false;
   state.doc.nodesBetween(from, to, (node, pos) => {

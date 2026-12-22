@@ -202,6 +202,7 @@ import {
   waitingParts,
 } from "./claimChecks";
 import { sentenceMarks } from "./claimSentenceMarks";
+import { openFootnote } from "./footnoteSchema";
 import { LibrarySource } from "./LibrarySource";
 import {
   ConversationIdContext,
@@ -770,6 +771,12 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               if (fixable) {
                 void fixSentence(editor, mindId, doc, now);
                 done(true);
+                return;
+              }
+              if (now.footnote) {
+                const id: unknown = editor.state.doc.nodeAt(now.footnote.from)?.attrs.id;
+                if (typeof id === "string") openFootnote(editor, id);
+                done();
                 return;
               }
               // No model to rewrite it: the sentence is selected for the User's own words.
@@ -2670,7 +2677,8 @@ export function ClaimCard({
         {badge}
         {cardMenu}
         {/* A checked file's row is outlined by its first cell alone: the card says the whole row. */}
-        {(sentenceShown || row) && (
+        {/* So does a footnote's sentence, by its number. */}
+        {(sentenceShown || row || claim.footnote) && (
           <ClaimSentence sentence={sentence} marks={partsShown ? marks : []} />
         )}
         {problem && (

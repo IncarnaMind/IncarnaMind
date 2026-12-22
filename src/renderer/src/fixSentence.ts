@@ -49,7 +49,8 @@ const FOUND: ReadonlyMap<string, string> = new Map([
  * a quote), with the quote that shows it. Never a sentence nothing was found for.
  */
 export function offersFixSentence(editor: Editor, claim: ShownClaim): boolean {
-  if (claim.kind === "chart" || !editor.isEditable || misnamesFigure(claim)) return false;
+  if (claim.kind === "chart" || claim.footnote || !editor.isEditable || misnamesFigure(claim))
+    return false;
   const { state } = claim.shown;
   if (state !== "contradicted" && state !== "unsupported") return false;
   return FOUND.has(checkStateKey(editor, claim)) && fixQuoteOf(editor, claim) !== null;

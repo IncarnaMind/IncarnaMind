@@ -1,6 +1,6 @@
 import { Schema } from "@tiptap/pm/model";
 import { expect, test, vi } from "vitest";
-import { sentencesOf } from "../../src/renderer/src/editor/healthCounts";
+import { sentencesOf } from "../../src/renderer/src/editor/paragraphSentences";
 import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
 import { blockLineKey, blockTextKey } from "../../src/shared/mindCheck";
 

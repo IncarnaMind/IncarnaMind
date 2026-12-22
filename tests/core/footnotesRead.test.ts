@@ -79,6 +79,7 @@ describe("a check of a Word file with footnotes", () => {
     const { document, check } = await checked(await writeSourceFile(files, "Report.docx", report));
     expect(asked.sentences.map((text) => text.replaceAll("￼", ""))).toEqual(lines);
     const file = await countsOf(core, check, check.targetId, coast.id);
+    expect(file.health.contradicted).toHaveLength(lines.length);
     expect(file.health.toCheck).toEqual([]);
     expect(file.health.unreadPlaces).toEqual([]);
 
