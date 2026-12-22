@@ -2545,7 +2545,7 @@ export function createCitationSession(
       source.pageFrom,
       source.pageTo,
     );
-    const quote = quoteAsIn(passageUnits, written, matchingFor(source));
+    const quote = quoteAsIn(passageUnits, written, matchingFor(source), source.obsidianVault);
     const { range, requested, time, unresolved } = citedUnits(
       { ...input, quote },
       source,

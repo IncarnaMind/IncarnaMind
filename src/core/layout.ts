@@ -193,11 +193,11 @@ function parsePlace(value: unknown): DocumentPlace {
     if (!isUnit(value[key])) throw new InvalidInputError("Units count from 1.");
     place[key] = value[key];
   }
-  if (value.quote !== undefined) {
-    if (typeof value.quote !== "string" || value.quote.length > MAX_TEXT) {
+  for (const key of ["quote", "heading"] as const) {
+    if (value[key] === undefined) continue;
+    if (typeof value[key] !== "string" || value[key].length > MAX_TEXT)
       throw new InvalidInputError("A quote is text.");
-    }
-    place.quote = value.quote;
+    place[key] = value[key];
   }
   if (value.quotes !== undefined) {
     const quotes = value.quotes;

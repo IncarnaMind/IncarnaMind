@@ -40,6 +40,7 @@ export function apiDocuments(
   | "readScannedText"
   | "readScannedQuote"
   | "readableQuote"
+  | "resolveVaultLinks"
 > {
   const {
     addDocuments,
@@ -222,5 +223,7 @@ export function apiDocuments(
     readScannedText: async (id) => documents.readScannedText(id),
     readScannedQuote: async (input) => documents.readScannedQuote(parseQuoted(input)),
     readableQuote: async (input) => documents.readableQuote(parseQuoted(input), true),
+    resolveVaultLinks: async (id, requests) =>
+      documents.resolveVaultLinks(parseDocumentId(id), requests),
   };
 }

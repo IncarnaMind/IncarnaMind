@@ -25,7 +25,9 @@ import type {
   DocumentText,
   DocumentVersionText,
   EvidenceSearchResult,
+  ResolvedVaultLink,
   TranscriptSpeakers,
+  VaultLinkRequest,
 } from "./documents";
 import type {
   SearchEvidenceOptions,
@@ -185,6 +187,11 @@ export interface DocumentsCoreApi {
    * Null when the quote isn't in the Units it cites, which leaves the quote as it is.
    */
   readableQuote(input: ScannedQuoteInput): Promise<string | null>;
+  /** Resolves Obsidian `[[...]]` / `![[...]]` links inside a vault Markdown Document (#576). */
+  resolveVaultLinks(
+    documentId: string,
+    requests: readonly VaultLinkRequest[],
+  ): Promise<ResolvedVaultLink[]>;
   /** The built-in text recognition model's download state (#397). */
   getTextRecognitionModel(): Promise<EmbeddingModelStatus>;
   /**
@@ -630,6 +637,7 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   readScannedText: true,
   readScannedQuote: true,
   readableQuote: true,
+  resolveVaultLinks: true,
   getTextRecognitionModel: true,
   downloadTextRecognitionModel: true,
   previewLinkedFolder: true,

@@ -344,7 +344,7 @@ export function createCiting(documents: CitingDocuments): Citing {
           ? nearPassage(units, source.text, at)
           : undefined;
       const matching = { ...matchingFor(source), near };
-      const quote = quoteAsIn(units, cleanQuote(given), matching);
+      const quote = quoteAsIn(units, cleanQuote(given), matching, source.obsidianVault);
       let range: PageRange | null =
         hasUnits && quote !== "" ? (near ? own : locateQuote(units, quote, matching)) : null;
       if (!range && hasUnits && quote !== "" && at) {

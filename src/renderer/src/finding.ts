@@ -6,6 +6,7 @@ import type { ObjectKind, ObjectRef, Translate } from "./objects";
 export interface FoundObject {
   ref: ObjectRef;
   name: string;
+  aliases?: readonly string[];
   /** What it is, and where: "Mind · Acme acquisition". */
   meta: string;
   icon(className: string): ReactNode;

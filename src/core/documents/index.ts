@@ -111,7 +111,6 @@ import {
   isLegacyCopy,
   nameFromPath,
   openFile,
-  openImageBeside,
   pathIn,
   relativePath,
   type StatIdentity,
@@ -128,6 +127,9 @@ import {
   stillReadingLineOfPages,
   withNoText,
 } from "./notRead";
+import { createVaultLinkResolver } from "./obsidianLinks";
+import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
+import { openDocumentPicture } from "./obsidianVaultImages";
 import { createPassageIndex } from "./passageIndex";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -320,7 +322,7 @@ const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   embedding_model, embedding_model_b, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
-  file_created_ns, file_properties, speakers, text_encoding, created_at,
+  file_created_ns, file_properties, speakers, text_encoding, vault_root, aliases, created_at,
   updated_at`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
@@ -502,6 +504,8 @@ export interface CitationSource {
   citedBy: string | null;
   /** Set when the Document is a snapshot of a Mind (#335): when the version quoted was taken. */
   yourNoteAt: string | null;
+  /** True when the Document is a Markdown note inside an Obsidian vault (#576). */
+  obsidianVault?: boolean;
 }
 
 /**
@@ -553,6 +557,8 @@ export interface DocumentsOptions {
   emitStatus(document: Document, unchanged?: boolean): void;
   /** Pushes the "documents.moved" event. */
   emitMoved(documents: Document[]): void;
+  /** Pushes the same event for notes whose Obsidian vault came or went, which stay where they are filed. */
+  emitVaultsChanged(documents: Document[]): void;
   /** Pushes the "documents.removed" event. */
   emitRemoved(documentIds: string[]): void;
   /** Pushes the "keptCitationTexts.changed" event: a Linked folder was unlinked. */
@@ -1048,29 +1054,9 @@ export function createDocuments(options: DocumentsOptions) {
   };
 
   const { index, reindexPassages } = createPassageIndex(db);
-
-  /**
-   * Indexes a Document's name, once for all its Passages, in the name's own
-   * index, whose document frequency counts Documents (#2042). Run in a
-   * transaction.
-   */
-  function indexName(id: string, name: string): void {
-    db.run("INSERT OR IGNORE INTO document_name_rows (document_id) VALUES (?)", [id]);
-    const row = db.get<{ row: number }>(
-      "SELECT row FROM document_name_rows WHERE document_id = ?",
-      [id],
-    )?.row;
-    if (row === undefined) throw new Error(`The name index has no row for Document ${id}.`);
-    db.run("DELETE FROM document_names_fts WHERE rowid = ?", [row]);
-    const keywords = keywordText(name);
-    if (keywords !== "") {
-      db.run("INSERT INTO document_names_fts (rowid, document_id, text) VALUES (?, ?, ?)", [
-        row,
-        id,
-        keywords,
-      ]);
-    }
-  }
+  const resolveVaultLinks = createVaultLinkResolver(db);
+  const indexName = (id: string, name: string, aliases?: string | null) =>
+    indexDocumentName(db, id, name, aliases);
 
   /**
    * Stores the text of a version's Units (pages, slides, sections, rows,
@@ -1280,7 +1266,7 @@ export function createDocuments(options: DocumentsOptions) {
         job.readHiddenSheets === true,
       );
       taken = result;
-      indexName(row.id, row.name);
+      indexName(row.id, row.name, row.aliases);
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a
       // sure reading replaces it. The kept Passages hold the earlier lossy reading, so mark
@@ -1544,6 +1530,7 @@ export function createDocuments(options: DocumentsOptions) {
       );
       // What the User edited, or Look up filled, stays; the rest is this version's.
       writeFileReference(db, job.documentId, result.reference, at);
+      if (row.kind === "markdown") syncVaultAliases(db, row.id);
       return { status, replaced: !unchanged };
     });
     // After the row names this version, so each quote is cited against the pages it came with.
@@ -1773,7 +1760,7 @@ export function createDocuments(options: DocumentsOptions) {
     db.transaction(() => {
       const found = find(job.documentId);
       if (!found) return;
-      indexName(found.id, found.name);
+      indexName(found.id, found.name, found.aliases);
       for (const { seq, keywords, ownKeywords } of result.passages) {
         if (!live.has(seq)) continue;
         db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
@@ -2387,9 +2374,19 @@ export function createDocuments(options: DocumentsOptions) {
         });
         if (moved.length > 0) options.emitMoved(moved);
       },
+      vaultsChanged: (ids) =>
+        options.emitVaultsChanged(
+          toDocuments(
+            db.all<DocumentRow>(
+              `SELECT ${COLUMNS} FROM documents
+               WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
+              [JSON.stringify(ids)],
+            ),
+          ),
+        ),
       renamed: (id) => {
         const row = find(id);
-        if (row) db.transaction(() => indexName(id, row.name));
+        if (row) db.transaction(() => indexName(id, row.name, row.aliases));
       },
       // Unlinked: the Units Citations point to stay, so those Citations can still be checked.
       remove: (ids, at) => removeFromIndex(ids, at, options.citedUnits?.(ids) ?? []),
@@ -3144,10 +3141,11 @@ export function createDocuments(options: DocumentsOptions) {
         your_note_mind_id: string | null;
         your_note_at: string | null;
         your_note_version_at: string | null;
+        vault_root: string | null;
       }>(
         `SELECT p.id, p.text, p.page_from, p.page_to, p.document_id, d.name, d.kind,
            coalesce(p.content_hash, d.content_hash) AS content_hash, d.deleted_at, d.not_cited,
-           d.cited_by,
+           d.cited_by, d.vault_root,
            d.your_note_mind_id, d.your_note_at,
            (SELECT dp.version_at FROM document_pages dp
             WHERE dp.document_id = d.id AND dp.content_hash = coalesce(p.content_hash, d.content_hash)
@@ -3172,6 +3170,7 @@ export function createDocuments(options: DocumentsOptions) {
         citedBy: row.cited_by,
         yourNoteAt:
           row.your_note_mind_id === null ? null : (row.your_note_version_at ?? row.your_note_at),
+        obsidianVault: row.kind === "markdown" && row.vault_root !== null,
       };
     },
 
@@ -3382,6 +3381,7 @@ export function createDocuments(options: DocumentsOptions) {
       return ranges && ranges.length > 0
         ? readableQuote(joinUnits(units).text, ranges, lines, {
             markdown: row.kind === "markdown",
+            vault: row.kind === "markdown" && row.vault_root !== null,
           })
         : null;
     },
@@ -3898,10 +3898,11 @@ export function createDocuments(options: DocumentsOptions) {
     rename(idInput: unknown, nameInput: unknown): Document {
       const id = parseId(idInput);
       const name = parseName(nameInput);
-      if (!find(id)) throw new NotFoundError({ key: "error.document.notFound" });
+      const existing = find(id);
+      if (!existing) throw new NotFoundError({ key: "error.document.notFound" });
       db.transaction(() => {
         db.run("UPDATE documents SET name = ?, updated_at = ? WHERE id = ?", [name, now(), id]);
-        indexName(id, name);
+        indexName(id, name, existing.aliases);
       });
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
@@ -4350,12 +4351,10 @@ export function createDocuments(options: DocumentsOptions) {
       } else if (row.kind !== "markdown") {
         throw new NotFoundError("Only a Markdown Document shows pictures from beside it.");
       }
-      try {
-        return await openImageBeside(row.path, path);
-      } catch (error) {
-        throw new NotFoundError("There is no such picture beside the Document.", { cause: error });
-      }
+      return openDocumentPicture(db, row, path);
     },
+
+    resolveVaultLinks,
 
     async search(query: unknown, searchOptions: unknown): Promise<PassageSearchResult[]> {
       if (typeof query !== "string") throw new InvalidInputError("The search query must be text.");

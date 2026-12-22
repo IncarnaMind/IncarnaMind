@@ -47,6 +47,7 @@ function openDocumentsStore(db: Database, dataDir: string) {
     folders: createFolders(db, now),
     emitStatus: () => {},
     emitMoved: () => {},
+    emitVaultsChanged: () => {},
     emitRemoved: () => {},
     foldersChanged: () => {},
     linkedFoldersChanged: () => {},

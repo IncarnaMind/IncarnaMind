@@ -30,11 +30,10 @@ import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } fr
  * The Note's Check in its tab strip (#3794, #3765, #2519): from the press on, a check run to its
  * end with no input moves nothing in the strip, nor its card: the Check and its Stop keep the
  * widest room they had until the User types. At a group's least width the Check is whole and the
- * shown tab keeps its title. In a group narrower than that, the strip gives way in one order
- * whatever its width: Export and the conversation's button leave, the Note's other controls give
- * up their room, then the Check gives up its word, before the tab goes under its least width; only
- * past the tab's icon and ✕ does the Check give up its start, never its end; the ⋯ and its Stop
- * stay. A row that is full only while a check runs gives up what the run would take before the
+ * shown tab keeps its title. A strip short of room gives way in one order whatever its width:
+ * Version leaves, then Export, then the Check gives up its word, before the tab goes under its
+ * least width; only past the tab's icon and ✕ do the Note's other controls give up their room, and
+ * then the Check its start, never its end; the ⋯ and its Stop stay. A row that is full only while a check runs gives up what the run would take before the
  * press, so the press moves nothing to the right of the Check, nor the card that follows it (#3765).
  * The tabs beside a resting Check take the room a run would, and give it only to a run (#3957).
  */
@@ -222,6 +221,7 @@ const besideTheCheck = (strip: Locator) =>
       export: edges('[data-testid="export-mind"]'),
       more: edges('[data-testid="page-menu"]'),
       tight: band.hasAttribute("data-tight"),
+      compact: band.hasAttribute("data-check-compact"),
       spare: Math.round(
         band.querySelector(".tab-strip-spacer")?.getBoundingClientRect().width ?? 0,
       ),
@@ -446,8 +446,8 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  test(`beside a resting Check the tabs are whole in room a run would take: a run hides one until the User types (${language}) (#3957)`, async () => {
-    test.setTimeout(180_000);
+  test(`beside a resting Check the tabs are whole in room a run would take: a run hides one until the User types (${language}) (#3957, #4163)`, async () => {
+    test.setTimeout(240_000);
     const { app, window } = await launchOwnAi();
     try {
       await setWindowSize(app, window, 1600, 900);
@@ -455,7 +455,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await newMind(window);
       await nameMind(window, "Harbour log");
       await noteToCheck(window, language);
-      const { strip, settled, started, stopped, typed, take } = runSteps(window, language);
+      const { strip, settled, started, stopped, typed, ended, take } = runSteps(window, language);
       await expect(strip.getByTestId("mind-tab")).toHaveCount(2);
       await motionSettled(window);
 
@@ -484,6 +484,14 @@ for (const language of ["en", "zh-CN"] as const) {
       for (const title of await strip.getByTestId("tab-title").all()) {
         await expect(title).toBeInViewport({ ratio: 1 });
       }
+      // The tab beside the Note's takes a press at rest, and the Note's tab the next.
+      const harbour = strip.getByTestId("mind-tab").filter({ hasText: "Harbour log" });
+      const tides = strip.getByTestId("mind-tab").filter({ hasText: words.name });
+      await pointAndClick(window, harbour);
+      await expect(harbour).toHaveAttribute("aria-selected", "true");
+      await pointAndClick(window, tides);
+      await expect(tides).toHaveAttribute("aria-selected", "true");
+      await expect.poll(settled).toEqual(rest);
 
       // A run takes that room: a tab hides, and nothing right of the Check moves.
       await started();
@@ -497,12 +505,37 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(running.version).toEqual(rest.version);
       expect(running.export).toEqual(rest.export);
       expect(running.more).toEqual(rest.more);
+      // The Note's tab stays in view, and the hidden one is in the list of all tabs.
+      await expect(tides.getByTestId("tab-title")).toBeInViewport({ ratio: 1 });
+      await pointAndClick(window, strip.getByTestId("show-all-tabs"));
+      await expect(
+        strip.getByTestId("show-all-tabs-row").filter({ hasText: "Harbour log" }),
+      ).toBeVisible();
+      await window.keyboard.press("Escape");
 
       // The room stays held after the run, then goes back to the tabs with the next typed words.
       await stopped();
       expect((await settled()).tabHidden, "held until the User types").toBe(true);
       await typed();
       await expect(strip.getByTestId("show-all-tabs")).toBeHidden();
+
+      // Through the widths where a run needs the room of a tab and of the list beside it, the
+      // Check keeps its word at rest and in the run, and the press moves nothing to its right.
+      for (const past of [12, 24, 36, 48]) {
+        await take(lo + past);
+        await motionSettled(window);
+        const before = await settled();
+        const about = `${lo + past} px taken: ${JSON.stringify(before)}`;
+        expect(before.compact, about).toBe(false);
+        await started();
+        const pressed = await settled();
+        expect(pressed.compact, about).toBe(false);
+        expect(pressed.checkEnd, about).toBe(before.checkEnd);
+        expect(pressed.version, about).toEqual(before.version);
+        expect(pressed.export, about).toEqual(before.export);
+        expect(pressed.more, about).toEqual(before.more);
+        await ended();
+      }
     } finally {
       await app.close();
     }
@@ -558,8 +591,9 @@ for (const language of ["en", "zh-CN"] as const) {
             // The Check gave up its word before the tab went under its least width.
             expect(strip.compact, about).toBe(true);
           }
-          // Export leaves the row only once the Check has given up its word.
-          if (!strip.exportShown) expect(strip.compact, about).toBe(true);
+          // The Check gives up its word only once Version and Export have left the row (#4163).
+          if (strip.compact) expect(strip.exportShown, about).toBe(false);
+          if (!strip.exportShown) expect(strip.versionShown, about).toBe(false);
           // The Note's other controls give up their room, and then the Check its start, only past
           // the tab's icon and ✕, and only once the Check has given up its word.
           if (strip.othersCut || strip.checkCut) {
@@ -582,8 +616,16 @@ for (const language of ["en", "zh-CN"] as const) {
           expect(strip.close?.right ?? 0, about).toBeLessThanOrEqual((strip.plus?.left ?? 0) + 0.5);
         }
       };
-      for (const width of [1400, 1250, 1100]) {
+      // Three groups merge rather than squeeze: with Windows' window buttons over the last one's
+      // strip, that much sooner (#4163).
+      const buttons = await groups
+        .last()
+        .getByTestId("tab-strip")
+        .evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingRight) - 4);
+      const narrowest = 1100 + Math.ceil(buttons);
+      for (const width of [1400, 1250, narrowest]) {
         await setWindowSize(app, window, width, 900);
+        await expect(groups).toHaveCount(3);
         await motionSettled(window);
         // Once the strips have fitted the new width.
         await expect(async () => holds(await stripsNow(window), width)).toPass();
@@ -597,7 +639,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await motionSettled(window);
       await expect(async () => {
         const running = await stripsNow(window);
-        holds(running, 1100);
+        holds(running, narrowest);
         for (const [at, strip] of running.entries()) {
           const about = `running, strip ${at + 1}: ${JSON.stringify(strip)}`;
           expect(strip.stopHit, about).toBe(true);
