@@ -1,17 +1,11 @@
 import { useCallback } from "react";
 import type { Language } from "../../core/language";
 import { gap, type MessageKey, type MessageParams, translate } from "../../shared/i18n";
-import {
-  initialLanguage,
-  langReady,
-  prepareLanguage,
-  readSettings,
-  writeSettings,
-} from "./i18nLanguage";
+import { initialLanguage, prepareLanguage, readSettings } from "./i18nLanguage";
 import { formatCount } from "./linkedFolders";
 import { useAppStore } from "./store";
 
-export { initialLanguage, langReady, prepareLanguage, readSettings, writeSettings };
+export { initialLanguage, prepareLanguage, readSettings };
 
 /** The interface language: from settings once loaded, the remembered or OS language before that. */
 export function useLanguage(): Language {

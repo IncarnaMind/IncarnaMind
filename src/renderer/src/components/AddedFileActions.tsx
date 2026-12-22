@@ -17,14 +17,15 @@ export const addedActionClass =
 const report = (error: unknown) => useAppStore.getState().reportError(error);
 
 /** The one Word file of an add; undefined with none, or several: no guess which is the draft. */
-function useAddedWordFile(ids: ReadonlySet<string>): Document | undefined {
+export function useAddedWordFile(ids: ReadonlySet<string>): Document | undefined {
   return useAppStore((state) => {
     const files = state.documents.filter((each) => ids.has(each.id) && each.kind === "docx");
     return files.length === 1 ? files[0] : undefined;
   });
 }
 
-async function checkAdded(file: Document, ids: ReadonlySet<string>): Promise<void> {
+/** Opens the file and checks it, once the files added with it are read. */
+export async function checkAdded(file: Document, ids: ReadonlySet<string>): Promise<void> {
   const item = { kind: "file", documentId: file.id } as const;
   await useAppStore.getState().openDocument({ documentId: file.id }, { as: "list", focus: true });
   if (await addedFilesRead(item, ids)) await pressCheckFrom(item);
