@@ -12,7 +12,7 @@ import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
 import { type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
-import { checkRows } from "../editor/healthCounts";
+import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
@@ -88,6 +88,7 @@ export function ItemCheckButton({
   const [retryingRead, setRetryingRead] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const autoOpenOnEnd = useRef(false);
+  const lastShown = useRef<{ row: CheckRow; place: number } | null>(null);
   const targetRef = useRef<string | null>(null);
   targetRef.current = targetId;
 
@@ -164,7 +165,12 @@ export function ItemCheckButton({
     );
   };
 
-  const runCheck = () => {
+  const health = evaluation?.health ?? null;
+  // Stopped, or some sentences left unreported: the next check goes on with those.
+  const unfinished =
+    health !== null && health.toCheck.length > health.failed.length + health.recheck.length;
+
+  const runCheck = (again = false) => {
     setOpen(false);
     autoOpenOnEnd.current = true;
     void (async () => {
@@ -173,7 +179,7 @@ export function ItemCheckButton({
         autoOpenOnEnd.current = false;
         return;
       }
-      const started = await pressCheck(item, undefined, page);
+      const started = await pressCheck(item, undefined, page, { again });
       if (useItemChecks.getState().outcomes[key]) {
         autoOpenOnEnd.current = false;
         if (cardAfterPress(item) && anchor.current) setOpen(true);
@@ -201,13 +207,12 @@ export function ItemCheckButton({
     goTo(page, quote);
   };
 
-  const health = evaluation?.health ?? null;
   const stage =
     health && !unreadable
       ? cardStageOf({
           progress,
           state: evaluation?.state ?? null,
-          wholeCheck: evaluation?.wholeCheck ?? false,
+          wholeCheck: (evaluation?.wholeCheck ?? false) && !unfinished,
           health,
           problem: problem !== null || askedFailed,
         })
@@ -220,7 +225,7 @@ export function ItemCheckButton({
             ? {
                 label: t("checks.tryAgain"),
                 testId: "file-check-try-again",
-                onClick: readProblem ? retryRead : runCheck,
+                onClick: readProblem ? retryRead : () => runCheck(),
               }
             : problem.next === "add-documents"
               ? {
@@ -260,19 +265,26 @@ export function ItemCheckButton({
           action: {
             label: t("checks.tryAgain"),
             testId: "file-check-try-again",
-            onClick: runCheck,
+            onClick: () => runCheck(),
           },
           onClose: () => setOpen(false),
         }
       : null;
   const running = progress !== null;
-  const firstOf = (places: readonly number[]) => {
-    const first = places[0];
+  const markAt = (place: number) => {
     const claim = evaluation?.claims.find(
-      (each) => first !== undefined && each.sentence.from <= first && first < each.sentence.to,
+      (each) => each.sentence.from <= place && place < each.sentence.to,
     );
-    const mark = claim && counted.find((each) => each.checkId === claim.check.id);
-    if (mark) shownAt(mark.page, mark.text);
+    return claim && counted.find((each) => each.checkId === claim.check.id);
+  };
+  const goToNext = (row: CheckRow, places: readonly number[]) => {
+    const last = lastShown.current?.row === row ? lastShown.current.place : -1;
+    const marked = places.filter((place) => markAt(place) !== undefined);
+    const next = marked.find((place) => place > last) ?? marked[0];
+    const mark = next === undefined ? undefined : markAt(next);
+    if (next === undefined || !mark) return;
+    lastShown.current = { row, place: next };
+    shownAt(mark.page, mark.text);
   };
 
   return (
@@ -301,10 +313,11 @@ export function ItemCheckButton({
             more={!running && more ? more(() => setOpen(false)) : undefined}
             rows={health && !unreadable ? checkRows(health) : []}
             neutralCount={listKind === "workbook"}
-            onRow={listKind ? null : (_row, places) => firstOf(places)}
+            onRow={listKind ? null : goToNext}
+            canGo={(places) => places.some((place) => markAt(place) !== undefined)}
             problem={cardProblem}
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
-            onAgain={!running && !cardProblem ? runCheck : null}
+            onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
           >
             {!unreadable && note}
             {!unreadable && file && file.referencesLeftOut > 0 && (
