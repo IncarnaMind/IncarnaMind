@@ -13,6 +13,7 @@ describe("what a check reads of a footnote", () => {
     "Smith, J. (2021). The economics of ferries. Harbour Press.",
     "Smith, J. (2021). The economics of ferries. J. Transport 12(3), 45–60.",
     "Smith, J. The economics of ferries. Harbour Press, 2021, p. 4.",
+    "Smith,J. The economics of ferries. Harbour Press, 2021, p. 4.",
     "Smith J., Jones K. et al. Ferries. J. Transp. 2021;12(3):45–60. doi:10.1000/ferries.",
     "Smith (2021), p. 4; Jones et al. (2022), pp. 6–8.",
     "Smith (2021) and Jones (2022).",
@@ -84,4 +85,10 @@ describe("what a check reads of a footnote", () => {
   ])("a claim beside a source: %s", (text, asked, unread) => {
     expect(read(text)).toEqual({ asked, unread });
   });
+
+  // protects=a footnote in capitals is read at once (#4978); fails_when=a long sentence in capitals beside a source hangs the check
+  test("a sentence in capitals beside a source", () => {
+    const claim = `${"THE COUNCIL APPROVED THE WORKS ON THE FERRY ".repeat(5)}in May.`;
+    expect(read(`${claim} See annex.pdf.`)).toEqual({ asked: [claim], unread: null });
+  }, 5_000);
 });

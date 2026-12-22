@@ -52,9 +52,13 @@ function saysMore(words: string): boolean {
 const isSource = (words: string): boolean =>
   (COMPLETE.test(words) || OPEN.test(words)) && !holdsFigure(words) && !saysMore(words);
 
-/** Authors a reference begins with, which the sentences are cut after: "Smith, J.", "Jones, 2021.", "张三." */
+/**
+ * Authors a reference begins with, which the sentences are cut after: "Smith, J.", "Jones, 2021.", "张三."
+ * A name starts only where no letter stands before it: else a sentence in capitals can be cut into
+ * names in more ways than can be tried, and the check hangs.
+ */
 const AUTHORS =
-  /^(?:(?:\p{Lu}[\p{L}'’.-]*|and|&|de|van|von)[\s,;]*)+(?:(?<=\p{Lu}\.)|,\s*\d{4}[a-z]?\.)$|^[\p{Script=Han}·]{2,4}(?:[,，]\s*[\p{Script=Han}·]{2,4})*\.$/u;
+  /^(?:(?:(?<![\p{L}'’.-])(?:\p{Lu}[\p{L}'’.-]*|and|de|van|von)|&)[\s,;]*)+(?:(?<=\p{Lu}\.)|,\s*\d{4}[a-z]?\.)$|^[\p{Script=Han}·]{2,4}(?:[,，]\s*[\p{Script=Han}·]{2,4})*\.$/u;
 const NAME = /^\p{Lu}[\p{L}'’-]*(?:\s+(?:\p{Lu}[\p{L}'’-]*|and|&|of|for|the))+\.$/u;
 const ACCESSED =
   /^\s*(?:last\s+)?(?:accessed|retrieved|viewed)\b|^\s*(?:访问|检索)(?:日期|时间)?/iu;
