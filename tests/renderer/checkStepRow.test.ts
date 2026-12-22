@@ -130,7 +130,7 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
       "failed",
     ],
     ["zh-CN", { state: "checking" } as NoteCheckStep, "正在核对笔记", "running"],
-    ["zh-CN", { state: "checked" } as NoteCheckStep, "核对了笔记", "done"],
+    ["zh-CN", { state: "checked" } as NoteCheckStep, "已核对笔记", "done"],
     [
       "zh-CN",
       { state: "checking", checkedBy: "Codex" } as NoteCheckStep,
@@ -140,7 +140,7 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
     [
       "zh-CN",
       { state: "checked", checkedBy: "Codex" } as NoteCheckStep,
-      "Codex 核对了笔记",
+      "Codex 已核对笔记",
       "done",
     ],
     [
