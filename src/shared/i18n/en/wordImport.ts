@@ -8,6 +8,8 @@ export const messages = {
   "wordImport.citations.changed.one": "1 stays as a footnote: its text was changed in Word.",
   "wordImport.citations.changed.other":
     "{count} stay as footnotes: their text was changed in Word.",
+  "wordImport.citations.missing.one": "1 Citation is no longer in the file.",
+  "wordImport.citations.missing.other": "{count} Citations are no longer in the file.",
   "wordImport.citations.outOfReach.one":
     "1 stays as a footnote: this note can’t use the Document it cites.",
   "wordImport.citations.outOfReach.other":

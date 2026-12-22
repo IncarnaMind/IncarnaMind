@@ -74,7 +74,7 @@ import {
   selfClosing,
   startOf,
 } from "../packagePatch/text";
-import type { WordCitationTracker } from "../wordCitationMarks";
+import type { WordCitationTracker } from "../wordCitationTracker";
 import {
   FOOTER_CONTENT_TYPE,
   FOOTER_RELATIONSHIP,
@@ -546,6 +546,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     furnitureParts: furnitureParts(base.structure.blocks, current),
   };
   const data = await writer.write(deflateRawSync, checkWellFormed);
+  await citationTracker?.readBack(data);
   citationTracker?.commit();
   if (
     writer.changedParts().length > 0 &&
