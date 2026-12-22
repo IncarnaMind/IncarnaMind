@@ -51,7 +51,12 @@ import {
 import { SidebarToggle } from "../SidebarToggle";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
-import { failedStepsOf, groupNoteSteps, liveReadRun, showInStepList } from "./groupNoteSteps";
+import {
+  groupNoteSteps,
+  liveReadRun,
+  showInStepList,
+  visibleClosedStepsOf,
+} from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
@@ -492,8 +497,12 @@ function Turn({
   // In-between AI messages are not steps in the finished step list (#3918).
   const finishedSteps = steps.filter((step) => step.kind !== "said");
   const groupedFinished = useMemo(() => (finished ? groupNoteSteps(steps) : []), [finished, steps]);
-  const failedSteps = failedStepsOf(finishedSteps);
-  const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
+  const pinnedSteps = visibleClosedStepsOf(finishedSteps);
+  const failedCallSteps = finishedSteps.filter(
+    (step) =>
+      step.kind === "call" &&
+      (pinnedSteps.includes(step) || (step.tool === "check_this_note" && step.check !== undefined)),
+  );
   const made = madeStepsOf(finishedSteps);
   const artifactCards = useTurnArtifactCards({
     turn,
@@ -673,7 +682,7 @@ function Turn({
                 {open ? (
                   <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
                 ) : (
-                  <FailedStepsList steps={failedSteps} />
+                  <FailedStepsList steps={pinnedSteps} />
                 )}
               </>
             ) : (

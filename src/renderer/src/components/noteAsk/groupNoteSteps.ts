@@ -22,8 +22,17 @@ const NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
 /** Whether a step failed or a Document could not be read (#3940); user-denied or stopped own steps are not failures. */
 export const isFailedStep = (step: NoteStep): boolean =>
   !isHiddenOwnToolReadStep(step) &&
-  (((step.kind === "call" || step.kind === "libraryIndex") && step.done === false) ||
-    (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by))));
+  (step.kind === "call" && step.check
+    ? step.check.state === "failed" || step.check.state === "unavailable"
+    : ((step.kind === "call" || step.kind === "libraryIndex") && step.done === false) ||
+      (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by))));
+
+/** Whether a whole-Note check step should stay visible outside a collapsed step list (#4138). */
+export const isPinnedCheckStep = (step: NoteStep): boolean =>
+  step.kind === "call" &&
+  step.tool === "check_this_note" &&
+  step.check !== undefined &&
+  step.check.state !== "checked";
 
 export const showInStepList = (step: NoteStep): boolean =>
   step.kind !== "said" &&
@@ -154,8 +163,25 @@ export function groupNoteSteps(steps: readonly NoteStep[]): GroupedStepRow[] {
 }
 
 /**
- * Steps that failed or Documents that could not be read, in order, so they stay visible when the
- * turn ends without opening the step list (#3940).
+ * Steps kept visible under the collapsed fold when a turn ends (#3940, #4138): failed steps,
+ * Documents that could not be read, and whole-Note check steps still running or stopped.
+ */
+export function visibleClosedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
+  const shown: NoteStep[] = [];
+  const seenFailedReads = new Set<string>();
+  for (const step of steps) {
+    if (!isFailedStep(step) && !isPinnedCheckStep(step)) continue;
+    if (step.kind === "call" && step.tool === "read_passages" && step.summary !== "") {
+      if (seenFailedReads.has(step.summary)) continue;
+      seenFailedReads.add(step.summary);
+    }
+    shown.push(step);
+  }
+  return shown;
+}
+
+/**
+ * Steps that failed or Documents that could not be read, in order (#3940).
  */
 export function failedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
   const failed: NoteStep[] = [];

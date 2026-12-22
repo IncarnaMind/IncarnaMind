@@ -424,7 +424,6 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const ended = new Promise<void>((resolve) => {
       markEnded = resolve;
     });
-    const at = new Date().toISOString();
     const narrow = target.kind === "note" ? target.narrow : undefined;
     const wholeNote = target.kind === "note" && !narrow;
     const active = {
@@ -433,7 +432,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       kind: target.kind,
       narrow: narrow !== undefined,
       mindId: target.scopeMindId,
-      at,
+      at: new Date().toISOString(),
       begun: false,
       progress: () => feedback?.currentProgress(),
       early: () => feedback?.currentEarly(),
@@ -441,6 +440,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       ended,
     };
     running.set(target.targetId, active);
+    observation.setPairing(pairing);
     const shareLease =
       target.kind === "note"
         ? narrow
@@ -744,7 +744,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               wholeNote,
               hasShare: share !== undefined,
               pairing,
-              at,
+              at: active.at,
               feedback,
               told,
               runsFor,

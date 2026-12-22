@@ -5,6 +5,7 @@ import { countUniqueReads, noteReadText } from "../../../../shared/noteRead";
 import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
 import { ChevronRightLineIcon } from "../icons";
+import { checkStepStatus, checkStepText } from "./checkStepText";
 import { type GroupedDocumentRead, type GroupedStepRow, isFailedStep } from "./groupNoteSteps";
 import { NativeChatReasoningRow } from "./NativeChatReasoningRow";
 import { NativeChatToolOutput, NativeChatToolRun } from "./NativeChatToolRun";
@@ -43,6 +44,7 @@ const COMMAND_TOOLS: ReadonlySet<AgentToolName> = new Set(["run_analysis", "calc
 /** What a row's mark says instead of the step's kind. A step not run says so in its words. */
 function stepStatus(step: NoteStep, going: boolean): StepStatus | undefined {
   if (step.kind !== "call" && step.kind !== "own" && step.kind !== "libraryIndex") return undefined;
+  if (step.kind === "call" && step.check) return checkStepStatus(step.check);
   if (step.going) return "running";
   if (!going && isFailedStep(step)) return "failed";
   if (step.stopped || (step.kind === "own" && step.by === "stopped")) return "stopped";
@@ -168,6 +170,7 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
     if (step.action.kind !== "other" || step.by !== undefined) return step.action.value;
     return ownToolText(step.action.value, going, step.failed === true, t);
   }
+  if (step.check) return checkStepText(step.check, t);
   if (!going && step.done === false) {
     const label = failedCallText(step.tool, step.summary, t);
     return step.writeProblem
@@ -319,19 +322,18 @@ export function StepLine({
   const writeProblem = failed && step.kind === "call" && step.writeProblem;
   const readBatch =
     step.kind === "call" && !failed && step.tool === "read_passages" ? step.readBatch : undefined;
+  const label = readBatch ? (
+    <ReadLabel batch={readBatch} kind={state === "done" ? "did" : "doing"} />
+  ) : writeProblem ? (
+    <span className="note-column-step-label--problem">{text}</span>
+  ) : (
+    text
+  );
   return (
     <NativeChatToolRun
       icon={icon}
       title={text}
-      label={
-        readBatch ? (
-          <ReadLabel batch={readBatch} kind={state === "done" ? "did" : "doing"} />
-        ) : writeProblem ? (
-          <span className="note-column-step-label--problem">{text}</span>
-        ) : (
-          text
-        )
-      }
+      label={label}
       preview={step.kind === "own" && step.action.kind === "other" ? step.action.value : undefined}
       duration={duration}
       state={state}
