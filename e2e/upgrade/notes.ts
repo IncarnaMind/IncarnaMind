@@ -9,6 +9,7 @@ import {
 } from "../../src/core/api";
 
 import { KEYED_MARKS, markKeyOf } from "../../src/shared/markKeys";
+import { wordLookOf } from "../../src/shared/wordLook";
 
 /** The verdicts a check of a sentence leaves, each a mark a person sees on it. */
 export const CHECK_STATES = ["supported", "unsupported", "contradicted", "not-checked"] as const;
@@ -153,6 +154,8 @@ export interface NoteRead {
   comments: { id: string; text: string; resolved: boolean }[];
   /** Blocks of other kinds than paragraphs and headings, by name: pictures, tables, changes. */
   others: Record<string, number>;
+  /** The version of the look its Word file gave it; null for a Note not made from one. */
+  wordLook: number | null;
 }
 
 const markName = (key: string): string => key.split("--")[0] ?? key;
@@ -270,6 +273,7 @@ export function readNote(state: Uint8Array): NoteRead {
     marks: [],
     comments: [],
     others: {},
+    wordLook: wordLookOf(doc)?.version ?? null,
   };
   const line: string[] = [];
   for (const block of doc.getXmlFragment("blocks").toArray()) {

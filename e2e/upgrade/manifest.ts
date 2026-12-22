@@ -7,6 +7,8 @@ import { type NoteRead, readNote } from "./notes";
 export interface CheckpointRecord {
   id: string;
   reason: string;
+  /** Whether it holds the Note as it is now. */
+  current: boolean;
   read: NoteRead | null;
 }
 
@@ -118,7 +120,11 @@ export async function takeManifest(window: Page): Promise<Manifest> {
           folderId: mind.folderId,
           state: Array.from(opened.state),
           checkpoints: checkpoints.checkpoints
-            .map((checkpoint) => ({ id: checkpoint.id, reason: checkpoint.reason }))
+            .map((checkpoint) => ({
+              id: checkpoint.id,
+              reason: checkpoint.reason,
+              current: checkpoint.id === checkpoints.current,
+            }))
             .sort((a, b) => a.id.localeCompare(b.id)),
         });
       }
@@ -211,6 +217,7 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         checkpoints: note.checkpoints.map((checkpoint) => ({
           id: checkpoint.id,
           reason: checkpoint.reason,
+          current: checkpoint.current,
           read: null,
         })),
       }))

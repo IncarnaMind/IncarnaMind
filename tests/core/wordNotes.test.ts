@@ -19,6 +19,7 @@ import {
   PAGE_BREAK_NODE,
   WORD_ATOM_NODE,
 } from "../../src/core";
+import { nodeOf } from "../../src/core/answers/blocks";
 import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
 import {
   setWordSource,
@@ -926,7 +927,7 @@ describe("page breaks", () => {
 
 describe("a Note imported before its notes were its own", () => {
   /** Makes the Note as an import before #746 made it: its notes and page breaks read-only atoms. */
-  function asImportedBefore(client: MindClient): void {
+  function asImportedBefore(client: MindClient, words?: string): void {
     client.doc.transact(() => {
       const visit = (element: Y.XmlElement) => {
         element.toArray().forEach((child, index) => {
@@ -944,7 +945,7 @@ describe("a Note imported before its notes were its own", () => {
               : "footnote";
           atom.setAttribute("kind", kind);
           atom.setAttribute("label", footnote ? "1" : "");
-          atom.setAttribute("text", footnote ? "a note" : "");
+          atom.setAttribute("text", footnote ? (words ?? plain(nodeOf(child).content)) : "");
           atom.setAttribute("source", child.getAttribute("source") as string);
           element.delete(index, 1);
           element.insert(index, [atom]);
@@ -991,6 +992,29 @@ describe("a Note imported before its notes were its own", () => {
     await opened.settled();
     const again = await exported(core, mindId);
     expect(changed(unzip(bytes), again.files)).toEqual(["word/endnotes.xml"]);
+  });
+
+  // protects=a version saved last that held the Note takes the footnotes made its own as the Note is opened, and stays the current one; one whose footnotes the file reads otherwise is left as it was saved (#5003); fails_when=opening an old Note shows a version nobody wrote, or a saved version's words change
+  test.each([
+    ["the same words", undefined, true],
+    ["other words", "Another note.", false],
+  ])("with a version saved last, whose footnotes hold %s", async (_, words, taken) => {
+    const { core, mindId, client } = await setUp(brief());
+    asImportedBefore(client, words);
+    await client.settled();
+    const saved = await core.saveCheckpoint(mindId, "accept");
+    await core.closeMind(mindId);
+
+    expect(footnotesOf(await connectToMind(core, mindId))).toHaveLength(3);
+    const { versions } = await core.listVersions({ kind: "mind", id: mindId });
+    expect(versions.map(({ id, current }) => [id, current])).toEqual(
+      taken
+        ? [[saved.id, true]]
+        : [
+            ["current", true],
+            [saved.id, false],
+          ],
+    );
   });
 
   test("whose package breaks on the Document's own words opens as it was, and the log says why without them", async () => {
