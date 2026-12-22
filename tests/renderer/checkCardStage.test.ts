@@ -15,6 +15,7 @@ import {
 import type { NoteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noteStateOf } from "../../src/renderer/src/noteState";
 import { formatDateTime } from "../../src/shared/dates";
+import { withoutTitles } from "../../src/shared/deckTitles";
 import { translate } from "../../src/shared/i18n";
 import { checkRows, countSentence, emptyHealth } from "../../src/shared/noteHealth";
 
@@ -354,30 +355,40 @@ describe("where the card says the Note's check stands", () => {
     expect(noteStateOf(counted, 0)).toBeNull();
   });
 
-  // protects=#4972: a file's titles, which most checks give no result, aren't promised as "not checked yet" while a claim waits, and a figure in a table is a claim; fails_when=the card says 3 not checked for one claim, a title and a table's figure, or nothing waits where only titles do
-  test("a title waits under not checked only where no claim does (#4972)", () => {
-    const waiting = (...lines: [text: string, inTable: boolean][]) => {
+  // protects=#4972: a deck's titles, which most checks give no result, are never counted as not checked, before its check or after, and a figure in a table is; fails_when=a checked deck says its titles are not checked, or a deck of titles alone counts nothing
+  test("a deck's titles are left out of what isn't checked (#4972)", () => {
+    const deck = (...lines: { text: string; inTable?: boolean; checked?: boolean }[]) => {
       const counted = emptyHealth();
-      lines.forEach(([text, inTable], at) => {
+      lines.forEach(({ text, inTable = false, checked = false }, at) => {
         countSentence(counted, {
           from: at,
           text,
           claim: null,
           citations: [],
           inTable,
-          state: { kind: "to-check", fresh: false, why: "none" },
+          state: checked ? { kind: "checking" } : { kind: "to-check", fresh: false, why: "none" },
         });
       });
-      return checkRows(counted).find(({ row }) => row === "toCheck")?.places;
+      const health = withoutTitles(counted);
+      return {
+        rows: checkRows(health).find(({ row }) => row === "toCheck")?.places,
+        waiting: health.toCheck,
+        said: noteStateOf(health, 0)?.notChecked,
+      };
     };
-    expect(
-      waiting(
-        ["Harbour plan", false],
-        ["The office closes on Sundays.", false],
-        ["North quay", true],
-      ),
-    ).toEqual([1, 2]);
-    expect(waiting(["Harbour plan", false], ["Tides", false])).toEqual([0, 1]);
+    const title = { text: "Harbour plan" };
+    const claim = { text: "The office closes on Sundays." };
+    expect(deck(title, claim, { text: "North quay", inTable: true })).toEqual({
+      rows: [1, 2],
+      waiting: [1, 2],
+      said: 2,
+    });
+    expect(deck(title, { ...claim, checked: true })).toEqual({
+      rows: undefined,
+      waiting: [],
+      said: 0,
+    });
+    expect(deck(title, { text: "Tides" })).toMatchObject({ rows: [0, 1], said: 2 });
   });
 
   // protects=#4863: when two sentences were checked at different times and the later one was edited since, the card shows the newest check's time (lastCheckedAt); fails_when=cardStageOf keeps the older checkedAt

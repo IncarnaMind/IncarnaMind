@@ -94,7 +94,7 @@ export function slideCheckRanges(
       const row = mark.row?.split(" · ").join(" | ");
       const found =
         (row === undefined ? null : prepared.find(row, free)) ?? prepared.find(mark.text, free);
-      if (!found || found.length === 0) continue;
+      if (!found || found.length === 0 || !free(found)) continue;
       for (const { piece: index, start, end } of found) {
         const piece = among[index] as Piece;
         taken.set(piece, [...(taken.get(piece) ?? []), { start, end }]);

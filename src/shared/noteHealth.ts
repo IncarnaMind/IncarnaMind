@@ -50,7 +50,7 @@ export interface NoteHealth {
   unsupported: number[];
   contradicted: number[];
   toCheck: number[];
-  /** The parts of it that make no claim by their words, a file's titles: most checks skip them. */
+  /** The parts of it that make no claim by their words, as a deck's titles (`deckTitles.ts`). */
   bare?: number[];
   failed: number[];
   /** The failed checks running again cannot settle: a Citation kept inside another Folder. */
@@ -342,12 +342,7 @@ export type CheckRow = (typeof CHECK_ROWS)[number];
 
 export function checkRows(health: NoteHealth): { row: CheckRow; places: readonly number[] }[] {
   const look = new Set(health.lookClaims);
-  const waiting = [...new Set(health.toCheck)].filter((pos) => !look.has(pos));
-  // A file's titles are read with its claims and most get no result: counted among what waits,
-  // the card would promise more results than its check gives (#4972).
-  const bare = new Set(health.bare);
-  const claims = waiting.filter((pos) => !bare.has(pos));
-  const distinct = claims.length > 0 ? claims : waiting;
+  const distinct = [...new Set(health.toCheck)].filter((pos) => !look.has(pos));
   const notChecked = new Set(distinct);
   // A table is counted per column not recalculated, as the badge and the table's own card count it
   // (#3212): its place stands once for each.

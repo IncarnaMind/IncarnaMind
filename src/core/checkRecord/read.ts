@@ -31,6 +31,7 @@ import {
   sentenceReasonText,
   unsupportedReasonText,
 } from "../../shared/claimReason";
+import { withoutTitles } from "../../shared/deckTitles";
 import { keptBinding } from "../../shared/figureRuns";
 import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
@@ -1015,7 +1016,7 @@ export function readRecord(sources: RecordSources): {
       );
     }
   }
-  const notChecked = checkRows(uncounted)
+  const notChecked = checkRows(verification?.slides ? withoutTitles(uncounted) : uncounted)
     .filter(({ row }) => row === "toCheck" || row === "cantCheck")
     .reduce((sum, { places }) => sum + places.length, 0);
 

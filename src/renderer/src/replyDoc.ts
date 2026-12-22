@@ -20,6 +20,7 @@ import { citationNode, type MarkJSON, type NodeJSON } from "../../shared/blockJs
 import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationState, type LiveDocument } from "../../shared/citations";
 import type { KeptMark, NoteFooting } from "../../shared/claimChecks";
+import { withoutTitles } from "../../shared/deckTitles";
 import { readMindCheck } from "../../shared/mindCheck";
 import { replyBlocks } from "../../shared/replyBlocks";
 import type { Verification } from "../../shared/verification";
@@ -206,7 +207,8 @@ export function evaluateCheck(
     ...(verification && { verification }),
     ...(headings && { headings: true }),
   });
-  const health = headings ? nothingToCite(counted) : counted;
+  const cited = headings ? nothingToCite(counted) : counted;
+  const health = verification?.slides ? withoutTitles(cited) : cited;
   return {
     health,
     state: noteStateOf(health, 0, 0, differsOf(verification)),

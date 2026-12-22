@@ -54,6 +54,47 @@ describe("where a deck's check marks its sentences (#4972)", () => {
     expect(first?.[1]).not.toBe(second?.[1]);
   });
 
+  // protects=a sentence in the speaker notes that the slide also says keeps its own result, card and place in the notes; fails_when=the notes' result marks the slide's line, which then shows two
+  test("a sentence the slide and its notes both say has each result in its own place", () => {
+    const berths = "Berth 4 handles 60 ships a year.";
+    const fares = "Fares rose 5% in 2024.";
+    const title = "Cargo grew 9% in 2023.";
+    const own = (id: string, text: string): FileCheckMark => ({
+      ...mark(id, text),
+      state: "own-view",
+      wash: null,
+    });
+    const at = slideCheckRanges(
+      outline([`${berths} ${fares}`, title]),
+      slide(shape(title), shape(berths), shape(`${fares} Ferries ran late in winter.`)),
+      [
+        mark("title", title),
+        mark("berths", berths),
+        mark("fares", fares),
+        own("berths-notes", berths),
+        own("fares-notes", fares),
+        own("title-notes", title),
+      ],
+    );
+    expect(placesOf(at)).toEqual([
+      ["title", "text"],
+      ["berths", "text"],
+      ["fares", "text"],
+      ["berths-notes", "notes"],
+      ["fares-notes", "notes"],
+      ["title-notes", "notes"],
+    ]);
+    expect([...at.text.values()].map((each) => each.map(({ check }) => check))).toEqual([
+      [{ id: "title", wash: "unsupported", of: title }],
+      [{ id: "berths", wash: "unsupported", of: berths }],
+      [{ id: "fares", wash: "unsupported", of: `${fares} Ferries ran late in winter.` }],
+    ]);
+    expect([...at.notes.values()].map((each) => each.map(({ check }) => check?.id))).toEqual([
+      ["berths-notes", "fares-notes"],
+      ["title-notes"],
+    ]);
+  });
+
   // protects=a table row's result is on its row, not on a title with the row's first word; fails_when=the row's mark goes to the text box above
   test("a table's row is marked in the table, and a text line in its box", () => {
     const at = slideCheckRanges(

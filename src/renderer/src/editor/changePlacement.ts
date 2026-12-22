@@ -65,6 +65,12 @@ export type PlacedChange =
 
 export const refused = (why: ChangeRefused): PlacedChange => ({ ok: false, why });
 
+/** Whether a result still says what its check's change corrects: one that needs a look, not its writer's own view. */
+export const changeStands = ({ kind, shown, check }: ShownClaim): boolean =>
+  kind !== "chart" &&
+  (shown.state === "contradicted" || shown.state === "unsupported") &&
+  check.unsupported?.word !== "own-view";
+
 /** Where each token of `tokens` starts in their text, and where the last ends. */
 function offsetsOf(tokens: readonly string[]): number[] {
   const offsets = [0];
@@ -87,14 +93,7 @@ const asRead = (token: string) => (WHITE.test(token) ? " " : token);
  */
 export function placeChange(state: EditorState, claim: ShownClaim): PlacedChange {
   const change = readClaimChange(claim.check.change);
-  const shown = claim.shown.state;
-  if (
-    !change ||
-    claim.kind === "chart" ||
-    (shown !== "contradicted" && shown !== "unsupported") ||
-    claim.check.unsupported?.word === "own-view"
-  )
-    return refused("none");
+  if (!change || !changeStands(claim)) return refused("none");
   const { text } = claim.sentence;
   const at = text.indexOf(change.replace);
   if (claim.check.text !== text || at < 0 || at !== text.lastIndexOf(change.replace))

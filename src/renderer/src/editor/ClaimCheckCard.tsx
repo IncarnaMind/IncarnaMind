@@ -1833,7 +1833,7 @@ export function ClaimCard({
   const folded = useQuotesFolded();
   const fileCard = useContext(FileCardContext);
   const filePlace = fileCard?.placeOf(check.id) ?? null;
-  const fileChange = fileCard && fileCardChange(fileCard, claim.check);
+  const fileChange = fileCard && fileCardChange(fileCard, claim);
   const given = change ?? fileChange;
   const changeShown = given && !checking ? changeView(claim.sentence.text, given) : null;
   const accept = change && changeShown ? onAccept : null;

@@ -1,8 +1,10 @@
 import { createContext } from "react";
-import type { ClaimChange, ClaimCheckAttributes } from "../../../core/api";
+import type { ClaimChange } from "../../../core/api";
 import { readClaimChange } from "../../../shared/claimChange";
 import type { Translate } from "../../../shared/locations";
 import type { CardAction } from "./cardActions";
+import { changeStands } from "./changePlacement";
+import type { ShownClaim } from "./claimChecks";
 
 /** What a sentence's card offers on a file, whose words it never changes (#4972). */
 export interface FileCard {
@@ -35,7 +37,9 @@ export function fileCardActions(card: FileCard, checkId: string, t: Translate): 
  * The corrected words a file's check gave, which the card only shows; none where they come from a
  * Document kept inside its Folder.
  */
-export function fileCardChange(card: FileCard, check: ClaimCheckAttributes): ClaimChange | null {
+export function fileCardChange(card: FileCard, claim: ShownClaim): ClaimChange | null {
+  if (!changeStands(claim)) return null;
+  const { check } = claim;
   const read = [check.evidence, ...(check.parts ?? []).flatMap((part) => part.evidence)];
   return read.some((each) => card.keptInside(each?.documentId ?? null) !== null)
     ? null
