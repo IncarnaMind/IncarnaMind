@@ -40,7 +40,7 @@ import {
   startWordImport,
   wordFileOf,
   wordFingerprint,
-  wordImportCounts,
+  wordImportDone,
   wordImportProgressOf,
   wordOriginOf,
 } from "../shared/wordFiles";
@@ -73,8 +73,7 @@ import {
   type WordReview,
 } from "./documents/formats/docxPackage";
 import { ExtractionError } from "./documents/formats/errors";
-import { keptWholeIn } from "./documents/formats/wordControls";
-import { readToResume } from "./documents/formats/wordResume";
+import { closedToResume, keptWholeIn } from "./documents/formats/wordControls";
 import { packageSizeError } from "./documents/formats/zip";
 import { InvalidInputError, isRecord, MindReadOnlyError, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
@@ -225,9 +224,9 @@ export function createWordImports(options: WordImportsOptions) {
   /** Each import going on, resumed ones from before their package is read: whether it wrote every Block. */
   const going = new Map<string, Promise<boolean>>();
   /** A Note's package read again, as the Note has it. */
-  const readFor = async (mindId: string, bytes: Uint8Array): Promise<WordDocument> => {
+  const readFor = async (mindId: string, bytes: Uint8Array, closedIn = keptWholeIn) => {
     const pkg = await openWordPackage(bytes);
-    return readWordDocument(pkg, await reviewOf(pkg), content.peek(mindId, keptWholeIn));
+    return readWordDocument(pkg, await reviewOf(pkg), content.peek(mindId, closedIn));
   };
   const restoreCitations = (document: WordDocument, bytes: Uint8Array, mindId: string) =>
     restoreCheckedCitations(document, bytes, db, log, {
@@ -622,14 +621,13 @@ export function createWordImports(options: WordImportsOptions) {
       for (const { mind_id: mindId, sha256 } of unfinished) {
         const resumed = (async () => {
           const bytes = await readFile(packagePath(sha256));
-          const { done, total, closed, origin } = content.peek(mindId, (blocks) => ({
-            ...wordImportCounts(blocks.doc),
-            closed: keptWholeIn(blocks),
+          const wordDoc = await readFor(mindId, bytes, closedToResume);
+          const citations = await restoreCitations(wordDoc, bytes, mindId);
+          const { structure } = wordDoc;
+          const { done, origin } = content.peek(mindId, (blocks) => ({
+            done: blocks.doc ? wordImportDone(blocks.doc) : 0,
             origin: (blocks.doc && wordOriginOf(blocks.doc)) ?? "own",
           }));
-          const wordDoc = await readToResume(bytes, closed, total);
-          const { structure } = wordDoc;
-          const citations = await restoreCitations(wordDoc, bytes, mindId);
           return start(mindId, structure, citations, origin, done);
         })();
         until(

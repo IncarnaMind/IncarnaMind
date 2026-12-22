@@ -76,7 +76,7 @@ describe("a table inside a table's cell", () => {
     const { data } = await core.exportMind(mindId, { format: "markdown" });
     const lines = new TextDecoder().decode(data).split("\n");
     expect(lines).toContain(
-      "| North pier | Open<br>Spring \\| 120<br>Summer \\| 142<br>Tolls \\| Paid on the ramp Van £4<br>Until May |",
+      "| North pier | Open<br>Spring \\| 120<br>Summer \\| 142<br>Tolls \\| Paid on the ramp Van\t£4<br>Until May |",
     );
     expect(lines).toContain("| Berths | 12 |");
   });

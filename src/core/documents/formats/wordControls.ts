@@ -1,5 +1,6 @@
 /** Content controls around whole paragraphs: which the import reads as ordinary Blocks (#4978). */
 import * as Y from "yjs";
+import { begunWithControlsClosed } from "../../../shared/wordFiles";
 import { WORD_BLOCK_NODE } from "../../api";
 import { child, elements, type XmlElement } from "./xml";
 
@@ -63,3 +64,7 @@ export function keptWholeIn(blocks: Y.XmlFragment): KeptWhole {
   visit(blocks);
   return closed;
 }
+
+/** The controls to keep closed so an import goes on by the count it began with. */
+export const closedToResume = (blocks: Y.XmlFragment): KeptWhole =>
+  blocks.doc && begunWithControlsClosed(blocks.doc) ? { has: () => true } : keptWholeIn(blocks);
