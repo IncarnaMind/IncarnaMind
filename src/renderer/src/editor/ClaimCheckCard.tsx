@@ -2676,8 +2676,7 @@ export function ClaimCard({
       <div className="claim-card-top">
         {badge}
         {cardMenu}
-        {/* A checked file's row is outlined by its first cell alone: the card says the whole row. */}
-        {/* So does a footnote's sentence, by its number. */}
+        {/* A checked file's row is outlined by its first cell alone, a footnote's sentence by its number: the card says the whole. */}
         {(sentenceShown || row || claim.footnote) && (
           <ClaimSentence sentence={sentence} marks={partsShown ? marks : []} />
         )}

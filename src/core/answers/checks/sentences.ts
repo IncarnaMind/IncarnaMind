@@ -63,13 +63,12 @@ import {
   type FigureOccurrence,
   figuresInMind,
   headingAbove,
-  notedWords,
   readAbove,
   type TableLayout,
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
-import { isFootnote } from "./footnotes";
+import { isFootnote, notedWords } from "./footnotes";
 import {
   inlinePieces,
   isInText,

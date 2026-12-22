@@ -55,7 +55,7 @@ import {
   type NoteParagraphs,
   partsFigureContext,
 } from "../calculations";
-import { holderOf, isFootnote, notedSentence } from "./footnotes";
+import { holderOf, isFootnote, notedWords } from "./footnotes";
 import { plainWords, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { splitSectionLines } from "./sectionLines";
 import { isTableCaption, type SelectedSentence, wordsOf, wordsReader } from "./sentences";
@@ -897,18 +897,6 @@ function linesAbove(block: Y.XmlElement): string[] {
       heading === undefined ? lines : index === 0 ? [...lines, heading] : [heading, ...lines],
     )
     .filter(Boolean);
-}
-
-/** The sentence a footnote is said of, a cell's with what names it; null for any other element. */
-export function notedWords(
-  element: Y.XmlElement,
-  layouts?: Map<Y.XmlElement, TableLayout>,
-): string | null {
-  const place = notedSentence(element);
-  if (!place) return null;
-  const holder = holderOf(element);
-  const words = wordsOf(holder, place.from, place.to);
-  return tableCellContext(holder, words, layouts) ?? words;
 }
 
 /** The table a node is in, whose cells say what they are by their headings, else the node. */
