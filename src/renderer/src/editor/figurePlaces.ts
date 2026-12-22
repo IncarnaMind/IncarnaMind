@@ -15,11 +15,17 @@ import { detectLanguage } from "../../../core/documents/textLanguage";
 import { readChart } from "../../../shared/charts";
 import { storedCheck } from "../../../shared/claimChecks";
 import { type FigureContext, figureContextOf, figureLanguageTag } from "../../../shared/figures";
-import { paragraphPlaces } from "./claimChecks";
+import { paragraphPlaces, readPlaces } from "./paragraphPlaces";
 
 /** How a sentence writes its numbers, as the check read it (the core's `documentFigureContext`). */
 export const sentenceFigureContext = (sentence: string): FigureContext =>
   figureContextOf(sentence, figureLanguageTag(detectLanguage(sentence.slice(0, 20_000))));
+
+/** The words of the paragraph `block`, at `pos`, between two places in the document, as checks read them. */
+export function textBetween(block: ProseMirrorNode, pos: number, from: number, to: number): string {
+  const { text, starts, ends } = readPlaces(block, pos);
+  return text.slice(starts.indexOf(from), ends.indexOf(to) + 1);
+}
 
 export interface FigurePlace {
   from: number;
@@ -48,7 +54,7 @@ export function figurePlace(doc: ProseMirrorNode, figure: CheckFigure): FigurePl
     if (
       figure.calculated
         ? atom?.type.name === CALCULATED_FIGURE_NODE && atom.attrs.id === figure.id
-        : places.text.slice(locator.from.offset, locator.to.offset) === figure.reading.chars
+        : textBetween(node, pos, from, to) === figure.reading.chars
     )
       found = { from, to };
     return false;

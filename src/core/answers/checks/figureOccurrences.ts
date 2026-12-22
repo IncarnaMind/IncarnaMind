@@ -45,8 +45,8 @@ import {
   CITATION_NODE,
   INCLUDE_IN_CONTEXT_ATTRIBUTE,
   type TextStretch,
+  WORD_CHANGE_ID,
 } from "../../api";
-import { plainText } from "../../mindText";
 import { layout, textBlocksOf } from "../../proposals/write";
 import { recordCiteSpans } from "../../recordCites/parser";
 import { nodeOf } from "../blocks";
@@ -56,15 +56,9 @@ import {
   type NoteParagraphs,
   partsFigureContext,
 } from "../calculations";
+import { plainWords, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { splitSectionLines } from "./sectionLines";
-import {
-  isTableCaption,
-  type SelectedSentence,
-  sentenceSpansIn,
-  textOf,
-  wordsOf,
-  wordsReader,
-} from "./sentences";
+import { isTableCaption, type SelectedSentence, wordsOf, wordsReader } from "./sentences";
 
 /** A scale word said of the text: "in thousands", "as millions of litres", "thousands of USD", "(bn)"; never "thousands of customers". */
 const SCALE_WORDS = new RegExp(
@@ -231,7 +225,7 @@ interface TableStructure {
 
 /** A top-level table's own grid and row metadata, built once until the table changes (#2512, #2523). */
 const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
-  const grid = gridOfTable(nodeOf(table));
+  const grid = gridOfTable(nodeOf(table), WORD_CHANGE_ID);
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
   const columns = grid.reduce((most, slots) => Math.max(most, slots.length), 0);
   // Each cell's read counts this once, not once for each cell (#2523).
@@ -270,7 +264,7 @@ function tableLayout(table: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout
   const { grid, rows, rowIndex } = tableStructureOf(table);
   const before = table.prevSibling;
   const caption =
-    before instanceof Y.XmlElement && before.nodeName !== "table" ? plainText(before) : "";
+    before instanceof Y.XmlElement && before.nodeName !== "table" ? plainWords(before) : "";
   countFigureSteps(caption.length);
   const layout: TableLayout = {
     grid,
@@ -442,9 +436,17 @@ function inSentence(
   if (sentence.element.nodeName !== "paragraph") return [];
   const table = tableContext(sentence.element, layouts);
   if (table?.place.header) return [];
-  const raw = textOf(sentence.element);
-  const parts = layout(sentence.element);
-  const spans = sentenceSpansIn(sentence.element);
+  const read = readTextOf(sentence.element);
+  const raw = read.text;
+  const placed = (start: number, end: number) => ({
+    from: { blockId: sentence.blockId, offset: read.at(start) },
+    to: { blockId: sentence.blockId, offset: end > start ? read.at(end - 1) + 1 : read.at(end) },
+  });
+  const parts = layout(sentence.element).flatMap(({ node, start: at }) => {
+    const start = read.offsetOf(at);
+    return node instanceof Y.XmlElement && start !== null ? [{ node, start }] : [];
+  });
+  const spans = sentenceSpansIn(sentence.element, read);
   // Where each sentence writes the name of a Document it cites: its number is no figure (#3093).
   // Both `spans` and `parts` are in offset order, so one cursor avoids O(spans * parts) scans.
   const named: { from: number; to: number }[] = [];
@@ -457,9 +459,7 @@ function inSentence(
     const names: unknown[] = [];
     while (partAt < parts.length && (parts[partAt]?.start ?? 0) < next) {
       const node = parts[partAt]?.node;
-      if (node instanceof Y.XmlElement && node.nodeName === CITATION_NODE) {
-        names.push(node.getAttribute("documentName"));
-      }
+      if (node?.nodeName === CITATION_NODE) names.push(node.getAttribute("documentName"));
       partAt++;
     }
     if (names.length === 0) continue;
@@ -491,15 +491,13 @@ function inSentence(
     const known = sentences.get(span);
     if (known) return known;
     countFigureSteps(span.to - span.from);
-    const words = wordsIn(span.from, span.to);
+    const stretch = placed(span.from, span.to);
+    const words = wordsIn(stretch.from.offset, stretch.to.offset);
     const found: Around = {
       span,
       key: targetHash(raw.slice(span.from, span.to)),
       context: [table?.header, words].filter(Boolean).join("\n"),
-      stretch: {
-        from: { blockId: sentence.blockId, offset: span.from },
-        to: { blockId: sentence.blockId, offset: span.to },
-      },
+      stretch,
     };
     sentences.set(span, found);
     return found;
@@ -539,7 +537,10 @@ function inSentence(
     header: table?.header ?? null,
     headerRead: table ? tableHeaderRead(table.layout, table.place, note) : null,
   })
-    .filter((reading) => reading.start >= sentence.from && reading.end <= sentence.to)
+    .filter((reading) => {
+      const { from, to } = placed(reading.start, reading.end);
+      return from.offset >= sentence.from && to.offset <= sentence.to;
+    })
     .filter((reading) => !inCitation(reading.start, reading.end))
     .filter((reading) => !inNamed(reading))
     .map((reading) => {
@@ -556,21 +557,16 @@ function inSentence(
           reading.end - span.from,
           reading.chars,
         ]),
-        locator: {
-          kind: "text",
-          from: { blockId: sentence.blockId, offset: reading.start },
-          to: { blockId: sentence.blockId, offset: reading.end },
-        },
+        locator: { kind: "text", ...placed(reading.start, reading.end) },
         reading,
         calculated: null,
       };
     });
   for (const { node, start } of parts) {
     if (
-      !(node instanceof Y.XmlElement) ||
       node.nodeName !== CALCULATED_FIGURE_NODE ||
-      start < sentence.from ||
-      start + 1 > sentence.to
+      read.at(start) < sentence.from ||
+      read.at(start) + 1 > sentence.to
     )
       continue;
     const calculated = readCalculatedFigureAttributes(node.getAttributes());
@@ -590,11 +586,7 @@ function inSentence(
       context,
       ...(analysisRecord && { analysisRecord }),
       id: calculated.id,
-      locator: {
-        kind: "text",
-        from: { blockId: sentence.blockId, offset: start },
-        to: { blockId: sentence.blockId, offset: start + 1 },
-      },
+      locator: { kind: "text", ...placed(start, start + 1) },
       reading: { ...reading, start, end: start + 1 },
       calculated,
     });
@@ -615,7 +607,7 @@ function topBlockOf(node: Y.XmlElement): Y.XmlElement {
 export function headingAbove(node: Y.XmlElement): { heading?: string } {
   for (let at = topBlockOf(node).prevSibling; at; at = at.prevSibling)
     if (at instanceof Y.XmlElement && at.nodeName === "heading") {
-      const words = plainText(at).trim();
+      const words = plainWords(at).trim();
       return words ? { heading: words.slice(0, 200) } : {};
     }
   return {};
@@ -627,12 +619,12 @@ const ABOVE_CHARACTERS = 2000;
 /** A Block's words, a list's items and a quote's paragraphs each on a line of their own. */
 const blockWords = perBlockText((block: Y.XmlElement): string => {
   const lines = textBlocksOf(block)
-    .map(({ element }) => plainText(element).trim())
+    .map(({ element }) => plainWords(element).trim())
     .filter(Boolean);
-  return lines.length > 0 ? lines.join("\n") : plainText(block).trim();
+  return lines.length > 0 ? lines.join("\n") : plainWords(block).trim();
 });
 
-const headingWords = perBlockText((heading: Y.XmlElement) => plainText(heading).trim());
+const headingWords = perBlockText((heading: Y.XmlElement) => plainWords(heading).trim());
 
 /** A section above a Block: its heading, and its lines that are said of the Block, nearest first. */
 interface SectionAbove {
@@ -884,7 +876,7 @@ export function framesAbove(node: Y.XmlElement): string[] {
         if (!inOwn) keep();
         inOwn = false;
         under = level;
-        if (!leftOut(at)) frames.push(plainText(at).trim());
+        if (!leftOut(at)) frames.push(plainWords(at).trim());
       }
       pending = [];
       continue;
@@ -941,7 +933,7 @@ const withoutAbove = ({
 function unitLinesOf(block: Y.XmlElement): string[] {
   const lines = new Set<string>();
   const said = (at: Y.XmlElement) => {
-    if (saysOfText(at)) lines.add(plainText(at).trim());
+    if (saysOfText(at)) lines.add(plainWords(at).trim());
   };
   said(block);
   let under = Number.POSITIVE_INFINITY;
@@ -956,7 +948,7 @@ function unitLinesOf(block: Y.XmlElement): string[] {
     const level = Number(at.getAttribute("level")) || 1;
     if (level < under) {
       under = level;
-      lines.add(plainText(at).trim());
+      lines.add(plainWords(at).trim());
     }
   }
   for (let at = block.nextSibling; at; at = at.nextSibling) {
@@ -1309,7 +1301,7 @@ function blockKey(block: Y.XmlElement, noteKey: string): string {
   // A table's cells are read with the caption before it, which is a Block of its own.
   const before = block.prevSibling;
   return block.nodeName === "table" && before instanceof Y.XmlElement && before.nodeName !== "table"
-    ? `${noteKey}\u0000${plainText(before)}`
+    ? `${noteKey}\u0000${plainWords(before)}`
     : noteKey;
 }
 

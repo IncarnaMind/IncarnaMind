@@ -2,12 +2,8 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import { createElement } from "../../src/core/answers/blocks";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
-import {
-  everySentence,
-  markSentence,
-  textOf,
-  wordsOf,
-} from "../../src/core/answers/checks/sentences";
+import { textOf } from "../../src/core/answers/checks/readText";
+import { everySentence, markSentence, wordsOf } from "../../src/core/answers/checks/sentences";
 import { type AnswerDocuments, createCitationSession } from "../../src/core/answers/citations";
 import { figureCitations } from "../../src/core/answers/citedVersions";
 import type {

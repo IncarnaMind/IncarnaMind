@@ -26,7 +26,7 @@ import {
   WORD_ATOM_NODE,
   WORD_LOOK_ATTRIBUTE,
 } from "../../src/core";
-import { readWordStructure } from "../../src/core/documents/formats/docxImport";
+import { readWordDocument, readWordStructure } from "../../src/core/documents/formats/docxImport";
 import { WORD_LOOK_VERSION } from "../../src/core/documents/formats/docxLook";
 import { openWordPackage, reviewOf } from "../../src/core/documents/formats/docxPackage";
 import { wordLookOf } from "../../src/shared/wordLook";
@@ -40,6 +40,9 @@ import { drawnParagraphs, wordFixtures } from "../helpers/wordLookResolved";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const FIXTURES = join(__dirname, "../fixtures/word-look");
+/** Every content control as one Block, as version 4 had them (#4978). */
+const CONTROLS_CLOSED = new Set(Array.from({ length: 1_000 }, (_, index) => `w:sdt#${index}`));
+
 const MARK_TYPES: readonly string[] = [TEXT_COLOR_MARK, SUPERSCRIPT_MARK, SUBSCRIPT_MARK];
 
 describe("a Word file's direct formatting is the paragraph's format and the text's marks", () => {
@@ -59,7 +62,7 @@ describe("a Word file's direct formatting is the paragraph's format and the text
       const was = before[name];
       if (was === undefined) continue;
       const pkg = await openWordPackage(bytes);
-      const structure = await readWordStructure(pkg, await reviewOf(pkg));
+      const { structure } = await readWordDocument(pkg, await reviewOf(pkg), CONTROLS_CLOSED);
       for (const block of structure.blocks) count(block);
       const now = drawnParagraphs(structure.blocks, structure.look).split(" ");
       const differs = was.split(" ").findIndex((hash, index) => hash !== now[index]);
