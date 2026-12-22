@@ -247,9 +247,9 @@ export function wordImportDone(doc: Y.Doc): number {
   return isRecord(progress) && typeof progress.done === "number" ? progress.done : 0;
 }
 
-/** Whether an import wrote Blocks before content controls opened, counting each control as one (#4978). */
+/** Whether an import began before content controls opened, counting each control as one Block (#4978). */
 export const begunWithControlsClosed = (doc: Y.Doc): boolean =>
-  wordImportDone(doc) > 0 && wordMap(doc).get("controls") !== "open";
+  wordMap(doc).get("controls") !== "open";
 
 export function wordSourceOf(doc: Y.Doc, nodeId: string): WordSource | null {
   const source = sourcesMap(doc).get(nodeId);
