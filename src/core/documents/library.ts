@@ -71,9 +71,9 @@ import {
   type StatIdentity,
   statFile,
   unknownKindReason,
-  walk,
 } from "./files";
 import { createFolderAccess } from "./folderAccess";
+import { walk } from "./folderWalk";
 import {
   canOpen,
   closeInSize,
