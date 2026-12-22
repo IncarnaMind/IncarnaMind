@@ -1,4 +1,5 @@
 import { EditorContent } from "@tiptap/react";
+import type { ReactNode } from "react";
 import { useReadAgentsToAsk } from "../askYourAi";
 import { AskAgentAllButton, useAskAll } from "../editor/AskAgentAll";
 import { MindIdContext } from "../editor/mindContext";
@@ -13,11 +14,14 @@ export function FileAskAll({
   file,
   place,
   neutralCount = false,
+  second = null,
   onAsked,
 }: {
   file: FileCheckView;
   place: CheckPlace;
   neutralCount?: boolean;
+  /** The card's other action, after Ask. */
+  second?: ReactNode;
   onAsked(): void;
 }) {
   const { editor, targetId } = useCheckEditor(file, place, true);
@@ -30,17 +34,20 @@ export function FileAskAll({
       <div hidden>
         <EditorContent editor={editor} />
       </div>
-      {ask && (
+      {(ask || second) && (
         <div className="check-card-actions">
-          <AskAgentAllButton
-            editor={editor}
-            mindId={mindId}
-            ask={ask}
-            primary
-            disabled={false}
-            neutralCount={neutralCount}
-            onAsked={onAsked}
-          />
+          {ask && (
+            <AskAgentAllButton
+              editor={editor}
+              mindId={mindId}
+              ask={ask}
+              primary
+              disabled={false}
+              neutralCount={neutralCount}
+              onAsked={onAsked}
+            />
+          )}
+          {second}
         </div>
       )}
     </MindIdContext.Provider>

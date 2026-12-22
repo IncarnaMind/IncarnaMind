@@ -90,12 +90,13 @@ export const fileMetadataChanged = (
 /**
  * Whether a file's modified time moved from the one the app knew: a Citation's card says the day
  * its Document changed from it, so the window hears of the move. A time first learnt, as for a
- * Document an older version of the app added, isn't a move.
+ * Document an older version of the app added, isn't a move, and neither is less than a millisecond:
+ * no Document's time says more, and migration 0205 moves it by that to have a file looked at again.
  */
 export const fileTimeMoved = (
   row: { file_mtime_ms: number | null },
   file: { mtimeMs: number },
-): boolean => row.file_mtime_ms !== null && row.file_mtime_ms !== file.mtimeMs;
+): boolean => row.file_mtime_ms !== null && Math.abs(row.file_mtime_ms - file.mtimeMs) >= 1;
 
 /** What one pass over the Linked folders looks at. */
 export interface PassRequest {

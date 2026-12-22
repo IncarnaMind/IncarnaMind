@@ -37,7 +37,6 @@ import {
   figureCheckShown,
   foundElsewhere,
   judgedShown,
-  type KeptMark,
   type NoteFooting,
   readClaimCheck,
   sameJudgedWith,
@@ -54,6 +53,7 @@ import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
 import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCheckAttrs";
+import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
 import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
 
 /** The room a sentence's check mark takes at the end of its sentence when the Mind's margin folds. */
@@ -529,7 +529,7 @@ interface ClaimState {
   context: ClaimContext;
   claims: readonly ShownClaim[];
   /** The marks the User keeps as their own view (#1111), at their places. */
-  kept: readonly KeptMark[];
+  kept: readonly KeptPlace[];
   /** Whether the Mind's margin has folded and each mark sits in the text (see `setClaimInline`). */
   inline: boolean;
   /** Each mark's own width, by its check's id, for the room it takes at its sentence's end. */
@@ -591,7 +591,7 @@ interface Reading {
   /** Whether it read the rest of the Note, as an `Id.` or `supra` does: any change may move that. */
   readNote: boolean;
   /** Null for a sentence that only names its source, which no check reads (#3093). */
-  shown: Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | "kept" | null;
+  shown: Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown | null;
 }
 
 /**
@@ -694,7 +694,7 @@ function shownClaim(
   context: ClaimContext,
   note: ReturnType<typeof noteOf>,
   onRead: () => void,
-): Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | "kept" {
+): Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown {
   let shown = shownNow(span.check, {
     ...context,
     text: span.sentence.text,
@@ -723,7 +723,7 @@ function shownClaim(
     )
       shown = { state: "not-checked", reason: "unread" };
   }
-  if (shown.state === "kept") return "kept";
+  if (shown.state === "kept") return keptShown(span.check, shown);
   return {
     shown,
     reads: asCitedNow(withPageConfirmed(span.check), citations, span.sentence.text),
@@ -766,7 +766,7 @@ function readingOf(
   )
     return before;
   let readNote = false;
-  const prevShown = before && before.shown !== "kept" ? before.shown : null;
+  const prevShown = before && !isKept(before.shown) ? before.shown : null;
   const citations = (heldSame && prevShown?.citations) || held.map(citationAttributesOf);
   let shown = onlyNamesItsSource(span.sentence.text, citations)
     ? null
@@ -776,7 +776,7 @@ function readingOf(
   if (
     prevShown &&
     shown &&
-    shown !== "kept" &&
+    !isKept(shown) &&
     sameClaimShown(prevShown.shown, shown.shown) &&
     prevShown.reads === shown.reads &&
     prevShown.citations === shown.citations &&
@@ -794,7 +794,7 @@ function readAllClaims(
   context: ClaimContext,
 ): Pick<ClaimState, "claims" | "kept" | "hasReadNote"> {
   const claims: ShownClaim[] = [];
-  const kept: KeptMark[] = [];
+  const kept: KeptPlace[] = [];
   const note = noteOf(doc);
   let hasReadNote = false;
   doc.descendants((block, pos) => {
@@ -813,7 +813,7 @@ function readAllClaims(
           },
         };
         const shown = shownClaim(doc, span, [], context, note, () => undefined);
-        if (shown === "kept") kept.push({ from: span.from, to: span.to, text: span.sentence.text });
+        if (isKept(shown)) kept.push(keptPlace(span, shown));
         else claims.push({ ...span, ...shown });
       }
       return false;
@@ -832,8 +832,7 @@ function readAllClaims(
       };
       const reading = readingOf(doc, span, context, note, entry.citations);
       if (reading.readNote) hasReadNote = true;
-      if (reading.shown === "kept")
-        kept.push({ from: span.from, to: span.to, text: span.sentence.text });
+      if (isKept(reading.shown)) kept.push(keptPlace(span, reading.shown));
       else if (reading.shown) claims.push({ ...span, ...reading.shown });
     }
     return false;
@@ -957,7 +956,7 @@ function shiftClaim(claim: ShownClaim, by: number): ShownClaim {
       };
 }
 
-function shiftKept(kept: KeptMark, by: number): KeptMark {
+function shiftKept(kept: KeptPlace, by: number): KeptPlace {
   return by === 0 ? kept : { ...kept, from: kept.from + by, to: kept.to + by };
 }
 
@@ -975,7 +974,7 @@ function applyChangedBlocks(
   const doc = tr.doc;
   const note = noteOf(doc);
   const nextClaims: ShownClaim[] = [];
-  const nextKept: KeptMark[] = [];
+  const nextKept: KeptPlace[] = [];
   const nextClaimDecorations: ClaimDecoration[] = [];
   let hasReadNote = false;
   let sameChecks = true;
@@ -1048,8 +1047,8 @@ function applyChangedBlocks(
       };
       const reading = readingOf(doc, span, context, note, entry.citations);
       if (reading.readNote) hasReadNote = true;
-      if (reading.shown === "kept") {
-        nextKept.push({ from: span.from, to: span.to, text: span.sentence.text });
+      if (isKept(reading.shown)) {
+        nextKept.push(keptPlace(span, reading.shown));
       } else if (reading.shown) {
         const entryClaim: ShownClaim = { ...span, ...reading.shown };
         nextClaims.push(entryClaim);
@@ -1351,7 +1350,7 @@ export function figureShownIn(
   );
 }
 
-const NONE_KEPT: readonly KeptMark[] = [];
+const NONE_KEPT: readonly KeptPlace[] = [];
 const EMPTY_CHECKS_TOKEN: object = {};
 
 /** Stable identity token while every claim's `check` and `shown` remain unchanged (#3943). */
@@ -1360,7 +1359,7 @@ export function claimChecksToken(state: EditorState): object {
 }
 
 /** The marks the User keeps as their own view, at their places: not counted. */
-export function keptSpans(state: EditorState): readonly KeptMark[] {
+export function keptSpans(state: EditorState): readonly KeptPlace[] {
   return claimsKey.getState(state)?.kept ?? NONE_KEPT;
 }
 

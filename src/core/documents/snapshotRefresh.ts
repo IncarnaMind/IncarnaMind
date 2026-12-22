@@ -205,25 +205,28 @@ export async function refreshDocumentSnapshot(
     file_created_ns: string | null;
   }>("SELECT file_device, file_number, file_created_ns FROM documents WHERE id = ?", [id]);
   const fileStatusChanged = current.file_status !== "available";
-  if (
-    current.size !== read.size ||
-    current.file_mtime_ms !== read.mtimeMs ||
-    fileStatusChanged ||
-    stored?.file_device !== (read.identity?.device ?? null) ||
-    stored?.file_number !== (read.identity?.number ?? null) ||
-    stored?.file_created_ns !== (read.identity?.createdNs ?? null)
-  ) {
-    deps.db.run(
-      `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
-         ${IDENTITY_COLUMNS}, updated_at = ?
-       WHERE id = ?`,
-      [read.size, read.mtimeMs, ...identityValues(read.identity), deps.now(), id],
-    );
-  }
   const sameVersion = read.contentHash === current.content_hash;
+  // One write, as in the library's `checkKnown` (#4952).
+  deps.db.transaction(() => {
+    if (
+      current.size !== read.size ||
+      current.file_mtime_ms !== read.mtimeMs ||
+      fileStatusChanged ||
+      stored?.file_device !== (read.identity?.device ?? null) ||
+      stored?.file_number !== (read.identity?.number ?? null) ||
+      stored?.file_created_ns !== (read.identity?.createdNs ?? null)
+    ) {
+      deps.db.run(
+        `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
+           ${IDENTITY_COLUMNS}, updated_at = ?
+         WHERE id = ?`,
+        [read.size, read.mtimeMs, ...identityValues(read.identity), deps.now(), id],
+      );
+    }
+    if (!sameVersion) deps.scheduleObserved(id, read.contentHash, true);
+  });
   const willAnnounce = current.status !== "queued" || current.failure_reason !== null;
   if (!sameVersion) {
-    deps.scheduleObserved(id, read.contentHash, true);
     if (fileStatusChanged && !willAnnounce) deps.announce(id);
     return current.content_hash;
   }

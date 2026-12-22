@@ -95,6 +95,11 @@ export function resolveOpinions<T extends OpinionLocation>(
   });
 }
 
+export const isOpinion = (
+  opinions: readonly OpinionLocation[],
+  sentence: OpinionLocation,
+): boolean => opinions.some((each) => identity(each) === identity(sentence));
+
 export function omittedOpinions<T extends OpinionLocation>(
   current: readonly T[],
   marks: readonly OpinionOwner[],
