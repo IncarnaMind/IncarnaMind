@@ -1,8 +1,93 @@
 import * as Y from "yjs";
 import { perBlock, perElement, perNote } from "../../../shared/memo";
 import type { Verification } from "../../../shared/verification";
+import {
+  type ResolvedWorkbookBasis,
+  resolveBases,
+  resolveBasesWithActiveSkips,
+  type WorkbookBases,
+} from "../../../shared/workbookTable";
 
 const NO_RECORD = {};
+const BASIS_CACHE_SIZE = 4;
+
+/** Canonical string signature for a skip set; empty string for the common empty set. */
+export function skippedSignature(skipped: ReadonlySet<string>): string {
+  if (skipped.size === 0) return "";
+  return JSON.stringify([...skipped].sort());
+}
+
+function createBoundedBasisStore() {
+  const bySkipped = new Map<string, ResolvedWorkbookBasis>();
+  const byActive = new Map<string, ResolvedWorkbookBasis>();
+  const getOrPut = (
+    map: Map<string, ResolvedWorkbookBasis>,
+    key: string,
+    compute: () => ResolvedWorkbookBasis,
+  ): ResolvedWorkbookBasis => {
+    const hit = map.get(key);
+    if (hit) return hit;
+    const value = compute();
+    map.set(key, value);
+    if (map.size > BASIS_CACHE_SIZE) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+    return value;
+  };
+  return {
+    resolve: (bases: WorkbookBases, skipped: ReadonlySet<string>) =>
+      getOrPut(bySkipped, skippedSignature(skipped), () => resolveBases(bases, skipped)),
+    resolveActive: (bases: WorkbookBases, activeSkippedItems: ReadonlySet<string>) =>
+      getOrPut(byActive, skippedSignature(activeSkippedItems), () =>
+        resolveBasesWithActiveSkips(bases, activeSkippedItems),
+      ),
+  };
+}
+
+/** Bounded cache of resolved per-cell workbook bases for one `(blocks, verification)` (#4094, #4232). */
+export function createWorkbookBasisCache(basesOf: () => WorkbookBases) {
+  const store = createBoundedBasisStore();
+  return {
+    resolve: (skipped: ReadonlySet<string>): ResolvedWorkbookBasis =>
+      store.resolve(basesOf(), skipped),
+    resolveActive: (activeSkippedItems: ReadonlySet<string>): ResolvedWorkbookBasis =>
+      store.resolveActive(basesOf(), activeSkippedItems),
+  };
+}
+
+/**
+ * Bounded per-`NoteRead` cache for `resolveBases` and `resolveBasesWithActiveSkips` (#4232).
+ * Lives on the `NoteRead` object so any non-check edit invalidates it together with `noteReadOf`.
+ */
+export function createBasisCache(basesOf: () => WorkbookBases | undefined) {
+  const store = createBoundedBasisStore();
+  return {
+    resolve(skipped: ReadonlySet<string>): ResolvedWorkbookBasis | undefined {
+      const bases = basesOf();
+      return bases ? store.resolve(bases, skipped) : undefined;
+    },
+    resolveActive(activeSkippedItems: ReadonlySet<string>): ResolvedWorkbookBasis | undefined {
+      const bases = basesOf();
+      return bases ? store.resolveActive(bases, activeSkippedItems) : undefined;
+    },
+  };
+}
+
+/** Memoizes a per-Note read keyed by boolean mode (e.g. `headings`) across check-only transactions (#4094). */
+export function cachedPerNoteByFlag<T>(
+  compute: (blocks: Y.XmlFragment, flag: boolean) => T,
+): (blocks: Y.XmlFragment, flag?: boolean) => T {
+  const perDoc = perNote((_blocks) => new Map<boolean, T>());
+  return (blocks, flag = false) => {
+    const known = perDoc(blocks);
+    const hit = known.get(flag);
+    if (hit !== undefined) return hit;
+    const value = compute(blocks, flag);
+    known.set(flag, value);
+    return value;
+  };
+}
 
 /**
  * Memoizes a read of `(blocks, verification)` across check-only transactions via `perNote`,

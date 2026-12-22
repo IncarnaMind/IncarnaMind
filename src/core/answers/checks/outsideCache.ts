@@ -1,63 +1,10 @@
 import type * as Y from "yjs";
 import { noteChangeCount } from "../../../shared/memo";
-import {
-  type ResolvedWorkbookBasis,
-  resolveBases,
-  resolveBasesWithActiveSkips,
-  type WorkbookBases,
-} from "../../../shared/workbookTable";
 import type { ClaimCheckAttributes } from "../../api";
 import type { Reader } from "./standing";
+import { createBasisCache, skippedSignature } from "./standingCache";
 
-const BASIS_CACHE_SIZE = 4;
-
-/** Canonical string signature for a skip set; empty string for the common empty set. */
-export function skippedSignature(skipped: ReadonlySet<string>): string {
-  if (skipped.size === 0) return "";
-  return JSON.stringify([...skipped].sort());
-}
-
-/**
- * Bounded per-`NoteRead` cache for `resolveBases` and `resolveBasesWithActiveSkips` (#4232).
- * Lives on the `NoteRead` object so any non-check edit invalidates it together with `noteReadOf`.
- */
-export function createBasisCache(basesOf: () => WorkbookBases | undefined) {
-  const bySkipped = new Map<string, ResolvedWorkbookBasis>();
-  const byActive = new Map<string, ResolvedWorkbookBasis>();
-  const put = (
-    map: Map<string, ResolvedWorkbookBasis>,
-    key: string,
-    value: ResolvedWorkbookBasis,
-  ) => {
-    map.set(key, value);
-    if (map.size > BASIS_CACHE_SIZE) {
-      const oldest = map.keys().next().value;
-      if (oldest !== undefined) map.delete(oldest);
-    }
-  };
-  return {
-    resolve(skipped: ReadonlySet<string>): ResolvedWorkbookBasis | undefined {
-      const bases = basesOf();
-      if (!bases) return undefined;
-      const key = skippedSignature(skipped);
-      const hit = bySkipped.get(key);
-      if (hit) return hit;
-      const value = resolveBases(bases, skipped);
-      put(bySkipped, key, value);
-      return value;
-    },
-    resolveActive(activeSkippedItems: ReadonlySet<string>): ResolvedWorkbookBasis | undefined {
-      const bases = basesOf();
-      if (!bases) return undefined;
-      const key = skippedSignature(activeSkippedItems);
-      const hit = byActive.get(key);
-      if (hit) return hit;
-      const value = resolveBasesWithActiveSkips(bases, activeSkippedItems);
-      put(byActive, key, value);
-      return value;
-    },
-  };
-}
+export { createBasisCache, skippedSignature };
 
 /**
  * Deterministic key capturing every input `readingOf` / `claimCheckShown` depends on (#4232).
