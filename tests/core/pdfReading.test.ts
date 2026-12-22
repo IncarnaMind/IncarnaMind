@@ -132,7 +132,7 @@ describe.each(["en", "zh-CN"] as const)("a PDF's pages in its check, %s", (langu
 
   // protects=#4992: a sentence that runs over a page's end is asked whole and stands on its first page, above that page's footnote, while page numbers, a running title after its first page and contents lines aren't asked, headings are; fails_when=half a sentence is asked, a footnote or a running title gets into it, a page number is asked as a claim, or a heading isn't
   test("each sentence is asked whole, and nothing that is the page's own", async () => {
-    const { files, checked, asked } = await checkedFilesCore(
+    const { core, files, checked, asked } = await checkedFilesCore(
       words.asked.join("\n\n"),
       () => "supported",
     );
@@ -146,6 +146,14 @@ describe.each(["en", "zh-CN"] as const)("a PDF's pages in its check, %s", (langu
     expect(whole).toBeDefined();
     expect(made?.pages[id]).toBe(2);
     const text = block instanceof Y.XmlElement ? String(block.get(0)).replace(/<[^>]*>/gu, "") : "";
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    await core.saveCheckRecord(check.targetId);
+    const csv = readdirSync(out).find((name) => name.endsWith(".csv")) ?? "";
+    const recorded = parseCsv(readFileSync(join(out, csv), "utf8")).map((row) => row[1]);
+    expect(new Set(recorded.filter((each) => each?.startsWith(words.over)))).toEqual(
+      new Set([words.asked.find((each) => each.startsWith(words.over))]),
+    );
     expect(text.slice(0, made?.overPages?.[id])).toMatch(new RegExp(`${words.onFirst}$`, "u"));
   });
 
@@ -190,6 +198,108 @@ describe.each(["en", "zh-CN"] as const)("a PDF's pages in its check, %s", (langu
     expect(shownOf(other.state, language).tone).toBe("success");
   });
 });
+
+// The test's PDF reads "…" back as "⋯".
+const packed = (text: string) => text.replace(/\s+/gu, "").replaceAll("⋯", "…");
+
+const CONTENTS = {
+  en: {
+    figures: {
+      two: ["Total revenue ........ 412", "Net income ........ 95"],
+      four: [
+        "Total revenue ........ 412",
+        "Other income ........ 18",
+        "Costs ........ 335",
+        "Net income ........ 95",
+      ],
+      heads: ["Total revenue", "Costs", "Net income"],
+      small: ["Staff ........ 3", "Ferries ........ 2", "Quays ........ 4"],
+      smallHeads: ["Quays", "Staff", "Depots", "Ferries"],
+    },
+    list: [
+      "Contents",
+      "Traffic ........ 1",
+      "Money in and out ........ 2",
+      "Works ........ 3",
+      "Staff ........ 4",
+    ],
+    heads: ["Traffic", "Income", "Works", "Staff"],
+    front: ["Harbour report", "A word from the chair", "Who we are"],
+    between: [
+      "Contents",
+      "Traffic ........ 1",
+      "Vans ........ 64",
+      "Works ........ 3",
+      "Staff ........ 4",
+    ],
+    amount: "Vans ........ 64",
+  },
+  "zh-CN": {
+    figures: {
+      two: ["营业收入……412", "净利润……95"],
+      four: ["营业收入……412", "其他收益……18", "营业成本……335", "净利润……95"],
+      heads: ["营业收入", "营业成本", "净利润"],
+      small: ["员工人数……3", "渡轮数量……2", "码头数量……4"],
+      smallHeads: ["码头数量", "员工人数", "仓库数量", "渡轮数量"],
+    },
+    list: ["目录", "客运情况……1", "收入与支出……2", "工程情况……3", "员工情况……4"],
+    heads: ["客运情况", "收入情况", "工程情况", "员工情况"],
+    front: ["港口年度报告", "主席致辞", "关于我们"],
+    between: ["目录", "客运情况……1", "货车数量……64", "工程情况……3", "员工情况……4"],
+    amount: "货车数量……64",
+  },
+} as const;
+
+describe.each(["en", "zh-CN"] as const)(
+  "a line that ends in a number after dots, %s",
+  (language) => {
+    const { figures, list, heads, front, between, amount } = CONTENTS[language];
+    const sheet = (lines: readonly string[], number?: number): PdfPage => ({
+      placed: [
+        ...lines.map((text, index) => ({ text, x: 72, y: 720 - index * 14, size: 11 })),
+        ...(number === undefined ? [] : [{ text: String(number), x: 300, y: 40, size: 9 }]),
+      ],
+    });
+    const askedOf = async (pages: readonly PdfPage[]) => {
+      const { files, checked, asked } = await checkedFilesCore("Trips rose.", () => "supported");
+      await checked(await writeSourceFile(files, "Report.pdf", buildPdf([...pages])));
+      return packed(asked.sentences.join("\n"));
+    };
+
+    // protects=#4992: a figure after dots is asked, also where its label heads a later page; fails_when=a statement's line is taken for a contents entry and left out in silence
+    test.each([
+      [
+        "two lines whose labels head the next pages",
+        figures.two,
+        figures.heads.filter((_, at) => at !== 1),
+      ],
+      ["a statement of four lines", figures.four, figures.heads],
+      ["figures small enough to be pages", figures.small, figures.smallHeads],
+    ])("a figure is asked: %s", async (_, lines, headings) => {
+      const asked = await askedOf([sheet(lines), ...headings.map((heading) => sheet([heading]))]);
+      for (const line of lines) expect(asked).toContain(packed(line));
+    });
+
+    // protects=#4992: a contents list isn't asked, by the numbers its pages print or by one shift where they print none, an entry worded otherwise than its heading included; fails_when=an entry is asked, or a figure among the entries isn't
+    test.each([
+      ["with printed page numbers", true],
+      ["without them", false],
+    ])("a contents list after a front matter isn't asked, %s", async (_, numbered) => {
+      const pagesWith = (lines: readonly string[]) => [
+        ...front.map((line) => sheet([line])),
+        sheet(lines),
+        ...heads.map((heading, index) => sheet([heading], numbered ? index + 1 : undefined)),
+      ];
+      const asked = await askedOf(pagesWith(list));
+      expect(asked).toContain(packed(list[0]));
+      for (const line of list.slice(1)) expect(asked).not.toContain(packed(line));
+
+      const withFigure = await askedOf(pagesWith(between));
+      expect(withFigure).toContain(packed(amount));
+      expect(withFigure).not.toContain(packed(between[1]));
+    });
+  },
+);
 
 describe("the pictures no check reads", () => {
   // protects=#4992: a Word file's picture large enough to hold a chart is named by the words beside it, and a small one or one shown twice isn't; fails_when=a logo is named, or a chart isn't

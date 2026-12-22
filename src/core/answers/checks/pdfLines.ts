@@ -1,14 +1,13 @@
 /**
- * What of a PDF's pages is the page's own, not the document's words (#4992): its running lines, its
- * number and the lines of its contents list, none of them asked by a check. And a sentence the page
- * ends halfway, read whole: half of one can be called wrong, or supported, for what it leaves out.
+ * What of a PDF's pages is the page's own, not the document's words (#4992): its running lines and
+ * its number, which no check asks. And a sentence the page ends halfway, read whole: half of one
+ * can be called wrong, or supported, for what it leaves out.
  */
 import { sentenceSpans } from "../../../shared/sentences";
 import { normaliseText } from "../../../shared/text";
 import { BOILERPLATE_PARAMETERS } from "../../documents/boilerplate";
 import type { PagePart } from "../../documents/extract";
 import { isPageNumber } from "../../documents/printedPages";
-import type { TableGrid } from "../../documents/tables";
 import {
   type DocumentPage,
   endsSentence,
@@ -22,12 +21,12 @@ import {
 } from "./claims";
 
 // A word the page broke at a hyphen is mended in a whole page's text, and not in one line of it.
-const squeezed = (text: string): string =>
+export const squeezed = (text: string): string =>
   normaliseText(text)
     .replace(/[\s-]+/gu, "")
     .toLowerCase();
 
-const filledLines = (text: string): string[] =>
+export const filledLines = (text: string): string[] =>
   text.split("\n").filter((line) => line.trim() !== "");
 
 function isItsNumber(line: string, page: DocumentPage, beside: string | undefined): boolean {
@@ -129,112 +128,6 @@ export function withoutPageLines(
     return lines.length > 0 ? [{ kind: "text", text: lines.join("\n") }] : [];
   });
   return [...said(head), ...body, ...said(foot)];
-}
-
-/** A line that ends in the number of a page, after dots or a space. */
-const ENTRY = /^(?<title>.*[^\s.·…⋯_—–-])(?<gap>[\s.·…⋯_—–-]+)(?<number>\d{1,4}|[ivxlc]+)$/iu;
-const LEADERS = /[.·…⋯_](?:\s*[.·…⋯_]){2}|[…⋯]/u;
-/** Between two entries of a Chinese list of contents, whose lines a page's stored text runs together. */
-const RUN_TOGETHER = /(?<=[.·…⋯_]{2}\s*\d{1,4})\s*(?=\p{Script=Han})/u;
-/** This many lines that name headings and their pages are a list of contents. */
-const SEVERAL = 3;
-
-interface Entry {
-  title: string;
-  number: string;
-  leaders: boolean;
-}
-
-function entryOf(line: string): Entry | null {
-  const found = ENTRY.exec(line.trim())?.groups;
-  if (!found?.title || !found.number || !/\p{L}/u.test(found.title)) return null;
-  return {
-    title: squeezed(found.title),
-    number: found.number.toLowerCase(),
-    leaders: LEADERS.test(found.gap ?? ""),
-  };
-}
-
-/** A heading runs over this many lines at most. */
-const TITLE_LINES = 3;
-
-/** Which of a page's lines are its list of contents: each names a heading and the page it is on. */
-export function contentsLines(pages: readonly DocumentPage[]) {
-  let known: Map<string, number[]> | null = null;
-  const titles = () => {
-    if (known) return known;
-    known = new Map();
-    for (const { page, text } of pages) {
-      const lines = filledLines(text).map(squeezed);
-      for (let at = 0; at < lines.length; at++) {
-        for (let count = 1; count <= TITLE_LINES && at + count <= lines.length; count++) {
-          const title = lines.slice(at, at + count).join("");
-          known.set(title, [...(known.get(title) ?? []), page]);
-        }
-      }
-    }
-    return known;
-  };
-  const nameOf = new Map(
-    pages.map(({ page, label }) => [page, label?.printed?.toLowerCase() ?? String(page)]),
-  );
-  return (page: number, lines: readonly string[]): boolean[] => {
-    const entries = lines.map(entryOf);
-    if (!entries.some(Boolean)) return lines.map(() => false);
-    const places = entries.map((entry) =>
-      entry ? (titles().get(entry.title) ?? []).filter((each) => each !== page) : [],
-    );
-    const shifts = new Map<number, number>();
-    entries.forEach((entry, index) => {
-      for (const shift of new Set(places[index]?.map((each) => Number(entry?.number) - each)))
-        shifts.set(shift, (shifts.get(shift) ?? 0) + 1);
-    });
-    const listed = entries.map((entry, index) =>
-      Boolean(
-        entry &&
-          places[index]?.some(
-            (each) =>
-              entry.leaders ||
-              nameOf.get(each) === entry.number ||
-              (shifts.get(Number(entry.number) - each) ?? 0) >= SEVERAL,
-          ),
-      ),
-    );
-    // One heading may be worded otherwise in the list, among many that aren't.
-    const count = listed.filter(Boolean).length;
-    if (count < SEVERAL || count * 3 < entries.filter(Boolean).length * 2) return listed;
-    const first = listed.indexOf(true) - 1;
-    const last = listed.lastIndexOf(true) + 1;
-    return entries.map((entry, index) => entry !== null && index >= first && index <= last);
-  };
-}
-
-/** `part` without its contents lines; null when it holds nothing else. */
-export function withoutContents(
-  part: ReadPart,
-  page: DocumentPage,
-  listed: ReturnType<typeof contentsLines>,
-): ReadPart | null {
-  if (page.kind !== "page") return part;
-  if (part.kind === "text") {
-    const lines = part.text.split("\n").flatMap((line) => line.split(RUN_TOGETHER));
-    const contents = listed(page.page, lines);
-    if (!contents.includes(true)) return part;
-    const text = lines.filter((_, index) => !contents[index]).join("\n");
-    return text.trim() === "" ? null : { ...part, text };
-  }
-  const { headings, rows } = part.grid;
-  const contents = listed(
-    page.page,
-    [headings, ...rows.map((row) => row.cells)].map((cells) => cells.filter(Boolean).join(" ")),
-  );
-  if (!contents.includes(true)) return part;
-  const grid: TableGrid = {
-    ...part.grid,
-    headings: contents[0] ? headings.map(() => "") : headings,
-    rows: rows.filter((_, index) => !contents[index + 1]),
-  };
-  return grid.rows.length === 0 ? null : { kind: "table", grid };
 }
 
 const FOOTNOTE = /^(?:\d{1,2}|[¹²³⁰⁴-⁹]+|[①-⑳]|[*†‡])\s*\p{L}/u;
