@@ -274,23 +274,22 @@ export function planDateAxis(input: {
   const dateAt = new Map(
     base === "days" ? [] : dates.map((date) => [place(date), date] as const).reverse(),
   );
-  const tickAt = (serial: number, format = dateFormat) => ({
+  const tickAt = (serial: number) => ({
     serial,
     pos: posForDate(serial),
-    label: displayNumber(dateAt.get(place(serial)) ?? serial, format, {
+    label: displayNumber(dateAt.get(place(serial)) ?? serial, dateFormat, {
       date1904,
       generalWidth: 11,
     }).text,
   });
   type Tick = ReturnType<typeof tickAt>;
-  // A format coarser than the step, such as `yyyy-mm` over days, names each change once, or whole
-  // dates where every label would read the same (#4925).
+  // A format coarser than the step, such as `yyyy-mm` over days, names each change once; where
+  // every label reads the same they all stay, as Excel draws them (#4925).
   const ticksAt = (serials: readonly number[]): Tick[] => {
-    const named = serials.map((serial) => tickAt(serial));
-    if (named.length > 1 && named.every((tick) => tick.label === named[0]?.label)) {
-      return serials.map((serial) => tickAt(serial, "yyyy-mm-dd"));
-    }
-    return named.filter((tick, at) => tick.label !== named[at - 1]?.label);
+    const named = serials.map(tickAt);
+    return named.every((tick) => tick.label === named[0]?.label)
+      ? named
+      : named.filter((tick, at) => tick.label !== named[at - 1]?.label);
   };
   const fits = (tick: Tick, before: Tick | undefined) =>
     !before ||

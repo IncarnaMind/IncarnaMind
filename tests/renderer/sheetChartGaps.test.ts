@@ -120,8 +120,8 @@ describe("Spreadsheet chart gaps — renderer (#4925)", () => {
     }
   });
 
-  test("daily dates under yyyy-mm never repeat 2013-01 on dateAx or catAx", () => {
-    // 1. dateAx inside a single month (Jan 1..20, 2013) -> refines to yyyy-mm-dd.
+  test("daily dates under yyyy-mm keep the file's format, and name each month once where they span several", () => {
+    // 1. dateAx inside a single month (Jan 1..20, 2013) -> all read the same, as Excel draws them.
     const janSerials = Array.from({ length: 20 }, (_, i) => 41275 + i);
     const singleMonthSvg = renderToStaticMarkup(
       createElement(OfficeChartView, {
@@ -148,8 +148,7 @@ describe("Spreadsheet chart gaps — renderer (#4925)", () => {
       .filter((t) => t.anchor === "middle" && t.y > plot1.bottom)
       .map((t) => t.text);
     expect(labels1.length).toBeGreaterThanOrEqual(3);
-    expect(new Set(labels1).size).toBe(labels1.length);
-    expect(labels1.every((l) => /^2013-01-\d{2}$/.test(l))).toBe(true);
+    expect(new Set(labels1)).toEqual(new Set(["2013-01"]));
 
     // 2. dateAx spanning Jan 15..Feb 15, 2013 under yyyy-mm -> "2013-01" once and "2013-02" once.
     const crossSerials = Array.from({ length: 32 }, (_, i) => 41289 + i);

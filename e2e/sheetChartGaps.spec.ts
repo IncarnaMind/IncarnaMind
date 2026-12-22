@@ -1,6 +1,6 @@
 /**
  * End-to-end tests for spreadsheet chart gaps (#4925):
- * - Daily dates under `yyyy-mm` show once per change (`c:catAx`) or refine to `yyyy-mm-dd` (`c:dateAx`).
+ * - Daily dates under `yyyy-mm` show once per change; inside one month they all read the same, as in Excel.
  * - Narrow charts with `tickLblSkip = 1` skip labels instead of cutting "Q1 2023" to "Q1…".
  * - Pie percentages honour `0.0%` and show alongside values when both are enabled.
  * - Blank/shorter category ranges stay empty (no position numbers).
@@ -100,7 +100,7 @@ function buildWorkbook(): Buffer {
   // Chart 1: 90 daily points under yyyy-mm (c:catAx) -> shows 2013-01, 2013-02, 2013-03 once each.
   const chart1 = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${titleXml("Daily yyyy-mm (Months)")}<c:plotArea><c:lineChart><c:grouping val="standard"/><c:ser><c:idx val="0"/><c:tx><c:v>Daily</c:v></c:tx><c:cat><c:numRef><c:f>'Daily &amp; Narrow'!$A$1:$A$90</c:f></c:numRef></c:cat><c:val><c:numRef><c:f>'Daily &amp; Narrow'!$B$1:$B$90</c:f></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:lineChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:majorGridlines/></c:valAx></c:plotArea></c:chart></c:chartSpace>`;
 
-  // Chart 2: 20 daily points inside Jan 2013 under yyyy-mm (c:dateAx) -> refines to yyyy-mm-dd.
+  // Chart 2: 20 daily points inside Jan 2013 under yyyy-mm (c:dateAx) -> every label reads 2013-01.
   const chart2 = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${titleXml("Daily yyyy-mm (One Month)")}<c:plotArea><c:lineChart><c:grouping val="standard"/><c:ser><c:idx val="0"/><c:tx><c:v>Jan</c:v></c:tx><c:cat><c:numRef><c:f>'Daily &amp; Narrow'!$A$1:$A$20</c:f></c:numRef></c:cat><c:val><c:numRef><c:f>'Daily &amp; Narrow'!$B$1:$B$20</c:f></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:lineChart><c:dateAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/></c:dateAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:majorGridlines/></c:valAx></c:plotArea></c:chart></c:chartSpace>`;
 
   // Chart 3: Narrow column chart with tickLblSkip=1 -> skips cleanly instead of "Q1…".
@@ -301,10 +301,10 @@ test("spreadsheet chart gaps: daily yyyy-mm, narrow skip=1, pie 0.0%+value, blan
     expect(c1.filter((t) => t === "2013-02")).toHaveLength(1);
     expect(c1.filter((t) => t === "2013-03")).toHaveLength(1);
 
-    // Chart 2: single-month daily yyyy-mm refines to yyyy-mm-dd (zero duplicate 2013-01).
+    // Chart 2: single-month daily yyyy-mm keeps the file's format, as Excel does.
     const c2 = await chartTexts(1);
-    expect(c2.filter((t) => t === "2013-01")).toHaveLength(0);
-    expect(c2.filter((t) => /^2013-01-\d{2}$/.test(t)).length).toBeGreaterThanOrEqual(3);
+    expect(c2.filter((t) => t === "2013-01").length).toBeGreaterThanOrEqual(3);
+    expect(c2.filter((t) => /^2013-01-\d{2}$/.test(t))).toHaveLength(0);
 
     // Chart 3: narrow chart with tickLblSkip=1 skips quarterly labels without cutting to "Q1…".
     const c3 = await chartTexts(2);

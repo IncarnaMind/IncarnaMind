@@ -10,15 +10,16 @@ import { child, elements, local, textOf, type XmlElement } from "./xml";
 const MAX_SEPARATOR_LENGTH = 32;
 
 /**
- * What stands between a label's value and percentage. One that shows nothing would run the two
- * into another number ("117%"), so it is a line break where the file has one, else a comma.
+ * What stands between a label's value and percentage: what the file has, spaces too. An empty one
+ * would run the two into another number ("117%"), so it is a comma.
  */
 function separatorOf(element: XmlElement, xml: string): string {
   const written = textOf(element).slice(0, MAX_SEPARATOR_LENGTH);
   if (/[\p{L}\p{N}\p{P}\p{S}]/u.test(written)) return written;
-  // The parser drops a line break that stands alone between two tags.
+  // The parser drops spaces and line breaks that stand alone between two tags.
   const raw = written || xml.slice(element.openEnd, element.end).replace(/<\/[^<]*$/, "");
-  return /[\r\n]/.test(raw) ? "\n" : ", ";
+  if (/[\r\n]/.test(raw)) return "\n";
+  return /^[\t\p{Zs}]+$/u.test(raw) ? raw.slice(0, MAX_SEPARATOR_LENGTH) : ", ";
 }
 
 /** Reads a `<c:dLbls>` boolean flag with series-over-group precedence. */
