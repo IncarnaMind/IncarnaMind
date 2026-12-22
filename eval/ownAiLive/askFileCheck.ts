@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentClientId, NoteTurnEvent } from "../../src/core/api";
 import { collectJsonlFiles } from "./checkMarkMetrics";
-import { CANCEL_GRACE_MS, chooseAllowOnce, waitWithTimeout } from "./checkOne";
+import { CANCEL_GRACE_MS, chooseAllowOnce, delay, waitWithTimeout } from "./checkOne";
 import type { LiveProgramId } from "./fixtures";
 import {
   applyVerifiedNoteMode,
@@ -55,18 +55,20 @@ export async function connectForAskCheck(
   return connected.pairing.id;
 }
 
-/**
- * Whether the target's Check is done: since `sinceIso`, a Tool gave its counts and none has handed
- * out sentences after that. A program can end its turn with sentences still to report.
- */
-export async function readAskedCheckLanded(
+interface CheckAnswer {
+  at: string;
+  landed: boolean;
+}
+
+async function readLastCheckAnswer(
   runDataDir: string,
   targetId: string,
   sinceIso: string,
-): Promise<boolean> {
-  const answers: { at: string; landed: boolean }[] = [];
+): Promise<CheckAnswer | undefined> {
+  const answers: CheckAnswer[] = [];
   for (const file of await collectJsonlFiles(join(runDataDir, "request-traces"))) {
-    for (const line of (await readFile(file, "utf8")).split("\n")) {
+    // What follows the last line break is a line the app is still writing.
+    for (const line of (await readFile(file, "utf8")).split("\n").slice(0, -1)) {
       if (!line.includes('"tool.end"')) continue;
       const { at = "", data } = JSON.parse(line) as {
         at?: string;
@@ -80,7 +82,27 @@ export async function readAskedCheckLanded(
       else if (answer.counts !== undefined) answers.push({ at, landed: true });
     }
   }
-  return answers.sort((one, other) => one.at.localeCompare(other.at)).at(-1)?.landed ?? false;
+  return answers.sort((one, other) => one.at.localeCompare(other.at)).at(-1);
+}
+
+/**
+ * Whether the target's Check is done: since `sinceIso`, a Tool gave its counts and none has handed
+ * out sentences after that. A program can end its turn with sentences still to report. The app
+ * writes its traces after it has answered, so a Check that looks unfinished is read again for up
+ * to `maxWaitMs`.
+ */
+export async function readAskedCheckLanded(
+  runDataDir: string,
+  targetId: string,
+  sinceIso: string,
+  maxWaitMs = 5_000,
+): Promise<boolean> {
+  const deadline = Date.now() + maxWaitMs;
+  for (;;) {
+    if ((await readLastCheckAnswer(runDataDir, targetId, sinceIso))?.landed) return true;
+    if (Date.now() >= deadline) return false;
+    await delay(50);
+  }
 }
 
 /**
