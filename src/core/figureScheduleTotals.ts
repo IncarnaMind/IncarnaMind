@@ -62,12 +62,13 @@ export function settledByTotals(
     const placed = at.get(id);
     return placed ? [input.readingOf(placed.occurrence)] : [];
   };
-  // A bracket's sign or a separator that a check has settled isn't read another way here.
-  const asSettled = ({ row, value }: TotalSum["rows"][number]) =>
-    figuresOf(ids.get(row) ?? "").every(
-      (settled) =>
-        settled.ambiguous.length > 0 ||
-        Math.abs(settled.value - value) < 1e-9 * Math.abs(value) + 1e-9,
+  // What a check has settled isn't read another way here, and a bracket isn't read as a plus:
+  // "Costs (200)" may be a cost, so a total that agrees only without its minus is left open.
+  const mayBeRead = ({ row, value }: { row: number; value: number }) =>
+    figuresOf(ids.get(row) ?? "").every((figure) =>
+      figure.ambiguous.length > 0
+        ? value <= 0 || !figure.ambiguous.some(({ kind }) => kind === "sign")
+        : Math.abs(figure.value - value) < 1e-9 * Math.abs(value) + 1e-9,
     );
   return [...facts.values()].map((fact) => {
     const row = at.get(fact.id)?.row;
@@ -78,7 +79,7 @@ export function settledByTotals(
     )
       return fact;
     const sum = found.get(row);
-    if (sum?.agrees && sum.rows.every((part) => asSettled(part)))
+    if (sum?.agrees && [...sum.rows, { row, value: sum.total }].every(mayBeRead))
       return {
         id: fact.id,
         role: fact.role,
@@ -89,7 +90,7 @@ export function settledByTotals(
         agrees: true,
       };
     if (fact.agrees === null)
-      return sum ? { ...fact, sum: sum.sum, difference: sum.sum - sum.total } : fact;
+      return sum && !sum.agrees ? { ...fact, sum: sum.sum, difference: sum.sum - sum.total } : fact;
     const [total] = figuresOf(fact.id);
     return total &&
       otherwiseThanSum(total, fact.componentIds.flatMap(figuresOf), fact.difference ?? 0)

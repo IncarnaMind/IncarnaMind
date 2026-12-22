@@ -1080,6 +1080,18 @@ test.each<[string, readonly (readonly [string, string])[]]>([
     ],
   ],
   [
+    "two regions below their countries",
+    [
+      ["France", "30"],
+      ["Germany", "20"],
+      ["Europe", "50"],
+      ["China", "40"],
+      ["India", "35"],
+      ["Asia", "75"],
+      ["Total", "125"],
+    ],
+  ],
+  [
     "地区与所属国家",
     [
       ["欧洲", "300"],
@@ -1104,6 +1116,65 @@ test.each(["Total", "合计"])("a short %s is still called wrong", (label) => {
 });
 
 test.each([
+  [[10, 20, 30], 70],
+  [[1, 2, 3], 7],
+  [[100, 200, 300], 700],
+  [[12, 7, 5, 40], 70],
+  [[41, 36, 52, 42, 10], 207],
+  [[6, 10, 8, 2, 8], 40],
+  [[30, 10, 20, 7], 90],
+])("rows %j are still said not to add to %d, though one is what others add to", (rows, says) => {
+  for (const [label, of] of [
+    ["Total", ["North", "South", "East", "West", "Centre"]],
+    ["合计", ["甲", "乙", "丙", "丁", "戊"]],
+  ] as const) {
+    const cells = rows.map((value, at) => [of[at] ?? "", String(value)] as const);
+    const total = project(column(...cells, [label, String(says)])).rows.at(-1);
+    expect(total?.footing).toMatchObject([
+      { axis: "row", sum: rows.reduce((sum, value) => sum + value, 0), agrees: false },
+    ]);
+  }
+});
+
+test.each([
+  [["500", "(200)", "100"], "800", null],
+  [["(100)", "250"], "350", null],
+  [["500", "(200)", "100"], "400", true],
+  [["(100)", "(250)"], "(350)", true],
+])("a bracket isn't read as a plus to make a total agree: %j, %s", (rows, says, agrees) => {
+  for (const [label, of] of [
+    ["Total", ["Sales", "Costs", "Fees"]],
+    ["合计", ["销售", "成本", "手续费"]],
+  ] as const) {
+    const cells = rows.map((value, at) => [of[at] ?? "", value] as const);
+    const total = project(column(...cells, [label, says])).rows.at(-1);
+    expect(total?.footing).toMatchObject([{ axis: "row", agrees }]);
+  }
+});
+
+test("of two totals whose rows add to the same, only the one the User's AI named is wrong", () => {
+  const blocks = column(
+    ["Income", "1,200"],
+    ["Costs", "(200)"],
+    ["Subtotal", "1,250"],
+    ["Fees", "1,100"],
+    ["Refund paid", "(100)"],
+    ["Subtotal", "1,300"],
+  );
+  const sums = [{ column: "Value", says: "1,250", adds: "1,000", differs: true as const }];
+  for (const says of ["1,250", "1,300"]) {
+    const total = everySentence(blocks).find(({ text }) => text === says);
+    if (!total) throw new Error("Missing fixture");
+    markSentence(total.element, total.from, total.to, { ...basis(says), id: says, sums });
+  }
+  const footings = project(blocks).rows.flatMap(({ footing }) => footing);
+  expect(footings).toMatchObject([
+    { sum: 1000, agrees: false },
+    { sum: 1000, agrees: null },
+  ]);
+});
+
+test.each([
   ["that sum", { column: "Value", says: "1,250", adds: "1,090", differs: true as const }, false],
   ["another column's", { column: "Q2", says: "90", adds: "80", differs: true as const }, null],
   [
@@ -1125,10 +1196,10 @@ test.each([
   expect(project(blocks).rows.at(-1)?.footing).toMatchObject([{ axis: "row", sum: 1090, agrees }]);
 });
 
-test("a bracket a check has read as a minus isn't read as a plus to make a total agree", () => {
+test("a total left open for a bracket is wrong once a check reads the bracket as a minus", () => {
   const blocks = column(["North", "(100)"], ["South", "250"], ["Total", "350"]);
   const footing = () => project(blocks).rows.at(-1)?.footing;
-  expect(footing()).toMatchObject([{ axis: "row", sum: 350, agrees: true }]);
+  expect(footing()).toMatchObject([{ axis: "row", agrees: null }]);
 
   const occurrence = figuresInMind(blocks)[0];
   const cost = everySentence(blocks).find(({ text }) => text === "(100)");

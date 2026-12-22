@@ -68,9 +68,9 @@ export function withinRounding(figures: readonly Figure[], gap: number): boolean
   return Math.abs(gap) <= (figures.length / 2) * place * (1 + 1e-9);
 }
 
-/** Whether a part is what the parts beside it add to, as a region above or below its own countries is. */
-function holdsParent(values: readonly number[]): boolean {
-  return values.some((value, at) =>
+/** The parts that are what the parts beside them add to, as a region above or below its countries is. */
+function parentsIn(values: readonly number[]): number[] {
+  return values.filter((value, at) =>
     [1, -1].some((step) => {
       let sum = 0;
       for (let next = at + step, count = 1; values[next] !== undefined; next += step, count++) {
@@ -82,16 +82,27 @@ function holdsParent(values: readonly number[]): boolean {
   );
 }
 
+/** Whether parts counted within others are the whole `gap`: 30 beside 10 and 20 may be chance. */
+function countedTwice(values: readonly number[], gap: number): boolean {
+  const parents = parentsIn(values);
+  return [...parents, parents.reduce((sum, value) => sum + value, 0)].some(
+    (value) => value !== 0 && Math.abs(gap - value) < Math.abs(value) * 1e-9,
+  );
+}
+
 /**
- * Whether a total's `gap` to its parts' sum has another reason than a wrong total: shares or rates,
- * which don't add up, rounded decimals, or a part counted within another (#2994).
+ * Whether a total's `gap`, its parts' sum less the total, has another reason than a wrong total:
+ * shares or rates, which don't add up, rounded decimals, or a part counted within another (#2994).
  */
 export function otherwiseThanSum(total: Figure, parts: readonly Figure[], gap: number): boolean {
   const figures = [total, ...parts];
   return (
     figures.some(isShare) ||
     (figures.some((each) => each.decimals > 0) && withinRounding(figures, gap)) ||
-    holdsParent(parts.map((each) => each.value))
+    countedTwice(
+      parts.map((each) => each.value),
+      gap,
+    )
   );
 }
 
