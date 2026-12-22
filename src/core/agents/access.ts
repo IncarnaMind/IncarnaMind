@@ -5284,7 +5284,9 @@ export function createAgentAccess(
                 prepare: (liveBlocks) => {
                   const { note, placed } = assertVersionAndPlace(liveBlocks);
                   const ownProposals =
-                    !immediate && reviseTarget === null && askedChangeApplies(front, placed, note)
+                    !immediate &&
+                    reviseTarget === null &&
+                    askedChangeApplies(front, placed, note, liveBlocks, hears?.own ?? ownPending)
                       ? (hears?.own ?? ownPending)
                       : undefined;
                   return { note, placed, ...(ownProposals !== undefined && { own: ownProposals }) };
@@ -5315,7 +5317,9 @@ export function createAgentAccess(
             elsewhere,
           } = assertVersionAndPlace(blocks);
           askedHere =
-            mode === "standard" && reviseTarget === null && askedChangeApplies(front, placed, note);
+            mode === "standard" &&
+            reviseTarget === null &&
+            askedChangeApplies(front, placed, note, blocks, hears?.own ?? ownPending);
           // A change that waits for the User never takes back this run's own, which applies: rejected,
           // it would leave neither.
           const overOwn =
