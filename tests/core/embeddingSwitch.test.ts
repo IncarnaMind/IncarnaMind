@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { StatementSync } from "node:sqlite";
 import { APICallError } from "ai";
 import { MockEmbeddingModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
@@ -117,6 +118,87 @@ const drainSlotValue = (dataDir: string) => {
   )[0];
   return row ? JSON.parse(row.value) : null;
 };
+
+/** Ready Documents embedded by the built-in model, written straight to a closed core's database. */
+function seedDocuments(
+  dataDir: string,
+  { documents, passagesEach }: { documents: number; passagesEach: number },
+): void {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  const vec384 = encodeVector(new Float32Array(384).fill(1 / Math.sqrt(384)));
+  const vec64 = encodeVector(new Float32Array(64).fill(1 / Math.sqrt(64)));
+  const targetModelId = `openai-compatible@${LOCAL_SERVER_A}:model-a`;
+  const ts = "2026-10-01T00:00:00.000Z";
+  try {
+    db.transaction(() => {
+      for (let d = 0; d < documents; d++) {
+        const docId = `bench-doc-${String(d).padStart(3, "0")}`;
+        db.run(
+          `INSERT INTO documents
+             (id, content_hash, name, kind, size, page_count, status, path, file_status,
+              source_kind, processing_version, keywords_version,
+              embedding_model, embedding_dimensions,
+              embedding_model_b, embedding_dimensions_b, created_at, updated_at)
+           VALUES (?, ?, ?, 'text', 100, 1, 'ready', ?, 'available',
+              'linked', ?, ?, 'multilingual-e5-small-int8', 384, ?, 64, ?, ?)`,
+          [
+            docId,
+            `hash-${d}`,
+            `Doc ${d}`,
+            `/tmp/bench-${d}.txt`,
+            BigInt(PROCESSING_VERSION),
+            BigInt(PROCESSING_VERSION),
+            targetModelId,
+            ts,
+            ts,
+          ],
+        );
+        for (let p = 0; p < passagesEach; p++) {
+          db.run(
+            `INSERT INTO passages
+               (id, document_id, content_hash, position, window_from, window_to,
+                text, embedding, embedding_b, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              `${docId}-p-${p}`,
+              docId,
+              `hash-${d}`,
+              BigInt(p),
+              BigInt(p),
+              BigInt(p),
+              `Benchmark passage ${d}-${p} discussing maritime logistics.`,
+              vec384,
+              vec64,
+              ts,
+              ts,
+            ],
+          );
+        }
+      }
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** Makes every write of the search model's settings fail, until the returned function is called. */
+function refuseModelWrites(dataDir: string): () => void {
+  const change = (sql: string) => {
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.exec(sql);
+    } finally {
+      db.close();
+    }
+  };
+  change(`CREATE TRIGGER refuse_model_insert BEFORE INSERT ON device_settings
+            WHEN NEW.key LIKE 'embedding%'
+            BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+          CREATE TRIGGER refuse_model_update BEFORE UPDATE ON device_settings
+            WHEN NEW.key LIKE 'embedding%'
+            BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;`);
+  return () => change("DROP TRIGGER refuse_model_insert; DROP TRIGGER refuse_model_update;");
+}
 
 describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
   test("old index answers searches during rebuild, flips on completion, and empties old slot in background", async () => {
@@ -636,61 +718,7 @@ describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
     // and pre-populated 64-dim slot-1 vectors for 49 of them so switching to model-a embeds only
     // Plants, flips slot 0 -> slot 1, and drains all 5,000 slot-0 Passages in batches.
     core.close();
-    const db = openDatabase(join(dataDir, DATABASE_FILE));
-    const vec384 = encodeVector(new Float32Array(384).fill(1 / Math.sqrt(384)));
-    const vec64 = encodeVector(new Float32Array(64).fill(1 / Math.sqrt(64)));
-    const targetModelId = `openai-compatible@${LOCAL_SERVER_A}:model-a`;
-    const ts = "2026-10-01T00:00:00.000Z";
-    try {
-      db.transaction(() => {
-        for (let d = 0; d < 50; d++) {
-          const docId = `bench-doc-${String(d).padStart(3, "0")}`;
-          db.run(
-            `INSERT INTO documents
-               (id, content_hash, name, kind, size, page_count, status, path, file_status,
-                source_kind, processing_version, keywords_version,
-                embedding_model, embedding_dimensions,
-                embedding_model_b, embedding_dimensions_b, created_at, updated_at)
-             VALUES (?, ?, ?, 'text', 100, 1, 'ready', ?, 'available',
-                'linked', ?, ?, 'multilingual-e5-small-int8', 384, ?, 64, ?, ?)`,
-            [
-              docId,
-              `hash-${d}`,
-              `Doc ${d}`,
-              `/tmp/bench-${d}.txt`,
-              BigInt(PROCESSING_VERSION),
-              BigInt(PROCESSING_VERSION),
-              targetModelId,
-              ts,
-              ts,
-            ],
-          );
-          for (let p = 0; p < 100; p++) {
-            db.run(
-              `INSERT INTO passages
-                 (id, document_id, content_hash, position, window_from, window_to,
-                  text, embedding, embedding_b, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              [
-                `${docId}-p-${p}`,
-                docId,
-                `hash-${d}`,
-                BigInt(p),
-                BigInt(p),
-                BigInt(p),
-                `Benchmark passage ${d}-${p} discussing maritime logistics.`,
-                vec384,
-                vec64,
-                ts,
-                ts,
-              ],
-            );
-          }
-        }
-      });
-    } finally {
-      db.close();
-    }
+    seedDocuments(dataDir, { documents: 50, passagesEach: 100 });
 
     const restarted = startCore(dataDir, {
       embedder,
@@ -1401,5 +1429,256 @@ describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
     } finally {
       core.close();
     }
+  });
+
+  test("a rebuild's database reads grow with the Library, not with its square", async () => {
+    const readsToRebuild = async (documents: number) => {
+      const dataDir = await createTempDataFolder();
+      const embeddings = mockEmbeddingModels();
+      const adapters = {
+        embedder: createControlledEmbedder(),
+        keychain: createMemoryKeychain(),
+        createEmbeddingModel: embeddings.createEmbeddingModel,
+      };
+      const first = startCore(dataDir, adapters);
+      await turnOnEmbeddings(first);
+      first.close();
+      seedDocuments(dataDir, { documents, passagesEach: 1 });
+
+      const core = startCore(dataDir, adapters);
+      const get = vi.spyOn(StatementSync.prototype, "get");
+      const all = vi.spyOn(StatementSync.prototype, "all");
+      try {
+        const finished = rebuildFinished(core, 25_000);
+        await core.saveEmbeddingProvider({
+          kind: "openai-compatible",
+          baseUrl: LOCAL_SERVER_A,
+          modelId: "model-a",
+        });
+        await finished;
+        expect(embeddings.passages()).toHaveLength(documents);
+        return get.mock.calls.length + all.mock.calls.length;
+      } finally {
+        get.mockRestore();
+        all.mockRestore();
+        core.close();
+      }
+    };
+    const hundred = await readsToRebuild(100);
+    const threeHundred = await readsToRebuild(300);
+    expect(threeHundred).toBeLessThan(hundred * 4);
+  });
+
+  test("a new model that can't be used never takes over because its unfinished Documents are paused", async () => {
+    const { core, embeddings } = await setUp();
+    const linkedDir = await createTempDataFolder();
+    await writeFile(
+      join(linkedDir, "Orbit.md"),
+      "Orbital mechanics governs satellite trajectories around planets.",
+    );
+    const linked = await core.addLinkedFolder(linkedDir);
+    await vi.waitFor(async () => {
+      const orbit = (await core.listDocuments()).find((d) => d.name === "Orbit");
+      expect(orbit?.status).toBe("ready");
+    });
+    embeddings.hold();
+    await core.saveEmbeddingProvider({
+      kind: "openai-compatible",
+      baseUrl: LOCAL_SERVER_A,
+      modelId: "model-a",
+    });
+    await embeddings.passageRequests(1);
+    embeddings.release(1);
+    await embeddings.passageRequests(2);
+    embeddings.release(1);
+    await embeddings.passageRequests(3);
+    embeddings.fail({ status: 401, message: "Incorrect API key provided." });
+    embeddings.release();
+    await vi.waitFor(async () => {
+      expect((await core.getEmbeddingSettings()).error?.kind).toBe("auth");
+    });
+
+    await core.setLinkedFolderPaused(linked.id, true);
+    expect(await core.getEmbeddingSettings()).toMatchObject({
+      error: { kind: "auth" },
+      rebuild: { done: 2, total: 2, canRevert: true, previous: { kind: "built-in" } },
+    });
+    expect(
+      (await core.searchPassages("chlorophyll light", { mode: "vector", limit: 1 }))[0]
+        ?.documentName,
+    ).toBe("Plants");
+    expect(embeddings.queries()).toEqual([]);
+
+    embeddings.fail(null);
+    const finished = rebuildFinished(core);
+    await core.retryEmbedding();
+    expect((await finished).provider.modelId).toBe("model-a");
+    core.close();
+  });
+
+  test("a new model that fails while its switch waits its turn doesn't take over", async () => {
+    const backing = createMemoryKeychain();
+    let holdNextRead = false;
+    let readStarted: () => void = () => {};
+    const onReadStarted = new Promise<void>((resolve) => {
+      readStarted = resolve;
+    });
+    let releaseRead: () => void = () => {};
+    const keychain: CoreAdapters["keychain"] = {
+      protection: () => backing.protection(),
+      allowPlainText: () => backing.allowPlainText(),
+      get: async (name) => {
+        if (!holdNextRead) return backing.get(name);
+        holdNextRead = false;
+        readStarted();
+        await new Promise<void>((resolve) => {
+          releaseRead = resolve;
+        });
+        return null;
+      },
+      set: (name, secret) => backing.set(name, secret),
+      delete: (name) => backing.delete(name),
+    };
+    const { core, embeddings } = await setUp({ overrides: { keychain } });
+    const linkedDir = await createTempDataFolder();
+    await writeFile(join(linkedDir, "Orbit.md"), "Orbital mechanics governs satellites.");
+    const linked = await core.addLinkedFolder(linkedDir);
+    await vi.waitFor(async () => {
+      const orbit = (await core.listDocuments()).find((d) => d.name === "Orbit");
+      expect(orbit?.status).toBe("ready");
+    });
+    embeddings.hold();
+    await core.saveEmbeddingProvider({
+      kind: "google",
+      apiKey: "google-key",
+      modelId: "gemini-embedding-001",
+    });
+    await embeddings.passageRequests(1);
+    embeddings.release(1);
+    await embeddings.passageRequests(2);
+    embeddings.release(1);
+    await embeddings.passageRequests(3);
+
+    // A choice that is refused in the end holds the queue while the last Document fails.
+    holdNextRead = true;
+    const refused = expect(
+      core.saveEmbeddingProvider({ kind: "google", modelId: "another-model" }),
+    ).rejects.toThrow();
+    await onReadStarted;
+    await core.setLinkedFolderPaused(linked.id, true);
+    embeddings.fail({ status: 401, message: "Incorrect API key provided." });
+    embeddings.release();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    releaseRead();
+    await refused;
+
+    expect(await core.getEmbeddingSettings()).toMatchObject({
+      error: { kind: "auth" },
+      rebuild: { done: 2, total: 2, previous: { kind: "built-in" } },
+    });
+    expect(
+      (await core.searchPassages("chlorophyll light", { mode: "vector", limit: 1 }))[0]
+        ?.documentName,
+    ).toBe("Plants");
+    expect(embeddings.queries()).toEqual([]);
+    core.close();
+  });
+
+  test("a finished switch that can't be saved keeps the old model answering, and is tried again", async () => {
+    const { core, dataDir, embeddings } = await setUp();
+    embeddings.hold();
+    await core.saveEmbeddingProvider({
+      kind: "openai-compatible",
+      baseUrl: LOCAL_SERVER_A,
+      modelId: "model-a",
+    });
+    await embeddings.passageRequests(1);
+    const reachedOne = waitForDone(core, 1);
+    embeddings.release(1);
+    await reachedOne;
+    await embeddings.passageRequests(2);
+
+    const allowWrites = refuseModelWrites(dataDir);
+    const reachedBoth = waitForDone(core, 2);
+    embeddings.release();
+    expect((await reachedBoth).rebuild).toMatchObject({ previous: { kind: "built-in" } });
+    expect(
+      (await core.searchPassages("chlorophyll light", { mode: "vector", limit: 1 }))[0]
+        ?.documentName,
+    ).toBe("Plants");
+    expect(embeddings.queries()).toEqual([]);
+
+    allowWrites();
+    const settled = await core.getEmbeddingSettings();
+    expect(settled.rebuild).toBeNull();
+    expect(settled.provider.modelId).toBe("model-a");
+    expect(
+      (await core.searchPassages("interest rates", { mode: "vector", limit: 1 }))[0]?.documentName,
+    ).toBe("Markets");
+    expect(embeddings.queries()).toEqual(["interest rates"]);
+    core.close();
+  });
+
+  test("a switch, a third model or a way back that can't be saved leaves the models as they were, each with its own key", async () => {
+    const { core, dataDir, embeddings, keychain } = await setUp();
+    let allowWrites = refuseModelWrites(dataDir);
+    const google = { kind: "google", modelId: "gemini-embedding-001" } as const;
+    await expect(core.saveEmbeddingProvider({ ...google, apiKey: "google-key" })).rejects.toThrow(
+      "disk is full",
+    );
+    expect(await core.getEmbeddingSettings()).toMatchObject({
+      provider: { kind: "built-in" },
+      rebuild: null,
+    });
+    expect(embeddings.calls).toEqual([]);
+    expect(keychain.secrets.get("embedding-provider:api-key-b")).toBeUndefined();
+    allowWrites();
+
+    embeddings.hold();
+    await core.saveEmbeddingProvider({ ...google, apiKey: "google-key" });
+    await embeddings.passageRequests(1);
+    allowWrites = refuseModelWrites(dataDir);
+    await expect(
+      core.saveEmbeddingProvider({
+        kind: "openai",
+        apiKey: "sk-gamma",
+        modelId: "text-embedding-3-small",
+      }),
+    ).rejects.toThrow("disk is full");
+    await expect(core.saveEmbeddingProvider({ kind: "built-in" })).rejects.toThrow("disk is full");
+    expect(await core.getEmbeddingSettings()).toMatchObject({
+      provider: { kind: "google" },
+      rebuild: { previous: { kind: "built-in" } },
+    });
+    expect(keychain.secrets.get("embedding-provider:api-key-b")).toBe("google-key");
+    allowWrites();
+
+    const finished = rebuildFinished(core);
+    embeddings.release();
+    expect((await finished).provider.kind).toBe("google");
+    expect(
+      embeddings.calls.every((c) => c.spec.kind === "google" && c.spec.apiKey === "google-key"),
+    ).toBe(true);
+    core.close();
+  });
+
+  test("turning search by meaning on when it can't be saved leaves it off", async () => {
+    const { core, dataDir, embeddings } = await setUp();
+    await core.saveEmbeddingProvider({ kind: "off" });
+    const allowWrites = refuseModelWrites(dataDir);
+    const modelA = {
+      kind: "openai-compatible",
+      baseUrl: LOCAL_SERVER_A,
+      modelId: "model-a",
+    } as const;
+    await expect(core.saveEmbeddingProvider(modelA)).rejects.toThrow("disk is full");
+    expect((await core.getEmbeddingSettings()).provider.kind).toBe("off");
+    allowWrites();
+
+    const finished = rebuildFinished(core);
+    await core.saveEmbeddingProvider(modelA);
+    expect((await finished).provider.modelId).toBe("model-a");
+    expect(embeddings.passages()).toHaveLength(2);
+    core.close();
   });
 });

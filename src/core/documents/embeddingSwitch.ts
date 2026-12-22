@@ -39,29 +39,28 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
     const slot = model.buildSlot ?? model.activeSlot ?? 0;
     const cols = SLOT_COLUMNS[slot];
     const targetId = model.buildId ?? model.id;
-    const rows = db.all<{ id: string; done: number }>(
-      `SELECT id,
-         (
+    const switching = model.isSwitching?.() === true;
+    const row = db.get<{ total: number; done: number | null }>(
+      `SELECT count(*) AS total,
+         sum(
            status = 'ready'
            AND ${cols.model} IS ?
            AND NOT EXISTS (
              SELECT 1 FROM passages p
-             WHERE p.document_id = documents.id AND p.deleted_at IS NULL AND p.${cols.embedding} IS NULL
+             WHERE p.document_id = d.id AND p.deleted_at IS NULL AND p.${cols.embedding} IS NULL
            )
          ) AS done
-       FROM documents
-       WHERE deleted_at IS NULL AND status IN ('ready', 'embedding', 'waiting-for-model')`,
-      [targetId],
+       FROM documents d
+       WHERE d.deleted_at IS NULL AND d.status IN ('ready', 'embedding', 'waiting-for-model')${
+         switching
+           ? ` AND d.id NOT IN (SELECT value FROM json_each(?))
+             AND NOT EXISTS (SELECT 1 FROM linked_folders l
+                             WHERE l.id = d.linked_folder_id AND l.paused = 1 AND l.deleted_at IS NULL)`
+           : ""
+       }`,
+      switching ? [targetId, JSON.stringify([...switchFailed])] : [targetId],
     );
-    const switching = model.isSwitching?.() === true;
-    let total = 0;
-    let done = 0;
-    for (const row of rows) {
-      if (switching && (isPaused(row.id) || switchFailed.has(row.id))) continue;
-      total++;
-      if (row.done === 1) done++;
-    }
-    return { total, done };
+    return { total: Number(row?.total ?? 0), done: Number(row?.done ?? 0) };
   };
 
   const onRebuildProgress = () => {
@@ -69,7 +68,15 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
     if (model.isSwitching?.()) {
       const { total, done } = embeddingProgress();
       if (done >= total) {
-        void model.completeSwitch?.().catch(reportError);
+        void model
+          .completeSwitch?.()
+          .catch((error: unknown) => {
+            reportError(error);
+            return false;
+          })
+          .then((flipped) => {
+            if (!flipped && !deps.isClosed()) deps.onRebuildProgress?.();
+          });
         return;
       }
     }

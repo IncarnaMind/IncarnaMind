@@ -47,7 +47,11 @@ export function setupProviders(ctx: Stage4) {
       const progress = documents.embeddingProgress();
       if (progress.done >= progress.total) {
         if (embedding.isSwitching()) {
-          if (!(await embedding.completeSwitch()) && embedding.isSwitching()) {
+          const flipped = await embedding.completeSwitch().catch((error: unknown) => {
+            console.error(error);
+            return false;
+          });
+          if (!flipped && embedding.isSwitching()) {
             const current = documents.embeddingProgress();
             const previous = await embedding.previousProvider();
             rebuild = {
