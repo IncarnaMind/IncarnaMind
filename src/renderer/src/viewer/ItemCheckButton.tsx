@@ -252,7 +252,7 @@ export function ItemCheckButton({
   };
   const cardProblem: CardProblem | CardNeedsAi | null = problem
     ? problem.next === "connect"
-      ? { needsAi: true, onLeave: () => setOpen(false), onClose: closeProblem }
+      ? { needsAi: true, onLeave: closeProblem, onClose: closeProblem }
       : {
           text: problem.words,
           before,

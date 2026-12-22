@@ -531,6 +531,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
           },
     );
     if (refreshed !== text) writer.set(pkg.part, refreshed);
+    text = refreshed;
   }
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
 

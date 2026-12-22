@@ -259,7 +259,7 @@ export async function pressCheck(
 }
 
 /** The longest a check waits for the files added with its own, as the core's own checks do (#3906). */
-const READ_WAIT_MS = 60_000;
+const READ_WAIT_MS = 120_000;
 
 const waits = new Map<string, AbortController>();
 
@@ -280,6 +280,7 @@ export async function addedFilesRead(
 ): Promise<boolean> {
   if (!beingRead(documentIds)) return true;
   const key = itemKey(item);
+  waits.get(key)?.abort();
   const stop = new AbortController();
   waits.set(key, stop);
   setRunning(key, true);
@@ -292,8 +293,10 @@ export async function addedFilesRead(
     });
   });
   off();
-  waits.delete(key);
-  setRunning(key, false);
+  if (waits.get(key) === stop) {
+    waits.delete(key);
+    setRunning(key, false);
+  }
   return !stop.signal.aborted;
 }
 

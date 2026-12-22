@@ -16,6 +16,7 @@ import {
   launchApp,
   newMind,
   openSettings,
+  pointAndClick,
   removeDataFolder,
   setWindowSize,
 } from "./app";
@@ -280,7 +281,7 @@ test("a file's card offers Install Claude Code as a Note's does (#4956)", async 
   }
   await addDocuments(window, paths);
   await openDocumentFromAll(window, "Estuary report");
-  await window.getByTestId("file-check").getByTestId("note-check").click();
+  await pointAndClick(window, window.getByTestId("file-check").getByTestId("note-check"));
   const problem = window.getByTestId("file-check-problem");
   const install = problem.getByTestId("checks-install-claude-code");
   await expect(install).toHaveText("Install Claude Code");
@@ -293,7 +294,7 @@ test("a file's card offers Install Claude Code as a Note's does (#4956)", async 
   await assertNoHorizontalOverflow(window);
   await shot(window, "file-card-zh-900");
   expect(standIn.installCalls).toBe(0);
-  await install.click();
+  await pointAndClick(window, install);
   await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
   await expect(window.getByTestId("claude-code-install-progress")).toBeVisible();
 });
