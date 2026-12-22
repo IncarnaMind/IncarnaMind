@@ -199,6 +199,34 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
+// protects=with only Home open, the draft just added is Home's next step (Check, then what the check found) in place of the welcome, and it opens over Home in the whole window (#4956); fails_when=Home still says to add files, offers no Check, or the file gets half the window beside Home
+test("the draft just added is Home's next step, and opens over Home", async () => {
+  const { app, window } = await launched("en");
+  try {
+    await window.getByTestId("sidebar-home").click();
+    const line = window.getByTestId("home-line");
+    await expect(line).toHaveText(translate("en", "home.welcome"));
+    await added(window, files("Harbour facts.md", "Ramps.md", "Harbour report.docx"));
+    await expect(line).not.toContainText(translate("en", "home.welcome"));
+    const next = window.getByTestId("home-next-step");
+    await expect(next).toHaveText(translate("en", "home.next.check", { mind: "Harbour report" }));
+
+    await pointAndClick(window, window.getByTestId("check-added-document"));
+    const button = window.getByTestId("file-check").getByTestId("note-check");
+    await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+    await expect(window.getByTestId("tab-group")).toHaveCount(1);
+
+    await window.keyboard.press("Escape");
+    await window.getByTestId("sidebar-home").click();
+    await expect(next).toHaveAttribute("data-step", "look");
+    await expect(next).toHaveText(
+      translate("en", "home.next.look", { mind: "Harbour report", count: "2" }),
+    );
+  } finally {
+    await app.close();
+  }
+});
+
 // protects=with two Word files among those added neither the line nor the empty page makes a guess: they stay as they are (#4956); fails_when=one offers to check one of them
 test("with two Word files added the line stays as it is", async () => {
   await writeFile(join(sources, "Harbour letter.docx"), REPORT);

@@ -1022,11 +1022,13 @@ describe("file check counts at start and end (#4374)", () => {
     const draft = docxDocument("doc-draft", "hash-draft");
     const other = docxDocument("doc-other", "hash-other");
     useAppStore.setState({ documents: [draft, other] });
-    useJustAdded.setState({ ids: new Set([draft.id, other.id]) });
+    const both = new Set([draft.id, other.id]);
+    useJustAdded.setState({ ids: both, last: both });
     useAppStore.setState({ documents: [other] });
     useAppStore.setState({ documents: [other, draft] });
     expect([...useJustAdded.getState().ids]).toEqual([other.id]);
-    useJustAdded.setState({ ids: new Set() });
+    expect([...useJustAdded.getState().last]).toEqual([other.id]);
+    useJustAdded.setState({ ids: new Set(), last: new Set() });
   });
 
   // protects=#4244: a file in no Folder has no Folder to add into, so its card keeps Try again; fails_when=the card offers an Add Documents that adds nowhere useful
