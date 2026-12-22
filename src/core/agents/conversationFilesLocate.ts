@@ -4,6 +4,7 @@
  * write the copy (#4854).
  */
 import { targetHash } from "../../shared/proposals";
+import type { UnitText } from "../../shared/units";
 import { wideRowLabels } from "../answers/wideRows";
 import { countMatchedTerms } from "../documents/closestCloseness";
 import { groupOf } from "../documents/passages";
@@ -158,6 +159,10 @@ function bestLineInPassage(
   return { lineOffset: bestLine, fromOffset: bestOffset };
 }
 
+/** The line of a Unit's copy that holds its character `at`: a wide row is one line, its header dropped. */
+const lineInCopy = (unit: UnitText, at: number): number =>
+  wideRowLabels(unit) !== null ? 0 : countNewlines(unit.text.slice(0, at));
+
 /**
  * Exact 1-based line and location label of a Passage inside a Document's laid-out copy, derived
  * from `formatDocumentUnitBlocks` / `formatFallbackPassageBlocks`. Returns null when the Passage
@@ -261,9 +266,8 @@ export function locatePassageInBlocks(
     const { text: combined, spans } = combinedFrom(i);
     const idx = combined.indexOf(passage.text);
     if (idx < 0 || idx >= unit.text.length) continue;
-    const wide = unit.kind === "rows" && wideRowLabels(unit) !== null;
-    if (wide || best.fromOffset === 0) {
-      const lineOffset = wide ? 0 : countNewlines(unit.text.slice(0, idx));
+    if (best.fromOffset === 0) {
+      const lineOffset = lineInCopy(unit, idx);
       const location = stripBrackets(block.label);
       return { line: block.bodyStartLine + lineOffset, ...(location && { location }) };
     }
@@ -272,8 +276,10 @@ export function locatePassageInBlocks(
     const targetBlock = span ? blocks[span.blockIndex] : block;
     const targetUnit = targetBlock?.unit;
     if (!targetBlock || !targetUnit || !span) continue;
-    const offsetInUnit = Math.max(0, matchChar - span.start + span.leadingTrim);
-    const lineOffset = countNewlines(targetUnit.text.slice(0, offsetInUnit));
+    const lineOffset = lineInCopy(
+      targetUnit,
+      Math.max(0, matchChar - span.start + span.leadingTrim),
+    );
     const location = stripBrackets(targetBlock.label);
     return {
       line: targetBlock.bodyStartLine + lineOffset,

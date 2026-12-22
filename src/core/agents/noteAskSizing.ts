@@ -36,6 +36,7 @@ export function createNoteRequestSizing(deps: {
   agentClient?(pairingId: string): string | null | undefined;
   agentName(pairingId: string): string;
   titleOf(mindId: string): string;
+  titleForAi?(mindId: string): string;
   language?(): string | null;
   authorName?(): string | null;
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
@@ -80,7 +81,7 @@ export function createNoteRequestSizing(deps: {
     const checkAsItLands = deps.checksWritten?.() ?? false;
     const empty = deps.noteEmpty?.(targetMindId) ?? false;
     const sealed = isSealedCheckClient(client);
-    const noteTitle = deps.titleOf(targetMindId);
+    const noteTitle = (deps.titleForAi ?? deps.titleOf)(targetMindId);
     const s = resolvePromptScope(deps, pairing.id, targetMindId);
     const prompts = [
       conversationPrompt(
