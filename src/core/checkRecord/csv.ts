@@ -11,7 +11,7 @@ import {
   partCheckerOf,
   personCheck,
   recordCiteResultLabel,
-  resultKey,
+  resultText,
   shownSays,
   type Translator,
   translatorFor,
@@ -41,7 +41,7 @@ const COLUMNS: readonly MessageKey[] = [
 function counts(items: readonly RecordItem[], t: Translator): string {
   const byResult = new Map<string, number>();
   for (const item of items) {
-    const label = t(resultKey(item));
+    const label = resultText(item, t);
     byResult.set(label, (byResult.get(label) ?? 0) + 1);
   }
   return [...byResult].map(([label, number]) => `${label} ${number}`).join("; ");
@@ -143,7 +143,7 @@ function itemRows(
   t: Translator,
 ): (string | number | null)[][] {
   const kind = t(KIND_LABELS[item.kind]);
-  const result = t(resultKey(item));
+  const result = resultText(item, t);
   const origin = item.origin ? t(ORIGIN_LABELS[item.origin]) : null;
   const rows: (string | number | null)[][] = [
     [

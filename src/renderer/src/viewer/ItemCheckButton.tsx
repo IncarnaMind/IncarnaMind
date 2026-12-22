@@ -12,7 +12,7 @@ import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
-import { type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
+import { type CardNeedsAi, type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
@@ -38,6 +38,7 @@ import {
 } from "../itemCheck";
 import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
+import { claudeSignIn } from "./claudeSignIn";
 import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
@@ -244,51 +245,52 @@ export function ItemCheckButton({
           problem: problem !== null || askedFailed,
         })
       : null;
-  const cardProblem: CardProblem | null = problem
-    ? {
-        text: problem.words,
-        action:
-          problem.next === "again"
-            ? {
-                label: t("checks.tryAgain"),
-                testId: "file-check-try-again",
-                onClick: readProblem ? retryRead : () => runCheck(),
-              }
-            : problem.next === "add-documents"
+  const before = claudeSignIn(asked?.asked ?? null, outcome, t("noteAsk.signIn"));
+  const closeProblem = () => {
+    dismissItemOutcome(item);
+    setOpen(false);
+  };
+  const cardProblem: CardProblem | CardNeedsAi | null = problem
+    ? problem.next === "connect"
+      ? { needsAi: true, onLeave: () => setOpen(false), onClose: closeProblem }
+      : {
+          text: problem.words,
+          before,
+          action:
+            problem.next === "again"
               ? {
-                  label: t("sidebar.plus.addDocuments"),
-                  testId: "file-check-add-documents",
-                  onClick: () => {
-                    dismissItemOutcome(item);
-                    setOpen(false);
-                    const { folderId } = problem;
-                    const store = useAppStore.getState();
-                    void (folderId
-                      ? store.pickDocumentsIntoFolder(folderId)
-                      : store.pickDocuments());
-                  },
+                  label: t("checks.tryAgain"),
+                  testId: "file-check-try-again",
+                  onClick: readProblem ? retryRead : () => runCheck(),
                 }
-              : {
-                  label: t(
-                    problem.next === "connect"
-                      ? "agents.install.connectYourAi"
-                      : "agents.ownCheck.openSettings",
-                  ),
-                  testId:
-                    problem.next === "connect" ? "checks-connect-ai" : "file-check-open-settings",
-                  onClick: () => {
-                    setOpen(false);
-                    useAppStore.getState().openSettings("ai");
+              : problem.next === "add-documents"
+                ? {
+                    label: t("sidebar.plus.addDocuments"),
+                    testId: "file-check-add-documents",
+                    onClick: () => {
+                      dismissItemOutcome(item);
+                      setOpen(false);
+                      const { folderId } = problem;
+                      const store = useAppStore.getState();
+                      void (folderId
+                        ? store.pickDocumentsIntoFolder(folderId)
+                        : store.pickDocuments());
+                    },
+                  }
+                : {
+                    label: t("agents.ownCheck.openSettings"),
+                    testId: "file-check-open-settings",
+                    onClick: () => {
+                      setOpen(false);
+                      useAppStore.getState().openSettings("ai");
+                    },
                   },
-                },
-        onClose: () => {
-          dismissItemOutcome(item);
-          setOpen(false);
-        },
-      }
+          onClose: closeProblem,
+        }
     : askedFailed && asked
       ? {
           text: asked.words,
+          before,
           action: {
             label: t("checks.tryAgain"),
             testId: "file-check-try-again",

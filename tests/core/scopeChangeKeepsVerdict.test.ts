@@ -239,7 +239,7 @@ async function checkedThenNarrowed(setup: Setup) {
 const SETTLED = { line: null, action: null };
 const OUTSIDE = {
   state: "not-checked",
-  line: `“${PACK}” is outside this note’s Search scope.`,
+  line: `“${PACK}” is outside the Search scope.`,
   action: "Search all Documents",
 };
 const RECHECK = {

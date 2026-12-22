@@ -121,6 +121,8 @@ export type ExportResult = { tableId?: string } & (
       checks: SentenceChecksExported;
       /** The changes waiting that went into a Word file as tracked changes. */
       tracked: number;
+      /** The User's own edits went into the Word file as tracked changes. */
+      editsTracked: boolean;
       /** The header and footer kept in a Word file though deleted from the Mind (#105). */
       kept: ("header" | "footer")[];
       /** What a Word file couldn't keep (#105), which the line lists. */
@@ -461,6 +463,7 @@ function savedResult(
       changedFile: ("changedFile" in saved && saved.changedFile) || null,
       checks: "sentenceChecks" in saved ? saved.sentenceChecks : NO_CHECKS,
       tracked: "trackedChanges" in saved ? saved.trackedChanges : 0,
+      editsTracked: "word" in saved && saved.word?.editsTracked === true,
       kept: "word" in saved ? (saved.word?.keptFurniture ?? []) : [],
       notKept: "word" in saved ? (saved.word?.notKept ?? []) : [],
       needsDetails: "needsDetails" in saved ? saved.needsDetails : [],

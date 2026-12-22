@@ -27,20 +27,26 @@ const CITATION_RESULTS: Readonly<Record<CitationCheck | "gone", MessageKey>> = {
   checking: "aiStatement.citations.checking",
 };
 
-const HEAD_WORDS: Readonly<Record<HeadVerdictWord, MessageKey>> = {
+export const HEAD_WORDS: Readonly<Record<HeadVerdictWord, MessageKey>> = {
   overstated: "claim.why.overstated",
   "partly-supported": "claim.why.partly-supported",
   "units-may-differ": "claim.why.unitsMayDiffer",
 };
 
 /** A result's words match the card's own verdict words, from existing strings. */
-export function resultKey(item: RecordItem): MessageKey {
+function resultKey(item: RecordItem): MessageKey {
   if (item.kind === "sentence") {
     if (item.verdictWord) return HEAD_WORDS[item.verdictWord];
     return SENTENCE_RESULT_LABELS[item.result];
   }
   return CITATION_RESULTS[item.result];
 }
+
+/** An item's result as the record says it, and that the User kept the sentence all the same. */
+export const resultText = (item: RecordItem, t: Translator): string => {
+  const result = t(resultKey(item));
+  return item.kind === "sentence" && item.kept ? t("checkRecord.result.kept", { result }) : result;
+};
 
 /**
  * What the check record prints under "What it says": on a supported sentence, only when the mark

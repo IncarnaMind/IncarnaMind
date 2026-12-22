@@ -7,6 +7,7 @@ import { readWordAtom } from "../../../shared/wordFiles";
 import type { MindComment, WordExportLoss } from "../../api";
 import { elements } from "../../documents/formats/xml";
 import type { PackageWriter } from "../packagePatch/package";
+import { changedBy, type Review } from "../wordReview";
 import { isFurniture } from "./mind";
 
 const KNOWN_TYPES = [
@@ -17,9 +18,15 @@ const KNOWN_TYPES = [
   /^text\/xml$/,
 ];
 
+/**
+ * The comments whose text is gone. Tracking keeps a deleted paragraph in the file, the file's own
+ * comment's range with it; a comment made here has no range in the original, so it is reported even
+ * when the edits are `tracked`.
+ */
 export function commentLosses(
   blocks: readonly NodeJSON[],
   comments: readonly MindComment[],
+  tracked: boolean,
 ): WordExportLoss[] {
   const marked = new Set<string>();
   const visit = (node: NodeJSON) => {
@@ -31,13 +38,24 @@ export function commentLosses(
   };
   for (const block of blocks) visit(block);
   return comments
-    .filter((comment) => !marked.has(comment.id))
+    .filter((comment) => !marked.has(comment.id) && !(tracked && comment.word !== undefined))
     .map((comment) => ({
       key: `comment:${comment.id}`,
       kind: "comment" as const,
       author: comment.author,
       text: comment.text.slice(0, 120),
     }));
+}
+
+/** Whether the body or a note written holds an edit of the User's as a tracked change. */
+export function holdsUserEdits(
+  review: Review,
+  body: string,
+  notes: readonly { text: string }[],
+): boolean {
+  const user = review.user("insert");
+  const by = user && changedBy(user);
+  return by !== null && (body.includes(by) || notes.some(({ text }) => text.includes(by)));
 }
 
 export function keptFurniture(

@@ -440,20 +440,14 @@ describe("file check counts at start and end (#4374)", () => {
       expect(
         ui.card()?.querySelector('[data-testid="file-health-look"]')?.getAttribute("data-count"),
       ).toBe("4");
-      const supportedCount =
-        Number(
-          ui
-            .card()
-            ?.querySelector('[data-testid="file-health-supported"]')
-            ?.getAttribute("data-count") ?? "0",
-        ) +
-        Number(
-          ui
-            .card()
-            ?.querySelector('[data-testid="file-health-notYetCited"]')
-            ?.getAttribute("data-count") ?? "0",
-        );
-      expect(supportedCount).toBe(2);
+      // A file has no Citations to add, so what backs a sentence is supported, plainly (#4956).
+      expect(
+        ui
+          .card()
+          ?.querySelector('[data-testid="file-health-supported"]')
+          ?.getAttribute("data-count"),
+      ).toBe("2");
+      expect(ui.card()?.querySelector('[data-testid="file-health-notYetCited"]')).toBeNull();
       expect(ui.card()?.querySelector('[data-testid="file-health-toCheck"]')).toBeNull();
 
       // Never flashed back to "check" or any mid-run count after pressing Check.
