@@ -6,7 +6,7 @@
  * the edit for a copy beside it, and the deck is put back as it was in one step. English and
  * Chinese. Set INCARNAMIND_SCREENSHOTS to a folder to keep a picture of each state.
  */
-import { chmod, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -631,6 +631,24 @@ test("a deck another app has open waits, and Try again writes it once that app l
       `Wrote the change that waited · saved in “${NAME}”`,
     );
     expect(placeOf(await slideOnDisk(path, 1), 4).y).toBe(placeOf(SLIDE_ONE, 4).y + 10 * 9525);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a change made while something reads the deck for a moment (IncarnaMind's own reading after the last save, a virus scan) is saved when it is done, with no line about another app (#1741); fails_when=Windows' refusal to replace a file being read is taken for an app that has it open
+test("a change made while the deck is being read is saved once the reading ends", async () => {
+  const { app, window, path, first } = await opened();
+  try {
+    await first.locator('[data-shape-id="4"]').click();
+    const reading = await open(path, "r");
+    await window.keyboard.press("Shift+ArrowDown");
+    await window.waitForTimeout(800);
+    await reading.close();
+    await expect
+      .poll(async () => placeOf(await slideOnDisk(path, 1), 4).y)
+      .toBe(placeOf(SLIDE_ONE, 4).y + 10 * 9525);
+    await expect(window.getByTestId("viewer-deck-unwritable")).toHaveCount(0);
   } finally {
     await app.close();
   }

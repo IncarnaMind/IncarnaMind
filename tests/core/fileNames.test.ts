@@ -2,7 +2,12 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { removeStalePartials, writeNewFile } from "../../src/core/fileNames";
+import {
+  removeStalePartials,
+  replaceFile,
+  replaceStageOf,
+  writeNewFile,
+} from "../../src/core/fileNames";
 import { createTempDataFolder } from "../helpers/core";
 
 /** What a hard link finds, as it is asked: what stood in the folder, and whether links work at all. */
@@ -12,6 +17,8 @@ const links = vi.hoisted(() => ({
   fail: false,
   full: false,
 }));
+/** How many renames find the file held open by a reader, as Windows refuses them, and the code. */
+const held = vi.hoisted(() => ({ times: 0, code: "EPERM", asked: 0 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -31,6 +38,14 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           return typeof value === "function" ? value.bind(target) : value;
         },
       });
+    },
+    rename: async (from: string, to: string) => {
+      held.asked++;
+      if (held.times > 0) {
+        held.times--;
+        throw Object.assign(new Error("operation not permitted, rename"), { code: held.code });
+      }
+      return actual.rename(from, to);
     },
     link: async (from: string, to: string) => {
       const folder = dirname(to);
@@ -173,5 +188,45 @@ describe("Temporary files an earlier run left (#1388)", () => {
     await writeFile(join(folder, `.${ID}.partial`), "being written");
     await removeStalePartials(folder);
     expect(await readdir(folder)).toEqual([`.${ID}.partial`]);
+  });
+});
+
+describe("Replacing a file another reader holds open, as Windows refuses (#1741)", () => {
+  const replacing = async (times: number, code: string, stillSo = async () => true) => {
+    const folder = await createTempDataFolder();
+    const path = join(folder, "Plan.pptx");
+    await writeFile(path, "before");
+    Object.assign(held, { times, code, asked: 0 });
+    try {
+      const result = await replaceFile(path, bytes("after"), stillSo).catch((error) => error);
+      return { result, on: await readFile(path, "utf8"), names: await readdir(folder) };
+    } finally {
+      held.times = 0;
+    }
+  };
+
+  // protects=a save that meets a reader of the file (IncarnaMind's own after the last save, a virus scan) waits for it and lands; fails_when=the first refusal is taken for another app's hold
+  test.each(["EPERM", "EACCES", "EBUSY"])("a short hold (%s) is waited for", async (code) => {
+    expect(await replacing(3, code)).toEqual({ result: true, on: "after", names: ["Plan.pptx"] });
+    expect(held.asked).toBe(4);
+  });
+
+  // protects=a file changed by another program while the save waits is left as it is; fails_when=only the first rename asks whether the file is still the one read
+  test("a file that changed meanwhile isn't written over", async () => {
+    let asked = 0;
+    const done = await replacing(3, "EPERM", async () => ++asked < 3);
+    expect(done).toEqual({ result: false, on: "before", names: ["Plan.pptx"] });
+  });
+
+  // protects=a file an app keeps open is said so after a moment, and any other failure at once; fails_when=the save never ends, or a full disk is tried for two seconds
+  test("a hold that stays, and any other failure, is thrown with nothing written", async () => {
+    const stays = await replacing(Number.POSITIVE_INFINITY, "EBUSY");
+    expect(stays.result).toMatchObject({ code: "EBUSY" });
+    expect(replaceStageOf(stays.result)).toBe("rename");
+    expect(stays).toMatchObject({ on: "before", names: ["Plan.pptx"] });
+    const full = await replacing(1, "ENOSPC");
+    expect(full.result).toMatchObject({ code: "ENOSPC" });
+    expect(held.asked).toBe(1);
+    expect(full).toMatchObject({ on: "before", names: ["Plan.pptx"] });
   });
 });
