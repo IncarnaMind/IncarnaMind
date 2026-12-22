@@ -7,16 +7,17 @@ import { useLanguage, useT } from "../i18n";
 /** Where a press goes: a page where one is known, otherwise the place in the text or its words. */
 type UnreadSpot = Pick<UnreadPlace, "at" | "words" | "page">;
 
-function firstOf(
-  places: readonly UnreadPlace[],
-  pictures: readonly UnreadPicture[],
-): UnreadSpot | undefined {
-  const spots: UnreadSpot[] = [
-    ...places,
-    ...pictures.map(({ page, words }) => ({ at: 0, words, ...(page !== null && { page }) })),
-  ];
-  return spots.sort((a, b) => (a.page ?? 0) - (b.page ?? 0))[0];
-}
+/** What the row names first: a place before a picture. */
+const firstOf = (
+  [place]: readonly UnreadPlace[],
+  [picture]: readonly UnreadPicture[],
+): UnreadSpot | undefined =>
+  place ??
+  (picture && {
+    at: 0,
+    words: picture.words,
+    ...(picture.page !== null && { page: picture.page }),
+  });
 
 /** What no check reads, by kind and number (#4978, #4992), on a check card's row; a press goes to the first. */
 export function UnreadPlacesRow({

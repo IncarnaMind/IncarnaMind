@@ -56,8 +56,7 @@ export function ItemCheckButton({
   wordFile?: string | null;
   /** What the card lists, for an item without text to draw marks beside; null for none. */
   listKind: ListKind | null;
-  /** Shows the item at the page a result came from, its words found there. */
-  /** `quote`: the words to go to; null, the page itself. */
+  /** Shows the item at a page, at the words `quote` there; without them, at the page itself. */
   goTo(page: number | null, quote: string | null): void;
   /** A Canvas's text as its page shows it now, for its first check; null when it can't be read. */
   readPage?: () => Promise<CanvasPageText | null>;
