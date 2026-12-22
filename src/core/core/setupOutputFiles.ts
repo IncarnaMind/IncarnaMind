@@ -169,11 +169,23 @@ export function setupOutputFiles(ctx: Stage13) {
       })),
     wordOf: async (notes, mindId, options, at) => {
       const named = new Set<string>();
+      const dependencies = exportDependenciesOf(notes);
+      let keepMarks = () => {};
       const exported = await createExports({
-        ...exportDependenciesOf(notes),
+        ...dependencies,
+        wordCitationTracker: (id, reserved) => {
+          const tracker = dependencies.wordCitationTracker?.(id, reserved);
+          if (!tracker) return null;
+          return {
+            ...tracker,
+            commit: () => {
+              keepMarks = tracker.commit;
+            },
+          };
+        },
         now: () => at,
       }).export(mindId, options, false, named);
-      return { exported, named: [...named] };
+      return { exported, named: [...named], keepMarks };
     },
     isDocument: (documentId) => liveDocument(documentId) !== undefined,
     wordChoices: () => optionsFor("docx", settings.get().user.exportOptions),

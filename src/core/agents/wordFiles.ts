@@ -216,6 +216,7 @@ export function createWordFileTool(context: WordFileToolContext) {
                 return { file: { place: path, title, kind: "docx", bytes }, documentIds: [] };
               },
               kept,
+              settled: () => made?.keepMarks(),
               stillAllowed: (now) => {
                 mayWrite(now);
                 context.noteInScope(now, mind.id);
