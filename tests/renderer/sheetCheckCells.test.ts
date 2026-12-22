@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
 import type { FileCheckMark, FileCheckView } from "../../src/renderer/src/fileCheck";
+import { formulaResults } from "../../src/renderer/src/viewer/formulaResults";
 import { cellBox, cellMarksOf, placeOfAddress } from "../../src/renderer/src/viewer/sheetCells";
+import { translate } from "../../src/shared/i18n";
 
 const mark = (checkId: string, rest: Partial<FileCheckMark> = {}): FileCheckMark => ({
   checkId,
@@ -43,7 +45,7 @@ describe("a workbook's check on its cells (#4972)", () => {
         },
       },
     } as unknown as FileCheckView;
-    const at = (every: boolean) => cellMarksOf(file, every, String, String).marks.get("Trips");
+    const at = (every: boolean) => cellMarksOf(file, every, String, []).marks.get("Trips");
     const b4 = placeOfAddress("Trips!B4");
     const b5 = placeOfAddress("Trips!B5");
     if (!b4 || !b5) throw new Error("no cell");
@@ -51,6 +53,50 @@ describe("a workbook's check on its cells (#4972)", () => {
     expect(at(true)?.get(cellIndex(b4.row, b4.column))?.checkId).toBe("wrong");
     expect(at(false)?.get(cellIndex(b5.row, b5.column))).toBeUndefined();
     expect(at(true)?.get(cellIndex(b5.row, b5.column))?.checkId).toBe("quiet");
+  });
+
+  // protects=a formula whose saved result differs and a total that leaves out a figure are marked and gone to by Next with the sentences, in the order of the sheets; fails_when=a formula's mark opens nothing, or Next passes it by or jumps between sheets
+  test("a formula's result has its mark and its place in Next's order", () => {
+    const file = {
+      cellNames: { total: "All · Cost" },
+      marks: [mark("low", { page: 1 }), mark("next sheet", { page: 2 })],
+      verification: {
+        pages: { total: 1, sum: 2 },
+        workbook: {
+          cells: { low: "Trips!B9", "next sheet": "Costs!B2", total: "Trips!B5", sum: "Costs!A1" },
+          differs: [{ blockId: "total", cell: "B5", saved: "17300", worked: "16300" }],
+          leftOut: [
+            {
+              blockId: "sum",
+              cell: "A1",
+              quote: "",
+              more: 0,
+              figures: [{ heading: "Rent", shown: "9" }],
+            },
+          ],
+        },
+      },
+    } as unknown as FileCheckView;
+    const formulas = formulaResults(file, (key, params) => translate("en", key, params), "en");
+    expect(formulas.map(({ text }) => text)).toEqual([
+      "All · Cost: saved 17,300, worked out 16,300",
+      "Costs!A1 leaves out Rent (9)",
+    ]);
+    const { marks, results } = cellMarksOf(file, false, String, formulas);
+    expect(marks.get("Trips")?.get(cellIndex(5, 1))).toMatchObject({
+      checkId: "differs:total",
+      wash: "contradicted",
+    });
+    expect(marks.get("Costs")?.get(cellIndex(1, 0))).toMatchObject({
+      checkId: "left-out:sum",
+      wash: "unsupported",
+    });
+    expect(results.map(({ checkId }) => checkId)).toEqual([
+      "differs:total",
+      "low",
+      "left-out:sum",
+      "next sheet",
+    ]);
   });
 
   const axes = { rows: axis([20, 20, 0, 20, 20, 20]), columns: axis([50, 50, 50, 50]) };
