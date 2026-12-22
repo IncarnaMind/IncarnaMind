@@ -17,6 +17,7 @@ import {
   fromConversationMenu,
   frontMind,
   launchApp,
+  ownStepWords,
   pointAndClick,
   removeDataFolder,
   secondWindow,
@@ -711,7 +712,7 @@ const wholeAt = (card: Locator, parts: readonly string[]) =>
 /** The steps of the AI's own in the conversation, as they read, once at least one shows. */
 async function stepsIn(scope: Locator): Promise<string[]> {
   await expect(scope.getByTestId("own-step").first()).toBeVisible();
-  return scope.getByTestId("own-step").allTextContents();
+  return ownStepWords(scope);
 }
 
 test("what the User's own AI asks shows as a card in the folded box, with Claude Code's own three choices, its lasting one whole, on one row or one under another as it lists them; Deny goes as said and becomes a step; the keyboard; in a low window the box grows over the Note rather than the card scrolling, its heading, the AI's purpose, the command's first line and the answers in view as it appears", async () => {
@@ -1011,7 +1012,7 @@ const KIND_GROUPS: [string, QuestionKind[]][] = [
         "write",
         "write",
         "Claude Code wants to write a file",
-        "“drafts/late-crossings.md” in this conversation’s folder",
+        `“${join("drafts", "late-crossings.md")}” in this conversation’s folder`,
         EDITS,
         null,
         "once",
@@ -1021,7 +1022,7 @@ const KIND_GROUPS: [string, QuestionKind[]][] = [
         "change",
         "change",
         "Claude Code wants to change a file",
-        "“~/Documents/Kestrel Bay/board/ferry-review.md”",
+        `“${join("~", "Documents", "Kestrel Bay", "board", "ferry-review.md")}”`,
         EDITS,
         null,
         "once",
@@ -1059,9 +1060,9 @@ const KIND_GROUPS: [string, QuestionKind[]][] = [
         "read",
         "read",
         "Claude Code wants to read files",
-        "“~/Documents/Kestrel Bay/timetable-2026.csv”",
+        `“${join("~", "Documents", "Kestrel Bay", "timetable-2026.csv")}”`,
         offering("Don’t ask again for this request"),
-        "Covers reading “~/Documents/Kestrel Bay”",
+        `Covers reading “${join("~", "Documents", "Kestrel Bay")}”`,
         "deny",
         "Didn’t read",
       ],

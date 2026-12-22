@@ -61,13 +61,31 @@ const watchAll = async (window: Page) => {
       for (const entry of list.getEntries() as unknown as {
         startTime: number;
         hadRecentInput: boolean;
-        sources: { node: Node | null }[];
+        sources: {
+          node: Node | null;
+          previousRect: DOMRectReadOnly;
+          currentRect: DOMRectReadOnly;
+        }[];
       }[]) {
         if (entry.hadRecentInput) continue;
         const moved = entry.sources.flatMap((source) => {
           const node = source.node;
           const element = node instanceof Element ? node : (node?.parentElement ?? null);
           if (!element || !tree()?.contains(element)) return [];
+          // A right-aligned Document status ("Queued" -> "Reading") growing a few px left in place
+          // keeps its right edge and vertical position fixed while nothing else in the card moves (#1741).
+          const status = element.matches('[data-testid="document-status"]')
+            ? element
+            : element.querySelector('[data-testid="document-status"]');
+          if (
+            status &&
+            element.textContent === status.textContent &&
+            Math.abs(source.previousRect.right - source.currentRect.right) < 1 &&
+            Math.abs(source.previousRect.top - source.currentRect.top) < 1 &&
+            Math.abs(source.previousRect.bottom - source.currentRect.bottom) < 1
+          ) {
+            return [];
+          }
           const row = element.closest("li, [data-testid]");
           return [row?.getAttribute("data-testid") ?? element.tagName];
         });

@@ -32,8 +32,8 @@ function structured<T>(result: unknown): T {
   return structuredContent as T;
 }
 
-/** What one call works out of the whole Note again. */
-async function derived(call: () => Promise<unknown>) {
+/** What one call works out of the whole Note again; `basis` counts the workbook's own basis as well. */
+async function derived(call: () => Promise<unknown>, { basis = false } = {}) {
   const counted = {
     sentences: vi.spyOn(sentences, "everySentence"),
     lines: vi.spyOn(standing, "fileCheckLines"),
@@ -43,6 +43,9 @@ async function derived(call: () => Promise<unknown>) {
       vi.spyOn(workbookTable, "resolveWorkbookBasis"),
       vi.spyOn(workbookTable, "liveWorkbookSheets"),
       vi.spyOn(workbookTable, "workbookFramingSheets"),
+      ...(basis
+        ? [vi.spyOn(workbookTable, "workbookBases"), vi.spyOn(workbookTable, "resolveBases")]
+        : []),
     ],
   };
   try {
@@ -107,6 +110,36 @@ it("a report into a workbook Note and the task after it work out none of the Not
     const { reports, draws } = await threeReports(rows);
     expect(reports, `${rows * 6} cells`).toEqual([NOTHING_AGAIN, NOTHING_AGAIN, NOTHING_AGAIN]);
     expect(draws, `${rows * 6} cells`).toEqual([NOTHING_AGAIN, NOTHING_AGAIN, NOTHING_AGAIN]);
+  }
+}, 120_000);
+
+it("reading judgedWithNow after a workbook report lands works out none of the Note's sentences, tables or figures again (#4094)", async () => {
+  // protects=reading judgedWithNow (and reframed.keep) after landing check marks reuses the Note's memoized sentences and workbook basis (#4094); fails_when=judgedEach re-runs everySentence, workbookBases or resolveBases across all 3,000 cells
+  const { core, agent, mindId, cite } = await workbookToCheck(500);
+  try {
+    const given = structured<Given>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+    expect(given.sentences.length).toBeGreaterThan(0);
+    const reported = structured<{ unreported: number[] }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId,
+          task: given.task,
+          results: given.sentences.map((each) =>
+            each.row
+              ? { n: each.n, verdict: "supported", cites: [cite] }
+              : { n: each.n, verdict: "nothing to check" },
+          ),
+        },
+      }),
+    );
+    expect(reported.unreported).toEqual([]);
+    const onJudgedNow = await derived(() => core.judgedWithNow(mindId), { basis: true });
+    expect(onJudgedNow).toEqual(NOTHING_AGAIN);
+  } finally {
+    await agent.close();
   }
 }, 120_000);
 
