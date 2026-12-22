@@ -17,11 +17,12 @@ import { canOpenExternally } from "./openExternally";
 import { useVersionContentHash } from "./useDocumentFile";
 
 interface AskedPlace {
-  /** The result to open the card of; null where a formula's cell is only shown. */
-  checkId: string | null;
-  /** The formula's cell, `Budget!B7`. */
-  cell: string | null;
+  /** The result to open the card of: a sentence's check, or a formula's (`formulaResults`). */
+  checkId: string;
 }
+
+/** What Next goes round: a result, and whether it needs a look. */
+type Result = Pick<FileCheckMark, "checkId" | "state">;
 
 /** By tab: the place last asked for, a new object each time. */
 export const useAskedPlaces = create<{ byTab: Readonly<Record<string, AskedPlace>> }>(() => ({
@@ -34,26 +35,18 @@ const ask = (tab: string, place: AskedPlace) =>
 export function showClaim(tab: string, checkId: string): void {
   setOpenClaim(tab, checkId);
   setClaimFocus(tab, checkId);
-  ask(tab, { checkId, cell: null });
-}
-
-export function showCell(tab: string, cell: string): void {
-  setOpenClaim(tab, null);
-  ask(tab, { checkId: null, cell });
+  ask(tab, { checkId });
 }
 
 /** Forgets the place asked for in `tab`, once it is shown. */
 export const placeShown = (tab: string) =>
   useAskedPlaces.setState(({ byTab: { [tab]: _, ...byTab } }) => ({ byTab }));
 
-export const needsLook = (mark: FileCheckMark): boolean =>
+export const needsLook = (mark: Result): boolean =>
   mark.state === "look" || mark.state === "contradicted";
 
 /** The next result after `checkId` that needs a look, in the file's order, round to the first. */
-export function nextToLook(
-  marks: readonly FileCheckMark[],
-  checkId: string,
-): FileCheckMark | undefined {
+export function nextToLook(marks: readonly Result[], checkId: string): Result | undefined {
   const at = marks.findIndex((mark) => mark.checkId === checkId);
   return [...marks.slice(at + 1), ...marks.slice(0, Math.max(at, 0))].find(needsLook);
 }
@@ -62,7 +55,7 @@ export function nextToLook(
 export function useFileCard(
   document: Document,
   tab: string,
-  marks: readonly FileCheckMark[],
+  marks: readonly Result[],
   placeOf: (checkId: string) => string | null,
 ): FileCard {
   const t = useT();

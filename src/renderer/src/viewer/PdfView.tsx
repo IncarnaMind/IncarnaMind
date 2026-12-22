@@ -1276,7 +1276,8 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
                 annotations={stored ?? []}
               />
               <FileCheckMarks
-                documentId={document.id}
+                document={document}
+                goToPage={goToPageAsked}
                 root={pagesBox}
                 layer={pagesBox}
                 drawn={textLayers}

@@ -1,20 +1,25 @@
 /**
  * A file's check beside its text (#4170): each sentence the check read is underlined where the
  * file's page shows it, with the Note's own mark beside it, and pressing the mark opens the Note's
- * card for the sentence, read only. The check's document is held in an editor nobody sees, as a
- * reply's is (`Reply`), so the marks and cards are exactly a Note's.
+ * card for the sentence, read only, with Next to go on to the next one that needs a look (#4972).
+ * The check's document is held in an editor nobody sees, as a reply's is (`Reply`), so the marks and
+ * cards are exactly a Note's.
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorContent } from "@tiptap/react";
-import { type RefObject, useLayoutEffect, useState } from "react";
+import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { Document } from "../../../core/api";
 import { ClaimMark } from "../editor/ClaimCheckCard";
+import { useCardPlace } from "../editor/checkPlace";
 import { markOf, markShown, type ShownClaim, shownClaims } from "../editor/claimChecks";
+import { FileCardContext } from "../editor/fileCardContext";
 import { layoutFileMarks, MARK_HEIGHT } from "../editor/marginMarks";
 import { InReplyContext, MindIdContext } from "../editor/mindContext";
-import { useFileCheck } from "../fileCheck";
+import { type FileCheckMark, useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
 import { markChecksInDom, unmarkChecksInDom } from "./checkMarksInDom";
+import { nextToLook, placeShown, showClaim, useAskedPlaces, useFileCard } from "./fileClaims";
 import { useVersionContentHash } from "./useDocumentFile";
 
 /** How far left of its line a mark stands, and how far apart two on one line stand. */
@@ -22,6 +27,34 @@ const MARK_ROOM = 22;
 /** What a mark stands left of: the sentence's paragraph, or a PDF's page, whose runs are loose. */
 const BLOCKS =
   "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote, dd, dt, figcaption, [data-page-number]";
+
+const NO_MARKS: readonly FileCheckMark[] = [];
+const beside = () => null;
+
+/** What the view shows of the check: each sentence it draws, and those its drawn text doesn't hold. */
+interface Drawn {
+  first: ReadonlyMap<string, HTMLElement>;
+  missing: ReadonlySet<string>;
+}
+const NOTHING_DRAWN: Drawn = { first: new Map(), missing: new Set() };
+
+/** The sentences not found in `text`, of a PDF only those whose page has drawn its words. */
+function missingOf(
+  text: HTMLElement,
+  marks: readonly FileCheckMark[],
+  first: ReadonlyMap<string, HTMLElement>,
+  paged: boolean,
+): Set<string> {
+  const drawn = (page: number | null) =>
+    !paged ||
+    page === null ||
+    Boolean(text.querySelector(`[data-page-number="${page}"] .textLayer`)?.textContent);
+  return new Set(
+    marks
+      .filter((mark) => !first.has(mark.checkId) && drawn(mark.page))
+      .map((mark) => mark.checkId),
+  );
+}
 
 interface PlacedMark {
   claim: ShownClaim;
@@ -68,13 +101,14 @@ function placeMarks(
 }
 
 export function FileCheckMarks({
-  documentId,
+  document,
   contentHash,
   root,
   layer,
   drawn,
+  goToPage,
 }: {
-  documentId: string;
+  document: Document;
   /** The version shown on screen; omits to follow the active historical version (or null for current). */
   contentHash?: string | null;
   /** Where the file's text is drawn. */
@@ -83,7 +117,10 @@ export function FileCheckMarks({
   layer: RefObject<HTMLElement | null>;
   /** Changes whenever the view draws its text again: a page, a zoom, a language. */
   drawn: unknown;
+  /** Brings a page into view, where the view draws only those near it. */
+  goToPage?(page: number): void;
 }) {
+  const documentId = document.id;
   const versionHash = useVersionContentHash();
   const activeHash = contentHash === undefined ? versionHash : contentHash;
   const item = {
@@ -91,11 +128,15 @@ export function FileCheckMarks({
     documentId,
     ...(activeHash !== null && { contentHash: activeHash }),
   };
-  const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(
-    useFileCheck(documentId, activeHash),
-    { item, folderId: useDocumentFolder(documentId) },
-  );
+  const file = useFileCheck(documentId, activeHash);
+  const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(file, {
+    item,
+    folderId: useDocumentFolder(documentId),
+  });
   const [marks, setMarks] = useState<PlacedMark[]>([]);
+  const [found, setFound] = useState<Drawn>(NOTHING_DRAWN);
+  const results = file?.marks ?? NO_MARKS;
+  const paged = goToPage !== undefined;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: marked again whenever the view draws its text again
   useLayoutEffect(() => {
@@ -116,6 +157,7 @@ export function FileCheckMarks({
       everyResult,
       (claim) => claimInCell(editor.state.doc, claim),
     );
+    setFound({ first, missing: missingOf(text, results, first, paged) });
     const place = () => setMarks(placeMarks(box, claims, first));
     place();
     const resizes = new ResizeObserver(place);
@@ -126,35 +168,66 @@ export function FileCheckMarks({
     };
   }, [editor, blocks, everyResult, drawn]);
 
+  const tab = useCardPlace(targetId ?? documentId);
+  const reachable = useMemo(
+    () => results.filter((mark) => !found.missing.has(mark.checkId)),
+    [results, found],
+  );
+  const card = useFileCard(document, tab, reachable, beside);
+  const asked = useAskedPlaces((state) => state.byTab[tab]);
+  const wentFor = useRef<typeof asked>(undefined);
+  useLayoutEffect(() => {
+    if (!asked) return;
+    const { checkId } = asked;
+    const at = found.first.get(checkId);
+    if (at) {
+      at.scrollIntoView({ block: "center", inline: "nearest" });
+      placeShown(tab);
+    } else if (found.missing.has(checkId)) {
+      const next = nextToLook(
+        results.filter((mark) => mark.checkId === checkId || !found.missing.has(mark.checkId)),
+        checkId,
+      );
+      if (next) showClaim(tab, next.checkId);
+      else placeShown(tab);
+    } else if (wentFor.current !== asked) {
+      wentFor.current = asked;
+      const page = results.find((mark) => mark.checkId === checkId)?.page;
+      if (page) goToPage?.(page);
+    }
+  }, [asked, found, results, tab, goToPage]);
+
   if (!doc || !targetId) return null;
   const box = layer.current;
   return (
-    <InReplyContext.Provider value={true}>
-      <MindIdContext.Provider value={targetId}>
-        <div hidden>
-          <EditorContent editor={editor} />
-        </div>
-        {box &&
-          createPortal(
-            <div data-testid="file-check-marks" className="file-check-marks">
-              {marks.map((mark) => (
-                <ClaimMark
-                  key={`${mark.claim.check.id}:${markOf(mark.claim)}`}
-                  claim={mark.claim}
-                  editor={editor}
-                  mindId={targetId}
-                  doc={doc}
-                  inline
-                  shown={mark.shown}
-                  reveal={false}
-                  onRevealed={() => undefined}
-                  style={{ top: mark.top, left: mark.left }}
-                />
-              ))}
-            </div>,
-            box,
-          )}
-      </MindIdContext.Provider>
-    </InReplyContext.Provider>
+    <FileCardContext.Provider value={card}>
+      <InReplyContext.Provider value={true}>
+        <MindIdContext.Provider value={targetId}>
+          <div hidden>
+            <EditorContent editor={editor} />
+          </div>
+          {box &&
+            createPortal(
+              <div data-testid="file-check-marks" className="file-check-marks">
+                {marks.map((mark) => (
+                  <ClaimMark
+                    key={`${mark.claim.check.id}:${markOf(mark.claim)}`}
+                    claim={mark.claim}
+                    editor={editor}
+                    mindId={targetId}
+                    doc={doc}
+                    inline
+                    shown={mark.shown}
+                    reveal={false}
+                    onRevealed={() => undefined}
+                    style={{ top: mark.top, left: mark.left }}
+                  />
+                ))}
+              </div>,
+              box,
+            )}
+        </MindIdContext.Provider>
+      </InReplyContext.Provider>
+    </FileCardContext.Provider>
   );
 }

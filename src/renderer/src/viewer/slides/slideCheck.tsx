@@ -122,7 +122,7 @@ export function useAskedSlide(
 ) {
   const asked = useAskedPlaces((state) => (check ? state.byTab[check.tab] : undefined));
   useLayoutEffect(() => {
-    if (!check || !asked?.checkId) return;
+    if (!check || !asked) return;
     const place = check.places.get(asked.checkId);
     if (!place || show(asked.checkId, place)) placeShown(check.tab);
   }, [check, asked, show]);
