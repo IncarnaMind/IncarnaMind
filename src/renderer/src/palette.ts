@@ -44,7 +44,7 @@ import { noteShowing } from "./editor/noteKeymap";
 import { cursorAtBlock } from "./editor/notePlace";
 import { type FindableKind, type FoundObject, findable } from "./finding";
 import { currentTabOf } from "./layoutSlice";
-import { matchName, type NameMatch, queryWords } from "./matcher";
+import { matchItem, matchName, type NameMatch, queryWords } from "./matcher";
 import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript";
 import type { ObjectRef, Translate } from "./objects";
 import { useSelection } from "./selection";
@@ -267,7 +267,7 @@ export function nameGroups(words: readonly string[], found: Findings): PaletteGr
     };
     groups.set(kind.group.id, group);
     for (const object of objects) {
-      const match = matchName(words, object.name);
+      const match = matchItem(words, object);
       if (!match) continue;
       const key = refKey(object.ref);
       group.matched.push({ item: { ...object, kind: "object", key, ranges: match.ranges }, match });
@@ -291,7 +291,7 @@ export function rankedNamesAndActions(
   words: readonly string[],
 ): PaletteGroup[] {
   const score = (item: PaletteItem | undefined) =>
-    item === undefined ? -Infinity : (matchName(words, item.name)?.score ?? -Infinity);
+    item === undefined ? -Infinity : (matchItem(words, item)?.score ?? -Infinity);
   const closestName = Math.max(-Infinity, ...names.map((group) => score(group.items[0])));
   const closestAction = Math.max(
     -Infinity,

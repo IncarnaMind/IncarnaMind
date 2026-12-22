@@ -132,3 +132,39 @@ export function unescapeTableCell(text: string): string {
   }
   return out;
 }
+
+/** Reads a pipe table starting at `start` (head + delimiter + body rows) as raw cell ranges. */
+export function readTableBlock(
+  lines: readonly { start: number; text: string }[],
+  start: number,
+  isBlank: (text: string) => boolean,
+  interrupts: (text: string) => boolean,
+): {
+  align: TableAlign[];
+  head: CellRange[];
+  rows: (CellRange | undefined)[][];
+  next: number;
+} | null {
+  const line = lines[start];
+  const below = lines[start + 1];
+  if (!line || !below || !hasTablePipe(line.text)) return null;
+  const align = delimiterRow(below.text);
+  if (!align) return null;
+  const cellsOf = (row: { start: number; text: string }) =>
+    tableCellRanges(row.text).map(({ start: s, end: e }) => ({
+      start: row.start + s,
+      end: row.start + e,
+    }));
+  const head = cellsOf(line);
+  if (head.length !== align.length) return null;
+  const rows: (CellRange | undefined)[][] = [];
+  let index = start + 2;
+  while (index < lines.length) {
+    const row = lines[index] as { start: number; text: string };
+    if (isBlank(row.text) || !hasTablePipe(row.text) || interrupts(row.text)) break;
+    const cells = cellsOf(row);
+    rows.push(align.map((_, col) => cells[col]));
+    index++;
+  }
+  return { align, head, rows, next: index };
+}

@@ -14,6 +14,7 @@ import { tagsOfDocument } from "../tags";
 import { isPlaceholderDate } from "./creationDate";
 import { fileCreatedAt, parseFileProperties } from "./fileProperties";
 import { tooLargeLimit } from "./formats/errors";
+import { parseStoredAliases } from "./obsidianVault";
 import { fileSizeLimit } from "./readFreshness";
 import { type DocumentSideTables, loadDocumentSides } from "./sideTables";
 import { webPageInfo } from "./web/store";
@@ -63,6 +64,8 @@ export interface DocumentMapperRow {
   file_properties: string | null;
   speakers: string | null;
   text_encoding: string | null;
+  vault_root: string | null;
+  aliases: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -122,6 +125,8 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
     const status = deps.statusOf(row);
     const failed = status === "failed";
     const stillReading = deps.stillReadingOf(row);
+    const obsidianVault = row.kind === "markdown" && row.vault_root !== null;
+    const aliases = obsidianVault ? parseStoredAliases(row.aliases) : [];
     return {
       id: row.id,
       name: row.name,
@@ -188,6 +193,8 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       handedBy: sides ? (sides.handedBy.get(row.id) ?? null) : handedByOf(row.id),
       citedBy: row.cited_by,
       textEncoding: row.text_encoding,
+      ...(obsidianVault && { obsidianVault: true as const }),
+      ...(aliases.length > 0 && { aliases }),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };

@@ -247,8 +247,7 @@ export function startsWith(typed: string, name: string): boolean {
   );
 }
 
-/** How `name` matches the words typed, or null when one of them isn't in it. */
-export function matchName(words: readonly string[], name: string): NameMatch | null {
+function matchSingleName(words: readonly string[], name: string): NameMatch | null {
   if (words.length === 0) return null;
   const folded = fold(name);
   const found: Found[] = [];
@@ -283,3 +282,24 @@ export function matchName(words: readonly string[], name: string): NameMatch | n
     typo: kind === 0,
   };
 }
+
+/** How `name` (or any of its aliases, #576) matches the words typed, or null when none do. */
+export function matchName(
+  words: readonly string[],
+  name: string,
+  aliases?: readonly string[],
+): NameMatch | null {
+  let best = matchSingleName(words, name);
+  if (!aliases || aliases.length === 0) return best;
+  for (const alias of aliases) {
+    const hit = matchSingleName(words, alias);
+    if (hit && (!best || hit.score > best.score)) best = { ...hit, ranges: [] };
+  }
+  return best;
+}
+
+/** Matches an object with a `name` and optional Obsidian `aliases` (#576). */
+export const matchItem = (
+  words: readonly string[],
+  item: { name: string; aliases?: readonly string[] },
+): NameMatch | null => matchName(words, item.name, item.aliases);
