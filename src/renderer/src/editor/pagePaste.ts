@@ -1,7 +1,13 @@
 import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { MAIL_QUOTE_HTML } from "./mailQuoteSchema";
 
 const FROM_A_PAGE = /<(?:a|pre|math|sup|sub)\b/i;
+/** The quotes mail programs make of the mail answered: Apple Mail's, Outlook's and Thunderbird's, Gmail's, Proton Mail's and NetEase's. */
+const MAIL_QUOTES =
+  'blockquote[type="cite" i], div.gmail_quote blockquote, blockquote.protonmail_quote, blockquote#isReplyContent';
+const FROM_A_MAIL =
+  /<blockquote\b[^>]*(?:\btype=["']?cite|gmail_quote|protonmail_quote|isReplyContent)/i;
 /** Part of a table without its table, which only the editor's own reader puts back in one. */
 const PART_OF_A_TABLE =
   /^(?:\s|<meta[^>]*>|<!--.*?-->)*<(?:thead|tbody|tfoot|caption|col|tr|td|th)\b/i;
@@ -107,11 +113,13 @@ function sourceMarks(body: HTMLElement, document: Document): void {
   }
 }
 
-/** HTML copied from a web page without what its page added around the words; other HTML as it is. */
+/** HTML copied from a web page or a mail without what its page added around the words; other HTML as it is. */
 export function fromPage(html: string): string {
-  if (!FROM_A_PAGE.test(html) || PART_OF_A_TABLE.test(html)) return html;
+  const read = FROM_A_PAGE.test(html) || FROM_A_MAIL.test(html);
+  if (!read || PART_OF_A_TABLE.test(html)) return html;
   const document = new DOMParser().parseFromString(html, "text/html");
   const { body } = document;
+  for (const quote of body.querySelectorAll(MAIL_QUOTES)) quote.setAttribute(MAIL_QUOTE_HTML, "");
   formulas(body, document);
   codeBlocks(body);
   sourceMarks(body, document);

@@ -47,10 +47,10 @@
           "text": "<cite1> # Harbour log\n\n<cite2> Berth 1 handled 511 vessels in 2025."
         }
       ],
-      "left": 4,
+      "left": 3,
       "how": "#322beda090a2694f (16956)"
     },
-    "text": "#a757a4a711f340b7 (17564)"
+    "text": "#a04387f1001a5f40 (17564)"
   },
   {
     "name": "report_check",
@@ -61,7 +61,7 @@
       "marked": 3,
       "unconfirmed": [],
       "unreported": [],
-      "next": "#873a81f0d0e96bc8 (715)",
+      "next": "#e20a685ff82f88b5 (715)",
       "task": "<task2>",
       "how": "#2844de0e4230502b (17035)",
       "frames": [
@@ -73,7 +73,7 @@
       "sentences": [
         {
           "n": 4,
-          "text": "[1] Aldridge, A.",
+          "text": "[1] Aldridge, A. (2001).",
           "frame": 1,
           "passages": [
             "P1"
@@ -81,14 +81,6 @@
         },
         {
           "n": 5,
-          "text": "(2001).",
-          "frame": 1,
-          "passages": [
-            "P1"
-          ]
-        },
-        {
-          "n": 6,
           "text": "Coastal Sediment Record.",
           "frame": 1,
           "passages": [
@@ -96,7 +88,7 @@
           ]
         },
         {
-          "n": 7,
+          "n": 6,
           "text": "Maritime Press, 14(2), 45-62.",
           "frame": 1,
           "passages": [
@@ -116,7 +108,7 @@
       ],
       "left": 0
     },
-    "text": "#043f92418bc8bcb4 (18460)"
+    "text": "#8f31d47fd8756de2 (18415)"
   },
   {
     "name": "report_check",
@@ -124,17 +116,17 @@
     "given": {
       "mindId": "file:<id1>",
       "title": "Report",
-      "marked": 4,
+      "marked": 3,
       "unconfirmed": [],
       "unreported": [],
       "next": null
     },
-    "text": "{\"mindId\":\"file:<id1>\",\"title\":\"Report\",\"marked\":4,\"unconfirmed\":[],\"unreported\":[],\"next\":null}"
+    "text": "{\"mindId\":\"file:<id1>\",\"title\":\"Report\",\"marked\":3,\"unconfirmed\":[],\"unreported\":[],\"next\":null}"
   },
   {
     "record": {
       "at": "<time>",
-      "sentences": 7,
+      "sentences": 6,
       "stop": null,
       "skipped": [],
       "unexamined": [],

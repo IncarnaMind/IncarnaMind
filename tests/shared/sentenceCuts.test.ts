@@ -51,6 +51,23 @@ describe("sentences with an earlier check's results", () => {
   });
 });
 
+// protects=what an earlier check said of a sentence, and of the source's name it asked about on its own, stays where it was (#5028); fails_when=a checked sentence asks for a new check because a source is named after it
+test.each([
+  ["The ferry ran on 341 days. ", "(City News)"],
+  ["全年运营341天。（", "海港日报）"],
+])("%s keeps its result beside its source's name", (said, source) => {
+  const text = `${said}${source}`;
+  const each = [said.trim(), source];
+  expect(cut(text, [])).toEqual([text]);
+  expect(cut(text, [on(text, said.trim())])).toEqual(each);
+  expect(
+    cut(
+      text,
+      each.map((words) => on(text, words)),
+    ),
+  ).toEqual(each);
+});
+
 test("a result that starts with a character of two code units keeps its first", () => {
   const text = "收入增长。𠮷野家开业。";
   const pieces = projectInlineText([{ kind: "text", text, from: 1, to: 1 + text.length }]);

@@ -689,6 +689,42 @@ describe("An import holds what it came from from its first moment (#4949)", () =
     expect(again.match(/NOTEREF/g)).toHaveLength(1);
     await core.close();
   });
+
+  // protects=an import a quit cut short, whose Folder keeps its work inside by the time it goes on, counts what the Note holds: the Citation written before as back, the one after as out of reach (#4949); fails_when=the import line says the first one didn't come back though it stands in the Note, or counts it twice
+  test("an import that goes on after its Folder began to keep its work inside counts what the Note holds", async () => {
+    const { core, dataDir, ledger, vault, exported } = await setupWithWall();
+    await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: false });
+    const filler = Array.from({ length: 250 }, (_, index) => paragraph(text(`Line ${index}.`)));
+    const bytes = await exported([
+      paragraph(text("The ledger opens."), citationNode(ledger, LEDGER)),
+      ...filler,
+      paragraph(text("The ledger closes."), citationNode(ledger, LEDGER)),
+    ]);
+    const path = await writeSourceFile(await createTempDataFolder(), "Long.docx", bytes);
+    const result = await core.importWordFile({ path, origin: "own", folderId: null });
+    if (!result.ok) throw new Error("Refused.");
+    const walled = core.updateLibraryGroup(vault.id, {
+      name: "Vault",
+      description: "",
+      keepInside: true,
+    });
+    const stopped = await connectToMind(core, result.mind.id);
+    expect(wordImportProgressOf(stopped.doc)).toMatchObject({ done: 200 });
+    await walled;
+    await core.close();
+
+    const next = startCore(dataDir);
+    const client = await connectToMind(next, result.mind.id);
+    await expect.poll(() => wordImportProgressOf(client.doc)).toBeNull();
+    expect(citations(client)).toHaveLength(1);
+    expect(reported(client)).toMatchObject({ restored: 1, outOfReach: 1 });
+    const fields = collectNodes(client, WORD_ATOM_NODE).filter(
+      (node) => readWordAtom(node.attrs ?? {}).kind === "field",
+    );
+    expect(fields).toHaveLength(1);
+    expect(wordReportOf(client.doc)?.kept).toMatchObject({ field: 1 });
+    await next.close();
+  });
 });
 
 test("a contradicted Citation says so again once its Document has a newer version, or none (#4949)", async () => {

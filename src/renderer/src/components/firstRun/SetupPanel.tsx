@@ -113,6 +113,7 @@ export function SetupPanel({
       within.querySelector<HTMLElement>(
         "input:not([type=hidden]):not([data-later-focus] *), select",
       ) ??
+      within.querySelector<HTMLElement>("button[data-first-focus]") ??
       within.querySelector<HTMLElement>("button:not([data-testid=setup-crumb])");
     first?.focus({ preventScroll: true });
   }, []);

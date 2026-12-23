@@ -15,6 +15,7 @@ import { type ClaimPartPlan, MIND_SETTINGS_FIELD, type MindCheckRun } from "../c
 import { readPartPlans } from "./claimParts";
 
 import { isRecord } from "./record";
+import { isPrintedName } from "./units";
 import type { UnreadPlace } from "./unreadPlaces";
 import { wordSourceOf } from "./wordFiles";
 
@@ -95,6 +96,8 @@ export interface UnreadPicture {
 export interface FileUnread {
   /** A PDF's pages with no text to read. */
   pages: readonly number[];
+  /** The names the PDF gives those of them it doesn't name by their number, by page (#5040). */
+  printed?: Readonly<Record<string, string>>;
   pictures: readonly UnreadPicture[];
 }
 
@@ -199,7 +202,13 @@ function unreadFrom(value: unknown): FileUnread | null {
           : [],
       )
     : [];
-  return pages.length + pictures.length > 0 ? { pages, pictures } : null;
+  if (pages.length + pictures.length === 0) return null;
+  const printed = isRecord(value.printed)
+    ? Object.fromEntries(
+        Object.entries(textsOf(value.printed)).filter(([, name]) => isPrintedName(name)),
+      )
+    : {};
+  return { pages, ...(Object.keys(printed).length > 0 && { printed }), pictures };
 }
 
 const strings = (value: unknown): string[] =>
@@ -262,7 +271,10 @@ function readWorkbook(value: unknown): WorkbookCheck | undefined {
 
 /** Its unread pages as places a check doesn't read, the way a card names them. */
 export const unreadPages = (unread: FileUnread | undefined): UnreadPlace[] =>
-  (unread?.pages ?? []).map((page) => ({ kind: "page", at: 0, words: "", page }));
+  (unread?.pages ?? []).map((page) => {
+    const printed = unread?.printed?.[page];
+    return { kind: "page", at: 0, words: "", page, ...(printed !== undefined && { printed }) };
+  });
 
 /** What a Mind's settings say it verifies; null for a Mind that verifies nothing. */
 export function readVerification(settings: Y.Map<unknown>): Verification | null {
@@ -377,6 +389,7 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
     ...(verification.unread && {
       unread: {
         pages: [...verification.unread.pages],
+        ...(verification.unread.printed && { printed: { ...verification.unread.printed } }),
         pictures: verification.unread.pictures.map((each) => ({ ...each })),
       },
     }),

@@ -48,6 +48,7 @@ import {
   TextSize,
 } from "./formatSchema";
 import { LazyCodeBlock } from "./lazyCodeBlock";
+import { MailQuoteAttribute } from "./mailQuoteSchema";
 import { BlockMath, InlineMath } from "./mathNodes";
 import { MissingNumber } from "./missingNumberSchema";
 import { NoteClipboard } from "./noteClipboard";
@@ -280,6 +281,7 @@ export function noteExtensions({
     InlineImage.configure({ view: inlineImageView ?? null }),
     PageBreak.configure({ view: pageBreakView ?? null }),
     WordLookAttribute,
+    MailQuoteAttribute,
     WordRun,
     WordTab,
     ParagraphFormatAttribute,

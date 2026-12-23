@@ -206,6 +206,7 @@ const installButton = (
   <button
     type="button"
     data-testid={testId}
+    data-first-focus
     disabled={starting}
     onClick={start}
     className={buttonStyle("primary", "sm")}
