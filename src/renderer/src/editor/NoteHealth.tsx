@@ -80,8 +80,7 @@ export function HealthCard({
   const place = useCardPlace(mindId);
   const checkedAll = useMindCheckRun(doc);
   const opinions = useOpinionChecks(editor, doc);
-  const unread = useCheckUnread(editor, doc);
-  const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
+  const { unread, narrowUnread } = useCheckUnread(editor, doc);
   const asking = useMindCheck((state) => state.asking[mindId] !== undefined);
   const coverage = useEditorState({
     editor,

@@ -179,6 +179,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
       );
     },
     fileCheckTarget: checkTargets.mind,
+    savedAgain: (check, stop) => late.checkedFileNow.outside(check, stop),
     checksAFile: (targetId) => checkTargets.documentOf(targetId) !== null,
     exampleNotes: () => examples.made().mindIds,
     exampleDocuments: (mindId) => examples.documentsOf(mindId),

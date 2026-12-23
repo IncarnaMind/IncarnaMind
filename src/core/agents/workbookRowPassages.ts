@@ -113,7 +113,7 @@ const byRank = <P extends DiversePassageCandidate>(passages: readonly P[]): P[] 
  * Documents apart, and can also be about something else than the sentence, such as what the User
  * typed during a meeting.
  */
-function takeTurns<P extends WorkbookPassageCandidate>(
+export function takeTurns<P extends WorkbookPassageCandidate>(
   first: readonly P[],
   second: readonly P[],
 ): P[] {

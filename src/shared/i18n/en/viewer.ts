@@ -85,6 +85,8 @@ export const messages = {
   "viewer.docx.comment": "Comment by {author}",
   "viewer.docx.renderFailed": "Couldn’t display this Word file.",
   "viewer.failed": "This Document couldn’t be shown: {message}",
+  "viewer.file.held":
+    "Another app is using “{name}”. Close it there or wait a moment, and it opens here.",
   "viewer.file.locate": "Locate file…",
   "viewer.file.locateFailed": "Couldn’t use that file: {reason}",
   "viewer.file.missing": "The file for {name} is missing from its folder.",
@@ -92,6 +94,7 @@ export const messages = {
   "viewer.file.openInPowerPoint": "Open in PowerPoint",
   "viewer.file.openInWord": "Open in Word",
   "viewer.file.openFailed": "Couldn’t open {name} in its app: {reason}",
+  "viewer.file.refused": "Can’t open “{name}” right now (in use, or no permission?).",
   "viewer.file.unavailable": "Can’t reach “{name}” right now (drive unplugged?).",
   "viewer.find.label": "Find in Document",
   "viewer.keep": "Keep open",

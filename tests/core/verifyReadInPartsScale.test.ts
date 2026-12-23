@@ -31,6 +31,7 @@ import { WorkbookEngine } from "../../src/core/workbooks/recalculate";
 import type { UnitLabel } from "../../src/shared/units";
 import { verificationOf } from "../../src/shared/verification";
 import { createTempDataFolder, startCore } from "../helpers/core";
+import { savedLongAgo } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { mostBetweenYields } from "../helpers/workBetweenYields";
 
@@ -86,6 +87,7 @@ const worst = (values: readonly number[]) => Math.max(...values);
 async function seedText30MB(dataDir: string, sourceDir: string) {
   const path = join(sourceDir, "large-report.txt");
   await writeFile(path, "Large report placeholder.\n");
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const contentHash = "scale-text-30mb-v1";
@@ -138,6 +140,7 @@ async function seedText30MB(dataDir: string, sourceDir: string) {
 async function seedWorkbook30MB(dataDir: string, sourceDir: string) {
   const path = join(sourceDir, "large-model.xlsx");
   await writeFile(path, "placeholder xlsx");
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const contentHash = "scale-xlsx-30mb-v1";

@@ -470,9 +470,9 @@ export function listedName(name: string): string {
 /** How many Documents `unreadDocumentsNote` names before "and N more". */
 const NAMED_UNREAD = 5;
 
-// "parts" is left out: a workbook read in part keeps its Passages, so it is not a Document the
-// search finds no text in.
-type WholeReason = Exclude<UnreadReason, "parts">;
+// Left out: a workbook read in part, and a file changed since it was read, keep their Passages, so
+// neither is a Document the search finds no text in.
+type WholeReason = Exclude<UnreadReason, "parts" | "changed-held" | "changed-online" | "changed">;
 
 /** Why a Document couldn't be read, as the note tells the model. */
 const UNREAD_WORDS: Record<WholeReason, (pages: readonly number[]) => string> = {
@@ -510,7 +510,7 @@ export function unreadDocumentsNote(unread: readonly UnreadFile[]): string {
   // The line beside the Answer still names a workbook or PDF read in part (#740, #3995).
   const whole = unread.filter(
     (file): file is UnreadFile & { reason: WholeReason } =>
-      file.reason !== "parts" && file.partial !== true,
+      file.reason in UNREAD_WORDS && file.partial !== true,
   );
   if (whole.length === 0) return "";
   const named = whole

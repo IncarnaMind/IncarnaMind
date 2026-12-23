@@ -10,6 +10,7 @@ import { core } from "../core";
 import { translateNow } from "../i18n";
 import { openCardOf } from "../itemCard";
 import { itemKey } from "../itemCheck";
+import { useNotices } from "../notices";
 import { useAppStore } from "../store";
 import { refusalKey } from "../wordImport";
 
@@ -23,6 +24,9 @@ export const useFileChanged = (key: string): boolean =>
 
 export const forgetFileChanged = (key: string): void =>
   useChangedFiles.setState(({ [key]: _changed, ...rest }) => rest, true);
+
+/** The notice a file's last try left, by `itemKey`: the next try answers it, from a tab opened anew too. */
+const noticeOf = new Map<string, number>();
 
 /** `item`: the file as its tab shows it; `version`: the version its check read; null, not offered. */
 export function useEditAsNote(
@@ -41,21 +45,30 @@ export function useEditAsNote(
     const { file: checked } = now;
     if (!checked) return;
     setWorking(true);
+    const key = itemKey(now.item);
+    const left = noticeOf.get(key);
+    if (left !== undefined) useNotices.getState().dismissError(left);
+    noticeOf.delete(key);
+    const report = (error: unknown) => {
+      useNotices.getState().showError(error);
+      const shown = useNotices.getState().errors.at(-1);
+      if (shown) noticeOf.set(key, shown.id);
+    };
     void (async () => {
       const store = useAppStore.getState();
       try {
         const made = await core.editFileAsNote(checked);
         if (made.kind === "refused") {
-          store.reportError(new Error(translateNow(refusalKey(made.refusal), { name: now.name })));
+          report(new Error(translateNow(refusalKey(made.refusal), { name: now.name })));
         } else if (made.kind === "changed") {
-          useChangedFiles.setState({ [itemKey(now.item)]: true });
+          useChangedFiles.setState({ [key]: true });
           openCardOf(now.item);
         } else {
           now.onOpened();
           await store.showNewMind(made.mind);
         }
       } catch (error) {
-        store.reportError(error);
+        report(error);
       } finally {
         setWorking(false);
       }

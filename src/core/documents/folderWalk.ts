@@ -9,7 +9,9 @@ import {
   isDataless,
   isGone,
   isInside,
+  isOnlineOnly,
   kindOf,
+  type OnlineOnlyCheck,
   relativePath,
   UNREAD_FORMATS,
 } from "./files";
@@ -36,8 +38,7 @@ export interface WalkOptions {
   ignore: (relative: string) => boolean;
   /** Absolute paths to leave out whole, never walked into (#3566). */
   skip?: (path: string) => boolean;
-  /** Check for dataless placeholders (macOS). */
-  detectDataless: boolean;
+  onlineOnly: OnlineOnlyCheck;
 }
 
 /** What `walk` found: supported files, files of formats not read, and the folders it went through. */
@@ -141,15 +142,18 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       if (UNREAD_FORMATS.has(extname(path).toLowerCase())) result.unsupported.push(path);
       return;
     }
-    result.files.push({
+    const file: FoundFile = {
       path,
       kind,
       size: info.size,
       mtimeMs: info.mtimeMs,
-      onlineOnly: options.detectDataless && isDataless(info),
+      onlineOnly: false,
       ...(kind === "markdown" && { vaultRoot }),
-    });
+    };
+    result.files.push(file);
+    if (isDataless(info)) dataless.push([file, info]);
   };
+  const dataless: [FoundFile, Stats][] = [];
   const result = nothingFound();
   const stats = await lstat(start);
   const vaultRoot = await vaultRootAbove(
@@ -157,5 +161,10 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
     stats.isDirectory() ? start : dirname(start),
   );
   await consider(start, vaultRoot, result, stats);
+  await Promise.all(
+    dataless.map(async ([file, info]) => {
+      file.onlineOnly = await isOnlineOnly(options.onlineOnly, file.path, info);
+    }),
+  );
   return result;
 }

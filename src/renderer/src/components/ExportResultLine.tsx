@@ -183,7 +183,7 @@ function ResultBody({
           ? t("checkRecord.saving")
           : t("export.saving.line", { format: t(FORMAT_LABELS[result.format]) });
   const fix = (): ProblemAction | undefined => {
-    if (result.state === "failed") {
+    if (result.state === "failed" && !result.sourceHeld) {
       return {
         label: t("export.changeLocation"),
         testId: "export-change-location",
@@ -191,7 +191,7 @@ function ResultBody({
           void exportAgain(result, async () => (await chooseOutputLocation()) !== null),
       };
     }
-    if (result.state === "not-laid-out") {
+    if (result.state === "not-laid-out" || result.state === "failed") {
       return {
         label: t("export.tryAgain"),
         testId: "export-try-again",

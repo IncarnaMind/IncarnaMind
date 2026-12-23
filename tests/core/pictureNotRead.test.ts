@@ -9,10 +9,13 @@ vi.mock("../../src/renderer/src/core", () => ({
   files: {},
 }));
 
+import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { evaluateFileCheck } from "../../src/renderer/src/fileCheck";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { heading, note, readMind, writeMind } from "../helpers/minds";
 import { para, pptxOf, rel, sp, txBody, xfrm } from "../helpers/pptx";
 
 const WORDS = {
@@ -113,6 +116,38 @@ describe("a picture no check reads, where nothing was found (#5038)", { timeout:
       kind: "pptx",
       page: 2,
     });
+  });
+
+  // protects=the slide is named by the sentence's own words when the lines typed above a Note's notes are about something many Documents hold (#5038); fails_when=those Documents take every place in the search; no_claim=what the check itself was given.
+  test("names the slide where a Note opens with something else", async () => {
+    const words = WORDS.en;
+    const claimed = "The wait was 42 seconds.";
+    const typed =
+      "Spring tides follow new moon, full moon; neap tides follow each quarter; harbour pilots plan deep draught arrivals by them, tugs stand ready before high water.";
+    const { core } = await startAgentsCore(
+      checkingModel({ [claimed]: { verdict: "unsupported" } }),
+    );
+    const files = await createSourceFolder();
+    const paths = [await writeSourceFile(files, words.deck, deckOf(words, CHART))];
+    for (let n = 1; n <= 12; n += 1) {
+      paths.push(await writeSourceFile(files, `Port ${n}.md`, `Port ${n}. ${typed}\n`));
+      paths.push(await writeSourceFile(files, `Crane ${n}.md`, `Crane ${n} lifts containers.\n`));
+      paths.push(await writeSourceFile(files, `Quay ${n}.md`, `Quay ${n} has ten lamps.\n`));
+    }
+    const [deck] = await addAndProcess(core, paths);
+    const { id: mindId } = await core.createMind({ title: "Call", folderId: null });
+    const client = await connectToMind(core, mindId);
+    writeMind(client, [note(typed), heading(2, "Actions"), note(claimed)]);
+    await client.settled();
+    await core.checkMind({ requestId: "run", mindId, mode: "all" });
+    await client.settled();
+    const claim = claimSpans(readMind(client), null).find(({ sentence }) =>
+      sentence.text.includes(claimed),
+    );
+    expect(claim?.check.state).toBe("unsupported");
+    expect(
+      await core.pictureNotRead({ targetId: mindId, checkId: claim?.check.id ?? "" }),
+    ).toMatchObject({ documentId: deck?.id, page: 2 });
   });
 
   // protects=the line shows only for a picture that could hold a chart, in a Document the check could reach and had when it ran (#5038); fails_when=a logo, a Document kept inside another Folder or one added since is named; no_claim=the Document's own card.

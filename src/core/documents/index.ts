@@ -109,18 +109,21 @@ import {
   hashBytes,
   isInside,
   isLegacyCopy,
+  isOnlineOnly,
   nameFromPath,
+  type OnlineOnlyCheck,
   openFile,
   pathIn,
   relativePath,
-  type StatIdentity,
+  statFile,
 } from "./files";
 import { isHeifPicture } from "./formats/images";
 import { isPackageKind, packageSizeError } from "./formats/zip";
 import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
-import { createLibrary, type LibraryHooks } from "./library";
+import { createLibrary } from "./library";
+import type { LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
 import {
   notReadLineOfPages,
@@ -159,6 +162,7 @@ import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
 import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
+import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
 import { MIN_PAGE_TEXT } from "./scan/pages";
@@ -201,10 +205,9 @@ import {
   type UnitsReadPace,
   versionNow,
 } from "./unitsInPages";
-import { findUnreadDocuments } from "./unread";
+import { findUnreadDocuments, withChangedUnread } from "./unread";
 import { unreadMessage } from "./unreadMessage";
 import { createVectorIndex } from "./vectors";
-import type { WatchFolder } from "./watcher";
 import type { SnapshotFile } from "./web";
 import { pictureProblem } from "./web/pictures";
 import { currentLookHash, lookName, showsPicture } from "./web/store";
@@ -609,12 +612,7 @@ export interface DocumentsOptions {
    */
   fileAnnotations?(documentId: string, contentHash: string, found: readonly FileAnnotation[]): void;
   readingSpeed: Pick<ReadingMeterOptions, "read" | "write">;
-  linkedFolders: {
-    watch: WatchFolder;
-    stat: StatIdentity;
-    retryMs: number;
-    detectDataless: boolean;
-  };
+  linkedFolders: OnlineOnlyCheck & Pick<LibraryOptions, "watch" | "stat" | "retryMs">;
   /** See `LibraryOptions.readsTimedByWriter`. */
   readsTimedByWriter(path: string): boolean;
   reportError?: (error: unknown) => void;
@@ -768,6 +766,7 @@ export function createDocuments(options: DocumentsOptions) {
     failureOfStored,
     unreadPages,
     ownFileOf,
+    blockedAt: (path) => library.blocked(path),
   });
 
   const find = (id: string) =>
@@ -978,8 +977,9 @@ export function createDocuments(options: DocumentsOptions) {
     });
   }
 
-  const jobFor = (row: DocumentRow, priority = false): ProcessingJob => ({
+  const jobFor = (row: DocumentRow, priority = false, unasked = false): ProcessingJob => ({
     task: "process",
+    ...(unasked && row.processing_version > 0 && { unasked: true as const }),
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
@@ -1318,6 +1318,11 @@ export function createDocuments(options: DocumentsOptions) {
           ],
         );
         return { status: keptReading, replaced: false };
+      }
+      if (result.outcome === "file-unreadable" && result.onlineOnly) {
+        const status = indexedStatus(row) ?? (row.failure_reason ? "failed" : "no-text");
+        setStatus(row.id, status);
+        return { status, replaced: false };
       }
       if (result.outcome === "file-unreadable") {
         const status = indexedStatus(row) ?? "queued";
@@ -1781,6 +1786,11 @@ export function createDocuments(options: DocumentsOptions) {
     });
   }
 
+  const onlineOnlyAt = async (path: string): Promise<boolean> => {
+    const info = await statFile(path).catch(() => undefined);
+    return info !== undefined && isOnlineOnly(options.linkedFolders, path, info);
+  };
+
   const processor = createProcessor({
     scansAtOnce: options.scansAtOnce,
     onStart(job, warm) {
@@ -1844,6 +1854,7 @@ export function createDocuments(options: DocumentsOptions) {
     },
     isUnavailable: (error) => error instanceof TextRecognitionUnavailableError,
     password: async (job) => options.pdfPassword?.(job.documentId),
+    isOnlineOnly: onlineOnlyAt,
     onText(job, result) {
       const read = textReads.get(job);
       textReads.delete(job);
@@ -2349,14 +2360,12 @@ export function createDocuments(options: DocumentsOptions) {
     dataDir,
     ownFolders: options.ownFolders ?? (() => []),
     folders: options.folders,
-    watch: options.linkedFolders.watch,
-    stat: options.linkedFolders.stat,
-    retryMs: options.linkedFolders.retryMs,
-    detectDataless: options.linkedFolders.detectDataless,
+    ...options.linkedFolders,
     readingSeconds: (files) => reading.seconds(files),
     readsTimedByWriter: options.readsTimedByWriter,
     hooks: {
       process: (id, changed, contentHash) => {
+        if (changed) savedAgain.changed(id);
         const row = changed ? find(id) : undefined;
         const ownTranscript =
           row?.kind === "transcript" &&
@@ -2420,7 +2429,7 @@ export function createDocuments(options: DocumentsOptions) {
             embedding.enqueue(row.id);
           } else {
             if (row.status === "embedding") embedding.enqueue(row.id);
-            processor.enqueue(jobFor(row));
+            processor.enqueue(jobFor(row, false, true));
           }
         }
         // Its Documents' metadata, if any is still to read, can be read again.
@@ -2437,6 +2446,7 @@ export function createDocuments(options: DocumentsOptions) {
     },
   });
   isPaused = (id) => library.isPaused(find(id)?.linked_folder_id ?? null);
+  const savedAgain = createSavedAgain({ db, library, row: find, isPaused, isClosed: () => closed });
   progressed = (linkedFolderId) => library.progressed(linkedFolderId);
   checkFile = (path) => {
     library.check([path]).catch(reportError);
@@ -2536,8 +2546,8 @@ export function createDocuments(options: DocumentsOptions) {
   // for want of it are read (#397).
   textRecognition?.onReady(() => {
     if (closed) return;
-    for (const { id } of db.all<{ id: string }>(
-      `SELECT id FROM documents
+    for (const { id, path } of db.all<{ id: string; path: string }>(
+      `SELECT id, path FROM documents
        WHERE deleted_at IS NULL AND file_status = 'available'
          AND status NOT IN ('queued', 'extracting')
          AND (failure_reason IN ('pages-unread', 'forms-unread') OR (kind = 'web' AND EXISTS (
@@ -2546,7 +2556,9 @@ export function createDocuments(options: DocumentsOptions) {
              AND dp.deleted_at IS NULL AND json_extract(figure.value, '$.unread') = 1)))
        ORDER BY created_at DESC, rowid DESC`,
     )) {
-      process(id);
+      onlineOnlyAt(path)
+        .then((away) => away || closed || process(id))
+        .catch(reportError);
     }
   });
   // Pick up work a quit interrupted, in the order it was queued (newest files first).
@@ -2599,13 +2611,13 @@ export function createDocuments(options: DocumentsOptions) {
         row.id,
       ]);
     }
-    if (!isPaused(row.id)) processor.enqueue(jobFor(row));
+    if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
   for (const { documentId } of stillReading.all()) {
     const row = find(documentId);
     if (!row || !stillReading.early(row) || isPaused(row.id)) continue;
-    if (!processor.has(row.id)) processor.enqueue(jobFor(row));
+    if (!processor.has(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   citedAtStart = null;
 
@@ -2824,16 +2836,21 @@ export function createDocuments(options: DocumentsOptions) {
     const before = find(id);
     if (!before) throw new NotFoundError({ key: "error.document.notFound" });
     // A file is looked at again when it is opened: it may have changed, moved or gone.
-    await library.check([before.path]);
+    await library.lookAgain(id);
     const row = find(id);
     if (!row) throw new NotFoundError({ key: "error.document.notFound" });
     if (row.file_status === "missing")
       throw new NotFoundError({ key: "error.document.fileMissing" });
     if (row.file_status === "unavailable") {
-      throw new NotFoundError({ key: "error.document.fileUnavailable" });
+      throw heldProblem(row) ?? new NotFoundError({ key: "error.document.fileUnavailable" });
     }
     return row;
   }
+
+  const heldProblem = (row: DocumentRow) =>
+    library.blocked(row.path)?.why === "held"
+      ? new NotFoundError({ key: "error.document.fileHeld", values: { name: row.name } })
+      : null;
 
   return {
     /**
@@ -3789,8 +3806,14 @@ export function createDocuments(options: DocumentsOptions) {
             (doc.failure?.reason === "pages-unread" || doc.failure?.reason === "forms-unread"),
         )
         .map((doc) => doc.id);
-      return findUnreadDocuments(docs, documentIdsWithPassages(pdfIds));
+      return withChangedUnread(
+        findUnreadDocuments(docs, documentIdsWithPassages(pdfIds)),
+        savedAgain.unread(documentIds),
+        find,
+      );
     },
+
+    savedAgain,
 
     /** The Documents whose text is stored while their scanned pages are still read (#3289). */
     stillReadingIds(): string[] {
@@ -4313,7 +4336,9 @@ export function createDocuments(options: DocumentsOptions) {
         const { stream, size } = await openFile(row.path);
         return { document: toDocument(row), stream, size };
       } catch (error) {
-        await library.check([row.path]);
+        await library.lookAgain(row.id);
+        const held = heldProblem(row);
+        if (held) throw held;
         throw new NotFoundError({ key: "error.document.fileCantOpen" }, { cause: error });
       }
     },
