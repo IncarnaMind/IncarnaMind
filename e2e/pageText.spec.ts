@@ -110,6 +110,8 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
 
   // Its menu is the sidebar row's, in the same order, with Style as a submenu before Delete, the counts first.
   const menu = await openPageMenu(window);
+  // The counts come in once the page is counted, in idle time.
+  await expect(menu.getByTestId("page-counts")).toBeVisible();
   const pageItems = await menuItemIds(menu);
   // Three groups under the counts: what to do with the Note, where it is and how it reads, and
   // Delete (#3766).

@@ -7,7 +7,7 @@
  */
 import { joinUnits, quoteInUnits } from "../../shared/locations";
 import { readableQuote } from "../../shared/readableQuote";
-import { sentenceSpans } from "../../shared/sentences";
+import { sentenceSpansByLine } from "../../shared/sentences";
 import { foldRadicals, isCjk } from "../../shared/text";
 import type { PageText } from "../documents/passages";
 import type { Matching } from "./citations";
@@ -132,7 +132,7 @@ export function wholeSentences(
   const last = ranges?.at(-1);
   if (!first || !last) return quote;
   const { text } = joinUnits(units);
-  const holding = sentenceSpans(wrapsAsSpaces(text, units)).filter(
+  const holding = sentenceSpansByLine(wrapsAsSpaces(text, units)).filter(
     (span) => span.from < last.end && span.to > first.start,
   );
   let from = Math.min(first.start, holding[0]?.from ?? first.start);
@@ -156,7 +156,7 @@ export function sentencesOfLines(lines: readonly string[], units: readonly PageT
   if (units.some((unit) => unit.kind === "rows" || unit.kind === "cues")) return [...lines];
   const text = lines.join("\n");
   const sentences = new Set<string>();
-  for (const { from, to } of sentenceSpans(wrapsAsSpaces(text, units))) {
+  for (const { from, to } of sentenceSpansByLine(wrapsAsSpaces(text, units))) {
     const lineEnd = text.indexOf("\n", from);
     const line = text.slice(text.lastIndexOf("\n", from) + 1, lineEnd < 0 ? text.length : lineEnd);
     const shown = line.includes("\t")

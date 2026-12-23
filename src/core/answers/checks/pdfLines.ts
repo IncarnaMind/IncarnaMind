@@ -5,6 +5,7 @@
  */
 import { sentenceSpans } from "../../../shared/sentences";
 import { normaliseText } from "../../../shared/text";
+import { MID_SENTENCE, widthOf } from "../../../shared/wrappedLines";
 import { BOILERPLATE_PARAMETERS } from "../../documents/boilerplate";
 import type { PagePart } from "../../documents/extract";
 import { isPageNumber } from "../../documents/printedPages";
@@ -14,10 +15,8 @@ import {
   HEADING,
   isCaption,
   joinLines,
-  MID_SENTENCE,
   type PageParagraph,
   SHORT,
-  widthOf,
 } from "./claims";
 
 // A word the page broke at a hyphen is mended in a whole page's text, and not in one line of it.
@@ -166,8 +165,12 @@ export interface OverPage {
  * `before`, a page's last paragraph, with the end of its last sentence from `after`, the next
  * page's first; null when the page ended a sentence there.
  */
-export function overPage(before: PageParagraph, after: PageParagraph): OverPage | null {
-  if (after.page !== before.page + 1 || !goesOn(before, after)) return null;
+export function overPage(
+  before: PageParagraph,
+  after: PageParagraph,
+  runsOn: (before: PageParagraph, after: PageParagraph) => boolean = goesOn,
+): OverPage | null {
+  if (after.page !== before.page + 1 || !runsOn(before, after)) return null;
   const whole = joinLines(before.text, after.text);
   const first = whole.length - after.text.length;
   const sentence = sentenceSpans(whole).find((span) => span.from < first && span.to > first);
