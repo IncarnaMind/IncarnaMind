@@ -1,4 +1,4 @@
-import { holdsListNumber, withoutListNumbers } from "../../shared/listNumbers";
+import { withoutListNumbers } from "../../shared/listNumbers";
 import type {
   ComparedBlock,
   ComparedChange,
@@ -17,7 +17,8 @@ interface TextBlock {
 function paragraphsOf(pages: DocumentVersionText["pages"]): TextBlock[] {
   const blocks: TextBlock[] = [];
   for (const page of pages) {
-    for (const raw of page.text.split(/\n{2,}/)) {
+    // One clause added renumbers every clause after it, which is no change of theirs (#5023).
+    for (const raw of withoutListNumbers(page.text).split(/\n{2,}/)) {
       const trimmed = raw.trim();
       if (trimmed === "") continue;
       const tokens = splitWords(trimmed);
@@ -78,14 +79,8 @@ export function comparePlainTextVersions(
   earlier: DocumentVersionText["pages"],
   later: DocumentVersionText["pages"],
 ): MindComparison {
-  // A version read before the numbers Word draws were (#5023) is compared by its words alone.
-  const numbered = [earlier, later].every((pages) =>
-    pages.some((page) => holdsListNumber(page.text)),
-  );
-  const wordsOf = (pages: DocumentVersionText["pages"]) =>
-    numbered ? pages : pages.map((page) => ({ ...page, text: withoutListNumbers(page.text) }));
-  const left = paragraphsOf(wordsOf(earlier));
-  const right = paragraphsOf(wordsOf(later));
+  const left = paragraphsOf(earlier);
+  const right = paragraphsOf(later);
   const steps = diffSteps(
     left.map((each) => each.key),
     right.map((each) => each.key),

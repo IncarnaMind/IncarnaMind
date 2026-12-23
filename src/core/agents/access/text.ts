@@ -3,7 +3,7 @@ import { matchingTerms } from "../../answers/citing";
 import { tokenParts, tokensOfParts } from "../../answers/context";
 import { GENERATED_MARK, type Mind, NOTE_TAB_NODE } from "../../api";
 import { CITATION_TOKEN } from "../citations";
-import { sentenceSpansOf } from "../passageCites";
+import { sentenceSpansOf } from "../passageSentences";
 import { PASSAGE_CHARS } from "../passageWindowFormat";
 import { HELD_PICTURE, holdPictures } from "../pictures";
 import { safeSlice } from "../resultBound";

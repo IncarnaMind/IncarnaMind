@@ -4,6 +4,7 @@
  * figures.
  */
 import { describe, expect, test } from "vitest";
+import { shinglesOf } from "../../src/core/documents/textShingles";
 import { comparePlainTextVersions } from "../../src/core/versions/textCompare";
 import { readFigures } from "../../src/shared/figures";
 import { withListNumber, withoutListNumbers } from "../../src/shared/listNumbers";
@@ -120,13 +121,61 @@ describe("a clause's number", () => {
 describe("a file read with its numbers", () => {
   const pagesOf = (text: string) => [{ page: 1, text, kind: "section" as const, label: null }];
 
-  test("is compared by its words with a version read without them, and by its numbers with one read with them", () => {
+  test("is compared by its words, with a version read without the numbers and with one read with them", () => {
     const before = withoutListNumbers(ENGLISH);
     expect(comparePlainTextVersions(pagesOf(before), pagesOf(ENGLISH)).changes).toBe(0);
     const later = ENGLISH.replace("4%", "5%");
     expect(comparePlainTextVersions(pagesOf(before), pagesOf(later)).changes).toBe(1);
     const renumbered = ENGLISH.replace("5.2\u2005", "5.3\u2005");
-    expect(comparePlainTextVersions(pagesOf(ENGLISH), pagesOf(renumbered)).changes).toBe(1);
+    expect(comparePlainTextVersions(pagesOf(ENGLISH), pagesOf(renumbered)).changes).toBe(0);
+  });
+
+  // protects=#5023: one clause added near the top of a contract whose clauses Word numbers is one change, whichever version holds the numbers; fails_when=the clauses after it, which only have another number, count as changed
+  test.each([
+    {
+      number: (at: number) => `${at}.`,
+      part: (at: number) => `${at}.1`,
+      clauses: [
+        ["Payment", "The Customer shall pay each invoice within 30 days."],
+        ["Interest", "The Supplier may charge interest at 4% a year."],
+        ["Term", "This agreement runs for three years."],
+        ["Notices", "Notices are sent by post."],
+        ["Law", "The law of Scotland applies."],
+      ],
+      added: ["Delivery", "Goods are delivered to the Customer's yard."],
+    },
+    {
+      number: (at: number) => `第${"一二三四五六"[at - 1]}条`,
+      part: () => "（一）",
+      clauses: [
+        ["付款方式", "甲方应在验收后30日内支付合同总价的60%。"],
+        ["逾期利息", "逾期付款的，按年利率4%计收利息。"],
+        ["合同期限", "本合同有效期为三年。"],
+        ["通知", "通知以邮寄方式送达。"],
+        ["适用法律", "本合同适用中华人民共和国法律。"],
+      ],
+      added: ["交货", "货物送至甲方仓库。"],
+    },
+  ])("has one change when one clause was added ($added)", ({ number, part, clauses, added }) => {
+    const pages = (sections: readonly (readonly string[])[]) =>
+      sections.map(([heading = "", text = ""], index) => ({
+        page: index + 1,
+        text: `${withListNumber(number(index + 1), heading)}\n${withListNumber(part(index + 1), text)}`,
+        kind: "section" as const,
+        label: null,
+      }));
+    const plain = (of: ReturnType<typeof pages>) =>
+      of.map((page) => ({ ...page, text: withoutListNumbers(page.text) }));
+    const before = pages(clauses);
+    const after = pages([...clauses.slice(0, 1), added, ...clauses.slice(1)]);
+    for (const earlier of [before, plain(before)]) {
+      const { rows, changes } = comparePlainTextVersions(earlier, after);
+      expect(changes).toBe(1);
+      expect(rows.filter((row) => row.changed)).toMatchObject([
+        { left: null, right: { parts: [{ change: "added", text: added.join("\n") }] } },
+      ]);
+    }
+    expect(shinglesOf(before)).toEqual(shinglesOf(plain(before)));
   });
 
   test.each([

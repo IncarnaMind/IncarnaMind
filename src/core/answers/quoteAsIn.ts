@@ -28,7 +28,7 @@ export function quoteAsIn(
   ]);
   for (const quote of readings) {
     const found = quoteInUnits(units, quote, matching);
-    if (found) return numberedWords(units, found) ?? quote;
+    if (found) return numberedWords(units, quote, found) ?? quote;
   }
   for (const quote of readings) {
     const stored = quoteWithoutWorkedValues(units, quote, matching);
