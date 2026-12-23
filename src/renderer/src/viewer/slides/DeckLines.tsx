@@ -112,7 +112,7 @@ export function DeckLines({
         </ProblemLine>
       )}
       {left && !waitingOnly && (
-        <ProblemLine role="status" testId="viewer-deck-left-figures">
+        <ProblemLine role="status" testId="viewer-deck-left-figures" className="pt-1.5">
           <AttentionDot />
           {leftFiguresLine(left, t, language, "PowerPoint")}
         </ProblemLine>

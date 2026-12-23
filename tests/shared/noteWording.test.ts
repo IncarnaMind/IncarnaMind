@@ -131,6 +131,7 @@ const ANOTHER_NOTE: readonly MessageKey[] = [
   "citationStyle.form.note",
   "export.comment.sentence.inNote",
   "export.html.notes",
+  "export.leftFigures.notes",
   "location.section.notes",
   "meetings.quickNote",
   "meetings.quickNote.placeholder",
