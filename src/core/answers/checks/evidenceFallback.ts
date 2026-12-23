@@ -52,9 +52,16 @@ const RESTS_ON_QUOTES: ReadonlySet<JudgedVerdict> = new Set([
   "partly-supported",
 ]);
 
+/** What says a sentence only because it is, or shares, the text being checked. */
+const SAYS_IT_AGAIN: ReadonlySet<EvidenceExclusion | undefined> = new Set([
+  "checked-document",
+  "shared-text",
+]);
+
 /**
- * A verdict whose quotes are all from files the User checked before that share the text being
- * checked (#4978): they don't count, so its sentence is Not found and names them, with Count it.
+ * A verdict whose quotes are all from the document being checked, or from files the User checked
+ * before that share its text (#4978): they don't count, so its sentence is Not found and names
+ * those files, with Count it.
  */
 export function withoutSharedText(
   item: JudgedSentence,
@@ -64,7 +71,11 @@ export function withoutSharedText(
   if (item.worked || !RESTS_ON_QUOTES.has(item.verdict)) return { item, leftOut: [] };
   const { unsureQuotes = [], noTextQuotes = [] } = item.cantCheckCites ?? {};
   const cited = [...item.evidence, ...unsureQuotes, ...noTextQuotes];
-  if (cited.some(inScopeCite)) return { item, leftOut: [] };
+  if (
+    cited.some(inScopeCite) ||
+    !cited.some(({ documentId }) => SAYS_IT_AGAIN.has(excluded.get(documentId)))
+  )
+    return { item, leftOut: [] };
   const leftOut = [
     ...new Map(
       cited
@@ -75,9 +86,10 @@ export function withoutSharedText(
         ]),
     ).values(),
   ];
-  return leftOut.length === 0
-    ? { item, leftOut }
-    : { item: { n: item.n, verdict: "not-found", explanation: null, evidence: [] }, leftOut };
+  return {
+    item: { n: item.n, verdict: "not-found", explanation: null, evidence: [] },
+    leftOut,
+  };
 }
 
 export function evidenceFallbackFor(

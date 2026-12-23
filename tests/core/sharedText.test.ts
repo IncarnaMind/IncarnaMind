@@ -135,7 +135,7 @@ interface Task {
 }
 
 test.each(LANGUAGES)(
-  "a sentence an AI finds only in the draft the User checked before is Not found and names it; counted, the same quote supports it (%s)",
+  "a sentence an AI finds only in the file itself or the draft the User checked before is Not found and names the draft; counted, the same quote supports it (%s)",
   async (language) => {
     const { core } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
     const pair = pairOf(language, DRAFT);
@@ -158,15 +158,18 @@ test.each(LANGUAGES)(
     await core.checkItem({ item: { kind: "file", documentId: old.id }, pairingId: "none" });
     await core.checkItem({ item: { kind: "file", documentId: draft.id }, pairingId: "none" });
     const client = await connectToFileCheck(core, draft.id);
-    const read = await call<{ passages: { text: string }[] }>("read_passages", {
-      documentId: old.id,
-      cited: true,
-    });
-    const passages = read.passages.map((each) => each.text).join("\n");
-    const handle = (sentence: string) =>
-      passages.slice(passages.indexOf(sentence)).match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0];
+    const passagesOf = async (documentId: string) =>
+      (
+        await call<{ passages: { text: string }[] }>("read_passages", { documentId, cited: true })
+      ).passages
+        .map((each) => each.text)
+        .join("\n");
+    const passages = await passagesOf(old.id);
+    const itsOwn = await passagesOf(draft.id);
+    const handle = (sentence: string, within: string) =>
+      within.slice(within.indexOf(sentence)).match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0];
 
-    const checkedAs = async (again: boolean) => {
+    const checkedAs = async (again: boolean, within = passages) => {
       await core.askAgent({
         pairingId: pairing.id,
         mindId: client.targetId,
@@ -181,7 +184,7 @@ test.each(LANGUAGES)(
       await call("report_check", {
         mindId: client.targetId,
         task: task.task,
-        results: [{ n: sentence.n, verdict: "supported", cites: [handle(sentence.text)] }],
+        results: [{ n: sentence.n, verdict: "supported", cites: [handle(sentence.text, within)] }],
       });
       await client.settled();
       return claimSpans(readMind(client), null).find(
@@ -190,6 +193,11 @@ test.each(LANGUAGES)(
     };
     try {
       expect(await checkedAs(false)).toMatchObject({
+        state: "unsupported",
+        unsupported: { word: "not-found" },
+        excluded: [{ documentId: old.id, documentName: old.name, reason: "shared-text" }],
+      });
+      expect(await checkedAs(true, itsOwn)).toMatchObject({
         state: "unsupported",
         unsupported: { word: "not-found" },
         excluded: [{ documentId: old.id, documentName: old.name, reason: "shared-text" }],
