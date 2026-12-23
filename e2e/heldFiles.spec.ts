@@ -179,11 +179,12 @@ test("a source another app saved and holds: the check names it, and it is read b
     await expect(unread).toContainText(translate(language, "unread.reason.changedHeld"));
     await expect(checkButton(window)).not.toHaveAttribute("data-state", "checked");
     await openAll(window);
-    await expect(window.getByText(translate(language, "documents.fileShort.held"))).toBeVisible();
+    const mark = window.getByText(translate(language, "documents.fileShort.held"), { exact: true });
+    await expect(mark).toBeVisible();
     await expect(window.getByTestId("all-unread")).toBeVisible();
 
     await letGo();
-    await expect(window.getByText(translate(language, "documents.fileShort.held"))).toHaveCount(0);
+    await expect(mark).toHaveCount(0);
     await expect(window.getByTestId("all-unread")).toHaveCount(0);
     await expect
       .poll(() =>
