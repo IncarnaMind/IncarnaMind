@@ -294,9 +294,15 @@ const countPlayed = (app: ElectronApplication) =>
       });
   });
 
-/** Queues a whole script at once, each turn with silence on the other side while it plays. */
+const QUEUED_AHEAD_MS = 60_000;
+
+/** Queues a script a minute ahead of the recording, each turn with silence on the other side. */
 async function playAll(app: ElectronApplication, turns: readonly RenderedTurn[]): Promise<void> {
+  const from = Date.now();
+  let queuedMs = 0;
   for (const turn of turns) {
+    await pause(Math.max(0, queuedMs - QUEUED_AHEAD_MS - (Date.now() - from)));
+    queuedMs += (turn.samples.length / SAMPLE_RATE) * 1000 + (turn.pauseAfterMs ?? 0);
     const quiet = Math.round(((turn.pauseAfterMs ?? 0) * SAMPLE_RATE) / 1000);
     for (let from = 0; from < turn.samples.length; from += SAMPLE_RATE * 4) {
       await app.evaluate(
@@ -563,7 +569,7 @@ for (const busy of [false, true]) {
         }
         await ask(stage, "Write the long report into this note");
       }
-      await playAll(app, turns);
+      const playing = playAll(app, turns);
       await openFromAllByKey(window, `mind:${stage.typedId}`);
       const editor = editorOf(window);
       await expect(editor).toBeVisible();
@@ -617,7 +623,7 @@ for (const busy of [false, true]) {
       }
       await shot(window, `${name}-typing`);
       sampling = false;
-      await Promise.all([sampler, again, ...later]);
+      await Promise.all([sampler, again, playing, ...later]);
       const text = await editor.innerText();
       if (busy) {
         await expect
@@ -784,11 +790,11 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
     await recordMeeting(window);
     const meetingId = await recordingId(window);
     const turns = await buildLongCallTurns(AUDIO_CACHE_DIR, language, 60_000, 1200);
-    await playAll(app, turns);
+    const playing = playAll(app, turns);
     await writeOwnAiScenario(scenarioDir, { mode: "gate-mid-write", lang: "zh" }, stage.askedId);
     await evaluateCore(window, "addLinkedFolder", join(stage.sources, NAMES[language].folder));
     await ask(stage, "写进这篇笔记");
-    await pause(15_000);
+    await Promise.all([playing, pause(15_000)]);
     const atQuit = {
       states: await checkStates(stage),
       programs: runningPrograms(stage).map((each) => each.kind),
