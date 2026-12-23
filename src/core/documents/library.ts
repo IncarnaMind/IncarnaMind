@@ -588,7 +588,7 @@ export function createLibrary(options: LibraryOptions) {
       newVersion || fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity);
     // One write: stopped between noting the file as seen and queueing its reading, the app would
     // never compare it again (#4952).
-    db.transaction(() => {
+    const queue = db.transaction(() => {
       if (seenAnew) {
         writePlace(current, place, () =>
           db.run(
@@ -614,8 +614,9 @@ export function createLibrary(options: LibraryOptions) {
         );
       }
       // Its text replaces the old one's in search once indexed.
-      if (newVersion) hooks.process(row.id, true, hashed.contentHash);
+      return newVersion ? hooks.toProcess(row.id, true, hashed.contentHash) : undefined;
     });
+    queue?.();
     looking.delete(row.path);
     // A new version is announced as it is queued; a modified time that moved alone, as it was.
     const shown = placeChanged || recovered || current.file_status !== "available";
@@ -836,7 +837,7 @@ export function createLibrary(options: LibraryOptions) {
     // A name that was the file's name follows the file; one the User chose stays.
     const name = row.name === nameFromPath(row.path) ? nameFromPath(file.path) : row.name;
     // One write, as in `checkKnown` (#4952).
-    writePlace(current, place, () => {
+    const queue = writePlace(current, place, () => {
       db.run(
         `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
            size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, updated_at = ?
@@ -855,8 +856,9 @@ export function createLibrary(options: LibraryOptions) {
       changes.announced.add(row.id);
       noteMoved(row, place, changes);
       if (name !== row.name) hooks.renamed(row.id);
-      if (seen.newVersion || current.status === "queued") hooks.process(row.id);
+      return seen.newVersion || current.status === "queued" ? hooks.toProcess(row.id) : undefined;
     });
+    queue?.();
     // A copy in the data folder isn't needed once the original is linked: the old layout's, or a
     // handed file's, whose versions keep what was handed over (#3499).
     if (isLegacyCopy(options.dataDir, row.path) || handedCopy) {
@@ -928,13 +930,17 @@ export function createLibrary(options: LibraryOptions) {
       }),
     );
     hashedAtMs.set(id, hashStartMs);
+    stored(id, place.linkedFolderId, changes);
+    return id;
+  }
+
+  function stored(id: string, linkedFolderId: string | null, changes: Changes): void {
     // Filed before it is announced: the window hears of its Folder first, so a Document added into
     // one never shows under Not in a Folder on the way (#1741).
     (changes.added ?? hooks.added)(id);
     hooks.announce(id);
-    hooks.process(id);
-    if (place.linkedFolderId) changes.folders.add(place.linkedFolderId);
-    return id;
+    hooks.toProcess(id)();
+    if (linkedFolderId) changes.folders.add(linkedFolderId);
   }
 
   /**
@@ -1261,12 +1267,7 @@ export function createLibrary(options: LibraryOptions) {
           hashedAtMs.set(id, batchHashStartMs.get(file.path) ?? Date.now());
           return { id, linkedFolderId: place.linkedFolderId };
         },
-        onCommitted: ({ id, linkedFolderId }) => {
-          (changes.added ?? hooks.added)(id);
-          hooks.announce(id);
-          hooks.process(id);
-          if (linkedFolderId) changes.folders.add(linkedFolderId);
-        },
+        onCommitted: ({ id, linkedFolderId }) => stored(id, linkedFolderId, changes),
         onBatchDone: (batch) => {
           const owners = new Set<string>();
           for (const file of batch) {

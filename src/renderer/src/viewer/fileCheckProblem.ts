@@ -11,7 +11,13 @@ import type { NoteState } from "../noteState";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
-export type FileCheckNext = "again" | "settings" | "connect" | "add-documents" | "count-it";
+export type FileCheckNext =
+  | "again"
+  | "settings"
+  | "connect"
+  | "add-documents"
+  | "count-it"
+  | "as-note";
 
 /** What a file's check that gave nothing says, and what helps: null when its results say it all. */
 export function fileCheckProblem(
@@ -93,6 +99,9 @@ export function fileCheckProblem(
         case "no-documents":
           return { words: t("verify.noDocuments.all"), next: "add-documents" };
         case "conversation-only": {
+          if (outcome.asNote) {
+            return { words: t("checks.file.asNote", { agent: outcome.agent }), next: "as-note" };
+          }
           const names = listOf(outcome.can, language, "disjunction");
           const key = outcome.installed
             ? "checks.file.conversationOnly"

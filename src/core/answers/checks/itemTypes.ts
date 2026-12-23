@@ -113,6 +113,8 @@ export interface ConversationOnly {
   can: string[];
   /** False when none of `can` is installed or was seen before. */
   installed: boolean;
+  /** The file can be checked as a Note made from it (`editFileAsNote`). */
+  asNote?: true;
 }
 
 /** Options for starting a whole-Note check on the User's own AI. */

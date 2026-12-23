@@ -21,10 +21,12 @@ export const messages = {
   "checks.everyResult.hide.command": "Hide supported check results",
   "checks.everyResult.keywords": "check marks results margin supported ticks every all show hide",
   "checks.everyResult.show.command": "Show every check result",
+  "checks.file.asNote": "{agent} checks this file in a note made from it.",
   "checks.file.beyondReach":
     "This file is in a Folder your AI can’t read. Check its Folders in Settings.",
   "checks.file.busy": "This file is being checked already.",
   "checks.file.changed": "“{name}” has changed since this check.",
+  "checks.file.checkAsNote": "Check it as a note",
   "checks.file.checkNew": "Check the new version",
   "checks.file.conversationOnly":
     "{agent} can’t check files. Choose {names} in Settings › AI to check them.",

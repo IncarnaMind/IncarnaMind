@@ -86,6 +86,10 @@ describe("a break that isn't a wrap stays one", () => {
       lines("北码头    一千二百米    二〇二四年五月", "南码头    一千三百五十米    二〇二四年六月"),
     ],
     ["short lines", lines("Harbour report", "Third quarter", "For the board")],
+    [
+      "a Chinese title over a sentence",
+      lines("以人为本，建设平安港口", "渡轮去年共运送乘客218,600人次。"),
+    ],
     ["short Chinese lines", lines("港口报告", "第三季度", "呈董事会")],
     ["a list item after a full line", lines(FULL, "- The north pier", "- The south pier")],
     ["a numbered item after a full line", lines(FULL, "1. The north pier", "2. The south pier")],
@@ -109,6 +113,14 @@ describe("a break that isn't a wrap stays one", () => {
   ])("%s", (_name, text) => {
     expect(read(text)).toEqual(text.split("\n").map((line) => line.replace(/^\d\. /u, "")));
   });
+});
+
+test("a Chinese name after a sentence doesn't go on in the title under it", () => {
+  expect(read(lines("谢谢您的来信。林乔", "港务局 宣传经理"))).toEqual([
+    "谢谢您的来信。",
+    "林乔",
+    "港务局 宣传经理",
+  ]);
 });
 
 test("a line that ends its sentence never goes on in the next", () => {
