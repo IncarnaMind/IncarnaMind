@@ -22,17 +22,13 @@ import { InvalidInputError, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { type PressedCheck, parseItem, parsePress } from "./checkItemInput";
 import type { CheckItemsOptions } from "./checkItemsOptions";
+import { createCheckPresses } from "./checkPresses";
+import { createChecksGoingOn } from "./checksGoingOn";
 import { publicFileCheckMade } from "./verifyUnits";
 
 export function createCheckItems(options: CheckItemsOptions) {
   const { fileChecks } = options;
-  /** The app's runs of files' checks, by target: Stop finds them by the item. */
-  const appRuns = new Map<string, string>();
-  /**
-   * Every app run from its press, by request: a Stop pressed before the run reaches the model
-   * (while its check document is made, or its model asked about) still stops it.
-   */
-  const presses = new Map<string, { key: string; stop: AbortController }>();
+  const goingOn = createChecksGoingOn(options);
 
   const versionOf = (item: Extract<CheckItem, { kind: "file" }>) =>
     item.contentHash ?? options.document(item.documentId).contentHash;
@@ -71,14 +67,14 @@ export function createCheckItems(options: CheckItemsOptions) {
     if (shownHash === options.document(shown.documentId).contentHash) {
       const shownTarget = targetOfVersion(shown.documentId, shownHash);
       const refused = await options.readAgain(shown.documentId, stop);
+      await presses.inTurn(input.requestId, stop);
       // The core may be closing: nothing more is read.
       if (stop.aborted && shownTarget !== null) {
         return { kind: "app", targetId: shownTarget, result: { kind: "cancelled" } };
       }
       if (refused) return { kind: "refused", made: refused };
       item = { kind: "file", documentId: shown.documentId };
-      const press = presses.get(input.requestId);
-      if (press) press.key = keyOf(item);
+      presses.movedTo(input.requestId, item);
     }
     const document = options.document(item.documentId);
     const hash = versionOf(item);
@@ -134,22 +130,6 @@ export function createCheckItems(options: CheckItemsOptions) {
     return checkWhole(targetId, input, pairingId, stop);
   }
 
-  const runningInApp = (): string[] => [
-    ...appRuns.keys(),
-    ...options.runningBuiltIn().map((run) => run.mindId),
-    ...(options.inConversation()?.runningWhole() ?? []).map((run) => run.mindId),
-  ];
-
-  /** Whether a run of the target goes on, not one being stopped, or an earlier press is still starting one. */
-  const goesOn = (targetId: string, requestId: string): boolean => {
-    if (options.ownAi.checkInProgress(targetId) || runningInApp().includes(targetId)) return true;
-    const pressed = [...presses.values()];
-    const own = presses.get(requestId);
-    return pressed
-      .slice(0, own ? pressed.indexOf(own) : 0)
-      .some((earlier) => earlier.key === own?.key && !earlier.stop.signal.aborted);
-  };
-
   /** A file's check, in its own document or a Note made for it before: one press, every claim. */
   async function checkWhole(
     targetId: string,
@@ -157,27 +137,30 @@ export function createCheckItems(options: CheckItemsOptions) {
     pairingId: string | undefined,
     stop: AbortSignal,
   ): Promise<CheckItemStart> {
-    // A press beside a run that goes on starts nothing, so it leaves what that run was asked for.
-    if (!goesOn(targetId, input.requestId)) options.askAgainForAdded(targetId, input.added);
-    if (pairingId === undefined && !(await options.noModelSetUp())) {
+    await presses.inTurn(input.requestId, stop);
+    const inApp = pairingId === undefined && !(await options.noModelSetUp());
+    // The User's own AI checks a file against what its Folder reaches, whatever was asked.
+    const asked = { ...input, allDocuments: inApp && input.allDocuments };
+    const going = await goingOn.does(targetId, asked, stop, () =>
+      presses.inTurn(input.requestId, stop, "over"),
+    );
+    // A check that goes on keeps what it was asked for.
+    if (!going && !stop.aborted) options.askAgainForAdded(targetId, input.added);
+    if (inApp) {
       if (stop.aborted) return { kind: "app", targetId, result: { kind: "cancelled" } };
-      if (appRuns.has(targetId)) {
+      if (goingOn.appRunOf(targetId) !== undefined) {
         return { kind: "app", targetId, result: { kind: "busy", mindId: targetId } };
       }
-      appRuns.set(targetId, input.requestId);
-      try {
-        const result = await options.checkTarget(
-          { ...input, mindId: targetId },
-          stop,
-          !input.again,
-        );
-        return { kind: "app", targetId, result };
-      } finally {
-        if (appRuns.get(targetId) === input.requestId) appRuns.delete(targetId);
-      }
+      const run = goingOn.onApp(targetId, input, stop, () =>
+        options.checkTarget({ ...input, mindId: targetId }, stop, !input.again),
+      );
+      presses.begun(input.requestId);
+      return { kind: "app", targetId, result: await run };
     }
     if (stop.aborted) return { kind: "own-ai", targetId, start: { kind: "stopped" } };
-    const start = withOwnAi(targetId, await options.ownAi.check(targetId, pairingId, input.again));
+    const starting = goingOn.onOwnAi(targetId, pairingId, asked);
+    presses.begun(input.requestId);
+    const start = withOwnAi(targetId, await starting);
     const only = start.kind === "ask" ? options.inConversation() : undefined;
     const conversationOnly = await only?.conversationOnly(targetId, pairingId);
     return start.kind === "ask" && conversationOnly ? { ...start, conversationOnly } : start;
@@ -189,19 +172,13 @@ export function createCheckItems(options: CheckItemsOptions) {
     return item.kind === "note" ? `note:${item.mindId}` : `reply:${item.turnId}`;
   };
 
-  async function pressed(
-    item: CheckItem,
-    requestId: string,
-    run: (stop: AbortSignal) => Promise<CheckItemStart>,
-  ): Promise<CheckItemStart> {
-    const stop = new AbortController();
-    presses.set(requestId, { key: keyOf(item), stop });
-    try {
-      return await run(stop.signal);
-    } finally {
-      presses.delete(requestId);
-    }
-  }
+  const presses = createCheckPresses({
+    keyOf,
+    lineOf: (item) =>
+      item.kind === "file" && versionOf(item) === options.document(item.documentId).contentHash
+        ? `file:${item.documentId}`
+        : keyOf(item),
+  });
 
   const stateOf = (item: CheckItem, running: ReadonlySet<string>): CheckItemState => {
     const targetId = targetOf(item);
@@ -246,28 +223,37 @@ export function createCheckItems(options: CheckItemsOptions) {
       const { item, page, pairingId, press } = parsePress(given);
       const { requestId, allDocuments, again } = press;
       if (item.kind === "file") {
-        return pressed(item, requestId, (stop) => checkFile(item, press, pairingId, stop));
+        return presses.run(item, requestId, (stop) => checkFile(item, press, pairingId, stop));
       }
       if (item.kind === "canvas") {
-        return pressed(item, requestId, (stop) => checkCanvas(item, page, press, pairingId, stop));
+        return presses.run(item, requestId, (stop) =>
+          checkCanvas(item, page, press, pairingId, stop),
+        );
       }
       if (item.kind === "reply") {
         const targetId = replyTargetId(item.turnId);
         return withOwnAi(targetId, await options.ownAi.checkReply(item.turnId, pairingId));
       }
       if (options.checksFile(item.mindId)) {
-        return pressed(item, requestId, (stop) => checkWhole(item.mindId, press, pairingId, stop));
+        return presses.run(item, requestId, (stop) =>
+          checkWhole(item.mindId, press, pairingId, stop),
+        );
       }
-      return pressed(item, requestId, async (stop) => {
+      return presses.run(item, requestId, async (stop) => {
+        await presses.inTurn(requestId, stop);
         if (pairingId === undefined && !(await options.noModelSetUp())) {
           if (stop.aborted) {
             return { kind: "app", targetId: item.mindId, result: { kind: "cancelled" } };
           }
           return { kind: "app", targetId: item.mindId, result: null };
         }
+        const asks = { again, added: false, allDocuments };
+        await goingOn.does(item.mindId, asks, stop, () => presses.inTurn(requestId, stop, "over"));
         if (stop.aborted)
           return { kind: "own-ai", targetId: item.mindId, start: { kind: "stopped" } };
-        const start = await options.ownAi.check(item.mindId, pairingId, again, allDocuments);
+        const starting = goingOn.onOwnAi(item.mindId, pairingId, asks);
+        presses.begun(requestId);
+        const start = await starting;
         const asked = stop.aborted
           ? null
           : await options
@@ -284,11 +270,10 @@ export function createCheckItems(options: CheckItemsOptions) {
         options.ownAi.stopReply(item.turnId);
         return;
       }
-      const key = keyOf(item);
-      for (const press of presses.values()) if (press.key === key) press.stop.abort();
+      presses.stop(item);
       const targetId = targetOf(item);
       if (targetId === null) return;
-      const app = appRuns.get(targetId);
+      const app = goingOn.appRunOf(targetId);
       if (app !== undefined) options.cancel(app);
       for (const run of options.runningBuiltIn()) {
         if (run.mindId === targetId) options.cancel(run.requestId);
@@ -298,14 +283,10 @@ export function createCheckItems(options: CheckItemsOptions) {
     },
 
     /** Stops the app's run a press started, by its request. */
-    cancel(requestId: string): void {
-      presses.get(requestId)?.stop.abort();
-    },
+    cancel: presses.cancel,
 
     /** Stops every run a press started: the core is closing. */
-    close(): void {
-      for (const press of presses.values()) press.stop.abort();
-    },
+    close: presses.close,
 
     /** The User's programs that can check the item now; none for one with no check made yet. */
     async itemCheckers(given: unknown) {
@@ -317,7 +298,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     checkStates(given: unknown): CheckItemState[] {
       if (!Array.isArray(given)) throw new InvalidInputError({ key: "error.check.item" });
       const running = new Set([
-        ...runningInApp(),
+        ...goingOn.targets(),
         ...options.ownAi.runningChecks().map((run) => run.mindId),
       ]);
       return given.map((each) => stateOf(parseItem(each), running));
