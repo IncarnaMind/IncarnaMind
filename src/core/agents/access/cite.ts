@@ -17,9 +17,9 @@ export function createAccessCite(
   scopeMod: ReturnType<typeof createAccessScope>,
   citationCoreMod: ReturnType<typeof createCitationCore>,
 ): Pick<AgentAccess, "cite"> & ThisType<AgentAccess> {
-  const { bound, call, deps, grant, pairingId, t } = base;
-  const { label, notShared } = callFormatMod;
-  const { findPassageInScope, scopeOf, stillReaching } = scopeMod;
+  const { bound, call, checkedItem, deps, grant, pairingId, t } = base;
+  const { clipLabel, label, notShared } = callFormatMod;
+  const { findPassageInScope, readScopeOf, stillReaching } = scopeMod;
   const { mint } = citationCoreMod;
   return {
     cite(input) {
@@ -43,13 +43,24 @@ export function createAccessCite(
             t(grant.kind === "check" ? "agents.problem.checkRunPath" : "agents.problem.runNoPath"),
           );
         }
-        const reachNow = () => new Set(scopeOf(deps.admit(pairingId), undefined));
-        let inScope = new Set(scopeOf(pairing, undefined));
+        const reachNow = () => new Set(readScopeOf(deps.admit(pairingId), undefined));
+        let inScope = new Set(readScopeOf(pairing, undefined));
         let cachedNotShared: string | null | undefined;
         const extraNotShared = () => {
           if (cachedNotShared === undefined) cachedNotShared = notShared();
           return cachedNotShared;
         };
+        const leftOutLine = (document: string) =>
+          t("agents.read.leftOutOfCheck", { document: clipLabel(document) });
+        const notCited = (passageId: string | null, quote: string, text: string): AgentCited => ({
+          passageId,
+          quote,
+          check: "not-found",
+          cite: null,
+          document: null,
+          location: null,
+          text,
+        });
         const read: string[] = [];
         const citations: AgentCited[] = [];
         // Each answer gives back its quote, and a quote not found up to `PASSAGE_CHARS` of its
@@ -94,6 +105,10 @@ export function createAccessCite(
             // What the User shares may have changed while the file was read (#3458).
             inScope = reachNow();
             cachedNotShared = undefined;
+            if (checkedItem.leftOut().has(filed.documentId)) {
+              if (!fits(notCited(null, quote, leftOutLine(filed.name)), at)) break;
+              continue;
+            }
             read.push(filed.documentId);
             const found = filed.citation;
             if (found && deps.notCited(found.passageId)) {
@@ -128,20 +143,12 @@ export function createAccessCite(
           const citation = passage ? deps.citing.citeQuote(passage.passageId, quote) : null;
           // Each quote is answered on its own so one unknown passageId never loses the rest (#3597).
           if (!passage || !citation) {
-            const extra = extraNotShared();
-            const answer: AgentCited = {
-              passageId: id,
-              quote,
-              check: "not-found",
-              cite: null,
-              document: null,
-              location: null,
-              text: [
-                t("agents.problem.citeNotFound", { passageId: id }),
-                ...(extra ? [extra] : []),
-              ].join(" "),
-            };
-            if (!fits(answer, at)) break;
+            const left = passage ? null : findPassageInScope(pairing, checkedItem.leftOut(), id);
+            const extra = left ? null : extraNotShared();
+            const why = left
+              ? leftOutLine(left.documentName)
+              : t("agents.problem.citeNotFound", { passageId: id });
+            if (!fits(notCited(id, quote, extra ? `${why} ${extra}` : why), at)) break;
             continue;
           }
           read.push(passage.documentId);

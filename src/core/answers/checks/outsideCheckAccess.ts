@@ -8,6 +8,7 @@ type OutsideChecks = Pick<
   | "checkSheetsOutside"
   | "sheetDeliveryOutside"
   | "landJudgedOutside"
+  | "leftOutOutside"
   | "finalizeUnkeptOutside"
   | "clearOutsideRun"
   | "giveBackOutside"
@@ -42,6 +43,7 @@ export function outsideCheckAccess(
       const withSearched = transcripts.withSearched(mindId, task, judged);
       return checks.landJudgedOutside(mindId, documentIds, agent, task, withSearched, ...rest);
     },
+    leftOutOfCheck: checks.leftOutOutside,
     finalizeUnkept: (...args: Parameters<OutsideChecks["finalizeUnkeptOutside"]>) =>
       checks.finalizeUnkeptOutside(...args),
     clearOutsideRun: (...args: Parameters<OutsideChecks["clearOutsideRun"]>) =>

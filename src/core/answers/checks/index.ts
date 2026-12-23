@@ -130,6 +130,7 @@ import { routeCheckContent, withFileChecks } from "./fileChecks";
 import type { FileShapes } from "./fileShapes";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { byTheUser, checkWrites } from "./keptApplied";
+import { noSourceOf } from "./leftOutCites";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
@@ -1633,6 +1634,10 @@ export function createChecks(given: ChecksOptions) {
       activeScopes.delete(targetId);
     }
   };
+  const leftOutOfLibrary = (targetId: string) => {
+    const id = scopeMindOf(targetId);
+    return options.evidence.scope(id, null, leftOutOf(id)).excluded;
+  };
   const contentForTarget = (targetId: string) =>
     replyTurnIdOf(targetId) !== null && options.replyTarget ? options.replyTarget.content : content;
   const judgedContent = routeCheckContent(contentForTarget);
@@ -1642,6 +1647,7 @@ export function createChecks(given: ChecksOptions) {
     content: judgedContent,
     askedAgain,
     scopeOf: (targetId, allDocuments) => scopeOf(scopeMindOf(targetId), allDocuments),
+    leftOutOf: leftOutOfLibrary,
     documentVersions: options.watch.documentVersions,
     ...(libraryLists && {
       libraryLists: (targetId) => libraryLists(targetId === null ? null : scopeMindOf(targetId)),
@@ -1890,6 +1896,7 @@ export function createChecks(given: ChecksOptions) {
       const { recordAiUse, watch } = options;
       return recordOutsideCheckUse(landed, args[0], args[2], args[10], recordAiUse, watch.log);
     },
+    leftOutOutside: (targetId: string) => noSourceOf(leftOutOfLibrary(targetId)),
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
     clearOutsideRun: judgedOutside.clearRun,

@@ -304,6 +304,8 @@ export interface AgentAccessDeps
     reportedModel?: string | null,
     allDocuments?: boolean,
   ): Judged<LandedCheck>;
+  /** The Documents a check of `targetId` never takes a sentence's evidence from, by why (#5070). */
+  leftOutOfCheck?(targetId: string): import("./checkedItem").LeftOut;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
   /** Clears per-run refusal history when a new check starts on the same connection (#3961). */

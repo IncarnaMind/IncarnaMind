@@ -60,6 +60,7 @@ const FAILURES: Record<ClaimCheckFailure, true> = {
   "working-not-sent": true,
   "assistant-conclusion": true,
   "evidence-unkept": true,
+  "cites-itself": true,
   "too-long": true,
   "unsure-word": true,
   "no-text": true,

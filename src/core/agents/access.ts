@@ -103,6 +103,7 @@ import {
 } from "./access/changeParse";
 import { createCheckDirect } from "./access/checkDirect";
 import { createCheckEntry } from "./access/checkEntry";
+import { createCheckedItem } from "./access/checkedItem";
 import { createCheckedNote } from "./access/checkedNote";
 import { createCheckFacts } from "./access/checkFacts";
 import { createCheckRunState } from "./access/checkRunState";
@@ -595,6 +596,8 @@ export function createAgentAccess(
 
   const howFor = rulesTracker.howFor;
 
+  const checkedItem = createCheckedItem(deps, grant);
+
   const preloads = createAccessPreloadStates<JudgingRules, WindowedPassage>({
     pairingId,
     readDocumentsEffect: READ_DOCUMENTS,
@@ -844,6 +847,7 @@ export function createAgentAccess(
         { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
       );
       rulesTracker.commit(done.rules);
+      checkedItem.heard(done.rules, hears);
       return uniqueDocIds;
     };
     if (silentPreload) {
@@ -1024,6 +1028,7 @@ export function createAgentAccess(
   const stage2: AccessStage2 = {
     ...stage1,
     call,
+    checkedItem,
     counted,
     grantMindId,
     keepPlan,
@@ -1039,6 +1044,8 @@ export function createAgentAccess(
   const scopeMod = createAccessScope(stage2, callFormatMod);
   const {
     scopeOf,
+    readScopeOf,
+    refuseLeftOut,
     searchScopeOf,
     stillReaching,
     findPassageInScope,
@@ -1231,6 +1238,7 @@ export function createAgentAccess(
     } else {
       documentIds = asked.documentIds;
       const gone = documentIds.filter((id) => !reach.has(id));
+      gone.forEach(refuseLeftOut);
       const named = gone.flatMap((id) => kept?.names.get(id) ?? []);
       if (kept !== undefined && named.length > 0) {
         const key =
@@ -3776,7 +3784,7 @@ export function createAgentAccess(
   const analysisMod = createAccessAnalysis(stage4, callFormatMod, scopeMod, noteToldMod);
 
   const passageReadTools = {
-    ...{ deps, t, bound, maxAround: MAX_AROUND, passageCites, clip, scopeOf, partOf },
+    ...{ deps, t, bound, maxAround: MAX_AROUND, passageCites, clip, readScopeOf, partOf },
     ...{ passageInScope, passageReading, placeOf, partialFor, passagesFrom, stateSaid },
     ...{ readOn, readStart, currentPartBound },
     readCall: <T>(
@@ -6880,7 +6888,17 @@ export function createAgentAccess(
                   ]
                 : [],
             );
-          const evidenceLines = evidenceUnkept.flatMap(({ n, cite, ended, text }) => {
+          const evidenceLines = evidenceUnkept.flatMap(({ n, cite, ended, leftOut, text }) => {
+            if (leftOut !== undefined) {
+              const again = leftOut === "own-file" ? ".ownFile" : "";
+              return [
+                t(`agents.check.citesItself${ended ? ".ended" : again}`, {
+                  n: String(n),
+                  document: clipLabel(cite.document),
+                }),
+                ...(!ended ? quotedHeld([{ n, text }]) : []),
+              ];
+            }
             const citeText =
               cite.pageFrom !== null && cite.pageTo !== null
                 ? cite.pageFrom === cite.pageTo

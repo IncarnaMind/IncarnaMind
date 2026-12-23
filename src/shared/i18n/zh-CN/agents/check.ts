@@ -52,6 +52,12 @@ export const messages = {
     "已不再与你共享：{documents}。第 {sentences} 句未标记；请改引其他文档，或不标记这些句子。",
   "agents.check.citedUnshared.one":
     "已不再与你共享：{documents}。第 {sentences} 句未标记；请改引其他文档，或不标记这一句。",
+  "agents.check.citesItself":
+    "第 {n} 句尚未标记：“{document}”就是正在核对的文件，或它的副本、早先的草稿，不能给自己作依据。请重新交回第 {n} 句：引用另一份文档，或回答 “partly supported”或“not found”。",
+  "agents.check.citesItself.ended":
+    "第 {n} 句已标为未核对：重新交回时仍然引用“{document}”，它不能作这句话的依据。请继续处理其余句子。",
+  "agents.check.citesItself.ownFile":
+    "第 {n} 句尚未标记：“{document}”是 IncarnaMind 自己写出的文件，核对时不作依据。请重新交回第 {n} 句：引用另一份文档，或回答 “partly supported”或“not found”。",
   "agents.check.claimsLeft.one": "还有 1 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",

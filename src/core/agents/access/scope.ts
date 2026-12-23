@@ -29,7 +29,7 @@ export function createAccessScope(
   base: AccessStage2,
   callFormatMod: ReturnType<typeof createCallFormat>,
 ) {
-  const { counted, deps, grantMindId, pairingId, t } = base;
+  const { checkedItem, counted, deps, grantMindId, pairingId, t } = base;
   const { clipLabel, label } = callFormatMod;
   /**
    * The Documents a call may read: everything its pairing reaches, or only what the Folders it
@@ -67,10 +67,34 @@ export function createAccessScope(
       folderIds.includes(NOT_IN_A_FOLDER_ID),
     );
   };
+  /**
+   * What the Tools that read for a check give out: `scopeOf` without the item checked now and what
+   * is left out with it, so none of them returns it as a source for its own sentences (#5070).
+   */
+  const readScopeOf = (pairing: AdmittedPairing, folderIds: unknown): string[] => {
+    const leftOut = checkedItem.leftOut();
+    const reached = scopeOf(pairing, folderIds);
+    return leftOut.size === 0 ? reached : reached.filter((id) => !leftOut.has(id));
+  };
+  /** Refuses a read that names, by id or name, a Document shared with this AI that `readScopeOf` leaves out. */
+  const refuseLeftOut = (documentRef: string): void => {
+    const leftOut = checkedItem.leftOut();
+    if (leftOut.size === 0) return;
+    const reached = scopeOf(deps.admit(pairingId), undefined).filter((id) => leftOut.has(id));
+    const named = deps
+      .documentsNamed(reached)
+      .find((each) => each.id === documentRef || each.name === documentRef);
+    if (named) {
+      throw new AgentRefusedError(
+        "outside-scope",
+        t("agents.read.leftOutOfCheck", { document: clipLabel(named.name) }),
+      );
+    }
+  };
   const defaultSearchScope = (p: AdmittedPairing, f: unknown) =>
-    defaultNoteSearchScope(grantMindId, f, deps.noteSearchScope, () => scopeOf(p, undefined));
+    defaultNoteSearchScope(grantMindId, f, deps.noteSearchScope, () => readScopeOf(p, undefined));
   const searchScopeOf = (p: AdmittedPairing, f: unknown) =>
-    defaultSearchScope(p, f) ?? scopeOf(p, f);
+    defaultSearchScope(p, f) ?? readScopeOf(p, f);
   /**
    * The pairing as it is admitted now, once a call has waited: what the User grants may have
    * changed meanwhile (#3458). Refused unless it still reaches every Document in `told`, so nothing
@@ -89,7 +113,7 @@ export function createAccessScope(
   /** A live Passage of these Documents, or null when it doesn't exist or isn't in scope. */
   const findPassageInScope = (
     pairing: AdmittedPairing,
-    inScope: ReadonlySet<string>,
+    inScope: Pick<ReadonlySet<string>, "has">,
     id: string,
   ): WindowedPassage | null => {
     // A Citation's token stands for its Passage too: agents give one where a passageId goes (#3465).
@@ -107,7 +131,11 @@ export function createAccessScope(
   ): WindowedPassage => {
     const id = text(passageId, "passageId", 200);
     const passage = findPassageInScope(pairing, inScope, id);
-    if (!passage) throw new NotReachedError(notFound(id));
+    if (!passage) {
+      const left = findPassageInScope(pairing, checkedItem.leftOut(), id);
+      if (left) refuseLeftOut(left.documentId);
+      throw new NotReachedError(notFound(id));
+    }
     return passage;
   };
   /**
@@ -284,6 +312,8 @@ export function createAccessScope(
     `${first}${gap(deps.language(), first, second)}${second}`;
   return {
     scopeOf,
+    readScopeOf,
+    refuseLeftOut,
     defaultSearchScope,
     searchScopeOf,
     stillReaching,

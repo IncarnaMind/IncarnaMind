@@ -20,6 +20,8 @@ export const messages = {
     "这不是整篇文档：其 {total} 个段落中还有最后 1 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
   "agents.read.left.other":
     "这不是整篇文档：其 {total} 个段落中还有 {count} 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
+  "agents.read.leftOutOfCheck":
+    "“{document}”不参与这次核对：它就是正在核对的文件，或它的副本、早先的草稿，或是 IncarnaMind 写出的文件。请读取另一份文档。",
   "agents.read.moreCandidates.one": "{candidates}，以及另外 1 个（调用 list_minds 查看）",
   "agents.read.moreCandidates.other": "{candidates}，以及另外 {count} 个（调用 list_minds 查看）",
   "agents.read.morePart.one":

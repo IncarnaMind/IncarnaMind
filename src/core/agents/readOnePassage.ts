@@ -43,7 +43,7 @@ export interface PassageReadTools {
   maxAround: number;
   passageCites: PassageCiteRegistry;
   clip: (text: string, max: number) => string;
-  scopeOf: (pairing: AdmittedPairing, folderIds: unknown) => string[];
+  readScopeOf: (pairing: AdmittedPairing, folderIds: unknown) => string[];
   passageInScope: (
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
@@ -99,7 +99,7 @@ export function createReadOnePassage(tools: PassageReadTools) {
     maxAround: MAX_AROUND,
     passageCites,
     clip,
-    scopeOf,
+    readScopeOf,
     readCall,
     currentPartBound,
     readOn,
@@ -232,7 +232,7 @@ export function createReadOnePassage(tools: PassageReadTools) {
     if (input?.passageIds !== undefined || Array.isArray(input?.passageId)) {
       throw new AgentRefusedError("invalid", t("agents.read.passageIdOrList"));
     }
-    const reach = new Set(scopeOf(pairing, undefined));
+    const reach = new Set(readScopeOf(pairing, undefined));
     const cited = input?.cited === true;
     const inDocument = typeof input?.documentId === "string" ? input.documentId : undefined;
     const around = (given: unknown, what: string) =>
