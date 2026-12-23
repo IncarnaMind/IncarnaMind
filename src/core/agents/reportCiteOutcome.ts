@@ -86,8 +86,9 @@ export function outcomeFromKeptToken(
       ? { kind: "not-found" }
       : { kind: "document-removed" };
   }
-  const documentName = liveDoc.name ?? kept.documentName;
   const { documentId } = kept;
+  // One no longer shared goes by the name the AI was given with the Citation, never a newer one.
+  const documentName = (usableInScope ? liveDoc.name : null) ?? kept.documentName;
   const notFound: ReportCiteOutcome = { kind: "not-found", document: documentName, documentId };
   if (!usableInScope || notCited) return notFound;
   const now = recheck(kept);

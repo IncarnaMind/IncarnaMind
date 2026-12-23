@@ -76,11 +76,16 @@ export function createAccessScope(
     const reached = scopeOf(pairing, folderIds);
     return leftOut.size === 0 ? reached : reached.filter((id) => !leftOut.has(id));
   };
-  /** Refuses a read that names, by id or name, a Document shared with this AI that `readScopeOf` leaves out. */
-  const refuseLeftOut = (documentRef: string): void => {
+  /** The Documents shared with this AI that `readScopeOf` leaves out: no other is named to it. */
+  const sharedLeftOut = (pairing: AdmittedPairing): Set<string> => {
     const leftOut = checkedItem.leftOut();
-    if (leftOut.size === 0) return;
-    const reached = scopeOf(deps.admit(pairingId), undefined).filter((id) => leftOut.has(id));
+    if (leftOut.size === 0) return new Set();
+    return new Set(scopeOf(pairing, undefined).filter((id) => leftOut.has(id)));
+  };
+  /** Refuses a read that names one of `sharedLeftOut` by id or name. */
+  const refuseLeftOut = (documentRef: string): void => {
+    const reached = [...sharedLeftOut(deps.admit(pairingId))];
+    if (reached.length === 0) return;
     const named = deps
       .documentsNamed(reached)
       .find((each) => each.id === documentRef || each.name === documentRef);
@@ -132,7 +137,7 @@ export function createAccessScope(
     const id = text(passageId, "passageId", 200);
     const passage = findPassageInScope(pairing, inScope, id);
     if (!passage) {
-      const left = findPassageInScope(pairing, checkedItem.leftOut(), id);
+      const left = findPassageInScope(pairing, sharedLeftOut(pairing), id);
       if (left) refuseLeftOut(left.documentId);
       throw new NotReachedError(notFound(id));
     }
@@ -313,6 +318,7 @@ export function createAccessScope(
   return {
     scopeOf,
     readScopeOf,
+    sharedLeftOut,
     refuseLeftOut,
     defaultSearchScope,
     searchScopeOf,

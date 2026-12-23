@@ -19,7 +19,7 @@ export function createAccessCite(
 ): Pick<AgentAccess, "cite"> & ThisType<AgentAccess> {
   const { bound, call, checkedItem, deps, grant, pairingId, t } = base;
   const { clipLabel, label, notShared } = callFormatMod;
-  const { findPassageInScope, readScopeOf, stillReaching } = scopeMod;
+  const { findPassageInScope, readScopeOf, sharedLeftOut, stillReaching } = scopeMod;
   const { mint } = citationCoreMod;
   return {
     cite(input) {
@@ -143,7 +143,7 @@ export function createAccessCite(
           const citation = passage ? deps.citing.citeQuote(passage.passageId, quote) : null;
           // Each quote is answered on its own so one unknown passageId never loses the rest (#3597).
           if (!passage || !citation) {
-            const left = passage ? null : findPassageInScope(pairing, checkedItem.leftOut(), id);
+            const left = passage ? null : findPassageInScope(pairing, sharedLeftOut(pairing), id);
             const extra = left ? null : extraNotShared();
             const why = left
               ? leftOutLine(left.documentName)

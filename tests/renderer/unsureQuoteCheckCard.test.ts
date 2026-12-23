@@ -811,3 +811,41 @@ describe("a quote of a scanner's own hidden text (#5038)", () => {
     expect(container.querySelector('[data-testid="scanners-text"]')).toBeNull();
   });
 });
+
+describe("a sentence Not checked for resting on what the check leaves out (#5070)", () => {
+  const draft = { id: "doc-draft", name: "Lease draft", contentHash: "hash-draft-1" };
+  const show = (language: Language, left: "shared-text" | "same-text", failed: ClaimCheckFailure) =>
+    renderCard({
+      language,
+      reason: failed,
+      detail: null,
+      sentence: "The lease runs for ten years.",
+      documents: [draft],
+      check: {
+        excluded: [{ documentId: draft.id, documentName: draft.name, reason: left }],
+      },
+    });
+  const line = () => container.querySelector('[data-testid="claim-left-out"]');
+  const countIt = () => container.querySelector('[data-testid="count-it"]');
+
+  // protects=the card of a sentence refused for citing an earlier draft names the draft and offers Count it, its one way on; fails_when=the line shows on Not found alone
+  test.each(["en", "zh-CN"] as const)("names the draft, with Count it (%s)", async (language) => {
+    await show(language, "shared-text", "cites-itself");
+    expect(line()?.textContent).toContain(
+      translate(language, "evidence.excluded.sharedText", { name: draft.name }),
+    );
+    expect(countIt()).not.toBeNull();
+
+    await show(language, "same-text", "cites-itself");
+    expect(line()?.textContent).toBe(
+      translate(language, "evidence.excluded.sameText", { name: draft.name }),
+    );
+    expect(countIt()).toBeNull();
+  });
+
+  // protects=a check that failed for another reason names no draft; fails_when=the line shows on every Not checked card
+  test("says nothing of it when the check failed for another reason", async () => {
+    await show("en", "shared-text", "consent-widened");
+    expect(line()).toBeNull();
+  });
+});

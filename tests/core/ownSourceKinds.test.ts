@@ -159,6 +159,60 @@ describe("what each kind of item leaves out of its own check (#5070)", () => {
     });
   }, 90_000);
 
+  // protects=a Document left out of a check that the AI may no longer read is never named by the name it has now, by its Passage or its Citation, and still backs nothing; fails_when=cite or report_check says the name the User gave it since
+  test("a snapshot no longer shared with the AI: its name now stays untold", async () => {
+    const { core, coast, survey, sources } = await started();
+    const { mindId, client } = await importWordBytes(core, sources, word(CLAIM, OTHER), {
+      name: "Quays.docx",
+      origin: "own",
+      folderId: coast.id,
+      addOriginal: false,
+    });
+    const snapshot = await core.saveMindAsSource(mindId);
+    await core.assignDocumentGroup(snapshot.id, coast.id);
+    await documentsReady(core, 2);
+    const { pairing, launch } = await core.connectAgent({
+      name: "Coast reader",
+      client: "claude-code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const { text } = await called(agent, "read_passages", { documentId: snapshot.id });
+    const { passages } = JSON.parse(text) as { passages: { passageId: string }[] };
+    const citeIt = () =>
+      called(agent, "cite", {
+        citations: [{ passageId: passages[0]?.passageId, quote: CLAIM }],
+      });
+    const token = /\[cite:[^\]]+\]/.exec((await citeIt()).text)?.[0];
+    if (!token) throw new Error("The snapshot gave no Citation.");
+    const backs = await handleIn(agent, survey.id, SURVEY);
+
+    const kept = await core.createLibraryGroup({ name: "Kept back", description: "" });
+    await core.assignDocumentGroup(snapshot.id, kept.id);
+    await core.renameDocument(snapshot.id, "Redundancy plan");
+    await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+    const { given } = await called(agent, "check_mind_yourself", { mindId });
+    const n = given.sentences?.find((each) => each.text === CLAIM)?.n;
+    const cited = await citeIt();
+    expect(cited.text).not.toMatch(LEFT_OUT);
+    expect(cited.text).not.toContain("Redundancy plan");
+    const report = (cites: string[]) =>
+      called(agent, "report_check", {
+        mindId,
+        task: given.task,
+        results: [{ n, verdict: "supported", cites, explanation: "It says so." }],
+      });
+    const refused = await report([backs, token]);
+    expect(refused.text).toMatch(REFUSED);
+    expect(refused.text).not.toContain("Redundancy plan");
+    await report([backs]);
+    expect(await markOf(client)).toMatchObject({
+      state: "supported",
+      evidence: { documentId: survey.id },
+    });
+  }, 90_000);
+
   // protects=a handed-over file is no source for its own check, in the version checked or an earlier one, and gives no rows to a run; fails_when=its Document comes back from a Tool, or a sentence cited from its first version stays Supported
   test("a handed-over file the User lets be cited, in both its versions", async () => {
     const { core, runtime, agent, coast, survey } = await started();
