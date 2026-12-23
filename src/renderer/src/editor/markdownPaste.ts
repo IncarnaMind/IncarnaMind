@@ -111,10 +111,11 @@ export const MarkdownPaste = Extension.create({
             }
             return linesSlice(view.state, withoutWraps(text), context.marks());
           },
-          handlePaste(view, _event, slice) {
+          handlePaste(view, event, slice) {
             const text = raw;
             raw = null;
-            if (text === null) return false;
+            // A drop is read as text too, and leaves its own behind.
+            if (text === null || event.clipboardData?.getData("text/plain") !== text) return false;
             const prepared = titlePaste(view.state, slice);
             if (prepared?.inserted) return false;
             stopUndoCapturing(view.state);

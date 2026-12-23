@@ -68,6 +68,15 @@ const CASES = [
     rule: "-----Original Message-----",
     route: ["From: the harbour, 23:40", "To: the island, 0:15"],
     memo: ["From: Jo Lindqvist", "To: the board", "Date: 15 December 2025", "Subject: Ferry"],
+    report: {
+      findings: "Findings",
+      failed: "The pump failed on 12 May.",
+      intro: "On 12 May 2024 at 14:30, the site manager wrote:",
+      quotation: "“The pump has been off since noon.”",
+      log: "The log shows it stopped at 13:10.",
+      costs: "Costs",
+      cost: "Repairs cost £12,400.",
+    },
   },
   {
     language: "zh-CN",
@@ -80,6 +89,15 @@ const CASES = [
     rule: "------------------ 原始邮件 ------------------",
     route: ["发件人：港务局，23:40", "收件人：岛上，0:15"],
     memo: ["发件人：林乔", "收件人：董事会", "日期：2025年12月15日", "主题：渡轮"],
+    report: {
+      findings: "调查结果",
+      failed: "水泵于5月12日发生故障。",
+      intro: "在 2024年5月12日 14:30，现场经理写道：",
+      quotation: "“水泵从中午起就停了。”",
+      log: "日志显示水泵于13:10停机。",
+      costs: "费用",
+      cost: "维修费用为12,400英镑。",
+    },
   },
 ] as const;
 
@@ -121,5 +139,40 @@ describe.each(CASES)("the mail thread below a draft ($language)", (c) => {
       c.theirs,
     );
     expect(asked([note(c.own), quote(c.theirs)])).toContain(c.theirs);
+  });
+
+  test("is no thread: a mail quoted in a report that goes on under its own heading", () => {
+    const { findings, failed, intro, quotation, log, costs, cost } = c.report;
+    const before = [heading(findings), note(failed)];
+    const after = [note(log), heading(costs), note(cost)];
+    const headers = c.headers.map((each) => note(each));
+    for (const quoted of [
+      [note(intro), note(quotation)],
+      [note(intro), note(c.theirs)],
+      [...headers, note(c.theirs)],
+      [note(c.rule), ...headers, note(c.theirs)],
+    ]) {
+      const read = asked([...before, ...quoted, ...after]);
+      expect(read).toEqual(expect.arrayContaining([failed, log, cost]));
+    }
+    expect(asked([...before, note(c.intro), note(c.theirs), ...after])).toContain(c.theirs);
+  });
+
+  test("is no thread: what somebody wrote, in quotation marks, with no heading after it", () => {
+    const { failed, intro, quotation, log, cost } = c.report;
+    const read = asked([note(failed), note(intro), note(quotation), note(log), note(cost)]);
+    expect(read).toEqual(expect.arrayContaining([failed, log, cost]));
+  });
+
+  test("in a quote block takes only what is quoted", () => {
+    const { failed, log, costs, cost } = c.report;
+    const after = [note(log), heading(costs), note(cost)];
+    expect(asked([note(failed), note(c.intro), quote(c.theirs), ...after])).toEqual([
+      failed,
+      log,
+      cost,
+    ]);
+    expect(asked([note(failed), quote(...c.headers, c.theirs), note(log)])).toEqual([failed, log]);
+    expect(asked([note(failed), quote(c.theirs, c.intro), note(log)])).toContain(log);
   });
 });

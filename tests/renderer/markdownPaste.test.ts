@@ -2,9 +2,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getSchema } from "@tiptap/core";
 import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
-import { EditorState } from "@tiptap/pm/state";
+import { EditorState, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { expect, test } from "vitest";
-import { isMarkdown, markdownSlice } from "../../src/renderer/src/editor/markdownPaste";
+import {
+  isMarkdown,
+  MarkdownPaste,
+  markdownSlice,
+} from "../../src/renderer/src/editor/markdownPaste";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { titlePaste } from "../../src/renderer/src/editor/titleLine";
 
@@ -103,4 +108,34 @@ test.each([
   ["港".repeat(60), "title"],
 ])("%s pasted alone into a new Note is its %s", (line, read) => {
   expect(pasteLine(line)).toBe(read);
+});
+
+test("Markdown dropped in the Note isn't what Undo gives back after the next paste", () => {
+  const [plugin] = MarkdownPaste.config.addProseMirrorPlugins?.call({} as never) ?? [];
+  if (!plugin) throw new Error("No plugin.");
+  const dropped = "## Costs\n\nRepairs cost £12,400.";
+  let state = empty();
+  const view = {
+    get state() {
+      return state;
+    },
+    dispatch(transaction: Transaction) {
+      state = state.apply(transaction);
+    },
+  } as EditorView;
+  const readsText = () =>
+    plugin.props.clipboardTextParser?.call(plugin, dropped, state.selection.$from, false, view);
+  const pastes = (text: string) =>
+    plugin.props.handlePaste?.call(
+      plugin,
+      view,
+      { clipboardData: { getData: () => text } } as unknown as ClipboardEvent,
+      markdownSlice(state, dropped) ?? Slice.empty,
+    );
+  readsText();
+  expect(pastes("The last boat leaves at 23:40.")).toBe(false);
+  expect(state.doc.textContent).toBe("");
+  readsText();
+  expect(pastes(dropped)).toBe(true);
+  expect(state.doc.textContent).toBe("CostsRepairs cost £12,400.");
 });

@@ -79,6 +79,8 @@ function startsHeaders(lines: readonly Line[], at: number): boolean {
   return found.size >= LEAST_HEADERS && timed;
 }
 
+const OPENS_A_QUOTATION = /^[“"‘'「『«]/u;
+
 /** The lines of the thread, by their place in `lines`. */
 function threadLines(lines: readonly Line[]): Set<number> {
   const out = new Set<number>();
@@ -86,25 +88,39 @@ function threadLines(lines: readonly Line[]): Set<number> {
     const line = lines[at];
     return line !== undefined && (line.quoted || QUOTE_SIGN.test(line.text));
   };
-  const all = (from: number) => {
+  const quotes = (from: number) => {
+    for (let at = from; at < lines.length; at++) if (isQuote(at)) out.add(at);
+  };
+  // A report that quotes a mail goes on below it, under a heading of its own.
+  const lastHeading = lines.findLastIndex(({ own, quoted }) => !own && !quoted);
+  const goesToTheEnd = (at: number) => at > lastHeading;
+  const rest = (from: number) => {
     for (let at = from; at < lines.length; at++) out.add(at);
   };
   for (let at = 0; at < lines.length; at++) {
     if (startsHeaders(lines, at)) {
-      const ruled = at > 0 && FORWARD_RULE.test(lines[at - 1]?.text ?? "");
-      all(ruled ? at - 1 : at);
-      break;
+      if (isQuote(at)) quotes(at);
+      else if (goesToTheEnd(at)) {
+        rest(at > 0 && FORWARD_RULE.test(lines[at - 1]?.text ?? "") ? at - 1 : at);
+        break;
+      }
+      continue;
     }
     const after = afterIntro(lines, at);
     if (after === null) continue;
-    if (!isQuote(after)) {
-      all(at);
+    if (isQuote(after)) {
+      // The User may have answered between the quoted lines: those answers are theirs.
+      for (let each = at; each < after; each++) out.add(each);
+      quotes(after);
+      at = after;
+    } else if (
+      !isQuote(at) &&
+      goesToTheEnd(at) &&
+      !OPENS_A_QUOTATION.test(lines[after]?.text ?? "")
+    ) {
+      rest(at);
       break;
     }
-    // The User may have answered between the quoted lines: those answers are theirs.
-    for (let each = at; each < after; each++) out.add(each);
-    for (let each = after; each < lines.length; each++) if (isQuote(each)) out.add(each);
-    at = after;
   }
   return out;
 }
