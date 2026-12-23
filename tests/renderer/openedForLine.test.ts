@@ -27,11 +27,11 @@ afterEach(async () => {
 async function shown(openedAt: string, quote: string) {
   const dom = mountViewerDom(() => ({ status: 404, bytes: new Uint8Array() }));
   mounted.push(dom);
-  const { sourceOpenedFor, useSettledTarget } = await import(
+  const { checkedLine, sourceOpened, useSettledTarget } = await import(
     "../../src/renderer/src/viewer/openedForLine"
   );
   const { quoteMarkOf, quoteTone } = await import("../../src/renderer/src/viewer/quoteMark");
-  sourceOpenedFor("source", "file", { text: WRONG }, openedAt);
+  sourceOpened("source", checkedLine("file", { text: WRONG }), openedAt);
   const tones: string[] = [];
   function Source() {
     const target = useSettledTarget({ documentId: "source", quote, citation, request: 1 });
@@ -40,7 +40,9 @@ async function shown(openedAt: string, quote: string) {
   }
   const draw = () => act(async () => dom.root.render(createElement(Source)));
   await draw();
-  return { tones, draw };
+  /** The same source opened at the same words from a Note. */
+  const fromNote = () => act(async () => sourceOpened("source", null, openedAt));
+  return { tones, draw, fromNote };
 }
 
 // protects=#5002: the source beside a checked file says what the file says now; fails_when=a corrected line's source is still boxed with ≠, or one still wrong loses its mark
@@ -61,5 +63,14 @@ test("a source is marked while the line it was opened for stands, and no longer"
 test("another quote of the source keeps its mark", async () => {
   file.marks = [];
   const { tones } = await shown(QUOTE, "Spring tides happen at new moon");
+  expect(tones.at(-1)).toBe("contradicted ≠");
+});
+
+// protects=#5002: a Note's own Citation shows its check, whatever was put right in a file; fails_when=a contradicted Citation of a Note opens without its mark because a checked file's line was corrected
+test("the same words opened from a Note keep their mark", async () => {
+  file.marks = [];
+  const { tones, fromNote } = await shown(QUOTE, QUOTE);
+  expect(tones.at(-1)).toBe("none");
+  await fromNote();
   expect(tones.at(-1)).toBe("contradicted ≠");
 });

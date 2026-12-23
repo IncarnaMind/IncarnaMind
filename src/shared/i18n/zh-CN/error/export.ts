@@ -4,6 +4,8 @@ export const messages = {
   "error.export.checkComments": "无法读取这个核对批注的选择。",
   "error.export.choice": "{name} 只能是 true 或 false。",
   "error.export.citationPlace": "citationPlace 只能是“footnotes”或“list”。",
+  "error.export.cleanCopy.someoneElses":
+    "这篇笔记来自别人的 Word 文件，导出时需要显示你的修改。请改为导出 Word。",
   "error.export.restore.changed": "“{name}”写入后又被修改过，因此没有恢复。",
   "error.export.restore.copyGone": "副本已被删除，没有可恢复的内容。",
   "error.export.restore.nothing": "“{name}”没有可以恢复的内容。",

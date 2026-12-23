@@ -88,6 +88,20 @@ export const exportCommands: readonly Command[] = [
     }),
   ),
   {
+    // A Word file to hand over: no comments, tracked edits or AI marks. The other exports' choices stay.
+    id: "mind.exportCleanCopy",
+    label: (_ctx, t) => t("export.as", { format: t("export.clean.menu") }),
+    keywords: ["export.keywords", "export.clean.keywords"],
+    group: "main",
+    reversible: true,
+    assistant: false,
+    when: (ctx) => onlyOne(ctx) && mindOf(ctx) !== null,
+    run: (ctx) => {
+      const mindId = mindOf(ctx);
+      if (mindId) return exportMind(mindId, "docx", undefined, "clean");
+    },
+  },
+  {
     // A web page is shared from its own sheet, not exported as one of Export options' formats (#1258).
     id: "mind.shareWebPage",
     label: "export.share.menu",
@@ -118,7 +132,7 @@ export const exportCommands: readonly Command[] = [
         mindId !== null &&
         result?.mindId === mindId &&
         result.state === "saved" &&
-        canChangeExport(result.format) &&
+        canChangeExport(result.format, mindId) &&
         result.changing === undefined
       );
     },

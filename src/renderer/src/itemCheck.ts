@@ -237,6 +237,7 @@ export async function pressCheck(
 ): Promise<boolean> {
   const key = itemKey(item);
   const startHash = currentHashOf(item);
+  let checkedHash = startHash;
   setOutcome(key, null);
   if (item.kind === "note") dismissCheckProblem(item.mindId);
   const runs = item.kind === "file" || item.kind === "canvas";
@@ -249,8 +250,9 @@ export async function pressCheck(
       ...(allDocuments && { allDocuments: true }),
       ...(again && { again: true }),
     });
+    checkedHash = start.contentHash ?? startHash;
     if (runs && start.kind !== "refused") {
-      const versioned = versionedOf(item, startHash);
+      const versioned = versionedOf(item, checkedHash);
       noteItemTarget(versioned, start.targetId);
       if (start.kind === "app" || (start.kind === "own-ai" && start.start.kind === "stopped")) {
         await readCheckDocNow(versioned, start.targetId);
@@ -260,14 +262,14 @@ export async function pressCheck(
       item,
       start,
       (all) => void pressCheck(item, pairingId, page, { allDocuments: all === true, again }),
-      startHash,
+      checkedHash,
     );
   } catch (error) {
     useAppStore.getState().reportError(error);
     return false;
   } finally {
     if (runs) {
-      readWaitingCheckDoc(versionedOf(item, startHash));
+      readWaitingCheckDoc(versionedOf(item, checkedHash));
       setRunning(key, false);
     }
   }

@@ -35,6 +35,7 @@ import { mindScopeOf } from "../../shared/mindScope";
 import { checkUnreadOf } from "../../shared/unreadFiles";
 import { namedUnreadPlaces, type UnreadPlace, unreadPlacesParts } from "../../shared/unreadWords";
 import { type Verification, verificationOf } from "../../shared/verification";
+import { type WordFileState, wordFileState } from "../../shared/wordFileState";
 import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
 import { noteExtensions } from "./editor/noteSchema";
@@ -503,15 +504,13 @@ function readingFromClaims(
     verification: parsed.verification,
     headings: parsed.verification !== null,
   });
-  const requests = new Set(
-    claims.map((claim) => claim.check.request).filter((request) => request !== ""),
-  );
+  const requests = new Set(claims.flatMap(({ check }) => check.request || []));
   const unread = checkUnreadOf(parsed.doc, requests).length;
   const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
   return {
     health,
     state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
-    ...(parsed.verification && { checkComments: parsed.verification.comments }),
+    ...wordFileState(parsed.doc),
   };
 }
 
@@ -567,7 +566,7 @@ export function readNoteState({
   folderId: string | null;
   /** The walled Folder that keeps a Document inside it, seen from the Note; null when it may read it. */
   keptInside?: ((documentId: string) => string | null) | null;
-}): { health: NoteHealth; state: NoteState | null; checkComments?: boolean } {
+}): { health: NoteHealth; state: NoteState | null } & WordFileState {
   schema ??= getSchema(noteExtensions());
   const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
   return evaluateParsedNote(parseNote(doc, root, cellFigures, footing, judged), {

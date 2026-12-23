@@ -1,4 +1,3 @@
-import { dirname } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { optionsFor } from "../../shared/exportOptions";
 import { translate } from "../../shared/i18n";
@@ -15,6 +14,7 @@ import { setTextOnlyDocuments } from "../exports/sharedPictures";
 import { writeXlsx } from "../exports/xlsx";
 import { freeFileName, safeFileName } from "../fileNames";
 import { fingerprintOf } from "../outputFiles";
+import { apiExportRewrites } from "./apiExportRewrites";
 import type { Stage36 } from "./setupFinalWiring";
 import type { Core } from "./types";
 
@@ -30,6 +30,7 @@ export function apiExports(
   | "rewriteMindExport"
   | "restoreMindExport"
   | "setCheckComments"
+  | "setMyComments"
   | "saveMindExport"
   | "saveCheckRecord"
   | "fileCorrections"
@@ -59,10 +60,8 @@ export function apiExports(
     rememberExportChoices,
     saveExport,
     saveExportFiles,
-    setNoteComments,
     settings,
     skills,
-    verificationOfNote,
     walledFolderName,
     writableMind,
   } = ctx;
@@ -117,55 +116,7 @@ export function apiExports(
       }
       return exported;
     },
-    rewriteMindExport: (mindId, options, path, checkComments) =>
-      exportLedger.inTurn(path, async () => {
-        const known = exportLedger.known(path, mindId, options?.format);
-        if (checkComments !== undefined && typeof checkComments !== "boolean") {
-          throw new InvalidInputError({ key: "error.export.checkComments" });
-        }
-        const verification = verificationOfNote(known.mindId);
-        if (checkComments !== undefined && verification === null) {
-          throw new InvalidInputError({ key: "error.verify.notVerifying" });
-        }
-        const choiceBefore = checkComments === undefined ? null : verification?.comments === true;
-        const read = content.storedState(known.mindId);
-        const {
-          fileName: _name,
-          fromWord: _,
-          theirChanges: _waiting,
-          data,
-          word,
-          files,
-          ...counts
-        } = await mindExports.export(known.mindId, options, checkComments);
-        // The pictures first: a rewrite replaces the file in place, so one that fails leaves the
-        // file as it was, with the pictures it links, rather than a new file whose links go nowhere.
-        await saveExportFiles(files, dirname(known.path), known.mindId);
-        const { file, step, changedFile } = await exportLedger.rewrite(known, data, choiceBefore);
-        // Only once the file holds them, so the choice never says what the file doesn't.
-        if (checkComments !== undefined) setNoteComments(known.mindId, checkComments);
-        const sentKept = read === null || keepSent(known.mindId, options, file.name, read);
-        return {
-          status: "saved",
-          file,
-          step,
-          ...counts,
-          word,
-          sentKept,
-          ...(changedFile !== undefined && { changedFile }),
-        };
-      }),
-    restoreMindExport: (path, step) =>
-      exportLedger.inTurn(path, async () => {
-        const { mindId, comments } = await exportLedger.restore(path, step);
-        if (comments !== null) setNoteComments(mindId, comments);
-      }),
-    setCheckComments: async (mindId, on) => {
-      const mind = writableMind(mindId);
-      if (typeof on !== "boolean")
-        throw new InvalidInputError({ key: "error.export.checkComments" });
-      setNoteComments(mind.id, on);
-    },
+    ...apiExportRewrites(ctx),
     saveMindExport: async (mindId, options) => {
       // The export reads the Note before its first await, so this is the text the file holds,
       // whatever the User writes while it is made.
@@ -196,12 +147,15 @@ export function apiExports(
       }
       exportLedger.saved({ mindId, path: saved.file.path, format: options.format }, data);
       const sentKept = read === null || keepSent(mindId, options, saved.file.name, read);
-      await rememberExportChoices(
-        counts,
-        null,
-        // A checked file's own export doesn't name the marking, which isn't a choice to leave it out.
-        options.format === "docx" ? (options.markAiText ?? null) : null,
-      );
+      // A clean copy is one file's look, so what other exports do stays as it was.
+      if (!options.cleanCopy) {
+        await rememberExportChoices(
+          counts,
+          null,
+          // A checked file's own export doesn't name the marking, which isn't a choice to leave it out.
+          options.format === "docx" ? (options.markAiText ?? null) : null,
+        );
+      }
       return { ...saved, ...counts, word, sentKept };
     },
     fileCorrections: (targetId) =>

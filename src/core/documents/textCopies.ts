@@ -353,5 +353,24 @@ export function createTextCopies(db: Database, now: () => string) {
       skip: ReadonlySet<string>,
       importedFiles: readonly string[] = [],
     ): string[] => holdingBy(SHARED, checked, candidates, skip, importedFiles),
+
+    /** Those of `candidates` that share a text as `sharing` says, the one that holds the most of it first, then the newest. */
+    closest(checked: TextVersion, candidates: readonly string[]): string[] {
+      const sharing = holdingBy(SHARED, [checked], candidates, new Set(), []);
+      if (sharing.length < 2) return sharing;
+      const text = wholeText(checked);
+      return db
+        .all<{ id: string; content_hash: string }>(
+          `SELECT d.id, d.content_hash FROM documents d WHERE ${inList("d.id")}
+           ORDER BY d.created_at DESC, d.rowid DESC`,
+          [JSON.stringify(sharing)],
+        )
+        .map(({ id, content_hash }) => ({
+          id,
+          share: heldShare(text, wholeText({ documentId: id, contentHash: content_hash })),
+        }))
+        .sort((a, b) => b.share - a.share)
+        .map(({ id }) => id);
+    },
   };
 }

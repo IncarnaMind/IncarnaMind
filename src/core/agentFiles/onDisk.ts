@@ -116,8 +116,9 @@ export function createHandedOnDisk(deps: OnDiskDeps) {
   /** Makes the bytes the item's next version, once the Library has read them; else nothing changes. */
   async function take(fileId: string, documentId: string, bytes: Uint8Array): Promise<void> {
     const contentHash = hashBytes(bytes);
-    const file = store.get(fileId);
-    if (!file || !deps.liveDocument(documentId) || !isNew(file, contentHash)) return;
+    // Looked at again in the turn: a Folder wall may have come down over it since.
+    const file = await readableItem(documentId);
+    if (file?.id !== fileId || !isNew(file, contentHash)) return;
     if (deps.contentHashInUse(contentHash, documentId)) return;
     if (deps.checking(documentId)) return whenChecked(documentId);
     const was = deps.document(documentId);

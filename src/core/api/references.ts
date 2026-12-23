@@ -411,3 +411,12 @@ export interface ReferenceFilesResult {
   /** Files that couldn't be added. */
   skipped: SkippedFile[];
 }
+
+/** A Document that took a file added since as its new version (`makeNewVersion`). */
+export interface NewVersionMade {
+  document: Document;
+  /** The Document the add had made of the file, deleted: taking it back restores it. */
+  addedId: string;
+  /** The file the Document was before. */
+  before: string;
+}

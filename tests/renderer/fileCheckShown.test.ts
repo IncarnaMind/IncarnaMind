@@ -119,7 +119,7 @@ describe("a file's check on what the viewer shows (#4972)", () => {
         {
           placeOf: () => null,
           beside: () => null,
-          opened: () => {},
+          lineOf: () => null,
           openIn: null,
           keptInside: () => kept,
         },
