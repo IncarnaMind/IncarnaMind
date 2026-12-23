@@ -41,7 +41,7 @@ const paragraph = (value: string): JSONContent => ({
 });
 
 describe("Check after the scoped Document changes", () => {
-  test("rechecks current physical sentences and then plans nothing changed", async () => {
+  test("rechecks what rested on it, then offers what was not found before it, then nothing", async () => {
     const calls: { system: string; text: string }[] = [];
     const core = startCore(await createTempDataFolder(), {
       createChatModel: (spec) =>
@@ -108,8 +108,8 @@ describe("Check after the scoped Document changes", () => {
       kind: "ready",
       sentences: 20,
     });
-    const check = async (requestId: string) => {
-      const result = await core.checkMind({ requestId, mindId: mind.id, mode: "changed" });
+    const check = async (requestId: string, mode: "changed" | "added" = "changed") => {
+      const result = await core.checkMind({ requestId, mindId: mind.id, mode });
       const watch = await core.planContradictionCheck(mind.id);
       if (watch.kind === "ready")
         await core.checkContradictions({ requestId: `${requestId}-watch`, mindId: mind.id });
@@ -165,6 +165,16 @@ describe("Check after the scoped Document changes", () => {
     expect(calls.slice(sent).some((call) => call.text.includes("every 6 months"))).toBe(true);
     expect(mindCheckOf(client.doc)?.unexamined).toEqual([]);
     expect(await core.planMindCheck(mind.id, "changed")).toMatchObject({ kind: "unchanged" });
+    const notFoundBefore = after.filter((span) => span.check.request === "initial");
+    expect(new Set(notFoundBefore.map((span) => span.check.state))).toEqual(
+      new Set(["unsupported"]),
+    );
+    expect(await core.planMindCheck(mind.id, "added")).toMatchObject({
+      kind: "ready",
+      sentences: notFoundBefore.length,
+    });
+    expect(await check("not-found-before", "added")).toMatchObject({ kind: "checked", stop: null });
     expect(await core.planMindCheck(mind.id, "added")).toEqual({ kind: "nothing" });
+    expect(await core.planMindCheck(mind.id, "changed")).toMatchObject({ kind: "unchanged" });
   });
 });
