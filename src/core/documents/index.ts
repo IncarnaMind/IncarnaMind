@@ -3065,8 +3065,8 @@ export function createDocuments(options: DocumentsOptions) {
     searchableJoinedAfter: (
       documentIds: readonly string[] | undefined,
       since: string,
-      folderId: string | null,
-    ) => joinedAfter(db, searchable(documentIds), since, folderId),
+      folderIds: readonly string[],
+    ) => joinedAfter(db, searchable(documentIds), since, folderIds),
 
     /**
      * How many live Documents have Passages to search (of all of them, or only

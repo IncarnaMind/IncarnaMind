@@ -37,6 +37,7 @@ import {
   useMindCheck,
   useMindCheckRun,
 } from "../mindCheck";
+import { checkAgainWords } from "../notCheckedWords";
 import { noteStateOf } from "../noteState";
 import { isGoing, useNoteAsks } from "../ownAiInNote";
 import { useAppStore } from "../store";
@@ -65,7 +66,6 @@ import {
 import { askedAgain, cardStageOf, checkAgainOffer, wholeCheckStands } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
 import { EveryResultSwitch } from "./EveryResultSwitch";
-import { checkAgainWords } from "./HealthCardBody";
 import { MindCheckAsk, MindUnchanged, useRunningCheck } from "./MindCheckLine";
 import { HealthCard, useHealth } from "./NoteHealth";
 import { Popover } from "./Popover";

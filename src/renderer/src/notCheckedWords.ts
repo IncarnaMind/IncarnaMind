@@ -16,9 +16,13 @@ export function notCheckedOf(state: NoteState): number {
   return state.notChecked > 0 ? state.notChecked : state.toCheck;
 }
 
+/** The results out of date that the not-checked row counts: the rest are among those that need a look. */
+export const outdatedWaiting = ({ outdated }: Pick<NoteState, "outdated">): number =>
+  outdated ? outdated.all - outdated.look - (outdated.cited ?? 0) : 0;
+
 /** Whether the sentences the not-checked row counts are all ones to check again: out of date, none never checked. */
-export const allOutdated = ({ notChecked, outdated }: NoteState): boolean =>
-  notChecked > 0 && outdated !== undefined && outdated.all - outdated.look === notChecked;
+export const allOutdated = (state: NoteState): boolean =>
+  state.notChecked > 0 && outdatedWaiting(state) === state.notChecked;
 
 /** That row in words, as every line that names it says it. */
 export function notCheckedWords(state: NoteState, t: Translate, language: Language): string {
@@ -27,3 +31,17 @@ export function notCheckedWords(state: NoteState, t: Translate, language: Langua
     count: new Intl.NumberFormat(language).format(state.notChecked),
   });
 }
+
+/** Check again: `count`, the sentences it asks about; 0, all of them. */
+export const checkAgainWords = (
+  count: number,
+  t: Translate,
+  language: Language,
+  neutralCount = false,
+): string => {
+  if (count === 0) return t("claim.checkAgain");
+  const key = neutralCount ? "claim.checkAgain.item.count" : "claim.checkAgain.count";
+  return t(count === 1 ? `${key}.one` : key, {
+    count: new Intl.NumberFormat(language).format(count),
+  });
+};

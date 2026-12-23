@@ -41,7 +41,7 @@ const SHEET = /^xl\/worksheets\/[^/]+\.xml$/;
 /** The author, the title and when it was created, without what each save writes anew. */
 const ownProperties = (xml: string) =>
   xml.replace(
-    /<((?:\w+:)?(?:modified|lastModifiedBy|revision|lastPrinted))\b[^>]*>[^<]*<\/\1>/g,
+    /<((?:\w+:)?(?:modified|lastModifiedBy|revision|lastPrinted))\b(?:[^>]*\/>|[^>]*>[^<]*<\/\1>)/g,
     "",
   );
 

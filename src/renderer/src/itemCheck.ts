@@ -185,6 +185,17 @@ export function checkTargetOf(item: CheckedItem): () => string | null {
   return () => getItemTarget(versioned);
 }
 
+/** What a press asks for beside what waits: every sentence, or those a Document added or changed since could change. */
+export interface AskedFor {
+  again: boolean;
+  added: boolean;
+}
+
+const lastAsked = new Map<string, AskedFor>();
+
+/** What the item's last press in this window asked for, for "Try again" to ask the same. */
+export const lastAskedOf = (item: CheckItem): AskedFor | undefined => lastAsked.get(itemKey(item));
+
 /**
  * Checks the item, one press: its claims found and checked, as the core decides. `pairingId`:
  * on that AI of the User's, in the background. `page`: a Canvas's text, for its first check.
@@ -201,6 +212,7 @@ export async function pressCheck(
   }: { allDocuments?: boolean; again?: boolean; added?: boolean } = {},
 ): Promise<boolean> {
   const key = itemKey(item);
+  lastAsked.set(key, { again, added });
   const startHash = currentHashOf(item);
   let checkedHash = startHash;
   setOutcome(key, null);
@@ -227,7 +239,7 @@ export async function pressCheck(
     return await follow(
       item,
       start,
-      (all) => void pressCheck(item, pairingId, page, { allDocuments: all === true, again }),
+      (all) => void pressCheck(item, pairingId, page, { allDocuments: all === true, again, added }),
       checkedHash,
     );
   } catch (error) {

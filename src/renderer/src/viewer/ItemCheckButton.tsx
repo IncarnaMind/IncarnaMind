@@ -36,7 +36,7 @@ import {
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
 import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
-import { itemKey, stopItemCheck, useItemChecks } from "../itemCheck";
+import { itemKey, lastAskedOf, stopItemCheck, useItemChecks } from "../itemCheck";
 import { allOutdated } from "../notCheckedWords";
 import { differsOf } from "../noteState";
 import { useAppStore } from "../store";
@@ -187,8 +187,13 @@ export function ItemCheckButton({
   const unfinished =
     health !== null && health.toCheck.length > health.failed.length + health.recheck.length;
 
-  // With nothing left to ask, the check that broke was of all of it again.
-  const asksAll = askedFailed && health !== null && health.toCheck.length === 0;
+  const again = askedAgain(evaluation?.state ?? null);
+  const nothingWaits = health !== null && health.toCheck.length === 0 && again === 0;
+  /** Asks what the check that gave nothing was asked for; one not pressed in this window, by what waits. */
+  const tryAgain = (pairingId?: string) => {
+    const last = lastAskedOf(item) ?? { again: askedFailed, added: false };
+    runCheck(last.again && nothingWaits, pairingId, last.added);
+  };
 
   useWatchDocumentsSince(
     file ? targetId : null,
@@ -254,8 +259,8 @@ export function ItemCheckButton({
     problem,
     asked: askedFailed ? asked : null,
     rest: stage?.kind === "partly-checked",
-    onTryAgain: readProblem ? retryRead : () => runCheck(asksAll),
-    onCheckWith: ({ id }) => runCheck(asksAll, id),
+    onTryAgain: readProblem ? retryRead : () => tryAgain(),
+    onCheckWith: ({ id }) => tryAgain(id),
     changed: changed
       ? { text: t("checks.file.changed", { name: wordFile ?? "" }), onCheck: checkNewVersion }
       : null,
@@ -263,7 +268,6 @@ export function ItemCheckButton({
   });
   const running = progress !== null;
   const itemState = evaluation?.state ?? null;
-  const again = askedAgain(itemState);
   const markAt = (place: number) => {
     const claim = evaluation?.claims.find(
       (each) => each.sentence.from <= place && place < each.sentence.to,
