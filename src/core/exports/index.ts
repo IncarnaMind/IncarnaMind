@@ -41,7 +41,6 @@ import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { pendingProposals, proposalRequestOf } from "../../shared/proposals";
 import { versionsNow } from "../../shared/readAlike";
-import type { ScopeKind } from "../../shared/searchScope";
 import { sentWords } from "../../shared/sentWords";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
 import { type SourceContext, type SourceDocument, sourcesOf } from "../../shared/sources";
@@ -157,8 +156,6 @@ export interface ExportsDependencies {
   readableQuote(attributes: Partial<CitationAttributes>): string | null;
   /** The interface language, which the export's own words are in. */
   language(): Language;
-  /** A Folder's, Tag's or Document's name; null for one that isn't there. */
-  scopeItemName(kind: ScopeKind, id: string): string | null;
   /** The Mind's citation style (#289), and the language its text is in, which a style may take. */
   citationStyle(mindId: string): {
     style: ResolvedCitationStyle;
@@ -446,7 +443,6 @@ export function createExports(deps: ExportsDependencies) {
         folderId: mind.folderId,
         scope: doc ? mindScopeOf(doc) : null,
         title: resolvedTitle,
-        scopeItemName: deps.scopeItemName,
         withholdsNote: (element) => (readOptions.withheldFootnote?.(element) ?? null) !== null,
         sourceOf: (passage) =>
           footnoteOf(passage, documents, kept, language, deps, checksGate).source,

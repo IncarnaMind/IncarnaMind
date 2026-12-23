@@ -1,9 +1,8 @@
 import * as Y from "yjs";
 import { doesntAddUp } from "../../shared/checkedSums";
-import { checkedScope, claimMarkState, coveredPart, saysNotFound } from "../../shared/claimChecks";
+import { claimMarkState, coveredPart, saysNotFound } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
 import { headUnsupportedWord } from "../../shared/claimReason";
-import { type ScopeKind, scopeName } from "../../shared/searchScope";
 import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
 import { isFootnote } from "../answers/checks/footnotes";
@@ -38,8 +37,6 @@ export interface SentenceCheckContext {
   scope: SearchScope | null;
   /** The Mind's own title (`TITLE_FRAMES`). */
   title: string;
-  /** A Folder's, Tag's or Document's name; null for one that isn't there. */
-  scopeItemName(kind: ScopeKind, id: string): string | null;
   /** A Passage's Document and Location, as a footnote says it. */
   sourceOf(passage: Partial<CitationAttributes>): string;
   /** What a Citation quotes, in the export's words when it is a file's property (#2458). */
@@ -159,7 +156,6 @@ export function failedSentences(
           (canShowPassage(evidence, context.gate) && !markWall.candidatesBlocked));
       const covers = evidence ? null : coveredPart(check.unsupported);
       const why = check.unsupported;
-      const looked = checkedScope(check.scope);
       const word = headUnsupportedWord(shown, check, cited.length);
       const [judgedOn] = markWall.candidatesBlocked
         ? []
@@ -183,7 +179,6 @@ export function failedSentences(
           !markWall.withholdReason && !evidence && cited.length > 0 && why?.covered && why.uncovered
             ? { count: cited.length, covered: why.covered, uncovered: why.uncovered }
             : null,
-        scope: looked && scopeName(looked, context.scopeItemName),
         nearest:
           showEvidence && evidence.quote
             ? { quote: context.quoteOf(evidence), source: context.sourceOf(evidence) }

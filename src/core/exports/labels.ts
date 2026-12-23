@@ -230,19 +230,7 @@ export function exportLabels(language: Language): ExportLabels {
           ),
         );
       }
-      const { scope } = sentence;
-      const name = scope
-        ? (scope.name ?? t(`scope.chip.deleted.${scope.kind}`))
-        : t("composer.scope.all");
-      return done(
-        scope && scope.more > 0
-          ? t("export.comment.sentence.notFound.more", {
-              scope: name,
-              count: scope.more,
-              total: scope.more + 1,
-            })
-          : t("export.comment.sentence.notFound", { scope: name }),
-      );
+      return done(t("export.comment.sentence.notFound"));
     },
     change: ({ kind, pending }) => {
       const author =

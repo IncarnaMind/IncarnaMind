@@ -2527,7 +2527,6 @@ describe("walled stored Document id resolving by contentHash to an open live Doc
       folderId: null,
       scope: null,
       title: "Stored wall",
-      scopeItemName: () => null,
       sourceOf: (passage) => passage.documentName ?? "",
       quoteOf: (passage) => passage.quote ?? "",
     });

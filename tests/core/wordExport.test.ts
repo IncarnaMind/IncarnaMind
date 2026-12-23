@@ -869,13 +869,13 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       language: "en" as const,
       cited: "Unsupported: Tides doesn’t mention the harbour.",
       found: "Unsupported: The report gives no margins.",
-      nothing: "Not found in “All Documents”.",
+      nothing: "Not found in the Documents checked.",
     },
     {
       language: "zh-CN" as const,
       cited: "无依据：Tides doesn’t mention the harbour.",
       found: "无依据：The report gives no margins.",
-      nothing: "未找到：未在“全部文档”中找到。",
+      nothing: "未在核对的文档中找到。",
     },
   ])(
     "$language: a cited sentence with no part named, and one whose check found a Passage, say Unsupported with the check's words, as their cards do; only one nothing in scope was about says Not found",
@@ -974,7 +974,7 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
     });
     expect([...comments.matchAll(/<w:comment /g)]).toHaveLength(2);
     expect(textOf(comments)).toContain("Contradicted: The report says £182.9m.");
-    expect(textOf(comments)).toContain("Not found in “All Documents”.");
+    expect(textOf(comments)).toContain("Not found in the Documents checked.");
     const [first, second, third] = paragraphsIn(document);
     expect(first).toMatch(
       /<w:commentRangeStart w:id="(\d+)"\/>[\s\S]*Halden held cash of £192\.9m\.[\s\S]*<w:commentRangeEnd w:id="\1"\/>/,
@@ -1006,14 +1006,14 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       covered: "home working two days a week",
       uncovered: "staff in general",
       covers: `Unsupported: the Documents support home working two days a week, not the parts about staff in general (“${CLAUSE}”, Employment Agreement, p. 1)`,
-      nothing: "Not found in “All Documents”.",
+      nothing: "Not found in the Documents checked.",
     },
     {
       language: "zh-CN" as const,
       covered: "每周在家工作两天",
       uncovered: "全体员工",
       covers: `无依据：核对的文档支持每周在家工作两天，但不支持全体员工的部分（“${CLAUSE}”，Employment Agreement，第 1 页）`,
-      nothing: "未找到：未在“全部文档”中找到。",
+      nothing: "未在核对的文档中找到。",
     },
   ])(
     "$language: a sentence the check quoted a Passage for part of says what it supports, as its card does; one nothing backs keeps its words",

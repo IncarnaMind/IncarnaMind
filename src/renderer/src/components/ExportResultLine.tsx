@@ -456,7 +456,7 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
             footnotes: result.footnotes,
             place: result.citationPlace,
           },
-    markAiText: result.cleanCopy ? null : result.markAiText,
+    markAiText: result.cleanCopy || result.mindId.startsWith("file:") ? null : result.markAiText,
   });
   const unread = state === null ? null : noteStateUnreadWords(state, t, language);
   const standing = state === null || nothingLeft(state) ? [] : noteStateParts(state, t, language);

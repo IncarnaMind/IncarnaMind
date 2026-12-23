@@ -84,7 +84,6 @@ import {
   readProposalAttribute,
   readProposalRef,
 } from "../shared/proposals";
-import type { ScopeKind } from "../shared/searchScope";
 import { comparisonCellTarget } from "../shared/signOffs";
 import { readWordAtom, wordAtomText, wordNoteNumberingOf } from "../shared/wordFiles";
 import { DEFAULT_NOTE_NUMBERING } from "../shared/wordNotes";
@@ -248,8 +247,6 @@ export type FailedSentence = {
       named: { word: HeadVerdictWord; why: UnsupportedReason | null } | null;
       /** The Passage it was judged on, wherever the check keeps it; no quote as for a contradiction. */
       quoted: { quote: string | null; source: string } | null;
-      /** Where it looked, as `scopeName` names it; null for every Document. */
-      scope: { kind: ScopeKind; name: string | null; more: number } | null;
       nearest: { quote: string; source: string } | null;
       covers: { covered: string; uncovered: string; quote: string; source: string } | null;
       /** What the sentence's own Citations support and don't, as its card says. */

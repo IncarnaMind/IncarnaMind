@@ -58,7 +58,6 @@ export function setupExports(ctx: Stage12) {
     keptCitationTexts: () => documents.keptCitationTexts(),
     readableQuote: quoteAsRead,
     language: () => settings.get().language,
-    scopeItemName,
     citationStyle: (mindId) => {
       const { style, ...text } = mindStyleAndText(mindId, notes);
       return { style: citationStyles.resolve(style.style, text.textLanguage), ...text };
