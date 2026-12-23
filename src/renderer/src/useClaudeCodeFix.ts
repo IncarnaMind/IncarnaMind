@@ -51,9 +51,10 @@ export function useClaudeCodeFix(
   const state = useClaudeCodeInstallState();
   const updatable = useClaudeCodeInstallAvailability()?.updatable === true;
   const localOnly = useAppStore((each) => each.embedding?.localOnly === true);
-  const [seen] = useState(Date.now);
+  const [seen, setSeen] = useState(() => ({ need, at: Date.now() }));
+  if (seen.need !== need) setSeen({ need, at: Date.now() });
   if (need === null || (need === "update" && (!updatable || localOnly))) return null;
-  const problemAt = at ? Date.parse(at) : seen;
+  const problemAt = at ? Date.parse(at) : seen.at;
   return stepOf(need, state, claudeCodeSignInSince() >= problemAt, testId, t);
 }
 

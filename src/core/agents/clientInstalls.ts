@@ -13,6 +13,7 @@ const BY_COMMAND: ReadonlySet<AgentClientId> = new Set([
 
 const APP_PAGES: Partial<Record<AgentClientId, string>> = {
   "claude-desktop": "https://claude.com/download",
+  cursor: "https://cursor.com/download",
   workbuddy: "https://www.workbuddy.cn/",
 };
 
