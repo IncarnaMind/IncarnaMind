@@ -60,10 +60,11 @@ type Running = (line: string, page: number) => "first" | "again" | null;
  * "| 2", "第1页 共2页", "Page 1 of 2". "On page 1" among the words is a sentence's own.
  */
 const NUMBERED =
-  "第\\s*(\\d{1,4})\\s*页(?:\\s*[,，/]?\\s*共\\s*\\d{1,4}\\s*页)?|(?:page|pg|p)\\b\\.?\\s*(\\d{1,4})(?:\\s*(?:of|/)\\s*\\d{1,4})?|[—–-]\\s*(\\d{1,4})\\s*[—–-]|(\\d{1,4})";
+  "第\\s*(\\d{1,4})\\s*页(?:\\s*[,，/]?\\s*共\\s*\\d{1,4}\\s*页)?|(?:page|pg|p)\\b\\.?\\s*(\\d{1,4})(?:\\s*(?:of|/)\\s*\\d{1,4})?|[—–-]\\s*(\\d{1,4})\\s*[—–-]";
 const PAGE_MARKS = [
   new RegExp(`^\\s*(?:${NUMBERED})(?:\\s*[|·•]|\\t|\\s{2}|\\s*$)`, "iu"),
   new RegExp(`(?:[|·•]\\s*|\\t|\\s{2})(?:${NUMBERED})\\s*$`, "iu"),
+  /^\s*(\d{1,4})\s*[|·•]|[|·•]\s*(\d{1,4})\s*$/u,
   /\s(?:第\s*(\d{1,4})\s*页(?:\s*[,，/]?\s*共\s*\d{1,4}\s*页)?|Page (\d{1,4}) of \d{1,4}|[—–-]\s*(\d{1,4})\s*[—–-])\s*$/u,
 ];
 

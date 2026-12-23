@@ -97,6 +97,12 @@ test.each([
     keeps: ["Operating margin was -12%", "Operating margin was 12%"],
   },
   {
+    of: "lines alike but for a number a wide gap sets apart, as a table's row is",
+    first: ["Cranes out of use    1", "Cargo rose to 28 million tonnes."],
+    second: ["Cranes out of use    2", "Delays fell to two days."],
+    keeps: ["Cranes out of use 1", "Cranes out of use 2"],
+  },
+  {
     of: "a header with its page of two after its words isn't asked",
     first: ["Harbour Office notice Page 1 of 2", "Cargo rose to 28 million tonnes."],
     second: ["Harbour Office notice Page 2 of 2", "Delays fell to two days."],
@@ -112,7 +118,7 @@ test.each([
   const asked = await twoPages(first, second);
   if (keeps.length === 0) expect(asked).toHaveLength(2);
   for (const line of new Set(keeps))
-    expect(asked.filter((each) => each.includes(line))).toHaveLength(
+    expect(asked.filter((each) => each.replace(/\s+/gu, " ").includes(line))).toHaveLength(
       keeps.filter((each) => each === line).length,
     );
 });
