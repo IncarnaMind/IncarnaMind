@@ -33,6 +33,7 @@ import {
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind, writeMind } from "../helpers/minds";
 import { scriptedModel } from "../helpers/models";
+import { clause, numberedWord } from "../helpers/numberedWord";
 import { buildPdf } from "../helpers/pdf";
 import { fakePrinter } from "../helpers/printer";
 import { transcribingCore } from "../helpers/transcription";
@@ -200,6 +201,67 @@ describe("one footnote for each clause of a Word contract (#1381)", () => {
     expect(numbersIn(written)).toEqual([1, 2, 3, 2, 4]);
     for (const [index, row] of rows.entries()) expect(written).toContain(`[^${index + 1}]: ${row}`);
   });
+
+  test.each([
+    {
+      name: "Mutual NDA",
+      language: "en" as const,
+      body: [
+        clause("Confidentiality", 1, 0, "Heading1"),
+        clause("The receiving party shall keep all disclosed materials confidential.", 1, 1),
+        clause("Term", 1, 0, "Heading1"),
+        clause("This agreement remains in effect for three years.", 1, 1),
+        clause("Governing law", 1, 0, "Heading1"),
+        clause("The law of England and Wales applies.", 1, 1),
+      ],
+      quotes: ["all disclosed materials", "in effect for three years", "The law of England"],
+      rows: ["§ 1. Confidentiality", "§ 2. Term", "§ 3. Governing law"].map(
+        (at) => `Mutual NDA, ${at}`,
+      ),
+    },
+    {
+      name: "保密协议",
+      language: "zh-CN" as const,
+      body: [
+        clause("保密义务", 2, 0, "Heading1"),
+        clause("接收方应当对全部资料严格保密。", 2, 1),
+        clause("协议期限", 2, 0, "Heading1"),
+        clause("本协议自签订之日起三年内有效。", 2, 1),
+        clause("争议解决", 2, 0, "Heading1"),
+        clause("因本协议引起的争议由甲方所在地法院管辖。", 2, 1),
+      ],
+      quotes: ["对全部资料严格保密", "三年内有效", "甲方所在地法院管辖"],
+      rows: ["第一条 保密义务", "第二条 协议期限", "第三条 争议解决"].map(
+        (at) => `保密协议，${at}`,
+      ),
+    },
+  ])(
+    "$name, whose clauses Word numbers itself: three clauses, three footnotes by number and name",
+    async ({ name, language, body, quotes, rows }) => {
+      const core = startCore(await createTempDataFolder(), { now: manualClock().now });
+      await core.updateSettings({ user: { language } });
+      const [nda] = (await addAndProcess(core, [
+        await writeSourceFile(await createTempDataFolder(), `${name}.docx`, numberedWord(body)),
+      ])) as [Document];
+      const cited = await Promise.all(
+        quotes.map((quote) =>
+          core.citeSelection({ documentId: nda.id, parts: [{ text: quote, unit: null }] }),
+        ),
+      );
+      const mind = await core.createMind({ title: "NDA" });
+      const client = await connectToMind(core, mind.id);
+      writeMind(
+        client,
+        cited.map((each) => ({
+          type: "paragraph",
+          content: [text("Point"), citationNode(nda, each), text(".")],
+        })),
+      );
+      await client.settled();
+      const docx = unzip((await core.exportMind(mind.id, { format: "docx" })).data);
+      expect(Object.values(footnotesOf(part(docx, "word/footnotes.xml")))).toEqual(rows);
+    },
+  );
 
   test("a PDF is cited by its page alone, so two clauses of one page share a footnote", async () => {
     const { printed, printer } = fakePrinter();

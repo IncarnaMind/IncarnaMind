@@ -3,7 +3,8 @@
  * its number, which no check asks. And a sentence the page ends halfway, read whole: half of one
  * can be called wrong, or supported, for what it leaves out.
  */
-import { sentenceSpans } from "../../../shared/sentences";
+import { readFigures } from "../../../shared/figures";
+import { isClaim, sentenceSpans } from "../../../shared/sentences";
 import { normaliseText } from "../../../shared/text";
 import { MID_SENTENCE, widthOf } from "../../../shared/wrappedLines";
 import { BOILERPLATE_PARAMETERS } from "../../documents/boilerplate";
@@ -54,8 +55,51 @@ function readings(line: string, page: number): string[] {
 /** A page's running line: said once, where it first stands, since a title can state something. */
 type Running = (line: string, page: number) => "first" | "again" | null;
 
+/** A page's number set apart from a running line's words: "— 1 —", "| 2", "第1页 共2页", "Page 1 of 2". */
+const PAGE_MARK =
+  /第\s*(\d{1,4})\s*页(?:\s*[,，/]?\s*共\s*\d{1,4}\s*页)?|\b(?:page|pg|p)\b\.?\s*(\d{1,4})(?:\s*(?:of|\/)\s*\d{1,4})?\b|([—–-])\s*(\d{1,4})\s*\3|[|·•]\s*(\d{1,4})\s*$|^\s*(\d{1,4})\s*[|·•]/iu;
+
+/** A line's words without its page's number, and whether it had it. */
+function withoutPageMark(line: string, page: DocumentPage): { words: string; marked: boolean } {
+  const mark = PAGE_MARK.exec(line);
+  const number = mark?.slice(1).find((each) => each !== undefined && /\d/u.test(each));
+  const marked = mark !== null && number === (page.label?.printed ?? String(page.page));
+  return { words: squeezed(marked ? line.replace(mark[0], "") : line), marked };
+}
+
+/** Whether it gives a figure with a unit, a currency or a scale: a number that counts something. */
+const givesAFigure = (line: string): boolean =>
+  readFigures(line).some(
+    ({ unit, currency, scale }) => unit.kind !== "plain" || currency !== null || scale !== 1,
+  );
+
+/**
+ * The running lines of two pages, too few for a line's repeating alone to tell: one in the same
+ * place on both, word for word, or with each page's own number, which is the page's (#5023).
+ */
+function runningOverTwo(first: DocumentPage, second: DocumentPage): Running {
+  const said = new Map<string, "first" | "again">();
+  const linesOf = [filledLines(first.text), filledLines(second.text)] as const;
+  for (const at of [0, 1, -1, -2]) {
+    const [one, other] = linesOf.map((lines) => lines.at(at));
+    if (one === undefined || other === undefined || endsSentence(one.trim())) continue;
+    const [here, there] = [withoutPageMark(one, first), withoutPageMark(other, second)];
+    if (here.words === "" || here.words !== there.words || here.marked !== there.marked) continue;
+    if (!here.marked && !isClaim(one)) continue;
+    said.set(
+      `${first.page} ${squeezed(one)}`,
+      here.marked && !givesAFigure(one) ? "again" : "first",
+    );
+    said.set(`${second.page} ${squeezed(other)}`, "again");
+  }
+  return (line, page) => said.get(`${page} ${squeezed(line)}`) ?? null;
+}
+
 /** The lines that stand at the edge of page after page: a chapter's title, a report's name and its page. */
 export function runningLines(pages: readonly DocumentPage[]): Running {
+  const [one, other, ...more] = pages;
+  if (one?.kind === "page" && other?.kind === "page" && more.length === 0)
+    return runningOverTwo(one, other);
   const stands = new Map<string, Set<number>>();
   for (const { page, text, kind } of pages) {
     if (kind !== "page") continue;
