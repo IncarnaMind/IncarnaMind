@@ -161,7 +161,7 @@ export interface UnsupportedFile {
 
 /**
  * Why a file in a search's scope wasn't read, and what the User can do:
- * - "format": a format not read yet (.doc, .xls, .ppt, .wps, .caj…): convert it;
+ * - "format": a format not read yet (.doc, .xls, .ppt, .wps, .caj, .eml…): convert it;
  * - "scan": a scan in which text recognition found no text (handwriting, a picture);
  * - "password": password-protected: a PDF is unlocked with its password
  *   (`unlockDocument`, #763); another kind needs its password removed;

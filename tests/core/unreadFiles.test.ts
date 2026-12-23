@@ -45,6 +45,22 @@ describe("listUnreadFiles", () => {
     expect((await core.listLinkedFolders())[0]?.unsupportedFiles).toBe(2);
   });
 
+  // protects=mail saved into a Linked folder is counted and named with the files not read yet (#5038); fails_when=an .eml or .msg file there goes unsaid; no_claim=reading what it says.
+  test("names saved mail in a Linked folder", async () => {
+    const library = await createSourceFolder();
+    await writeSourceFile(library, "Notes.md", "Spring tides happen at new moon.\n");
+    await writeSourceFile(library, "Mail/Berths.eml", "Subject: Berths\n\n146 berths.\n");
+    await writeSourceFile(library, "Mail/Dues.MSG", "binary");
+    const core = startCore(await createTempDataFolder());
+    await linkAndProcess(core, library);
+
+    expect(await core.listUnreadFiles(null)).toMatchObject([
+      { name: "Berths.eml", reason: "format", extension: ".eml" },
+      { name: "Dues.MSG", reason: "format", extension: ".msg" },
+    ]);
+    expect((await core.listLinkedFolders())[0]?.unsupportedFiles).toBe(2);
+  });
+
   test("only what is in the scope: a Folder, a Tag or a Document", async () => {
     const { core } = await folderWithUnreadFiles();
     const folders = await core.listFolders();
@@ -118,11 +134,11 @@ describe("listUnreadFiles", () => {
 
 /** The line an Answer, a check and an export show, and each file's line with its reason. */
 describe("unreadFileText", () => {
-  const file = (name: string): UnreadFile => ({
+  const file = (name: string, extension = ".doc"): UnreadFile => ({
     id: name,
     name,
     reason: "format",
-    extension: ".doc",
+    extension,
     documentId: null,
     pages: [],
   });
@@ -136,6 +152,16 @@ describe("unreadFileText", () => {
     expect(
       unreadFileText(file("Contract.doc"), (key, params) => translate("zh-CN", key, params)),
     ).toBe("Contract.doc：暂不支持此格式（.doc）。请转换为 PDF、Word、PowerPoint 或 Excel。");
+  });
+
+  test("saved mail says to save it as PDF or paste its text, in English and Chinese", () => {
+    const mail = file("Berths.eml", ".eml");
+    expect(unreadFileText(mail, (key, params) => translate("en", key, params))).toBe(
+      "Berths.eml: Mail isn’t read yet (.eml). Save it as PDF, or paste its text into a note.",
+    );
+    expect(unreadFileText(mail, (key, params) => translate("zh-CN", key, params))).toBe(
+      "Berths.eml：暂不支持读取邮件（.eml）。请另存为 PDF，或把正文粘贴到笔记中。",
+    );
   });
 });
 
