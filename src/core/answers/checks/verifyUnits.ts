@@ -16,7 +16,7 @@ export interface MakeFileCheckInput {
   sheet?: string;
   range?: string;
   allSheets?: boolean;
-  /** For a version that has a check, whose file was read again since: its lines as read now (#5046). */
+  /** For a version that has a check, whose file was read again since: its lines as read now (#5047). */
   readAgain?: true;
 }
 

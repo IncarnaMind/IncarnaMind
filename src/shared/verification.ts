@@ -126,7 +126,7 @@ export interface Verification {
    */
   kept?: number;
   /**
-   * How many results that needed a look stay with what the file read as before (#5046), since its
+   * How many results that needed a look stay with what the file read as before (#5047), since its
    * words there read otherwise now, and when it was read again.
    */
   readOtherwise?: { count: number; at: string };

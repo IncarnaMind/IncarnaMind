@@ -45,7 +45,7 @@ interface Row {
 
 /**
  * What stands between a version and when an earlier reading of it was made: a file read again
- * better keeps the check of what it read as before beside the one shown (#5046).
+ * better keeps the check of what it read as before beside the one shown (#5047).
  */
 const READING = "@";
 

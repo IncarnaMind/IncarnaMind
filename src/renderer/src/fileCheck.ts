@@ -78,7 +78,7 @@ export interface FileCheckView {
   referencesWithheld: number;
   /** How many of them its check leaves out of the sentences it checks (#4244). */
   referencesLeftOut: number;
-  /** How many results that needed a look read differently since the file was read again (#5046). */
+  /** How many results that needed a look read differently since the file was read again (#5047). */
   readOtherwise: number;
   /** A workbook's cells as their table names them, by the cell's line. */
   cellNames: Readonly<Record<string, string>>;

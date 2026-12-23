@@ -7,7 +7,7 @@ import { useLanguage, useT } from "../i18n";
 /**
  * "3 of 4 fixed · 1 removed" on a file's check card (#5002): what this version put right of the
  * lines that needed a look in the one checked before it; and how many of its own read differently
- * since the file was read again (#5046). Nothing where that isn't known.
+ * since the file was read again (#5047). Nothing where that isn't known.
  */
 export function FixedSinceLine({ file }: { file: FileCheckView }) {
   const t = useT();

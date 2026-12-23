@@ -1104,7 +1104,7 @@ describe("results a checked file keeps (#4972)", () => {
     };
   };
 
-  // protects=#5046: a file read better keeps the result of each line that reads the same, under the same check, and says how many that needed a look read otherwise; fails_when=a result shows on other words, a line that reads the same is asked about again, or a contradiction is gone without a word
+  // protects=#5047: a file read better keeps the result of each line that reads the same, under the same check, and says how many that needed a look read otherwise; fails_when=a result shows on other words, a line that reads the same is asked about again, or a contradiction is gone without a word
   test.each([
     ["Plan.docx", word],
     ["Plan.pptx", deck],
@@ -1152,7 +1152,7 @@ describe("results a checked file keeps (#4972)", () => {
     60_000,
   );
 
-  // protects=#5046: a file read again that reads the same is left as it was, its results, what no check could settle and what was left out; fails_when=an update gives the User something to check again
+  // protects=#5047: a file read again that reads the same is left as it was, its results, what no check could settle and what was left out; fails_when=an update gives the User something to check again
   test("a Word file read again that reads the same has nothing to check again", async () => {
     const file = word(["Kestrel", 100], ["Heron", 77]);
     await begin("Plan.docx", file);
@@ -1163,7 +1163,7 @@ describe("results a checked file keeps (#4972)", () => {
     expect(await check("Plan.docx")).toEqual([]);
   }, 60_000);
 
-  // protects=#5046: the ideograph macOS's Songti draws for ⼜ is the same character read better, in a sentence and in the heading above it, and a raised digit isn't; fails_when=every result of a Chinese PDF is asked about again after an update, or 10² keeps the result of 102
+  // protects=#5047: the ideograph macOS's Songti draws for ⼜ is the same character read better, in a sentence and in the heading above it, and a raised digit isn't; fails_when=every result of a Chinese PDF is asked about again after an update, or 10² keeps the result of 102
   test("the same character read another way keeps its result, a raised digit doesn't", async () => {
     const page = (mouth: string, area: string) =>
       wordFile({
@@ -1180,7 +1180,7 @@ describe("results a checked file keeps (#4972)", () => {
     expect(await stateOf("Plan.docx")).toEqual(["partly", 0]);
   }, 60_000);
 
-  // protects=#5046: a sentence that stands twice keeps each its own result where both read the same still, and neither where one of them reads otherwise; fails_when=a result goes to the other of two that read alike
+  // protects=#5047: a sentence that stands twice keeps each its own result where both read the same still, and neither where one of them reads otherwise; fails_when=a result goes to the other of two that read alike
   test("a sentence that stands twice", async () => {
     const page = (first: string, second: string) =>
       wordFile({
@@ -1201,7 +1201,7 @@ describe("results a checked file keeps (#4972)", () => {
     expect(await resultsOf("Plan.docx")).toEqual(["The pier is open.: contradicted"]);
   }, 60_000);
 
-  // protects=#5046: a file read again while it is checked keeps the check that runs, and its lines are matched to what it reads now once that ends; fails_when=a running check loses its results, or the check it reports to
+  // protects=#5047: a file read again while it is checked keeps the check that runs, and its lines are matched to what it reads now once that ends; fails_when=a running check loses its results, or the check it reports to
   test("a Word file read again while it is checked", async () => {
     await begin("Plan.docx", word(["Kestrel", 100], ["Heron", 77]));
     const checked = targetId;
@@ -1242,7 +1242,7 @@ describe("results a checked file keeps (#4972)", () => {
     textRecognitionModelSource: NO_MODEL_FILES,
   });
 
-  // protects=#5046: the results on a scan's words stay with the words that read the same when its text is recognized better, in a picture and on a PDF's page, though the page is stored before its scan is read again; fails_when=an update that reads scans better loses their results, or shows one on words it isn't about
+  // protects=#5047: the results on a scan's words stay with the words that read the same when its text is recognized better, in a picture and on a PDF's page, though the page is stored before its scan is read again; fails_when=an update that reads scans better loses their results, or shows one on words it isn't about
   test.each([
     ["Plan.jpg", scan],
     ["Plan.pdf", Buffer.from(buildPdf([{ lines: ["Kestrel ran 100."] }, { scan }]))],

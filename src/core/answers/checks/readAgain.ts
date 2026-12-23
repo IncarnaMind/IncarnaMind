@@ -1,5 +1,5 @@
 /**
- * A checked file read again, by a newer IncarnaMind or once its scans are (#5046): its check holds
+ * A checked file read again, by a newer IncarnaMind or once its scans are (#5047): its check holds
  * the lines of the earlier reading, which its pages may no longer show. As with a new version
  * (./keptResults), the check is made again from what is read now, each line that reads the same
  * keeps its result, and the rest wait for the User to press Check. The check keeps its id.

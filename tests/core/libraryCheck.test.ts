@@ -256,7 +256,7 @@ test("Folders of one name are told apart by their paths", () => {
   expect(libraryVersion(seen(false))).not.toBe(libraryVersion(lists));
 });
 
-// protects=a result on the Library's own lists that v0.1.0-alpha.9 made still stands after the update, while the lists say the same (#5046); fails_when=the version of the same lists is worked out another way, so every such result asks to be checked again.
+// protects=a result on the Library's own lists that v0.1.0-alpha.9 made still stands after the update, while the lists say the same (#5047); fails_when=the version of the same lists is worked out another way, so every such result asks to be checked again.
 test("lists that say the same keep the version an earlier IncarnaMind gave them", () => {
   const lists = libraryLists({
     source: { kind: "library" },

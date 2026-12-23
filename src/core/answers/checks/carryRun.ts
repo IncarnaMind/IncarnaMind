@@ -141,7 +141,7 @@ function withoutResult(
  * The last run as the new version's: when it was, and the lines it found to make no claim or
  * couldn't settle, with those left to check, which have no result here. A line it settled is kept by
  * its words alone, so its words are carried only where every line that says them is read with what
- * one was: any other is asked about. With `readAgain`, the same file read again (#5046), a line's
+ * one was: any other is asked about. With `readAgain`, the same file read again (#5047), a line's
  * words are the same however its characters were read (`alikeRead`).
  */
 export function carryRun(content: CheckContent, from: string, to: string, readAgain?: true): void {

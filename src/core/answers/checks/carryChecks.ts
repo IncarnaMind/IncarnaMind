@@ -104,7 +104,7 @@ function readingsOf(
  * moved takes its result by how it reads (`readsAs`, #4972), and then stands on the sheet as the new
  * version has it; one in its own place, by the rows its report said it was read by (#3986). Lines
  * that read the same with different results keep them only where they are, all of them still there.
- * With `readAgain`, `toMindId` is the same file read again (#5046): every result of a line that
+ * With `readAgain`, `toMindId` is the same file read again (#5047): every result of a line that
  * reads the same stays as it is, its id and whether it is out of date too.
  * Returns how many took one.
  */

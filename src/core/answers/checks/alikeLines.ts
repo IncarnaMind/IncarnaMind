@@ -1,4 +1,4 @@
-/** The lines of the same file read again, and the results on them (#5046). */
+/** The lines of the same file read again, and the results on them (#5047). */
 import type * as Y from "yjs";
 import { drawnAlike } from "../../../shared/drawnRadicals";
 import { foldRadicals } from "../../../shared/text";
@@ -14,7 +14,7 @@ import { createTableCache, type TableCache } from "./verifyTables";
  */
 export const alikeRead = (text: string): string => drawnAlike(foldRadicals(text));
 
-/** A file's results by what each stands on, `alikeRead`, for the same file read again (#5046). */
+/** A file's results by what each stands on, `alikeRead`, for the same file read again (#5047). */
 export function readBefore(
   blocks: Y.XmlFragment,
   verification: Verification,
