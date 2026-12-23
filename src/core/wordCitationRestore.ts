@@ -21,8 +21,10 @@
  *   record of that one save (./exports/wordCitationFile), or not at all.
  */
 import { randomUUID } from "node:crypto";
+import * as Y from "yjs";
 import type { NodeJSON } from "../shared/blockJson";
 import { type Recheck, recheckCitations } from "../shared/noteBlocks";
+import { wordImportDone, wordSourceOf } from "../shared/wordFiles";
 import { BLOCK_ID_ATTRIBUTE, CITATION_NODE, type CitationAttributes, FOOTNOTE_NODE } from "./api";
 import type { WordDocument, WordStructure } from "./documents/formats/docxImport";
 import { citationFileIdOf } from "./exports/wordCitationFile";
@@ -40,11 +42,38 @@ import {
 } from "./wordCitationJudgement";
 import { type WordCitationPlace, wordCitationPlaces } from "./wordCitationPlaces";
 
+/** What an import has written into its Note so far. */
+export interface WrittenBlocks {
+  /** How many of the file's top-level Blocks. */
+  blocks: number;
+  /** How many Citations each mark came back as, by its place in the file. */
+  citations: ReadonlyMap<string, number>;
+}
+
+export function writtenBlocksOf(blocks: Y.XmlFragment): WrittenBlocks {
+  const citations = new Map<string, number>();
+  const { doc } = blocks;
+  if (!doc) return { blocks: 0, citations };
+  const collect = (node: Y.XmlElement | Y.XmlFragment) => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      const id = child.nodeName === CITATION_NODE && child.getAttribute(BLOCK_ID_ATTRIBUTE);
+      const source = typeof id === "string" ? wordSourceOf(doc, id)?.n : undefined;
+      if (source !== undefined) citations.set(source, (citations.get(source) ?? 0) + 1);
+      collect(child);
+    }
+  };
+  collect(blocks);
+  return { blocks: wordImportDone(doc), citations };
+}
+
 /** What the Note being made may read, as it stands whenever it is asked. */
 export interface CitationReach {
   mayRead(documentId: string): boolean;
   /** Whether it may read every Document there is. */
   readsAll(): boolean;
+  /** What the Note already holds of the file, when its import goes on after a stop. */
+  written(): WrittenBlocks;
   recheck: Recheck;
 }
 
@@ -74,6 +103,14 @@ const documentsOf = (citations: readonly CitationAttributes[]): string[] => [
     ),
   ),
 ];
+
+const nodesOf = (nodes: readonly NodeJSON[], into = new Set<NodeJSON>()): Set<NodeJSON> => {
+  for (const node of nodes) {
+    into.add(node);
+    if (node.content) nodesOf(node.content, into);
+  }
+  return into;
+};
 
 /** The record a mark is of: the one of its sentence, or the newest, of those its text matches. */
 function recordFor(
@@ -128,7 +165,15 @@ function restoreWordCitations(
   const toRestore = new Map<NodeJSON, RestoredMark & { citations: CitationAttributes[] }>();
 
   const readsAll = reach.readsAll();
+  const written = reach.written();
+  const inNote = nodesOf(structure.blocks.slice(0, written.blocks));
   for (const place of marks) {
+    const cameBack = inNote.has(place.node) ? (written.citations.get(place.source) ?? 0) : 0;
+    if (cameBack > 0) {
+      counts.restored += cameBack;
+      countNotes(structure, place.node, -1);
+      continue;
+    }
     const records = known.get(place.bookmark ?? "");
     if (!records) {
       counts.unknown++;
@@ -143,7 +188,7 @@ function restoreWordCitations(
       match.sameSentence ? withoutOldVerdict(citation, readsAll) : withoutJudgement(citation),
     );
     const documents = documentsOf(citations);
-    if (!documents.every(reach.mayRead)) {
+    if (inNote.has(place.node) || !documents.every(reach.mayRead)) {
       counts.outOfReach++;
       continue;
     }

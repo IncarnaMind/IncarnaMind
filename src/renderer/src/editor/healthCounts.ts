@@ -75,6 +75,7 @@ import {
   isStandingRowClaim,
   isTextBox,
   rowLeftOut,
+  rowsLeftOutIn,
   tablesIn,
 } from "./rowResults";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
@@ -251,6 +252,7 @@ function eachSentence(
   const typedIds = workbook?.typedBlocks ? new Set(workbook.typedBlocks) : null;
   const skippedCells = new Set<number>();
   const rowStarts = new Set<number>();
+  const rowsLeftOut = verification && !workbook ? rowsLeftOutIn(doc, skipped) : null;
   const workbookCells = new Map<
     number,
     { colHeading: string; column: number; rowCells: WorkbookRowCell[] }
@@ -390,7 +392,10 @@ function eachSentence(
       const words = cells.map((cell) => cell.words);
       if (
         !claimed &&
-        (isWorkbookSectionRow(words) || isLabelAlone(words) || rowLeftOut(node, skipped))
+        (isWorkbookSectionRow(words) ||
+          isLabelAlone(words) ||
+          rowsLeftOut?.has(pos) ||
+          rowLeftOut(node, skipped))
       ) {
         descendToTables();
         return;
