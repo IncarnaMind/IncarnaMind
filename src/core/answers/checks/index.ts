@@ -704,6 +704,7 @@ export function createChecks(given: ChecksOptions) {
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
     const before = previous && sameWords(previous, check) ? previous : check;
+    const judged = result;
     const walledOff = (documentId: string) => {
       const wall = options.walledDocument(documentId);
       return wall !== null && wall !== options.walledFolder(mindId);
@@ -775,7 +776,7 @@ export function createChecks(given: ChecksOptions) {
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
     return markWithScanQuotes(
       withResult(
-        carried ? judgedAs(check, carried) : withClausesRead(check, blocks),
+        carried ? judgedAs(check, carried) : withClausesRead(check, judged, blocks),
         result,
         at,
         sourceText,

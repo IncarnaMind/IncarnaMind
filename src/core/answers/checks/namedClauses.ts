@@ -148,7 +148,7 @@ function told({ text, drawn, at, next }: NumberedLine, whole: (text: string) => 
 }
 
 /** Nothing for a clause the text doesn't number, or numbers twice, nor for the sentence's own. */
-export function clausesNamed(blocks: Y.XmlFragment, sentence: string): string[] {
+export function clausesNamed(blocks: Y.XmlFragment, sentence: string, most = MOST): string[] {
   const named = clausesNamedIn(sentence);
   if (named.length === 0) return [];
   const texts = textsIn(blocks);
@@ -162,7 +162,7 @@ export function clausesNamed(blocks: Y.XmlFragment, sentence: string): string[] 
     const [line, second] = withoutContents(linesAt(each, text.numbered));
     return line && !second && !holds(line.text) ? [told(line, holds)] : [];
   });
-  return [...new Set(found)].slice(0, MOST);
+  return [...new Set(found)].slice(0, most);
 }
 
 /** As a request or a page of a check holds them: no field for a sentence that names none. */
@@ -171,26 +171,33 @@ export function clausesOf(blocks: Y.XmlFragment, sentence: string): { clauses?: 
   return clauses.length > 0 ? { clauses } : {};
 }
 
-/** Those a Block names, in any of its sentences. */
+/** Those a Block names in any of its sentences, however many: each sentence is given its own five. */
 export function clausesOfBlock(element: Y.XmlElement): { clauses?: string[] } {
   let at: unknown = element.parent;
   while (at instanceof Y.XmlElement) at = at.parent;
-  return at instanceof Y.XmlFragment ? clausesOf(at, textOf(element)) : {};
+  if (!(at instanceof Y.XmlFragment)) return {};
+  const clauses = clausesNamed(at, textOf(element), Number.POSITIVE_INFINITY);
+  return clauses.length > 0 ? { clauses } : {};
 }
 
-const clausesDigest = (blocks: Y.XmlFragment, sentence: string): string | null => {
-  const clauses = clausesNamed(blocks, sentence);
-  return clauses.length > 0
+const digestOf = (clauses: readonly string[]): string | null =>
+  clauses.length > 0
     ? fingerprintOf({ claim: "clauses:v1", context: clauses.join("\n").normalize("NFC") })
     : null;
-};
+const clausesDigest = (blocks: Y.XmlFragment, sentence: string): string | null =>
+  digestOf(clausesNamed(blocks, sentence));
+
+/** By result, what stood at the clauses its request was given: the Note may be edited before it lands. */
+const givenWith = new WeakMap<ClaimCheckResult, string | null>();
 
 /** `check` with what stood at the clauses its sentence names, so another clause there asks for a new check. */
 export function withClausesRead<Check extends { text: string; judgedWith?: JudgedWith }>(
   check: Check,
+  result: ClaimCheckResult,
   blocks: Y.XmlFragment,
 ): Check {
-  const clauses = clausesDigest(blocks, check.text);
+  const given = givenWith.get(result);
+  const clauses = given === undefined ? clausesDigest(blocks, check.text) : given;
   return clauses === null ? check : { ...check, judgedWith: { ...check.judgedWith, clauses } };
 }
 
@@ -211,8 +218,12 @@ export function createNamedClauses(content: Pick<MindContent, "read">) {
   return {
     given:
       (check: Check): Check =>
-      (request) =>
-        check({ ...request, ...of(request) }),
+      async (request) => {
+        const given = of(request);
+        const result = await check({ ...request, ...given });
+        givenWith.set(result, digestOf(given.clauses ?? []));
+        return result;
+      },
     /** A decision model isn't told what stands there, so it reads no sentence that names a clause. */
     unlessNamed:
       <Rest extends unknown[], Reading>(

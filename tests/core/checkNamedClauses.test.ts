@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { clausesNamed } from "../../src/core/answers/checks/namedClauses";
+import { clausesNamed, clausesOfBlock } from "../../src/core/answers/checks/namedClauses";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { checkedFilesCore, countsOf } from "../helpers/checkedFiles";
 import { checkingModel, isCheckRun } from "../helpers/checks";
@@ -265,9 +265,9 @@ describe("a check with IncarnaMind's own model", () => {
 
   const PLANS = { [SURVIVAL]: {}, "Fees are due within 30 days.": {} };
 
-  async function start() {
+  async function start(plans: Parameters<typeof checkingModel>[0] = PLANS) {
     const calls: ModelCall[] = [];
-    const { core, client, mind } = await setUpWithDocuments(checkingModel(PLANS, calls), [
+    const { core, client, mind } = await setUpWithDocuments(checkingModel(plans, calls), [
       { name: "Ferry.md", contents: FACTS },
     ]);
     const written = blocks();
@@ -276,7 +276,7 @@ describe("a check with IncarnaMind's own model", () => {
     const promptOf = (words: string) =>
       calls.find((call) => isCheckRun(call) && call.prompt.includes(`${words}\n</sentence>`))
         ?.prompt;
-    return { core, mind, promptOf, last: written.at(-1)?.attrs?.id as string };
+    return { core, client, mind, promptOf, last: written.at(-1)?.attrs?.id as string };
   }
   const toldIn = (prompt = "") => /<clauses>\n([\s\S]*?)\n<\/clauses>/u.exec(prompt)?.[1];
 
@@ -301,6 +301,34 @@ describe("a check with IncarnaMind's own model", () => {
     const prompt = promptOf("continue after this agreement ends.");
     expect(toldIn(prompt)).toBe(`${contract.first[2]}\n${contract.first[3]}`);
     expect(prompt).not.toContain("text-ends>");
+  }, 60_000);
+
+  it("asks for a new check when a clause was changed while the sentence's check ran", async () => {
+    const reached = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    const { core, client, mind, last } = await start({
+      [SURVIVAL]: {
+        reply: {
+          text: "Verdict: unsupported\nEvidence: []",
+          pause: { after: 3, until: go.promise, reached: reached.resolve },
+        },
+      },
+    });
+    const running = core.checkSentences({
+      requestId: randomUUID(),
+      mindId: mind.id,
+      action: "check-against-documents",
+      from: { blockId: last, offset: 20 },
+      to: { blockId: last, offset: 25 },
+    });
+    await reached.promise;
+    const changed = note("3. Subcontractors. The Supplier may use subcontractors.");
+    editMind(client, (written) => written.map((each, at) => (at === 3 ? changed : each)));
+    await client.settled();
+    go.resolve();
+    await running;
+    const { health } = await countsOf(core, client, mind.id, String(mind.folderId));
+    expect(health.recheck).toHaveLength(1);
   }, 60_000);
 });
 
@@ -352,6 +380,18 @@ describe("the clauses a sentence is given", () => {
       expect(each.length).toBeLessThanOrEqual(151);
       expect(each).toMatch(/harbour…$/u);
     }
+  });
+
+  it("tell a report from an older one by every clause its Block names, past the five of a sentence", () => {
+    const client = { doc: new Y.Doc() };
+    const blocks = client.doc.getXmlFragment("prosemirror");
+    const numbers = [1, 2, 3, 4, 5, 6];
+    writeMind({ ...client, blocks }, [
+      ...numbers.map((n) => note(`${n}. Term ${n}.`)),
+      note(numbers.map((n) => `Clause ${n} applies.`).join(" ")),
+    ]);
+    const named = blocks.get(6) as Y.XmlElement;
+    expect(clausesOfBlock(named).clauses).toEqual(numbers.map((n) => `${n}. Term ${n}.`));
   });
 
   it("are those of the sentence's own tab", () => {
