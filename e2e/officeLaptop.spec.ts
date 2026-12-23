@@ -13,7 +13,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  stopMeeting,
 } from "./app";
 import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
@@ -128,7 +127,8 @@ for (const language of ["en", "zh-CN"] as const) {
   // the window, with the card on neither the source nor its own sentence, and at 640 × 460 a file, a
   // Note, their Check, a result, Settings and a recording are all in reach; fails_when=the sidebar keeps its room
   // beside the two, the card crosses into the source or over the sentence, the sidebar stays away
-  // once the source closes, or a control is cut off; no_claim=zoom on top of the smallest window.
+  // once the source closes, a control is cut off, a menu stays outside the window as it shrinks, a long
+  // question pushes the Transcript's buttons out, or the focus is lost after Stop or Write notes; no_claim=zoom on top of the smallest window.
   test(`a source beside the checked draft, then the smallest window (${language})`, async () => {
     const { app, window, check } = await checkedDraft(language);
     try {
@@ -179,13 +179,41 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(window.getByTestId(control).last()).toBeInViewport({ ratio: 1 });
       }
 
+      await setWindowSize(app, window, 1093, 566);
+      await window.getByTestId("page-menu").last().click();
+      const rows = window.locator('[role="menu"]:popover-open [role^="menuitem"]');
+      await expect(rows.first()).toBeInViewport({ ratio: 1 });
+      await setWindowSize(app, window, 640, 460);
+      await expect(async () => {
+        const menu = await box(window.locator('[role="menu"]:popover-open'));
+        expect(menu.left).toBeGreaterThanOrEqual(0);
+        expect(menu.right).toBeLessThanOrEqual(640);
+        expect(menu.bottom).toBeLessThanOrEqual(460);
+      }).toPass();
+      await window.keyboard.press("Escape");
+      await expect(rows).toHaveCount(0);
+
       const recorder = await recordMeeting(window);
       const chip = window.getByTestId("note-ask-scope-chip");
       await expect(chip.getByTestId("note-ask-scope-remove")).toBeInViewport({ ratio: 1 });
       const askBox = await box(window.getByTestId("note-ask-box"));
       expect((await box(chip)).right).toBeLessThan(askBox.right);
       await expect(recorder.getByTestId("meeting-foot-stop")).toBeInViewport({ ratio: 1 });
-      await stopMeeting(window);
+      const transcript = recorder.getByTestId("meeting-foot-transcript");
+      await transcript.press("Enter");
+      const input = window.getByTestId("note-ask-input");
+      await input.fill("What was decided about the harbour, and who takes it on? ".repeat(6));
+      const sheet = window.getByTestId("meeting-sheet");
+      for (const control of ["hide", "pause", "more"]) {
+        await expect(sheet.getByTestId(`meeting-sheet-${control}`)).toBeInViewport({ ratio: 1 });
+      }
+      await input.fill("");
+      await recorder.getByTestId("meeting-foot-stop").press("Enter");
+      await expect(recorder).toHaveAttribute("data-status", "stopped");
+      await expect(transcript).toBeFocused();
+      await window.getByTestId("meeting-write-notes").press("Enter");
+      await expect(window.getByTestId("meeting-write-notes")).toHaveCount(0);
+      await expect(transcript).toBeFocused();
     } finally {
       await app.close();
     }

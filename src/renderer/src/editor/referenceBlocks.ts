@@ -17,11 +17,20 @@ import { claimPlaces } from "./claimChecks";
 /** A Note's text Blocks, as a reference list is read from them. */
 export function listBlocksOf(root: ProseMirrorNode): ListBlock[] {
   const blocks: ListBlock[] = [];
+  const numbered = new Set<ProseMirrorNode | null>();
   root.descendants((node) => {
+    if (node.type.name === "orderedList") {
+      for (const item of node.children) numbered.add(item.firstChild);
+    }
     if (!node.isTextblock) return true;
     const id: unknown = node.attrs.id;
     if (typeof id === "string") {
-      blocks.push({ id, heading: node.type.name === "heading", text: node.textContent });
+      blocks.push({
+        id,
+        heading: node.type.name === "heading",
+        text: node.textContent,
+        ...(numbered.has(node) && { numbered: true }),
+      });
     }
     return false;
   });

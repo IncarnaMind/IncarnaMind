@@ -57,8 +57,9 @@ import {
   type SelectedDeckShape,
 } from "./slides/DeckAskBox";
 import { DeckLines } from "./slides/DeckLines";
-import { clearDeckReceipt, useDeckProposals } from "./slides/DeckProposalBar";
+import { useDeckProposals } from "./slides/DeckProposalBar";
 import { type DeckEditing, useDeckEditing } from "./slides/deckEditing";
+import { clearDeckReceipt } from "./slides/deckReceipts";
 import { findInDrawing, notesKey, pictureParts, rangesByKey } from "./slides/pieces";
 import { type Found, MARK_GAP, SlideFrame } from "./slides/SlideFrame";
 import { findInOutline, SlideSheet } from "./slides/SlideSheet";
@@ -176,7 +177,12 @@ export function SlidesView({ document, target }: { document: Document; target: V
   // A change that waits keeps its line, and its Save a copy, once the deck can't be edited any more:
   // its file gone or out of reach, or written by another app as a version that is never edited.
   const waitingLine = editing.waiting ? (
-    <DeckLines editing={editing} waitingOnly fileGone={document.fileStatus === "missing"} />
+    <DeckLines
+      document={document}
+      editing={editing}
+      waitingOnly
+      fileGone={document.fileStatus === "missing"}
+    />
   ) : null;
   return (
     <FileStates
@@ -723,7 +729,7 @@ function Slides({
         find={find}
       />
       <QuoteStepsLine stepper={stepper} />
-      {editing ? <DeckLines editing={editing} /> : waitingLine}
+      {editing ? <DeckLines document={document} editing={editing} /> : waitingLine}
       {refusal && (
         <p className="viewer-deck-refusal" data-testid="viewer-deck-refusal" data-quote-skip="">
           {t(

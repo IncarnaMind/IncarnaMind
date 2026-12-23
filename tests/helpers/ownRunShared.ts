@@ -22,8 +22,8 @@ export type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
 
 export interface Given {
   task?: string;
-  sentences?: { n: number; text: string; passages?: string[]; cited?: string[] }[];
-  passages?: { ref: string; passageId: string; text: string }[];
+  sentences?: { n: number; text: string; cell?: string; passages?: string[]; cited?: string[] }[];
+  passages?: { ref: string; passageId: string; location?: string | null; text: string }[];
   left?: number;
   next?: string | null;
   marked?: number;

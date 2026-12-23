@@ -18,6 +18,13 @@ export const parseOpeningFlag = (value: unknown): boolean | undefined => {
   return undefined;
 };
 
+/** Reads the `sums` a result says don't add up, permissively too (#2994). */
+export const parseSumIds = (value: unknown): number[] =>
+  [value ?? []]
+    .flat()
+    .map((each) => (typeof each === "string" && each.trim() !== "" ? Number(each) : each))
+    .filter((each): each is number => Number.isInteger(each));
+
 const buildReportCheckInputSchema = (
   withFileQuotes: boolean,
   libraryDir = CONVERSATION_LIBRARY_DIR,
@@ -80,6 +87,8 @@ const buildReportCheckInputSchema = (
         opening: z
           .preprocess(parseOpeningFlag, z.boolean().optional())
           .describe("True if its frame's opening lines set its unit, scale, period or scope."),
+        // The rules on a page with `sums` say what it is; here it is in every conversation's request.
+        doesntAddUp: z.preprocess(parseSumIds, z.array(z.number()).optional()),
       }),
     ),
     // Any value is taken, so a malformed answer never refuses the report: what can't be read

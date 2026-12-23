@@ -23,7 +23,7 @@ import {
   translatorFor,
 } from "./labels";
 import type { RecordCiteItem, RecordDocument, RecordItem, SentencePartItem } from "./read";
-import { shapeOf } from "./shapes";
+import { shapeOf, shapeOfItem } from "./shapes";
 import { recordCiteTranslatorFor } from "./strings";
 import { unreadRows } from "./unread";
 
@@ -302,7 +302,7 @@ function renderItem(each: RecordItem, context: RenderContext): string {
   return [
     '<div class="record-item">',
     ...(each.text ? [`<p class="record-text">${escapeHtml(each.text)}</p>`] : []),
-    `<p class="record-result"><span class="record-shape">${shapeOf(each.result)}</span><b>${escapeHtml(resultText(each, t))}</b> · ${escapeHtml(t(KIND_LABELS[each.kind]))}${each.origin ? ` · ${escapeHtml(t(ORIGIN_LABELS[each.origin]))}` : ""}</p>`,
+    `<p class="record-result"><span class="record-shape">${shapeOfItem(each)}</span><b>${escapeHtml(resultText(each, t))}</b> · ${escapeHtml(t(KIND_LABELS[each.kind]))}${each.origin ? ` · ${escapeHtml(t(ORIGIN_LABELS[each.origin]))}` : ""}</p>${each.kind === "sentence" && each.gap ? `<p class="record-detail">${escapeHtml(each.gap)}</p>` : ""}`,
     ...present([
       source.document,
       source.passage,

@@ -1,5 +1,12 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
-import { type JudgingRules, RULES_GIVEN, rulesText } from "./ownCheck";
+import {
+  type CheckHolds,
+  holdsAsMuch,
+  type JudgingRules,
+  RULES_GIVEN,
+  rulesText,
+  sameSources,
+} from "./ownCheck";
 import { type ResultBound, resultFits } from "./resultBound";
 
 export type RulesWay = "call" | "afterAlone" | "handed";
@@ -150,8 +157,6 @@ export interface CheckRulesTracker {
   }): { result: T; rules: RulesDeliveryOutcome<JudgingRules> };
 }
 
-export type CheckHolds = Pick<JudgingRules, "framed" | "opening" | "sheets" | "rows">;
-
 /**
  * Builds the plain `howOf` and optional Passage-attached `givenHow` callbacks for a shared draw
  * so preloaded offers and their handed-on conversation pages share the same rules wiring (#4036).
@@ -245,24 +250,16 @@ export function createCheckRulesTracker(deps: {
       const last = rulesGiven.get(mindId);
       const same =
         last !== undefined &&
-        last.folderId === need.folderId &&
-        Boolean(last.conversationFiles) === Boolean(need.conversationFiles) &&
-        last.libraryDir === need.libraryDir &&
-        last.languages === need.languages &&
+        sameSources(last, need) &&
         (last.given === need.given || (way === "handed" && !need.given && last.given));
-      const covers =
-        same &&
-        (!need.framed || last.framed) &&
-        (!need.opening || last.opening) &&
-        (!need.sheets || last.sheets) &&
-        (!need.notRead || last.notRead) &&
-        (!need.rows || last.rows);
+      const covers = same && holdsAsMuch(last, need);
       const textRules =
         same && last
           ? {
               ...need,
               framed: need.framed || last.framed,
               ...((need.opening || last.opening) && { opening: true }),
+              ...((need.sums || last.sums) && { sums: true }),
               sheets: need.sheets || last.sheets,
               notRead: need.notRead || last.notRead,
               rows: need.rows || last.rows,

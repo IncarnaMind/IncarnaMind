@@ -584,7 +584,8 @@ export function createExports(deps: ExportsDependencies) {
       attributesOf,
       comments: wordComments.written,
       earlierCheckComments,
-      gate,
+      // A source pack holds less than was read: its own gate counts only what it shows.
+      gate: format === "source-pack" ? gateOf() : gate,
     };
   };
 

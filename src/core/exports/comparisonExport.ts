@@ -88,6 +88,7 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
     const live = new Set(documents.map((document) => document.id));
     const versions = versionsNow(documents);
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
+    const keep = keepDocumentIds ? new Set(keepDocumentIds) : null;
     let hiddenColumns = 0;
     let title = "";
     const reading = deps.read(mind.id, (fragment) => {
@@ -129,14 +130,12 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
         // A table still waiting as a change is exported as it is shown.
         review: reviewReading(fragment),
       };
-      return readComparisonTable(table, options);
+      return readComparisonTable(table, options, (id) => keep?.has(id) ?? true);
     });
     if (!reading) throw new NotFoundError({ key: "error.comparison.notFound" });
-    const keep = keepDocumentIds ? new Set(keepDocumentIds) : null;
-    const filtered = keep ? reading.rows.filter((row) => keep.has(row.documentId)) : reading.rows;
     const rows = gate.seesAllDocuments
-      ? filtered
-      : filtered.map((row) => ({
+      ? reading.rows
+      : reading.rows.map((row) => ({
           ...row,
           cells: row.cells.map((cell) =>
             cell.kind === "answer"

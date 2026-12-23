@@ -98,6 +98,7 @@ import {
   type CalculatedFigure,
   type CalculatedFigureAttributes,
   CHART_NODE,
+  type CheckedSum,
   CITATION_NODE,
   type Citation,
   type CitationAttributes,
@@ -222,12 +223,15 @@ export interface RecordCiteComment {
 export type FailedSentence = {
   id: string;
   recordCites?: RecordCiteComment[];
+  /** Its totals that aren't what the rows above them add to (#2994). */
+  sums?: CheckedSum[];
   /** A verified document's table row checked as one claim: its comment covers the whole row. */
   row?: true;
   /** A footnote's: its comment is on the footnote's number, so it says these words of it. */
   inNote?: string;
 } & (
   | { check: "record-cites" }
+  | { check: "sums" }
   | {
       check: "contradicted";
       says: string | null;
@@ -956,7 +960,11 @@ export interface ComparisonReading {
   }[];
 }
 
-export function readComparisonTable(table: Y.XmlElement, options: ReadOptions): ComparisonReading {
+export function readComparisonTable(
+  table: Y.XmlElement,
+  options: ReadOptions,
+  keepsRow: (documentId: string) => boolean = () => true,
+): ComparisonReading {
   const say = options.comparisonText ?? ((key, params) => translate("en", key, params));
   const columns = comparisonQuestionsOf(table.getAttributes());
   const questions = options.leaveOutHiddenColumns ? visibleComparisonQuestions(columns) : columns;
@@ -966,6 +974,7 @@ export function readComparisonTable(table: Y.XmlElement, options: ReadOptions): 
     if (!(row instanceof Y.XmlElement) || row.nodeName !== COMPARISON_ROW_NODE) continue;
     const name = stringAttribute(row, "documentName");
     const documentId = stringAttribute(row, "documentId");
+    if (!keepsRow(documentId)) continue;
     const gatedName = options.comparisonRowName?.(documentId);
     const removed =
       documentId !== "" &&

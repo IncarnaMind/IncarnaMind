@@ -2,12 +2,12 @@ import type * as Y from "yjs";
 import type { JudgedWith } from "../../api";
 import {
   type SectionsRead,
-  type SentenceContext,
   type SentenceFrame,
   sectionsRead,
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
+import type { LineContext } from "./lineContext";
 
 /** Two-part framing digests of one sentence (`frame` + optional `opening`, plus legacy `framing`, #4873). */
 export interface SentenceFramingParts {
@@ -115,7 +115,7 @@ export const frameKeyOf = (frame: SentenceFrame | undefined): string =>
       ])
     : "";
 
-export const contextKeyOf = (ctx: SentenceContext & { readonly cell?: string }): string => {
+export const contextKeyOf = (ctx: LineContext): string => {
   const structural = ctx.frame
     ? JSON.stringify([
         ctx.frame.heading ?? "",
@@ -130,10 +130,17 @@ export const contextKeyOf = (ctx: SentenceContext & { readonly cell?: string }):
     structural !== "" ||
     ctx.cell !== undefined ||
     ctx.row !== undefined ||
-    ctx.column !== undefined;
+    ctx.column !== undefined ||
+    ctx.sums?.gaps !== undefined;
   if (!hasStructural && opening === "") return "";
   const structuralKey = hasStructural
-    ? JSON.stringify([structural, ctx.cell ?? "", ctx.row ?? "", ctx.column ?? ""])
+    ? JSON.stringify([
+        structural,
+        ctx.cell ?? "",
+        ctx.row ?? "",
+        ctx.column ?? "",
+        ...(ctx.sums?.gaps ?? []),
+      ])
     : "";
   return JSON.stringify([structuralKey, opening]);
 };

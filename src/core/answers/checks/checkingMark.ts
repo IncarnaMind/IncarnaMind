@@ -15,6 +15,7 @@ type CheckingInput = Pick<
   | "agent"
   | "outside"
   | "judgedWith"
+  | "sums"
 > & {
   /** `text` as the check is asked it, where it has raised or lowered digits (`askedIn`). */
   raised: string | undefined;

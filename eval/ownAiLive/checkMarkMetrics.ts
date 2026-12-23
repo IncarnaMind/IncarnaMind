@@ -152,7 +152,7 @@ export async function startMarkLandingTracker(
   };
 }
 
-async function collectJsonlFiles(dir: string): Promise<string[]> {
+export async function collectJsonlFiles(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   const files: string[] = [];
   for (const entry of entries) {

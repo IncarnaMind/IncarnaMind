@@ -11,15 +11,16 @@
  */
 import type { DeckEdit, DeckSaved, DeckUnwritable } from "../api";
 import { hashBytes } from "../documents/files";
-import { openPackage, type ZipArchive } from "../documents/formats/zip";
+import { openPackage } from "../documents/formats/zip";
 import { InvalidInputError, TranslatableError } from "../errors";
 import { PackagePartError } from "../exports/packagePatch/package";
-import { Deck } from "../exports/pptxPatch/deck";
 import { applyShapeEdits } from "../exports/pptxPatch/edits";
+import { leftInDeck } from "../exports/pptxPatch/leftFigures";
 import type { ShapeEdit } from "../exports/pptxPatch/shapeEdit";
 import { parseShapeEdits } from "./parse";
 import { copyFailureOf } from "./places";
 import { protectionOf } from "./protection";
+import { slideCounts } from "./slideCounts";
 
 /** What writing a sitting's deck did: where it is now, that it changed under it, or why it couldn't. */
 export type PlaceWritten =
@@ -90,27 +91,6 @@ const changedError = () => new TranslatableError({ key: "error.deck.changed" });
 
 /** How many closed sittings keep their steps for Undo. */
 const KEPT_CLOSED = 5;
-
-const sameStored = (a: ZipArchive, b: ZipArchive, name: string) => {
-  const x = a.raw(name);
-  const y = b.raw(name);
-  return (
-    x !== undefined &&
-    y !== undefined &&
-    x.crc32 === y.crc32 &&
-    x.size === y.size &&
-    Buffer.from(x.data).equals(Buffer.from(y.data))
-  );
-};
-
-/** How many slides differ from the deck the sitting read, and how many are kept exactly. */
-async function slideCounts(base: Uint8Array, now: Uint8Array) {
-  const before = openPackage(base);
-  const after = openPackage(now);
-  const parts = (await Deck.open(now).slides()).map((slide) => slide.part);
-  const changed = parts.filter((part) => !sameStored(before, after, part)).length;
-  return { changed, kept: parts.length - changed };
-}
 
 /** Why a sitting's change waits; `again` once Try again was refused for the same reason. */
 type WaitingWhy = Pick<DeckUnwritable, "why" | "name" | "lock" | "folder" | "again" | "copyFailed">;
@@ -194,6 +174,7 @@ export function createDeckSittings(deps: DeckSittingDeps) {
   ): Promise<DeckEdit> {
     sitting.current = bytes;
     sitting.documentId = documentId;
+    const leftFigures = await leftInDeck(sitting.base, bytes);
     return {
       kind: "saved",
       sittingId: sitting.id,
@@ -203,6 +184,7 @@ export function createDeckSittings(deps: DeckSittingDeps) {
       contentHash: hashBytes(bytes),
       saved: deckSaved,
       slides: await slideCounts(sitting.base, bytes),
+      ...(leftFigures && { leftFigures }),
     };
   }
 

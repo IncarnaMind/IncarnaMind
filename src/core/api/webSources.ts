@@ -72,11 +72,12 @@ export interface WordExportLoss {
   text: string;
 }
 
-/** Figures the User corrected in the text that the file still says elsewhere, and where that is. */
+/** Figures the User corrected in a file's text that it still says elsewhere, and where that is. */
 export interface LeftFigures {
   /** Each as it was written: "4.2 million". */
   figures: string[];
   places: (
+    | "notes"
     | "header"
     | "footer"
     | "textBox"

@@ -185,6 +185,7 @@ export const messages = {
   "agents.ask.selection.translateAny":
     "请把这段文字翻译为我在消息里说的语言；如果我没说，先问我翻译为哪种语言。{how}",
   "agents.ask.verdict.contradicted": "与我的文档矛盾",
+  "agents.ask.verdict.doesnt-add-up": "的合计与各行相加的结果对不上",
   "agents.ask.verdict.not-found": "在我的文档中找不到",
   "agents.ask.verdict.overstated": "有夸大",
   "agents.ask.verdict.partly-supported": "只有部分依据",

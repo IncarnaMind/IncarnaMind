@@ -23,7 +23,8 @@ import {
   markedSentences,
   markSentence,
 } from "../../src/core/answers/checks/sentences";
-import { fingerprintOf, standsOn } from "../../src/core/answers/checks/standing";
+import { standsOn } from "../../src/core/answers/checks/standing";
+import { fingerprintOf } from "../../src/core/answers/checks/standingDigest";
 import { readRecord } from "../../src/core/checkRecord/read";
 import { placeChange } from "../../src/renderer/src/editor/changePlacement";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
