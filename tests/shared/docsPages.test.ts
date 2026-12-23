@@ -124,6 +124,7 @@ const QUOTES: readonly DocQuote[] = [
   { page: "quickStart", key: "setupPage.ai.another" },
   { page: "quickStart", key: "providers.setup.later" },
   { page: "quickStart", key: "agents.install.connectYourAi" },
+  { page: "quickStart", key: "agents.connect.getApp" },
   { page: "quickStart", key: "settings.title" },
   { page: "quickStart", key: "settings.pages.ai" },
   { page: "quickStart", key: "home.title" },
@@ -285,6 +286,26 @@ describe("help docs quote the interface", () => {
   test("the data page links to the privacy page", () => {
     for (const language of ["en", "zh-CN"] as const) {
       expect(PAGES.data[language]).toContain("[privacy.md](privacy.md)");
+    }
+  });
+
+  test("a release and Troubleshooting say the same about the first opening", () => {
+    const release = read(".github/release-intro.md");
+    for (const steps of [
+      "open it once and click **Done**, then open **System Settings › Privacy & Security** and click **Open Anyway**. Confirm the second warning too.",
+      "click **More info**, then **Run anyway**.",
+    ]) {
+      expect(release).toContain(steps);
+      expect(PAGES.troubleshooting.en).toContain(steps);
+      expect(read("README.md")).toContain(steps);
+    }
+    for (const steps of [
+      "先打开一次并点击**完成**，然后前往**系统设置 › 隐私与安全性**，点击**仍要打开**。再次出现提示时同样确认打开。",
+      "点击**更多信息**，再点击**仍要运行**。",
+    ]) {
+      expect(release).toContain(steps);
+      expect(PAGES.troubleshooting["zh-CN"]).toContain(steps);
+      expect(read("README.zh-CN.md")).toContain(steps);
     }
   });
 

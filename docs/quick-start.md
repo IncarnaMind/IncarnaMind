@@ -21,9 +21,11 @@ When IncarnaMind opens for the first time, pick what you work on under `What do 
 **No AI program on this computer yet?** Neither of these needs a command typed:
 
 - **With a paid Claude plan** (Pro, Max, Team or Enterprise), click `Install` beside Claude Code. IncarnaMind runs Anthropic's own installer, which needs no administrator rights, and your browser opens to sign in. The free Claude plan doesn't include Claude Code.
-- **With a ChatGPT plan,** install the [ChatGPT desktop app](https://learn.chatgpt.com/docs/app) and sign in there. Come back to IncarnaMind, tick it and click `Connect`. You then ask in ChatGPT's own window.
+- **With ChatGPT,** click `Get the app` beside it, install the desktop app and sign in there. Come back to IncarnaMind, tick it and click `Connect`. You then ask in ChatGPT's own window.
 
-Anthropic and OpenAI don't offer their services in every country. Where you can't use them, connect a program you can use, such as Qwen Code or Kimi Code, under `Another app…`. Those two are installed with a command.
+Anthropic and OpenAI don't offer their services in every country. Where you can't use them, connect a program you can use, such as Qwen Code or Kimi Code, under `Another app…`. Those two are installed with a command; WorkBuddy is a desktop app.
+
+**With an API key, or a model on your own computer,** use [OpenCode](https://opencode.ai/docs/), under `Another app…`. It is installed with a command, and you set the key or the model there.
 
 Or click `Set up later`. Without an AI you can add, read and search your files, write notes and record meetings. Asking and checking need one: click `Connect your AI` when you're ready.
 

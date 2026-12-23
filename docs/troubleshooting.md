@@ -8,13 +8,8 @@ Each entry below starts with what you see in IncarnaMind or your operating syste
 
 Test builds are not yet signed on every platform (see the [code signing policy](code-signing-policy.md)).
 
-- **macOS says it cannot verify IncarnaMind:** open it once and click **Done**, then open **System Settings › Privacy & Security** and click **Open Anyway**. Confirm the second warning too. Or clear the quarantine flag in Terminal:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/IncarnaMind.app
-```
-
-- **Windows says "Windows protected your PC":** click **More info**, then **Run anyway**.
+- **macOS says it cannot verify IncarnaMind:** open it once and click **Done**, then open **System Settings › Privacy & Security** and click **Open Anyway**. Confirm the second warning too.
+- **Windows says “Windows protected your PC”:** click **More info**, then **Run anyway**.
 - **Linux says the app is running without its sandbox:** install the .deb package instead of the .AppImage, or see [Turning the sandbox back on, on Linux](linux-sandbox.md).
 
 ## Microphone or computer sound blocked in meetings

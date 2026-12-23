@@ -21,9 +21,11 @@ IncarnaMind 可直接配合你已在使用的 AI 程序工作，例如 Claude Co
 **这台电脑上还没有 AI 程序？** 下面两种办法都不用输入命令：
 
 - **有 Claude 付费套餐**（Pro、Max、Team 或 Enterprise）：点击 Claude Code 旁的 `安装`。IncarnaMind 会运行 Anthropic 自己的安装程序，不需要管理员权限，随后浏览器会打开登录页。Claude 免费版不包含 Claude Code。
-- **有 ChatGPT 套餐：** 安装 [ChatGPT 桌面应用](https://learn.chatgpt.com/docs/app)并在其中登录，再回到 IncarnaMind，勾选它并点击 `连接`。之后在 ChatGPT 自己的窗口里提问。
+- **使用 ChatGPT：** 点击它旁边的 `获取应用`，安装桌面应用并在其中登录，再回到 IncarnaMind，勾选它并点击 `连接`。之后在 ChatGPT 自己的窗口里提问。
 
-Anthropic 和 OpenAI 的服务并非在所有国家和地区都能使用。用不了时，可以在 `其他应用…` 里连接你能用的程序，例如 Qwen Code 或 Kimi Code。这两个程序需要用命令安装。
+Anthropic 和 OpenAI 的服务并非在所有国家和地区都能使用。用不了时，可以在 `其他应用…` 里连接你能用的程序，例如 Qwen Code 或 Kimi Code。这两个程序需要用命令安装；WorkBuddy 是桌面应用。
+
+**使用 API 密钥，或自己电脑上的模型：** 请用 [OpenCode](https://opencode.ai/docs/)，它在 `其他应用…` 里。它需要用命令安装，密钥或模型也在它里面设置。
 
 也可以点击 `稍后设置`。没有 AI 时，你仍然可以添加、阅读和搜索文件，写笔记，录制会议。提问和核对需要 AI，准备好后点击 `连接你的 AI`。
 

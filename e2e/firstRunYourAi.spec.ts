@@ -383,7 +383,7 @@ for (const language of LANGUAGES) {
     await expect(ai.getByTestId("setup-apps")).toBeVisible();
   });
 
-  // protects=with no AI app found, the step offers Claude Code's install as its one row and Another app…, downloads nothing unasked, and Set up later still ends in the example, where the input's place says to connect an AI, as Home does; fails_when=an app not on this computer shows as found, the install starts unasked, Set up later lands on Home, or the example offers a model in IncarnaMind
+  // protects=with no AI app found, the step offers Claude Code's install, ChatGPT's app (#5055) and Another app…, downloads nothing unasked, and Set up later still ends in the example, where the input's place says to connect an AI, as Home does; fails_when=an app not on this computer shows as found, the install starts unasked, Set up later lands on Home, or the example offers a model in IncarnaMind
   test(`none found, then Set up later: the example says to connect an AI (${language})`, async () => {
     test.setTimeout(180_000);
     installer = await startInstallerStandIn({ install: "hold" });
@@ -516,7 +516,7 @@ for (const language of LANGUAGES) {
     await ai.getByTestId("setup-connect").click();
     const claudeCode = ai.locator('[data-testid="setup-done-row"][data-client="claude-code"]');
     await expect(claudeCode).toHaveAttribute("data-state", "no-plan", { timeout: 30_000 });
-    await expect(claudeCode).toContainText(say(language, "agents.install.noPlan.title"));
+    await expect(claudeCode).toContainText(say(language, "agents.install.failed.noPlan"));
     await expect(claudeCode.getByTestId("setup-install-other-account")).toBeVisible();
     await expect(ai).toHaveAttribute("data-step", "ai");
     expect((await bridge(window).agents()).pairings.map((each) => each.client)).toEqual([

@@ -4,6 +4,7 @@ export const messages = {
   "agents.connect.allUnfiled":
     "你的文档还没有放进文件夹，这里就是全部文档。想只分享一部分，先把它们放进一个文件夹。",
   "agents.connect.allow": "允许并连接",
+  "agents.connect.anyway": "仍然连接",
   "agents.connect.background": "核对会在后台运行{agent}，用你的 Claude 订阅或 API 密钥。",
   "agents.connect.background.askCheck": "需要核对时，可以直接在笔记的对话里让{agent}做。",
   "agents.connect.background.askCheck.many": "需要核对时，可以直接在笔记的对话里让 {agents} 做。",
@@ -25,6 +26,7 @@ export const messages = {
   "agents.connect.details": "详情",
   "agents.connect.fileChange": "IncarnaMind 会在 {path} 中添加以下内容：",
   "agents.connect.folders": "它可以读取的内容",
+  "agents.connect.getApp": "获取应用",
   "agents.connect.name": "名称",
   "agents.connect.namePlaceholder": "我的智能体",
   "agents.connect.noneYet": "还没有文档：之后添加且不在文件夹中的文档，它都能读取。",

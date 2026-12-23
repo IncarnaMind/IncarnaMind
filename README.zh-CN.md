@@ -50,8 +50,8 @@
 <details>
 <summary>系统不让打开时</summary>
 
-- **Windows** 提示“Windows 已保护你的电脑”：点**更多信息**，再点**仍要运行**。
-- **macOS** 提示无法验证 IncarnaMind：先打开一次并点**完成**，再到**系统设置 → 隐私与安全性**里点**仍要打开**。也可以运行 `xattr -dr com.apple.quarantine /Applications/IncarnaMind.app`。完成公证之前，应用无法自动更新，有新版本时会提醒你。
+- **Windows** 提示“Windows 已保护你的电脑”：点击**更多信息**，再点击**仍要运行**。
+- **macOS** 提示无法验证 IncarnaMind：先打开一次并点击**完成**，然后前往**系统设置 › 隐私与安全性**，点击**仍要打开**。再次出现提示时同样确认打开。完成公证之前，应用无法自动更新，有新版本时会提醒你。
 - **Linux**：AppImage 需要先运行 `chmod +x IncarnaMind-*.AppImage`。Ubuntu 22.04 及以上还要运行 `sudo apt install libfuse2`（24.04 及以上是 `libfuse2t64`）。在 24.04 及以上，AppImage 不启用应用的沙盒。
 
 </details>

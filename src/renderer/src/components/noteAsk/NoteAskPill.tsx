@@ -28,7 +28,7 @@ import {
   type StoredTurnAsk,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { useClaudeCodeSignIn } from "../../useClaudeCodeSignIn";
+import { claudeCodeNeed, useClaudeCodeFix } from "../../useClaudeCodeFix";
 import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
@@ -409,11 +409,7 @@ export function FailureLine({
     noteAgents.find((each) => each.id === ask.pairingId) ??
     allAgents.find((each) => each.id === ask.pairingId);
   const client = ask.client ?? pairing?.client;
-  const signIn = useClaudeCodeSignIn(
-    ask.problem === "signed-out" && client === "claude-code",
-    "note-ask-sign-in",
-    ask.startedAt,
-  );
+  const fix = useClaudeCodeFix(claudeCodeNeed(ask.problem, client), "note-ask", ask.startedAt);
   const tryAgainAction: ProblemAction | undefined = again
     ? {
         label: t(ask.problem === "app-closed" ? "ownAsk.askAgain" : "noteAsk.tryAgain"),
@@ -438,12 +434,12 @@ export function FailureLine({
             useAppStore.getState().reportError,
           ),
       }
-    : signIn?.action
-      ? signIn.action
+    : fix?.action
+      ? fix.action
       : planLimit
         ? switchAiAction
         : tryAgainAction;
-  const also: ProblemAction | undefined = planLimit ? tryAgainAction : undefined;
+  const also: ProblemAction | undefined = planLimit ? tryAgainAction : (fix?.instead ?? undefined);
   return (
     <ProblemLine
       testId="note-ask-problem"
@@ -452,7 +448,7 @@ export function FailureLine({
       action={action}
       also={also}
     >
-      {signIn?.words ?? failureProblemText(t, language, { ...ask, ...(client && { client }) })}
+      {fix?.words ?? failureProblemText(t, language, { ...ask, ...(client && { client }) })}
     </ProblemLine>
   );
 }

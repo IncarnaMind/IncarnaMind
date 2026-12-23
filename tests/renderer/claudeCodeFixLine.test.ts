@@ -8,7 +8,14 @@ import { messages as setup } from "../../src/shared/i18n/en/setupPage";
 
 let changed: (state: ClaudeCodeInstallState) => void = () => undefined;
 let already: ClaudeCodeInstallState = { kind: "idle" };
+let updatable = true;
 const openClaudeCodeSignIn = vi.fn(async () => ({ kind: "awaiting-sign-in" as const }));
+
+const installClaudeCode = vi.fn(async (_options: unknown) => ({
+  kind: "installing" as const,
+  stage: "downloading" as const,
+  directory: "",
+}));
 
 vi.mock("../../src/renderer/src/core", () => ({
   core: {
@@ -20,10 +27,12 @@ vi.mock("../../src/renderer/src/core", () => ({
     getClaudeCodeInstallAvailability: async () => ({
       supported: true,
       installed: true,
+      updatable,
       cliAgentPresent: true,
       directory: "",
     }),
     openClaudeCodeSignIn: () => openClaudeCodeSignIn(),
+    installClaudeCode: (options: unknown) => installClaudeCode(options),
   },
 }));
 
@@ -39,27 +48,36 @@ Object.assign(globalThis, {
 
 const PROBLEM_AT = "2026-12-23T10:00:00.000Z";
 
-describe("the line that says Claude Code isn't signed in", () => {
+describe("the line that says what Claude Code needs", () => {
   let container: HTMLElement;
   let root: Root;
+  let press: (() => void) | undefined;
 
-  const show = async (at: string) => {
+  const show = async (at: string, need: "sign-in" | "update" = "sign-in") => {
     vi.resetModules();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(at);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
-    const { useClaudeCodeSignIn } = await import("../../src/renderer/src/useClaudeCodeSignIn");
+    const { useClaudeCodeFix } = await import("../../src/renderer/src/useClaudeCodeFix");
     function Line() {
-      const signIn = useClaudeCodeSignIn(true, "sign-in", PROBLEM_AT);
-      return createElement("p", null, `${signIn?.words ?? "-"}|${signIn?.action?.label ?? "-"}`);
+      const fix = useClaudeCodeFix(need, "line", PROBLEM_AT);
+      press = fix?.action?.onClick as (() => void) | undefined;
+      const instead = fix?.instead ? `|${fix.instead.label}` : "";
+      return createElement(
+        "p",
+        null,
+        `${fix?.words ?? "-"}|${fix?.action?.label ?? "-"}${instead}`,
+      );
     }
     await act(async () => root.render(createElement(Line)));
   };
 
   beforeEach(async () => {
     already = { kind: "idle" };
+    updatable = true;
+    vi.stubGlobal("navigator", { onLine: true, languages: ["en"] });
     await show("2026-12-23T09:00:00.000Z");
   });
 
@@ -67,6 +85,7 @@ describe("the line that says Claude Code isn't signed in", () => {
     await act(async () => root.unmount());
     container.remove();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   const becomes = async (at: string, state: ClaudeCodeInstallState) => {
@@ -86,7 +105,7 @@ describe("the line that says Claude Code isn't signed in", () => {
       `${messages["agents.install.failed.signIn"]}|${messages["agents.install.signIn.reopen"]}`,
     );
     expect(await becomes("2026-12-23T10:03:00.000Z", { kind: "no-plan" })).toBe(
-      `${messages["agents.install.noPlan.title"]}|${messages["agents.install.noPlan.tryOther"]}`,
+      `${messages["agents.install.failed.noPlan"]}|${messages["agents.install.noPlan.tryOther"]}|${messages["agents.install.useAnother"]}`,
     );
     expect(await becomes("2026-12-23T10:04:00.000Z", { kind: "signed-in" })).toBe(
       `${messages["agents.install.signIn.signedIn"]}|-`,
@@ -104,5 +123,44 @@ describe("the line that says Claude Code isn't signed in", () => {
     already = { kind: "signed-in" };
     await show("2026-12-23T11:00:00.000Z");
     expect(container.textContent).toBe("-|Sign in");
+  });
+
+  const reopenFor = async (need: "sign-in" | "update") => {
+    await act(async () => root.unmount());
+    container.remove();
+    await show("2026-12-23T10:00:30.000Z", need);
+  };
+
+  it("updates a copy that is too old, and says how that goes", async () => {
+    await reopenFor("update");
+    expect(container.textContent).toBe(`-|${messages["agents.install.update"]}`);
+    vi.setSystemTime("2026-12-23T10:01:00.000Z");
+    await act(async () => press?.());
+    expect(installClaudeCode).toHaveBeenCalledWith({ update: true });
+    expect(container.textContent).toBe(
+      `${messages["agents.install.update.running"]}|${messages["agents.install.progress.cancel"]}`,
+    );
+    expect(await becomes("2026-12-23T10:02:00.000Z", { kind: "signed-in" })).toBe(
+      `${messages["agents.install.update.done"]}|-`,
+    );
+  });
+
+  it("offers no update of a copy its installer didn't put there", async () => {
+    updatable = false;
+    await reopenFor("update");
+    expect(container.textContent).toBe("-|-");
+  });
+
+  it("blames the User's connection only when there is none", async () => {
+    await reopenFor("update");
+    const failed = { kind: "failed", reason: "network" } as const;
+    const next = `${messages["agents.install.failed.retry"]}|${messages["agents.install.useAnother"]}`;
+    expect(await becomes("2026-12-23T10:01:00.000Z", failed)).toBe(
+      `${messages["agents.install.failed.blocked"]}|${next}`,
+    );
+    vi.stubGlobal("navigator", { onLine: false, languages: ["en"] });
+    expect(await becomes("2026-12-23T10:02:00.000Z", { ...failed })).toBe(
+      `${messages["agents.install.failed.network"]}|${next}`,
+    );
   });
 });

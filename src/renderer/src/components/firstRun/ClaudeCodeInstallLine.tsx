@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import type { ClaudeCodeInstallState } from "../../../../core/api";
+import type { AgentClient, AgentClientId, ClaudeCodeInstallState } from "../../../../core/api";
 import {
   cancelClaudeCodeInstall,
   checkClaudeCodeAuth,
@@ -8,8 +8,10 @@ import {
   useClaudeCodeInstallState,
 } from "../../claudeCodeInstall";
 import { useGap, useT } from "../../i18n";
+import { useAppStore } from "../../store";
+import { clientName } from "../agents/agentWords";
 import { installFailureKey } from "../agents/ClaudeCodeInstallRow";
-import { buttonStyle } from "../ui";
+import { buttonStyle, dialogTextClass } from "../ui";
 import { InstallDisclosure } from "./YourAiConsent";
 import { AppMark, linkClass } from "./yourAiParts";
 
@@ -91,7 +93,7 @@ function installStatus(
       };
     case "no-plan":
       return {
-        line: t("agents.install.noPlan.title"),
+        line: t("agents.install.failed.noPlan"),
         action: (
           <button
             type="button"
@@ -126,6 +128,8 @@ function installStatus(
 /** The row's one line, optional progress bar, and with `more`, a Details below it. */
 function Row({
   testId,
+  client = "claude-code",
+  name = CLAUDE_CODE,
   state,
   line,
   progress,
@@ -133,6 +137,8 @@ function Row({
   more,
 }: {
   testId: string;
+  client?: AgentClientId;
+  name?: string;
   state: string;
   line: string;
   progress?: string;
@@ -145,14 +151,14 @@ function Row({
   return (
     <li
       data-testid={testId}
-      data-client="claude-code"
+      data-client={client}
       data-state={state}
       className="flex flex-col border-t border-rule first:border-t-0"
     >
       <div className="relative flex min-h-11 min-w-0 items-center gap-3 px-3 py-2">
-        <AppMark id="claude-code" name={CLAUDE_CODE} />
+        <AppMark id={client} name={name} />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-ui text-ink">{CLAUDE_CODE}</span>
+          <span className="text-ui text-ink">{name}</span>
           <span
             data-testid="setup-install-line"
             role="status"
@@ -228,6 +234,35 @@ export function InstallOfferRow({ onStart }: { onStart(): void }) {
         status ? status.action : installButton(t, "setup-install-claude-code", starting, onStart)
       }
       more={status ? undefined : <InstallDisclosure testId="setup-install-disclosure" />}
+    />
+  );
+}
+
+/** Under Claude Code, for a User who pays for ChatGPT or has it free (#5055): its desktop app, from OpenAI's own page. */
+export function ChatGptOfferRow({ clients }: { clients: readonly AgentClient[] }) {
+  const t = useT();
+  const localOnly = useAppStore((state) => state.embedding?.localOnly === true);
+  const client = clients.find((each) => each.id === "codex");
+  if (localOnly || !client || client.installed) return null;
+  return (
+    <Row
+      testId="setup-chatgpt-row"
+      client={client.id}
+      name={clientName(client, t)}
+      state="not-installed"
+      line={t("setupPage.ai.chatgpt.line")}
+      action={
+        <a
+          href={client.installUrl}
+          target="_blank"
+          rel="noreferrer"
+          data-testid="setup-get-chatgpt"
+          className={`${buttonStyle("secondary", "sm")} inline-flex shrink-0 items-center`}
+        >
+          {t("agents.connect.getApp")}
+        </a>
+      }
+      more={<p className={dialogTextClass}>{t("setupPage.ai.chatgpt.details")}</p>}
     />
   );
 }

@@ -173,6 +173,8 @@ async function openAgentLink(url: string): Promise<void> {
   await shell.openExternal(url);
 }
 
+const takesAgentLink = (url: string): boolean => app.getApplicationNameForProtocol(url) !== "";
+
 /**
  * Documents' files, opened in their default app or shown in the file
  * manager, where the User keeps them. `shell` is looked up at each call, so
@@ -1037,6 +1039,10 @@ function testClaudeCodeInstaller(origin: string | undefined, home: string): Clau
       const data = (await response.json()) as { binary?: string | null };
       return typeof data.binary === "string" ? data.binary : null;
     },
+    async updatable() {
+      const response = await fetch(`${base}/find`);
+      return ((await response.json()) as { updatable?: boolean }).updatable === true;
+    },
     async install({ signal, onStage }) {
       onStage?.("downloading");
       try {
@@ -1256,6 +1262,7 @@ export async function createElectronAdapters(
       isHostedDescendant: isInHostedProcessTree,
       version: app.getVersion(),
       openLink: openAgentLink,
+      takesLink: takesAgentLink,
       applications:
         testAgentApplications ?? appFolders(process.platform, homeFolder(), process.env),
       commandFolders: cliFolders,

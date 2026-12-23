@@ -19,7 +19,7 @@ import { ProblemMark } from "../ProblemLine";
 import { ReadProblem } from "../ReadProblem";
 import { buttonStyle, dialogTextClass } from "../ui";
 import { AnotherApp } from "./AnotherApp";
-import { InstallOfferRow } from "./ClaudeCodeInstallLine";
+import { ChatGptOfferRow, InstallOfferRow } from "./ClaudeCodeInstallLine";
 import { SetupPanel, type StepPlace } from "./SetupPanel";
 import { YourAiAfter } from "./YourAiAfter";
 import { YourAiConsent } from "./YourAiConsent";
@@ -49,7 +49,8 @@ type View =
  * Connecting moves on by itself once every app chosen works; while one still needs the User, its
  * row says what is left, with the one button that does it. With only the Claude app found, the same
  * Connect downloads and connects Claude Code too, as the row and the consent say first. With none
- * found, Claude Code is offered to install, and any other app is reached through Another app….
+ * found, Claude Code is offered to install and ChatGPT to get, and any other app is reached through
+ * Another app….
  */
 export function YourAiStep({ place }: { place: StepPlace }) {
   const t = useT();
@@ -106,11 +107,7 @@ export function YourAiStep({ place }: { place: StepPlace }) {
   const all = clients.state === "ready" ? clients.data : [];
   // While its install goes on, or stopped with something left to do, Claude Code is its install
   // row, with that state's words and button, though its download already put it here.
-  const installShown =
-    install.kind === "installing" ||
-    install.kind === "awaiting-sign-in" ||
-    install.kind === "no-plan" ||
-    install.kind === "failed";
+  const installShown = install.kind !== "idle" && install.kind !== "signed-in";
   const claudeCodeHere =
     install.kind === "signed-in" || (availability?.installed === true && !installShown);
   const found = foundApps(all, claudeCodeHere).filter(
@@ -400,6 +397,7 @@ function FoundList({
             {problem}
             <ul data-testid="setup-apps" aria-label={t("setupPage.ai.title")} className={listClass}>
               {offersInstall && <InstallOfferRow onStart={onInstallStart} />}
+              {found.length === 0 && <ChatGptOfferRow clients={all} />}
               {shown.map((client) => {
                 const pairing = pairingOf(client) ?? null;
                 return (

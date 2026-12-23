@@ -1381,6 +1381,8 @@ export interface CoreAdapters {
     commandFolders?(): Promise<readonly string[]>;
     /** Opens a link in an agent's app: Cursor's install link, or one with a request typed (#3373). */
     openLink?(url: string): Promise<void>;
+    /** Whether an app on this computer takes the link, asked of the system without opening it. */
+    takesLink?(url: string): boolean;
     /** Reaches a mounted editable Note editor in the host window for lossless agent writes (#3839). */
     openNoteEditor?: OpenNoteEditor;
     /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
@@ -2021,12 +2023,16 @@ export interface ClaudeCodeInstaller {
   isRoot?(): boolean;
   /** Returns the existing `claude` executable path if already installed, without starting it. */
   findBinary(): Promise<string | null>;
+  /** Whether the copy found is one Anthropic's installer put there, which it may replace. */
+  updatable?(): Promise<boolean>;
   /**
    * Downloads and runs Anthropic's unmodified installer over HTTPS with no admin elevation.
-   * Aborting `signal` kills the installer process tree and cleans up partial downloads.
+   * Aborting `signal` kills the installer process tree and cleans up partial downloads. `update`
+   * runs it over a copy it put there before; without it a copy already here is left alone.
    */
   install(options: {
     signal: AbortSignal;
+    update?: boolean;
     onStage?(stage: "downloading" | "installing"): void;
   }): Promise<ClaudeCodeAdapterInstallResult>;
   /** Launches `claude auth login` so the User signs in directly with Anthropic in their browser. */

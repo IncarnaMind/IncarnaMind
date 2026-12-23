@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentAsk, AgentClientId, AskedSentence } from "../../src/core/api";
 import { activityWords } from "../../src/renderer/src/components/agents/agentWords";
 import { translate } from "../../src/shared/i18n";
+import { installAgent } from "../helpers/agentInstalls";
 import { agentsAdapter, connectLegacyAgent, resultText } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -238,6 +239,47 @@ describe("asking the User's own AI", () => {
     expect(asked.kind).toBe("copy");
     expect(asked.kind === "copy" && asked.text.endsWith(long)).toBe(true);
     expect(links).toEqual([]);
+  });
+
+  // protects=an ask of an app that isn't on this computer says so and leaves nothing behind, and one whose app is here but takes no link is copied without a claim that it opened (Windows says any link opened) (#5055); fails_when=the User is told to paste into an app they don't have, or that an app opened which didn't
+  it("says the app isn't here when no app takes the link and none was found", async () => {
+    const dataDir = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const opened: string[] = [];
+    let taken = false;
+    const core = startCore(dataDir, {
+      paths: { home },
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async (url) => {
+          opened.push(url);
+        },
+        takesLink: () => taken,
+      },
+    });
+    const folder = await core.createLibraryGroup({ name: "Ferries", description: "" });
+    const mind = await core.createMind({ title: "Ferry report", folderId: folder.id });
+    await core.setAgentsEnabled(true);
+    const connect = async (name: string, client: AgentClientId) =>
+      (await core.connectAgent({ name, client, folderIds: [folder.id] })).pairing.id;
+    const chatGpt = await connect("ChatGPT", "codex");
+    const ask = (pairingId: string) => core.askAgent({ pairingId, mindId: mind.id, ask: fix });
+
+    await expect(ask(chatGpt)).rejects.toThrow("ChatGPT isn’t installed on this computer.");
+    expect(await core.listAgentRequests(mind.id)).toEqual([]);
+    expect(opened).toEqual([]);
+
+    await installAgent("codex", { applications, commands, home });
+    expect((await ask(chatGpt)).kind).toBe("copy");
+    expect(opened).toEqual([]);
+
+    taken = true;
+    expect(await ask(chatGpt)).toEqual({ kind: "opened" });
+    expect(opened).toHaveLength(1);
   });
 
   // protects=a link no app on this computer takes still reaches the User, copied; fails_when=the failure is thrown at the User or nothing is given

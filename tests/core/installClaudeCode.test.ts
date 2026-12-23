@@ -21,6 +21,8 @@ function deferred<T>() {
 interface StandInControls {
   installer: ClaudeCodeInstaller;
   binary: string | null;
+  updatable: boolean;
+  updates: (boolean | undefined)[];
   root: boolean;
   auth: ClaudeCodeAuthCheck;
   installCalls: number;
@@ -36,6 +38,8 @@ interface StandInControls {
 function createStandIn(): StandInControls {
   const controls: StandInControls = {
     binary: null,
+    updatable: false,
+    updates: [],
     root: false,
     auth: { kind: "signed-out" },
     installCalls: 0,
@@ -53,8 +57,10 @@ function createStandIn(): StandInControls {
         if (controls.findGate) return controls.findGate.promise;
         return controls.binary;
       },
-      async install({ signal, onStage }) {
+      updatable: async () => controls.updatable,
+      async install({ signal, update, onStage }) {
         controls.installCalls++;
+        controls.updates.push(update);
         controls.onStageRef.fn = onStage;
         onStage?.("downloading");
         const gate = controls.installGate;
@@ -149,6 +155,7 @@ describe("Claude Code one-press installation through CoreApi (#3638)", () => {
       expect(await core.getClaudeCodeInstallAvailability()).toEqual({
         supported: true,
         installed: false,
+        updatable: false,
         cliAgentPresent: false,
         directory: "~/.local/bin",
       });
@@ -219,6 +226,48 @@ describe("Claude Code one-press installation through CoreApi (#3638)", () => {
       expect(next).toEqual({ kind: "signed-in" });
       expect(standIn.installCalls).toBe(0);
       expect((await core.listDataFlows()).filter((f) => f.flow.id === "agent-install")).toEqual([]);
+    } finally {
+      await core.close();
+      await rm(data, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  // protects=an old Claude Code is updated by Anthropic's installer on the User's press, only where that installer put it there and never in Local mode (#5055); fails_when=a Homebrew or npm copy gets a second one beside it, the update runs unasked or in Local mode, or the press leaves the old copy
+  it("updates the copy Anthropic's installer put there, and no other", async () => {
+    const data = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const standIn = createStandIn();
+    standIn.binary = join(home, ".local", "bin", "claude");
+    standIn.auth = { kind: "signed-in" };
+    const core = await startCore(data, {
+      claudeCodeInstaller: standIn.installer,
+      paths: { home },
+      agents: { applications: [] },
+    });
+    const seen: ClaudeCodeInstallState[] = [];
+    core.on("claudeCodeInstall.changed", (next) => seen.push(next));
+
+    try {
+      expect((await core.getClaudeCodeInstallAvailability()).updatable).toBe(false);
+      expect(await core.installClaudeCode({ update: true })).toEqual({ kind: "signed-in" });
+      expect(standIn.installCalls).toBe(0);
+
+      standIn.updatable = true;
+      expect((await core.getClaudeCodeInstallAvailability()).updatable).toBe(true);
+      await core.setLocalOnly(true);
+      expect(await core.installClaudeCode({ update: true })).toEqual({
+        kind: "failed",
+        reason: "local-mode",
+      });
+      expect(standIn.installCalls).toBe(0);
+      await core.setLocalOnly(false);
+
+      seen.length = 0;
+      expect((await core.installClaudeCode({ update: true })).kind).toBe("installing");
+      await waitForState(seen, (s) => s.kind === "signed-in");
+      expect(standIn.updates).toEqual([true]);
+      expect((await core.listDataFlows()).some((f) => f.flow.id === "agent-install")).toBe(true);
     } finally {
       await core.close();
       await rm(data, { recursive: true, force: true });

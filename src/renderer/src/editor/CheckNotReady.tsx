@@ -1,5 +1,6 @@
 import type { AgentPairing, ChatReadiness } from "../../../core/api";
 import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
+import { checkOnceConnected } from "../checkOnceConnected";
 import { dismissCheckProblem } from "../checks";
 import { AskAgentLine } from "../components/AskAgentLine";
 import { NoteCantReadLine } from "../components/noteAsk/NoteCantReadLine";
@@ -10,7 +11,7 @@ import {
   readinessAlso,
 } from "../components/providers/ChatReadinessNotice";
 import { useT } from "../i18n";
-import { checkInBackground } from "../itemCheck";
+import { checkInBackground, pressCheck } from "../itemCheck";
 import { useNoteAskShown } from "../ownAiInNote";
 import { useAppStore } from "../store";
 import { ConnectAiLine } from "./ConnectAiLine";
@@ -78,7 +79,14 @@ export function CheckNotReady({
       />
     );
   }
-  if (noModel) return <ConnectAiLine testId="checks-problem" onLeave={dismiss} />;
+  if (noModel) {
+    const item = { kind: "note", mindId } as const;
+    const leave = () => {
+      dismiss();
+      checkOnceConnected(item, () => void pressCheck(item));
+    };
+    return <ConnectAiLine testId="checks-problem" onLeave={leave} />;
+  }
   return (
     <ProblemLine
       testId="checks-problem"

@@ -1,22 +1,17 @@
 import type { OwnAiCheckProblem } from "../../core/api";
-import type { ProblemAction } from "./components/ProblemLine";
 import { useT } from "./i18n";
 import { useAppStore } from "./store";
-import { type ClaudeCodeSignIn, useClaudeCodeSignIn } from "./useClaudeCodeSignIn";
+import { type ClaudeCodeFix, claudeCodeNeed, useClaudeCodeFix } from "./useClaudeCodeFix";
 
-/** What has to be done before a check a program refused is tried again: signing in (#4956), or installing it (#4995). */
+/** What has to be done before a check a program refused is tried again: signing in (#4956), installing it (#4995) or updating it (#5055). */
 export function useFixFirst(
   problem: OwnAiCheckProblem | undefined,
   client: string | null | undefined,
   testId: string,
   at?: string | null,
-): { before: ProblemAction | undefined; words: ClaudeCodeSignIn["words"] } {
+): { before: ClaudeCodeFix["action"] } & Pick<ClaudeCodeFix, "words" | "instead"> {
   const t = useT();
-  const signIn = useClaudeCodeSignIn(
-    problem === "signed-out" && client === "claude-code",
-    `${testId}-sign-in`,
-    at,
-  );
+  const fix = useClaudeCodeFix(claudeCodeNeed(problem, client), testId, at);
   if (problem === "missing") {
     return {
       before: {
@@ -27,5 +22,5 @@ export function useFixFirst(
       words: null,
     };
   }
-  return { before: signIn?.action, words: signIn?.words ?? null };
+  return { before: fix?.action, words: fix?.words ?? null, instead: fix?.instead };
 }

@@ -26,6 +26,7 @@ let stateChangedAt = 0;
 const UNAVAILABLE: ClaudeCodeInstallAvailability = {
   supported: false,
   installed: false,
+  updatable: false,
   cliAgentPresent: false,
   directory: "",
 };
@@ -130,13 +131,13 @@ export function refreshClaudeCodeInstallAvailability(): void {
   refreshAvailability();
 }
 
-export async function startClaudeCodeInstall(): Promise<void> {
+export async function startClaudeCodeInstall(options?: { update: true }): Promise<void> {
   if (useStore.getState().starting) return;
   useStore.setState({ starting: true });
   ensureLoaded();
   const seenBefore = stateEventSeq;
   try {
-    const next = await core.installClaudeCode();
+    const next = await core.installClaudeCode(options);
     applyStateFromCall(seenBefore, next);
   } catch (error: unknown) {
     useAppStore.getState().reportError(error);

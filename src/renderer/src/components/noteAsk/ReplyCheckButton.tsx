@@ -16,7 +16,7 @@ import { useT } from "../../i18n";
 import { itemKey, pressCheck, stopItemCheck } from "../../itemCheck";
 import { dismissReplyCheckProblem, useReplyCheckView } from "../../replyCheck";
 import { useAppStore } from "../../store";
-import { useClaudeCodeSignIn } from "../../useClaudeCodeSignIn";
+import { claudeCodeNeed, useClaudeCodeFix } from "../../useClaudeCodeFix";
 
 export function ReplyCheckButton({
   turnId,
@@ -42,9 +42,9 @@ export function ReplyCheckButton({
   const state = useReplyCheckView({ turnId, mindId, reply, citations, checkDoc });
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
-  const signIn = useClaudeCodeSignIn(
-    state?.run?.problem === "signed-out" && state.run.pairing?.client === "claude-code",
-    "reply-check-sign-in",
+  const fix = useClaudeCodeFix(
+    claudeCodeNeed(state?.run?.problem, state?.run?.pairing?.client),
+    "reply-check",
   );
 
   if (!state) return null;
@@ -92,9 +92,10 @@ export function ReplyCheckButton({
   };
 
   const problemOf = (text: string): CardProblem => ({
-    text: signIn?.words ?? text,
-    action: signIn?.action
-      ? signIn.action
+    text: fix?.words ?? text,
+    ...(fix?.action && fix.instead && { before: fix.action }),
+    action: fix?.action
+      ? (fix.instead ?? fix.action)
       : run?.problem === "unavailable"
         ? {
             label: t("agents.ownCheck.openSettings"),

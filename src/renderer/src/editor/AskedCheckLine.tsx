@@ -127,18 +127,24 @@ export function AskedCheckLine({
         }
       : fixFirst.before;
   const orgOff = problem === "org-plan-off";
-  const again = !orgOff && !sharedText && (
-    <LineAction
-      action={{
-        label: byLink
-          ? t("agents.ask.action", { agent: agent.name })
-          : problem !== undefined && TRIES_AGAIN.has(problem)
-            ? t("agents.asked.tryAgain")
-            : t(background ? "agents.asked.checkAgain" : "agents.asked.again"),
-        testId: "checks-asked-line-ask",
-        onClick: () => void ask(agent),
-      }}
-    />
+  const again = fixFirst.instead ? (
+    <LineAction action={fixFirst.instead} />
+  ) : (
+    fixFirst.instead !== null &&
+    !orgOff &&
+    !sharedText && (
+      <LineAction
+        action={{
+          label: byLink
+            ? t("agents.ask.action", { agent: agent.name })
+            : problem !== undefined && TRIES_AGAIN.has(problem)
+              ? t("agents.asked.tryAgain")
+              : t(background ? "agents.asked.checkAgain" : "agents.asked.again"),
+          testId: "checks-asked-line-ask",
+          onClick: () => void ask(agent),
+        }}
+      />
+    )
   );
   const others = [...can, ...byApp];
   return (

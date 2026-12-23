@@ -6,7 +6,7 @@ import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
-import { type ClaudeCodeSignIn, useClaudeCodeSignIn } from "../useClaudeCodeSignIn";
+import { type ClaudeCodeFix, claudeCodeNeed, useClaudeCodeFix } from "../useClaudeCodeFix";
 import { measureCardRoom, scrollsWhole } from "./claimCardRoom";
 import { setOwnAiClaimProblem, useOwnAiClaimProblems } from "./followClaimCheck";
 
@@ -116,11 +116,11 @@ export function ClaimOwnAiStatus({
   const t = useT();
   const problem = useOwnAiClaimProblems((state) => (mindId ? state.byMind[mindId] : undefined));
   const openSettings = useAppStore((state) => state.openSettings);
-  const signIn = useClaudeCodeSignIn(
+  const fix = useClaudeCodeFix(
     mindId && problem
-      ? problem.problem === "signed-out" && problem.pairing.client === "claude-code"
-      : markReason === "signed-out" && (!markAgent || markAgent === "Claude Code"),
-    "claim-sign-in",
+      ? claudeCodeNeed(problem.problem, problem.pairing.client)
+      : claudeCodeNeed(markReason, markAgent && markAgent !== "Claude Code" ? null : "claude-code"),
+    "claim",
   );
 
   useEffect(() => {
@@ -146,12 +146,12 @@ export function ClaimOwnAiStatus({
     const openSettingsAction = SETTINGS_PROBLEMS.has(problem.problem);
     const byLinkOnly = BY_LINK_PROBLEMS.has(problem.problem);
     const byLink = byLinkOnly || problem.problem === "too-old";
-    const showRetry = !openSettingsAction && !byLinkOnly;
+    const showRetry = !openSettingsAction && !byLinkOnly && fix?.instead === undefined;
     return (
       <div data-testid="claim-own-ai-problem" role="status" className="claim-card-problem">
-        <p>{signIn?.words ?? text}</p>
+        <p>{fix?.words ?? text}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <SignInButton signIn={signIn} />
+          <FixButtons fix={fix} />
           {openSettingsAction && (
             <button
               type="button"
@@ -170,7 +170,7 @@ export function ClaimOwnAiStatus({
             <button
               type="button"
               data-testid="claim-ask-agent"
-              className={buttonStyle("primary", "sm")}
+              className={buttonStyle(fix?.action ? "secondary" : "primary", "sm")}
               onClick={() => {
                 setOwnAiClaimProblem(mindId, null);
                 onClose();
@@ -184,7 +184,7 @@ export function ClaimOwnAiStatus({
             <button
               type="button"
               data-testid="claim-own-ai-retry"
-              className={buttonStyle(signIn?.action || byLink ? "secondary" : "primary", "sm")}
+              className={buttonStyle(fix?.action || byLink ? "secondary" : "primary", "sm")}
               onClick={() => {
                 setOwnAiClaimProblem(mindId, null);
                 onRetry();
@@ -214,27 +214,30 @@ export function ClaimOwnAiStatus({
       </div>
     );
   }
-  if (signIn) {
+  if (fix) {
     return (
       <div role="status" className="flex flex-wrap items-center gap-2">
-        {signIn.words && <p>{signIn.words}</p>}
-        <SignInButton signIn={signIn} />
+        {fix.words && <p>{fix.words}</p>}
+        <FixButtons fix={fix} />
       </div>
     );
   }
   return null;
 }
 
-function SignInButton({ signIn }: { signIn: ClaudeCodeSignIn | null }) {
-  if (!signIn?.action) return null;
-  return (
-    <button
-      type="button"
-      data-testid={signIn.action.testId}
-      className={buttonStyle("primary", "sm")}
-      onClick={signIn.action.onClick}
-    >
-      {signIn.action.label}
-    </button>
+function FixButtons({ fix }: { fix: ClaudeCodeFix | null }) {
+  return [fix?.action, fix?.instead].map(
+    (action, at) =>
+      action && (
+        <button
+          key={action.testId}
+          type="button"
+          data-testid={action.testId}
+          className={buttonStyle(at === 0 ? "primary" : "secondary", "sm")}
+          onClick={action.onClick}
+        >
+          {action.label}
+        </button>
+      ),
   );
 }

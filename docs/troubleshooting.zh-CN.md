@@ -8,12 +8,7 @@
 
 测试版尚未在所有平台完成签名（见 [代码签名政策](code-signing-policy.md)）。
 
-- **macOS 提示无法验证 IncarnaMind：** 先打开一次并点击**完成**，然后前往**系统设置 › 隐私与安全性**，点击**仍要打开**。再次出现提示时同样确认打开。也可以在终端中清除隔离属性：
-
-```sh
-xattr -dr com.apple.quarantine /Applications/IncarnaMind.app
-```
-
+- **macOS 提示无法验证 IncarnaMind：** 先打开一次并点击**完成**，然后前往**系统设置 › 隐私与安全性**，点击**仍要打开**。再次出现提示时同样确认打开。
 - **Windows 提示“Windows 已保护你的电脑”：** 点击**更多信息**，再点击**仍要运行**。
 - **Linux 提示未在沙盒中运行：** 改用 .deb 安装包，或参考 [在 Linux 上重新开启沙盒](linux-sandbox.md)。
 
