@@ -195,3 +195,20 @@ export function usePruneSelection(): void {
       );
   }, [documents, minds, folders]);
 }
+
+/** Lets go of what a surface no longer lists once it shows another `place`, such as another Folder. */
+export function useSelectionWithin(
+  surface: SelectSurface,
+  shown: readonly { ref: ObjectRef }[],
+  place: unknown,
+): void {
+  const at = useRef(place);
+  useEffect(() => {
+    if (at.current === place) return;
+    at.current = place;
+    const state = useSelection.getState();
+    if (state.surface !== surface || state.items.length === 0) return;
+    const listed = new Set(shown.map((each) => refKey(each.ref)));
+    state.keepOnly((ref) => listed.has(refKey(ref)));
+  }, [surface, shown, place]);
+}

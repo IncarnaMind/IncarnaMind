@@ -33,6 +33,12 @@ export function searchTerms(query: string): string[][] {
  */
 export const termQuery = (term: readonly string[]) => `"${term.join(" ").replaceAll('"', '""')}" *`;
 
+/** The query's words as they were typed, one after another; null for a single word, which `searchTerms` finds. */
+export function phraseTerm(query: string): string[] | null {
+  const words = keywordText(query).split(" ").filter(Boolean).map(withoutAccents);
+  return words.length > 1 ? words : null;
+}
+
 interface Token {
   word: string;
   start: number;
