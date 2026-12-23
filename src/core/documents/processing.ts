@@ -119,7 +119,8 @@ import type { PictureProblem } from "./web/pictures";
  * its columns' ones, and names what the outer level of its categories covers).
  * 39: #5023 (a PDF's running header is no longer read into the headings of a
  * table that goes on under it). 40: #5023 (a Word file's paragraph is read with the number Word
- * draws before it, and a radical a Mac font draws as an ideograph is read as that one).
+ * draws before it; a radical a Mac font draws as an ideograph is read as that one, and #3702 a PDF
+ * line set apart from the next by more than from its other lines keeps its break).
  */
 export const PROCESSING_VERSION = 40;
 
