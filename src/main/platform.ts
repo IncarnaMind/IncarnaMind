@@ -25,13 +25,13 @@ import {
   type Transcriber,
   type UsageDataSender,
 } from "../core";
+import type { SystemCalendar } from "../core/adapters";
 import type {
   ClaudeCodeAdapterInstallResult,
   ClaudeCodeAuthCheck,
   ClaudeCodeInstaller,
   ClaudeCodeSignInResult,
-  SystemCalendar,
-} from "../core/adapters";
+} from "../core/agents/claudeCodeInstaller";
 import { runAnalysis } from "../core/analysis";
 import type { AgentToolName, SandboxProblem } from "../core/api";
 import { calendarStandIns, GOOGLE_CALENDAR, MICROSOFT_CALENDAR } from "../core/calendars/endpoints";
