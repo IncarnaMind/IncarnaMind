@@ -188,6 +188,18 @@ describe("The Output location", () => {
     expect(asked).toEqual([]);
   });
 
+  // protects=a Word file saved without naming how AI text is marked, as a checked file's own export is, leaves the choice unmade, so the next Note's file still marks AI text; fails_when=the save stores "leave" as the User's choice, or an export that names the marking no longer keeps it
+  test("a Word file that doesn't name the marking of AI text leaves that choice as it was", async () => {
+    const { core, mind } = await setUp();
+    const marking = async () => (await core.getSettings()).user.exportOptions.docx.markAiText;
+
+    await core.saveMindExport(mind.id, { format: "docx", commentFailedChecks: true });
+    expect(await marking()).toBeNull();
+
+    await core.saveMindExport(mind.id, { format: "docx", markAiText: true });
+    expect(await marking()).toBe("mark");
+  });
+
   test("two first saves at once both go to the default under their own names, without asking", async () => {
     const { core, save, suggested } = await setUp();
     const asked = questionsAsked(core);

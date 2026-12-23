@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { part, unzip } from "../tests/helpers/docx";
@@ -91,6 +91,22 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await expect(result.getByTestId("export-unmarked")).toHaveCount(0);
   const word = unzip(await readFile(join(out, "Memo.docx")));
   expect(part(word, "word/comments.xml")).toContain("Contradicted: ");
+
+  // Change leaves them out of that same file, and Undo puts them back.
+  const saved = async () => unzip(await readFile(join(out, "Memo.docx")));
+  const change = result.getByTestId("export-change");
+  await pointAndClick(window, change);
+  await expect(change.getByTestId("export-comments-question")).toBeVisible();
+  await capture(window, "export-change-own-comments");
+  await pointAndClick(window, change.getByTestId("export-comments-leave"));
+  await expect(result.getByTestId("export-unmarked")).toHaveText(
+    "1 Contradicted sentence went out unmarked · Export options…",
+  );
+  expect((await saved()).has("word/comments.xml")).toBe(false);
+  expect(await readdir(out)).toEqual(["Memo.docx"]);
+  await pointAndClick(window, window.getByTestId("undo-action"));
+  await expect(comments).toHaveText("1 check comment");
+  expect(part(await saved(), "word/comments.xml")).toContain("Contradicted: ");
 
   await setLanguage(window, "zh-CN");
   await expect(comments).toHaveText("1 条核对批注");
