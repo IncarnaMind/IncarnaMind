@@ -18,6 +18,12 @@ test.each([
   "Signed by: ",
   "(Seal)",
   "Purchase order number: ________",
+  "Name: ____ ____ ____",
+  "Name: _ _ _ _",
+  "甲方（盖章） 乙方（盖章）",
+  "甲方（盖章）：________ 乙方（盖章）：________",
+  "Tenant: ______________________________",
+  "______________________________",
   "This page intentionally left blank.",
 ])("%s says nothing", (line) => expect(isLeftBlank(line)).toBe(true));
 
@@ -39,12 +45,42 @@ test.each([
   "This agreement was signed on ____.",
   "The deposit of £4,000 is due on: ____",
   "Penalty: none",
+  "The rent has been paid: ____",
+  "No injuries were reported: ____",
+  "本次检查未发现安全隐患：____",
+  "租金已付清：____",
+  "Tenant: ______________________________ Ltd",
+  "____ 5",
+  "Name: _",
+  ": ____",
+  ",",
   "",
 ])("%s is asked", (line) => expect(isLeftBlank(line)).toBe(false));
 
-test("a long line is told in time", () => {
-  const long = `${"甲方、乙方（".repeat(30)}：____`;
-  const from = performance.now();
-  for (let at = 0; at < 200; at++) isLeftBlank(long.slice(0, 200));
-  expect(performance.now() - from).toBeLessThan(500);
+const upTo200 = (start: string, piece: string, end: string) =>
+  start + piece.repeat(Math.floor((200 - start.length - end.length) / piece.length)) + end;
+
+test.each([
+  ["one run of underscores", upTo200("Name: ", "_", " 5")],
+  ["one run with nothing before it", upTo200("", "_", "x")],
+  ["runs with single spaces between them", upTo200("Name: ", "____ ", "5")],
+  ["runs with a full stop after them", upTo200("", "__________ ", "。")],
+  ["full-width runs", upTo200("姓名：", "＿＿　", "5")],
+  ["runs and spaces of every kind", upTo200("姓名：", "_ ＿　", "5")],
+  ["runs in empty dates", upTo200("日期：", "__ 年 __ 月 __ 日 ", "5")],
+  ["empty dates cut short", upTo200("日期：", "  年  月 ", "5")],
+  ["labels between the runs", upTo200("", "Name: ____ ", "5")],
+  ["labels and seals between the runs", upTo200("", "甲方（盖章）：__ 日期： 年 月 日 ", "5")],
+  ["seals with spaces between them", upTo200("", "（盖章） ", "5")],
+  ["labels never closed", upTo200("", "甲方、乙方（", "：____")],
+  ["spaces", upTo200("Name:", " ", "5")],
+])("a line of 200 characters that fails at its end is told at once: %s", (_name, line) => {
+  expect(line.length).toBeGreaterThan(170);
+  expect(isLeftBlank(line)).toBe(false);
+  const times = Array.from({ length: 20 }, () => {
+    const from = performance.now();
+    isLeftBlank(line);
+    return performance.now() - from;
+  });
+  expect(Math.min(...times)).toBeLessThan(5);
 });
