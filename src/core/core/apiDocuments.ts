@@ -1,9 +1,11 @@
 import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { silentLogger } from "../activityLog";
 import type { AddDocumentsResult } from "../api";
 import { parseListOptions } from "../documents";
 import { pdfIsLocked, pdfOpensWith } from "../documents/extract";
+import { createScannersText } from "../documents/scannersText";
 import { wallKey } from "../documents/web";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { safeFileName, writeNewFile } from "../fileNames";
@@ -39,10 +41,12 @@ export function apiDocuments(
   | "readCitedPage"
   | "readScannedText"
   | "readScannedQuote"
+  | "isScannersText"
   | "readableQuote"
   | "resolveVaultLinks"
 > {
   const {
+    adapters,
     addDocuments,
     citedPages,
     dataDir,
@@ -65,6 +69,12 @@ export function apiDocuments(
     walledFolderId,
     webPages,
   } = ctx;
+  const isScannersText = createScannersText({
+    filePath: (documentId) => documents.filePath(documentId),
+    password: (documentId) => pdfPasswords.of(documentId),
+    readScannedQuote: (input) => documents.readScannedQuote(input),
+    log: adapters.log ?? silentLogger,
+  });
   return {
     addDocuments,
     saveWebPage: async (input) => {
@@ -222,6 +232,7 @@ export function apiDocuments(
     },
     readScannedText: async (id) => documents.readScannedText(id),
     readScannedQuote: async (input) => documents.readScannedQuote(parseQuoted(input)),
+    isScannersText: async (input) => isScannersText(parseQuoted(input)),
     readableQuote: async (input) => documents.readableQuote(parseQuoted(input), true),
     resolveVaultLinks: async (id, requests) =>
       documents.resolveVaultLinks(parseDocumentId(id), requests),

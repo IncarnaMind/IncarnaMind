@@ -2435,6 +2435,7 @@ export function ClaimCard({
             documents={documents}
             testId="claim-source"
             lineTestId="claim-where"
+            openPage={openEvidence}
             extras={[
               resting && openEvidence && (
                 <QuoteLink key="open" testId="claim-open-place" onClick={openEvidence}>

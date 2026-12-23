@@ -182,6 +182,11 @@ export interface DocumentsCoreApi {
    */
   readScannedQuote(input: ScannedQuoteInput): Promise<ScannedQuote | null>;
   /**
+   * Whether a Citation's quote is text a scanner laid, unseen, behind the page's picture (#5038):
+   * a PDF's own text, which may not say what the page shows. False when its file can't be read.
+   */
+  isScannersText(input: ScannedQuoteInput): Promise<boolean>;
+  /**
    * A Citation's quote as its Document's text reads it (#905): a word a PDF split at a line end
    * whole again, and a quote that stops at one run to the end of its word. The line breaks the
    * Document's viewer shows as its own (a text file's lines, a transcript's turns) stay (#3587).
@@ -653,6 +658,7 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   readCitedPage: true,
   readScannedText: true,
   readScannedQuote: true,
+  isScannersText: true,
   readableQuote: true,
   resolveVaultLinks: true,
   getTextRecognitionModel: true,
