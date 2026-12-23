@@ -192,6 +192,7 @@ describe.each(["en", "zh-CN"] as const)("a PDF's pages in its check, %s", (langu
     expect(verificationOf(pictured.check.doc)?.unread).toEqual({
       pages: [],
       pictures: [{ page: 1, words: "" }],
+      places: [],
     });
     const other = await viewOf(core, pictured.document, coast.id);
     expect(other.health.unreadPlaces).toEqual([]);

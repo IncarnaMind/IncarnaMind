@@ -46,6 +46,7 @@ import { countSentence, countTable, type NoteHealth } from "../../../shared/note
 import { isLabelAlone } from "../../../shared/rowResults";
 import { onlyNamesItsTable } from "../../../shared/sentences";
 import { withRecuts } from "../../../shared/skippedRecuts";
+import { leavesCheckShort } from "../../../shared/unreadKinds";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
 import { changeOf } from "../../../shared/wordChanges";
@@ -620,7 +621,7 @@ export function healthSummary(
   // A supported sentence counts as done: finding a Citation for it is the check's job (#2831).
   const left = summary.look.claims + summary.toCheck + summary.notYetCited;
   if (left > 0) return { kind: "left", summary };
-  return unread > 0 || health.unreadPlaces?.length ? null : { kind: "all" };
+  return unread > 0 || health.unreadPlaces?.some(leavesCheckShort) ? null : { kind: "all" };
 }
 
 /**

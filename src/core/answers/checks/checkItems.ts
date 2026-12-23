@@ -94,7 +94,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       });
       if (!made.ok) return { kind: "refused", made: publicFileCheckMade(made) };
       targetId = made.targetId;
-    }
+    } else await options.refreshUnread(targetId, hash);
     fileChecks.used(targetId);
     const start = await checkWhole(targetId, input, pairingId, stop);
     return hash === shownHash ? start : { ...start, contentHash: hash };

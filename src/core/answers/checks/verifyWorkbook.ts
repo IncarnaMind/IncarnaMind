@@ -33,7 +33,7 @@ import { cellsIn, placeKey, recalculate, type WorkbookEngine } from "../../workb
 import type { Scalar } from "../../workbooks/values";
 import { workedText } from "../../workbooks/worked";
 import type { NodeJSON } from "../blocks";
-import { findHeaderRowIndex, isTyped } from "./workbookHeaderRow";
+import { findHeaderRowIndex, isTyped, isWorkedOut } from "./workbookHeaderRow";
 
 /** What a sheet or range holds, counted from occupied cells alone without building table nodes. */
 export interface SheetCounts {
@@ -82,7 +82,7 @@ export function sheetCounts(sheet: WorkbookSheet, range: CellRange | null): Shee
     const offset = hasLeadingEmpty ? 1 : 0;
     for (const cell of cells) {
       const trimmed = cell.shown.trim();
-      const cellFormula = cell.formula !== null;
+      const cellFormula = isWorkedOut(cell);
       const cellTyped = isTyped(cell);
       if (cellFormula) rowFormulas++;
       else if (cellTyped) rowTyped++;
@@ -257,7 +257,7 @@ export function sheetText(
         const cell = rowMap?.get(column);
         return {
           text: cellText(cell, worked).trim(),
-          isFormula: cell?.formula !== null && cell !== undefined,
+          isFormula: cell !== undefined && isWorkedOut(cell),
           isTyped: cell !== undefined && isTyped(cell),
         };
       });
@@ -328,7 +328,7 @@ export function sheetTable(
     columns.forEach((column, index) => {
       const cell = cells.get(column);
       if (!cell) return;
-      if (cell.formula !== null) {
+      if (isWorkedOut(cell)) {
         formulas++;
         formulaColumns.push(index);
       } else if (isTyped(cell)) {

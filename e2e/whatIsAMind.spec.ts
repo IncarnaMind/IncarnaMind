@@ -19,8 +19,8 @@ import {
  */
 
 const SENTENCE = {
-  en: "A note: write here and ask your Documents, every quote checked.",
-  "zh-CN": "笔记：在这里写作、向文档提问，每条引文都会核对。",
+  en: "A note: write here, ask your Documents, and check it against them.",
+  "zh-CN": "笔记：在这里写作、向文档提问，再对照文档核对。",
 } as const;
 const TOOLTIP = {
   en: "New note: write and ask your AI",

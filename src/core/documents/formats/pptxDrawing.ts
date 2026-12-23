@@ -47,6 +47,7 @@ import {
   type Shadow,
   type Theme,
 } from "./drawingml";
+import { diagramParts } from "./drawingText";
 import { ExtractionError } from "./errors";
 import { type ChartData, chartLines, readChart } from "./officeChart";
 import {
@@ -1521,20 +1522,15 @@ async function readDiagram(
   box: Box,
   scope: Scope,
 ): Promise<GroupItem | undefined> {
-  const dataRel = scope.rels.get(relIds.attrs["r:dm"] ?? "");
-  const dataXml = dataRel && (await scope.deck.zip.readText(dataRel.target));
-  const ext = dataXml ? descendants(parseXml(dataXml), "dsp:dataModelExt")[0] : undefined;
-  const drawingRel =
-    (ext?.attrs.relId && scope.rels.get(ext.attrs.relId)) ||
-    [...scope.rels.values()].filter((rel) => rel.type.endsWith("/diagramDrawing"))[0];
-  if (!drawingRel) return undefined;
-  const xml = await scope.deck.zip.readText(drawingRel.target);
+  const { drawing } = await diagramParts(scope.deck.zip, relIds, scope.rels);
+  if (!drawing) return undefined;
+  const xml = await scope.deck.zip.readText(drawing);
   if (!xml) return undefined;
   const tree = descendants(parseXml(xml), "spTree")[0];
-  const drawingRels = await scope.deck.pkg.internalRelationships(drawingRel.target);
+  const drawingRels = await scope.deck.pkg.internalRelationships(drawing);
   const children = await readTree(tree, {
     ...scope,
-    part: drawingRel.target,
+    part: drawing,
     rels: drawingRels,
     addressable: false,
   });

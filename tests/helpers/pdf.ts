@@ -26,9 +26,9 @@ export type PdfDrawing =
   | { rule: readonly [number, number, number, number]; width?: number; gray?: number }
   | { rectangle: readonly [number, number, number, number]; gray?: number };
 
-/** A highlight or sticky note saved in the page's file, as a reader writes it (#327). */
+/** A highlight, a sticky note, a text box or a stamp saved in the page's file, as a reader writes it (#327). */
 export interface PdfMark {
-  subtype: "Highlight" | "Underline" | "Squiggly" | "StrikeOut" | "Text";
+  subtype: "Highlight" | "Underline" | "Squiggly" | "StrikeOut" | "Text" | "FreeText" | "Stamp";
   /** In the page's own coordinates, as /Rect. */
   rect: readonly [number, number, number, number];
   /** The words' own rectangles, eight numbers each, as /QuadPoints. */
@@ -37,6 +37,8 @@ export interface PdfMark {
   title?: string;
   /** As /C: each from 0 to 1. */
   color?: readonly [number, number, number];
+  /** How it is drawn, as a form field's appearance is. */
+  appearance?: string;
 }
 
 export interface PdfPage {
@@ -590,15 +592,15 @@ export function buildPdf(pages: readonly PdfPage[], options: PdfOptions = {}): U
           ? "842 595"
           : "595 842"
         : "612 792";
+    const appearance = (value: string) => {
+      const appearanceId = nextId++;
+      objects[appearanceId] =
+        `<< /Type /XObject /Subtype /Form /BBox [0 0 300 24] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Length ${value.length} >>\nstream\n${value}\nendstream`;
+      return `${appearanceId} 0 R`;
+    };
     const annotations = [
       ...(page.fields ?? []).map((field) => {
         const id = nextId++;
-        const appearance = (value: string) => {
-          const appearanceId = nextId++;
-          objects[appearanceId] =
-            `<< /Type /XObject /Subtype /Form /BBox [0 0 300 24] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Length ${value.length} >>\nstream\n${value}\nendstream`;
-          return `${appearanceId} 0 R`;
-        };
         const normal =
           field.appearance === null
             ? null
@@ -627,6 +629,7 @@ export function buildPdf(pages: readonly PdfPage[], options: PdfOptions = {}): U
           (mark.contents ? ` /Contents (${escapeLatin(mark.contents)})` : "") +
           (mark.title ? ` /T (${escapeLatin(mark.title)})` : "") +
           (mark.color ? ` /C [${mark.color.join(" ")}]` : "") +
+          (mark.appearance ? ` /AP << /N ${appearance(mark.appearance)} >>` : "") +
           " >>";
         return `${id} 0 R`;
       }),

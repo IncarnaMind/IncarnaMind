@@ -3,6 +3,10 @@ import { readWordAtom } from "./wordFiles";
 
 export const UNREAD_KINDS = [
   "page",
+  "hiddenSheet",
+  "sheet",
+  "damagedSheet",
+  "rows",
   "textBox",
   "control",
   "table",
@@ -13,9 +17,20 @@ export const UNREAD_KINDS = [
   "field",
   "footnote",
   "endnote",
+  "cellNote",
 ] as const;
 
 export type UnreadPlaceKind = (typeof UNREAD_KINDS)[number];
+
+export const isUnreadKind = (value: unknown): value is UnreadPlaceKind =>
+  (UNREAD_KINDS as readonly unknown[]).includes(value);
+
+/**
+ * Whether a place leaves a check short of all it was given. A note on a cell is named and doesn't:
+ * most are remarks between colleagues, as a Word file's comments are, which aren't named (#5099).
+ */
+export const leavesCheckShort = ({ kind }: { kind: UnreadPlaceKind }): boolean =>
+  kind !== "cellNote";
 
 /** Fields that show what the writer put in, not a number, a date or a reference Word fills in. */
 const WRITTEN_FIELDS: ReadonlySet<string> = new Set([

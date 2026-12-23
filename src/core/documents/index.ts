@@ -2449,13 +2449,13 @@ export function createDocuments(options: DocumentsOptions) {
                                        AND p.deleted_at IS NULL AND p.text GLOB ?))`,
       [now(), BigInt(HAN_CURRENT_SINCE), HAS_HAN, HAS_HAN],
     );
-    // A workbook with no text to search can still have left sheets unread (#740): one read
-    // before that was recorded is read again, once, unlike a ready workbook above.
+    // A workbook with no text to search can still have left sheets unread (#740), and a deck can
+    // hold all its words in diagrams or equations an older pipeline passed over (#5099).
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
-       WHERE deleted_at IS NULL AND kind = 'xlsx' AND status = 'no-text'
-         AND processing_version < ?`,
-      [now(), BigInt(CURRENT_SINCE.xlsx)],
+       WHERE deleted_at IS NULL AND kind IN ('pptx', 'xlsx') AND status = 'no-text'
+         AND processing_version < json_extract(?, '$.' || kind)`,
+      [now(), JSON.stringify(CURRENT_SINCE)],
     );
     // A file that failed as unreadable may be another kind than its name says, or a text in an
     // encoding an older pipeline refused (#4032): read once more, to say which.

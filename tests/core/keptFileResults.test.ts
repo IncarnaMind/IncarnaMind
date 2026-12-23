@@ -1168,6 +1168,32 @@ describe("results a checked file keeps (#4972)", () => {
     60_000,
   );
 
+  // protects=#5099: a slide an update reads more lines of keeps the results of its other lines, and only the new line waits; one whose line reads otherwise is asked about again; fails_when=an update that reads a slide's SmartArt or equation drops the results beside it, or the new line passes as checked
+  test.each([
+    ["en", ["Kestrel ran 100.", "Heron ran 77."], "Teal ran 14."],
+    ["zh", ["红隼号跑了 100 次。", "苍鹭号跑了 77 次。"], "水鸭号跑了 14 次。"],
+  ] as const)(
+    "a slide that only gains a line, %s",
+    async (_, [first, last], added) => {
+      const slide = (...lines: string[]) => plainDeck([{ lines }]);
+      await begin("Plan.pptx", slide(first, last));
+      const [before, { ids }] = [await resultsOf("Plan.pptx"), await shownIn("Plan.pptx")];
+      expect(ids).toHaveLength(2);
+
+      parts = [];
+      await readBetter("Plan.pptx", slide(first, added, last));
+      expect(parts).toEqual([]);
+      expect(await resultsOf("Plan.pptx")).toEqual(before);
+      expect(await shownIn("Plan.pptx")).toEqual({ ids, readOtherwise: 0 });
+      expect((await stateOf("Plan.pptx"))[0]).toBe("partly");
+      expect(await check("Plan.pptx")).toEqual([added]);
+
+      await readBetter("Plan.pptx", slide(first, added, last.replace("77", "78")));
+      expect((await shownIn("Plan.pptx")).ids).toEqual([]);
+    },
+    60_000,
+  );
+
   // protects=#5047: a file read again that reads the same is left as it was, its results, what no check could settle and what was left out; fails_when=an update gives the User something to check again
   test("a Word file read again that reads the same has nothing to check again", async () => {
     const file = word(["Kestrel", 100], ["Heron", 77]);
