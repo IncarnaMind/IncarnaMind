@@ -219,22 +219,6 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
       );
       expect(prompts[0] ?? "").toContain("around the selection");
 
-      // By legacy top-level list blockId (backward compatibility for selections stored before #4921):
-      const a1 = await core.askInNote({
-        mindId: mind.id,
-        pairingId: pairing.id,
-        words: "Tighten these items",
-        selection: [{ blockId: "late-list-id", before: "", after: "" }],
-      });
-      if (a1.kind !== "started") throw new Error("expected started");
-      await waitEnd(a1.turnId);
-      const p1 = extractPreloadedNote(prompts[1] ?? "");
-      expect(p1?.markdown ?? "").toContain("First late selected list item about drydock schedule.");
-      expect(p1?.markdown ?? "").toContain(
-        "Second late selected list item about crane inspection.",
-      );
-      expect(prompts[1] ?? "").toContain("around the selection");
-
       // By multi-item quote across list items (when selection blockIds are absent):
       const a2 = await core.askInNote({
         mindId: mind.id,
@@ -245,12 +229,12 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
       });
       if (a2.kind !== "started") throw new Error("expected started");
       await waitEnd(a2.turnId);
-      const p2 = extractPreloadedNote(prompts[2] ?? "");
+      const p2 = extractPreloadedNote(prompts[1] ?? "");
       expect(p2?.markdown ?? "").toContain("First late selected list item about drydock schedule.");
       expect(p2?.markdown ?? "").toContain(
         "Second late selected list item about crane inspection.",
       );
-      expect(prompts[2] ?? "").toContain("around the selection");
+      expect(prompts[1] ?? "").toContain("around the selection");
     } finally {
       core.close();
     }
@@ -730,7 +714,7 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
   });
 
   // Regression 1: selecting an item deep inside a >12k-char list, blockquote, or task list centers on that item.
-  it("centers a long list, blockquote, or task list on the selected item for both real selectedForRequest and legacy container ids", async () => {
+  it("centers a long list, blockquote, or task list on the selected item", async () => {
     const schema = getSchema(noteExtensions());
     const selectInBlock = (content: JSONContent[], blockId: string, needle: string) => {
       const doc = schema.nodeFromJSON({ type: "doc", content });
@@ -763,18 +747,14 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
 
       const cases: {
         title: string;
-        containerId: string;
         targetId: string;
         targetNeedle: string;
         content: JSONContent[];
-        beforePrefix: string;
-        afterSuffix: string;
       }[] = [
         (() => {
           const items = Array.from({ length: 200 }, (_, i) => `List item ${i + 1}: ${pad}`);
           return {
             title: "200-item list",
-            containerId: "long-bullet-list",
             targetId: "bl-item-149",
             targetNeedle: "List item 150:",
             content: [
@@ -793,15 +773,12 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
                 })),
               },
             ],
-            beforePrefix: items.slice(0, 149).join(" "),
-            afterSuffix: items.slice(150).join(" "),
           };
         })(),
         (() => {
           const paras = Array.from({ length: 150 }, (_, i) => `Quoted clause ${i + 1}: ${pad}`);
           return {
             title: "150-paragraph quote",
-            containerId: "long-blockquote",
             targetId: "bq-p-109",
             targetNeedle: "Quoted clause 110:",
             content: [
@@ -815,15 +792,12 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
                 })),
               },
             ],
-            beforePrefix: paras.slice(0, 109).join(" "),
-            afterSuffix: paras.slice(110).join(" "),
           };
         })(),
         (() => {
           const tasks = Array.from({ length: 150 }, (_, i) => `Task step ${i + 1}: ${pad}`);
           return {
             title: "150-item task list",
-            containerId: "long-task-list",
             targetId: "tl-item-109",
             targetNeedle: "Task step 110:",
             content: [
@@ -843,8 +817,6 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
                 })),
               },
             ],
-            beforePrefix: tasks.slice(0, 109).join(" "),
-            afterSuffix: tasks.slice(110).join(" "),
           };
         })(),
       ];
@@ -875,50 +847,6 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
         expect(realPreloaded?.markdown ?? "", `${each.title} real`).toContain(each.targetNeedle);
         expect(realPreloaded?.markdown ?? "", `${each.title} real`).not.toContain("¶1 ");
         expect(realPrompt, `${each.title} real`).toContain("around the selection");
-
-        // Legacy stored request: top-level container blockId with quote.
-        const aLegacyQuote = await core.askInNote({
-          mindId: mind.id,
-          pairingId: pairing.id,
-          words: "Tighten legacy quoted item",
-          quote: each.targetNeedle,
-          selection: [
-            { blockId: each.containerId, before: each.beforePrefix, after: each.afterSuffix },
-          ],
-        });
-        expect(aLegacyQuote.kind).toBe("started");
-        if (aLegacyQuote.kind !== "started") throw new Error("expected started");
-        await waitEnd(aLegacyQuote.turnId);
-        const legacyQuotePrompt = prompts.at(-1) ?? "";
-        const legacyQuotePreloaded = extractPreloadedNote(legacyQuotePrompt);
-        expect(legacyQuotePreloaded?.markdown ?? "", `${each.title} legacy quote`).toContain(
-          each.targetNeedle,
-        );
-        expect(legacyQuotePreloaded?.markdown ?? "", `${each.title} legacy quote`).not.toContain(
-          "¶1 ",
-        );
-
-        // Legacy stored request: top-level container blockId with before/after words only (no quote).
-        const aLegacyContext = await core.askInNote({
-          mindId: mind.id,
-          pairingId: pairing.id,
-          words: "Tighten legacy context item",
-          selection: [
-            { blockId: each.containerId, before: each.beforePrefix, after: each.afterSuffix },
-          ],
-        });
-        expect(aLegacyContext.kind).toBe("started");
-        if (aLegacyContext.kind !== "started") throw new Error("expected started");
-        await waitEnd(aLegacyContext.turnId);
-        const legacyCtxPrompt = prompts.at(-1) ?? "";
-        const legacyCtxPreloaded = extractPreloadedNote(legacyCtxPrompt);
-        expect(legacyCtxPreloaded?.markdown ?? "", `${each.title} legacy before/after`).toContain(
-          each.targetNeedle,
-        );
-        expect(
-          legacyCtxPreloaded?.markdown ?? "",
-          `${each.title} legacy before/after`,
-        ).not.toContain("¶1 ");
       }
     } finally {
       core.close();
@@ -1679,14 +1607,14 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
       },
     });
     settledState.prepare("m1");
-    expect(settledState.deliver(true, "t1")?.newlyRecorded).toBe(true);
+    settledState.deliver(true, "t1");
     settledVersion = "s2";
-    const afterSettled = settledState.deliver(true, "t2");
-    expect(afterSettled?.newlyRecorded).toBe(true);
+    settledState.deliver(true, "t2");
     expect(recordedSettled).toEqual(["s1", "s2"]);
 
     // Guard 2: prompt.json changes (kept text changes) while note.version, settled.version, prompt.kind, hasKept (true), and cited stay identical.
     let keptText = "Notice A";
+    let toldTimes = 0;
     const jsonState = createPreloadNoteState({
       pairingId: "p1",
       clipSummary: (t) => t,
@@ -1701,7 +1629,10 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
         kept: keptText,
       }),
       isFresh: () => false,
-      recordTold: () => () => undefined,
+      recordTold: () => {
+        toldTimes += 1;
+        return () => undefined;
+      },
       recordDisclosure: () => undefined,
       recordActivity: () => undefined,
       reportError: (e) => {
@@ -1709,11 +1640,11 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
       },
     });
     jsonState.prepare("m1");
-    expect(jsonState.deliver(true, "t1")?.prompt.json).toContain("Notice A");
+    expect(jsonState.deliver(true, "t1")?.json).toContain("Notice A");
     keptText = "Notice B";
     const afterJson = jsonState.deliver(true, "t2");
-    expect(afterJson?.newlyRecorded).toBe(true);
-    expect(afterJson?.prompt.json).toContain("Notice B");
+    expect(toldTimes).toBe(2);
+    expect(afterJson?.json).toContain("Notice B");
 
     // Guard 3: name-only table fallback when tableHeader + row > maxChars but tableName + row <= maxChars.
     const tableName = "¶1 (table, 3 rows)";

@@ -6,20 +6,7 @@ import { type PreloadNoteFocus, windowNamedNote } from "./preloadNoteWindow";
 import type { NamedNote, Settled } from "./proposals";
 import { AgentRefusedError } from "./refusals";
 
-export {
-  type NoteWindow,
-  type PreloadNoteFocus,
-  windowNamedNote,
-} from "./preloadNoteWindow";
-
-export interface PreloadedNoteDelivery {
-  readonly mindId: string;
-  readonly prompt: PreloadedNotePrompt;
-  readonly cited: readonly string[];
-  readonly newlyRecorded: boolean;
-}
-
-export interface PreloadNoteActivity {
+interface PreloadNoteActivity {
   pairingId: string;
   tool: "read_mind";
   summary: string;
@@ -31,7 +18,7 @@ export interface PreloadNoteActivity {
   durationMs: 0;
 }
 
-export interface RenderedNamedNote {
+interface RenderedNamedNote {
   readonly mindId: string;
   readonly title: string;
   readonly note: NamedNote;
@@ -40,14 +27,8 @@ export interface RenderedNamedNote {
   readonly kept?: string;
 }
 
-interface PreparedPreloadedNote {
-  readonly mindId: string;
-  readonly title: string;
-  readonly note: NamedNote;
-  readonly settled: Settled;
-  readonly cited: readonly string[];
+interface PreparedPreloadedNote extends RenderedNamedNote {
   readonly readNumbers: readonly number[] | null;
-  readonly hasKept: boolean;
   readonly prompt: PreloadedNotePrompt;
   delivered: boolean;
 }
@@ -59,7 +40,7 @@ export function createPreloadNoteState(deps: {
   pipeTableAt: (markdown: string, pos: number) => PipeTableSpan | null;
   renderNamed: (mindId: string) => RenderedNamedNote;
   /** Returns whether the last rendered Note is still live and unchanged; throws if reach was lost. */
-  isFresh?: (mindId: string) => boolean;
+  isFresh: (mindId: string) => boolean;
   recordTold: (
     mindId: string,
     note: NamedNote,
@@ -108,17 +89,7 @@ export function createPreloadNoteState(deps: {
             around: windowed.around,
             json,
           };
-    return {
-      mindId,
-      title: rendered.title,
-      note: rendered.note,
-      settled: rendered.settled,
-      cited: rendered.cited,
-      readNumbers: windowed.readNumbers,
-      hasKept: rendered.kept !== undefined,
-      prompt,
-      delivered: false,
-    };
+    return { ...rendered, readNumbers: windowed.readNumbers, prompt, delivered: false };
   };
 
   return {
@@ -127,12 +98,12 @@ export function createPreloadNoteState(deps: {
       prepared = build(mindId, focus);
       return prepared?.prompt ?? null;
     },
-    deliver(record?: boolean, turnId?: string): PreloadedNoteDelivery | null {
+    deliver(record?: boolean, turnId?: string): PreloadedNotePrompt | null {
       const current = prepared;
       if (!current) return null;
       let live: PreparedPreloadedNote;
       try {
-        if (deps.canReadMind() && deps.isFresh?.(current.mindId) === true) {
+        if (deps.canReadMind() && deps.isFresh(current.mindId)) {
           live = current;
         } else {
           const refreshed = build(current.mindId, lastFocus);
@@ -142,7 +113,7 @@ export function createPreloadNoteState(deps: {
             refreshed.settled.version === current.settled.version &&
             refreshed.prompt.kind === current.prompt.kind &&
             refreshed.prompt.json === current.prompt.json &&
-            refreshed.hasKept === current.hasKept &&
+            refreshed.kept === current.kept &&
             refreshed.cited.length === current.cited.length &&
             refreshed.cited.every((id, i) => id === current.cited[i])
               ? current
@@ -153,16 +124,9 @@ export function createPreloadNoteState(deps: {
         if (!(error instanceof AgentRefusedError)) deps.reportError(error);
         return null;
       }
-      if (record !== true || live.delivered) {
-        return {
-          mindId: live.mindId,
-          prompt: live.prompt,
-          cited: live.cited,
-          newlyRecorded: false,
-        };
-      }
+      if (record !== true || live.delivered) return live.prompt;
       const undoTold = deps.recordTold(live.mindId, live.note, live.settled, live.readNumbers);
-      const undoKept = live.hasKept ? (deps.consumeKept?.(live.mindId) ?? null) : null;
+      const undoKept = live.kept !== undefined ? (deps.consumeKept?.(live.mindId) ?? null) : null;
       if (undoTold || undoKept) {
         pendingRollbacks.push({
           ...(turnId !== undefined && { turnId }),
@@ -189,12 +153,7 @@ export function createPreloadNoteState(deps: {
       } catch (error) {
         deps.reportError(error);
       }
-      return {
-        mindId: live.mindId,
-        prompt: live.prompt,
-        cited: live.cited,
-        newlyRecorded: true,
-      };
+      return live.prompt;
     },
     settle(succeeded: boolean, turnId?: string): void {
       if (pendingRollbacks.length === 0) return;
@@ -222,29 +181,13 @@ export function prepareNoteForTurn(input: {
   selection: readonly NoteSelectionBlock[] | null;
   quote: string;
   caret: string;
-  prepare?: (focus?: PreloadNoteFocus) => PreloadedNotePrompt | null;
+  prepare: ((focus: PreloadNoteFocus) => PreloadedNotePrompt | null) | undefined;
 }): PreloadedNotePrompt | undefined {
   if (input.empty || input.wholeNoteCheck || input.hasCheckTask || input.isCheckPurpose) {
     return undefined;
   }
-  return (
-    input.prepare?.({
-      selection: input.selection,
-      quote: input.quote,
-      caret: input.caret,
-    }) ?? undefined
-  );
-}
-
-/** Delivers prepared Note text at prompt delivery (#4852). */
-export function deliverNoteForTurn(
-  prepared: PreloadedNotePrompt | undefined,
-  deliver: ((record?: boolean, turnId?: string) => PreloadedNoteDelivery | null) | undefined,
-  record: boolean | undefined,
-  turnId?: string,
-): PreloadedNotePrompt | undefined {
-  if (!prepared) return undefined;
-  return deliver?.(record, turnId)?.prompt;
+  const { selection, quote, caret } = input;
+  return input.prepare?.({ selection, quote, caret }) ?? undefined;
 }
 
 /** Tracks whether a rendered Y.Doc and its surrounding scope metadata stayed untouched (#4852). */

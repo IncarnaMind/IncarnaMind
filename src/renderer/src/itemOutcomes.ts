@@ -17,6 +17,13 @@ export interface FileSavedAgain {
   why: "held" | "online-only" | "refused";
 }
 
+/** A file as a check names it: with its version only where that isn't the one the Library holds. */
+export const fileItem = (documentId: string, contentHash: string | null) => ({
+  kind: "file" as const,
+  documentId,
+  ...(contentHash !== null && { contentHash }),
+});
+
 /** How the window names an item's check while its target may not exist yet. */
 export const itemKey = (item: CheckItem): string => {
   if (item.kind === "note") return item.mindId;

@@ -55,7 +55,7 @@ export interface LayoutSlice {
   /** Null until loaded. */
   layout: WindowLayout | null;
   /**
-   * Optimistic `sourceBeside` (D76) applied in the same frame as an open/close click before
+   * Optimistic `sourceBeside` applied in the same frame as an open/close click before
    * `core.changeLayout` resolves. Kept if the background save fails; cleared once a later layout
    * confirms or after a restart.
    */

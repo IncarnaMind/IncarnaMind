@@ -74,9 +74,9 @@ export interface ReplyCheckEnd {
 }
 
 /**
- * The words selected in one top-level Block of a Note, for a request typed at its foot (#3627):
- * the Block's plain text before the selection and after it, which a change inside leaves as they
- * were.
+ * The words selected in one named Block of a Note (a list's item, not the list), for a request
+ * typed at its foot (#3627): the Block's plain text before the selection and after it, which a
+ * change inside leaves as they were.
  */
 export interface NoteSelectionBlock {
   blockId: string;

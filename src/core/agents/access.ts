@@ -238,7 +238,7 @@ import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
 import { checkRulesCallbacks, createCheckRulesTracker, type RulesWay } from "./checkRulesPaging";
 import { matchCitationParagraphs } from "./citationAdvice";
 import { citationOf } from "./citationAttributes";
-import { CITATION_TOKEN, citeTag, randomCiteCode } from "./citations";
+import { CITATION_TOKEN, citeTag, randomCiteCode, uncheckedCitation } from "./citations";
 import { cantCheckScanPlaces, recordLandedCitations } from "./citedPlaces";
 import { findReportableInlineTags } from "./codeSpanReports";
 import { conversationFilesAccessFields } from "./conversationFilesPrompt";
@@ -3524,19 +3524,15 @@ export function createAgentAccess(
 
     const unknownHandle = (singleKey: string, raw: string): null => {
       byKey.set(singleKey, null);
-      failedReports.push({
-        cite: clip(raw, 120),
-        check: "unknown",
-        document: null,
-        location: null,
-        quote: null,
-        changed: false,
-        text: t(
-          conversationFiles
-            ? "agents.propose.citationUnknownFilesPath"
-            : "agents.propose.citationUnknownHandle",
-        ),
-      });
+      failedReports.push(
+        uncheckedCitation(clip(raw, 120), {
+          text: t(
+            conversationFiles
+              ? "agents.propose.citationUnknownFilesPath"
+              : "agents.propose.citationUnknownHandle",
+          ),
+        }),
+      );
       return null;
     };
 
@@ -3567,33 +3563,19 @@ export function createAgentAccess(
       if (looked.status === "unknown") {
         byKey.set(singleKey, null);
         if (deferAdvice) {
-          const report: AgentCheckedCitation = {
-            cite: clip(raw, 120),
-            check: "unknown",
-            document: null,
-            location: null,
-            quote: null,
-            changed: false,
+          const report = uncheckedCitation(clip(raw, 120), {
             text: t(
               conversationFiles
                 ? "agents.propose.citationUnknownFilesPath"
                 : "agents.propose.citationUnknownHandle",
             ),
-          };
+          });
           extraReportSources.set(report, { pendingAdvice: { kind: "handle", ref } });
           failedReports.push(report);
           return null;
         }
         const advice = unknownHandleAdvice(pairing, inScope, ref);
-        const report: AgentCheckedCitation = {
-          cite: clip(raw, 120),
-          check: "unknown",
-          document: null,
-          location: null,
-          quote: null,
-          changed: false,
-          text: advice.text,
-        };
+        const report = uncheckedCitation(clip(raw, 120), { text: advice.text });
         if (advice.documentId !== undefined) disclosed.push(advice.documentId);
         failedReports.push(report);
         return null;
@@ -3635,47 +3617,29 @@ export function createAgentAccess(
       if (byKey.has(key)) continue;
       if (conversationFiles) {
         byKey.set(key, null);
-        failedReports.push({
-          cite: clip(tag.raw, 120),
-          check: "unknown",
-          document: null,
-          location: null,
-          quote: null,
-          changed: false,
-          text: t("agents.propose.citationUnknownFilesPath"),
-        });
+        failedReports.push(
+          uncheckedCitation(clip(tag.raw, 120), {
+            text: t("agents.propose.citationUnknownFilesPath"),
+          }),
+        );
         continue;
       }
       if (tag.kind === "malformed") {
         byKey.set(key, null);
         if (deferAdvice) {
-          const report: AgentCheckedCitation = {
-            cite: clip(tag.raw, 120),
-            check: "unknown",
-            document: null,
-            location: null,
-            quote: null,
-            changed: false,
+          const report = uncheckedCitation(clip(tag.raw, 120), {
             text: t(
               conversationFiles
                 ? "agents.propose.citationUnknownFilesPath"
                 : "agents.propose.citationMalformed",
             ),
-          };
+          });
           extraReportSources.set(report, { pendingAdvice: { kind: "malformed", raw: tag.raw } });
           failedReports.push(report);
           continue;
         }
         const advice = malformedTagAdvice(pairing, inScope, liveDocs(), tag.raw, recheckKept);
-        const report: AgentCheckedCitation = {
-          cite: clip(tag.raw, 120),
-          check: "unknown",
-          document: null,
-          location: null,
-          quote: null,
-          changed: false,
-          text: advice.text,
-        };
+        const report = uncheckedCitation(clip(tag.raw, 120), { text: advice.text });
         if (advice.documentId !== undefined) disclosed.push(advice.documentId);
         failedReports.push(report);
         continue;
@@ -3922,14 +3886,7 @@ export function createAgentAccess(
               const allowed =
                 inScope.has(docId) || (!grant && deps.citedOutside(docId) && own.has(docId));
               if (!allowed) {
-                needing.push({
-                  cite: "[kept]",
-                  check: "unknown",
-                  document: null,
-                  location: null,
-                  quote: null,
-                  changed: false,
-                });
+                needing.push(uncheckedCitation("[kept]"));
                 continue;
               }
               checkedDocs.push(docId);
@@ -4026,14 +3983,7 @@ export function createAgentAccess(
             for (const token of citedTokens(version.html)) {
               const kept = deps.citations.find(nowPairing.id, token);
               if (!kept || !usable(inScope, kept.documentId)) {
-                needing.push({
-                  cite: citeTag(token),
-                  check: "unknown",
-                  document: null,
-                  location: null,
-                  quote: null,
-                  changed: false,
-                });
+                needing.push(uncheckedCitation(citeTag(token)));
                 continue;
               }
               checkedDocs.push(kept.documentId);
@@ -4124,15 +4074,7 @@ export function createAgentAccess(
                 }
               : unknownTokenAdvice(pairing, inScope, live, token, recheckKept);
             if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
-            citations.push({
-              cite: citeTag(token),
-              check: "unknown",
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-              text: advice.text,
-            });
+            citations.push(uncheckedCitation(citeTag(token), { text: advice.text }));
             continue;
           }
           checkedDocs.push(kept.documentId);
@@ -4168,15 +4110,7 @@ export function createAgentAccess(
           if (resolved.status === "unknown") {
             const advice = unknownHandleAdvice(pairing, inScope, ref);
             if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
-            citations.push({
-              cite: raw,
-              check: "unknown",
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-              text: advice.text,
-            });
+            citations.push(uncheckedCitation(raw, { text: advice.text }));
             return false;
           }
           if (resolved.status === "changed") {
@@ -4195,14 +4129,7 @@ export function createAgentAccess(
             return false;
           }
           if (!resolved.citation || !resolved.passage) {
-            citations.push({
-              cite: raw,
-              check: "unknown",
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-            });
+            citations.push(uncheckedCitation(raw));
             return false;
           }
           checkedDocs.push(resolved.passage.documentId);
@@ -4233,15 +4160,11 @@ export function createAgentAccess(
             }
           } else if (tag.kind === "malformed" && tag.raw.startsWith("[:") && !seen.has(tag.raw)) {
             seen.add(tag.raw);
-            citations.push({
-              cite: clip(tag.raw, 120),
-              check: "unknown",
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-              text: t("agents.propose.citationMalformed"),
-            });
+            citations.push(
+              uncheckedCitation(clip(tag.raw, 120), {
+                text: t("agents.propose.citationMalformed"),
+              }),
+            );
           }
         }
         const draftForUncited =

@@ -88,7 +88,7 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
   const formatting = useMindFormatting(mindId);
   const styleName = useStyleLabel(formatting?.style, formatting?.formatted?.unavailable === true);
   const { shown, more } = exportChoices(last);
-  // Where the note stands (D266), read only while its menu is open.
+  // Where the note stands, read only while its menu is open.
   const mind = useAppStore((state) => state.minds.find((each) => each.id === mindId) ?? null);
   const states = useMindNoteStates(menu.open && mind ? [mind] : []);
   const reading = states.get(mindId);
@@ -111,7 +111,7 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
   const running =
     useChecks((state) => state.running[mindId] !== undefined) ||
     (askedCheck?.asked.background === true && askedCheck.asked.state === "working");
-  // The state's own line, never a block on the export (D266): a run in flight opens the card at
+  // The state's own line, never a block on the export: a run in flight opens the card at
   // its progress, not checked starts a Check, and needs a look or not yet cited opens the card at
   // its rows.
   const said = exportStateLine(noteState, toCheck, t, language);
@@ -220,7 +220,7 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
               <Fragment key={format}>
                 {formatItem(format, index === 0 ? shortcutLabel("mind.export") : undefined)}
                 {format === "docx" && stateLine !== null && (
-                  // Under Word, one entry for the note's state; it never blocks the export (D266).
+                  // Under Word, one entry for the note's state; it never blocks the export.
                   <button
                     type="button"
                     role="menuitem"

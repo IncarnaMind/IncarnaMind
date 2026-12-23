@@ -162,7 +162,6 @@ export interface NamedParagraph {
   /** "¶3"; the Note's title line, when it has one, is "¶0" (#3371). */
   name: string;
   blockId: string;
-  containerId?: string;
   /** Its text as the agent reads it: a kind's marker ("## ", "- "), each Citation as its token. */
   text: string;
   /** Why it can't be changed now: changes wait in it, or an Answer is being written there. */
@@ -848,9 +847,6 @@ export function namedNote(
     const adding = addingProposal(element);
     const added = onceIn !== null && adding !== null && matchesOwnProposal(adding, own);
     if (adding !== null && !added) continue;
-    const topEl = topElement(element);
-    const cid = topEl !== element ? topEl.getAttribute(BLOCK_ID_ATTRIBUTE) : undefined;
-    const container = typeof cid === "string" && cid !== "" ? { containerId: cid } : undefined;
     if (whole !== null) {
       const waits = !added && pendingIn(element).length > 0;
       const taken = waits && onceIn !== null && onlyOwn(element, own);
@@ -858,7 +854,6 @@ export function namedNote(
       paragraphs.push({
         name: paragraphName(paragraphs.length - (titled ? 1 : 0)),
         blockId,
-        ...container,
         text: whole,
         held: busy ? "busy" : waits && !taken ? "waiting" : null,
         users: meetingUsers.wholeBlockUsers(element, options.users, added),
@@ -868,7 +863,7 @@ export function namedNote(
         ...(taken && { yours: "removed" as const }),
         ...takesOf(element),
       });
-      places.push(tops.get(topEl) ?? 0);
+      places.push(tops.get(topElement(element)) ?? 0);
       continue;
     }
     let held: NamedParagraph["held"] = null;
@@ -907,7 +902,6 @@ export function namedNote(
     const namedParagraph: NamedParagraph = {
       name: title ? "¶0" : paragraphName(paragraphs.length - (titled ? 1 : 0)),
       blockId,
-      ...container,
       text,
       held,
       users: meetingUsers.blockUsersFor(element, options.users, added, title),

@@ -23,10 +23,9 @@ import {
   mutate,
   mutationProblem,
   readAgainOnceQuiet,
-  reapplyPendingOverlays,
   startOf,
-  withOverlay,
 } from "./mutate";
+import { changeStep } from "./mutationSteps";
 import { type Undoable, useUndo } from "./undo";
 import { wallLines } from "./walls";
 
@@ -88,9 +87,8 @@ async function runMove(
     host.flushDocumentUpdates();
     host.set((state) => movedLocally(state, moving, folderId));
   };
-  const moveOverlay = () => host.set((state) => movedLocally(state, moving, folderId));
 
-  const step: Undoable = {
+  const step = changeStep(control, {
     said: (t) => {
       const message = moveMessage(
         t,
@@ -102,46 +100,28 @@ async function runMove(
       return suffix ? `${message}${t("text.sentenceBreak")}${suffix}` : message;
     },
     name: (t) => moveName(t, moving, named),
-    undo: async () => {
+    beforeUndo: () => {
       if (done) host.refuseIfDeleted(foldersMovedFrom(done), names);
-      control.undone = true;
-      control.stopOverlay();
-      restoreLocally();
-      await withOverlay(restoreLocally, async () => {
-        if (!(await control.settled) || !done) {
-          useUndo.getState().withdraw(step);
-          return;
-        }
-        try {
-          host.refuseIfDeleted(foldersMovedFrom(done), names);
-          for (const back of undoMoves(done)) {
-            await core.moveToFolder({ ...itemsOf(back.items), folderId: back.folderId });
-          }
-          for (const document of done.documents) {
-            const { before, after } = document.change;
-            // Moved again since: the later move stays, which only the core can tell.
-            if (!(await core.restoreAssignment(document.id, before, after))) readAgainOnceQuiet();
-          }
-        } catch (error) {
-          applyMoveLocally();
-          throw error;
-        }
-      });
-      reapplyPendingOverlays();
     },
-    redo: async () => {
+    beforeRedo: () => {
       if (folderId !== null) host.refuseIfDeleted([folderId], names);
-      applyMoveLocally();
-      try {
-        await withOverlay(moveOverlay, send);
-      } catch (error) {
-        restoreLocally();
-        reapplyPendingOverlays();
-        throw error;
+    },
+    showBefore: restoreLocally,
+    showAfter: applyMoveLocally,
+    sendBefore: async () => {
+      if (!done) return;
+      host.refuseIfDeleted(foldersMovedFrom(done), names);
+      for (const back of undoMoves(done)) {
+        await core.moveToFolder({ ...itemsOf(back.items), folderId: back.folderId });
+      }
+      for (const document of done.documents) {
+        const { before, after } = document.change;
+        // Moved again since: the later move stays, which only the core can tell.
+        if (!(await core.restoreAssignment(document.id, before, after))) readAgainOnceQuiet();
       }
     },
-  };
-  control.onRefused = () => useUndo.getState().withdraw(step);
+    sendAfter: send,
+  });
 
   const dropped = host.invalidateLibraryRefresh();
   const result = await mutate({
@@ -151,7 +131,7 @@ async function runMove(
       applyMoveLocally();
       useUndo.getState().push(step);
     },
-    overlay: moveOverlay,
+    overlay: applyMoveLocally,
     revert: restoreLocally,
     call: send,
     problem: (error) =>
@@ -221,7 +201,9 @@ export async function optimisticMoveFolders(
   const prevParents = () => new Map([...parentBefore].map(([id, before]) => [id, before()]));
   let used: readonly LibraryGroup[] = changes;
 
-  const step: Undoable = {
+  const showBefore = () => setGroupParents(host, prevParents());
+  const showAfter = () => setGroupParents(host, nextParents);
+  const step = changeStep(control, {
     said: (t) => {
       const line =
         used.length === 1
@@ -235,56 +217,33 @@ export async function optimisticMoveFolders(
       return suffix ? `${line}${t("text.sentenceBreak")}${suffix}` : line;
     },
     name: (t) => t(used.length === 1 ? "undo.name.moveFolder" : "undo.name.moveFolders"),
-    undo: async () => {
-      control.undone = true;
-      control.stopOverlay();
-      const overlay = () => setGroupParents(host, prevParents());
-      overlay();
-      await withOverlay(overlay, async () => {
-        if (!(await control.settled) || used.length === 0) {
-          useUndo.getState().withdraw(step);
-          return;
-        }
-        try {
-          const parents = prevParents();
-          await core.moveLibraryGroups(
-            used.map((f) => ({ id: f.id, parentId: parents.get(f.id) ?? null })),
-          );
-          await host.get().refreshLibrary();
-        } catch (error) {
-          setGroupParents(host, nextParents);
-          throw error;
-        }
-      });
-      reapplyPendingOverlays();
+    showBefore,
+    showAfter,
+    sendBefore: async () => {
+      // The core moved none of them: nothing to take back.
+      if (used.length === 0) return useUndo.getState().withdraw(step);
+      const parents = prevParents();
+      await core.moveLibraryGroups(
+        used.map((f) => ({ id: f.id, parentId: parents.get(f.id) ?? null })),
+      );
+      await host.get().refreshLibrary();
     },
-    redo: async () => {
-      const overlay = () => setGroupParents(host, nextParents);
-      overlay();
-      try {
-        await withOverlay(overlay, async () => {
-          await core.moveLibraryGroups(used.map((f) => ({ id: f.id, parentId })));
-          await host.get().refreshLibrary();
-        });
-      } catch (error) {
-        setGroupParents(host, prevParents());
-        reapplyPendingOverlays();
-        throw error;
-      }
+    sendAfter: async () => {
+      await core.moveLibraryGroups(used.map((f) => ({ id: f.id, parentId })));
+      await host.get().refreshLibrary();
     },
-  };
-  control.onRefused = () => useUndo.getState().withdraw(step);
+  });
 
   const dropped = host.invalidateLibraryRefresh();
   const result = await mutate({
     place,
     control,
     apply: () => {
-      setGroupParents(host, nextParents);
+      showAfter();
       useUndo.getState().push(step);
     },
-    overlay: () => setGroupParents(host, nextParents),
-    revert: () => setGroupParents(host, prevParents()),
+    overlay: showAfter,
+    revert: showBefore,
     call: async () => {
       const went = new Set(
         await core.moveLibraryGroups(changes.map((f) => ({ id: f.id, parentId }))),
@@ -296,7 +255,7 @@ export async function optimisticMoveFolders(
   });
   if (result.ok) {
     if (used.length === 0) {
-      setGroupParents(host, prevParents());
+      showBefore();
       useUndo.getState().withdraw(step);
     } else if (dropped) {
       void host.get().refreshLibrary().catch(host.get().reportError);

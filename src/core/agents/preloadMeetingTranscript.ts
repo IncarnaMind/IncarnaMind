@@ -1,11 +1,10 @@
 import type { Logger } from "../adapters";
 import type { Effect } from "../api";
-import type { AgentCheckTask } from "./access";
+import type { AgentAccess, AgentCheckTask } from "./access";
 import type { ConversationHears } from "./askedChecks";
 import type { OwnAiLiveMeeting } from "./noteRequestPrompt";
-import { prepareCheckTaskOn } from "./preloadCheckTask";
 import type { PreloadedNotePrompt } from "./preloadedRequest";
-import type { PreloadedNoteDelivery, PreloadNoteFocus } from "./preloadNoteState";
+import type { PreloadNoteFocus } from "./preloadNoteWindow";
 import { createPreloadOfferState, type PreloadOfferActivity } from "./preloadOfferState";
 import {
   createPreloadTranscriptState,
@@ -15,14 +14,7 @@ import {
 } from "./preloadTranscriptState";
 import type { RunReadTracker } from "./readCoverage";
 
-export { prepareCheckTaskOn };
-
-export interface PreloadTranscriptAccess {
-  preloadMeetingTranscript?(documentId: string): Promise<string | null>;
-  deliverPreloadedMeetingTranscript?(record?: boolean): PreloadedMeetingTranscriptDelivery | null;
-}
-
-export interface AgentPreloadAccess extends PreloadTranscriptAccess {
+export interface AgentPreloadAccess {
   /** Silently pre-draws a whole-Note check task to offer on turn 1, or null with zero state changes (#4213). */
   preloadCheckTask?(mindId: string, again?: boolean): Promise<string | null>;
   /**
@@ -31,92 +23,69 @@ export interface AgentPreloadAccess extends PreloadTranscriptAccess {
    * (#4343). With no `record`, the request is only measured and nothing changes (#4341).
    */
   deliverPreloadedCheckTask?(drawn: string, record?: boolean): string | null;
+  preloadMeetingTranscript?(documentId: string): Promise<string | null>;
+  deliverPreloadedMeetingTranscript?(record?: boolean): PreloadedMeetingTranscriptDelivery | null;
   /** Silently renders the Note's named text (or window / unchanged notice) for a request (#4852). */
   preloadNoteText?(mindId: string, focus?: PreloadNoteFocus): PreloadedNotePrompt | null;
   /** Revalidates live reach and records version/activity on delivery of preloaded Note text (#4852). */
-  deliverPreloadedNote?(record?: boolean, turnId?: string): PreloadedNoteDelivery | null;
+  deliverPreloadedNote?(record?: boolean, turnId?: string): PreloadedNotePrompt | null;
   /** Commits or rolls back delivered preloaded Note state when its turn ends (#4852). */
   settlePreloadedNote?(succeeded: boolean, turnId?: string): void;
 }
 
-export async function prepareMeetingTranscriptOn(
-  access: PreloadTranscriptAccess,
-  documentId: string,
-  log?: Logger,
-): Promise<string | null> {
-  if (!access.preloadMeetingTranscript) return null;
-  try {
-    return await access.preloadMeetingTranscript(documentId);
-  } catch (error) {
-    log?.warn("agents.prepareMeetingTranscript.failed", {
-      documentId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  }
-}
+export type ConversationPreloadHooks = ReturnType<typeof createConversationPreloadHooks>;
 
-export interface ConversationPreloadHooks {
-  prepareCheckTask(again?: boolean): Promise<string | null>;
-  deliverPreloadedCheckTask(drawn: string, record?: boolean): string | null;
-  prepareMeetingTranscript(documentId: string): Promise<string | null>;
-  deliverPreloadedMeetingTranscript(record?: boolean): PreloadedMeetingTranscriptDelivery | null;
-  prepareNoteText(focus?: PreloadNoteFocus): PreloadedNotePrompt | null;
-  deliverPreloadedNote(record?: boolean, turnId?: string): PreloadedNoteDelivery | null;
-  settlePreloadedNote(succeeded: boolean, turnId?: string): void;
-}
-
-export function createConversationPreloadHooks<
-  A extends PreloadTranscriptAccess & {
-    deliverPreloadedCheckTask?(drawn: string, record?: boolean): string | null;
-    preloadNoteText?(mindId: string, focus?: PreloadNoteFocus): PreloadedNotePrompt | null;
-    deliverPreloadedNote?(record?: boolean, turnId?: string): PreloadedNoteDelivery | null;
-    settlePreloadedNote?(succeeded: boolean, turnId?: string): void;
-  },
->(deps: {
-  getAccess: () => A | null;
-  createAccess: () => A;
-  setAccess: (access: A) => void;
-  mindId?: string;
-  prepareCheck: (access: A, again?: boolean) => Promise<string | null>;
+/** One turn's preloads. An access made here is kept with `setAccess` once it has something to deliver. */
+export function createConversationPreloadHooks(deps: {
+  getAccess: () => AgentAccess | null;
+  createAccess: () => AgentAccess;
+  setAccess: (access: AgentAccess) => void;
+  mindId: string;
+  prepareCheck: (access: AgentAccess, again?: boolean) => Promise<string | null>;
   log?: Logger;
-}): ConversationPreloadHooks {
+}) {
+  const preparing = () => deps.getAccess() ?? deps.createAccess();
+  const kept = <T>(access: AgentAccess, prepared: T | null | undefined): T | null => {
+    if (prepared === null || prepared === undefined) return null;
+    deps.setAccess(access);
+    return prepared;
+  };
   return {
     prepareCheckTask: async (again?: boolean) => {
-      const candidate = deps.getAccess() ?? deps.createAccess();
-      const task = await deps.prepareCheck(candidate, again);
-      if (task !== null) deps.setAccess(candidate);
-      return task;
+      const access = preparing();
+      return kept(access, await deps.prepareCheck(access, again));
     },
     deliverPreloadedCheckTask: (drawn: string, record?: boolean) =>
       deps.getAccess()?.deliverPreloadedCheckTask?.(drawn, record) ?? null,
     prepareMeetingTranscript: async (documentId: string) => {
-      const candidate = deps.getAccess() ?? deps.createAccess();
-      const transcript = await prepareMeetingTranscriptOn(candidate, documentId, deps.log);
-      if (transcript !== null) deps.setAccess(candidate);
-      return transcript;
+      const access = preparing();
+      try {
+        return kept(access, await access.preloadMeetingTranscript?.(documentId));
+      } catch (error) {
+        deps.log?.warn("agents.prepareMeetingTranscript.failed", {
+          documentId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      }
     },
     deliverPreloadedMeetingTranscript: (record?: boolean) =>
       deps.getAccess()?.deliverPreloadedMeetingTranscript?.(record) ?? null,
     prepareNoteText: (focus?: PreloadNoteFocus) => {
-      if (!deps.mindId) return null;
-      const candidate = deps.getAccess() ?? deps.createAccess();
-      const prepared = candidate.preloadNoteText?.(deps.mindId, focus) ?? null;
-      if (prepared !== null) deps.setAccess(candidate);
-      return prepared;
+      const access = preparing();
+      return kept(access, access.preloadNoteText?.(deps.mindId, focus));
     },
     deliverPreloadedNote: (record?: boolean, turnId?: string) =>
       deps.getAccess()?.deliverPreloadedNote?.(record, turnId) ?? null,
-    settlePreloadedNote: (succeeded: boolean, turnId?: string) => {
-      deps.getAccess()?.settlePreloadedNote?.(succeeded, turnId);
-    },
+    settlePreloadedNote: (succeeded: boolean, turnId?: string) =>
+      deps.getAccess()?.settlePreloadedNote?.(succeeded, turnId),
   };
 }
 
 export function attachDeliveredMeetingTranscript(
   meeting: OwnAiLiveMeeting | null,
   prepared: string | undefined,
-  deliver: ((record?: boolean) => PreloadedMeetingTranscriptDelivery | null) | undefined,
+  deliver: ConversationPreloadHooks["deliverPreloadedMeetingTranscript"] | undefined,
   recordDelivery: boolean,
   target: {
     readDocIds: Set<string>;
@@ -148,7 +117,7 @@ export async function prepareMeetingTranscriptForTurn(
   return (await prepare?.(meeting.documentId)) ?? undefined;
 }
 
-export function transcriptFingerprint<P extends { contentHash: string }>(
+function transcriptFingerprint<P extends { contentHash: string }>(
   passages: readonly P[],
   timedTextOf: (passage: P) => string | undefined,
 ): string | null {

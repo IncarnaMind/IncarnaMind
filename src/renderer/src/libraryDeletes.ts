@@ -3,7 +3,7 @@
  * and Canvases leave the UI immediately and coordinate with Undo (including Undo pressed while
  * the core call is still in flight).
  */
-import type { Document, LibrarySnapshot, RestoreRef } from "../../core/api";
+import type { LibrarySnapshot, RestoreRef } from "../../core/api";
 import { displayName } from "../../shared/documentNames";
 import { mindName } from "../../shared/naming";
 import { canvasOf, useCanvases } from "./canvases";
@@ -27,6 +27,7 @@ import {
   withOverlay,
 } from "./mutate";
 import type { Translate } from "./objects";
+import { putBackAt, putBackInOrder } from "./putBack";
 import { sayWhileSlow, type Undoable, useUndo } from "./undo";
 
 interface OptimisticDeleteOptions {
@@ -126,16 +127,10 @@ export async function optimisticDeleteDocuments(
   const first = before.find((each) => each.id === live[0]);
   const gone = new Set(live);
   const removed = before.filter((each) => gone.has(each.id));
-  const at = new Map(before.map((each, index) => [each.id, index]));
-  const placeOf = (document: Document) => at.get(document.id) ?? before.length;
   const takeOut = () =>
     host.set((state) => ({ documents: state.documents.filter((each) => !gone.has(each.id)) }));
   const putBack = () =>
-    host.set((state) => {
-      const here = new Set(state.documents.map((each) => each.id));
-      const back = [...state.documents, ...removed.filter((each) => !here.has(each.id))];
-      return { documents: back.sort((a, b) => placeOf(a) - placeOf(b)) };
-    });
+    host.set((state) => ({ documents: putBackInOrder(state.documents, removed, before) }));
 
   const shown = first ? displayName(first) : "";
   const onDisk = host.get().linkedFolders.find((each) => each.id === first?.linkedFolderId);
@@ -168,13 +163,7 @@ export async function optimisticDeleteMind(host: LibraryMutationHost, id: string
   const takeOut = () =>
     host.set((state) => ({ minds: state.minds.filter((each) => each.id !== id) }));
   const putBack = () => {
-    if (!mind) return;
-    host.set((state) => {
-      if (state.minds.some((each) => each.id === id)) return {};
-      const next = [...state.minds];
-      next.splice(Math.min(index, next.length), 0, mind);
-      return { minds: next };
-    });
+    if (mind) host.set((state) => ({ minds: putBackAt(state.minds, mind, index) }));
   };
   await runOptimisticDelete({
     place: activeActionPlace("library"),
@@ -289,13 +278,8 @@ export async function optimisticDeleteCanvas(id: string): Promise<void> {
       canvases: state.canvases.filter((each) => each.id !== id),
     }));
   const putBack = () => {
-    if (!canvas) return;
-    useCanvases.setState((state) => {
-      if (state.canvases.some((each) => each.id === id)) return {};
-      const next = [...state.canvases];
-      next.splice(Math.min(index, next.length), 0, canvas);
-      return { canvases: next };
-    });
+    if (canvas)
+      useCanvases.setState((state) => ({ canvases: putBackAt(state.canvases, canvas, index) }));
   };
   await runOptimisticDelete({
     place: activeActionPlace("library"),

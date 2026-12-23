@@ -371,7 +371,7 @@ export interface CellFigurePlace {
   to: number;
 }
 
-/** A Mind's whole Yjs document, as stored (`CoreApi.readMindContents`), for Home's state line (D266). */
+/** A Mind's whole Yjs document, as stored (`CoreApi.readMindContents`), for Home's state line. */
 export interface MindContentSnapshot {
   mindId: string;
   state: Uint8Array;
