@@ -9,6 +9,8 @@ IncarnaMind 可以直接连接你电脑上已有的 AI 程序，让你在笔记�
 打开 `设置` › `AI`（首次使用时为 `你的 AI`）：
 
 - **直接在笔记中提问**（在 `本机已安装` 中打开开关即可，不写入配置文件）：Claude Code、Codex、OpenCode、Antigravity、Gemini CLI、Qwen Code、Kimi Code 和 Goose。应用会自动列出已安装的程序；新安装后点击 `刷新` 即可，也可以通过 `其他程序…` 添加其他兼容的命令行程序。
+
+  这些程序都能核对笔记。Claude Code、Codex、OpenCode 和 Qwen Code 还能直接核对文件。只连接了其他程序时，在 Word 文件上点击 `核对`，再点击 `作为笔记核对`：核对会在由该文件生成的笔记里进行，原文件不变。PDF、演示文稿和工作簿需要用这四个程序之一核对。
 - **在 AI 自己的窗口中使用 IncarnaMind**（点击 `连接` → `允许并连接`）：Claude Code（~/.claude.json，并在断开前保留备份）、ChatGPT 和 Codex（~/.codex/config.toml）、VS Code（~/.copilot/mcp-config.json）、Antigravity（~/.gemini/config/mcp_config.json）、Cline（~/.cline/data/settings/cline_mcp_settings.json）、Kimi Code（~/.kimi-code/mcp.json）和 WorkBuddy（~/.workbuddy/mcp.json）会在展示改动后把条目写入对应配置文件，其余内容保持原样；支持技能的智能体还会添加一个简短的 incarnamind 技能文件。Claude（桌面版）和 Cursor 会打开各自的安装提示，点击其中的**安装**即可。
 
 其他程序（包括 OpenClaw、Devin Desktop、Kilo Code、Zed、Trae、Qoder、CodeBuddy、MiniMax Code，以及从终端自行接入的 OpenCode、Gemini CLI、Qwen Code、Goose）通过复制一条命令或粘贴配置完成连接。具体配置文件路径、命令与完整工具说明见 [连接智能体技术说明](agents.zh-CN.md)。

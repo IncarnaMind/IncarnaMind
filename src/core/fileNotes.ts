@@ -14,7 +14,7 @@ import type { CheckItem, CheckItemStart, EditFileAsNoteResult } from "./answers/
 import { markedSentences } from "./answers/checks/sentences";
 import { type Document, MIND_SETTINGS_FIELD, type Mind } from "./api";
 import { hashBytes } from "./documents/files";
-import { InvalidInputError } from "./errors";
+import { InvalidInputError, NotFoundError } from "./errors";
 import type { MindContent } from "./mindContent";
 import type { Database } from "./storage";
 import type { createWordImports } from "./wordImports";
@@ -78,7 +78,12 @@ export function createFileNotes(options: FileNotesOptions) {
     if (targetId === null) return false;
     if (madeBefore(documentId, version, targetId)) return true;
     if (version !== document.contentHash) return false;
-    return (await wordImports.check(await options.filePath(documentId))).refusal === null;
+    try {
+      return (await wordImports.check(await options.filePath(documentId))).refusal === null;
+    } catch (error) {
+      if (error instanceof NotFoundError) return false;
+      throw error;
+    }
   }
 
   async function make(

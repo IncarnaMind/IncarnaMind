@@ -73,7 +73,7 @@ npm install && npm run dev
 | | |
 |---|---|
 | **Your AI writes here** | Connect [Claude Code](docs/claude-code.md) or [another agent](docs/agents.md) to all your Documents, or the Folders you choose. What it writes opens here as a Note. A Note is a notebook for one topic. A change you ask your AI for is written into your Note at once, and ⌘Z takes it back. |
-| **Check** | Check a Note, or a PDF, Word file, deck or workbook someone sent you, against your files, sentence by sentence. Only what needs a look is marked, with the page that decides it, and one click hands the sentence to your AI to fix. Figures over a whole sheet are worked out again on your computer, with the working shown. |
+| **Check** | Check a Note, or a PDF, Word file, deck or workbook someone sent you, against your files, sentence by sentence. Only what needs a look is marked, with the page that decides it, and one click hands the sentence to your AI to fix. Figures over a whole sheet are worked out again on your computer, with the working shown. [Which AI programs check files](docs/connect-your-ai.md#programs-connected-in-one-press). |
 | **Library** | Your files, read where they are: PDF, Word, PowerPoint, Excel and more. Ask them all at once, every page cited. |
 | **Folders** | Link your folders, or file Documents in Folders of your own. |
 | **Meet** | A live transcript made on your computer, help during the call, and notes that cite who said what. Your AI can find and cite a meeting too. |

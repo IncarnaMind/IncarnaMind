@@ -55,6 +55,8 @@ Click `Check` at the top of the note.
 
 Click a sentence's Mark to read why, with the words from your Document. Click the quoted words in the card (or `Open the page` / `Open the Document` when shown) to open the source beside your note with those words highlighted. Where your Documents support a sentence, `Add as Citation` puts a numbered Citation after it.
 
+A file you open has the same `Check`. [Which programs check files](connect-your-ai.md#programs-connected-in-one-press) says what to do when yours checks only notes.
+
 ## Next
 
 - [Connect your AI](connect-your-ai.md) — supported programs, folder scopes, models and disconnecting.

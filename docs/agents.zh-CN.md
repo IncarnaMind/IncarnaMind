@@ -89,14 +89,14 @@ Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急�
 
 Google AI Pro 和 Ultra 订阅用户的接入方式。点击“连接”：IncarnaMind 会把自己添加到 Antigravity 的 MCP 设置 `~/.gemini/config/mcp_config.json` 中（路径见 Google 的 [MCP 说明页](https://www.antigravity.google/docs/mcp/)），并先让你看到要添加的内容。在 Antigravity 中打开智能体面板的 MCP Servers 菜单，确认 IncarnaMind 已列出，然后新开一个对话。
 
-如果这台电脑上安装了 Antigravity 命令行程序（`agy` 1.5.20 或更高版本），你也可以直接在笔记底部向 Antigravity 提问。IncarnaMind 会在对话自己的文件夹里运行 `agy acp`，只附加本次会话的服务（运行期间会停用常驻的 `incarnamind` 条目），并在它在笔记和资料库之外操作前先向你询问。只安装了 Antigravity IDE 桌面应用、没有 `agy` 命令行时，只能在它自己的窗口中使用，不会在笔记中提供。Antigravity 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。
+如果这台电脑上安装了 Antigravity 命令行程序（`agy` 1.5.20 或更高版本），你也可以直接在笔记底部向 Antigravity 提问。IncarnaMind 会在对话自己的文件夹里运行 `agy acp`，只附加本次会话的服务（运行期间会停用常驻的 `incarnamind` 条目），并在它在笔记和资料库之外操作前先向你询问。只安装了 Antigravity IDE 桌面应用、没有 `agy` 命令行时，只能在它自己的窗口中使用，不会在笔记中提供。Antigravity 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。Word 文件可以在卡片上点击“作为笔记核对”，用同样的方式核对。
 
 <a id="gemini-cli"></a>
 ### Gemini CLI
 
 适用于 Gemini Code Assist 标准版和企业版；Google AI Pro 和 Ultra 订阅用户请用上面的 Antigravity。点击“连接”：IncarnaMind 会复制一行命令 `gemini mcp add -s user …`（[文档](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)）。把它粘贴到终端中运行，然后重新启动 Gemini CLI；输入 `/mcp` 即可看到 IncarnaMind。
 
-安装了 Gemini CLI `0.71.1` 或更高版本时，你也可以直接在笔记底部向 Gemini CLI 提问。IncarnaMind 会在对话自己的文件夹里运行 `gemini --acp`，通过 `--allowed-mcp-server-names incarnamind_note`（以及 `INCARNAMIND_HOSTED_RUN=1`）只启动本次会话的服务而不写入工作区 `.gemini/settings.json`，附加本次会话的服务（`incarnamind_note`），并在它在笔记和资料库之外操作前先向你询问。Gemini CLI 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。
+安装了 Gemini CLI `0.71.1` 或更高版本时，你也可以直接在笔记底部向 Gemini CLI 提问。IncarnaMind 会在对话自己的文件夹里运行 `gemini --acp`，通过 `--allowed-mcp-server-names incarnamind_note`（以及 `INCARNAMIND_HOSTED_RUN=1`）只启动本次会话的服务而不写入工作区 `.gemini/settings.json`，附加本次会话的服务（`incarnamind_note`），并在它在笔记和资料库之外操作前先向你询问。Gemini CLI 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。Word 文件可以在卡片上点击“作为笔记核对”，用同样的方式核对。
 
 <a id="devin"></a>
 ### Devin Desktop（原 Windsurf）
