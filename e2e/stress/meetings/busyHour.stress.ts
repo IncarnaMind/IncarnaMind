@@ -92,6 +92,27 @@ const sentence = (language: Language, { place, week, crates }: Fact, wrong = fal
     ? `The ${place} depot handled ${wrong ? crates + 5 : crates} crates in week ${week}.`
     : `${place}仓库在第${week}周处理了${wrong ? crates + 5 : crates}箱货物。`;
 
+const label = (language: Language, { place, week }: Fact) =>
+  language === "en" ? `${place} depot, crates in week ${week}` : `${place}仓库第${week}周箱数`;
+
+/** What a careful model answers for every line of the files, so each item's result is known. */
+const TRUTH = (language: Language): NonNullable<OwnAiCheckConfig["truth"]> =>
+  FACTS(language).flatMap((fact) => {
+    const source = sentence(language, fact);
+    const said = { verdict: "supported", sourceQuote: source, explanation: "The ledger says so." };
+    return [
+      { ...said, match: source },
+      {
+        match: sentence(language, fact, true),
+        verdict: "contradicted",
+        sourceQuote: source,
+        explanation: `The ledger says ${fact.crates}.`,
+        change: { replace: String(fact.crates + 5), with: String(fact.crates) },
+      },
+      { ...said, match: label(language, fact) },
+    ];
+  });
+
 const NAMES = {
   en: {
     ledger: "Depot ledger.md",
@@ -123,12 +144,9 @@ function files(language: Language): Record<string, Uint8Array | string> {
   const sheet = book.sheet(language === "en" ? "Crates" : "箱数");
   sheet.text("A1", language === "en" ? "Depot and week" : "仓库与周");
   sheet.text("B1", language === "en" ? "Crates handled" : "处理箱数");
-  for (const [index, { place, week, crates }] of facts.slice(0, 60).entries()) {
-    sheet.text(
-      `A${index + 2}`,
-      language === "en" ? `${place} depot, crates in week ${week}` : `${place}仓库第${week}周箱数`,
-    );
-    sheet.number(`B${index + 2}`, crates);
+  for (const [index, fact] of facts.slice(0, 60).entries()) {
+    sheet.text(`A${index + 2}`, label(language, fact));
+    sheet.number(`B${index + 2}`, fact.crates);
   }
   return {
     [names.ledger]: `# ${names.ledger}\n\n${facts.map((fact) => sentence(language, fact)).join("\n\n")}\n`,
@@ -303,6 +321,26 @@ interface Stalls {
   worst: { atMs: number; ms: number }[];
 }
 
+/** With BUSY_PROFILE set, a CPU profile of the main process, to find what a stall was. */
+const profileMain = (app: ElectronApplication, stop: boolean): Promise<string> =>
+  app.evaluate(async (_electron, ending) => {
+    const holder = globalThis as unknown as { profiler?: import("node:inspector").Session };
+    const { Session } = process.getBuiltinModule("node:inspector");
+    holder.profiler ??= new Session();
+    const session = holder.profiler;
+    const post = (method: string) =>
+      new Promise<unknown>((resolve, reject) =>
+        session.post(method, (error: Error | null, result?: object) =>
+          error ? reject(error) : resolve(result),
+        ),
+      );
+    if (ending) return JSON.stringify(await post("Profiler.stop"));
+    session.connect();
+    await post("Profiler.enable");
+    await post("Profiler.start");
+    return "";
+  }, stop);
+
 /** How late a 10 ms timer ran, in the main process and in the window, and how long keys took. */
 async function watchStalls(app: ElectronApplication, window: Page): Promise<void> {
   const begin = () => {
@@ -472,10 +510,9 @@ async function ask({ window, askedId }: Stage, words: string): Promise<void> {
 const configure = (stage: Stage, config: OwnAiCheckConfig) =>
   writeOwnAiCheckConfig(stage.scenarioDir, {
     logFile: join(stage.scenarioDir, "asked.jsonl"),
+    truth: TRUTH(stage.language),
     ...config,
   });
-
-test.describe.configure({ mode: "serial" });
 
 for (const busy of [false, true]) {
   test(`B1: a recording and typing, ${busy ? "with everything running" : "with nothing else running"}`, async () => {
@@ -498,7 +535,7 @@ for (const busy of [false, true]) {
         server: 0,
       };
       if (busy) {
-        await configure(stage, { batchDelayMs: 4_000 });
+        await configure(stage, { batchDelayMs: 12_000 });
         await writeOwnAiScenario(scenarioDir, { mode: "long-report-100-cites" }, stage.askedId);
         for (const which of ["report", "workbook", "deck"] as const) {
           const from = Date.now();
@@ -518,6 +555,7 @@ for (const busy of [false, true]) {
       await expect(editor).toBeVisible();
       await editor.click();
       await window.keyboard.press("ControlOrMeta+End");
+      if (process.env.BUSY_PROFILE) await profileMain(app, false);
       await watchStalls(app, window);
       const from = Date.now();
       const until = from + minutes * 60_000;
@@ -559,6 +597,10 @@ for (const busy of [false, true]) {
       })();
       const typed = await typeFor(window, "en", until);
       const stalls = await readStalls(app, window);
+      if (process.env.BUSY_PROFILE) {
+        await mkdir(RESULTS, { recursive: true });
+        await writeFile(join(RESULTS, `${name}.cpuprofile`), await profileMain(app, true));
+      }
       await shot(window, `${name}-typing`);
       sampling = false;
       await Promise.all([sampler, again, ...later]);
