@@ -79,13 +79,24 @@ export const unreadPictureParts = (
       ]
     : [];
 
-/** The comment a checked file's Word copy begins with; null when its check read everything. */
+/** The comment a checked file's Word copy begins with; null when its check read and settled everything. */
 export function unreadInWord(
-  { places, pictures }: { places: readonly UnreadPlace[]; pictures: number },
+  {
+    places,
+    pictures,
+    sentences,
+  }: { places: readonly UnreadPlace[]; pictures: number; sentences: number },
   t: (key: MessageKey, params?: MessageParams) => string,
   language: Language,
 ): string | null {
   const said = [
+    ...(sentences > 0
+      ? [
+          t(sentences === 1 ? "unreadPlaces.word.sentences.one" : "unreadPlaces.word.sentences", {
+            count: new Intl.NumberFormat(language).format(sentences),
+          }),
+        ]
+      : []),
     ...(places.length > 0
       ? [t("unreadPlaces.word", { places: unreadPlaceWords(places, t, language) })]
       : []),

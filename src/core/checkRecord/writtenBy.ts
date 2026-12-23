@@ -14,9 +14,15 @@ export const blockIdOf = (element: Y.XmlElement): string | null => {
   return typeof id === "string" && id !== "" ? id : null;
 };
 
-export function blockOrigin(fragment: Y.XmlFragment, top: Y.XmlElement): TextOrigin | null {
-  const id = blockIdOf(top);
-  if (fragment.doc && id !== null && textOriginOf(fragment.doc, id) !== null) return "other";
+/** Whose words `element` holds; null for the User's. A list's or a table's own Block has no origin: its lines do. */
+export function blockOrigin(fragment: Y.XmlFragment, element: Y.XmlElement): TextOrigin | null {
+  let top = element;
+  for (;;) {
+    const id = blockIdOf(top);
+    if (fragment.doc && id !== null && textOriginOf(fragment.doc, id) !== null) return "other";
+    if (!(top.parent instanceof Y.XmlElement)) break;
+    top = top.parent;
+  }
   return top.nodeName === ANSWER_BLOCK ? "ai" : null;
 }
 

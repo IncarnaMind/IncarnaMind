@@ -57,6 +57,8 @@ const placed = (box: SlideBox) =>
     ? `${box.kind}, left ${percent(box.place.left)}, top ${percent(box.place.top)}, ${percent(box.place.width)} wide, ${percent(box.place.height)} high`
     : `${box.kind}, place not given`;
 
+const NOTES_LINE = "[speaker notes]";
+
 /**
  * A slide as the file holds it (#3455), for the models that read its lines: every box's text in
  * the file's order, each with where it sits on the slide, and the speaker notes. Which box says
@@ -66,8 +68,17 @@ const placed = (box: SlideBox) =>
 export function slideText(slide: SlideOutline): string {
   return [
     ...slide.boxes.map((box) => `[${placed(box)}] ${box.lines.join("\n  ")}`),
-    ...(slide.notes.length > 0 ? ["[speaker notes]", ...slide.notes] : []),
+    ...(slide.notes.length > 0 ? [NOTES_LINE, ...slide.notes] : []),
   ].join("\n");
+}
+
+/** Whether a line of a slide stands only in its speaker notes, as `slideText` kept the slide. */
+export function onlyInNotes(slide: string, line: string): boolean {
+  const said = slide.split("\n");
+  const at = said.indexOf(NOTES_LINE);
+  if (at === -1) return false;
+  const holds = (each: string) => each.trim() === line;
+  return said.slice(at + 1).some(holds) && !said.slice(0, at).join("\n").includes(line);
 }
 
 /** The Blocks a deck's slides make, each with its slide's number, as `documentBlocks` gives a PDF's. */
