@@ -5,8 +5,9 @@ import {
   type CitationAttributes,
 } from "../../../core/api";
 import { sentencesAt } from "../../../shared/sentenceCuts";
-import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
+import { INLINE_NODE, sentenceSpans, wordsAt } from "../../../shared/sentences";
 import { citationSignOffBasis } from "../../../shared/signOffs";
+import { wrapsAsSpaces } from "../../../shared/wrappedLines";
 import { resolveDocPos } from "./docPos";
 import { paragraphPlaces, readPlaces } from "./paragraphPlaces";
 
@@ -31,10 +32,11 @@ function updateSpanForCitation(
   at: number,
   figures: readonly number[],
 ): { from: number; to: number; sentenceFrom: number } | null {
-  const lineStart = text.lastIndexOf("\n", at - 1) + 1;
-  const nextBreak = text.indexOf("\n", at);
+  const lines = wrapsAsSpaces(text);
+  const lineStart = lines.lastIndexOf("\n", at - 1) + 1;
+  const nextBreak = lines.indexOf("\n", at);
   const lineEnd = nextBreak === -1 ? text.length : nextBreak;
-  const lineText = text.slice(lineStart, lineEnd);
+  const lineText = lines.slice(lineStart, lineEnd);
   const localAt = at - lineStart;
   const lineFigures = figures
     .filter((place) => place >= lineStart && place < lineEnd)
@@ -90,7 +92,7 @@ export function sentenceAround(
     : {
         from,
         to,
-        text: places.text.slice(span.from, span.to),
+        text: wordsAt(places.text, span),
         readings: sentencesAt(places.text, at, figures),
       };
 }
@@ -125,7 +127,7 @@ export function sentenceForUpdate(
   const to = places.ends[span.to - 1];
   return from === undefined || to === undefined
     ? null
-    : { from, to, text: places.text.slice(span.from, span.to) };
+    : { from, to, text: wordsAt(places.text, span) };
 }
 
 /**

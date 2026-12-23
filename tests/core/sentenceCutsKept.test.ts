@@ -4,34 +4,15 @@
  * sentence is cut and asked as one once the User edits it.
  */
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { DATABASE_FILE } from "../../src/core";
-import {
-  everySentence,
-  markedSentences,
-  markSentence,
-  updateChecks,
-} from "../../src/core/answers/checks/sentences";
-import { judgedWithOf } from "../../src/core/answers/checks/standing";
-import { type CheckItem, MIND_SETTINGS_FIELD } from "../../src/core/api";
+import type { CheckItem } from "../../src/core/api";
 import { textBlocks } from "../../src/core/proposals/write";
-import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { isCheckKey } from "../../src/shared/markKeys";
-import { readMindCheck, sentenceKey, writeMindCheck } from "../../src/shared/mindCheck";
-import { earlierSentenceSpans } from "../../src/shared/sentences";
-import { verificationOf } from "../../src/shared/verification";
 import { buildAgentShim } from "../helpers/agents";
-import {
-  checkedFilesCore,
-  checkingCore,
-  countsOf,
-  resultsIn,
-  type Verdict,
-} from "../helpers/checkedFiles";
+import { checkedFilesCore, countsOf, resultsIn } from "../helpers/checkedFiles";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { leaveAsCheckedBefore, plainText, reopenedOn } from "../helpers/earlierChecks";
 import { connectToFileCheck, type FileCheckClient } from "../helpers/fileChecks";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
@@ -84,95 +65,8 @@ const PARAGRAPHS = {
   },
 };
 
-type Checked = Pick<MindClient, "doc" | "blocks" | "settled"> | FileCheckClient;
-
-/**
- * Leaves a check as an earlier version did: a result on each piece it cut, with `left`'s and those
- * in `noClaim` left out.
- */
-function leaveAsCheckedBefore(client: Checked, left: string, noClaim: readonly string[]): void {
-  const [any] = markedSentences(client.blocks);
-  const settings = client.doc.getMap<unknown>(MIND_SETTINGS_FIELD);
-  const record = readMindCheck(settings);
-  if (!any || !record) throw new Error("Nothing was checked.");
-  const verification = verificationOf(client.doc);
-  const piecesOf = (text: string) =>
-    earlierSentenceSpans(text).map(({ from, to }) => ({
-      from,
-      to,
-      words: text.slice(from, to),
-    }));
-  client.doc.transact(() => {
-    for (const { element } of textBlocks(client.blocks)) {
-      const text = element.toArray().map(plainText).join("");
-      if (text === left) continue;
-      for (const node of element.toArray())
-        if (node instanceof Y.XmlText) node.format(0, node.length, withoutChecks(node));
-      for (const { from, to, words } of piecesOf(text)) {
-        if (noClaim.includes(words)) continue;
-        markSentence(element, from, to, {
-          ...any.check,
-          id: crypto.randomUUID(),
-          text: words,
-          parts: (any.check.parts ?? []).map((part) => ({
-            ...part,
-            span: { start: 0, end: words.length },
-          })),
-        });
-      }
-    }
-    writeMindCheck(settings, {
-      ...record,
-      skipped: [...piecesOf(left).map(({ words }) => words), ...noClaim].map(sentenceKey),
-    });
-  });
-  if (verification)
-    client.doc.transact(() => {
-      for (const sentence of everySentence(client.blocks, { headings: true })) {
-        const mark = markedSentences(client.blocks).find(
-          ({ element, from }) => element === sentence.element && from === sentence.from,
-        );
-        if (mark)
-          updateChecks(client.blocks, new Set([mark.check.id]), (check) => ({
-            ...check,
-            judgedWith: { file: judgedWithOf(sentence, verification) },
-          }));
-      }
-    });
-}
-
-/** The app closed on a file checked by an earlier version, and opened again after the update. */
-async function reopenedOn(dataDir: string, client: FileCheckClient, answer: Verdict) {
-  const db = openDatabase(join(dataDir, DATABASE_FILE));
-  const checkId = client.targetId.replace(/^file:/, "");
-  try {
-    db.run("DELETE FROM file_check_updates WHERE check_id = ?", [checkId]);
-    db.run("UPDATE file_checks SET doc = ? WHERE id = ?", [
-      Y.encodeStateAsUpdate(client.doc),
-      checkId,
-    ]);
-  } finally {
-    db.close();
-  }
-  return checkingCore(answer, dataDir);
-}
-
-const plainText = (node: unknown): string =>
-  node instanceof Y.XmlText
-    ? node
-        .toDelta()
-        .map(({ insert }: { insert?: unknown }) => String(insert))
-        .join("")
-    : "";
-
-const withoutChecks = (node: Y.XmlText): Record<string, null> =>
-  Object.fromEntries(
-    (node.toDelta() as { attributes?: object }[])
-      .flatMap(({ attributes }) => Object.keys(attributes ?? {}).filter(isCheckKey))
-      .map((key) => [key, null]),
-  );
-
-const saidBy = (client: Checked) => resultsIn(client).map(({ sentence }) => sentence);
+const saidBy = (client: MindClient | FileCheckClient) =>
+  resultsIn(client).map(({ sentence }) => sentence);
 
 describe.each(["en", "zh-CN"] as const)("a check made before the update (%s)", (language) => {
   const { fact, lines, left, pieces, noClaim, edit, whole } = PARAGRAPHS[language];
@@ -234,7 +128,7 @@ describe.each(["en", "zh-CN"] as const)("a check made before the update (%s)", (
     const checked = await checkedNote();
     const { client, item, asked, press } = checked;
     expect(asked.sentences).toHaveLength(5);
-    leaveAsCheckedBefore(client, left, []);
+    leaveAsCheckedBefore(client, { left });
     await client.settled();
     await expectKept({ ...checked, judged: pieces });
 
@@ -256,7 +150,7 @@ describe.each(["en", "zh-CN"] as const)("a check made before the update (%s)", (
   test("stays on its words in a file, and only what its next version changes is asked about", async () => {
     const before = await checkedFile();
     expect(before.asked.sentences).toHaveLength(5);
-    leaveAsCheckedBefore(before.client, left, noClaim);
+    leaveAsCheckedBefore(before.client, { left, noClaim });
     before.core.close();
     const { path, item, id, coast, documentId } = before;
     const { core, asked, press } = await reopenedOn(before.dataDir, before.client, answer);

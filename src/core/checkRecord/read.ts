@@ -48,7 +48,7 @@ import {
 } from "../../shared/noteHealth";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
-import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
+import { comparableSentence, INLINE_NODE, sentenceSpans, wordsAt } from "../../shared/sentences";
 import {
   citationSignOffBasis,
   signOffNow,
@@ -1099,7 +1099,7 @@ function citationsIn(
     const { says, evidence } = citationRecordFields(attributes, sources, gate);
     return {
       kind: "citation",
-      text: comparableSentence(plain.slice(span.from, span.to)),
+      text: comparableSentence(wordsAt(plain, span)),
       result: citationState(attributes, sources.documents, sources.kept).check,
       origin: origin ?? (aiAt.slice(span.from, span.to).some(Boolean) ? "ai" : "user"),
       says,

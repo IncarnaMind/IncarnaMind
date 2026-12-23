@@ -29,7 +29,7 @@ import {
 import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
 import { perBlockText, perElement } from "../../../shared/memo";
 import { sentencesAt } from "../../../shared/sentenceCuts";
-import { numbersItsLine, onlyNamesItsTable } from "../../../shared/sentences";
+import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
@@ -38,6 +38,7 @@ import {
   onlyLabelsItsRow,
   type WorkbookRowCell,
 } from "../../../shared/workbookTable";
+import { wrapsRead } from "../../../shared/wrappedLines";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
@@ -231,7 +232,7 @@ export function checkText(
   );
   // A table cell's words alone don't say what its figure is; its table's header row and cell labels do (#3825).
   // Charts keep their own figure context so chart prompts stay unchanged.
-  const words = wordsOf(sentence.element);
+  const words = wrapsRead(wordsOf(sentence.element));
   const around =
     sentence.element.nodeName === CHART_NODE
       ? (sentence.figures?.find((figure) => figure.label)?.context ?? words)
@@ -240,7 +241,7 @@ export function checkText(
   return {
     claim: claimTextOf(sentence),
     ...(sentence.projection && { projection: sentence.projection }),
-    context: [...readAbove(sentence.element), around].join("\n\n"),
+    context: [...readAbove(sentence.element).map(wrapsRead), around].join("\n\n"),
     near: [headingAbove(sentence.element).heading, around].filter(Boolean).join("\n\n"),
     ...(worked.length > 0 && { figures: withAboveNow(worked, sentence.element) }),
   };
@@ -352,7 +353,10 @@ function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: 
   const touched = frame.spans.filter((span) => span.from < to && span.to > from);
   return {
     touched,
-    sentence: frame.text.slice(touched[0]?.start ?? 0, touched.at(-1)?.end ?? 0),
+    sentence:
+      touched.length === 1 && touched[0]
+        ? touched[0].text
+        : frame.text.slice(touched[0]?.start ?? 0, touched.at(-1)?.end ?? 0),
   };
 }
 
@@ -1151,7 +1155,7 @@ export function citationSentences(blocks: Y.XmlFragment): Map<
       const span = spans.find((each) => each.from <= start && start < each.to);
       if (typeof id === "string" && span && node instanceof Y.XmlElement)
         found.set(id, {
-          sentence: read.text.slice(span.from, span.to),
+          sentence: wordsAt(read.text, span),
           sentences: sentencesAt(read.text, start, figuresIn(element, read)),
           citation: { ...citationAttributesOf(node.getAttributes()), id },
           element,
