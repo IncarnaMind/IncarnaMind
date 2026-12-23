@@ -30,6 +30,7 @@ export function apiChecks(
   | "readCheckDoc"
   | "fixedSince"
   | "confirmCheckQuote"
+  | "pictureNotRead"
   | "editFileAsNote"
   | "planContradictionCheck"
   | "checkContradictions"
@@ -118,6 +119,7 @@ export function apiChecks(
     readCheckDoc: async (item) => checkItems.readCheckDoc(item),
     fixedSince: async (item) => checkItems.fixedSince(item),
     confirmCheckQuote: async (input) => confirmCheckQuote(fileChecks.content, input),
+    pictureNotRead: (input) => checks.pictureNotRead(input),
     editFileAsNote: (item) => fileNotes.edit(item),
     planContradictionCheck: (mindId) => checks.planContradictionCheck(mindId),
     checkContradictions: (input) =>

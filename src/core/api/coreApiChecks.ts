@@ -7,6 +7,7 @@ import type {
   ConfirmCheckQuoteInput,
   EditFileAsNoteResult,
   FixedSince,
+  PictureNotRead,
 } from "../answers/checks/itemTypes";
 import type { ConsentRequest, DataFlowStatus, RegisteredDataFlow } from "../dataFlowTypes";
 import type { UiUsageEvent } from "../usageEvents";
@@ -242,6 +243,11 @@ export interface ChecksCoreApi {
    * sent. False when that check no longer waits on the quote, as after a newer one.
    */
   confirmCheckQuote(input: ConfirmCheckQuoteInput): Promise<boolean>;
+  /**
+   * For a check of a Note or a file that found nothing, a large picture in one of the Documents it
+   * was given that it didn't look at, which may hold the answer (#5038); null when there is none.
+   */
+  pictureNotRead(input: { targetId: string; checkId: string }): Promise<PictureNotRead | null>;
   /**
    * Edit as a note (#4956): a checked Word file's version as a Note in the file's Folder, every
    * result on its sentence, or the Note already made of that check. Sends nothing.
@@ -534,6 +540,7 @@ export const checksCoreApiMethods: Record<keyof ChecksCoreApi, true> = {
   readCheckDoc: true,
   fixedSince: true,
   confirmCheckQuote: true,
+  pictureNotRead: true,
   editFileAsNote: true,
   planContradictionCheck: true,
   checkContradictions: true,

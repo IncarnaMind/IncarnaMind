@@ -53,6 +53,7 @@ export type {
   FileCheckMade,
   FileCheckResult,
   FixedSince,
+  PictureNotRead,
 } from "./answers/checks/itemTypes";
 export type {
   ClaimChange,

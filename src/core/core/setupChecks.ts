@@ -128,6 +128,9 @@ export function setupChecks(ctx: Stage10) {
     document: (documentId) => documents.get(documentId),
     onStatus: (listener) => events.on("document.status", listener),
     readUnitsInPages: (documentId, pace) => documents.readUnitsInPages(documentId, pace),
+    units: (documentId) => documents.readUnits(documentId).units,
+    passagesByWords: (query, limit, documentIds) =>
+      documents.checkPassagesByWords(query, limit, documentIds),
     ...createFileShapes({
       document: (documentId) => documents.get(documentId),
       filePath: (documentId) => documents.filePath(documentId),

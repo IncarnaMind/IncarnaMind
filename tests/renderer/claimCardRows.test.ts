@@ -15,9 +15,11 @@ import type {
   CitationAttributes,
   ClaimCheckAttributes,
   ClaimCheckPart,
+  PictureNotRead,
   UnreadFile,
 } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
+import { MindIdContext } from "../../src/renderer/src/editor/mindContext";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { checkWithParts } from "../../src/shared/claimParts";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -109,8 +111,10 @@ const checkOf = (parts: ClaimCheckPart[]): ClaimCheckAttributes =>
 let root: Root | null = null;
 let container: HTMLElement;
 let editor: Editor | null = null;
+let pictureNotRead: PictureNotRead | null = null;
 
 beforeEach(() => {
+  pictureNotRead = null;
   const document = new DOMParser().parseFromString(
     "<html><head></head><body></body></html>",
     "text/html",
@@ -126,7 +130,7 @@ beforeEach(() => {
     "listFileWriteRequests",
   ]);
   const bridge = new Proxy(
-    { on: () => () => undefined },
+    { on: () => () => undefined, pictureNotRead: () => Promise.resolve(pictureNotRead) },
     {
       get: (each, name) =>
         name in each
@@ -207,41 +211,45 @@ async function card(
   );
   await act(() =>
     root?.render(
-      createElement(ClaimCard, {
-        rootRef: { current: null },
-        doc,
-        claim,
-        heading: "Supported",
-        onSourcePickerChange: noop,
-        checking: false,
-        verified: null,
-        cited: [],
-        fixes: false,
-        notFound: false,
-        keep: false,
-        corrections: [],
-        editor,
-        decision: { kind: "none" },
-        added: 0,
-        onAdd: noop,
-        onWiden: noop,
-        onReplace: noop,
-        partCitations: { claim, onAdd: noop, onWiden: noop, onReplace: noop },
-        onCheckAgain: noop,
-        onCheckPart: noop,
-        onUseWording: noop,
-        onOpen: noop,
-        onFix: noop,
-        onFindSources: noop,
-        onSearchWeb: noop,
-        onRemove: noop,
-        onCut: noop,
-        onCutSentence: noop,
-        onKeep: noop,
-        onCorrect: noop,
-        use: false,
-        onUse: noop,
-      }),
+      createElement(
+        MindIdContext.Provider,
+        { value: "note" },
+        createElement(ClaimCard, {
+          rootRef: { current: null },
+          doc,
+          claim,
+          heading: "Supported",
+          onSourcePickerChange: noop,
+          checking: false,
+          verified: null,
+          cited: [],
+          fixes: false,
+          notFound: false,
+          keep: false,
+          corrections: [],
+          editor,
+          decision: { kind: "none" },
+          added: 0,
+          onAdd: noop,
+          onWiden: noop,
+          onReplace: noop,
+          partCitations: { claim, onAdd: noop, onWiden: noop, onReplace: noop },
+          onCheckAgain: noop,
+          onCheckPart: noop,
+          onUseWording: noop,
+          onOpen: noop,
+          onFix: noop,
+          onFindSources: noop,
+          onSearchWeb: noop,
+          onRemove: noop,
+          onCut: noop,
+          onCutSentence: noop,
+          onKeep: noop,
+          onCorrect: noop,
+          use: false,
+          onUse: noop,
+        }),
+      ),
     ),
   );
 }
@@ -435,6 +443,34 @@ describe.each(["en", "zh-CN"] as const)("the files a check couldn't read (%s)", 
     );
     expect(line()?.textContent).toContain("Harbour dues.pdf");
     expect(line()?.textContent).toContain(t("unread.reason.password"));
+  });
+
+  // protects=a card that found nothing names the page or slide whose picture its check didn't look at, in its language (#5038); fails_when=such a card leaves the picture out, or a card with a Passage names one; no_claim=which picture the core finds.
+  test("a card that found nothing names a picture its check didn't look at", async () => {
+    const deck: PictureNotRead = {
+      documentId: "deck",
+      contentHash: "v1",
+      name: "Customer service Q4",
+      kind: "pptx",
+      page: 2,
+      words: "",
+    };
+    const says = () => container.querySelector('[data-testid="claim-picture-not-read"]');
+    const nothing = oneParted({ state: "unsupported", unsupported });
+    const at = async (kind: PictureNotRead["kind"], page: number | null) => {
+      pictureNotRead = { ...deck, kind, page };
+      await show({ ...nothing, id: `${kind}` }, new Y.Doc());
+      return says()?.textContent;
+    };
+    const line = (place: string) =>
+      t("claim.pictureNotRead.at", { name: "Customer service Q4", place });
+    expect(await at("pptx", 2)).toContain(line(t("location.slide.one", { range: 2 })));
+    expect(await at("pdf", 14)).toContain(line(t("location.page", { range: 14 })));
+    expect(await at("docx", null)).toContain(
+      t("claim.pictureNotRead", { name: "Customer service Q4" }),
+    );
+    await show(checkOf([part(FIRST, { evidence: [passage(FIRST)] })]), new Y.Doc());
+    expect(says()).toBeNull();
   });
 
   // protects=files another check couldn't read, and those beside a result with a Passage, stay off the card (#5038); fails_when=a supported card, or one whose own check read everything, names them; no_claim=the Check button's card, which counts every check's.
