@@ -1,7 +1,7 @@
 import type { PagePicture, PictureRead, RecognizedLine } from "../../adapters";
 import { CANVAS } from "../../engineModules";
 import { type ReadingPicture, readingPicture } from "./pages";
-import { readTwice } from "./redInk";
+import { throughRedInk } from "./redInk";
 
 // A chart's small print reads better a little larger, and a large photo needs no more than this.
 const SMALLEST_SIDE = 1000;
@@ -30,10 +30,6 @@ export async function readDrawn(
 ): Promise<PictureRead> {
   const { picture, redInk } = await figurePicture(file);
   const { width, height } = picture;
-  const lines = await read(picture);
-  return {
-    lines: redInk ? readTwice(lines, await read(redInk.without), redInk) : lines,
-    width,
-    height,
-  };
+  const lines = await throughRedInk(await read(picture), redInk, read);
+  return { lines, width, height };
 }

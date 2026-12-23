@@ -11,7 +11,7 @@
 import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
 import type { PagePicture } from "../../adapters";
 import type { PdfJs } from "../pdfjs";
-import { type RedInk, redInkOf } from "./redInk";
+import { type RedInk, redInkOf } from "./inkedWords";
 
 /**
  * Fewer characters than this on an A4 page is too little text; a smaller page needs fewer, in

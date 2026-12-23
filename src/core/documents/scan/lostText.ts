@@ -12,10 +12,15 @@ const LOST = /[\p{Co}\p{Cn}\ufffd]|(?![\t\n\r])\p{Cc}/gu;
 const LOST_SHARE = 0.1;
 
 const MARKS = /[\p{P}\p{S}]/gu;
+/** A number with its sign, separators and percent: its marks say nothing about the page's font. */
+const NUMBERS = /[-+−(]*\p{Nd}[\p{Nd}.,:/]*[%‰)]*/gu;
+const WORDS = /\p{L}{3,}/gu;
 /** A contents page's dots and a form's rule, which are no sign of anything. */
 const RUN_OF_ONE = /([\p{P}\p{S}])(?:\s?\1){2,}/gu;
 /** Letters read as the marks a font's own numbers stand for, "!\"#\"$\"%": half of them are marks. */
 const MARKS_SHARE = 0.4;
+/** Such a page has hardly a word left among them; code and data have a word for every few marks. */
+const LETTERS_IN_WORDS_A_MARK = 1 / 4;
 
 const SCRIPTS = [
   /\p{sc=Latin}/u,
@@ -36,19 +41,24 @@ const MANY_SCRIPTS = 4;
 const LEAST_TEXT = 20;
 
 /**
- * Whether a page's text may be no use. Only a first look, which costs nothing: whether it is no
- * use, its picture says (`picturesWordsWin`).
+ * Whether a page's text is no use: "lost" by characters no reader can use, or "maybe", by marks or
+ * letters no language has so many of. Only a first look, which costs nothing: whether the picture
+ * says more, `picturesWordsWin` tells, and until it does a "maybe" is a page of text like any other.
  */
-export function mayBeLost(text: string): boolean {
+export function lossOf(text: string): "lost" | "maybe" | null {
   const solid = text.replace(RUN_OF_ONE, "").replace(/\s+/gu, "");
-  const share = (sign: RegExp) => (solid.match(sign)?.length ?? 0) / solid.length;
-  if (solid.length === 0) return false;
-  if (share(LOST) >= LOST_SHARE) return true;
-  if (solid.length < LEAST_TEXT) return false;
-  return (
-    share(MARKS) >= MARKS_SHARE ||
-    SCRIPTS.filter((script) => script.test(solid)).length >= MANY_SCRIPTS
-  );
+  const count = (from: string, sign: RegExp) => from.match(sign)?.length ?? 0;
+  if (solid.length === 0) return null;
+  if (count(solid, LOST) >= solid.length * LOST_SHARE) return "lost";
+  const said = text.replace(RUN_OF_ONE, "").replace(NUMBERS, " ");
+  const rest = said.replace(/\s+/gu, "");
+  if (rest.length < LEAST_TEXT) return null;
+  const marks = count(rest, MARKS);
+  const inWords = (said.match(WORDS) ?? []).join("").length;
+  return (marks >= rest.length * MARKS_SHARE && inWords < marks * LETTERS_IN_WORDS_A_MARK) ||
+    SCRIPTS.filter((script) => script.test(rest)).length >= MANY_SCRIPTS
+    ? "maybe"
+    : null;
 }
 
 const WORD = /[\p{L}\p{N}]+/gu;

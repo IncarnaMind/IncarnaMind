@@ -5,13 +5,16 @@
 import { join } from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { expect, onTestFinished, test } from "vitest";
-import { type Core, DATABASE_FILE, type TextRecognizer } from "../../src/core";
+import { CITATION_NODE, type Core, DATABASE_FILE, type TextRecognizer } from "../../src/core";
 import { SCAN_CURRENT_SINCE } from "../../src/core/documents/processing";
 import { createFakeTextRecognizer, type FakeScanLine } from "../../src/core/documents/scan/fake";
-import { mayBeLost } from "../../src/core/documents/scan/lostText";
+import { lossOf } from "../../src/core/documents/scan/lostText";
 import { openDatabase } from "../../src/core/storage";
+import type { UnitLabel } from "../../src/shared/units";
 import { createTempDataFolder, NO_MODEL_FILES, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
 
 const WIDTH = 1240;
@@ -34,8 +37,17 @@ interface Ink {
   color?: string;
 }
 
+/** A red pen's line across a line's box, `down` its height from 0 to 1. */
+interface Pen {
+  line: number;
+  from: number;
+  to: number;
+  down: number;
+  width: number;
+}
+
 /** A sheet with a bar of ink where each line stands, and a round red stamp over lines 2 and 3. */
-function sheet(ink: readonly Ink[], stamped = true): Buffer {
+function sheet(ink: readonly Ink[], stamped = true, pen: readonly Pen[] = []): Buffer {
   const canvas = createCanvas(WIDTH, HEIGHT);
   const context = canvas.getContext("2d");
   context.fillStyle = "#f7f5ef";
@@ -48,6 +60,16 @@ function sheet(ink: readonly Ink[], stamped = true): Buffer {
       (top + 0.008) * HEIGHT,
       (to - from) * WIDTH,
       (bottom - top - 0.016) * HEIGHT,
+    );
+  }
+  for (const { line, from, to, down, width } of pen) {
+    const [, top = 0, , , , bottom = 0] = box(line);
+    context.fillStyle = "rgb(205, 40, 45)";
+    context.fillRect(
+      from * WIDTH,
+      (top + (bottom - top) * down) * HEIGHT - width / 2,
+      (to - from) * WIDTH,
+      width,
     );
   }
   if (stamped) {
@@ -80,13 +102,13 @@ function looking(...looks: FakeScanLine[][]) {
     read: async (picture, page) => (await next()).read(picture, page),
     async readFile(file, page) {
       const { figurePicture } = await import("../../src/core/documents/scan/picture");
-      const { readTwice } = await import("../../src/core/documents/scan/redInk");
+      const { throughRedInk } = await import("../../src/core/documents/scan/redInk");
       const { picture, redInk } = await figurePicture(file);
       const lines = await (await next()).read(picture, page);
       return {
-        lines: redInk
-          ? readTwice(lines, await (await next()).read(redInk.without, page), redInk)
-          : lines,
+        lines: await throughRedInk(lines, redInk, async (without) =>
+          (await next()).read(without, page),
+        ),
         width: picture.width,
         height: picture.height,
       };
@@ -131,7 +153,7 @@ function pageOf(dataDir: string, id: string): { text: string; scan: boolean } {
   return { text, scan: scan !== undefined };
 }
 
-async function open(options: ReturnType<typeof looking>["options"], dataDir?: string) {
+async function open(options: Parameters<typeof startCore>[1], dataDir?: string) {
   const folder = dataDir ?? (await createTempDataFolder());
   const core = startCore(folder, options);
   onTestFinished(() => core.close());
@@ -145,7 +167,7 @@ const HIDDEN = [
   at(4, "4. The rent is reviewed in 2029."),
 ];
 
-test("a line hidden by a stamp is read, in its place", async () => {
+test("a line hidden by a stamp is read, in its place, its words under the ink ones to doubt", async () => {
   const model = looking(HIDDEN, [
     at(0, "Leese of the harbour depot"),
     at(2, "2. The rent is £18,650 a month."),
@@ -157,8 +179,8 @@ test("a line hidden by a stamp is read, in its place", async () => {
     [
       "Lease of the harbour depot",
       "1. The term is ten years.",
-      "2. The rent is £18,650 a month.",
-      "3. The deposit is three months' rent.",
+      "2. The ⟦rent⟧ ⟦is⟧ £18,650 a month.",
+      "3. The ⟦deposit⟧ ⟦is⟧ three months' rent.",
       "4. The rent is reviewed in 2029.",
     ].join("\n"),
   );
@@ -180,9 +202,9 @@ test.each([
   },
   {
     of: "spaces, commas and grouping are no difference",
-    first: "The rent is 18650 a month payable early.",
-    second: "Therent is 18,650 a month, payable early.",
-    reads: "The rent is 18650 a month payable early.",
+    first: "The rent is 18650 monthly payable early.",
+    second: "Therent is 18,650 monthly, payable early.",
+    reads: "The rent is 18650 monthly payable early.",
   },
   {
     of: "a decimal point is one",
@@ -204,7 +226,48 @@ test("the end of a line the stamp cut off is read", async () => {
   );
   const { core, dataDir } = await open(model.options);
   const id = await add(core, "Lease.pdf", buildPdf([{ scan: sheet([{ line: 2 }]) }]));
-  expect(pageOf(dataDir, id).text).toMatch(/^The rent is\s£18,650 a month and falls due early$/);
+  expect(pageOf(dataDir, id).text).toMatch(
+    /^The rent is\s⟦£18,650⟧ ⟦a⟧ month and falls due early$/,
+  );
+});
+
+const RENT = "The rent is £18,650 a month.";
+const RENT_STRUCK = "The rent is ⟦£18,650⟧ a month.";
+/** Where the figure stands in a line of RENT, as the model places its characters. */
+const FIGURE = { line: 2, from: 0.44, to: 0.65 };
+
+test.each([
+  {
+    of: "struck out in red pen is one to doubt when the first look reads it",
+    pen: { ...FIGURE, down: 0.5, width: 4 },
+    looks: [[at(2, RENT)]],
+    reads: RENT_STRUCK,
+  },
+  {
+    of: "struck out in red pen is one to doubt when only the second look reads it",
+    pen: { ...FIGURE, down: 0.5, width: 9 },
+    looks: [[at(0, "Lease")], [at(2, RENT)]],
+    reads: `Lease\n${RENT_STRUCK}`,
+  },
+  {
+    of: "underlined in red is as sure as before",
+    pen: { ...FIGURE, down: 0.95, width: 6 },
+    looks: [[at(2, RENT)]],
+    reads: RENT,
+  },
+  {
+    of: "in a row shaded red is as sure as before",
+    pen: { line: 2, from: 0.05, to: 0.95, down: 0.5, width: 60 },
+    looks: [[at(2, RENT)], [at(2, RENT)]],
+    reads: RENT,
+  },
+])("a figure $of", async ({ pen, looks, reads }) => {
+  const model = looking(...looks);
+  const { core, dataDir } = await open(model.options);
+  const print = { line: 2, color: "#1a1a1a" };
+  const page = sheet([{ line: 0 }, print], false, [pen]);
+  const id = await add(core, "Lease.pdf", buildPdf([{ scan: page }]));
+  expect(pageOf(dataDir, id).text).toBe(reads);
 });
 
 test("a red figure in accounts stays as it was read, and isn't one to doubt", async () => {
@@ -238,11 +301,7 @@ test("a scan and a photo added before are read again at the next start, and can 
   const { core, dataDir } = await open(before.options);
   const scan = await add(core, "Lease.pdf", buildPdf([{ scan: sheet(LEASE) }]));
   const photo = await add(core, "Lease photo.jpg", sheet(LEASE));
-  core.close();
-  const db = openDatabase(join(dataDir, DATABASE_FILE));
-  db.run(`UPDATE document_pages SET label = json_set(label, '$.scan.reader', 'PP-OCRv5 mobile/2')`);
-  db.run("UPDATE documents SET processing_version = ?", [BigInt(SCAN_CURRENT_SINCE - 1)]);
-  db.close();
+  readBefore(core, dataDir);
 
   const model = looking(HIDDEN, [at(2, "2. The rent is £18,650 a month.")]);
   const release = model.hold();
@@ -253,6 +312,122 @@ test("a scan and a photo added before are read again at the next start, and can 
   expect(await found("£18,650")).toEqual([]);
   release();
   await expect.poll(() => found("£18,650"), { timeout: 20_000 }).toEqual([scan, photo].sort());
+});
+
+/** A model that isn't on this computer and can't be downloaded. */
+const offline = (model: ReturnType<typeof looking>) => ({
+  ...model.options,
+  textRecognitionModelSource: {
+    baseUrl: "http://127.0.0.1:9/",
+    files: [{ path: "model.onnx", size: 10, sha256: "0".repeat(64) }],
+  },
+});
+
+/** Closes the core and leaves its Documents as an earlier version of the reader left them. */
+function readBefore(core: Core, dataDir: string): void {
+  core.close();
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  db.run(`UPDATE document_pages SET label = json_set(label, '$.scan.reader', 'PP-OCRv5 mobile/2')`);
+  db.run("UPDATE documents SET processing_version = ?", [BigInt(SCAN_CURRENT_SINCE - 1)]);
+  db.close();
+}
+
+const settled = (core: Core, id: string) =>
+  expect
+    .poll(
+      async () => {
+        const found = (await core.listDocuments()).find((each) => each.id === id);
+        return found && !["queued", "extracting"].includes(found.status) && !found.stillReading;
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+
+test("a photo a Citation quotes stays as it was read, another is read again", async () => {
+  const { core, dataDir } = await open(looking(HIDDEN).options);
+  const cited = await add(core, "Cited.jpg", sheet(LEASE));
+  const other = await add(core, "Other.jpg", sheet([...LEASE, { line: 6 }]));
+  const document = (await core.listDocuments()).find((each) => each.id === cited);
+  const mind = await core.createMind({ title: "Review" });
+  const client = await connectToMind(core, mind.id);
+  writeMind(client, [
+    {
+      type: "paragraph",
+      content: [
+        {
+          type: CITATION_NODE,
+          attrs: {
+            passageId: "p-1",
+            documentId: cited,
+            documentName: "Cited.jpg",
+            contentHash: document?.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            quote: "The term is ten years.",
+            check: "found",
+          },
+        },
+      ],
+    },
+  ]);
+  await client.settled();
+  readBefore(core, dataDir);
+
+  const model = looking([at(1, "1. The term is ten yeans.")], []);
+  const { core: after } = await open(model.options, dataDir);
+  await expect
+    .poll(() => pageOf(dataDir, other).text, { timeout: 20_000 })
+    .toBe("1. The term is ten yeans.");
+  await settled(after, cited);
+  expect(pageOf(dataDir, cited).text).toContain("1. The term is ten years.");
+  expect(model.read).toHaveLength(2);
+});
+
+test("a photo that can't be read again keeps the text it had", async () => {
+  const { core, dataDir } = await open(looking(HIDDEN).options);
+  const id = await add(core, "Lease.jpg", sheet(LEASE));
+  readBefore(core, dataDir);
+
+  const { core: after } = await open(offline(looking(HIDDEN)), dataDir);
+  await settled(after, id);
+  expect(pageOf(dataDir, id).text).toContain("1. The term is ten years.");
+  expect(await after.searchPassages("reviewed", { mode: "keyword" })).toHaveLength(1);
+});
+
+test("a scanned page among pages of text is searched while it is read again, and keeps its text when it can't be", async () => {
+  const { core, dataDir } = await open(looking(HIDDEN).options);
+  const pdf = buildPdf([{ scan: sheet(LEASE) }, { lines: ["Invoices are paid within 45 days."] }]);
+  const id = await add(core, "Lease and terms.pdf", pdf);
+  readBefore(core, dataDir);
+
+  const waiting = looking([]);
+  const release = waiting.hold();
+  const { core: during } = await open(waiting.options, dataDir);
+  const reading = async () => (await during.listDocuments())[0]?.stillReading;
+  await expect.poll(reading, { timeout: 20_000 }).toBeDefined();
+  expect(await during.searchPassages("reviewed", { mode: "keyword" })).toHaveLength(1);
+  during.close();
+  release();
+
+  const { core: after } = await open(offline(looking(HIDDEN)), dataDir);
+  await settled(after, id);
+  expect((await after.listDocuments())[0]).toMatchObject({ status: "ready", failure: null });
+  expect(await after.searchPassages("reviewed", { mode: "keyword" })).toHaveLength(1);
+});
+
+test("a photo whose second reading a quit stopped is read again at the next start, with no failure", async () => {
+  const { core, dataDir } = await open(looking(HIDDEN).options);
+  const id = await add(core, "Lease.jpg", sheet(LEASE));
+  readBefore(core, dataDir);
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  db.run("UPDATE documents SET status = 'extracting'");
+  db.close();
+
+  const model = looking(HIDDEN, [at(2, RENT)]);
+  const { core: after } = await open(model.options, dataDir);
+  await expect.poll(() => pageOf(dataDir, id).text, { timeout: 20_000 }).toContain("The rent");
+  await settled(after, id);
+  expect((await after.listDocuments())[0]).toMatchObject({ status: "ready", failure: null });
 });
 
 const LETTERS = [..."abcdefghijklmnopqrstuvwxyz"];
@@ -294,11 +469,104 @@ test.each([
   expect(pageOf(dataDir, id).scan).toBe(false);
 });
 
+/** A page's lines as a table, its first column 120 points wide. */
+const table = (rows: readonly string[][]) =>
+  rows.flatMap((cells, row) =>
+    cells.map((text, column) => ({
+      text,
+      x: column === 0 ? 72 : 100 + column * 70,
+      y: 700 - row * 20,
+    })),
+  );
+const FIGURES = [
+  ["Port", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6"],
+  ...["Leith", "Hull", "Dover", "Cork", "Brest"].map((port) => [
+    port,
+    ..."1.2% 3.4% 5.6% -0.7% (2.1%) +0.4%".split(" "),
+  ]),
+];
+/** Marks a font might have drawn as letters, or a page of code: only its picture could tell. */
+const MARKS = [
+  ["!#$%&", "12", "14.5"],
+  ["$%&!#", "45", "28.1"],
+  ["&!#%$", "33", "19.0"],
+  ["#$!&%", "61", "57.2"],
+];
+const OPENING = { lines: ["Invoices are paid within 45 days of receipt."] };
+
+function labelOf(dataDir: string, id: string, page: number) {
+  const [unit] = queryDatabase<{ text: string; label: string | null }>(
+    dataDir,
+    "SELECT text, label FROM document_pages WHERE document_id = ? AND page = ? AND deleted_at IS NULL",
+    [id, page],
+  );
+  return { text: unit?.text ?? "", label: JSON.parse(unit?.label ?? "{}") as UnitLabel };
+}
+
+test.each([
+  ["a table of percentages", FIGURES, "3.4%"],
+  ["marks that may be text", MARKS, "$%&!"],
+])(
+  "offline, a page of %s keeps its text and table, and isn't said to be unread",
+  async (_, rows, word) => {
+    const model = looking(TERMS);
+    const { core, dataDir } = await open(offline(model));
+    const id = await add(core, "Dues.pdf", buildPdf([OPENING, { placed: table(rows) }]));
+    const [document] = await core.listDocuments();
+    expect(document).toMatchObject({ status: "ready", failure: null });
+    const { text, label } = labelOf(dataDir, id, 2);
+    expect(text).toContain(word);
+    expect(label.scan).toBeUndefined();
+    expect(label.pending).toBeUndefined();
+    expect(label.tables).toHaveLength(1);
+  },
+);
+
+test("offline, a page whose characters are lost is named as unread", async () => {
+  const { core } = await open(offline(looking(TERMS)));
+  await add(core, "Terms.pdf", lostPdf(TERMS, LETTERS));
+  const [document] = await core.listDocuments();
+  expect(document).toMatchObject({ status: "failed", failure: { reason: "pages-unread" } });
+});
+
+test("a page whose marks may be text is searched while its picture waits to be read", async () => {
+  const model = looking([]);
+  const release = model.hold();
+  const { core, dataDir } = await open(model.options);
+  const file = await writeSourceFile(
+    await createSourceFolder(),
+    "Code.pdf",
+    buildPdf([OPENING, { placed: table([...MARKS, ...MARKS, ["Leith", "", ""]]) }]),
+  );
+  const { documents } = await core.addDocuments([file]);
+  const id = documents[0]?.id ?? "";
+  await expect
+    .poll(async () => (await core.searchPassages("Leith", { mode: "keyword" })).length, {
+      timeout: 20_000,
+    })
+    .toBe(1);
+  expect(labelOf(dataDir, id, 2).label.pending).toBe(true);
+  release();
+  await settled(core, id);
+  expect(labelOf(dataDir, id, 2).label.pending).toBeUndefined();
+  expect(labelOf(dataDir, id, 2).text).toContain("$%&!");
+});
+
 test.each([
   [
     "a table of figures",
     "Dues 28,400 12.4% (3,415)\nPilotage 1,250 -4.2% (9,730)\nNet 12,065 18.0% 88",
   ],
+  [
+    "percentages",
+    "Region Q1 Q2 Q3 Q4\nNorth 1.2% 3.4% 5.6% -0.7%\nSouth 2.1% (4.3%) 6.5% +0.8%\nEast 1.0% 3.0% 5.0% 0.7%",
+  ],
+  ["figures alone", "1.2% 3.4% 5.6% -0.7%\n2.1% 4.3% 6.5% -0.8%\n(1.0%) 3.0% 5.0% 0.7%"],
+  [
+    "code",
+    'for (const [i, row] of rows.entries()) {\n  if (row["due"] >= 45) { late.push({ i, fee: row.sum * 0.02 }); }\n}',
+  ],
+  ["data", '{"port": "Leith", "berths": 4, "dues": {"2025": 28.4, "2026": [12.1, 16.3]}}'],
   ["part numbers", "P/N 4410-AX7 QTY 12 UOM EA LT 6W\nP/N 4410-BX9/2 QTY 40 UOM EA LT 8W"],
   ["a formula", "∑ xᵢ² = (a + b)² − 2ab, where a ≤ b and √n → ∞ as the sample grows"],
   ["abbreviations", "ROCE EBITDA FY25 YTD QoQ CAGR WACC NPV IRR P/E D/E B/S P&L"],
@@ -313,23 +581,26 @@ test.each([
     "\uf0b7 Invoices are paid within 45 days.\n\uf0b7 Late payment adds 2%.",
   ],
 ])("a page of %s is never drawn to read it", (_, text) => {
-  expect(mayBeLost(text)).toBe(false);
+  expect(lossOf(text)).toBeNull();
 });
 
 test.each([
   [
     "private characters",
     "S\ue014\ue00f\ue00f\ue00b\ue008\ue004\ue011 \ue013\ue004\ue011\ue00c\ue012",
+    "lost",
   ],
   [
     "a font's own numbers as marks",
     '!"#"$"% &"\'()$*+ , 14\n-"\'()$.+* &/%/0)1( ("$)% $ (/2/3+/ 45',
+    "maybe",
   ],
-  ["a font's own numbers as letters", "๵ྃࠟଫ׀ݸکᐥࣁතݎ45ॠٖ՞̶ྃ᭨๗՞ྃྯ์ ԏړතጯےԫ̶"],
+  ["a font's own numbers as letters", "๵ྃࠟଫ׀ݸکᐥࣁතݎ45ॠٖ՞̶ྃ᭨๗՞ྃྯ์ ԏړතጯےԫ̶", "maybe"],
   [
     "letters moved along, their spaces controls",
     "6XSSOLHU\u0003WHUPV\u0003DUH\u0003SDLG\u0003LQ\u0003WLPH",
+    "lost",
   ],
-])("a page of %s may be lost", (_, text) => {
-  expect(mayBeLost(text)).toBe(true);
+])("a page of %s is or may be lost", (_, text, loss) => {
+  expect(lossOf(text)).toBe(loss);
 });

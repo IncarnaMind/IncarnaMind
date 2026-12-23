@@ -34,7 +34,7 @@ import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
 import { passwordProblem } from "./pdfPasswords";
 import { printedPageNames } from "./printedPages";
 import { scannedUnit } from "./scan/layout";
-import { mayBeLost } from "./scan/lostText";
+import { lossOf } from "./scan/lostText";
 import { invisibleText, isScanned, MIN_PICTURE_SHARE, pictureShare } from "./scan/pages";
 import { ReadingUnavailable, readScannedPages } from "./scan/readScanned";
 import { shiftedDigits } from "./tableCells";
@@ -64,6 +64,8 @@ export interface PageReading {
   reader: string;
   /** Pages of this version read already, used as they are, by page number. */
   keep: ReadonlyMap<number, TextUnit>;
+  /** Pages of this version an older reader read: their text until, and unless, they are read again. */
+  older: ReadonlyMap<number, TextUnit>;
   /** The lines on a page's picture. Rejects with `ReadingUnavailable` when no page can be read now. */
   read(page: number, picture: PagePicture): Promise<RecognizedLine[]>;
   /** As `read`, for a picture file, decoded where the model runs; a refusal when it must not be read. */
@@ -259,8 +261,8 @@ function partsWith(
 /**
  * A picture Document (#762) as a scanned page is: its one page is its picture,
  * read on this computer. Without a reader, or while the model can't be had,
- * the page is left unread so Retry reads it; a file that isn't a picture is
- * unreadable.
+ * the page is left unread so Retry reads it, and a version read before stays
+ * the one searched; a file that isn't a picture is unreadable.
  */
 async function extractImage(
   bytes: Uint8Array,
@@ -283,6 +285,8 @@ async function extractImage(
     );
   }
   reading.progress(0, 1, null);
+  const kept = reading.keep.get(1);
+  if (kept) return { pageCount: 1, units: [kept], unread: null, parts: null };
   try {
     const picture = await reading.readFile(1, bytes);
     if ("refused" in picture) {
@@ -743,7 +747,7 @@ async function extractPdf(
     const keptBreaks = new Map<number, ReadonlySet<number>>();
     const fileAnnotations: FileAnnotation[] = [];
     const scanned: number[] = [];
-    const lost = new Set<number>();
+    const lost = new Map<number, "lost" | "maybe">();
     const scanFields = new Map<number, { text: string; anchors: Anchor[] }>();
     const unreadForms: number[] = [];
     const layouts = new Map<number, PageTables>();
@@ -791,8 +795,9 @@ async function extractPdf(
       layouts.set(number, layout);
       const own = reading ? pageText(source.items) : "";
       const isScan = reading !== null && (await isScanned(page, own, OPS));
-      if (reading && !isScan && mayBeLost(own)) lost.add(number);
-      if (isScan || lost.has(number)) {
+      const loss = isScan ? null : lossOf(own);
+      if (loss) lost.set(number, loss);
+      if (isScan || loss) {
         scanned.push(number);
         if (fields.length > 0) scanFields.set(number, scannedFormFields(page, fields));
       }
@@ -818,7 +823,7 @@ async function extractPdf(
       const laid = new Map(layouts);
       for (const unit of read) {
         const scan = unit.label?.scan;
-        if (unit.label?.pending) laid.set(unit.page, pageTables([]));
+        if (unit.label?.pending && unit.text === "") laid.set(unit.page, pageTables([]));
         // An unread scan keeps its text layer but no anchors, so it has no rows to find a table in.
         else if (scan) {
           laid.set(unit.page, pageTables(scannedRows(unit.text, unit.anchors ?? [], scan.turn)));

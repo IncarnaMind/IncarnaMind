@@ -84,7 +84,8 @@ export interface UnitLabel {
   /**
    * page: a scanned page whose text its Document's Passages don't hold yet (#3289): it has none
    * while its picture is read, as reading replaces a page's own few characters with what its
-   * picture says, then what the picture says until the Document's last store.
+   * picture says, then what the picture says until the Document's last store. One whose own text
+   * may be no use has that text meanwhile (#5038).
    */
   pending?: true;
   /** page: its own name, from the PDF's page labels ("xii", "A-3") or the number its header or footer prints (#901). */
@@ -301,6 +302,10 @@ export interface UnitText {
    */
   scaleMarker?: string | null;
 }
+
+/** Whether a page's text is what its picture says, or will be once that is read. */
+export const asPicture = ({ label, text }: Pick<UnitText, "label" | "text">): boolean =>
+  label?.scan !== undefined || (label?.pending === true && text === "");
 
 /** Builds a Unit's text while recording anchors. */
 export class UnitBuilder {

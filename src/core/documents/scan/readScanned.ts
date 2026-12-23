@@ -8,7 +8,7 @@ import type { ExtractedText, PageReading } from "../extract";
 import { scannedUnit } from "./layout";
 import { picturesWordsWin } from "./lostText";
 import { type CanvasFactory, pagePicture } from "./pages";
-import { readTwice } from "./redInk";
+import { throughRedInk } from "./redInk";
 import { anchorsBack, readWithQuarterTurn, turnPicture } from "./rotation";
 
 /** No scanned page can be read now: the text recognition model can't be downloaded or started. */
@@ -31,17 +31,18 @@ interface ScannedPdf {
 /**
  * Reads the scanned pages of a PDF into `pages`, in order: each kept page as
  * it was, the others from their pictures. A page that can't be read keeps
- * its text layer, marked unread; once the model can't be had, neither can
- * the pages after. Throws the signal's reason when the job is stopped.
+ * the text an older reader gave it, or its text layer, marked unread; once
+ * the model can't be had, neither can the pages after. Throws the signal's reason when the job is stopped.
  * `sayEarly` is given the pages before the first picture not kept is read, those still to read
  * marked pending, so the rest of the Document can be used meanwhile (#3289). A page of `lost` has
- * text of its own that may be no use, and keeps it unless its picture gives clearly more words.
+ * text of its own that is or may be no use, and keeps it unless its picture gives clearly more
+ * words. One that only may be is a page of text meanwhile, and isn't unread when it can't be read.
  */
 export async function readScannedPages(
   document: ScannedPdf,
   pages: TextUnit[],
   scanned: readonly number[],
-  lost: ReadonlySet<number>,
+  lost: ReadonlyMap<number, "lost" | "maybe">,
   reading: PageReading,
   fields: ReadonlyMap<number, { text: string; anchors: Anchor[] }>,
   sayEarly?: (pages: TextUnit[]) => Promise<void>,
@@ -64,8 +65,11 @@ export async function readScannedPages(
       pages.map((unit): TextUnit => {
         if (unit.page === null || !scans.has(unit.page)) return unit;
         const kept = reading.keep.get(unit.page);
-        return kept
-          ? withFormFields(kept, fields.get(unit.page))
+        if (kept) return withFormFields(kept, fields.get(unit.page));
+        const meanwhile =
+          reading.older.get(unit.page) ?? (lost.get(unit.page) === "maybe" ? unit : null);
+        return meanwhile
+          ? { ...meanwhile, label: { ...meanwhile.label, pending: true } }
           : { page: unit.page, kind: "page", label: { pending: true }, text: "", anchors: null };
       }),
     );
@@ -88,10 +92,11 @@ export async function readScannedPages(
         const turnedInk = redInk && {
           without: turnPicture(redInk.without, oriented.turn),
           ink: turnPicture(redInk.ink, oriented.turn),
+          hidesLines: redInk.hidesLines,
         };
-        const lines = turnedInk
-          ? readTwice(oriented.lines, await read(copyOf(turnedInk.without)), turnedInk)
-          : oriented.lines;
+        const lines = await throughRedInk(oriented.lines, turnedInk, (without) =>
+          read(copyOf(without)),
+        );
         const scanned = scannedUnit(number, lines, oriented.picture, reading.reader, oriented.turn);
         unit = {
           ...scanned,
@@ -106,6 +111,7 @@ export async function readScannedPages(
         page.cleanup();
       }
     }
+    unit ??= reading.older.get(number) ?? (lost.get(number) === "maybe" ? layer : null);
     if (unit && unit !== layer) unit = withFormFields(unit, fields.get(number));
     else if (!unit) {
       unread.push(number);

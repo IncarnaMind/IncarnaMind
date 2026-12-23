@@ -331,9 +331,10 @@ export interface ScanJob {
    * Scanned pages of a version read already, used as they are when the file
    * is still that version: those read by this reader (a retry reads only the
    * pages that couldn't be read), those a Citation quotes (so it stays
-   * found), and those read before the job was stopped.
+   * found), and those read before the job was stopped. `older`: the others, read by an older
+   * reader, which stand until they are read again.
    */
-  keep: { contentHash: string; units: TextUnit[] } | null;
+  keep: { contentHash: string; units: TextUnit[]; older?: TextUnit[] } | null;
   /**
    * How many of the first pages to read before giving way to a scan whose first pages are unread
    * (`processor.ts`, #2308).
@@ -683,6 +684,12 @@ export async function processFile(
   if (!(bytes instanceof Uint8Array)) return bytes;
   const version = { contentHash: sha256(bytes), size: bytes.byteLength };
   const head = job.scan?.head;
+  const readBefore = (units: readonly TextUnit[] | undefined) =>
+    new Map(
+      job.scan?.keep?.contentHash === version.contentHash
+        ? units?.map((unit) => [unit.page, unit])
+        : [],
+    );
   const reading: PageReading | null =
     job.scan && channel
       ? {
@@ -692,11 +699,8 @@ export async function processFile(
           signal: channel.signal,
           progress: (read, of, unit) => channel.progress(version.contentHash, read, of, unit),
           reader: job.scan.reader,
-          keep: new Map(
-            job.scan.keep?.contentHash === version.contentHash
-              ? job.scan.keep.units.map((unit) => [unit.page, unit])
-              : [],
-          ),
+          keep: readBefore(job.scan.keep?.units),
+          older: readBefore(job.scan.keep?.older),
           ...(job.kind === "pdf" &&
             job.scan.earlyStored !== version.contentHash && {
               early: async (extracted) => {
