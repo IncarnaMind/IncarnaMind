@@ -4,6 +4,9 @@ import type { Database } from "../storage";
 
 const COMPARED_KEPT = 500;
 
+/** Past this many lines gone a version is told as changed: each list goes to the window with every event (#5048). */
+const GONE_TOLD = 50;
+
 /** The text of a version never changes, so two versions are compared once while the app runs. */
 const comparedIn = new WeakMap<Database, Map<string, readonly TranscriptLinePlace[]>>();
 
@@ -51,6 +54,7 @@ function comparedWith(db: Database, documentId: string, now: string) {
     if (was.length === 0 || held.size === 0) return null;
     return was
       .filter((line) => !held?.has(wordsOf(line)))
+      .slice(0, GONE_TOLD + 1)
       .map((line) => ({ from: line.startMs, to: line.endMs, speaker: line.label ?? null }));
   };
 
@@ -96,7 +100,8 @@ export function transcriptVersions(
   for (const { id, now, earlier } of rows) {
     const goneOf = comparing.get(id) ?? comparedWith(db, id, now);
     comparing.set(id, goneOf);
-    const gone = earlier === null ? null : goneOf(earlier);
+    const all = earlier === null ? null : goneOf(earlier);
+    const gone = all && all.length <= GONE_TOLD ? all : null;
     if (gone === null && !recording.has(id)) continue;
     const versions = found.get(id) ?? { recording: recording.has(id), earlier: [] };
     found.set(id, versions);

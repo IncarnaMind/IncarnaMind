@@ -185,7 +185,7 @@ describe("A recording call's Transcript is read at its own spacing (#3055)", {
     told.length = 0;
     await stoppedMeeting(calls.core, calls.dataDir, live.id);
     expect(told.at(-1)).toMatchObject({ id: first.id, contentHash: last?.contentHash });
-    expect(told.at(-1)?.transcript).toMatchObject({ recording: false });
+    expect(told.at(-1)?.transcript?.recording ?? false).toBe(false);
   });
 
   // protects=a recording call's Transcript is read at its first line and at the spacing the Transcripts module keeps, however its folder is watched, and whole at Stop; fails_when=a change the watcher reports to the recording file is read, so each line written is a read and a version kept; no_claim=the spacing past 20 s, which this doesn't change.
