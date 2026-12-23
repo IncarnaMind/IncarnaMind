@@ -152,9 +152,12 @@ export interface WordFileCheck {
    * isn't one it converts.
    */
   canConvert: boolean;
-  /** What the import screen starts on: someone else's when the file carries tracked changes or comments. */
+  /**
+   * What the import screen starts on: someone else's when the file carries tracked changes or
+   * comments other than a check's, unless the User's own Note has it.
+   */
   origin: WordOrigin;
-  /** Who wrote its tracked changes and comments, in the order they first appear. */
+  /** Who wrote its tracked changes and comments, a check's comments left out, in the order they first appear. */
   authors: string[];
   /** Its tracked changes, of every kind (paragraph marks, formatting and moves too). */
   changes: number;

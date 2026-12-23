@@ -521,10 +521,9 @@ export interface DocumentsCoreApi {
    */
   searchEvidence(query: string, options?: SearchEvidenceOptions): Promise<EvidenceSearchResult>;
   /**
-   * Counts a Document IncarnaMind wrote as evidence from now on ("Count it"),
-   * or, with false, leaves it out again: its Undo, and its menu. Returns it,
-   * and "document.status" says so. InvalidInputError for a Document
-   * IncarnaMind didn't write.
+   * Counts a Document IncarnaMind wrote, or one the User checked that shares much of a checked
+   * file's text, as evidence from now on ("Count it"), or, with false, leaves it out again: its
+   * Undo, and its menu. Returns it, and "document.status" says so.
    */
   setCountedAsEvidence(documentId: string, counted: boolean): Promise<Document>;
   /**

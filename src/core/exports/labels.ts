@@ -1,8 +1,9 @@
 import { unsupportedReasonText } from "../../shared/claimReason";
 import { formatDate } from "../../shared/dates";
+import { HEAD_WORDS } from "../../shared/headWords";
 import { translate } from "../../shared/i18n";
 import { listOf } from "../../shared/i18n/join";
-import { HEAD_WORDS, recordCiteResultLabel } from "../checkRecord/labels";
+import { recordCiteResultLabel } from "../checkRecord/labels";
 import type { Language } from "../language";
 import type { FailedSentence, Footnote, RecordCiteComment } from "../mindText";
 import type { NotedChange } from "../shownChanges";

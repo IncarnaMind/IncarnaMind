@@ -23,13 +23,12 @@ import type {
   ClaimPartSpan,
   ClaimReadDocument,
   ClaimVerdict,
-  EvidenceExclusion,
   FigureCheckResult,
   LeftOutDocument,
   LibraryListName,
   UnsupportedReason,
 } from "../core/api";
-import { claimCheckActions } from "../core/api";
+import { claimCheckActions, evidenceExclusions } from "../core/api";
 import { citedInputs } from "./calculatedFigures";
 import { citationAttributesOf, parseQuotedWordsCheck } from "./citations";
 import { hasValidJudgeIdentity, inheritJudgeIdentity, readJudgeIdentity } from "./claimCheckJudges";
@@ -65,13 +64,6 @@ const ANSWERED: ReadonlySet<ClaimCheckFailure> = new Set([
   "no-quote",
   "malformed",
 ]);
-const EXCLUSIONS: readonly EvidenceExclusion[] = [
-  "own-file",
-  "own-workings",
-  "own-note",
-  "checked-document",
-  "same-text",
-];
 const CITATION_REASONS: readonly CitationCheckReason[] = [
   ...QUOTE_REASONS,
   "picture",
@@ -131,7 +123,7 @@ export function readExcludedDocuments(value: unknown): LeftOutDocument[] {
   return value.flatMap((each: unknown) => {
     if (!isRecord(each)) return [];
     const documentId = text(each.documentId);
-    const reason = EXCLUSIONS.find((known) => known === each.reason);
+    const reason = evidenceExclusions.find((known) => known === each.reason);
     return documentId && reason
       ? [{ documentId, documentName: text(each.documentName) ?? "", reason }]
       : [];

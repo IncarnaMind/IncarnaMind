@@ -56,7 +56,7 @@ import {
 import { ySyncOf } from "../../../shared/markKeys";
 import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
-import { sentenceSpans } from "../../../shared/sentences";
+import { numbersItsLine, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
@@ -324,6 +324,7 @@ function ownChecksOf(block: ProseMirrorNode): readonly BlockCheck[] {
       const touched = sentences.filter((span) => span.from < spanTo && span.to > spanFrom);
       // As the core reads it: the sentence's end or beginning is in a Word atom (#4978).
       if (touched.length === 0 && holdsWordAtom) continue;
+      if (numbersItsLine(text, markedStart, markedEnd)) continue;
       const start = Math.min(markedStart, touched[0]?.start ?? markedStart);
       const end = Math.max(markedEnd, touched.at(-1)?.end ?? markedEnd);
       const range = inlineRange(places, start, end);

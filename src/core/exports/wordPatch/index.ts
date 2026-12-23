@@ -118,6 +118,7 @@ import {
   keptFurniture,
   unknownParts,
 } from "./report";
+import { takeOutComments } from "./takeOutComments";
 import { prepareWordToc } from "./toc";
 
 export interface WordPatchInput {
@@ -143,6 +144,8 @@ export interface WordPatchInput {
   review: ReviewChoices;
   /** The Mind's comments (#328), written back into the file with their threads and resolved state. */
   comments?: readonly MindComment[];
+  /** The file's comments from an earlier check, to be taken out of it. */
+  earlierCheckComments?: readonly MindComment[];
   /** The page numbers and watermark the file carries (#1258). */
   marks?: PrintedMarks;
   /** Whether a note of the file whose own mark is gone may keep its text (./noteRefs). */
@@ -160,6 +163,8 @@ export interface WordPatchResult {
   /** The footnotes the finished document refers to, the ones the file already had included (#2193). */
   footnotes: number;
   aiTextMarked: boolean;
+  /** How many of `earlierCheckComments` were taken out. */
+  takenOut: number;
 }
 
 /** The text width a section leaves, in twips, for new tables and pictures: US Letter's with 1 inch margins if it doesn't say. */
@@ -534,6 +539,12 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     if (refreshed !== text) writer.set(pkg.part, refreshed);
     text = refreshed;
   }
+  const takenOut = await takeOutComments(
+    writer,
+    pkg.part,
+    documentRelationships,
+    new Set(input.earlierCheckComments?.flatMap(({ word }) => (word ? [String(word.id)] : []))),
+  );
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
 
   const report: WordExportReport = {
@@ -565,6 +576,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     checkComments: review.checkComments(),
     footnotes: docxWriter.footnoteCount + addedFootnotes,
     aiTextMarked: review.hasAiTextMarks(),
+    takenOut,
   };
 }
 

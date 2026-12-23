@@ -65,6 +65,8 @@ export const messages = {
     "Nothing to check against: “{folder}” has no Documents yet.",
   "checks.problem.no-documents.reading":
     "Nothing to check against yet: the Documents are still being read.",
+  "checks.problem.no-documents.sharedText":
+    "Nothing to check against: “{name}” shares much of this text and you checked it, so it isn’t counted.",
   "checks.problem.no-documents.unreadable":
     "Nothing to check against: the Documents couldn’t be read.",
   "checks.problem.no-folder": "Nothing to check against: this note isn’t in a Folder.",

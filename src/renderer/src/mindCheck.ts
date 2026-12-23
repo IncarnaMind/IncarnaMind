@@ -57,6 +57,7 @@ import { editorDoc } from "./editor/proposalReview";
 import { languageNow, translateNow } from "./i18n";
 import { frontTabOfMind, groupsMerged } from "./layoutSlice";
 import { modelInUseOf } from "./modelInUse";
+import { noDocumentsWording } from "./noDocumentsWording";
 import { noModelSetUp } from "./noModelSetUp";
 import { useAppStore } from "./store";
 
@@ -698,11 +699,7 @@ function endAs(outcome: CheckAnswer | null): void {
     case "local-mode":
       throw new TranslatableError({ key: "checks.problem.local-mode" });
     case "no-documents":
-      throw new TranslatableError({
-        key: outcome.unsearchable
-          ? `checks.problem.no-documents.${outcome.unsearchable}`
-          : "checks.problem.no-documents.all",
-      });
+      throw new TranslatableError(noDocumentsWording(outcome));
     case "nothing":
       throw new TranslatableError({ key: "checks.problem.no-claims" });
   }

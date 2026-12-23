@@ -114,6 +114,8 @@ export interface MindExport extends MindExportPreview {
    * share page, a source pack.
    */
   footnotes: number;
+  /** The comments from an earlier check it was exported without, that the Mind's Word file holds; absent for none. */
+  earlierCheckComments?: number;
 }
 
 /** What `saveMindExport` did. */
@@ -141,6 +143,7 @@ export type SavedMindExport =
         | "citationPlace"
         | "markAiText"
         | "footnotes"
+        | "earlierCheckComments"
       >)
   | Exclude<SavedExport, { status: "saved" }>;
 

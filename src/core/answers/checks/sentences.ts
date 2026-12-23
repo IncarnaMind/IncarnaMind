@@ -28,7 +28,7 @@ import {
 } from "../../../shared/inlineText";
 import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
 import { perBlockText, perElement } from "../../../shared/memo";
-import { onlyNamesItsTable } from "../../../shared/sentences";
+import { numbersItsLine, onlyNamesItsTable } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
@@ -845,7 +845,9 @@ const marksOfElement = perElement((element): readonly MarkedSentence[] => {
       offset += length;
     }
   }
-  const marks = [...found.values()];
+  // Earlier checks read the number typed before a line as a sentence of its own (#4957).
+  const text = found.size > 0 ? textOf(element) : "";
+  const marks = [...found.values()].filter(({ from, to }) => !numbersItsLine(text, from, to));
   if (
     marks.length === 0 ||
     !element

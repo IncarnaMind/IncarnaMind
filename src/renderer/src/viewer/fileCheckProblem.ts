@@ -1,4 +1,4 @@
-import type { OwnAiCheckProblem } from "../../../core/api";
+import type { OwnAiCheckProblem, SharedTextDocument } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { listOf } from "../../../shared/i18n/join";
@@ -11,14 +11,19 @@ import type { NoteState } from "../noteState";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
-export type FileCheckNext = "again" | "settings" | "connect" | "add-documents";
+export type FileCheckNext = "again" | "settings" | "connect" | "add-documents" | "count-it";
 
 /** What a file's check that gave nothing says, and what helps: null when its results say it all. */
 export function fileCheckProblem(
   outcome: FileCheckOutcome,
   t: Translate,
   language: Language,
-): { words: string; next: FileCheckNext; folderId?: string } | null {
+): {
+  words: string;
+  next: FileCheckNext;
+  folderId?: string;
+  sharedText?: SharedTextDocument;
+} | null {
   switch (outcome.kind) {
     case "checked":
       return null;
@@ -45,6 +50,14 @@ export function fileCheckProblem(
     case "no-documents":
       if (outcome.unsearchable) {
         return { words: t(`checks.problem.no-documents.${outcome.unsearchable}`), next: "again" };
+      }
+      if (outcome.sharedText) {
+        const { sharedText } = outcome;
+        return {
+          words: t("checks.problem.no-documents.sharedText", { name: sharedText.documentName }),
+          next: "count-it",
+          sharedText,
+        };
       }
       return outcome.folderId === null
         ? { words: t("verify.noDocuments.all"), next: "add-documents" }
