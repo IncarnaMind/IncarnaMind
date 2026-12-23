@@ -2,18 +2,20 @@ import type { Language } from "../core/language";
 import type { MessageKey, MessageParams } from "./i18n";
 import { listOf } from "./i18n/join";
 import type { NoteHealth } from "./noteHealth";
-import { UNREAD_KINDS } from "./unreadKinds";
+import { leavesCheckShort, UNREAD_KINDS } from "./unreadKinds";
 import type { UnreadPlace } from "./unreadPlaces";
 
 export type { UnreadPlace };
 
-/** The unread places a state names: none before the first check, all of them once an edit asks for another. */
+/** The unread places a state names: none before the first check, all that leave it short once an edit asks for another. */
 export const namedUnreadPlaces = ({
   checkedAt,
   lastCheckedAt,
-  unreadPlaces,
-}: NoteHealth): { unreadPlaces?: readonly UnreadPlace[] } =>
-  (checkedAt ?? lastCheckedAt) && unreadPlaces?.length ? { unreadPlaces } : {};
+  unreadPlaces = [],
+}: NoteHealth): { unreadPlaces?: readonly UnreadPlace[] } => {
+  const short = unreadPlaces.filter(leavesCheckShort);
+  return (checkedAt ?? lastCheckedAt) && short.length > 0 ? { unreadPlaces: short } : {};
+};
 
 /** This many pages are named one by one; more are counted. */
 const PAGES_NAMED = 5;
@@ -33,22 +35,22 @@ function pageWords(
     : t("unreadPlaces.page", { count: new Intl.NumberFormat(language).format(named.length) });
 }
 
-/** "page 3, 1 text box and 2 footnotes". */
+/** "page 3, rows after 20,000 and 1 text box". */
 export function unreadPlaceWords(
-  places: readonly Pick<UnreadPlace, "kind" | "page" | "printed">[],
+  places: readonly Pick<UnreadPlace, "kind" | "page" | "printed" | "row">[],
   t: (key: MessageKey, params?: MessageParams) => string,
   language: Language,
 ): string {
   const named = UNREAD_KINDS.flatMap((kind) => {
-    if (kind === "page") {
-      const pages = places.filter(({ page }) => page !== undefined);
-      return pages.length > 0 ? [pageWords(pages, t, language)] : [];
-    }
-    const count = places.filter((place) => place.kind === kind).length;
+    const found = places.filter((place) => place.kind === kind);
+    const count = found.length;
     if (count === 0) return [];
+    if (kind === "page") return [pageWords(found, t, language)];
+    const row = new Intl.NumberFormat(language).format((found[0]?.row ?? 1) - 1);
     return [
       t(count === 1 ? `unreadPlaces.${kind}.one` : `unreadPlaces.${kind}`, {
         count: new Intl.NumberFormat(language).format(count),
+        ...(kind === "rows" && { row }),
       }),
     ];
   });

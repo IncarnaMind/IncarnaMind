@@ -750,16 +750,13 @@ export function createVerify(options: VerifyOptions) {
     const model = workbookOf(document.id, contentHash, units);
     if (!model) return { ok: false, reason: "no-text" };
     const chosen = { ...asked, allSheets: asked.allSheets || asked.sheet === undefined };
-    const range =
-      !chosen.allSheets && typeof chosen.range === "string" && chosen.range.trim() !== ""
-        ? parseRange(chosen.range)
-        : null;
+    const rangeText =
+      !chosen.allSheets && typeof chosen.range === "string" ? chosen.range.trim() : "";
+    const range = rangeText !== "" ? parseRange(rangeText) : null;
     const named =
       typeof chosen.sheet === "string" ? model.byName.get(chosen.sheet.toUpperCase()) : undefined;
     const sheets: readonly WorkbookSheet[] = chosen.allSheets ? model.sheets : named ? [named] : [];
-    const rangeWanted =
-      !chosen.allSheets && typeof chosen.range === "string" && chosen.range.trim() !== "";
-    if (sheets.length === 0 || (rangeWanted && !range)) return { ok: false, reason: "range" };
+    if (sheets.length === 0 || (rangeText !== "" && !range)) return { ok: false, reason: "range" };
     const shapes = sheets
       .map((sheet) => ({ sheet, counts: sheetCounts(sheet, range) }))
       .filter(({ counts }) => counts.typed + counts.formulas + counts.textRows + counts.items > 0);
@@ -772,6 +769,7 @@ export function createVerify(options: VerifyOptions) {
       checked.push({ sheet, formulas, table: sheetTable(sheet, range, formulas.worked) });
     }
     const leftOut = leftOutOfTotals(engine);
+    const unread = chosen.allSheets && (await leftUnreadOf(options, document, { units }));
     if (options.document(document.id).contentHash !== expectedHash) {
       return VERSION_CHANGED_UNREADABLE;
     }
@@ -858,6 +856,7 @@ export function createVerify(options: VerifyOptions) {
         pages,
         claims: null,
         comments: false,
+        ...(unread && { unread }),
         workbook: {
           sheet: chosen.allSheets ? "" : (checked[0]?.sheet.name ?? ""),
           range: range ? rangeName(range) : null,
@@ -911,7 +910,7 @@ export function createVerify(options: VerifyOptions) {
               await options.readTables(document.id),
               scannedOf(read?.units ?? []),
             );
-    const unread = await leftUnreadOf(options, document.id, { slides, word, units: read?.units });
+    const unread = await leftUnreadOf(options, document, { slides, word, units: read?.units });
     if (markdown) {
       if (!pages.some((each) => each.text.trim() !== "")) return { ok: false, reason: "no-text" };
     } else if (found.length === 0) return { ok: false, reason: "no-text" };

@@ -347,6 +347,7 @@ describe("Check a deck", () => {
     expect(verificationOf(client.doc)?.unread).toEqual({
       pages: [],
       pictures: [{ page: 1, words: "" }],
+      places: [],
     });
 
     const versions = new Map(

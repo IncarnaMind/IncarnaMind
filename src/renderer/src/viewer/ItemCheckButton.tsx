@@ -24,7 +24,6 @@ import { HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
-import { UnreadPlacesRow } from "../editor/UnreadPlacesRow";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
 import type { FileCheckView } from "../fileCheck";
 import {
@@ -44,6 +43,7 @@ import type { CheckPlace } from "./checkEditor";
 import { FileAskAll } from "./FileAskAll";
 import { FileCheckLines } from "./FileCheckLines";
 import { FileCheckList, type ListKind } from "./FileCheckList";
+import { FileUnreadPlaces } from "./FileUnreadPlaces";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { showClaim } from "./fileClaims";
 import { lookOrder, nextPlace, rememberLooked } from "./lookOrder";
@@ -351,14 +351,12 @@ export function ItemCheckButton({
               <FileCheckLines file={file} problem={cardProblem !== null} />
             )}
             {!unreadable && !running && health && (
-              <div className="check-rows">
-                <UnreadPlacesRow
-                  places={health.unreadPlaces ?? []}
-                  pictures={file?.verification?.unread?.pictures}
-                  testId="file-unread-places"
-                  onShow={({ page, words }) => shownAt(page ?? null, words || null)}
-                />
-              </div>
+              <FileUnreadPlaces
+                documentId={item.kind === "file" ? item.documentId : null}
+                places={health.unreadPlaces ?? []}
+                pictures={file?.verification?.unread?.pictures}
+                onShow={({ page, words }) => shownAt(page ?? null, words || null)}
+              />
             )}
             {!unreadable && !running && (
               <UnreadFilesLine

@@ -35,6 +35,8 @@ export interface CheckItemsOptions {
   makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   /** Resolves once a new version of a checked file holds the results that still speak for it. */
   keepResults(documentId: string, contentHash: string): Promise<void> | undefined;
+  /** Resolves once a check made before says what it leaves unread, as one made now does (#5099). */
+  refreshUnread(targetId: string, contentHash: string): Promise<void>;
   /** A Canvas's title and newest version; null once it is removed. */
   canvas(canvasId: string): { title: string; version: number } | null;
   /**

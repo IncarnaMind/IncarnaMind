@@ -1,12 +1,21 @@
 /** What a check leaves unread of a file, told to the User beside what it found (#4992). */
 import { isPrintedName, type UnitText } from "../../../shared/units";
-import type { FileUnread, UnreadPicture } from "../../../shared/verification";
+import type { FilePlaces, FileUnread, UnreadPicture } from "../../../shared/verification";
+import type { Document } from "../../api";
 import type { SlideOutline } from "../../documents/formats/pptx";
 import { couldHoldAChart, type DrawnPage } from "../../documents/largePictures";
 import type { FileShapes, WordCheckSource } from "./fileShapes";
 
 const onPages = (pages: readonly number[]): UnreadPicture[] =>
   pages.map((page) => ({ page, words: "" }));
+
+const placesOn = (
+  page: number | null,
+  counts: Partial<Record<FilePlaces["kind"], number | undefined>>,
+): FilePlaces[] =>
+  Object.entries(counts).flatMap(([kind, count = 0]) =>
+    count > 0 ? [{ kind: kind as FilePlaces["kind"], page, count }] : [],
+  );
 
 /** A deck's large pictures, without one that stands on several slides: a logo, a background. */
 function unreadOfSlides(slides: readonly SlideOutline[]): FileUnread {
@@ -25,6 +34,9 @@ function unreadOfSlides(slides: readonly SlideOutline[]): FileUnread {
           )
           .map(() => number),
       ),
+    ),
+    places: slides.flatMap(({ number, unread }) =>
+      placesOn(number, { chart: unread?.charts, textBox: unread?.textBoxes }),
     ),
   };
 }
@@ -46,6 +58,7 @@ function unreadOfPdf(
   const pages: number[] = [];
   const printed: Record<string, string> = {};
   const pictures: number[] = [];
+  const places: FilePlaces[] = [];
   for (const { page, kind, label, text } of units) {
     if (kind !== "page" || page === null) continue;
     const shown = drawn.get(page);
@@ -53,32 +66,86 @@ function unreadOfPdf(
       pages.push(page);
       const name = label?.printed;
       if (isPrintedName(name) && name !== String(page)) printed[page] = name;
-    } else if (shown && !label?.scan) pictures.push(...Array(shown.pictures).fill(page));
+    } else if (shown && !label?.scan) {
+      pictures.push(...Array(shown.pictures).fill(page));
+      places.push(...placesOn(page, { textBox: shown.textBoxes }));
+    }
   }
   return {
     pages,
     ...(Object.keys(printed).length > 0 && { printed }),
     pictures: onPages(pictures),
+    places,
   };
 }
 
+/**
+ * What the reading of a workbook or a CSV file left out, and what stands over the cells of its
+ * sheets (#5099). A sheet's page is its Unit's; one with no Unit has nothing to show.
+ */
+async function unreadOfSheets(
+  options: Pick<FileShapes, "readSheetsLeftOut">,
+  { id, kind, unreadParts }: UnreadDocument,
+  units: readonly UnitText[],
+): Promise<FileUnread> {
+  const pageOf = (name: string) =>
+    units.find(({ label }) => (label?.sheet ?? "") === name)?.page ?? null;
+  const {
+    hiddenSheets = [],
+    sheetsNotRead = [],
+    damagedSheets = [],
+    rowsCut = [],
+  } = unreadParts ?? {};
+  const over =
+    kind === "xlsx" ? ((await options.readSheetsLeftOut(id, new Set(hiddenSheets))) ?? []) : [];
+  return {
+    pages: [],
+    pictures: onPages(over.flatMap((each) => Array(each.pictures).fill(pageOf(each.sheet)))),
+    places: [
+      ...placesOn(null, { hiddenSheet: hiddenSheets.length }),
+      ...sheetsNotRead.flatMap((name) => placesOn(pageOf(name), { sheet: 1 })),
+      ...damagedSheets.flatMap((name) => placesOn(pageOf(name), { damagedSheet: 1 })),
+      ...rowsCut.map(
+        ({ sheet, from }): FilePlaces => ({
+          kind: "rows",
+          page: pageOf(sheet),
+          count: 1,
+          row: from,
+        }),
+      ),
+      ...over.flatMap((each) =>
+        placesOn(pageOf(each.sheet), {
+          textBox: each.textBoxes,
+          chart: each.charts,
+          diagram: each.diagrams,
+          cellNote: each.cellNotes,
+        }),
+      ),
+    ],
+  };
+}
+
+type UnreadDocument = Pick<Document, "id" | "kind" | "unreadParts">;
+
 export async function leftUnreadOf(
-  options: Pick<FileShapes, "readDrawnPages">,
-  documentId: string,
+  options: Pick<FileShapes, "readDrawnPages" | "readSheetsLeftOut">,
+  document: UnreadDocument,
   {
     slides,
     word,
     units = [],
   }: {
-    slides: readonly SlideOutline[] | null;
-    word: WordCheckSource | null;
+    slides?: readonly SlideOutline[] | null;
+    word?: WordCheckSource | null;
     units: readonly UnitText[] | undefined;
   },
 ): Promise<FileUnread> {
   if (slides) return unreadOfSlides(slides);
   if (word) return unreadOfWord(word.pictures);
+  if (document.kind === "xlsx" || document.kind === "csv")
+    return unreadOfSheets(options, document, units);
   const readFromPictures = units.flatMap(({ page, label, text }) =>
     page !== null && label?.scan && !label.scan.unread && text.trim() !== "" ? [page] : [],
   );
-  return unreadOfPdf(units, await options.readDrawnPages(documentId, new Set(readFromPictures)));
+  return unreadOfPdf(units, await options.readDrawnPages(document.id, new Set(readFromPictures)));
 }

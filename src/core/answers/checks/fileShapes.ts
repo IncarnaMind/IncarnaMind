@@ -12,6 +12,7 @@ import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
 import { wordHeadingNumbers } from "../../documents/formats/wordHeadingNumbers";
 import { wordPictures } from "../../documents/formats/wordPictures";
+import { type SheetLeftOut, sheetsLeftOut } from "../../documents/formats/xlsxLeftOut";
 import { type DrawnPage, pdfDrawnPages } from "../../documents/largePictures";
 
 /** A Word file's Blocks and package metadata, for checking and exporting back with comments (#110, #4170). */
@@ -77,6 +78,14 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
             async (bytes) => (await extractPptx(bytes)).slides,
           )
         : null,
+    /** What a workbook's sheets but the `hidden` ones hold besides their cells; null when it can't be read again. */
+    readSheetsLeftOut: async (
+      documentId: string,
+      hidden: ReadonlySet<string>,
+    ): Promise<SheetLeftOut[] | null> =>
+      readAgain(documentId, "verify.sheets_left_out_unread", (bytes) =>
+        sheetsLeftOut(bytes, hidden),
+      ),
     /**
      * A Word file's Blocks and where each came from, as Word import reads them; null for another
      * kind of file, or when it can't be read again.
