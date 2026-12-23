@@ -181,6 +181,8 @@ for (const l of LANGS) {
           const id = (await c.listMeetings())[0]?.transcript?.documentId ?? "";
           await c.setTranscriptSpeakers({ documentId: id, speakers: { labels: { "Speaker 2": name }, lines: {} } });
         }, say.named);
+        await save("after-name.json", await core(w, async (c) => ({ meetings: await c.listMeetings(), documents: (await c.listDocuments()).filter((d: any) => d.kind === "transcript") })));
+        await save("after-name.html", await editor().innerHTML());
         await editor().getByText(say.named).first().waitFor({ timeout: 8000 }); await wait(3000);
       });
       await step(w, "check-after-name", async () => { await checkCard(w); });
@@ -211,7 +213,19 @@ for (const l of LANGS) {
         await wait(500);
         await save("skipped.txt", await skipped.innerText());
       });
-    } finally { await end(); await app.close(); }
+    } finally {
+      await end(); await app.close();
+      const { readdir, readFile } = await import("node:fs/promises");
+      for (const d of dirs) for (const f of await readdir(d, { recursive: true }).catch(() => [])) {
+        if (/\.(log|jsonl)$/.test(f)) await save(`log-${f.replace(/\W+/g, "_")}.txt`, await readFile(join(d, f), "utf8").catch(String));
+        if (/\.(db|sqlite3?)$/.test(f)) try {
+          const { DatabaseSync } = await import("node:sqlite" as string);
+          const db = new DatabaseSync(join(d, f), { readOnly: true });
+          await save(`db-${f.replace(/\W+/g, "_")}.json`, db.prepare("SELECT * FROM meetings").all());
+          db.close();
+        } catch (e) { await save(`db-${f.replace(/\W+/g, "_")}.error`, String(e)); }
+      }
+    }
   });
 
   test(`main ${l}`, async () => {
