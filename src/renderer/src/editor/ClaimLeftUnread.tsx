@@ -51,7 +51,7 @@ function ClaimPictureNotRead({ targetId, checkId }: { targetId: string; checkId:
   return (
     <MetaLine
       data-testid="claim-picture-not-read"
-      className="citation-card-note"
+      className="claim-quote-where"
       parts={[
         page === null
           ? t("claim.pictureNotRead", { name })

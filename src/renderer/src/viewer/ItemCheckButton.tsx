@@ -348,7 +348,11 @@ export function ItemCheckButton({
               </div>
             )}
             {!unreadable && !running && (
-              <UnreadFilesLine files={evaluation?.unread ?? []} testId="file-unread" />
+              <UnreadFilesLine
+                files={evaluation?.unread ?? []}
+                testId="file-unread"
+                className="mind-unread"
+              />
             )}
             {!unreadable && note}
             {!unreadable && file && file.referencesLeftOut > 0 && (
