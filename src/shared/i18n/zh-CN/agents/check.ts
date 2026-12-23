@@ -163,6 +163,11 @@ export const messages = {
     "这里的文档还有 {languages} 的内容，而搜索只能找到同一种语言的文字：请用 query 搜索，给出这句话的意思在 {languages} 里的几种说法，不要用 phrases，它只能找到一字不差的原文。然后重新交回这一句。",
   "agents.check.restOfSource":
     "所给的内容只是{documents}的一部分：请先用 read_passages（cited: true）读完全文，再判断其中没有提到什么，然后重新交回这一句。",
+  "agents.check.runGives":
+    "这次运行没有给出 {figures}。请让运行直接给出决定这一句的数字，并在 cites 中给出代码里写的每个数字的原文；如果它已经用另一个单位给出，就照原样重新交回。",
+  "agents.check.runShared":
+    "读了不止一个工作表的运行只能支持一句话。请给每句各做一次运行，只读这一句需要的工作表，数字所在的工作表放在最前面，并一起发出。运行要直接给出决定这一句的数字，cites 中给出代码里写的每个数字的原文。",
+  "agents.check.runShared.too": "同样需要单独运行一次。",
   "agents.check.offLatestPage":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
   "agents.check.offLatestPage.one":

@@ -68,10 +68,11 @@ const bytesText = (bytes: number) =>
  */
 export function analysisReport(
   analysis: AnswerAnalysis,
-  language: Language,
-  codeOffered = false,
+  options: { language: Language; codeOffered?: () => boolean; numbersWritten?: string },
   notes: readonly string[] = [],
 ): string {
+  const { language, numbersWritten } = options;
+  const codeOffered = options.codeOffered?.() === true;
   const { output, end } = analysis;
   const lines = [
     analysis.number > 0 ? `Analysis ${analysis.number}: ${analysis.title}` : analysis.title,
@@ -147,7 +148,7 @@ export function analysisReport(
   if (output.literals.length > 0) {
     const listed = output.literals.map((each) => `${each.text} (line ${each.line})`).join(", ");
     lines.push(
-      `Numbers written in the code: ${listed}. A number a calculation uses must be an input, cited, not written in the code.`,
+      `Numbers written in the code: ${listed}. ${numbersWritten ?? "A number a calculation uses must be an input, cited, not written in the code."}`,
     );
   }
   if (output.printed) {

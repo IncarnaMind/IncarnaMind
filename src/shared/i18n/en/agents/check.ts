@@ -171,6 +171,11 @@ export const messages = {
     "Documents here are also in {languages}, and a search finds only the language it is in: search with query, giving several words in {languages} for what this sentence says, not with phrases, which finds only those exact words. Then report it again.",
   "agents.check.restOfSource":
     "The lines given are only part of {documents}: read all of it with read_passages (cited: true) before you say what it leaves out, then report this sentence again.",
+  "agents.check.runGives":
+    "the run doesn’t give {figures}. Let a run give the figure that decides the sentence, and cites hold the quote of each number its code writes; or, if it does give it, in another unit, report it again as it is.",
+  "agents.check.runShared":
+    "a run that read more than one sheet backs one sentence. Give each its own run, over only the sheets it needs, the one its figure comes from first, all sent together. The run gives the figure that decides the sentence, and cites hold the quote of each number its code writes.",
+  "agents.check.runShared.too": "a run of its own, too.",
   "agents.check.offLatestPage":
     "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
   "agents.check.offLatestPage.one":
