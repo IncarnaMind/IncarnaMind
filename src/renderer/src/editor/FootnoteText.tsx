@@ -33,6 +33,7 @@ import { gateCopiedCitations } from "./copyNotes";
 import { inspectFootnoteWall, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
 import { FOOTNOTE_CONTENT } from "./footnoteSchema";
 import { InFootnoteContext, MindIdContext } from "./mindContext";
+import { NoteClipboard } from "./noteClipboard";
 import { wordAtomView } from "./WordAtomView";
 import { WordAtom } from "./wordSchema";
 
@@ -317,6 +318,7 @@ export function footnoteTextExtensions(
     WordAtom.configure({ view: wordAtomView }),
     FootnoteTextKeys.configure(keys),
     FootnoteTextWallCopy.configure(wallCopy),
+    NoteClipboard,
   ];
 }
 

@@ -19,10 +19,11 @@ import {
   reportCopyNotice,
   takeCopyNotice,
 } from "../../src/renderer/src/editor/copyCitations";
-import { wordFootnoteHtml } from "../../src/renderer/src/editor/copyNotes";
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
+import { NOTE_HTML_TYPE } from "../../src/renderer/src/editor/noteClipboard";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { TitleLine } from "../../src/renderer/src/editor/titleLine";
+import { wordFootnoteHtml } from "../../src/renderer/src/editor/wordFootnoteMarks";
 import { noAnalysisOutput } from "../../src/shared/analysis";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import {
@@ -267,7 +268,9 @@ function selectedHtml(editor: Editor): string {
 function pasteHtml(editor: Editor, html: string, text = "10"): void {
   const event = new window.Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", {
-    value: { getData: (type: string) => (type === "text/html" ? html : text) },
+    value: {
+      getData: (type: string) => ({ "text/html": html, "text/plain": text })[type] ?? "",
+    },
   });
   editor.view.dispatchEvent(event);
 }
@@ -538,7 +541,7 @@ function copySelection(editor: Editor): string {
     },
   });
   editor.view.dom.dispatchEvent(event);
-  return data.get("text/html") ?? "";
+  return data.get(NOTE_HTML_TYPE) ?? "";
 }
 
 function htmlHolder(markup: string): HTMLElement {

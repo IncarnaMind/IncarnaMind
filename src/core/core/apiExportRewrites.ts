@@ -42,7 +42,8 @@ export function apiExportRewrites(
         // The pictures first: a rewrite replaces the file in place, so one that fails leaves the
         // file as it was, with the pictures it links, rather than a new file whose links go nowhere.
         await saveExportFiles(files, dirname(known.path), known.mindId);
-        const mine = counts.fromSomeoneElse ? undefined : options.includeMyComments;
+        const mine =
+          counts.fromSomeoneElse || options.cleanCopy ? undefined : options.includeMyComments;
         const choice: NoteChoice | null =
           checkComments !== undefined
             ? { of: "check", on: checkComments }
@@ -54,7 +55,8 @@ export function apiExportRewrites(
         const { file, step, changedFile } = await exportLedger.rewrite(
           known,
           data,
-          choice && { ...choice, on: was },
+          // One that changes nothing has nothing to give back: a later choice stays on Undo.
+          choice && choice.on !== was ? { ...choice, on: was } : null,
         );
         // Only once the file holds them, so the choice never says what the file doesn't.
         if (choice) setNoteChoice(known.mindId, choice);
