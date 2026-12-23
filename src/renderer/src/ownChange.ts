@@ -21,6 +21,7 @@ import {
 import { type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { addMarkAllowed } from "./editor/figurePlaces";
+import { asWritten } from "./editor/saidWords";
 import { useEdits } from "./editWithAi";
 import { checksHandedFile } from "./handedFiles";
 import { translateNow } from "./i18n";
@@ -106,6 +107,7 @@ export function acceptChange(
     }
     tr.insertText(edit.text, edit.from, edit.to);
     const end = edit.from + edit.text.length;
+    asWritten(tr, edit.from, end);
     if (checked) addMarkAllowed(tr, edit.from, end, checked);
     if (generated) addMarkAllowed(tr, edit.from, end, generated.create());
   }

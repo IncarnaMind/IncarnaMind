@@ -10,6 +10,7 @@ import { INLINE_NODE } from "../../../shared/sentences";
 import { claimSpansIn, markKeyOf, type ShownClaim, shownClaims } from "./claimChecks";
 import { addMarkAllowed, removeOwnMark } from "./figurePlaces";
 import { keptPlace } from "./keptPlace";
+import { carryWalking } from "./walking";
 
 export type OwnAiNarrowProblem = Extract<CheckSentencesResult, { kind: "own-ai-problem" }>;
 
@@ -101,7 +102,9 @@ export function followClaimCard(
     const found = shownClaims(editor.state).find((each) => each.check.request === requestId);
     if (!found) return;
     followed = true;
-    setOpen(place, markKeyOf(editor.state, found));
+    const markKey = markKeyOf(editor.state, found);
+    carryWalking(place, markKey);
+    setOpen(place, markKey);
   };
   editor.on("transaction", sync);
   sync();

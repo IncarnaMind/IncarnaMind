@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { writeContradictionWatch } from "../../../shared/contradictionWatch";
 import { mindModelOf } from "../../../shared/mindModel";
+import { askedWith } from "../../../shared/raisedWords";
 import { comparableSentence, isClaim } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
 import type { Logger } from "../../adapters";
@@ -49,7 +50,7 @@ import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { currentTask } from "../../runs/current";
-import { checkingMark } from "./checkingMark";
+import { askedOf, checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
 import { sentencesToWatch } from "./mailThread";
 import {
@@ -289,7 +290,7 @@ export function createContradictionWatch(options: WatchOptions) {
           context: sentence.context,
           scope,
           ...checkedFigures(sentence),
-          ...(sentence.projection && { said: sentence.projection.text }),
+          ...(sentence.projection && { said: sentence.projection.said }),
           framing: read.framings.get(sentence),
         },
       ];
@@ -315,12 +316,13 @@ export function createContradictionWatch(options: WatchOptions) {
     since: number,
   ) {
     const asked = askedAt(claim);
+    const asWords = askedWith(claim.text, claim.said);
     const key = JSON.stringify([mindId, claim.blockId, claim.text]);
     if ((landed.get(key) ?? -1) > (asked ?? since)) return false;
     const at = options.now().toISOString();
     const kept = content.edit(mindId, (blocks) => {
       const sentence = everySentence(blocks).find(
-        (each) => each.blockId === claim.blockId && each.text === claim.text,
+        (each) => each.blockId === claim.blockId && askedOf(asWords, each),
       );
       if (!sentence) return false;
       if (result.verdict === "not-checked") {
@@ -347,7 +349,7 @@ export function createContradictionWatch(options: WatchOptions) {
         action: ACTION,
         providerId: prepared.provider.id,
         modelId: prepared.modelId,
-        text: sentence.text,
+        ...asWords,
         scope: { folderId, widened: false },
         checkedAt: at,
         ...(claim.framing !== undefined && { judgedWith: { framing: claim.framing } }),

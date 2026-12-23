@@ -385,6 +385,56 @@ describe("Check for contradictions", () => {
     ]);
   });
 
+  // protects=what the watch found of 10² is not marked on 102 (#5040); fails_when=a digit set plain while the model reads leaves the contradiction found for the raised one
+  test("a claim whose raised digit is set plain meanwhile is not marked", async () => {
+    const asked = "Harbours publish 10² times of high water every year.";
+    const contradicted = PLANS[YEARLY];
+    if (!contradicted) throw new Error("No plan.");
+    let meanwhile = () => {};
+    const { core, tides, folder } = await setUp({
+      model: checkingModel({
+        [asked]: {
+          reply: (call) => {
+            meanwhile();
+            return checkReply(call, { [asked]: contradicted });
+          },
+        },
+      }),
+    });
+    const mind = await core.createMind({ title: "Harbour notes", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    const quote = "Harbours publish the times of high water every year.";
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "cited" },
+        content: [
+          text("Harbours publish 10"),
+          { type: "text", text: "2", marks: [{ type: "superscript" }] },
+          text(" times of high water every year. "),
+          citation(tides, quote),
+        ],
+      },
+    ]);
+    await client.settled();
+    const setRaised = (raised: boolean) => {
+      const paragraph = client.blocks.get(0) as Y.XmlElement;
+      const words = paragraph.get(0) as Y.XmlText;
+      words.format("Harbours publish 10".length, 1, { superscript: raised ? {} : null });
+    };
+    meanwhile = () => setRaised(false);
+    await core.checkContradictions({ requestId: "r1", mindId: mind.id });
+    expect(await shownChecks(core, client, folder.id)).toEqual([]);
+
+    setRaised(true);
+    await client.settled();
+    meanwhile = () => {};
+    await core.checkContradictions({ requestId: "r2", mindId: mind.id });
+    expect((await shownChecks(core, client, folder.id)).map(({ check }) => check.raised)).toEqual([
+      expect.stringContaining("10²"),
+    ]);
+  });
+
   test("an edited claim goes “needs re-check”, as #96's checks do", async () => {
     const { core, tides, folder } = await setUp();
     const { mind, client } = await mindCiting(core, tides, folder.id);

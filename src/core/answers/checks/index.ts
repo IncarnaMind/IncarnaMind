@@ -38,6 +38,7 @@ import {
   resultFromParts,
 } from "../../../shared/claimParts";
 import { mindScopeIn } from "../../../shared/mindScope";
+import { askedWords, sameWords } from "../../../shared/raisedWords";
 import { quotedReadsOtherwise } from "../../../shared/readAlike";
 import { readRecordCiteChoices, writeRecordCiteChoice } from "../../../shared/recordCiteChoices";
 import { folderScope, oneFolderOf } from "../../../shared/searchScope";
@@ -112,7 +113,7 @@ import { type AnswerCheckInput, createAnswerCheck } from "./answerCheck";
 import { lookResult } from "./answerLook";
 import { createAskedAgain } from "./askedAgain";
 import { inCheck } from "./checkedText";
-import { checkingMark } from "./checkingMark";
+import { askedIn, askedOf, checkingMark } from "./checkingMark";
 import { asPassage, checkSession, NO_DATE } from "./checkSetup";
 import { chosenMark, emptyInReach } from "./chosenScopeReach";
 import {
@@ -511,7 +512,8 @@ function withResult(
       partWithResult({ kind: "fact", span: { start: 0, end: sourceText.length } }, result),
     ]);
   // Verify anchors a whole row to its first cell (#1368); its contextual claim has different offsets.
-  if (result.parts && sourceText !== check.text) {
+  // A sentence asked with its raised digits as such has the same ones as its text (#5040).
+  if (result.parts && sourceText !== check.text && sourceText !== askedWords(check)) {
     const evidence = result.parts.flatMap((part) => part.evidence);
     const readBeyondEvidence = [
       ...new Set(result.parts.flatMap((part) => part.readBeyondEvidence ?? [])),
@@ -696,7 +698,7 @@ export function createChecks(given: ChecksOptions) {
     outside?: { from?: string; reach?: ReadonlySet<string> },
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
-    const before = previous?.text === check.text ? previous : check;
+    const before = previous && sameWords(previous, check) ? previous : check;
     const walledOff = (documentId: string) => {
       const wall = options.walledDocument(documentId);
       return wall !== null && wall !== options.walledFolder(mindId);
@@ -1146,7 +1148,7 @@ export function createChecks(given: ChecksOptions) {
           each.element === marked.element &&
           each.from < marked.to &&
           each.to > marked.from &&
-          each.text === marked.check.text,
+          askedOf(marked.check, each),
       );
     const opinion = marked ? null : unmarkedOpinion(blocks, target.id);
     const parts = sentence ? marked?.check.parts : opinion?.parts;
@@ -1177,7 +1179,7 @@ export function createChecks(given: ChecksOptions) {
     );
     const physicalPrior =
       owner?.check ?? (priorOwners.length === 1 ? priorOwners[0]?.check : undefined);
-    const prior = physicalPrior?.text === sentence.text ? physicalPrior : undefined;
+    const prior = askedOf(physicalPrior, sentence) ? physicalPrior : undefined;
     const previous = earlierOf(owner ? owner.check : prior, owner?.parts ?? prior?.parts);
     const check: ClaimCheckAttributes = checkingMark({
       id: input.part?.id ?? randomUUID(),
@@ -1185,7 +1187,7 @@ export function createChecks(given: ChecksOptions) {
       action: input.action,
       providerId: prepared.provider.id,
       modelId: prepared.modelId,
-      text: sentence.text,
+      ...askedIn(sentence),
       scope: owner?.check?.scope ?? scope,
       checkedAt: startedAt,
       judgedWith: { framing },
@@ -2063,7 +2065,7 @@ export function createChecks(given: ChecksOptions) {
       let replaced = false;
       byTheUser(content).edit(input.mindId, (blocks) =>
         updateCheck(blocks, input.checkId, (check) => {
-          if (check.text !== stored.check.text) return check;
+          if (!sameWords(check, stored.check)) return check;
           const recordCites = (check.recordCites ?? []).map((each) => {
             if (each.raw !== cite.raw || each.from !== cite.from || each.to !== cite.to) {
               return each;

@@ -299,6 +299,46 @@ describe("Change to… replaces the words and checks the sentence again", () => 
     expect(citationsOf(editor)).toEqual([]);
   });
 
+  // protects=a correction in a sentence with a power is offered and written, also when the power is what it changes (#5040); fails_when=the sentence reads "102" where its check was asked 10², so the correction is dropped, or its new digits come out raised
+  test.each([
+    { from: "36.8%", to: "38.6%", now: "On 120 m2 it is 38.6%" },
+    { from: "120 m²", to: "120 km", now: "On 120 km it is 36.8%" },
+    { from: "²", to: "3", now: "On 120 m3 it is 36.8%" },
+  ])("in a sentence with a raised digit, from $from to $to", ({ from, to, now }) => {
+    const text = "On 120 m2 it is 36.8%.";
+    const attrs = {
+      ...check("one", text, from, [{ wording: to, evidence: evidence("report", to) }]),
+      raised: "On 120 m² it is 36.8%.",
+    };
+    const { editor, doc } = editorWith([
+      {
+        type: "paragraph",
+        attrs: { id: "block-one" },
+        content: [
+          marked("On 120 m", attrs),
+          {
+            type: "text",
+            text: "2",
+            marks: [{ type: CLAIM_CHECK_MARK, attrs }, { type: "superscript" }],
+          },
+          marked(" it is 36.8%.", attrs),
+        ],
+      },
+    ]);
+    expect(claim(editor, "one").shown.state).toBe("contradicted");
+
+    expect(applyCorrection(editor, "mind", doc, claim(editor, "one"))).toBe(true);
+
+    expect(textOf(editor)).toBe(`${now}${INLINE_NODE}.`);
+    const raised: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.marks.some((mark) => mark.type.name === "superscript")) raised.push(node.text ?? "");
+    });
+    expect(raised).toEqual(from === "36.8%" ? ["2"] : []);
+    undoManager(editor)?.undo();
+    expect(textOf(editor)).toBe(text);
+  });
+
   test("changes the words in the contradicted part, not the same words in another part", async () => {
     const text = "Sales rose 36.8%, and the rate is 36.8%.";
     const choices = [{ wording: "40.25%", evidence: evidence("report", "The rate is 40.25%.") }];

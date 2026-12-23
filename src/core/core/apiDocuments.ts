@@ -73,6 +73,7 @@ export function apiDocuments(
     webPages,
   } = ctx;
   const isScannersText = createScannersText({
+    isPdf: (documentId) => documents.get(documentId).kind === "pdf",
     filePath: (documentId) => documents.filePath(documentId),
     password: (documentId) => pdfPasswords.of(documentId),
     readScannedQuote: (input) => documents.readScannedQuote(input),

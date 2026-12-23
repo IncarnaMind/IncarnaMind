@@ -82,6 +82,8 @@ import {
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
   type ProposalRef,
+  SUBSCRIPT_MARK,
+  SUPERSCRIPT_MARK,
   type TextPlace,
 } from "../api";
 import { MOST_OF_IT, mapsOnto } from "../edits/applies";
@@ -98,6 +100,7 @@ import {
   unescapeNames,
   unnameRemovals,
 } from "../edits/prompt";
+import { cutAtRaised, isRaised, readRaised, verticalIn } from "../raisedDigits";
 import {
   diffSteps,
   hunksOf,
@@ -119,6 +122,7 @@ import {
   type Unplaced,
   unplacedSince,
 } from "./placed";
+import { graphemesOf, partsWords, type Reading, readChars } from "./readChars";
 
 /** The Blocks whose text can be edited: Notes' and Answers' paragraphs and headings. */
 const TEXT_BLOCKS: ReadonlySet<string> = new Set(["paragraph", "heading"]);
@@ -733,6 +737,10 @@ function nearWords(text: string, side: "before" | "after"): string {
   return (whole === "" ? cut : whole).trim();
 }
 
+/** Its words, each run of raised or lowered digits one of them, as such digits typed plain are. */
+const wordsIn = (text: string) =>
+  cutAtRaised(text).flatMap((part) => (isRaised(part) ? [part] : splitWords(part)));
+
 /** How an inline node is compared, and read by the model; a footnote moved takes its text along (`source`). */
 interface NodeKey {
   key: string;
@@ -763,13 +771,14 @@ function tokensIn(
         if (at <= start || runFrom >= end || cut === "") continue;
         if (hasProposal(run.attributes)) return null;
         let tokenFrom = Math.max(start, runFrom);
-        for (const word of splitWords(cut)) {
+        for (const word of wordsIn(cut)) {
+          const read = readRaised(word, verticalIn(run.attributes));
           tokens.push({
-            key: keyOf.text(word),
+            key: keyOf.text(read),
             from: tokenFrom,
             to: tokenFrom + word.length,
             target: word,
-            text: word,
+            text: read,
             attributes: run.attributes ?? {},
           });
           tokenFrom += word.length;
@@ -814,7 +823,10 @@ function blockText(
         const from = offset;
         offset += typeof run.insert === "string" ? words.length : 1;
         if (hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes)) continue;
-        text += words.slice(Math.max(0, start - from), Math.max(0, end - from));
+        text += readRaised(
+          words.slice(Math.max(0, start - from), Math.max(0, end - from)),
+          verticalIn(run.attributes),
+        );
       }
       continue;
     }
@@ -1234,7 +1246,7 @@ function placeTokensBeforeTheStop(
       const meta = node.marks?.find((mark) => mark.type === "tokenMeta")?.attrs as
         | Omit<NewToken, "key" | "text">
         | undefined;
-      for (const word of splitWords(node.text)) {
+      for (const word of wordsIn(node.text)) {
         out.push({
           ...meta,
           key: keyOf.text(word),
@@ -1321,7 +1333,7 @@ function newParagraphs(
       : null;
     const words = (part: string, from: number) => {
       let offset = from;
-      for (const word of splitWords(part)) {
+      for (const word of wordsIn(part)) {
         tokens.push({
           key: keyOf.text(word),
           text: word,
@@ -1607,12 +1619,20 @@ const refOf = ({ id, request, target }: ProposalRef): ProposalRef =>
 /** The marks of words a Proposal adds: always marked as AI text (`GENERATED_MARK`). */
 const asAiText = (marks: Attributes): Attributes => ({ ...marks, [GENERATED_MARK]: {} });
 
+/** The marks words take from `token` beside them: raised for its own digits, never for new words. */
+function marksFrom(token: OldToken | undefined): Attributes {
+  const marks = withoutProposals(token?.attributes);
+  if (!isRaised(token?.text)) return marks;
+  const { [SUPERSCRIPT_MARK]: _up, [SUBSCRIPT_MARK]: _down, ...plain } = marks;
+  return plain;
+}
+
 /** The marks of the text next to where words are added: no link or code, which they aren't part of. */
 function besideMarks(segment: Segment, at: number): Attributes {
   const near =
     [...segment.tokens].reverse().find((token) => token.text !== undefined && token.to <= at) ??
     segment.tokens.find((token) => token.text !== undefined && token.from >= at);
-  const { link: _link, code: _code, ...marks } = withoutProposals(near?.attributes);
+  const { link: _link, code: _code, ...marks } = marksFrom(near);
   return marks;
 }
 
@@ -2159,7 +2179,7 @@ function writeHunks(
     const added = tokens.slice(hunk.newFrom, hunk.newTo);
     const end = removed.at(-1)?.to ?? segment.tokens[hunk.oldFrom]?.from ?? segment.end;
     const firstWords = removed.find((token) => token.text !== undefined);
-    const marks = firstWords ? withoutProposals(firstWords.attributes) : besideMarks(segment, end);
+    const marks = firstWords ? marksFrom(firstWords) : besideMarks(segment, end);
     insertTokens(segment.element, end, ...keptComments(removed, added, marks), ref, newId);
     if (removed.length > 0) markRemoved(segment.element, removed[0]?.from ?? end, end, ref);
     for (const token of removed) noteCitation(notes.removed, token);
@@ -2451,52 +2471,6 @@ function onlyNumbersDiffer(segment: Segment, paragraph: NewParagraph): boolean {
   return old.join("\n") !== now.join("\n") && rest(old) === rest(now);
 }
 
-/** How a text reads to compare it with another: each character, where it starts and where it ends. */
-interface Reading {
-  chars: string;
-  at: number[];
-  ends: number[];
-}
-
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-/**
- * Words and signs as one reading compares them: any case, unless `asWritten`; each character as
- * Unicode composes it, so "résumé" typed either way reads the same; and no spaces but one where
- * a space or a line break parts two letters or digits, as it parts "now here" from "nowhere"
- * (#2589). Beside a Chinese character a space parts nothing, so "使用 Excel" reads as "使用Excel".
- * Each character of the reading keeps where its character starts and ends in the text, in UTF-16 units.
- */
-function readChars(characters: Iterable<{ char: string; at: number }>, asWritten = false): Reading {
-  const read: Reading = { chars: "", at: [], ends: [] };
-  let last: string | null = null;
-  let spaced: number | null = null;
-  for (const each of characters) {
-    if (/^\s+$/u.test(each.char)) {
-      spaced ??= each.at;
-      continue;
-    }
-    if (last !== null && spaced !== null && partsWords(last, each.char)) {
-      read.chars += " ";
-      read.at.push(spaced);
-      read.ends.push(spaced + 1);
-    }
-    spaced = null;
-    const char = (asWritten ? each.char : each.char.toLowerCase()).normalize("NFC");
-    read.chars += char;
-    for (let unit = 0; unit < char.length; unit++) {
-      read.at.push(each.at);
-      read.ends.push(each.at + each.char.length);
-    }
-    last = each.char;
-  }
-  return read;
-}
-
-/** Each character of a text as one sees it, with where it starts: positions in a Block count UTF-16 units. */
-const graphemesOf = (text: string, from: number) =>
-  [...GRAPHEMES.segment(text)].map(({ segment, index }) => ({ char: segment, at: from + index }));
-
 /**
  * What a reading reads of a token. A line break parts two words on the page as a space does, and a
  * reply may write a space beside it or leave one out, so it reads as one; a Citation, a footnote
@@ -2526,12 +2500,6 @@ function newCharsOf(tokens: readonly NewToken[], asWritten = false): Reading {
 
 /** A Chinese character: words run on without spaces there. */
 const HAN_CHAR = /^\p{Script=Han}$/u;
-/** A character that starts with a letter or a digit, its marks with it: one of a word's. */
-const WORD_START = /^[\p{L}\p{N}]/u;
-const HAN_START = /^\p{Script=Han}/u;
-/** Two characters a space between parts into two words: of words, neither of them Chinese. */
-const partsWords = (a: string, b: string) =>
-  WORD_START.test(a) && WORD_START.test(b) && !HAN_START.test(a) && !HAN_START.test(b);
 /** The character of a reading at `index`, whole where it takes two UTF-16 units. */
 const charOf = (chars: string, index: number) => {
   const unit = chars.charCodeAt(index);
@@ -3908,7 +3876,7 @@ export function proposeAfter(
     .filter((paragraph) => paragraph !== "");
   const added = paragraphs.map((paragraph) =>
     paragraphOf(
-      splitWords(paragraph).map((word) => ({ key: keyOf.text(word), text: word })),
+      wordsIn(paragraph).map((word) => ({ key: keyOf.text(word), text: word })),
       next(""),
       newId,
     ),

@@ -200,6 +200,11 @@ function bestMatchFor(sentenceText, entries) {
   return best;
 }
 
+/** The rule for a sentence: its own words first, for a cell whose word is also in another's sentence. */
+const ruleFor = (truth, text) =>
+  truth.find((r) => r.match === text) ??
+  truth.find((r) => text.includes(r.match) || r.match.includes(text));
+
 function judgeWithEntries(
   sentence,
   entries,
@@ -564,7 +569,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       const text = String(sentence.text ?? "");
       const frameText =
         typeof sentence.frame === "number" ? String(framesById.get(sentence.frame) ?? "") : "";
-      const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+      const rule = ruleFor(truth, text);
       const includeReplacedInCites = sentences.length > 1;
       let entries = linesWithHandles(batch.passages, sentence.passages);
       if (rule) {
@@ -674,7 +679,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         for (const n of reported.unconfirmed) {
           const sent = sentences.find((s) => s.n === n);
           const text = String(sent?.text ?? "");
-          const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+          const rule = ruleFor(truth, text);
           const verdict = rule?.retryVerdict ?? "not found";
           retries.push({
             n,

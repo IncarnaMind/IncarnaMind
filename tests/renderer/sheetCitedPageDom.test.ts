@@ -49,6 +49,10 @@ async function renderCapture(
     value: 600,
     configurable: true,
   });
+  Object.defineProperty(win.HTMLElement.prototype, "scrollIntoView", {
+    value: () => undefined,
+    configurable: true,
+  });
   class StubResizeObserver {
     observe() {}
     disconnect() {}

@@ -25,6 +25,8 @@ import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { listBlocksOf } from "./editor/referenceBlocks";
 import { referencesLeftOutOf } from "./editor/referencesLeftOut";
 import { checkedRowCells } from "./editor/rowResults";
+import { saidOf, saidRun } from "./editor/saidWords";
+import { cellRawWords, saidCell } from "./editor/workbookCells";
 import { type CheckedItem, checkDocTook, useCheckDoc } from "./fileCheckStore";
 import {
   type CheckContext,
@@ -35,6 +37,7 @@ import {
 import { useAppStore } from "./store";
 import { useKeptInsideOf } from "./turnWall";
 import { CitedAreaContext } from "./viewer/citedArea";
+import { lookedAt, rowWords } from "./viewer/rowWords";
 
 /** How a sentence's result is drawn beside the file's text. */
 export type FileMarkState =
@@ -54,6 +57,10 @@ export interface FileCheckMark {
   text: string;
   /** Its whole row, where one result stands for a table's row: "All stations · 194,500". */
   row?: string;
+  /** What its row in the card shows: the words its result is about, with those around them. */
+  shown?: string;
+  /** The heading it stands under. */
+  under?: string;
   state: FileMarkState;
   /** Out of date, of a result that needed a look and is still counted so (`outOfDateLook`). */
   outdatedLook?: true;
@@ -106,6 +113,7 @@ export function fileCheckMarks(
   claims: readonly ShownClaim[],
   verification: Verification | null,
   root: ProseMirrorNode,
+  headings: Readonly<Record<string, string>> = {},
 ): FileCheckMark[] {
   // A workbook's cells have a result each, named by its row and column (`cellNamesOf`).
   const byRow = verification?.workbook?.cells === undefined;
@@ -116,12 +124,17 @@ export function fileCheckMarks(
       const page = blockId ? (verification?.pages[blockId] ?? null) : null;
       const state = markStateOf(claim);
       const text = claim.sentence.text.replaceAll(INLINE_NODE, "");
-      const row = byRow ? checkedRowCells(root, claim.sentence.from)?.join(" · ") : undefined;
+      const cells = (read?: typeof saidCell) =>
+        byRow ? checkedRowCells(root, claim.sentence.from, read)?.join(" · ") : undefined;
+      const row = cells();
+      const words = cells(saidCell) ?? saidOf(claim).replaceAll(INLINE_NODE, "");
       return {
         checkId: claim.check.id,
         blockId,
         text,
         ...(row !== undefined && { row }),
+        shown: rowWords(words, lookedAt(words, claim.check)),
+        ...(blockId && headings[blockId] !== undefined && { under: headings[blockId] }),
         state,
         ...(outOfDateLook(claim.shown, claim.check) && { outdatedLook: true as const }),
         page,
@@ -159,10 +172,29 @@ function cellNamesOf(root: ReturnType<typeof parseCheckRoot>["root"]): Record<st
   return names;
 }
 
+/** The heading above each line of the check document, by the line. */
+function headingsOf(root: ProseMirrorNode): Record<string, string> {
+  const headings: Record<string, string> = {};
+  let heading = "";
+  root.forEach((block) => {
+    const above = heading;
+    if (block.type.name === "heading") heading = cellRawWords(block, saidRun).trim();
+    if (above === "") return;
+    const keep = (line: ProseMirrorNode) => {
+      const id: unknown = line.attrs.id;
+      if (typeof id === "string") headings[id] = above;
+    };
+    keep(block);
+    block.descendants(keep);
+  });
+  return headings;
+}
+
 interface CachedStructure {
   key: string;
   candidates: readonly ReferenceCandidate[];
   cellNames: Readonly<Record<string, string>>;
+  headings: Readonly<Record<string, string>>;
   /** What the list sends by the model's answers last read, kept while they read the same (#4382). */
   sending?: { answers: string; sent: ReturnType<typeof referencesToSend> };
 }
@@ -195,6 +227,7 @@ function structureOf(
     key,
     candidates: referenceCandidatesOf(listBlocksOf(root)),
     cellNames: isWorkbook ? cellNamesOf(root) : {},
+    headings: headingsOf(root),
   };
   structureCache.set(targetId, built);
   if (structureCache.size > MAX_CACHED_STRUCTURES) {
@@ -225,13 +258,13 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
       omitted: opinionSentenceRanges(parsed.root, parsed.doc),
     });
     const structure = structureOf(checkDoc.targetId, parsed.root, Boolean(verification?.workbook));
-    const { cellNames } = structure;
+    const { cellNames, headings } = structure;
     const { references, withheld } = sendingOf(structure, readReferenceAnswers(parsed.doc));
     return {
       checkDoc,
       evaluation,
       verification,
-      marks: fileCheckMarks(evaluation.claims, verification, parsed.root),
+      marks: fileCheckMarks(evaluation.claims, verification, parsed.root, headings),
       references,
       referencesWithheld: withheld,
       // Not cached with the structure: what is left out changes with the marks (#4244).

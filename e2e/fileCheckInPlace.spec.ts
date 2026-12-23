@@ -281,8 +281,9 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const checkCard = await openCheckCard(window);
       await screenshot(window, `deck-${language}-check`);
+      // The count goes on from the place last gone to: the same line's second one (#5040).
       await pointAndClick(window, checkCard.getByTestId("file-health-look"));
-      await expectCardAt(window, '[data-slide="2"] .claim-wash--unsupported');
+      await expectCardAt(window, '[data-slide="2"] .claim-wash--unsupported >> nth=1');
     } finally {
       await app.close();
     }
@@ -398,7 +399,7 @@ const TOTALS = {
 } as const;
 
 for (const language of ["en", "zh-CN"] as const) {
-  // protects=a formula whose saved result differs and a total that leaves out a figure open their own card on their cells, saying what their rows say, with Next among the sentences, and no quote (#4972); fails_when=a marked formula opens nothing, or its card says something else or offers a change
+  // protects=a formula whose saved result differs and a total that leaves out a figure open their own card on their cells, saying what their rows say, with Next going on to the sentences, and no quote (#4972); fails_when=a marked formula opens nothing, or its card says something else or offers a change
   test(`a marked formula opens its own card (${language})`, async () => {
     const words = TOTALS[language];
     const book = new WorkbookBuilder();
@@ -432,14 +433,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Space");
       await expect(card.getByTestId("claim-next")).toBeFocused();
       await window.keyboard.press("Enter");
-      await expect(card.getByTestId("claim-place")).toContainText("A6");
-      await window.keyboard.press("Enter");
       await expect(said).toHaveText(words.out);
       await expect(card.getByTestId("claim-place")).toHaveText("B5");
       await expectCardAt(window, open);
       await screenshot(window, `formula-${language}-left-out`);
       await window.keyboard.press("Enter");
-      await expect(said).toHaveText(words.differs);
+      await expect(card.getByTestId("claim-place")).toContainText("A6");
 
       const checkCard = await openCheckCard(window);
       await screenshot(window, `formula-${language}-check`);
