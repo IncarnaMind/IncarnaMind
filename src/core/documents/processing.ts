@@ -125,8 +125,9 @@ import type { PictureProblem } from "./web/pictures";
  * line set apart from the next by more than from its other lines keeps its break). 41: #5038 (a
  * scanned page or a picture with red ink on it is read once more without it, and a PDF page whose
  * fonts don't say what they draw is read from its picture; see `SCAN_CURRENT_SINCE`).
+ * 42: #5038 (a row of a Chinese PDF's table or contents list keeps a line of its own).
  */
-export const PROCESSING_VERSION = 41;
+export const PROCESSING_VERSION = 42;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -206,9 +207,10 @@ export const PROCESSING_VERSION = 41;
  * Version 40 Word files' with numbered paragraphs, which gain the numbers, their Units and the
  * quotes in them where they were, and PDFs' whose Mac font writes a radical for an ideograph or
  * whose lines are set apart (#3702); the others' text, Passages and embeddings come out as they were (#5023).
+ * Version 42 only PDFs' with rows beside CJK text, which keep their breaks (#5038).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 40,
+  pdf: 42,
   text: 34,
   markdown: 34,
   docx: 40,

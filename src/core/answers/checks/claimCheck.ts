@@ -67,6 +67,7 @@ import {
 } from "./prompt";
 import { keepScanQuotes, withUncheckedQuotes } from "./scanQuotes";
 import type { BatchCall } from "./sentenceBatch";
+import type { TextEnds } from "./textEnds";
 
 export interface ClaimCheckDependencies {
   /** The interface language: what a check's sentence is written in. */
@@ -104,6 +105,8 @@ export interface ClaimCheckRequest {
   onSlide?: number;
   /** `context` is the workbook's sheet by this page number that the row is on, as the file holds it (#3506). */
   onSheet?: number;
+  /** How the text the sentence is in begins and ends. */
+  textEnds?: TextEnds;
   /** The sentence's paragraph under its nearest heading: what a decision model reads with it. */
   near?: string;
   cited?: readonly CheckedCitation[];

@@ -451,3 +451,32 @@ export type SavedCheckRecord =
       unnamedSources?: UnnamedSources;
     }
   | Exclude<SavedExport, { status: "saved" }>;
+
+/** Several Notes to export, one file for each (`exportNotes`). */
+export interface NotesExportRequest {
+  /** Names this export in its progress and for `stopNotesExport`. */
+  exportId: string;
+  mindIds: string[];
+  format: "docx" | "markdown";
+  /** The Folder they are all in, whose name the new folder takes; null for a selection or all Notes. */
+  folderId: string | null;
+}
+
+/** A Note `exportNotes` couldn't write, and why. */
+export interface NoteNotExported {
+  mindId: string;
+  message: string;
+  wording: ErrorWording | null;
+}
+
+/** What `exportNotes` did. Saved: `file` is the new folder, not there when `written` is 0. */
+export type SavedNotesExport =
+  | {
+      status: "saved";
+      file: SavedFile;
+      written: number;
+      failures: NoteNotExported[];
+      /** The User stopped it: the Notes after those written weren't tried. */
+      stopped: boolean;
+    }
+  | Exclude<SavedExport, { status: "saved" }>;

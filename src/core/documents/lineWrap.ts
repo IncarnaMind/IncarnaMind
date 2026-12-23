@@ -1,4 +1,5 @@
 import { isCjk, isSpaceless } from "../../shared/text";
+import { type Gap, rowEnds } from "./printedRows";
 
 const HANGUL = /\p{Script=Hangul}/u;
 const LINE_BREAK = /(?<=[^\s])[^\S\n]*\n[^\S\n]*(?=[^\s])/gu;
@@ -41,6 +42,8 @@ export interface PrintedLine {
   left?: number;
   /** Its baseline, in points from the page's foot; none for a line set at an angle. */
   baseline?: number;
+  /** Where it is empty between two pieces of its text, as wide as between a table's columns. */
+  gaps?: readonly Gap[];
 }
 
 type Placed = PrintedLine & { left: number; baseline: number };
@@ -156,13 +159,15 @@ export function pageMeasures(page: readonly PrintedLine[]): (number | undefined)
     });
   }
   const positioned = page.filter(placed);
+  const rows = rowEnds(page);
   for (const block of few) {
     for (const line of block) if (placed(line)) measured.set(line, columnEdge(line, wrapped));
   }
-  return page.map((line) => {
+  return page.map((line, index) => {
+    if (rows.has(index)) return SET_APART;
     const measure = measured.get(line);
     if (!placed(line)) return measure;
-    if (measure === undefined) return setApart(page, page.indexOf(line)) ? SET_APART : undefined;
+    if (measure === undefined) return setApart(page, index) ? SET_APART : undefined;
     // Text set beside a line, a table's next cell, say, is as far as it could reach.
     const beside = positioned
       .filter(
@@ -174,7 +179,7 @@ export function pageMeasures(page: readonly PrintedLine[]): (number | undefined)
   });
 }
 
-/** The measure of a line the page set apart from the line under it: it stops short of any. */
+/** The measure of a line that is a row, or set apart from the line under it: it stops short of any. */
 const SET_APART = Number.POSITIVE_INFINITY;
 
 /** Whether the line at `at` is set clearly farther from the line under it than each is from the line on its other side. */

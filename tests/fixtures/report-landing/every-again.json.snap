@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task1>",
-      "how": "#e323d19b2aa7f0a8 (16104)",
+      "how": "#266e18a384deab75 (16394)",
       "sentences": [
         {
           "n": 1,
@@ -20,7 +20,10 @@
           "n": 3,
           "text": "These notes were drawn from the files in the Coast folder."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Harbour notes\nSpring tides come twice in every month.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder."
+      }
     }
   },
   {
@@ -240,7 +243,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task2>",
-      "how": "#e323d19b2aa7f0a8 (16104)",
+      "how": "#266e18a384deab75 (16394)",
       "sentences": [
         {
           "n": 1,
@@ -250,7 +253,10 @@
           "n": 2,
           "text": "The harbour wall is 12 metres high."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Harbour notes\nSpring tides come twice in every month.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder."
+      }
     }
   },
   {
@@ -264,13 +270,16 @@
       "unreported": [],
       "next": "#ecba2a1c07b00d15 (573)",
       "task": "<task3>",
-      "how": "#44d5c3f430394618 (16183)",
+      "how": "#aa1a63f181f62475 (16473)",
       "sentences": [
         {
           "n": 3,
           "text": "Neap tides rise 1 metre at the harbour."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Harbour notes\nSpring tides come twice in every month.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder.\nNeap tides rise 1 metre at the harbour."
+      }
     }
   },
   {
@@ -467,13 +476,16 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task3>",
-      "how": "#9b81942934feea29 (16678)",
+      "how": "#739db60c7fa20bba (16968)",
       "sentences": [
         {
           "n": 3,
           "text": "Neap tides rise 1 metre at the harbour."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Harbour notes\nSpring tides come twice in every month.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder.\nNeap tides rise 1 metre at the harbour."
+      }
     }
   },
   {

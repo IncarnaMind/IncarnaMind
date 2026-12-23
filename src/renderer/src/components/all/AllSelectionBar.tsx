@@ -1,5 +1,6 @@
 import { useLanguage, useT } from "../../i18n";
 import { formatCount } from "../../linkedFolders";
+import { notesOf, useNotesExport } from "../../notesExport";
 import { useSelectedOn, useSelection } from "../../selection";
 import { useSidebarMove } from "../../sidebarMoves";
 import { useAppStore } from "../../store";
@@ -18,6 +19,7 @@ export function AllSelectionBar() {
   if (chosen.length < 2) return null;
   const count = formatCount(chosen.length, language);
   const movable = chosen.find((each) => each.kind === "mind" || each.kind === "document");
+  const notes = notesOf(chosen);
   return (
     <div
       role="toolbar"
@@ -39,6 +41,18 @@ export function AllSelectionBar() {
             className={buttonStyle("secondary", "sm")}
           >
             {t("selection.moveTo", { count })}
+          </button>
+        )}
+        {notes.length > 0 && (
+          <button
+            type="button"
+            data-testid="all-selection-export"
+            onClick={() => useNotesExport.getState().open(notes)}
+            className={buttonStyle("secondary", "sm")}
+          >
+            {t(notes.length === 1 ? "export.notes.menu.one" : "export.notes.menu.other", {
+              count: formatCount(notes.length, language),
+            })}
           </button>
         )}
         <button

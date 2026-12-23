@@ -1380,6 +1380,7 @@ describe("Antigravity host result bound (#4339)", () => {
         const offer = extractOffer(prompt);
         narrowOfferHow = offer.how;
         expect(offer.sentences).toHaveLength(1);
+        expect(offer.textEnds).toBeUndefined();
         const agent = await connectLegacyAgent(request.server as AgentLaunch);
         try {
           expectInsideAntigravityBound<AgentReported>(

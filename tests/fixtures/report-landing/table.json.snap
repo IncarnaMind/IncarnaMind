@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task1>",
-      "how": "#d10e714e52f63eb2 (16397)",
+      "how": "#29cd021c061637c4 (16687)",
       "frames": [
         {
           "id": 1,
@@ -64,7 +64,10 @@
           "row": "Neap",
           "column": "Rise (m)"
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Tide table\nSpring tides happen twice a month.\nTide\nTimes a month\nRise (m)\nSpring\n2\n3\nNeap\n2\n2"
+      }
     }
   },
   {
@@ -80,7 +83,7 @@
       "unreported": [],
       "next": "#4552716e14665b68 (578)",
       "task": "<task2>",
-      "how": "#ad2f352dc50c0d69 (16816)",
+      "how": "#d39016fd752d8a2c (17106)",
       "frames": [
         {
           "id": 1,
@@ -97,7 +100,10 @@
           "row": "Spring",
           "column": "Rise (m)"
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Tide table\nSpring tides happen twice a month.\nTide\nTimes a month\nRise (m)\nSpring\n2\n3\nNeap\n2\n2"
+      }
     }
   },
   {
@@ -523,7 +529,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task2>",
-      "how": "#c2ccfbd92ab097be (16976)",
+      "how": "#223d5aee68fdfd36 (17266)",
       "frames": [
         {
           "id": 1,
@@ -540,7 +546,10 @@
           "row": "Spring",
           "column": "Rise (m)"
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Tide table\nSpring tides happen twice a month.\nTide\nTimes a month\nRise (m)\nSpring\n2\n3\nNeap\n2\n2"
+      }
     }
   },
   {

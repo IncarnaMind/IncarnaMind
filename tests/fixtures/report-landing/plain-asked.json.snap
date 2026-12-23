@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task1>",
-      "how": "#e323d19b2aa7f0a8 (16104)",
+      "how": "#266e18a384deab75 (16394)",
       "sentences": [
         {
           "n": 1,
@@ -32,7 +32,10 @@
           "n": 6,
           "text": "These notes were drawn from the files in the Coast folder."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Coast notes\nSpring tides come twice in every month. Neap tides have the largest range of the month.\nPenguins nest on the cliffs above the harbour.\nThese notes were drawn from the files in the Coast folder.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder."
+      }
     }
   },
   {
@@ -50,7 +53,7 @@
       ],
       "next": "#d5b83024480f874f (617)",
       "task": "<task2>",
-      "how": "#9b8becebaa266a49 (16243)",
+      "how": "#d43e44be35363ff2 (16533)",
       "sentences": [
         {
           "n": 1,
@@ -60,7 +63,10 @@
           "n": 2,
           "text": "The harbour wall is 12 metres high."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Coast notes\nSpring tides come twice in every month. Neap tides have the largest range of the month.\nPenguins nest on the cliffs above the harbour.\nThese notes were drawn from the files in the Coast folder.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder."
+      }
     }
   },
   {
@@ -519,7 +525,7 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task3>",
-      "how": "#781db2489fe0312e (16688)",
+      "how": "#77dd410ef6ddc337 (16978)",
       "sentences": [
         {
           "n": 1,
@@ -529,7 +535,10 @@
           "n": 2,
           "text": "The harbour wall is 12 metres high."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Coast notes\nSpring tides come twice in every month. Neap tides have the largest range of the month.\nPenguins nest on the high cliffs above the harbour.\nThese notes were drawn from the files in the Coast folder.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder."
+      }
     }
   },
   {
@@ -545,13 +554,16 @@
       "unreported": [],
       "next": "#3ee901c35f2d1521 (708)",
       "task": "<task4>",
-      "how": "#6963c867f17e28b3 (16523)",
+      "how": "#ec329fbb7116665c (16813)",
       "sentences": [
         {
           "n": 1,
           "text": "The harbour wall is 12 metres high."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Coast notes\nSpring tides come twice in every month. Neap tides have the largest range of the month.\nPenguins nest on the high cliffs above the harbour.\nThese notes were drawn from the files in the Coast folder.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder."
+      }
     }
   },
   {
@@ -893,13 +905,16 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task4>",
-      "how": "#64257fdc3e8ed7d4 (16681)",
+      "how": "#62915202e9bb3423 (16971)",
       "sentences": [
         {
           "n": 1,
           "text": "The harbour wall is 12 metres high."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Coast notes\nSpring tides come twice in every month. Neap tides have the largest range of the month.\nPenguins nest on the high cliffs above the harbour.\nThese notes were drawn from the files in the Coast folder.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder."
+      }
     }
   },
   {
@@ -1286,13 +1301,16 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task5>",
-      "how": "#e323d19b2aa7f0a8 (16104)",
+      "how": "#266e18a384deab75 (16394)",
       "sentences": [
         {
           "n": 1,
           "text": "Penguins nest on the high cliffs above the harbour."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Coast notes\nSpring tides come twice in every month. Neap tides have the largest range of the month.\nPenguins nest on the high cliffs above the harbour.\nThese notes were drawn from the files in the Coast folder.\nThe harbour wall is 12 metres high.\nThese notes were drawn from the files in the Coast folder."
+      }
     }
   }
 ]

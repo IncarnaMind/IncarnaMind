@@ -174,45 +174,57 @@ describe("a selection of Documents", () => {
 describe("a selection of Minds", () => {
   const ctx = selectionOf([mind("m"), mind("n")], "sidebar");
 
-  test("is offered Move to and New Folder with these as rows and Use as a source under More, and not what opens, exports or deletes one", () => {
+  test("is offered Export, Move to, New Folder with these and Delete for all of them as rows and Use as a source under More, and not what opens, exports or deletes one", () => {
     const here = { "mind.moveTo": () => undefined, "mind.rename": () => undefined };
     const entries = buildMenu("mind", { ...ctx, here });
-    expect(idsIn(entries)).toEqual(["mind.moveTo", "folder.newWith"]);
+    expect(idsIn(entries)).toEqual([
+      "notes.export",
+      "mind.moveTo",
+      "folder.newWith",
+      "selection.delete",
+    ]);
     expect(moreIdsIn(entries)).toEqual(["mind.useAsSource"]);
   });
 });
 
 describe("a selection of Minds and Documents", () => {
-  test("is offered only what applies to every kind selected: New Folder with these", () => {
+  test("is offered only what applies: New Folder with these, and in a Mind's menu Export for the Minds and Delete for all", () => {
     const ctx = selectionOf([mind("m"), doc("a")], "sidebar");
     expect(idsIn(buildMenu("document", ctx))).toEqual(["folder.newWith"]);
-    expect(idsIn(buildMenu("mind", ctx))).toEqual(["folder.newWith"]);
+    expect(idsIn(buildMenu("mind", ctx))).toEqual([
+      "notes.export",
+      "folder.newWith",
+      "selection.delete",
+    ]);
   });
 });
 
 describe("a selection of several kinds", () => {
   const fromMind = { "mind.moveTo": () => undefined };
 
-  test("of Minds and Documents is offered Move to… and Delete for all of them, with the count", () => {
+  test("of Minds and Documents is offered Export for the Notes, and Move to… and Delete for all of them, with the count", () => {
     const ctx = { ...selectionOf([mind("m"), doc("a"), doc("b")], "sidebar"), here: fromMind };
     const entries = buildMixedMenu(ctx).flatMap((entry) => (isMenuItem(entry) ? [entry] : []));
     expect(entries.map((entry) => entry.command.id)).toEqual([
+      "notes.export",
       "selection.moveTo",
       "selection.delete",
     ]);
     expect(entries.map((entry) => menuLabelOf(entry.command, ctx, english))).toEqual([
+      "Export 1 note…",
       "Move 3 items to…",
       "Delete 3 items",
     ]);
     expect(entries.map((entry) => menuLabelOf(entry.command, ctx, chinese))).toEqual([
+      "导出 1 篇笔记…",
       "将 3 项移动到…",
       "删除 3 项",
     ]);
   });
 
-  test("holding a Folder is offered only Delete, since Folders don't go inside Folders", () => {
+  test("holding a Folder is offered Export and Delete, and no Move to…, since Folders don't go inside Folders", () => {
     const ctx = { ...selectionOf([folder("f"), mind("m")], "sidebar"), here: fromMind };
-    expect(idsIn(buildMixedMenu(ctx))).toEqual(["selection.delete"]);
+    expect(idsIn(buildMixedMenu(ctx))).toEqual(["notes.export", "selection.delete"]);
   });
 });
 

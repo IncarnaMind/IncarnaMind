@@ -516,7 +516,7 @@ const kindsIn = (ctx: CommandContext) => new Set(ctx.selection.map((each) => eac
 const rowMoveTo = (ctx: CommandContext) =>
   ctx.here?.["mind.moveTo"] ?? ctx.here?.["document.moveTo"];
 
-/** A selection of several kinds: only what applies to all of it, as `registerMixedMenu` lists. */
+/** A selection of several kinds, or Notes to delete together: only what applies to all of it. */
 export const mixedSelectionCommands: readonly Command[] = [
   {
     id: "selection.moveTo",
@@ -538,7 +538,7 @@ export const mixedSelectionCommands: readonly Command[] = [
     group: "danger",
     destructive: true,
     appliesTo: ["mind", "canvas", "document", "folder"],
-    when: (ctx) => kindsIn(ctx) > 1,
+    when: (ctx) => kindsIn(ctx) > 1 || idsOf(ctx, "mind").length > 1,
     reversible: true,
     run: (ctx) => store().deleteSelection(ctx.selection),
   },

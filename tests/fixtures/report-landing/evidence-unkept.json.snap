@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task1>",
-      "how": "#e323d19b2aa7f0a8 (16104)",
+      "how": "#266e18a384deab75 (16394)",
       "sentences": [
         {
           "n": 1,
@@ -16,7 +16,10 @@
           "n": 2,
           "text": "Spring tides come twice in every month."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Cliff notes\nPenguins nest on the cliffs above the harbour.\nSpring tides come twice in every month."
+      }
     }
   },
   {
@@ -219,13 +222,16 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#e323d19b2aa7f0a8 (16104)",
+      "how": "#266e18a384deab75 (16394)",
       "sentences": [
         {
           "n": 1,
           "text": "Penguins nest on the cliffs above the harbour."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Cliff notes\nPenguins nest on the cliffs above the harbour.\nSpring tides come twice in every month."
+      }
     }
   },
   {
@@ -428,13 +434,16 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#e323d19b2aa7f0a8 (16104)",
+      "how": "#266e18a384deab75 (16394)",
       "sentences": [
         {
           "n": 1,
           "text": "Penguins nest on the cliffs above the harbour."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Cliff notes\nPenguins nest on the cliffs above the harbour.\nSpring tides come twice in every month."
+      }
     }
   },
   {
@@ -637,13 +646,16 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#e323d19b2aa7f0a8 (16104)",
+      "how": "#266e18a384deab75 (16394)",
       "sentences": [
         {
           "n": 1,
           "text": "Penguins nest on the cliffs above the harbour."
         }
-      ]
+      ],
+      "textEnds": {
+        "begins": "Cliff notes\nPenguins nest on the cliffs above the harbour.\nSpring tides come twice in every month."
+      }
     }
   }
 ]

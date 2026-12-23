@@ -6,6 +6,19 @@ import { createDecisionHosts } from "../providers/decisionHosts";
 import { createJevSettings } from "../providers/jevSettings";
 import type { Stage14 } from "./setupOutputFiles";
 
+/** What a save that asked the User and got no answer, or a no, comes to; anything else is thrown again. */
+export function notSaved(error: unknown): Exclude<SavedExport, { status: "saved" }> {
+  if (error instanceof FileWriteCancelledError) return { status: "cancelled" };
+  if (error instanceof LinkedFolderWritesDeclinedError) {
+    return {
+      status: "not-allowed",
+      linkedFolderId: error.linkedFolderId,
+      linkedFolderPath: error.linkedFolderPath,
+    };
+  }
+  throw error;
+}
+
 export function setupDecisions(ctx: Stage14) {
   const {
     adapters,
@@ -38,15 +51,7 @@ export function setupDecisions(ctx: Stage14) {
       after();
       return { status: "saved", file };
     } catch (error) {
-      if (error instanceof FileWriteCancelledError) return { status: "cancelled" };
-      if (error instanceof LinkedFolderWritesDeclinedError) {
-        return {
-          status: "not-allowed",
-          linkedFolderId: error.linkedFolderId,
-          linkedFolderPath: error.linkedFolderPath,
-        };
-      }
-      throw error;
+      return notSaved(error);
     }
   };
   const unlinkFolder = (linkedFolderId: string, keep: readonly string[] = []) => {
