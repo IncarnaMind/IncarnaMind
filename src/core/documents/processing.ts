@@ -125,8 +125,9 @@ import type { PictureProblem } from "./web/pictures";
  * line set apart from the next by more than from its other lines keeps its break). 41: #5038 (a
  * scanned page or a picture with red ink on it is read once more without it, and a PDF page whose
  * fonts don't say what they draw is read from its picture; see `SCAN_CURRENT_SINCE`).
+ * 42: #5038 (a row of a Chinese PDF's table or contents list keeps a line of its own).
  */
-export const PROCESSING_VERSION = 41;
+export const PROCESSING_VERSION = 42;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
