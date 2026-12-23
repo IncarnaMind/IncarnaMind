@@ -24,7 +24,7 @@ Before you tag, run the [checks by hand](agents/checks.md#before-a-release-by-ha
    Before its upload, each build runs the packaged app's engine check ([checks.md](agents/checks.md#the-packaged-apps-engine-check)): a module that doesn't load fails that build, which uploads nothing. On macOS the app also transcribes a meeting with its real speech engine. A failure on one system leaves the other systems' uploads as they are. Never publish a draft without the files of all three: an engine that fails on one system is most likely broken on the others too.
 4. Review the draft, edit its notes (ending with the code signing policy line, below), try the installers, and click **Publish release**. Installed apps see an update only once its release is published.
 
-   The notes open with [`.github/release-intro.md`](../.github/release-intro.md): which file to download, and what to press when the system stops an unsigned build. Take a system's warning out of that file, the README and [Troubleshooting](troubleshooting.md) once its build is signed.
+   The notes open with [`.github/release-intro.md`](../.github/release-intro.md): which file to download, and what to press when the system stops an unsigned build. Take a system's warning out of that file, the README and [Troubleshooting](troubleshooting.md) once its build is signed with a certificate that system trusts; SmartScreen still warns about SignPath's test certificate.
 
    Every release's notes start with this line, right under the pre-release line, since an Intel Mac with an earlier build is sent to the release's page by its update dialog (#2199):
 

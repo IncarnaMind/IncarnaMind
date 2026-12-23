@@ -37,6 +37,7 @@ import {
 } from "../../src/main/codexProvider";
 import { createOwnAi } from "../../src/main/ownAi";
 import { requestTraceLine } from "../../src/main/requestTraceStore";
+import { withSystemProxy } from "../../src/main/systemProxy";
 import { processRunning } from "../helpers/processRunning";
 import { runRecord } from "../helpers/runRecord";
 
@@ -613,6 +614,13 @@ describe("whether Codex can run a check", () => {
     const preflight = starts.find((start) => start.args[1] === "prompt-input");
     const exec = execOf();
     if (!preflight || !exec) throw new Error("expected preflight and exec");
+    // The system is asked how to reach the provider's own address, not only OpenAI's (#5055).
+    const asked: string[] = [];
+    await withSystemProxy({}, launch.mock.lastCall?.[0], async (url) => {
+      asked.push(url);
+      return "DIRECT";
+    });
+    expect(asked).toContain("https://api.deepseek.test");
     // Custom provider runs in isolated temp CODEX_HOME with 0o600 config.toml, no --ignore-user-config, and zero secrets in argv.
     expect(exec.args).not.toContain("--ignore-user-config");
     expect(exec.env.CODEX_HOME).toMatch(/codex-home$/);

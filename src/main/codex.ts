@@ -47,6 +47,7 @@ import { keptBytes, told } from "./keptBytes";
 import { codexPlanLimitSaid, extractOwnAiLimit } from "./ownAiLimit";
 import { traceProgram } from "./requestProgramTrace";
 import { bareNames, codexStrayItem } from "./sealedRunCalls";
+import { setAddressInSettings } from "./systemProxy";
 
 /**
  * The only Codex the run was proven on: its catalog fields, the refusals before dispatch, nothing
@@ -159,7 +160,7 @@ export async function readCodexUserProvider(
   const tree = wholeTree(child, closed);
   let rpc: ReturnType<typeof appServerWriter<CodexUserProvider | null>> | null = null;
   try {
-    return await readJsonLines<CodexUserProvider | null>(child, {
+    const read = await readJsonLines<CodexUserProvider | null>(child, {
       agent: "Codex",
       signal: combined,
       end: () => tree.end(),
@@ -200,6 +201,8 @@ export async function readCodexUserProvider(
         return rpc?.answered(message)?.value;
       },
     });
+    if (read) setAddressInSettings(path, read.provider?.base_url);
+    return read;
   } catch {
     return null;
   }

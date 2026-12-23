@@ -125,6 +125,22 @@ describe("the line that says what Claude Code needs", () => {
     expect(container.textContent).toBe("-|Sign in");
   });
 
+  // protects=a check refused as signed out after an earlier sign-in in the same open window still offers Sign in (#5055); fails_when=a problem without a time counts from when its line was first drawn
+  it("offers Sign in when the problem comes after a sign-in this window saw", async () => {
+    await act(async () => root.unmount());
+    const { useClaudeCodeFix } = await import("../../src/renderer/src/useClaudeCodeFix");
+    function Line({ need }: { need: "sign-in" | null }) {
+      const fix = useClaudeCodeFix(need, "line");
+      return createElement("p", null, `${fix?.words ?? "-"}|${fix?.action?.label ?? "-"}`);
+    }
+    root = createRoot(container);
+    await act(async () => root.render(createElement(Line, { need: null })));
+    await becomes("2026-12-23T12:00:00.000Z", { kind: "signed-in" });
+    vi.setSystemTime("2026-12-23T12:05:00.000Z");
+    await act(async () => root.render(createElement(Line, { need: "sign-in" })));
+    expect(container.textContent).toBe("-|Sign in");
+  });
+
   const reopenFor = async (need: "sign-in" | "update") => {
     await act(async () => root.unmount());
     container.remove();
