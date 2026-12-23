@@ -5,12 +5,14 @@ import { verificationOf } from "../../shared/verification";
 import { silentLogger } from "../activityLog";
 import type { OwnAiClient } from "../adapters";
 import { checkNoteOfVersion } from "../agentFiles/earlierCheckNotes";
-import { agentServiceOf, HOSTED_CHECK_SENDS, serviceOf } from "../agents";
+import { HOSTED_CHECK_SENDS, serviceOf } from "../agents";
 import { replyTurnIdOf } from "../agents/askedChecks";
 import { formatDocumentUnitsText } from "../agents/conversationFilesFormat";
 import { snapshotLiveMeetingTranscripts } from "../agents/conversationFilesMeeting";
 import { createCoreConversationFiles } from "../agents/conversationFilesWiring";
+import { createHostedConsent } from "../agents/hostedConsent";
 import { createHostedReach } from "../agents/hostedReach";
+import { createItemCheckers } from "../agents/itemCheckers";
 import { createNoteCheckShares } from "../agents/noteCheckShares";
 import { createNoteQuoteGate } from "../agents/noteQuoteGate";
 import { createResolveAskScope } from "../agents/noteScopeReach";
@@ -18,12 +20,10 @@ import { noteTitles } from "../agents/noteTitles";
 import { ownCheckCoreFeedback } from "../agents/ownCheckFeedback";
 import { createOwnAiChecks } from "../agents/ownRun";
 import { createCheckItems } from "../answers/checks/checkItems";
+import { createCheckMarks } from "../answers/checks/checkMarks";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { holdWhileChecked } from "../answers/checks/heldWhileChecked";
-import { createKeptResults } from "../answers/checks/keptResults";
-import { newestCheckedAt } from "../answers/checks/newestCheck";
-import { type AgentPairing, CONTENT_SCHEMA_VERSION, type DataKind } from "../api";
-import { ConsentDeclinedError, NotFoundError } from "../errors";
+import { type AgentPairing, CONTENT_SCHEMA_VERSION } from "../api";
 import { meetingRecord } from "../meetings";
 import type { Stage33 } from "./setupMeetingBriefs";
 
@@ -50,6 +50,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     gatedAutoTitle,
     handedMarks,
     hasWallOutside,
+    keepResults,
     late,
     library,
     lifetime,
@@ -66,19 +67,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     wall,
     walledFolderName,
   } = ctx;
-  /** Whether the User's consent lets IncarnaMind start this agent to send `sends`, asking once if not. */
-  const hostedConsent = async (pairing: AgentPairing, sends: readonly DataKind[]) => {
-    const service = agentServiceOf(pairing);
-    // Taken back in Settings › Privacy: the job goes by the link until the User allows it again.
-    if (consent.takenBack("hosted-agents", service)) return false;
-    try {
-      await consent.ensure("hosted-agents", service, sends);
-      return true;
-    } catch (error) {
-      if (error instanceof ConsentDeclinedError) return false;
-      throw error;
-    }
-  };
+  const hostedConsent = createHostedConsent(consent);
   const { ownAi } = adapters;
   const hosted = createHostedReach({
     agents,
@@ -147,9 +136,11 @@ export function setupOwnAiChecks(ctx: Stage33) {
     },
     ended: (end) => {
       activeOwnChecks.delete(end.mindId);
+      agents.oneOffUses.ended(end.mindId);
       releaseWholeTablesIfIdle();
       events.emit("agents.ownCheck", end);
     },
+    quiet: (event) => events.emit("agents.ownCheckQuiet", event),
     replyEnded: (end) => {
       releaseWholeTablesIfIdle();
       events.emit("agents.replyCheck", end);
@@ -176,7 +167,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     fileChecks,
     document,
     makeCheck: (input) => checks.makeCheck(input),
-    keepResults: createKeptResults({ fileChecks, checks, document, log }),
+    keepResults,
     canvas: (canvasId) => canvases.get(canvasId),
     checkTarget: holdWhileChecked(fileChecks, events.on, (request, signal, keep) =>
       withWholeTableRelease(() => checks.checkTarget(request, { signal, keep })),
@@ -186,7 +177,9 @@ export function setupOwnAiChecks(ctx: Stage33) {
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
       check: (targetId, pairingId, again, allDocuments) =>
-        ownAiChecks.check(targetId, pairingId, again, allDocuments),
+        agents.oneOffUses.press(targetId, pairingId, () =>
+          ownAiChecks.check(targetId, pairingId, again, allDocuments),
+        ),
       checkReply: async (turnId, pairingId) =>
         ownAiChecks.checkReply(late.replyToCheck(turnId), pairingId),
       stop: (targetId) => ownAiChecks.stop(targetId),
@@ -194,18 +187,17 @@ export function setupOwnAiChecks(ctx: Stage33) {
       running: () => ownAiChecks.runningChecks(),
     },
     inConversation: () => late.acpNarrowChecks,
-    marksOf: (targetId) => {
-      try {
-        const marks = handedMarks(targetId, null);
-        const at = checkTargets.peek(targetId, (fragment) =>
-          newestCheckedAt(fragment, ({ state }) => state !== "checking"),
-        );
-        return { checking: marks.checking, judged: marks.judged, look: marks.needLook.length, at };
-      } catch (error) {
-        if (error instanceof NotFoundError) return null;
-        throw error;
-      }
-    },
+    checkers: createItemCheckers({
+      runner: adapters.ownAi,
+      hosted,
+      consent,
+      inConversation: async (mindId) => (await late.acpNarrowChecks?.checkers(mindId)) ?? [],
+    }),
+    marksOf: createCheckMarks({
+      marked: (targetId) => handedMarks(targetId, null),
+      peek: checkTargets.peek,
+      unmarked: (targetId) => checks.toJudgeOutside(targetId, true),
+    }),
     noteOfVersion: (documentId, contentHash) => {
       const mindId = checkNoteOfVersion(db, documentId, contentHash);
       return mindId !== null && mindExists(mindId) ? mindId : null;

@@ -203,6 +203,7 @@ import {
 } from "./claimChecks";
 import { sentenceMarks } from "./claimSentenceMarks";
 import { FileCardContext, fileCardActions, fileCardChange, NEXT_RESULT } from "./fileCardContext";
+import { openFootnote } from "./footnoteSchema";
 import { LibrarySource } from "./LibrarySource";
 import {
   ConversationIdContext,
@@ -774,6 +775,12 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               if (fixable) {
                 void fixSentence(editor, mindId, doc, now);
                 done(true);
+                return;
+              }
+              if (now.footnote) {
+                const id: unknown = editor.state.doc.nodeAt(now.footnote.from)?.attrs.id;
+                if (typeof id === "string") openFootnote(editor, id);
+                done();
                 return;
               }
               // No model to rewrite it: the sentence is selected for the User's own words.
@@ -1555,6 +1562,10 @@ export function ClaimCard({
   const fromPassage = !calculation || (state === "contradicted" && calculation.agrees);
   // An unsupported sentence keeps the nearest line when it says something different (#770).
   const differs = state === "unsupported" && check.evidence !== null;
+  const editsFootnote =
+    editor.isEditable &&
+    claim.footnote !== undefined &&
+    (state === "contradicted" || state === "unsupported");
   // The writer's own view gives what the Documents hold on it as its part's row (#3322).
   const ownView = state === "own-view";
   const partRows = ownView && check.parts?.length ? check.parts : claimPartRows(check);
@@ -2000,13 +2011,13 @@ export function ClaimCard({
         },
       },
       canEdit &&
-        (fixable || differs) &&
+        (fixable || differs || editsFootnote) &&
         !fileOnly && {
           key: "fix",
           testId: "claim-fix",
-          icon: ImproveIcon,
-          label: t("claim.fixSentence"),
-          primary: fixable && !searchFirst,
+          icon: claim.footnote ? PencilLineIcon : ImproveIcon,
+          label: t(claim.footnote ? "claim.editFootnote" : "claim.fixSentence"),
+          primary: (fixable || editsFootnote) && !searchFirst,
           disabled: fixable && noteRunning,
           onClick: onFix,
         },
@@ -2582,8 +2593,8 @@ export function ClaimCard({
             {filePlace}
           </p>
         )}
-        {/* A checked file's row is outlined by its first cell alone: the card says the whole row. */}
-        {(sentenceShown || row) && (
+        {/* A checked file's row is outlined by its first cell alone, a footnote's sentence by its number: the card says the whole. */}
+        {(sentenceShown || row || claim.footnote) && (
           <ClaimSentence sentence={sentence} marks={partsShown ? marks : []} />
         )}
         {problem && (

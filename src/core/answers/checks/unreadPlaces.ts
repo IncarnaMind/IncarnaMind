@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { countingCheckOf } from "../../../shared/markKeys";
 import { type UnreadPlace, unreadPlacesIn } from "../../../shared/unreadPlaces";
-import { verificationOf } from "../../../shared/verification";
+import { unreadPages, verificationOf } from "../../../shared/verification";
 import { CHART_NODE, CLAIM_CHECK_MARK } from "../../api";
 import { layout, textBlocks } from "../../proposals/write";
 import { fileCheckLines } from "./standing";
@@ -18,7 +18,7 @@ function foundNothing(blocks: Y.XmlFragment): boolean {
  * made before such sentences were left out read as little of the rest.
  */
 const holdsResult = (blocks: Y.XmlFragment): boolean =>
-  textBlocks(blocks, { charts: true }).some(({ element }) =>
+  textBlocks(blocks, { charts: true, notes: true }).some(({ element }) =>
     element.nodeName === CHART_NODE
       ? element.getAttribute(CLAIM_CHECK_MARK) !== undefined
       : layout(element).some(({ node }) =>
@@ -30,6 +30,14 @@ const holdsResult = (blocks: Y.XmlFragment): boolean =>
         ),
   );
 
-/** What a check of the document left unread (#4978); none before its first check. */
-export const unreadPlacesOfChecked = (blocks: Y.XmlFragment): UnreadPlace[] =>
-  holdsResult(blocks) || foundNothing(blocks) ? unreadPlacesIn(blocks) : [];
+/** What a check of the document left unread (#4978, #4992); none before its first check. */
+export const unreadOfChecked = (
+  blocks: Y.XmlFragment,
+): { places: UnreadPlace[]; pictures: number } => {
+  if (!holdsResult(blocks) && !foundNothing(blocks)) return { places: [], pictures: 0 };
+  const unread = blocks.doc && verificationOf(blocks.doc)?.unread;
+  return {
+    places: [...unreadPages(unread ?? undefined), ...unreadPlacesIn(blocks)],
+    pictures: unread?.pictures.length ?? 0,
+  };
+};

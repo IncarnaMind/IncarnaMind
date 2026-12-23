@@ -557,6 +557,11 @@ describe("Check a workbook", () => {
       checked: 2,
       differs: [{ cell: "Plan!C4", saved: "58000", worked: "57000" }],
     });
+    // The formula that differs needs a look, as the workbook's own card counts it.
+    const added = (await core.listDocuments()).find(({ name }) => name === "Plan and inputs");
+    expect(await core.checkStates([{ kind: "file", documentId: added?.id ?? "" }])).toMatchObject([
+      { kind: "checked", look: 1 },
+    ]);
   });
 
   // protects=a formula the file saved no result for shows what it works out to in its cell's own number format, as the file would show it (#3412); fails_when=a money or percent cell shows a plain number, or a cell with no format shows one

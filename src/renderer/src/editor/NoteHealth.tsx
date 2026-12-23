@@ -28,8 +28,9 @@ import { useAppStore } from "../store";
 import { useCheckUnread } from "../unreadFiles";
 import { AddedDocumentsLine } from "./AddedDocumentsLine";
 import { AnswerError } from "./AnswerView";
+import { AskedCheckLine } from "./AskedCheckLine";
 import { CheckCardHead, checkedByOf } from "./CheckCardHead";
-import { AskedCheckLine, CheckNotReady } from "./CheckNotReady";
+import { CheckNotReady } from "./CheckNotReady";
 import { Counted } from "./Counted";
 import { roomBeside, textUnder } from "./checkCardHold";
 import { type CardStage, rowShownAt } from "./checkCardStage";
@@ -39,6 +40,7 @@ import { ROW_WORDS, RowMark } from "./HealthCardBody";
 import { type CheckRow, checkRows, type NoteHealth as Health } from "./healthCounts";
 import { CheckedMore } from "./MindCheckLine";
 import { useRunModel } from "./ModelChip";
+import { footnoteMarkerAt } from "./marginMarks";
 import { NotYetCitedRow } from "./NotYetCitedRow";
 import { OpinionsLine } from "./OpinionsLine";
 import { useOpinionChecks } from "./opinionChecks";
@@ -158,7 +160,7 @@ export function HealthCard({
     }
     return card;
   };
-  const goToUnread = ({ at }: UnreadPlace) => {
+  const goToUnread = ({ at }: Pick<UnreadPlace, "at">) => {
     if (editor.isDestroyed) return;
     const { doc } = editor.state;
     const node = at < doc.content.size ? doc.nodeAt(at) : null;
@@ -171,6 +173,7 @@ export function HealthCard({
     );
     setCheckCardOpen(place, false);
   };
+  const lastNext = useRef(-1);
   const goToNext = (row: CheckRow) => {
     if (editor.isDestroyed) return;
     // Under All supported the line counts every supported sentence, those that can still be cited
@@ -179,13 +182,19 @@ export function HealthCard({
       row === "supported" && stage?.kind === "clean"
         ? [...placesOf("supported"), ...health.citable].sort((a, b) => a - b)
         : placesOf(row);
-    const head = editor.state.selection.head;
+    const { doc, selection } = editor.state;
+    // A footnote's number is selected whole: the walk goes on from the sentence of it last gone to.
+    const walked = lastNext.current;
+    const head = walked > selection.from && walked < selection.to ? walked : selection.head;
     const next = targets.find((pos) => pos > head) ?? targets[0];
     if (next === undefined) return;
-    const { doc } = editor.state;
+    lastNext.current = next;
     const at = Math.min(next, doc.content.size);
-    const card = goTo(TextSelection.near(doc.resolve(at)), at);
-    const claim = shownClaims(editor.state).find(
+    const marker = footnoteMarkerAt(editor, at);
+    const card = marker
+      ? goTo(NodeSelection.create(doc, marker.at), marker.at)
+      : goTo(TextSelection.near(doc.resolve(at)), at);
+    const claim = shownClaims(editor.state).findLast(
       (each) => each.sentence.from <= at && at < each.sentence.to,
     );
     if (!claim) {
@@ -353,7 +362,14 @@ export function HealthCard({
       {!running && problem?.kind === "not-ready" && (
         <CheckNotReady mindId={mindId} readiness={problem.readiness} />
       )}
-      {!running && <AskedCheckLine mindId={mindId} />}
+      {!running && (
+        <AskedCheckLine
+          mindId={mindId}
+          waiting={
+            stage?.kind === "partly-checked" ? "rest" : state?.notChecked === 0 ? "none" : null
+          }
+        />
+      )}
       {!running && problem?.kind === "local-mode" && (
         <ProblemLine
           testId="checks-problem"

@@ -127,6 +127,7 @@ import { searchableIdsOf } from "./claimCheckDocuments";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { enrichOutsideResult } from "./excludedOutside";
 import { routeCheckContent, withFileChecks } from "./fileChecks";
+import type { FileShapes } from "./fileShapes";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { byTheUser, checkWrites } from "./keptApplied";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
@@ -230,21 +231,19 @@ const JUDGING_THINKS = "answer";
 export const READ_WAIT_MS = 120_000;
 
 export interface ChecksOptions
-  extends Pick<
-    VerifyOptions,
-    | "document"
-    | "onStatus"
-    | "readUnitsInPages"
-    | "readTables"
-    | "readSlides"
-    | "readWordBlocks"
-    | "existingCheck"
-    | "createCheck"
-    | "recordAiUse"
-    | "unread"
-    | "timers"
-    | "claimTimeLimitMs"
-  > {
+  extends FileShapes,
+    Pick<
+      VerifyOptions,
+      | "document"
+      | "onStatus"
+      | "readUnitsInPages"
+      | "existingCheck"
+      | "createCheck"
+      | "recordAiUse"
+      | "unread"
+      | "timers"
+      | "claimTimeLimitMs"
+    > {
   /** The interface language: what a check's sentence is written in. */
   language(): Language;
   /** What a check reads of the Library as it runs, as text that differs whenever that does. */
@@ -1935,7 +1934,7 @@ export function createChecks(given: ChecksOptions) {
       withScopeMind(args[0], () => judgedOutside.markTooLong(...args)),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
     heldEarlyOutside: (mindId: string, share: CheckShare) => judgedOutside.heldEarly(mindId, share),
-    toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
+    toJudgeOutside: (id: string, unmarked = false) => judgedOutside.toJudge(id, unmarked),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 
     /** A Document's status changed: a new version has its Folder's Minds checked for contradictions. */

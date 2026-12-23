@@ -56,7 +56,7 @@ function readByPlace(structure: WordStructure): Map<string, NodeJSON> {
   return found;
 }
 
-const OLD_KINDS: ReadonlySet<WordAtomKind> = new Set(["footnote", "endnote", "pageBreak"]);
+export const OLD_KINDS: ReadonlySet<WordAtomKind> = new Set(["footnote", "endnote", "pageBreak"]);
 
 /** Whether the Note still holds what an import before #746 made, and needs converting. */
 export const needsPartsConverted = (doc: Y.Doc): boolean => wordNoteNumberingOf(doc) === null;

@@ -5,6 +5,7 @@
  */
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { FOOTNOTE_NODE } from "../../../core/api";
 import { rowResultStands, rowSkipKey } from "../../../shared/rowResults";
 import type { ShownClaim } from "./claimChecks";
 import { claimOverlapping, claimsWithin } from "./claimLookup";
@@ -35,11 +36,46 @@ function rowNodeAt(
   at: number,
 ): { row: ProseMirrorNode; cell: ProseMirrorNode } | null {
   const place = doc.resolve(Math.min(at, doc.content.size));
+  if (place.parent.type.name === FOOTNOTE_NODE) return null;
   for (let depth = place.depth - 1; depth > 0; depth--) {
     if (place.node(depth).type.name === "tableRow") {
       if (isTextBox(place.node(depth - 1))) return null;
       return { row: place.node(depth), cell: place.node(depth + 1) };
     }
+  }
+  return null;
+}
+
+/** The tables in a node's cells, each of which has rows of its own (#4978), and where each is. */
+export function tablesIn(node: ProseMirrorNode, pos: number): [ProseMirrorNode, number][] {
+  const found: [ProseMirrorNode, number][] = [];
+  node.descendants((child, offset) => {
+    if (child.type.name === "table") found.push([child, pos + 1 + offset]);
+    return child.type.name !== "table" && !child.isTextblock;
+  });
+  return found;
+}
+
+/** The stretches of a cell that hold its own words, not those of a table in it. */
+function ownStretches(cell: ProseMirrorNode, at: number): { from: number; to: number }[] {
+  const stretches: { from: number; to: number }[] = [];
+  let from = at;
+  for (const [table, start] of tablesIn(cell, at)) {
+    stretches.push({ from, to: start });
+    from = start + table.nodeSize;
+  }
+  return [...stretches, { from, to: at + cell.nodeSize }];
+}
+
+export function claimInCell(
+  cell: ProseMirrorNode,
+  at: number,
+  claims: readonly ShownClaim[],
+  disjoint: boolean,
+): ShownClaim | null {
+  for (const { from, to } of ownStretches(cell, at)) {
+    const claim = claimOverlapping(claims, disjoint, from, to);
+    if (claim) return claim;
   }
   return null;
 }
@@ -94,11 +130,13 @@ export function cellsOfCheckedRow(
   const cells: { cell: ProseMirrorNode; at: number; claim: ShownClaim | null }[] = [];
   row.forEach((cell, offset) => {
     const at = pos + 1 + offset;
-    cells.push({ cell, at, claim: claimOverlapping(claims, disjoint, at, at + cell.nodeSize) });
+    cells.push({ cell, at, claim: claimInCell(cell, at, claims, disjoint) });
   });
   const keptIn = (place: (typeof cells)[number] | undefined) =>
-    place
-      ? kept.filter((mark) => mark.from < place.at + place.cell.nodeSize && mark.to > place.at)
+    place && kept.length > 0
+      ? ownStretches(place.cell, place.at).flatMap(({ from, to }) =>
+          kept.filter((mark) => mark.from < to && mark.to > from),
+        )
       : [];
   const head = cells.find((each) => each.cell === first);
   const covered =

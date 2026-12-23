@@ -1,5 +1,6 @@
 /** The one Check's public types (#4170), apart from ../../api for its length. */
 import type {
+  AgentPairing,
   ChatModelChoice,
   FindClaimsResult,
   Mind,
@@ -99,6 +100,8 @@ export interface ConversationChecks {
   ): Promise<OwnAiCheckStart | null>;
   stopWhole(mindId: string): void;
   runningWhole(): readonly { mindId: string }[];
+  /** The installed programs that can check the Note this way. */
+  checkers(mindId: string): Promise<AgentPairing[]>;
   conversationOnly(targetId: string, pairingId?: string): Promise<ConversationOnly | null>;
 }
 
@@ -135,6 +138,8 @@ export interface CheckItemState {
   look: number;
   /** The newest result's time, ISO 8601 UTC. */
   checkedAt: string | null;
+  /** Checked in part: sentences still wait for a check that reads them all (#4995). */
+  partly?: true;
 }
 
 /** A file's or a Canvas's version's check document (#4170). */

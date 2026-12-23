@@ -196,6 +196,17 @@ describe("Cut it", () => {
     }
   });
 
+  // protects=the space that goes with a removed sentence can be someone's tracked change too (#4978); fails_when=Remove sentence is offered and takes a colleague's added space with it
+  test("is not offered when the space that goes with it is a change from Word", () => {
+    const id = `${WORD_CHANGE_ID}w:ins#0`;
+    const attrs = { id, request: id, target: "" };
+    const space = { type: "text", text: " ", marks: [{ type: PROPOSAL_INSERT_MARK, attrs }] };
+    const rest = { type: "text", text: "One cat sat. Two dogs ran." };
+    const { editor } = editorHolding([paragraph("Revenue rose 8%.", space, rest)]);
+    const offered = [0, 1, 2].map((n) => offersCutSentence(editor, claimOn(editor, 0, n)));
+    expect(offered).toEqual([false, true, true]);
+  });
+
   test.each(["inside", "end"])(
     "uses the canonical cited sentence for searches and Cut it (%s)",
     (place) => {

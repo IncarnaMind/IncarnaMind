@@ -1,7 +1,7 @@
 /** How many entries of a file's reference list its check leaves out, as the file is now (#4244). */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { entriesLeftOut } from "../../../shared/referenceEntries";
-import { sentencesOf } from "./healthCounts";
+import { sentencesOf } from "./paragraphSentences";
 import { proposalIn, skippedOn } from "./referenceBlocks";
 
 /**

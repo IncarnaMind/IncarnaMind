@@ -1,11 +1,26 @@
-import type { Document } from "../../core/api";
+import type { Document, LinkedFolder } from "../../core/api";
+import { checksFile } from "./viewer/checksFile";
+
+/** The files a change brought in, whose draft its line offers to check. */
+export interface BroughtIn {
+  addedDocuments?: ReadonlySet<string>;
+  /** The Linked folder it made; empty until the link is made. */
+  linkedFolderId?(): string;
+}
 
 const DRAFT_KINDS = ["docx", "pptx", "xlsx"] as const;
 
+/** PDFs beside one workbook: as often the sources as what is to be checked (#4992). */
+const isPdfsAndWorkbook = (added: readonly Document[]): boolean => {
+  const count = (kind: Document["kind"]) => added.filter((file) => file.kind === kind).length;
+  return count("pdf") > 0 && count("xlsx") === 1 && count("docx") + count("pptx") === 0;
+};
+
 /**
  * The file of an add the others were added for: its Word file, without one its deck, without either
- * its workbook. Undefined with several of that kind: no guess which is the draft (#4972). A file
- * whose check is `waiting` for something to check against comes first: they were added for it.
+ * its workbook. Undefined with several of that kind, or PDFs beside the workbook: no guess which is
+ * the draft (#4972). A file whose check is `waiting` for something to check against comes first:
+ * they were added for it.
  */
 export function addedDraft(
   documents: readonly Document[],
@@ -17,7 +32,34 @@ export function addedDraft(
     if (waits) return waits;
   }
   const added = documents.filter((each) => ids.has(each.id));
+  if (isPdfsAndWorkbook(added)) return undefined;
   const kind = DRAFT_KINDS.find((each) => added.some((file) => file.kind === each));
   const drafts = added.filter((file) => file.kind === kind);
   return drafts.length === 1 ? drafts[0] : undefined;
+}
+
+/** The files of an add the User picks the one to check from, when either of two kinds may be it. */
+export function addedToPick(
+  documents: readonly Document[],
+  ids: ReadonlySet<string>,
+): readonly Document[] {
+  const added = documents.filter((each) => ids.has(each.id));
+  return isPdfsAndWorkbook(added) ? added.filter(checksFile) : [];
+}
+
+/**
+ * A Linked folder's draft, by the same rule, with the ids of its files: once its first look has
+ * listed them all and the draft is read, so the file named never changes while others come in.
+ */
+export function linkedDraft(
+  documents: readonly Document[],
+  linked: Pick<LinkedFolder, "id" | "status"> | undefined,
+  waiting: string | null = null,
+): { file: Document; ids: ReadonlySet<string> } | null {
+  if (linked?.status !== "watching") return null;
+  const ids = new Set(
+    documents.flatMap((each) => (each.linkedFolderId === linked.id ? [each.id] : [])),
+  );
+  const file = addedDraft(documents, ids, waiting);
+  return file?.status === "ready" ? { file, ids } : null;
 }

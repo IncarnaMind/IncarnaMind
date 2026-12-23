@@ -43,9 +43,9 @@ const PAGE = readFileSync(new URL("../fixtures/web/article.html", import.meta.ur
   `<p>${SUPPORTED}</p><p>${CONTRADICTED}</p></article>`,
 );
 
-async function setUp() {
+async function setUp(plans = PLANS) {
   const core = startCore(await createTempDataFolder(), {
-    createChatModel: scriptedModels(checkingModel(PLANS)).createChatModel,
+    createChatModel: scriptedModels(checkingModel(plans)).createChatModel,
   });
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
   const sources = await createTempDataFolder();
@@ -68,6 +68,17 @@ describe("the one Check of a web page and of a Note (#4170)", () => {
       { kind: "checked", total: 2, look: 1, targetId: client?.targetId },
     ]);
     expect(await core.listMinds()).toEqual([]);
+  });
+
+  // protects=All and Home count what needs a look as the file's own card does; fails_when=a sentence the check couldn't settle is counted among them
+  test("a sentence the check couldn't settle doesn't count as one that needs a look", async () => {
+    const core = await setUp({ ...PLANS, [CONTRADICTED]: { reply: { text: "I can't say." } } });
+    const saved = await core.saveWebPage({ address: "https://reader.example/tea", html: PAGE });
+    if (saved.outcome !== "saved") throw new Error("The web page wasn't saved.");
+    await waitForProcessing(core, [saved.document.id]);
+    await checkFile(core, saved.document.id);
+    const item = { kind: "file", documentId: saved.document.id } as const;
+    expect(await core.checkStates([item])).toMatchObject([{ kind: "checked", total: 2, look: 0 }]);
   });
 
   test("a Note: the press hands the run to the Note, and its state is read as every list reads it", async () => {

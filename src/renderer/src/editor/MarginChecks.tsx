@@ -70,6 +70,7 @@ import {
   marginTargetAt,
   markButtonFor,
   PLAIN_MARK_WIDTH,
+  placeInlineMarks,
   placeMarginMarks,
   type SentenceBox,
   startOfSentence,
@@ -98,6 +99,9 @@ import { useMindFolded } from "./useMindFolded";
 const SHOW_MS = 120;
 const HIDE_MS = 200;
 
+/** What in a Block may carry a mark: checked words, or a footnote's number, for the words of its text. */
+const HOLDS_CHECK = "[data-claim-check], .footnote";
+
 /** A folded Mind's mark, this far after its sentence's last word or Citation marker. */
 export const INLINE_GAP = 4;
 
@@ -110,13 +114,17 @@ export { endOfSentence, type SentenceBox } from "./marginMarks";
 function earlySentences(
   editor: Editor,
   mindId: string,
-  marked: readonly { from: number; to: number }[],
+  marked: readonly ShownClaim[],
 ): { key: string; from: number; to: number }[] {
   const { doc } = editor.state;
   return (useEarlyChecks.getState().byMind[mindId]?.sentences ?? []).flatMap((sentence) => {
     const resolved = resolveEarlySentence(doc, sentence);
     if (!resolved) return [];
-    if (marked.some((mark) => mark.from < resolved.to && mark.to > resolved.from)) return [];
+    const isMarked = marked.some(
+      ({ sentence: { from, to }, footnote }) =>
+        from < resolved.to && to > resolved.from && footnote?.from === resolved.footnote,
+    );
+    if (isMarked) return [];
     return [resolved];
   });
 }
@@ -185,25 +193,30 @@ function lineOf(mark: Measured, widths: ReadonlyMap<string, number>): MarkLine {
   };
 }
 
-/** Each mark at its place in the margin, from its sentence's line and its rendered width. */
-function placeMargins(
+/** Each mark at its place, from its sentence's line and its rendered width: in the margin's `room`, or in the text. */
+function placeMarks(
   measured: readonly Measured[],
-  room: MarginRoom,
+  room: MarginRoom | null,
   widths: ReadonlyMap<string, number>,
 ): Mark[] {
-  const spots = placeMarginMarks(
-    measured.map((mark) => lineOf(mark, widths)),
-    room,
-  );
-  return measured.map((mark, at) => {
-    const spot = spots[at];
-    return {
-      ...mark,
-      top: spot?.top ?? Math.round(mark.middle - MARK_HEIGHT / 2),
-      left: spot?.left ?? room.gap,
-      inline: false,
-    };
-  });
+  const lines = measured.map((mark) => lineOf(mark, widths));
+  const levelTop = ({ middle }: Measured) => Math.round(middle - MARK_HEIGHT / 2);
+  const spots = room
+    ? placeMarginMarks(lines, room)
+    : placeInlineMarks(
+        measured.map((mark, at) => ({
+          top: levelTop(mark),
+          left: mark.inlineLeft ?? 0,
+          width: lines[at]?.width ?? PLAIN_MARK_WIDTH,
+          silent: !mark.shown,
+        })),
+      );
+  return measured.map((mark, at) => ({
+    ...mark,
+    top: spots[at]?.top ?? levelTop(mark),
+    left: spots[at]?.left ?? room?.gap ?? 0,
+    inline: room === null,
+  }));
 }
 
 /** Cached layout box of a text block, table cell, table row or table (#3943). */
@@ -356,8 +369,8 @@ export function MarginChecks({
   const seen = useRef(new Map<string, ClaimMarkState>());
   /** The entrance delays of the marks that appeared that way, by key and state. */
   const reveals = useRef(new Map<string, number>());
-  /** The sentences last measured in the margin, kept to place them again as their marks render wider. */
-  const margin = useRef<{ marks: readonly Measured[]; room: MarginRoom } | null>(null);
+  /** The sentences last measured, and the margin's room unless it folded, kept to place them again as their marks render wider. */
+  const margin = useRef<{ marks: readonly Measured[]; room: MarginRoom | null } | null>(null);
   /** Each mark's own rendered width, by its check's id. */
   const widths = useRef(new Map<string, number>());
   /** Last inputs measured for each mark's width, so unchanged marks skip DOM width reads (#3943). */
@@ -413,7 +426,7 @@ export function MarginChecks({
   const relayout = useCallback(() => {
     const last = margin.current;
     if (!last) return;
-    const next = placeMargins(last.marks, last.room, widths.current);
+    const next = placeMarks(last.marks, last.room, widths.current);
     applyPositions(next);
     setMarks((drawn) => {
       // An entrance's delay belongs to the render that played it, and to `onRevealed` when it ends.
@@ -489,7 +502,6 @@ export function MarginChecks({
         }
         setClaimRooms(editor.view, drawn);
       }
-      return;
     }
     if (changed) relayout();
   }, [folded, marks, editor, readOnly, quotedByKey, relayout]);
@@ -583,7 +595,7 @@ export function MarginChecks({
               ? editor.state.doc.nodeAt(target.at)
               : null;
           const rect = node ? target.dom.getBoundingClientRect() : null;
-          const checked = node ? target.dom.querySelector("[data-claim-check]") !== null : false;
+          const checked = node ? target.dom.querySelector(HOLDS_CHECK) !== null : false;
           const prev = boxes.get(target.dom);
           changed.push({
             dom: target.dom,
@@ -634,7 +646,7 @@ export function MarginChecks({
         const prevCell = boxes.get(target.cellDom);
         const prevRow = boxes.get(target.rowDom);
         const prevTable = boxes.get(target.tableDom);
-        const cellChecked = target.cellDom.querySelector("[data-claim-check]") !== null;
+        const cellChecked = target.cellDom.querySelector(HOLDS_CHECK) !== null;
         const cellSame = sameBoxSize(prevCell, cellRect);
         const rowSame = sameBoxSize(prevRow, rowRect);
         const tableSame = sameBoxSize(prevTable, tableRect);
@@ -677,7 +689,7 @@ export function MarginChecks({
         } else {
           // Column width or row height changed: re-measure the table (via its spans in unfolded mode),
           // keeping marks outside if the table's height held (#3943).
-          const tableChecked = target.tableDom.querySelector("[data-claim-check]") !== null;
+          const tableChecked = target.tableDom.querySelector(HOLDS_CHECK) !== null;
           updates[2] = {
             dom: target.tableDom,
             box: { width: tableRect.width, height: tableRect.height, checked: tableChecked },
@@ -956,7 +968,7 @@ export function MarginChecks({
         measured.push(mark);
       }
       // A folded margin keeps room after a sentence only for its own mark's card.
-      const marked = measured.flatMap(({ claim }) => (claim ? [claim.sentence] : []));
+      const marked = measured.flatMap(({ claim }) => claim ?? []);
       for (const sentence of folded ? [] : earlySentences(editor, mind.id, marked)) {
         let coords: SentenceBox | null;
         try {
@@ -982,30 +994,19 @@ export function MarginChecks({
       // In the margin, marks keep the line their sentence starts on: side by side when it starts
       // on one line, and under the line's first when one would pass the pane's edge. A sentence
       // not checked yet keeps its line and takes no room (#1941). In the text, each mark stands at
-      // its own sentence's end, so none can overlap another.
-      let next: Mark[];
-      if (folded) {
-        next = measured.map((mark) => ({
-          ...mark,
-          top: Math.round(mark.middle - MARK_HEIGHT / 2),
-          left: mark.inlineLeft ?? 0,
-          inline: true,
-        }));
-        margin.current = null;
-      } else {
+      // its own sentence's end, and those that end at one footnote's number side by side after it.
+      let room: MarginRoom | null = null;
+      if (!folded) {
         const pane = column.closest(".mind-column")?.getBoundingClientRect();
         // The first mark's gap comes from the frame's `--check-gap`, so the CSS and the row agree.
         if (cachedGap === null) {
           cachedGap =
             Number.parseFloat(getComputedStyle(column).getPropertyValue("--check-gap")) || 8;
         }
-        const room: MarginRoom = {
-          gap: cachedGap,
-          edge: marginCheckEdge(column, pane?.right, rect),
-        };
-        next = placeMargins(measured, room, widths.current);
-        margin.current = { marks: measured, room };
+        room = { gap: cachedGap, edge: marginCheckEdge(column, pane?.right, rect) };
       }
+      const next = placeMarks(measured, room, widths.current);
+      margin.current = { marks: measured, room };
       // All newly landed marks fade in together with no cascade (DESIGN.md, Motion).
       if (motionMode() === "on") {
         for (const mark of next) {

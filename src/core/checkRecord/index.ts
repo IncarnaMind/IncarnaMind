@@ -105,6 +105,8 @@ export interface CheckRecord {
   unreadUnnamed?: number;
   /** What says something and no check reads (#4978); none when left out. */
   unreadPlaces?: readonly UnreadPlace[];
+  /** A checked file's large pictures (#4992); none when left out. */
+  unreadPictures?: number;
   sentences: SentenceItem[];
   citations: CitationItem[];
   recordCites: RecordCiteItem[];
@@ -166,6 +168,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       unread,
       unreadUnnamed,
       unreadPlaces,
+      unreadPictures,
       notChecked,
       rawFigures,
     } = deps.read(mind.id, (fragment) => {
@@ -280,6 +283,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       unread,
       ...(unreadUnnamed > 0 && { unreadUnnamed }),
       unreadPlaces,
+      ...(unreadPictures > 0 && { unreadPictures }),
       sentences,
       citations,
       recordCites,

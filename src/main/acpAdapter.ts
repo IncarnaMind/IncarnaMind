@@ -55,7 +55,6 @@ import {
 } from "./agentCommand";
 import { canonicalFolder } from "./conversationsFolder";
 import { keptBytes, told } from "./keptBytes";
-import { extractOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
@@ -66,6 +65,7 @@ import {
   opencodeDbOf,
   type Places,
 } from "./ownPlaces";
+import { acpFailedWith } from "./programSaid";
 import { traceProgram } from "./requestProgramTrace";
 import { acpStrayCall, bareNames, StrayRunError, shown } from "./sealedRunCalls";
 import { onHardStop } from "./stopGrace";
@@ -696,14 +696,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               : message.error;
           if (error !== undefined || stopReason === "cancelled") {
             const failedReason = error !== undefined ? failureOf(error) : "other";
-            const failedLimit =
-              failedReason === "plan-limit" ? extractOwnAiLimit([error]) : undefined;
             const end: OwnAiEnd =
               error !== undefined
                 ? {
                     kind: "failed",
-                    reason: failedReason,
-                    ...(failedLimit && { limit: failedLimit }),
+                    ...acpFailedWith(failedReason, error),
                     ...(handOnQueued && { handOnQueued: true }),
                   }
                 : denied
@@ -1092,7 +1089,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           return { kind: "failed", reason: "lost-conversation" };
         }
         console.warn(`${agent} couldn't open a session.`);
-        return { kind: "failed", reason: failureOf(message.error) };
+        return { kind: "failed", ...acpFailedWith(failureOf(message.error), message.error) };
       }
       const result = object(message.result);
       const id = text(result.sessionId) || run.session || "";
@@ -2131,18 +2128,18 @@ export async function runAcpSealedCheck(
         going.delete(callId);
         toldStart.delete(callId);
         toldInput.delete(callId);
+        progress?.({ kind: "tool", name: directTool, id: callId, done: true });
         return undefined;
       }
       going.set(callId, performance.now());
       const rawInput = object(merged.rawInput);
-      const hasInput = Object.keys(rawInput).length > 0;
       if (!toldStart.has(callId)) {
         toldStart.add(callId);
-        progress?.({ kind: "tool", name: directTool });
+        progress?.({ kind: "tool", name: directTool, id: callId });
       }
-      if (hasInput && !toldInput.has(callId)) {
+      if (Object.keys(rawInput).length > 0 && !toldInput.has(callId)) {
         toldInput.add(callId);
-        progress?.({ kind: "tool", name: directTool, input: rawInput });
+        progress?.({ kind: "tool", name: directTool, id: callId, input: rawInput });
       }
       return undefined;
     };
@@ -2179,7 +2176,7 @@ export async function runAcpSealedCheck(
             turning = false;
             const result: OwnAiEnd =
               message.error !== undefined
-                ? { kind: "failed", reason: failureOf(message.error) }
+                ? { kind: "failed", ...acpFailedWith(failureOf(message.error), message.error) }
                 : text(object(message.result).stopReason) === "cancelled"
                   ? { kind: "failed", reason: "other" }
                   : { kind: "finished", reply };
@@ -2243,7 +2240,10 @@ export async function runAcpSealedCheck(
                     `${agent} couldn't open a check session:`,
                     text(object(opened.error).message),
                   );
-                  return { kind: "failed", reason: failureOf(opened.error) };
+                  return {
+                    kind: "failed",
+                    ...acpFailedWith(failureOf(opened.error), opened.error),
+                  };
                 }
                 const openedResult = object(opened.result);
                 const id = text(openedResult.sessionId);

@@ -9,13 +9,10 @@ import { useFileCheck } from "../fileCheck";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { useDocumentFolder } from "./checkEditor";
+import { checksFile } from "./checksFile";
 import type { ListKind } from "./FileCheckList";
 import { FileCheckMenu } from "./FileCheckMenu";
 import { ItemCheckButton } from "./ItemCheckButton";
-
-/** The kinds of file a check reads: not a picture, nor a meeting's transcript. */
-export const checksFile = (document: Document): boolean =>
-  document.kind !== "image" && document.kind !== "transcript";
 
 const listKindOf = (document: Document): ListKind | null => {
   if (document.kind === "pdf" || document.kind === "docx" || document.kind === "web") return null;
@@ -92,12 +89,14 @@ function CheckableFileButton({
             : undefined
         }
         goTo={(page, quote) =>
-          void useAppStore
-            .getState()
-            .openDocument(
-              { documentId: document.id, ...(page !== null && { pageFrom: page }), quote },
-              { as: "here" },
-            )
+          void useAppStore.getState().openDocument(
+            {
+              documentId: document.id,
+              ...(page !== null && { pageFrom: page }),
+              ...(quote !== null && { quote }),
+            },
+            { as: "here" },
+          )
         }
       />
     </span>

@@ -34,6 +34,7 @@ export const messages = {
   "export.comment.sentence.needs-recheck.search-scope": "需重新核对：这篇笔记的搜索范围已更改。",
   "export.comment.sentence.notFound": "未找到：未在“{scope}”中找到。",
   "export.comment.sentence.notFound.more": "未找到：未在“{scope}”等 {total} 项中找到。",
+  "export.comment.sentence.inNote": "本条注释：“{sentence}”",
   "export.comment.sentence.ownWorkings": "无依据：只有你自己的工作文件这样写。",
   "export.comment.sentence.placed": "{said}（{source}）",
   "export.comment.sentence.quoted": "{said}（“{quote}”，{source}）",

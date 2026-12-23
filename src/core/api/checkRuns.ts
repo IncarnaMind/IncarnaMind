@@ -4,6 +4,7 @@ import type { AgentPairing } from "./agents";
 import type { SearchScope } from "./comparison";
 import type { ProviderError } from "./consent";
 import type { ContradictionCheckOutcome, WaitingSentences } from "./mindChecks";
+import type { NoteTurnLimit } from "./noteAsk";
 
 /**
  * Why a check IncarnaMind started on the User's own command-line AI (ADR-0032) didn't land: not
@@ -18,6 +19,8 @@ export type OwnAiCheckProblem =
   | "no-answer"
   | "plan-limit"
   | "billing"
+  /** The User's organization has switched off its plans in the program (#4995). */
+  | "org-plan-off"
   | "timeout"
   /** It got nowhere for three minutes, sending nothing or only that it was alive, and was stopped. */
   | "stalled"
@@ -65,8 +68,16 @@ export type OwnAiCheckProblem =
   | "newer-version"
   | "failed";
 
+/** What the program itself said of a problem (#4995): for the screen, never kept or logged. */
+export interface OwnAiCheckSaid {
+  /** For "plan-limit": whose limit it is and when it resets, as far as the program said. */
+  limit?: NoteTurnLimit;
+  /** Its own sentence, cleaned by the host, for a problem with no words of ours. */
+  said?: string;
+}
+
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
-export interface OwnAiCheckEnd {
+export interface OwnAiCheckEnd extends OwnAiCheckSaid {
   mindId: string;
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";

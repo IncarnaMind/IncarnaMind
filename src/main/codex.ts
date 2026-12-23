@@ -16,7 +16,7 @@
 import { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { OwnAiFailure, OwnAiProgress, OwnAiStatus } from "../core/adapters";
+import type { OwnAiFailure, OwnAiLimit, OwnAiProgress, OwnAiStatus } from "../core/adapters";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
@@ -44,6 +44,7 @@ import {
   stringField,
 } from "./codexProvider";
 import { keptBytes, told } from "./keptBytes";
+import { codexPlanLimitSaid, extractOwnAiLimit } from "./ownAiLimit";
 import { traceProgram } from "./requestProgramTrace";
 import { bareNames, codexStrayItem } from "./sealedRunCalls";
 
@@ -322,12 +323,11 @@ export async function codexStatus(
   const version = await short(path, ["--version"]);
   if (version.kind === "absent") return { kind: "missing" };
   const found = version.kind === "exited" ? version.out.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
-  if (version.kind !== "exited" || version.code !== 0 || !found || older(found, LOWEST_CODEX)) {
-    console.info(
-      `Codex ${found ?? "(no version)"} runs no check here; the check goes by its link.`,
-    );
+  if (version.kind !== "exited" || version.code !== 0 || !found) {
+    console.info("Codex gave no version, so it runs no check here; the check goes by its link.");
     return { kind: "unsupported" };
   }
+  if (older(found, LOWEST_CODEX)) return { kind: "too-old", found, lowest: LOWEST_CODEX };
   const auth = await inspectCodexAuth(path);
   if (auth.state === "account" || auth.state === "custom-provider") {
     if (auth.state === "custom-provider" && auth.userProvider?.provider?.env_key)
@@ -355,8 +355,9 @@ export async function codexStatus(
       console.info("Codex custom provider needs an account sign-in; the check did not start.");
       return { kind: "settings-invalid" };
     }
+    return { kind: "signed-out" };
   }
-  console.info("Codex isn't signed in here, or didn't say; the check goes by its link.");
+  console.info("Codex didn't say whether it is signed in; the check goes by its link.");
   return { kind: "unsupported" };
 }
 
@@ -666,7 +667,7 @@ export interface CodexRun {
 
 export type CodexEnd =
   | { kind: "finished"; reply: string }
-  | { kind: "failed"; reason: OwnAiFailure; cause?: string };
+  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit; cause?: string };
 
 /** The run showed something no check run should, and was stopped. */
 class OutsideError extends Error {
@@ -847,6 +848,10 @@ async function execute(
           case "turn.failed": {
             const cause = String(object(message.error).message ?? notice).slice(0, 300);
             if (!begun) return { kind: "failed", reason: "unsupported", cause };
+            if (codexPlanLimitSaid(cause)) {
+              const limit = extractOwnAiLimit([cause]);
+              return { kind: "failed", reason: "plan-limit", ...(limit && { limit }), cause };
+            }
             const authError =
               /unauthorized|invalid[_ ]api[_ ]key|authentication failed|not logged in/i.test(cause);
             return { kind: "failed", reason: authError ? "signed-out" : "service", cause };
@@ -893,9 +898,10 @@ async function execute(
         if (item.server === SERVER) bare.ours(item.tool, id);
         if (message.type === "item.started") {
           calls.add(id);
-          progress?.({ kind: "tool", name: String(item.tool) });
+          progress?.({ kind: "tool", name: String(item.tool), id });
         } else if (message.type === "item.completed") {
           calls.delete(id);
+          progress?.({ kind: "tool", name: String(item.tool), id, done: true });
           const found = listAll(item) ? listed(item) : "ours";
           if (found === "elsewhere") {
             throw new OutsideError("outside", "a resource list that reached another server");

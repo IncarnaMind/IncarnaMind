@@ -20,6 +20,7 @@ const sameState = (a: CheckItemState | undefined, b: CheckItemState): boolean =>
   a.done === b.done &&
   a.total === b.total &&
   a.look === b.look &&
+  a.partly === b.partly &&
   a.targetId === b.targetId;
 
 const itemSignature = (key: string, check: CheckItem): string => {

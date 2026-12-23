@@ -144,8 +144,10 @@ export function folderLinked(
   shown: () => string,
   unlink: () => Promise<unknown>,
   link: () => Promise<unknown>,
+  linkedFolderId: () => string,
 ): Undoable {
   return {
+    linkedFolderId,
     said: (t) => t("undo.folderLinked", { name: shown() }),
     name: (t) => t("undo.name.linkFolder", { name: shown() }),
     takenBack: () => (t) => t("undo.folderUnlinked", { name: shown() }),

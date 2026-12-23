@@ -1620,9 +1620,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
 
     /**
      * About how many of the Note's sentences hold no result yet, before an agent's check reads it:
-     * how many runs to start for it at once (#3946).
+     * how many runs to start for it at once (#3946). With `unmarked`, only those with no mark at
+     * all: one a check read and couldn't decide has its mark.
      */
-    toJudge(mindId: string): number {
+    toJudge(mindId: string, unmarked = false): number {
       options.requireMind(mindId);
       const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
@@ -1631,8 +1632,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const resolvedBasis = resolvedIn(note, skipped);
         // A reference list's Blocks wait for the model to say what they are (#4244).
         const proposed = note.references()?.proposed;
+        const carried = unmarked ? marksCarried(blocks) : null;
         return pending(blocks, lines, skipped, null, resolvedBasis).filter(
-          (line) => !proposed?.has(line.blockId),
+          (line) => !proposed?.has(line.blockId) && !carried?.(line).length,
         ).length;
       });
     },

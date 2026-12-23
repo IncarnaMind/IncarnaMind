@@ -19,13 +19,17 @@ import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { checkedRowCells } from "../editor/rowResults";
 import { type FileCheckMark, useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
-import { markChecksInDom, unmarkChecksInDom } from "./checkMarksInDom";
+import { markChecksInDom, type SentenceStand, unmarkChecksInDom } from "./checkMarksInDom";
 import { nextToLook, placeShown, showClaim, useAskedPlaces, useFileCard } from "./fileClaims";
+import { columnLeft, type RunBox } from "./pageColumn";
 import { useVersionContentHash } from "./useDocumentFile";
 
 /** How far left of its line a mark stands, and how far apart two on one line stand. */
 const MARK_ROOM = 22;
-/** What a mark stands left of: the sentence's paragraph, or a PDF's page, whose runs are loose. */
+/**
+ * What a mark stands left of: the sentence's paragraph, or a PDF's page, whose runs are loose; in a
+ * page's second column, that column.
+ */
 const BLOCKS =
   "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote, dd, dt, figcaption, [data-page-number]";
 
@@ -64,15 +68,27 @@ interface PlacedMark {
   left: number;
 }
 
-/** Whether a claim's sentence stands in a table's cell of the document the check read. */
-const claimInCell = (doc: ProseMirrorNode, claim: ShownClaim): boolean => {
+/** Where a claim's sentence stands in the document the check read. */
+const standOf = (doc: ProseMirrorNode, claim: ShownClaim): SentenceStand => {
+  if (claim.footnote) return "note";
   const at = doc.resolve(claim.sentence.from);
   for (let depth = at.depth; depth > 0; depth--) {
     const { name } = at.node(depth).type;
-    if (name === "tableCell" || name === "tableHeader") return true;
+    if (name === "tableCell" || name === "tableHeader") return "cell";
   }
-  return false;
+  return "text";
 };
+
+/** How much of a sentence that runs over its page's end is on that page; null for any other. */
+function onItsPage(
+  { place }: ShownClaim,
+  overPages: Readonly<Record<string, number>> | undefined,
+): number | null {
+  const first = place && overPages?.[place.blockId];
+  return place && first && place.from < first && first < place.to ? first - place.from : null;
+}
+
+const PAGE = "[data-page-number]";
 
 /** Where each mark stands in `layer`: left of its sentence's line, staggered when marks would overlap. */
 function placeMarks(
@@ -90,16 +106,26 @@ function placeMarks(
     top: number;
     blockLeft: number;
   }[] = [];
+  const runs = new Map<Element, RunBox[]>();
+  const runsOf = (page: Element) => {
+    const known =
+      runs.get(page) ??
+      [...page.querySelectorAll("span:not(:has(span))")].map((run) => run.getBoundingClientRect());
+    runs.set(page, known);
+    return known;
+  };
   for (const entry of claims) {
     const at = first.get(entry.claim.check.id);
     if (!at) continue;
     const line = at.getClientRects()[0] ?? at.getBoundingClientRect();
     const block = at.closest(BLOCKS) ?? at.parentElement ?? at;
+    const box = block.getBoundingClientRect();
+    const column = block.matches(PAGE) ? columnLeft(line, runsOf(block), box) : null;
     const top = Math.round((line.top + line.bottom) / 2 - origin.top - MARK_HEIGHT / 2);
     entries.push({
       item: entry,
       top,
-      blockLeft: block.getBoundingClientRect().left - origin.left,
+      blockLeft: (column ?? box.left) - origin.left,
     });
   }
   return layoutFileMarks(entries, MARK_ROOM, leftEdge).map(({ item, top, left }) => ({
@@ -143,6 +169,7 @@ export function FileCheckMarks({
     folderId: useDocumentFolder(documentId),
   });
   const pages = file?.verification?.pages;
+  const overPages = file?.verification?.overPages;
   const [marks, setMarks] = useState<PlacedMark[]>([]);
   const [found, setFound] = useState<Drawn>(NOTHING_DRAWN);
   const results = file?.marks ?? NO_MARKS;
@@ -166,9 +193,10 @@ export function FileCheckMarks({
       claims.map(({ claim }) => claim),
       everyResult,
       (claim) => ({
-        inCell: claimInCell(editor.state.doc, claim),
+        stand: standOf(editor.state.doc, claim),
         row: checkedRowCells(editor.state.doc, claim.sentence.from)?.join(" ") ?? null,
         page: (claim.place && pages?.[claim.place.blockId]) ?? null,
+        onPage: onItsPage(claim, overPages),
       }),
     );
     setFound({ first, missing: missingOf(text, results, first, paged) });

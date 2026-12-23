@@ -73,7 +73,7 @@ import {
   type WordReview,
 } from "./documents/formats/docxPackage";
 import { ExtractionError } from "./documents/formats/errors";
-import { closedControlsIn, closedToResume } from "./documents/formats/wordControls";
+import { closedToResume, keptWholeIn } from "./documents/formats/wordControls";
 import { packageSizeError } from "./documents/formats/zip";
 import { InvalidInputError, isRecord, MindReadOnlyError, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
@@ -224,7 +224,7 @@ export function createWordImports(options: WordImportsOptions) {
   /** Each import going on, resumed ones from before their package is read: whether it wrote every Block. */
   const going = new Map<string, Promise<boolean>>();
   /** A Note's package read again, as the Note has it. */
-  const readFor = async (mindId: string, bytes: Uint8Array, closedIn = closedControlsIn) => {
+  const readFor = async (mindId: string, bytes: Uint8Array, closedIn = keptWholeIn) => {
     const pkg = await openWordPackage(bytes);
     return readWordDocument(pkg, await reviewOf(pkg), content.peek(mindId, closedIn));
   };
@@ -760,7 +760,7 @@ export function createWordImports(options: WordImportsOptions) {
           let plan: LookPlan | null;
           try {
             // Planned inside the edit so it applies to the content it was planned on.
-            plan = content.edit(mindId, (blocks) => {
+            plan = content.upgrade(mindId, (blocks) => {
               const doc = blocks.doc;
               if (!doc) return null;
               const look = wordLookOf(doc);
@@ -824,7 +824,7 @@ export function createWordImports(options: WordImportsOptions) {
           return;
         }
         const { structure } = await readFor(mindId, bytes);
-        const converted = content.edit(mindId, (blocks) =>
+        const converted = content.upgrade(mindId, (blocks) =>
           blocks.doc ? convertWordParts(blocks.doc, blocks, structure) : null,
         );
         if (converted) log.info("word.parts.converted", { mindId, ...converted });

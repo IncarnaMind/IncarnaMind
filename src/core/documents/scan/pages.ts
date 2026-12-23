@@ -10,8 +10,7 @@
  */
 import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
 import type { PagePicture } from "../../adapters";
-
-type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
+import type { PdfJs } from "../pdfjs";
 
 /**
  * Fewer characters than this on an A4 page is too little text; a smaller page needs fewer, in
@@ -68,18 +67,27 @@ const placements = (scale: number[], positions: unknown): number[][] => {
   return out;
 };
 
-/** How much of the page its pictures cover, from 0 to 1, as they are drawn (overlaps counted twice). */
-export async function pictureShare(
-  page: Pick<PDFPageProxy, "view" | "getOperatorList">,
+/** A picture as a page draws it. */
+export interface DrawnPicture {
+  /** What pdf.js calls it, "" for one that stands in the page's own instructions. */
+  name: string;
+  /** Its own size, "640x480"; "" when not given. */
+  pixels: string;
+  /** Its sides as it shows on the page, as shares of the page's. */
+  width: number;
+  height: number;
+}
+
+/** Calls `picture` with each picture of the page, where it is drawn; returns how many shapes it draws. */
+async function eachPicture(
+  page: Pick<PDFPageProxy, "getOperatorList">,
   ops: PdfJs["OPS"],
+  picture: (matrix: Matrix, args: readonly unknown[]) => void,
 ): Promise<number> {
-  const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = page.view;
-  const pageArea = Math.abs((x1 - x0) * (y1 - y0));
-  if (pageArea === 0) return 0;
   const { fnArray, argsArray } = await page.getOperatorList();
   const stack: Matrix[] = [];
   let matrix: Matrix = [1, 0, 0, 1, 0, 0];
-  let covered = 0;
+  let shapes = 0;
   const pictures = new Set<number>([
     ops.paintImageXObject,
     ops.paintInlineImageXObject,
@@ -99,7 +107,8 @@ export async function pictureShare(
       const formMatrix = Array.isArray(args) ? args[0] : null;
       if (Array.isArray(formMatrix)) matrix = multiply(matrix, formMatrix as number[]);
     } else if (op === ops.paintFormXObjectEnd) matrix = stack.pop() ?? matrix;
-    else if (pictures.has(op)) covered += area(matrix);
+    else if (pictures.has(op)) picture(matrix, args ?? []);
+    else if (op === ops.constructPath) shapes++;
     else if (op === ops.paintInlineImageXObjectGroup && Array.isArray(args))
       drawn = entryTransforms(args[1]);
     else if (op === ops.paintImageMaskXObjectGroup && Array.isArray(args))
@@ -118,9 +127,52 @@ export async function pictureShare(
       ];
       drawn = placements([a, b, c, d], positions);
     }
-    for (const transform of drawn) covered += area(multiply(matrix, transform));
+    for (const transform of drawn) picture(multiply(matrix, transform), args ?? []);
   });
-  return Math.min(1, covered / pageArea);
+  return shapes;
+}
+
+const sidesOf = ({ view: [x0 = 0, y0 = 0, x1 = 0, y1 = 0] }: Pick<PDFPageProxy, "view">) => ({
+  left: Math.min(x0, x1),
+  bottom: Math.min(y0, y1),
+  width: Math.abs(x1 - x0),
+  height: Math.abs(y1 - y0),
+});
+
+/** How much of the page its pictures cover, from 0 to 1, as they are drawn (overlaps counted twice). */
+export async function pictureShare(
+  page: Pick<PDFPageProxy, "view" | "getOperatorList">,
+  ops: PdfJs["OPS"],
+): Promise<number> {
+  const { width, height } = sidesOf(page);
+  if (width * height === 0) return 0;
+  let covered = 0;
+  await eachPicture(page, ops, (matrix) => {
+    covered += area(matrix);
+  });
+  return Math.min(1, covered / (width * height));
+}
+
+/** The page's pictures, each by what of it stands on the page, and how many shapes the page draws. */
+export async function drawnOn(
+  page: Pick<PDFPageProxy, "view" | "getOperatorList">,
+  ops: PdfJs["OPS"],
+): Promise<{ pictures: DrawnPicture[]; shapes: number }> {
+  const sheet = sidesOf(page);
+  const pictures: DrawnPicture[] = [];
+  const within = (corners: readonly number[], from: number, size: number) => {
+    const inside = corners.map((each) => Math.min(Math.max(each - from, 0), size));
+    return size === 0 ? 0 : (Math.max(...inside) - Math.min(...inside)) / size;
+  };
+  const shapes = await eachPicture(page, ops, ([a, b, c, d, e, f], [name, width, height]) => {
+    pictures.push({
+      name: typeof name === "string" ? name : "",
+      pixels: typeof width === "number" && typeof height === "number" ? `${width}x${height}` : "",
+      width: within([e, e + a, e + c, e + a + c], sheet.left, sheet.width),
+      height: within([f, f + b, f + d, f + b + d], sheet.bottom, sheet.height),
+    });
+  });
+  return { pictures, shapes };
 }
 
 /** How many characters of text a page has, spaces aside. */

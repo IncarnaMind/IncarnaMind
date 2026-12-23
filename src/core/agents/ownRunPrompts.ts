@@ -87,7 +87,12 @@ export const WHOLE_NOTE_INSTRUCTIONS = [
 ].join("\n");
 
 /** Endings no further run gets past, and so the first the User is told of. */
-export const HALTING_FAILURES: readonly OwnAiFailure[] = ["signed-out", "billing", "plan-limit"];
+export const HALTING_FAILURES: readonly OwnAiFailure[] = [
+  "signed-out",
+  "billing",
+  "org-plan-off",
+  "plan-limit",
+];
 export const RETRY_OTHER_PROGRAM = new Set([
   "check-unsupported",
   "managed-settings",
