@@ -5,6 +5,8 @@ import { useT } from "../i18n";
 interface SavedPart {
   testId: string;
   text: string;
+  /** Shown in the words' place, when a part is more than words. */
+  shown?: ReactNode;
   action?: { label: string; testId: string; onClick(): void };
 }
 
@@ -44,9 +46,9 @@ export function SavedName({
     <span className="block min-w-0 grow overflow-hidden">
       <span className="-ml-4 flex flex-wrap">
         <span className="block max-w-full pl-4">{saved}</span>
-        {withFile.map(({ testId, text, action }) => (
+        {withFile.map(({ testId, text, shown, action }) => (
           <FilePart key={`${testId}:${text}`} testId={testId}>
-            {text}
+            {shown ?? text}
             {action && (
               <>
                 <span

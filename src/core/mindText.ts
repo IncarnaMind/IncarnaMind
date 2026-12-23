@@ -103,6 +103,7 @@ import {
   type CitationAttributes,
   type CitedWork,
   type ClaimCalculation,
+  type ClaimChange,
   COMMENT_MARK,
   COMPARISON_ROW_NODE,
   COMPARISON_TABLE_NODE,
@@ -228,6 +229,10 @@ export type FailedSentence = {
   row?: true;
   /** A footnote's: its comment is on the footnote's number, so it says these words of it. */
   inNote?: string;
+  /** What to write instead, and the sentence it is written in. */
+  change?: { sentence: string; change: ClaimChange };
+  /** The User's Documents its comment names; one kept inside a Folder is never named (#4050). */
+  names?: string[];
 } & (
   | { check: "record-cites" }
   | { check: "sums" }

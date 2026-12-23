@@ -6,17 +6,24 @@ import { useUndo } from "./undo";
 interface JustAdded {
   /** The files added since something was last opened: what the empty page speaks about (#4956). */
   ids: ReadonlySet<string>;
+  /** Those files by the add each came in, the first add first. */
+  adds: readonly ReadonlySet<string>[];
   /** The same files, kept once something is opened: Home still offers their draft's Check. */
   last: ReadonlySet<string>;
 }
 
-export const useJustAdded = create<JustAdded>(() => ({ ids: new Set(), last: new Set() }));
+export const useJustAdded = create<JustAdded>(() => ({
+  ids: new Set(),
+  adds: [],
+  last: new Set(),
+}));
 
 useUndo.subscribe(({ line }, before) => {
   const added = line === before.line ? undefined : line?.change?.addedDocuments;
   if (!added) return;
-  const ids = new Set([...useJustAdded.getState().ids, ...added]);
-  useJustAdded.setState({ ids, last: ids });
+  const { ids: earlier, adds } = useJustAdded.getState();
+  const ids = new Set([...earlier, ...added]);
+  useJustAdded.setState({ ids, adds: [...adds, added], last: ids });
 });
 
 useAppStore.subscribe(({ layout }, before) => {
@@ -25,11 +32,11 @@ useAppStore.subscribe(({ layout }, before) => {
   const wasOpen = before.layout?.groups.some((group) =>
     group.tabs.some((tab) => sameTabItem(tab.item, front?.item ?? null)),
   );
-  if (front && !wasOpen) useJustAdded.setState({ ids: new Set() });
+  if (front && !wasOpen) useJustAdded.setState({ ids: new Set(), adds: [] });
 });
 
 useAppStore.subscribe(({ documents }, before) => {
-  const { ids, last } = useJustAdded.getState();
+  const { ids, adds, last } = useJustAdded.getState();
   if (documents === before.documents || last.size === 0) return;
   const removed = before.documents.filter(
     ({ id }) => last.has(id) && !documents.some((document) => document.id === id),
@@ -37,5 +44,5 @@ useAppStore.subscribe(({ documents }, before) => {
   if (removed.length === 0) return;
   const gone = new Set(removed.map(({ id }) => id));
   const left = (each: ReadonlySet<string>) => new Set([...each].filter((id) => !gone.has(id)));
-  useJustAdded.setState({ ids: left(ids), last: left(last) });
+  useJustAdded.setState({ ids: left(ids), adds: adds.map(left), last: left(last) });
 });

@@ -4,7 +4,7 @@
  */
 import { useRef, useState } from "react";
 import { ExportLineIcon, MoreLineIcon } from "../components/icons";
-import { menuClass, menuItemClass } from "../components/ui";
+import { menuClass, tallMenuItemClass } from "../components/ui";
 import { Popover } from "../editor/Popover";
 import { exportMind } from "../exports";
 import { useT } from "../i18n";
@@ -46,7 +46,7 @@ export function FileCheckMenu({ targetId, onExported }: { targetId: string; onEx
             type="button"
             role="menuitem"
             data-testid="file-check-export-word"
-            className={`${menuItemClass} pl-2`}
+            className={`${tallMenuItemClass} pl-2`}
             onClick={() => {
               setOpen(false);
               onExported();
@@ -54,7 +54,12 @@ export function FileCheckMenu({ targetId, onExported }: { targetId: string; onEx
             }}
           >
             <ExportLineIcon className="shrink-0" />
-            <span>{t("checks.file.exportWord")}</span>
+            <span>
+              {t("checks.file.exportWord")}
+              <span className="block text-small leading-4 text-ink-secondary">
+                {t("export.commentFailedChecks.hint.others")}
+              </span>
+            </span>
           </button>
         </Popover>
       )}

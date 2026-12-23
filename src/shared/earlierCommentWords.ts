@@ -23,7 +23,7 @@ export const EARLIER_COMMENT_WORDS: Readonly<Record<Language, readonly string[]>
   ],
   "zh-CN": [
     "未找到：未在“{scope}”中找到。",
-    "未找到：未在“{scope}”等 {total} 项中找到。",
+    "未找到：未在“{scope}”等 {count} 项中找到。",
     "需重新核对：核对之后，资料库有了变动。",
     "无依据：只有你自己的工作文件这样写。",
     "无依据：你的文档支持{covered}，但不支持{uncovered}的部分（“{quote}”，{source}）",

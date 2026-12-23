@@ -130,6 +130,12 @@ export interface ExportMindOptions {
    */
   checkComments?: boolean;
   /**
+   * A checked Word file's only (`file:<id>`): its check comments quote and name none of the User's
+   * Documents and leave out the AI's reason, which often does. Refused for a Note, whose
+   * Citations name them all the same. Absent: off.
+   */
+  withoutSources?: boolean;
+  /**
    * Word only (#328): whether the User's own comments go into the file. The file's own imported
    * comments always do, and in the User's own Note so do their replies to them. Absent: as the
    * Note has it (`setMyComments`), off until chosen.
@@ -186,7 +192,7 @@ export interface MindExportPreview {
    * for a Numbered Mind with Citations that Word or PDF writes. Null when nothing placed them.
    */
   citationPlace: CitationPlace | null;
-  /** Whether a Word file marks the text IncarnaMind wrote (#107), for the Saved line (#1945); null for a format that can't mark it. */
+  /** Whether a Word file marks the text IncarnaMind wrote (#107), for the Saved line (#1945); null for a format that can't mark it, and for somebody else's file. */
   markAiText: boolean | null;
   /** The Mind was made by Verify from someone else's file (#110): its Word file is named after the original, and its comments are its own choice. */
   othersFile: boolean;
@@ -218,6 +224,17 @@ export interface UnnamedSources {
   folders: string[];
 }
 
+/** That something sent on says what is in the User's Documents, with the names it gives, each once. */
+export interface SourcesTold {
+  names: string[];
+}
+
+/** A checked file's corrections (`fileCorrections`), and what they tell of the User's Documents. */
+export interface FileCorrections {
+  text: string;
+  tells?: SourcesTold;
+}
+
 /** The sentences an export holds whose check isn't good, by result (`MindExport.sentenceChecks`). */
 export interface SentenceChecksExported {
   contradicted: number;
@@ -229,6 +246,8 @@ export interface SentenceChecksExported {
   commented: boolean;
   /** The comments on what needs a look the file holds, on these sentences and on Citations; 0 unless `commented`. */
   comments: number;
+  /** What the sentences' comments tell of the User's Documents, and the names they give; absent for nothing. */
+  tells?: SourcesTold;
 }
 
 /** A file an export writes beside its main file, e.g. a picture a Markdown export links (#1937). */

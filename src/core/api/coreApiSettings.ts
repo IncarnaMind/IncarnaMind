@@ -7,6 +7,7 @@ import type { CheckDecisionStatus } from "./citationRecords";
 import type { PageSetup } from "./consent";
 import type {
   ExportMindOptions,
+  FileCorrections,
   FileWriteRequest,
   FormattedCitations,
   MindCitationStyle,
@@ -231,9 +232,10 @@ export interface SettingsCoreApi {
   /**
    * A checked file's corrections as plain text (#4992), in the file's order: each line that needs a
    * look, where it stands, and what to write instead or what is wrong with it. A Document kept
-   * inside its Folder gives neither its name, its words nor the change.
+   * inside its Folder gives neither its name, its words nor the change. `withoutSources` leaves out
+   * every quote and name of the User's Documents, and the AI's reason.
    */
-  fileCorrections(targetId: string): Promise<string>;
+  fileCorrections(targetId: string, withoutSources?: boolean): Promise<FileCorrections>;
   /**
    * Saves a comparison table as an Excel workbook (#132) into the Output location, as
    * `saveMindExport` does. A Document a row, a Question a column: each cell its Answer's text,

@@ -58,6 +58,7 @@ import { messages as sentNotKeptMessages } from "./sentNotKept";
 import { messages as shareMessages } from "./share";
 import { messages as showMessages } from "./show";
 import { messages as tableMessages } from "./table";
+import { messages as tellsMessages } from "./tells";
 import { messages as theirChangesMessages } from "./theirChanges";
 import { messages as trackChangesMessages } from "./trackChanges";
 import { messages as trackedMessages } from "./tracked";
@@ -130,6 +131,7 @@ export const messages = {
   ...shareMessages,
   ...showMessages,
   ...tableMessages,
+  ...tellsMessages,
   ...theirChangesMessages,
   ...trackChangesMessages,
   ...trackedMessages,

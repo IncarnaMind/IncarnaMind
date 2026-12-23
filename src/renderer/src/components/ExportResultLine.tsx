@@ -16,7 +16,7 @@ import {
   unnamedSourcesPart,
 } from "../exportChecks";
 import { useExportDialog } from "../exportDialog";
-import { includeMyComments } from "../exportRewrites";
+import { includeMyComments, saveWithoutSources } from "../exportRewrites";
 import {
   COMPARISON_CSV,
   COMPARISON_EXCEL,
@@ -60,6 +60,7 @@ import { CheckLineIcon, CheckStateIcon, CloseLineIcon, ExportLineIcon } from "./
 import { PageFootToast } from "./PageFootToast";
 import { AttentionDot, type ProblemAction, ProblemLine } from "./ProblemLine";
 import { SavedName, type SavedWithFile } from "./SavedFileName";
+import { ToldSources } from "./ToldSources";
 import { WordExportLosses } from "./WordExportLosses";
 
 /** How long a plain "Saved …" stays, unless the pointer or the focus is on it. */
@@ -77,6 +78,7 @@ const isPlainSaved = (result: SavedResult, t: ReturnType<typeof useT>): boolean 
   result.failures.length === 0 &&
   result.sentKept &&
   result.myCommentsLeftOut === 0 &&
+  !result.checks.tells &&
   !result.cleanCopy?.suggestedLeftOut &&
   unmarkedChecks(result.checks, t) === null;
 
@@ -456,7 +458,7 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
             footnotes: result.footnotes,
             place: result.citationPlace,
           },
-    markAiText: result.cleanCopy || result.mindId.startsWith("file:") ? null : result.markAiText,
+    markAiText: result.cleanCopy ? null : result.markAiText,
   });
   const unread = state === null ? null : noteStateUnreadWords(state, t, language);
   const standing = state === null || nothingLeft(state) ? [] : noteStateParts(state, t, language);
@@ -466,6 +468,7 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
       ? standing.filter((part) => part !== unread)
       : standing;
   const comments = checkComments(result.checks, t, othersWord(result));
+  const { tells } = result.checks;
   const word = result.format === "docx";
   const mine = word ? myCommentsPart(result.myComments - result.myCommentsLeftOut, true, t) : null;
   const mineLeftOut = myCommentsPart(result.myCommentsLeftOut, false, t);
@@ -489,6 +492,20 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
           },
         ]),
     ...(comments ? [{ testId: "export-comments", text: comments }] : []),
+    ...(tells
+      ? [
+          {
+            testId: "export-tells",
+            text: "",
+            shown: <ToldSources tells={tells} />,
+            action: {
+              label: t("export.tells.saveWithout"),
+              testId: "export-without-sources",
+              onClick: () => void saveWithoutSources(result.mindId),
+            },
+          },
+        ]
+      : []),
     ...(mine ? [{ testId: "export-my-comments", text: mine }] : []),
     ...(mineLeftOut
       ? [

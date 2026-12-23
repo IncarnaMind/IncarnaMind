@@ -1,7 +1,9 @@
 import type { messages as english } from "../en/corrections";
 
 export const messages = {
+  "corrections.copied": "复制的更正{tells}",
   "corrections.copy": "复制更正",
+  "corrections.notFound": "未在核对的文档中找到",
   "corrections.now": "原文：{sentence}",
   "corrections.part": "{result}（“{part}”）",
   "corrections.place.cell": "工作表“{sheet}”，{cell} 单元格",

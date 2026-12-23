@@ -20,12 +20,10 @@ import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { askedAgain, cardStageOf } from "../editor/checkCardStage";
 import { useCardPlace } from "../editor/checkPlace";
-import { coverageOf } from "../editor/claimChecks";
 import { HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
-import { UncoveredLine } from "../editor/UncoveredLine";
 import { UnreadPlacesRow } from "../editor/UnreadPlacesRow";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
 import type { FileCheckView } from "../fileCheck";
@@ -44,8 +42,8 @@ import { differsOf } from "../noteState";
 import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
 import { FileAskAll } from "./FileAskAll";
+import { FileCheckLines } from "./FileCheckLines";
 import { FileCheckList, type ListKind } from "./FileCheckList";
-import { FixedSinceLine } from "./FixedSinceLine";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { showClaim } from "./fileClaims";
 import { lookOrder, nextPlace, rememberLooked } from "./lookOrder";
@@ -349,13 +347,9 @@ export function ItemCheckButton({
                 onCheck={() => runCheck(false, undefined, true)}
               />
             )}
-            {!unreadable &&
-              !running &&
-              !cardProblem &&
-              coverageOf(evaluation?.claims ?? []).mostlyUncovered && (
-                <UncoveredLine className="mind-health-line" />
-              )}
-            {!unreadable && !running && file && <FixedSinceLine file={file} />}
+            {!unreadable && !running && file && (
+              <FileCheckLines file={file} problem={cardProblem !== null} />
+            )}
             {!unreadable && !running && health && (
               <div className="check-rows">
                 <UnreadPlacesRow

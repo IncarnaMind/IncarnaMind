@@ -1,5 +1,7 @@
 export const messages = {
+  "corrections.copied": "The copied list {tells}",
   "corrections.copy": "Copy corrections",
+  "corrections.notFound": "Not found in the Documents checked",
   "corrections.now": "Now: {sentence}",
   "corrections.part": "{result}, “{part}”",
   "corrections.place.cell": "Sheet “{sheet}”, cell {cell}",
