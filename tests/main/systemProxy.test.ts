@@ -117,6 +117,22 @@ describe("An AI program's variables behind the system's proxy", () => {
       expect(env.NO_PROXY).toBe("chatgpt.com,localhost,127.0.0.1,::1");
     });
 
+    it("take the proxy of the program's own gateway, whichever is named first", async () => {
+      const each = async (url: string) => `PROXY for-${new URL(url).hostname}:8080`;
+      const own = {
+        ANTHROPIC_BASE_URL: "https://claude.example",
+        OPENAI_BASE_URL: "https://openai.example/v1",
+      };
+      const proxyOf = async (command: string, variables: Record<string, string>) =>
+        (await withSystemProxy({}, command, each, { ...mac, own: variables })).HTTPS_PROXY;
+      expect(await proxyOf("claude", own)).toBe("http://for-claude.example:8080");
+      expect(await proxyOf("codex", own)).toBe("http://for-openai.example:8080");
+      const { OPENAI_BASE_URL } = own;
+      expect(await proxyOf("claude", { OPENAI_BASE_URL })).toBe(
+        "http://for-api.anthropic.com:8080",
+      );
+    });
+
     it("go by the one the program's own settings name, until they name none", async () => {
       setAddressInSettings("/opt/codex", "https://ai.inside.example/v1");
       const env = await withSystemProxy({}, "/opt/codex", exceptsInside, mac);
@@ -187,7 +203,8 @@ describe("A program started behind the system's proxy", () => {
         program,
         `await fetch("https://api.anthropic.com/").catch(() => undefined);
          await fetch("http://192.0.2.20:11434/", { signal: AbortSignal.timeout(300) }).catch(() => undefined);
-         console.log(await (await fetch("http://127.0.0.1:${portOf(here)}/")).text());`,
+         const said = await (await fetch("http://127.0.0.1:${portOf(here)}/")).text();
+         process.stdout.write(said, () => process.exit());`,
       );
       const own = { PATH: process.env.PATH ?? "", SYSTEMROOT: process.env.SYSTEMROOT ?? "" };
       const launcher = createProcessLauncher(

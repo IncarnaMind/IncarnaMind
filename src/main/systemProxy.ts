@@ -42,6 +42,14 @@ export function aiAddressOf(command: string): string {
   return ANY_AI;
 }
 
+/** Whose variables a program goes by; one that isn't here may use any of them. */
+const OWN_VARIABLES: Readonly<Record<string, RegExp>> = {
+  "https://api.anthropic.com/": /^ANTHROPIC_/i,
+  "https://chatgpt.com/": /^OPENAI_/i,
+  "https://generativelanguage.googleapis.com/": /^(?:GOOGLE|GEMINI)_/i,
+  "https://api.kimi.com/": /^(?:KIMI|MOONSHOT)_/i,
+};
+
 const inSettings = new Map<string, string>();
 
 /** The address the program's own settings name for its AI, as last read; none when they name none. */
@@ -56,12 +64,17 @@ const webAddress = (value: string | undefined): URL | null => {
 };
 const hostOf = (url: URL): string => url.hostname.replace(/^\[|\]$/g, "");
 
-/** The addresses the User named for the program's AI. */
-function namedAddresses(command: string, variables: Environment): URL[] {
-  const named = Object.entries(variables)
-    .filter(([name]) => NAMES_ADDRESS.test(name))
-    .map(([, value]) => value);
-  return [inSettings.get(command), ...named]
+/** The addresses the program may ask, first the ones it goes by: the User's own, then its AI's. */
+function addressesFor(command: string, variables: Environment): URL[] {
+  const itsAi = aiAddressOf(command);
+  const mine = OWN_VARIABLES[itsAi] ?? NAMES_ADDRESS;
+  const named = Object.entries(variables).filter(([name]) => NAMES_ADDRESS.test(name));
+  return [
+    inSettings.get(command),
+    ...named.filter(([name]) => mine.test(name)).map(([, value]) => value),
+    itsAi,
+    ...named.filter(([name]) => !mine.test(name)).map(([, value]) => value),
+  ]
     .map(webAddress)
     .filter((url) => url !== null)
     .filter((url) => !OWN_ADDRESSES.includes(hostOf(url)));
@@ -115,7 +128,7 @@ export async function withSystemProxy(
     }
   };
   const routes = await Promise.all(
-    [...namedAddresses(command, variables), new URL(aiAddressOf(command))].map(async (url) => ({
+    addressesFor(command, variables).map(async (url) => ({
       host: hostOf(url),
       proxy: url.protocol === "https:" ? await proxyFor(url.origin) : null,
     })),
