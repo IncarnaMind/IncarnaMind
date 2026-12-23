@@ -107,6 +107,8 @@ export interface ClaimCheckRequest {
   onSheet?: number;
   /** How the text the sentence is in begins and ends. */
   textEnds?: TextEnds;
+  /** What stands in that text at each clause the sentence names (#5090). */
+  clauses?: readonly string[];
   /** The sentence's paragraph under its nearest heading: what a decision model reads with it. */
   near?: string;
   cited?: readonly CheckedCitation[];

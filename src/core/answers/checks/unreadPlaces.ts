@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { countingCheckOf } from "../../../shared/markKeys";
-import { type UnreadPlace, unreadPlacesIn } from "../../../shared/unreadPlaces";
-import { unreadPages, verificationOf } from "../../../shared/verification";
+import { type UnreadPlace, unreadPages, unreadPlacesIn } from "../../../shared/unreadPlaces";
+import { verificationOf } from "../../../shared/verification";
 import { CHART_NODE, CLAIM_CHECK_MARK } from "../../api";
 import { layout, textBlocks } from "../../proposals/write";
 import { fileCheckLines } from "./standing";

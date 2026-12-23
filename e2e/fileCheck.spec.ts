@@ -240,6 +240,19 @@ for (const language of ["en", "zh-CN"] as const) {
           ?.toString("utf8") ?? "";
       expect(commentsXml).toContain('w:author="IncarnaMind"');
       expect(commentsXml).toContain(language === "zh-CN" ? "与文档矛盾" : "Contradicted");
+
+      // The file goes back to whoever wrote it: the line names the Document its comments quote, and writes it again without (#110).
+      expect(commentsXml).toContain("Tides");
+      await expect(saved.getByTestId("export-tells")).toContainText("“Tides”");
+      await screenshot(window, `word-sent-back-${language}`);
+      await pointAndClick(window, saved.getByTestId("export-without-sources"));
+      await expect(saved.getByTestId("export-tells")).toHaveCount(0);
+      const without =
+        unzip(await readFile(join(out, "Harbour report.docx")))
+          .get("word/comments.xml")
+          ?.toString("utf8") ?? "";
+      expect(without).toContain(language === "zh-CN" ? "与文档矛盾" : "Contradicted");
+      expect(without).not.toContain("Tides");
     } finally {
       await app.close();
     }

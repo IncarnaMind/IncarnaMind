@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import { xlsxOf } from "../tests/helpers/office";
+import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
@@ -502,3 +503,45 @@ test("a file's card with Claude Code signed out offers Sign in, then Try again",
     await app.close();
   }
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a PDF added by itself can be checked from its own line, and after a Word file the empty page guesses neither and lists the newest first; fails_when=the line offers only Ask, or the page still offers the contract when the quote is what came to be checked
+  test(`a PDF added after a Word file is checked from its line or picked (${language})`, async () => {
+    await writeFile(join(sources, "Harbour quote.pdf"), buildPdf([{ lines: ["Quote", TRIPS] }]));
+    const { app, window } = await launched(language);
+    try {
+      const line = window.getByTestId("undo-line");
+      const page = window.getByTestId("mind-none-open");
+      await added(window, files("Harbour report.docx"));
+      await expect(line.getByTestId("open-added-documents")).toContainText("Harbour report");
+      await expect(page.getByRole("heading")).toHaveText(
+        translate(language, "mind.noneOpen.check.title"),
+      );
+      await added(window, files("Harbour quote.pdf"));
+      await expect(line.getByTestId("open-added-documents")).toContainText("Harbour quote");
+      await expect(line.getByTestId("ask-added-documents")).toBeVisible();
+      await expect(page.getByRole("heading")).toHaveText(
+        translate(language, "mind.noneOpen.checkOne.title"),
+      );
+      await pointAndClick(
+        window,
+        page.getByRole("button", { name: translate(language, "undo.checkOneAdded") }),
+      );
+      await expect(page.getByRole("menuitem")).toHaveText([/Harbour quote/, /Harbour report/]);
+      await screenshot(window, `pdf-after-word-${language}`);
+      await window.keyboard.press("Escape");
+      await pointAndClick(window, line.getByTestId("check-added-document"));
+      await expect(window.getByRole("tab", { name: "Harbour quote" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(window.getByTestId("file-check").getByTestId("note-check")).toHaveAttribute(
+        "data-state",
+        "look",
+        { timeout: 60_000 },
+      );
+    } finally {
+      await app.close();
+    }
+  });
+}

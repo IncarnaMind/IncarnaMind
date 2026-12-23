@@ -4,6 +4,7 @@ import { formatDate } from "../../shared/dates";
 import { HEAD_WORDS } from "../../shared/headWords";
 import { translate } from "../../shared/i18n";
 import { listOf } from "../../shared/i18n/join";
+import { changeText } from "../checkRecord/changeWords";
 import { recordCiteResultLabel } from "../checkRecord/labels";
 import type { Language } from "../language";
 import type { FailedSentence, Footnote, RecordCiteComment } from "../mindText";
@@ -156,6 +157,7 @@ export function exportLabels(language: Language): ExportLabels {
           sentence.inNote ? t("export.comment.sentence.inNote", { sentence: sentence.inNote }) : "",
           sentence.sums ? sumComment(t, sentence) : "",
           overall,
+          sentence.change ? changeText(sentence.change.sentence, sentence.change.change, t) : "",
           ...(sentence.recordCites ?? []).map(citeText),
         ]
           .filter((text) => text !== "")
@@ -230,19 +232,7 @@ export function exportLabels(language: Language): ExportLabels {
           ),
         );
       }
-      const { scope } = sentence;
-      const name = scope
-        ? (scope.name ?? t(`scope.chip.deleted.${scope.kind}`))
-        : t("composer.scope.all");
-      return done(
-        scope && scope.more > 0
-          ? t("export.comment.sentence.notFound.more", {
-              scope: name,
-              count: scope.more,
-              total: scope.more + 1,
-            })
-          : t("export.comment.sentence.notFound", { scope: name }),
-      );
+      return done(t("export.comment.sentence.notFound"));
     },
     change: ({ kind, pending }) => {
       const author =

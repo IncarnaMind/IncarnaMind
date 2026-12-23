@@ -133,6 +133,7 @@ import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judg
 import { byTheUser, checkWrites } from "./keptApplied";
 import { noSourceOf } from "./leftOutCites";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
+import { createNamedClauses, withClausesRead } from "./namedClauses";
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import { recordOutsideCheckUse } from "./outsideMark";
@@ -686,6 +687,7 @@ export function createChecks(given: ChecksOptions) {
   const titleOf = (targetId: string) =>
     replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
   const textEnds = createTextEnds(content, titleOf);
+  const clauses = createNamedClauses(content);
 
   const landings = scannedPagesLanded(options.now);
   function noteResult(
@@ -703,6 +705,7 @@ export function createChecks(given: ChecksOptions) {
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
     const before = previous && sameWords(previous, check) ? previous : check;
+    const judged = result;
     const walledOff = (documentId: string) => {
       const wall = options.walledDocument(documentId);
       return wall !== null && wall !== options.walledFolder(mindId);
@@ -773,7 +776,13 @@ export function createChecks(given: ChecksOptions) {
     if (result.parts && assistant !== null)
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
     return markWithScanQuotes(
-      withResult(carried ? judgedAs(check, carried) : check, result, at, sourceText, priorParts),
+      withResult(
+        carried ? judgedAs(check, carried) : withClausesRead(check, judged, blocks),
+        result,
+        at,
+        sourceText,
+        priorParts,
+      ),
       result,
     );
   }
@@ -794,7 +803,7 @@ export function createChecks(given: ChecksOptions) {
     (check: (request: ClaimCheckRequest) => Promise<ClaimCheckResult>) =>
     (request: ClaimCheckRequest) =>
       inCheck({ sentence: request.claim, part: null }, () => check(request));
-  const firstReading = createFirstReading(options);
+  const firstReading = clauses.unlessNamed(createFirstReading(options));
   const readers = new WeakMap<PreparedChatModel, Promise<DecisionReader | null>>();
   /**
    * The decision model the User's checks use, in front of a sentence's check, whichever flow asks
@@ -1371,7 +1380,7 @@ export function createChecks(given: ChecksOptions) {
         queued,
         (sentence, attempt) =>
           attempt(
-            claimCheck,
+            clauses.given(claimCheck),
             checkRequest(sentence, evidenceScope, ready.prepared, mindId, signal),
           ),
         {
@@ -1585,7 +1594,7 @@ export function createChecks(given: ChecksOptions) {
     evidenceScope: (mindId, allDocuments, verification) =>
       scopeOf(mindId, allDocuments, { documentIds: [verification.documentId] }),
     evidenceReady,
-    claimCheck: textEnds.given(claimCheck),
+    claimCheck: clauses.given(textEnds.given(claimCheck)),
     withResult: noteResult,
     retainEvidence,
     recordUnread,
@@ -1611,7 +1620,7 @@ export function createChecks(given: ChecksOptions) {
     recordUnread,
     isRunning: (requestId) => running.has(requestId),
     // The run reads its sentences itself, to show what a reading leans to as it comes.
-    claimCheck: textEnds.given(checkByAiModel),
+    claimCheck: clauses.given(textEnds.given(checkByAiModel)),
     firstReading,
     withResult: noteResult,
     retainEvidence,

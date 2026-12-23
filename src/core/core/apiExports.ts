@@ -146,7 +146,7 @@ export function apiExports(
       }
       return { ...saved, ...counts, word, sentKept };
     },
-    fileCorrections: (targetId) =>
+    fileCorrections: (targetId, withoutSources) =>
       fileCorrections(
         {
           build: (id) => checkRecord.build(id, null, null, { sent: true }),
@@ -166,6 +166,7 @@ export function apiExports(
           },
         },
         targetId,
+        withoutSources === true,
       ),
     saveCheckRecord: async (mindId) => {
       const saved: { format: CheckRecordFormat; file: SavedFile }[] = [];

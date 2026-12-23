@@ -11,6 +11,7 @@ import { isOnlyASource, readNote } from "./noteSources";
 import { saidIn } from "./saidIn";
 import { INLINE_NODE, sentenceSpans, wordsAt } from "./sentences";
 import { type UnreadPlaceKind, unreadKindOf } from "./unreadKinds";
+import type { FileUnread } from "./verification";
 import { changeForChecks, changeOf, changesOnNode, changesOnText } from "./wordChanges";
 import { readWordAtom, showsPrompt, wordAtomInSentence } from "./wordFiles";
 
@@ -267,3 +268,10 @@ export const unreadPlacesIn = (blocks: Y.XmlFragment): UnreadPlace[] =>
   storedNodes(blocks)
     .flatMap((block) => placesIn(block))
     .map((place, at) => ({ ...place, at }));
+
+/** Its unread pages as places a check doesn't read, the way a card names them. */
+export const unreadPages = (unread: FileUnread | undefined): UnreadPlace[] =>
+  (unread?.pages ?? []).map((page) => {
+    const printed = unread?.printed?.[page];
+    return { kind: "page", at: 0, words: "", page, ...(printed !== undefined && { printed }) };
+  });

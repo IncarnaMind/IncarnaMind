@@ -7,6 +7,7 @@ import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { MindComment } from "../../src/core/api";
 import { earlierCheckCommentIds } from "../../src/core/documents/formats/docxEarlierComments";
+import { withoutSources } from "../../src/core/exports/commentsTell";
 import { exportLabels } from "../../src/core/exports/labels";
 import { LANGUAGES, type Language } from "../../src/core/language";
 import type { FailedSentence, Footnote } from "../../src/core/mindText";
@@ -56,7 +57,14 @@ const SENTENCES: readonly FailedSentence[] = [
   { ...UNSUPPORTED, quoted: PASSAGE },
   { ...UNSUPPORTED, reason: "No passage gives a date.", inNote: "See the annex." },
   { ...UNSUPPORTED, notFound: true },
-  { ...UNSUPPORTED, notFound: true, scope: { kind: "folder", name: "Acme", more: 2 } },
+  {
+    ...UNSUPPORTED,
+    quoted: PASSAGE,
+    change: {
+      sentence: "Sales rose 12% in 2025.",
+      change: { replace: "12%", with: "8%" },
+    },
+  },
   { ...UNSUPPORTED, nearest: PASSAGE },
   { ...UNSUPPORTED, covers: { ...PARTS, ...PASSAGE } },
   { ...UNSUPPORTED, citations: { count: 1, ...PARTS } },
@@ -143,6 +151,19 @@ describe("Whether a file's comment is from an earlier check", () => {
   // protects=whoever gets the file reads no "your Documents", "your Citation" or "I", which mean the sender (#5017); fails_when=a check comment speaks to the User who made the file
   test.each(LANGUAGES)("no comment speaks to the User who made the file (%s)", (language) => {
     for (const text of everyComment(language)) expect(text).not.toMatch(/\b(?:your?|I)\b|你/iu);
+  });
+
+  // protects=#110: a comment sent back without quotes and names holds neither, nor the AI's reason; fails_when=any form of a check's comment still says what a Document says or its name
+  test.each(LANGUAGES)("without sources, no comment quotes or names one (%s)", (language) => {
+    const { failedSentence } = exportLabels(language);
+    for (const each of SENTENCES) {
+      const text = failedSentence(withoutSources(each));
+      expect(text).not.toBe("");
+      expect(text).not.toMatch(
+        /Q2 report|Record\.pdf|5\.2 million|4\.2 million|the amount|the date|9%|gives a date|dates differ|in May/u,
+      );
+      expect([text, isEarlierCheckComment(said(text))]).toEqual([text, true]);
+    }
   });
 
   // protects=files saved before the comments were reworded still have their check comments taken out (#5017); fails_when=an old wording is read as a person's comment

@@ -62,6 +62,7 @@ export const EARLIER_SKILL_HASHES: readonly string[] = [
   "371aa9c1230c6bc219d2055c19e0dcf619966130f4d662daa94d206ceb04fb42",
   "5b523498aa2e1f2e2dc3a67ef100bbece5de7aad18586aad4d46e49ea51f8556",
   "2a1a9f24a44e572e485827c87399a4f10746d4343a0db2e3b08694a24f669030",
+  "7e879d87eac23a32d5157834213aae58778d203548cacdf76f03a6a23a8f62f6",
 ];
 
 export const SKILL_MARKDOWN = `---
@@ -83,7 +84,7 @@ IncarnaMind holds the User's own Documents and Notes, limited to the Folders the
 
 ## A request from IncarnaMind
 
-When a handoff from IncarnaMind names a Note, Document, meeting, flagged sentence or search scope, call \`read_request\` first. This includes “About my note … in IncarnaMind”, “Check my note …”, “Check my file …”, “Prepare the notes of my meeting …” and “From the Documents in my search scope …” (关于我的笔记、核对笔记、核对文件、整理会议笔记、在搜索范围内回答). The app keeps the context there even when the opening line has no question. If the line names a Note or a file, pass its title as \`note\`. Use the returned scope, task and instructions. Skip \`read_request\` in a Note's conversation, whose first line gives the Note's \`mindId\`. An ordinary question about the Library starts with \`search\`.
+When a handoff from IncarnaMind names a Note, Document, meeting, flagged sentence or search scope, call \`read_request\` first. This includes “About my note … in IncarnaMind”, “Check my note …”, “Check the file …”, “Check my file …”, “Prepare the notes of my meeting …” and “From the Documents in my search scope …” (关于我的笔记、核对笔记、核对文件、整理会议笔记、在搜索范围内回答). The app keeps the context there even when the opening line has no question. If the line names a Note or a file, pass its title as \`note\`. Use the returned scope, task and instructions. Skip \`read_request\` in a Note's conversation, whose first line gives the Note's \`mindId\`. An ordinary question about the Library starts with \`search\`.
 
 ## To answer a question
 

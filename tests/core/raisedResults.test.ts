@@ -176,6 +176,6 @@ describe.each(["en", "zh-CN"] as const)("a result on a raised digit, %s", (langu
       replace: words.fix.asked,
       with: words.fix.right,
     });
-    expect(await files.core.fileCorrections(check.targetId)).toContain(words.corrected);
+    expect((await files.core.fileCorrections(check.targetId)).text).toContain(words.corrected);
   });
 });

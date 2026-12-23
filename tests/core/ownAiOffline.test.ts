@@ -49,7 +49,9 @@ describe("a request that fails while the computer is offline", () => {
       expect(failureProblemText(en, "en", ask)).toBe(
         "Claude Code couldn’t reach its AI service. Check your internet connection, or sign in to this network, and try again.",
       );
-      expect(failureProblemText(zh, "zh-CN", ask)).toBe("Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络，再重试。");
+      expect(failureProblemText(zh, "zh-CN", ask)).toBe(
+        "Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络，再重试。",
+      );
     },
   );
 
@@ -79,7 +81,9 @@ describe("a request that fails while the computer is offline", () => {
       expect(en(key, { agent: "Claude Code" })).toBe(
         "Claude Code couldn’t reach its AI service. Check your internet connection, or sign in to this network, and try again.",
       );
-      expect(zh(key, { agent: "Claude Code" })).toBe("Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络，再重试。");
+      expect(zh(key, { agent: "Claude Code" })).toBe(
+        "Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络，再重试。",
+      );
     }
   });
 

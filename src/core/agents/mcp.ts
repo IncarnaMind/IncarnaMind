@@ -176,6 +176,10 @@ const checkSentence = z.object({
     )
     .optional()
     .describe("Totals it states, the rows above each and what those add to."),
+  clauses: z
+    .array(z.string())
+    .optional()
+    .describe("What stands in the text at each clause it names: context, no source."),
   passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
   cited: z
     .array(z.string())

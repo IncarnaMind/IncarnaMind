@@ -41,7 +41,7 @@ export const messages = {
   "agents.ask.inNote.updateCitation.files":
     "The Document cited by this sentence in my note changed. Read the new version of {document} in this conversation’s files ({file}), rewrite only this sentence in plain words to say what the new version says, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n{sentence}",
   "agents.ask.line.check": "Check my note {title} in IncarnaMind against my Documents.",
-  "agents.ask.line.checkFile": "Check my file {title} in IncarnaMind against my Documents.",
+  "agents.ask.line.checkFile": "Check the file {title} in IncarnaMind against my Documents.",
   "agents.ask.line.deckEdit": "In my deck {title} in IncarnaMind (slide {slide}): {instruction}",
   // The line the User sends in their own AI (#3419): their own words, no ids, no instructions.
   "agents.ask.line.fix": "Fix the sentence IncarnaMind flagged in {title}.",
@@ -49,9 +49,9 @@ export const messages = {
   "agents.ask.line.fixFile": "Fix what IncarnaMind flagged in the file {title}.",
   "agents.ask.line.fixFileAll": "Fix the {count} things IncarnaMind flagged in the file {title}.",
   "agents.ask.line.fixMyFile":
-    "Correct the sentence IncarnaMind flagged in my file {title}, and give it back to me here.",
+    "Correct the sentence IncarnaMind flagged in the file {title}, and give it back to me here.",
   "agents.ask.line.fixMyFileAll":
-    "Correct the {count} sentences IncarnaMind flagged in my file {title}, and give them back to me here.",
+    "Correct the {count} sentences IncarnaMind flagged in the file {title}, and give them back to me here.",
   "agents.ask.line.meeting":
     "First read the request I left in IncarnaMind for {title}, then prepare the meeting notes as requested.",
   "agents.ask.line.note": "About my note {title} in IncarnaMind:",
@@ -101,7 +101,7 @@ export const messages = {
   "agents.ask.request.check":
     "My message is about my note {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",
   "agents.ask.request.checkFile":
-    "My message is about my file {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",
+    "My message is about the file {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",
   "agents.ask.request.document":
     "My message is about the document I have open in IncarnaMind: {documents}.",
   "agents.ask.request.documents":
@@ -125,10 +125,10 @@ export const messages = {
   "agents.ask.request.fixFileAll.notFound":
     "Not found in my Documents: {numbers}. For each of these, find it there, or leave it as it is and tell me it isn’t there. Don’t make up a source.",
   "agents.ask.request.fixMyFile":
-    "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says this sentence {verdict}:\n\n{where}{sentence}{quote}\n\nGive me that sentence corrected from my Documents, here in chat. Don’t change the file, and don’t write a new one: I put the sentence in it myself. If my Documents don’t say enough to correct it, tell me so.",
+    "In IncarnaMind, the check of the file {title} (mindId: {mindId}) says this sentence {verdict}:\n\n{where}{sentence}{quote}\n\nGive me that sentence corrected from my Documents, here in chat. Don’t change the file, and don’t write a new one: I put the sentence in it myself. If my Documents don’t say enough to correct it, tell me so. The file itself is no source: that it says so doesn’t confirm a sentence.",
   "agents.ask.request.fixMyFile.item": "{n}. {where}This sentence {verdict}: {sentence}{quote}",
   "agents.ask.request.fixMyFileAll":
-    "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says these {count} sentences need a look:\n\n{sentences}\n\nGive me each of them corrected from my Documents, here in chat, under the same numbers. Don’t change the file, and don’t write a new one: I put the sentences in it myself. Where my Documents don’t say enough to correct one, tell me so.",
+    "In IncarnaMind, the check of the file {title} (mindId: {mindId}) says these {count} sentences need a look:\n\n{sentences}\n\nGive me each of them corrected from my Documents, here in chat, under the same numbers. Don’t change the file, and don’t write a new one: I put the sentences in it myself. Where my Documents don’t say enough to correct one, tell me so. The file itself is no source: that it says so doesn’t confirm a sentence.",
   "agents.ask.request.fixWordDeletedNote":
     "In IncarnaMind, the check of the Word file saved from my note {title} (version {version}) says this {verdict}:\n\n{where}{sentence}{quote}\n\nThat note has since been deleted. The file’s text is in the note mindId {mindId} (read_mind). Fix it from my Documents, change nothing else, and save it with save_as_word, the title {saveAs}, folderId {folderId} and the corrected markdown.",
   "agents.ask.request.fixWordDeletedNoteAll":

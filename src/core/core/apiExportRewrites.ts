@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { exportCheckCommentsOf } from "../answers/checks/fileCheckTargets";
 import { InvalidInputError } from "../errors";
 import type { NoteChoice } from "../exports/ledger";
 import type { Stage36 } from "./setupFinalWiring";
@@ -9,6 +10,7 @@ export function apiExportRewrites(
   ctx: Stage36,
 ): Pick<Core, "rewriteMindExport" | "restoreMindExport" | "setCheckComments" | "setMyComments"> {
   const {
+    checkTargets,
     content,
     exportLedger,
     keepSent,
@@ -25,11 +27,11 @@ export function apiExportRewrites(
         if (checkComments !== undefined && typeof checkComments !== "boolean") {
           throw new InvalidInputError({ key: "error.export.checkComments" });
         }
-        const verification = verificationOfNote(known.mindId);
+        const verification = checkComments === undefined ? null : verificationOfNote(known.mindId);
         if (checkComments !== undefined && verification === null) {
           throw new InvalidInputError({ key: "error.verify.notVerifying" });
         }
-        const read = content.storedState(known.mindId);
+        const read = checkTargets.noteStateOf(known.mindId, content.storedState);
         const {
           fileName: _name,
           fromWord: _,
@@ -38,7 +40,11 @@ export function apiExportRewrites(
           word,
           files,
           ...counts
-        } = await mindExports.export(known.mindId, options, checkComments);
+        } = await mindExports.export(
+          known.mindId,
+          options,
+          checkComments ?? exportCheckCommentsOf(options),
+        );
         // The pictures first: a rewrite replaces the file in place, so one that fails leaves the
         // file as it was, with the pictures it links, rather than a new file whose links go nowhere.
         await saveExportFiles(files, dirname(known.path), known.mindId);
