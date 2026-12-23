@@ -77,6 +77,11 @@ export function goToSentence(
     scrollToPlace(editor, selection, marker?.at ?? at, null, ABOVE_ITS_CARD);
   else scrollToPlace(editor, selection, marker?.at ?? at, card);
   if (!claim) {
+    // A table's figures have no card of their own: the walk goes on from the caret there.
+    if (walk) {
+      setWalking(place, null);
+      setOpenClaim(place, null);
+    }
     // In the Note's first lines, or a pane the card nearly fills, no scroll clears the sentence:
     // the card makes way, and the caret stays at the sentence, where the walk goes on (#3677).
     if (card && textUnder(editor.view.domAtPos(at).node, card.getBoundingClientRect()))

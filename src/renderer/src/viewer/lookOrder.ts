@@ -82,7 +82,8 @@ export function nextPlace(
 
 export function rememberLooked(tabId: string, { checkId, rank, at }: LookedPlace): void {
   const tab = tabOf(tabId);
-  if (!tab || tab.looked?.checkId === checkId) return;
+  const last = tab?.looked;
+  if (!tab || (last?.checkId === checkId && last.rank === rank && last.at === at)) return;
   void useAppStore
     .getState()
     .changeLayout({ type: "looked", tabId, looked: { checkId, rank, at } }, { quiet: true })

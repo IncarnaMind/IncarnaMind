@@ -116,7 +116,8 @@ function unreadOwner(
       const to = places.ends[stretch.to.offset - 1];
       if (from !== undefined && to !== undefined) {
         const text = textBetween(node, pos, from, to);
-        sentence = { from, to, text, ...saidAt(node, pos, text, from) };
+        const starts = places.starts.slice(places.starts.indexOf(from));
+        sentence = { from, to, text, ...saidAt(node, pos, text, starts.slice(0, text.length)) };
       }
       return false;
     });

@@ -577,8 +577,9 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
     const walked = walkingAt(place, markKey)?.focus;
     const next = cardRef.current?.querySelector<HTMLElement>(`[data-testid="${NEXT_RESULT}"]`);
     // Never on a deciding control: a second Enter would take a change nobody has read (#5040).
-    if (walked === "card") cardRef.current?.closest<HTMLElement>("[popover]")?.focus();
-    else if (next && (onFile || walked === "next")) next.focus();
+    if (next && (onFile || walked === "next")) next.focus();
+    else if (walked === "card" || walked === "next")
+      cardRef.current?.closest<HTMLElement>("[popover]")?.focus();
     else focusFirstAction(cardRef.current, button, FOCUS_LATER);
     setClaimFocus(place, null);
   }, [place, button, cardRef, markKey, onFile]);

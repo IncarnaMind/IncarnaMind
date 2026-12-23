@@ -1,5 +1,7 @@
 /** A Note's words as its page shows them (#5040): a raised 2 after 10 reads "10²", never "102". */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Transaction } from "@tiptap/pm/state";
+import { SUBSCRIPT_MARK, SUPERSCRIPT_MARK } from "../../../core/api";
 import { readRaised, verticalIn } from "../../../core/raisedDigits";
 import { askedWith } from "../../../shared/raisedWords";
 
@@ -32,10 +34,28 @@ export function raisedReader(
     }, text);
 }
 
-/** `text`, from `from` in the block at `pos`, as its page shows it; nothing where that is no different. */
-export function saidAt(block: ProseMirrorNode, pos: number, text: string, from: number) {
-  const said = raisedReader(block, pos)?.(text, from);
-  return said === undefined ? {} : { said };
+/**
+ * `text` as its page shows it, each character at its place in `starts`: a footnote among them is one
+ * character of the text and many places of the document. Nothing where no digit is raised.
+ */
+export function saidAt(
+  block: ProseMirrorNode,
+  pos: number,
+  text: string,
+  starts: readonly number[],
+) {
+  const read = raisedReader(block, pos);
+  return read === null
+    ? {}
+    : { said: starts.map((from, at) => read(text.charAt(at), from)).join("") };
+}
+
+/** Words written over others are as they were written: in place of a raised 2, "3" isn't raised. */
+export function asWritten(tr: Transaction, from: number, to: number): void {
+  const { marks } = tr.doc.type.schema;
+  for (const mark of [marks[SUPERSCRIPT_MARK], marks[SUBSCRIPT_MARK]]) {
+    if (mark) tr.removeMark(from, to, mark);
+  }
 }
 
 /** A sentence's words as a result is compared with them: its text, and its raised digits as such. */

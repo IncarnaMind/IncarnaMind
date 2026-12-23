@@ -38,7 +38,7 @@ import {
   resultFromParts,
 } from "../../../shared/claimParts";
 import { mindScopeIn } from "../../../shared/mindScope";
-import { sameWords } from "../../../shared/raisedWords";
+import { askedWords, sameWords } from "../../../shared/raisedWords";
 import { quotedReadsOtherwise } from "../../../shared/readAlike";
 import { readRecordCiteChoices, writeRecordCiteChoice } from "../../../shared/recordCiteChoices";
 import { folderScope, oneFolderOf } from "../../../shared/searchScope";
@@ -508,7 +508,8 @@ function withResult(
       partWithResult({ kind: "fact", span: { start: 0, end: sourceText.length } }, result),
     ]);
   // Verify anchors a whole row to its first cell (#1368); its contextual claim has different offsets.
-  if (result.parts && sourceText !== check.text) {
+  // A sentence asked with its raised digits as such has the same ones as its text (#5040).
+  if (result.parts && sourceText !== check.text && sourceText !== askedWords(check)) {
     const evidence = result.parts.flatMap((part) => part.evidence);
     const readBeyondEvidence = [
       ...new Set(result.parts.flatMap((part) => part.readBeyondEvidence ?? [])),

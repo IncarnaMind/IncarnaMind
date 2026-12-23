@@ -275,14 +275,28 @@ test("a figure can be kept before any model is configured or any Check ran", () 
 });
 
 // protects=a figure kept as the User's view in a sentence with a power stays kept, for the words as they read (#5040); fails_when=the view is written for "102" and the sentence asks for a check at once
-test("a view kept beside a raised digit is of the raised digit", () => {
+test.each([
+  { after: "nothing", before: [] },
+  {
+    after: "a footnote",
+    before: [
+      {
+        type: "footnote",
+        attrs: { id: "f" },
+        content: [{ type: "text", text: "Measured in May." }],
+      },
+    ],
+  },
+])("a view kept beside a raised digit, after $after, is of the raised digit", ({ before }) => {
   const { blocks, read, edit } = setup(
     [
       {
         type: "paragraph",
         attrs: { id: "p" },
         content: [
-          { type: "text", text: "The tank held 10" },
+          { type: "text", text: "The tank" },
+          ...before,
+          { type: "text", text: " held 10" },
           { type: "text", text: "2", marks: [{ type: "superscript" }] },
           { type: "text", text: " litres and cost 40 euros." },
         ],
@@ -294,10 +308,11 @@ test("a view kept beside a raised digit is of the raised digit", () => {
   const cost = schedule.rows.at(-1);
   if (!cost) throw new Error("No figure");
   edit((note) => keepFigureViews(note, schedule, [cost.id]));
-  expect(markedSentences(blocks)[0]?.check).toMatchObject({
-    text: "The tank held 102 litres and cost 40 euros.",
-    raised: "The tank held 10² litres and cost 40 euros.",
-  });
+  const { text, raised } = markedSentences(blocks)[0]?.check ?? {};
+  expect([text, raised].map((words) => words?.replace("\uFFFC", ""))).toEqual([
+    "The tank held 102 litres and cost 40 euros.",
+    "The tank held 10² litres and cost 40 euros.",
+  ]);
 });
 
 test("a stale schedule cannot change a newer Note", () => {

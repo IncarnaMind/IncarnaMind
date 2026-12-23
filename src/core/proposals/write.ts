@@ -737,7 +737,9 @@ function nearWords(text: string, side: "before" | "after"): string {
   return (whole === "" ? cut : whole).trim();
 }
 
-const wordsIn = (text: string) => cutAtRaised(text).flatMap(splitWords);
+/** Its words, each run of raised or lowered digits one of them, as such digits typed plain are. */
+const wordsIn = (text: string) =>
+  cutAtRaised(text).flatMap((part) => (isRaised(part) ? [part] : splitWords(part)));
 
 /** How an inline node is compared, and read by the model; a footnote moved takes its text along (`source`). */
 interface NodeKey {

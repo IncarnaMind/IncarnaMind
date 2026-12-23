@@ -6,7 +6,7 @@
 import type { Editor } from "@tiptap/core";
 import type { Mark } from "@tiptap/pm/model";
 import type * as Y from "yjs";
-import { CLAIM_CHECK_MARK, GENERATED_MARK, SUBSCRIPT_MARK, SUPERSCRIPT_MARK } from "../../core/api";
+import { CLAIM_CHECK_MARK, GENERATED_MARK } from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
 import { standsIn } from "../../shared/sourceWords";
 import { checkAgain, checkRestorer, useChecks } from "./checks";
@@ -21,6 +21,7 @@ import {
 import { type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { addMarkAllowed } from "./editor/figurePlaces";
+import { asWritten } from "./editor/saidWords";
 import { useEdits } from "./editWithAi";
 import { checksHandedFile } from "./handedFiles";
 import { translateNow } from "./i18n";
@@ -106,11 +107,7 @@ export function acceptChange(
     }
     tr.insertText(edit.text, edit.from, edit.to);
     const end = edit.from + edit.text.length;
-    // The words are the AI's as it wrote them: in place of a raised 2, "3" isn't raised unless it
-    // wrote "³" (#5040).
-    for (const mark of [marks[SUPERSCRIPT_MARK], marks[SUBSCRIPT_MARK]]) {
-      if (mark) tr.removeMark(edit.from, end, mark);
-    }
+    asWritten(tr, edit.from, end);
     if (checked) addMarkAllowed(tr, edit.from, end, checked);
     if (generated) addMarkAllowed(tr, edit.from, end, generated.create());
   }

@@ -49,6 +49,7 @@ test("an agent reads 10² as a power and leaves it one", async () => {
     ),
     paragraph(words("储罐容量为10"), words("2", "superscript"), words("升。")),
     paragraph(words("Fees came to 1,240.50"), words("1", "superscript"), words(" in May.")),
+    paragraph(words("The count was 10"), words("12", "superscript"), words(" cells.")),
   ]);
   await client.settled();
   await core.setAgentsEnabled(true);
@@ -63,7 +64,7 @@ test("an agent reads 10² as a power and leaves it one", async () => {
       await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named } }),
     );
   expect((await read(false)).markdown).toContain(
-    "The tank held 10² litres of H₂O.\n\n储罐容量为10²升。\n\nFees came to 1,240.50¹ in May.",
+    "The tank held 10² litres of H₂O.\n\n储罐容量为10²升。\n\nFees came to 1,240.50¹ in May.\n\nThe count was 10¹² cells.",
   );
   const { markdown, version } = await read(true);
   expect(markdown).toContain("¶1 The tank held 10² litres of H₂O.");
@@ -77,6 +78,7 @@ test("an agent reads 10² as a power and leaves it one", async () => {
           { paragraph: "¶1", text: "The cistern held 10² litres of H₂O." },
           { paragraph: "¶2", text: "储罐容量为10³升。" },
           { paragraph: "¶3", text: "Fees came to 1,240.50¹ net in May." },
+          { paragraph: "¶4", text: "The tally was 10¹² cells." },
         ],
       },
     }),
@@ -96,8 +98,9 @@ test("an agent reads 10² as a power and leaves it one", async () => {
     ["The ", "cistern", " held 10", "superscript:2", " litres of H", "subscript:2", "O."],
     ["储罐容量为10", "³", "升。"],
     ["Fees came to 1,240.50", "superscript:1", " ", "net ", "in May."],
+    ["The ", "tally", " was 10", "superscript:12", " cells."],
   ]);
   expect((await read(false)).markdown).toContain(
-    "The cistern held 10² litres of H₂O.\n\n储罐容量为10³升。\n\nFees came to 1,240.50¹ net in May.",
+    "The cistern held 10² litres of H₂O.\n\n储罐容量为10³升。\n\nFees came to 1,240.50¹ net in May.\n\nThe tally was 10¹² cells.",
   );
 });

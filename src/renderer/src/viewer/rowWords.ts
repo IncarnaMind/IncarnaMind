@@ -28,8 +28,8 @@ const stretchOf = (words: string, part: string | undefined): Stretch | null => {
   return part && start >= 0 ? { start, end: start + part.length } : null;
 };
 
-/** The words a change takes out, without those it writes again before and after them. */
-function changedPart(replace: string, written: string): string {
+/** Where a change takes words out, without those it writes again before and after them. */
+function changedPart(replace: string, written: string): Stretch {
   let start = 0;
   while (start < replace.length && replace[start] === written[start]) start++;
   let end = replace.length;
@@ -38,7 +38,7 @@ function changedPart(replace: string, written: string): string {
     end--;
     last--;
   }
-  return end > start ? replace.slice(start, end) : replace;
+  return end > start ? { start, end } : { start: 0, end: replace.length };
 }
 
 /** Where `words` say what the check's result is about; null where it is about all of them. */
@@ -46,8 +46,8 @@ export function lookedAt(words: string, check: ClaimCheckAttributes): Stretch | 
   const change = readClaimChange(check.change);
   const replaced = change && stretchOf(words, change.replace);
   if (change && replaced) {
-    const part = stretchOf(change.replace, changedPart(change.replace, change.with));
-    return part ? { start: replaced.start + part.start, end: replaced.start + part.end } : replaced;
+    const part = changedPart(change.replace, change.with);
+    return { start: replaced.start + part.start, end: replaced.start + part.end };
   }
   const parts = check.parts ?? [];
   const wrong =
