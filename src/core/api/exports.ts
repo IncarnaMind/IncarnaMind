@@ -469,14 +469,22 @@ export interface NoteNotExported {
   wording: ErrorWording | null;
 }
 
+/** What the files of several Notes say to whoever gets them, summed; each part absent for nothing (#5062). */
+export interface NotesExportTold {
+  tells?: SourcesTold;
+  unnamedSources?: UnnamedSources;
+  /** Old figures still in the files, and each such file as the folders it is in, then its name. */
+  leftFigures?: { figures: string[]; files: string[][] };
+}
+
 /** What `exportNotes` did. Saved: `file` is the new folder, not there when `written` is 0. */
 export type SavedNotesExport =
-  | {
+  | ({
       status: "saved";
       file: SavedFile;
       written: number;
       failures: NoteNotExported[];
       /** The User stopped it: the Notes after those written weren't tried. */
       stopped: boolean;
-    }
+    } & NotesExportTold)
   | Exclude<SavedExport, { status: "saved" }>;

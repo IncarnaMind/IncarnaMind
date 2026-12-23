@@ -148,10 +148,11 @@ function itemRows(
   const kind = t(KIND_LABELS[item.kind]);
   const result = resultText(item, t);
   const origin = item.origin ? t(ORIGIN_LABELS[item.origin]) : null;
+  const text = item.line ?? item.text;
   const rows: (string | number | null)[][] = [
     [
       kind,
-      item.text,
+      text,
       result,
       origin,
       ...evidenceCells(item.evidence, t),
@@ -164,10 +165,10 @@ function itemRows(
   ];
   if (item.kind === "sentence" && sentenceNumber !== null) {
     for (const extra of item.moreEvidence ?? []) {
-      rows.push(passageRow(item.text, extra, sentenceNumber, t));
+      rows.push(passageRow(text, extra, sentenceNumber, t));
     }
     for (const replaced of item.replaced ?? []) {
-      rows.push(passageRow(item.text, replaced, sentenceNumber, t, t("claim.group.replaced")));
+      rows.push(passageRow(text, replaced, sentenceNumber, t, t("claim.group.replaced")));
     }
     for (const part of item.parts ?? []) {
       rows.push(...partRows(part, origin, sentenceNumber, t));

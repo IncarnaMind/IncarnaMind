@@ -33,6 +33,7 @@
  * Word export reads them too, for review (`ReadOptions.review`, #107).
  */
 import * as Y from "yjs";
+import { isAppLink } from "../shared/appLinks";
 import { figureShownText, readCalculatedFigureAttributes } from "../shared/calculatedFigures";
 import {
   type ChartAttributes,
@@ -463,7 +464,10 @@ export type Block = (
 
 export interface ReadOptions {
   includeQuestions: boolean;
-  /** For a file that leaves the app: an outside agent's inert brackets read as written (#352). */
+  /**
+   * For a file that leaves the app: an outside agent's inert brackets read as written (#352), and a
+   * link to a Note, which opens nothing elsewhere, as its words (#5062).
+   */
   leavesApp?: boolean;
   /** Pre-read Word look for the current pass so tables don't re-decode it per table. */
   wordLook?: WordLook | null;
@@ -1209,8 +1213,9 @@ function formatOf(element: Y.XmlElement): { format?: ParagraphFormat } {
 const attributeOf = (mark: unknown, name: string): unknown =>
   isRecord(mark) ? mark[name] : undefined;
 
-function marksOf(attributes: Record<string, unknown> = {}): Marks {
+function marksOf(attributes: Record<string, unknown> = {}, leavesApp = false): Marks {
   const link = attributes.link as { href?: unknown } | undefined;
+  const href = typeof link?.href === "string" ? link.href : "";
   const color = readTextColor(attributeOf(attributes[TEXT_COLOR_MARK], "color"));
   const font = readTextFont(attributeOf(attributes[TEXT_FONT_MARK], "family"));
   const size = readTextSize(attributeOf(attributes[TEXT_SIZE_MARK], "size"));
@@ -1229,7 +1234,7 @@ function marksOf(attributes: Record<string, unknown> = {}): Marks {
     underline: Object.hasOwn(attributes, "underline"),
     highlight: Object.hasOwn(attributes, "highlight"),
     code: Object.hasOwn(attributes, "code"),
-    link: link && typeof link.href === "string" && link.href !== "" ? link.href : null,
+    link: href !== "" && !(leavesApp && isAppLink(href)) ? href : null,
     ...(comments.length > 0 && { comments }),
     ...(color && { color }),
     ...(font && { font }),
@@ -1285,7 +1290,7 @@ function readInline(
           addText(content, {
             kind: "text",
             text: options.leavesApp ? withoutInertBrackets(run.insert) : run.insert,
-            marks: marksOf(run.attributes),
+            marks: marksOf(run.attributes, options.leavesApp),
             ...(ai && { ai: true }),
             ...(sentenceCheck && { sentenceCheck }),
             ...(added === "waiting" && {

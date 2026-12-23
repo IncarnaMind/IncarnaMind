@@ -14,6 +14,7 @@ import type {
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { ownFileOf } from "../exports/ledger";
 import { noteFolders } from "../exports/noteFolders";
+import { createNotesTold } from "../exports/notesTold";
 import { fingerprintOf } from "../outputFiles";
 import { notSaved } from "./setupDecisions";
 import type { Stage36 } from "./setupFinalWiring";
@@ -37,6 +38,8 @@ export function createNoteFile(ctx: Stage36) {
       data,
       word,
       files,
+      commentsTell,
+      unnamedDocuments,
       ...counts
     } = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
     const saved = await save(fileName, data);
@@ -49,7 +52,16 @@ export function createNoteFile(ctx: Stage36) {
       throw error;
     }
     const sentKept = read === null || keepSent(mindId, options, saved.file.name, read);
-    return { status: "written" as const, saved, data, counts, word, sentKept };
+    return {
+      status: "written" as const,
+      saved,
+      data,
+      counts,
+      word,
+      sentKept,
+      commentsTell,
+      unnamedDocuments,
+    };
   };
 }
 
@@ -92,6 +104,7 @@ export function apiNoteExports(
         }
         const made = new Set<string>();
         const failures: NoteNotExported[] = [];
+        const told = createNotesTold();
         let written = 0;
         for (const [at, mindId] of mindIds.entries()) {
           if (state.stopped) break;
@@ -103,7 +116,7 @@ export function apiNoteExports(
             for (let depth = names.length; depth > 0; depth--) {
               made.add(join(root.path, ...names.slice(0, depth)));
             }
-            await writeNote(mindId, options, async (name, data) => ({
+            const note = await writeNote(mindId, options, async (name, data) => ({
               status: "saved",
               file: await outputs.save({
                 name,
@@ -115,6 +128,9 @@ export function apiNoteExports(
               }),
             }));
             written++;
+            if (note.status === "written") {
+              told.add(note, [...names, note.saved.file.name]);
+            }
             recordExport(options);
           } catch (error) {
             console.error(`export: Mind ${mindId} couldn't be written with the others`, error);
@@ -131,7 +147,8 @@ export function apiNoteExports(
           await rmdir(folder).catch(() => undefined);
         }
         if (written === 0) await rmdir(root.path).catch(() => undefined);
-        return { status: "saved", file: root, written, failures, stopped: state.stopped };
+        const { stopped } = state;
+        return { status: "saved", file: root, written, failures, stopped, ...told.result() };
       } finally {
         running.delete(exportId);
       }

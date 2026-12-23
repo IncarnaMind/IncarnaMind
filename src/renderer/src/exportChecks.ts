@@ -2,6 +2,7 @@ import type {
   ExportMindOptions,
   ExportPreferences,
   LeftFigures,
+  NotesExportTold,
   SentenceChecksExported,
   UnnamedSources,
 } from "../../core/api";
@@ -10,6 +11,7 @@ import { optionsFor } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
 import { listOf, unitsOf } from "../../shared/i18n/join";
 import type { Translate } from "../../shared/locations";
+import { nameInLine, quotedName } from "../../shared/naming";
 
 /** A Word file with choices of its own: a checked file with its check comments (#4170), or a clean copy. */
 export type WordVariant = "checked" | "clean";
@@ -207,6 +209,23 @@ export function leftFiguresLine(
     places: where,
     app,
   });
+}
+
+/** The same for the files of several Notes, each named: "Old figures are still in “Lease.docx” and …". */
+export function leftInFilesLine(
+  { figures, files }: NonNullable<NotesExportTold["leftFigures"]>,
+  t: Translate,
+  language: Language,
+): string {
+  const named = files.map((place) =>
+    quotedName([...place.slice(0, -1), nameInLine(place.at(-1) ?? "")].join(" › ")),
+  );
+  const params = { places: listOf(named, language), app: "Word" };
+  if (figures.length === 1) {
+    return t("export.leftFigures.one", { figures: figures.join(""), ...params });
+  }
+  // Which figure is in which file isn't said: naming them all would send the User to each file for each.
+  return t("export.notes.leftFigures", params);
 }
 
 /** The Saved line's part on the comments from an earlier check a Word file was written without. */
