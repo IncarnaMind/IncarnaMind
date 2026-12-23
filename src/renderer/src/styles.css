@@ -3902,12 +3902,27 @@
     }
     &[data-fit-r1="note-icon"],
     &[data-fit-r1="scope-short"] {
+      /* Never past what the Note's icon (24px) and the gap leave of the row: then the name's end
+         gives way too, and its start stays. */
+      .note-ask-scope-chip {
+        max-width: calc(100% - 30px);
+      }
+      .note-ask-scope-name {
+        flex-shrink: 1000;
+        min-width: min(4em, 100%);
+      }
+      .note-ask-scope-tail {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
       &:not([data-fit-r1-trim]) .note-ask-scope-chip {
         flex: none;
       }
       &[data-fit-r1-trim="scope"] .note-ask-scope-chip:not([data-scope-fixed]) {
         flex: 0 1 auto;
-        min-width: var(--note-ask-scope-min, 0px);
+        min-width: min(var(--note-ask-scope-min, 0px), 100% - 30px);
       }
       &[data-fit-r1-trim="quote"] .note-ask-input-quote:not(.note-ask-scope-chip) {
         flex: 0 1 auto;

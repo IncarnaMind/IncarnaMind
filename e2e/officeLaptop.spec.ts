@@ -9,9 +9,11 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
+  recordMeeting,
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  stopMeeting,
 } from "./app";
 import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
@@ -124,7 +126,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   // protects=at the width of a laptop at 125%, the source a result quotes and the checked file share
   // the window, with the card on neither the source nor its own sentence, and at 640 × 460 a file, a
-  // Note, their Check, a result and Settings are all in reach; fails_when=the sidebar keeps its room
+  // Note, their Check, a result, Settings and a recording are all in reach; fails_when=the sidebar keeps its room
   // beside the two, the card crosses into the source or over the sentence, the sidebar stays away
   // once the source closes, or a control is cut off; no_claim=zoom on top of the smallest window.
   test(`a source beside the checked draft, then the smallest window (${language})`, async () => {
@@ -176,6 +178,14 @@ for (const language of ["en", "zh-CN"] as const) {
       for (const control of ["note-check", "note-ask-input", "page-menu"]) {
         await expect(window.getByTestId(control).last()).toBeInViewport({ ratio: 1 });
       }
+
+      const recorder = await recordMeeting(window);
+      const chip = window.getByTestId("note-ask-scope-chip");
+      await expect(chip.getByTestId("note-ask-scope-remove")).toBeInViewport({ ratio: 1 });
+      const askBox = await box(window.getByTestId("note-ask-box"));
+      expect((await box(chip)).right).toBeLessThan(askBox.right);
+      await expect(recorder.getByTestId("meeting-foot-stop")).toBeInViewport({ ratio: 1 });
+      await stopMeeting(window);
     } finally {
       await app.close();
     }
