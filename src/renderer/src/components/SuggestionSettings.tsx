@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { SuggestionStatus } from "../../../core/api";
 import { core } from "../core";
 import { useT } from "../i18n";
+import { noModelSetUp } from "../noModelSetUp";
 import { useAppStore } from "../store";
 import { SettingsGroup, SettingsSection, SettingsSwitchRow } from "./settings/SettingsGroup";
 import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
@@ -11,7 +12,8 @@ import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
  * writes (#282), off by default, what it does, today's counts once there is
  * a suggestion (#2870), and why suggestions that are on can't be made now.
  * Turning it on asks for consent first when the chat model sends to a service
- * (the core asks, naming it).
+ * (the core asks, naming it). Hidden while no AI model is set up, as none can be
+ * added any more (#5068).
  */
 export function SuggestionSettings() {
   const t = useT();
@@ -34,7 +36,7 @@ export function SuggestionSettings() {
   useEffect(() => {
     if (on !== undefined && shown) void refresh();
   }, [on, shown, chatModel, readiness, refresh]);
-  if (on === undefined) return null;
+  if (on === undefined || noModelSetUp(readiness)) return null;
 
   const turn = async (next: boolean) => {
     if (await save({ user: { suggestWhileWriting: next } })) await refresh();

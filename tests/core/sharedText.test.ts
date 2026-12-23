@@ -178,7 +178,10 @@ async function ownAi(core: Core, checked: Document) {
       ).passages
         .map((each) => each.text)
         .join("\n"),
-    /** The result of the first sentence that `within` holds too, called supported by its words there. */
+    /**
+     * The result of the first sentence that `within` holds too, called supported by its words
+     * there, and once more when the report sends it back.
+     */
     checkedFrom: async (within: string, again: boolean) => {
       await core.askAgent({
         pairingId: pairing.id,
@@ -194,11 +197,13 @@ async function ownAi(core: Core, checked: Document) {
       const handle = within
         .slice(within.indexOf(sentence.text))
         .match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0];
-      await call("report_check", {
-        mindId: client.targetId,
-        task: task.task,
-        results: [{ n: sentence.n, verdict: "supported", cites: [handle] }],
-      });
+      const report = () =>
+        call("report_check", {
+          mindId: client.targetId,
+          task: task.task,
+          results: [{ n: sentence.n, verdict: "supported", cites: [handle] }],
+        });
+      if (JSON.stringify(await report()).includes("can’t support itself")) await report();
       await client.settled();
       return claimSpans(readMind(client), null).find(
         (each) => each.check.text === sentence.text && each.check.state !== "checking",
@@ -207,14 +212,20 @@ async function ownAi(core: Core, checked: Document) {
   };
 }
 
-const notFoundBeside = (left: Document, reason: "same-text" | "shared-text") => ({
-  state: "unsupported",
-  unsupported: { word: "not-found" },
-  excluded: [{ documentId: left.id, documentName: left.name, reason }],
+const citesItself = (
+  ...leftOut: readonly (readonly [Document, "same-text" | "shared-text"])[]
+) => ({
+  state: "not-checked",
+  reason: "cites-itself",
+  excluded: leftOut.map(([{ id, name }, reason]) => ({
+    documentId: id,
+    documentName: name,
+    reason,
+  })),
 });
 
 test.each(LANGUAGES)(
-  "a sentence an AI finds only in the file itself or the draft the User checked before is Not found and names the draft; counted, the same quote supports it (%s)",
+  "a sentence an AI finds only in the file itself or the draft the User checked before is Not checked, naming the draft; counted, the same quote supports it (%s)",
   async (language) => {
     const { core } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
     const pair = pairOf(language, DRAFT);
@@ -224,9 +235,9 @@ test.each(LANGUAGES)(
     const ai = await ownAi(core, draft);
     try {
       const inOld = await ai.passagesOf(old.id);
-      expect(await ai.checkedFrom(inOld, false)).toMatchObject(notFoundBeside(old, "shared-text"));
       const itsOwn = await ai.passagesOf(draft.id);
-      expect(await ai.checkedFrom(itsOwn, true)).toMatchObject(notFoundBeside(old, "shared-text"));
+      expect(await ai.checkedFrom(inOld, false)).toMatchObject(citesItself([old, "shared-text"]));
+      expect(await ai.checkedFrom(itsOwn, true)).toMatchObject(citesItself());
       await core.setCountedAsEvidence(old.id, true);
       expect(await ai.checkedFrom(inOld, true)).toMatchObject({
         state: "supported",
@@ -241,7 +252,7 @@ test.each(LANGUAGES)(
 );
 
 test.each(LANGUAGES)(
-  "a sentence an AI finds only in a draft with one clause changed is Not found and names it (%s)",
+  "a sentence an AI finds only in a draft with one clause changed is Not checked and names it (%s)",
   async (language) => {
     const { core } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
     const pair = pairOf(language, "a draft with one clause changed");
@@ -250,7 +261,7 @@ test.each(LANGUAGES)(
     const ai = await ownAi(core, draft);
     try {
       expect(await ai.checkedFrom(await ai.passagesOf(old.id), false)).toMatchObject(
-        notFoundBeside(old, "same-text"),
+        citesItself([old, "same-text"]),
       );
     } finally {
       await ai.close();

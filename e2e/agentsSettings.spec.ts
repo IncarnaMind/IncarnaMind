@@ -733,7 +733,7 @@ test("two broken connections: Repair all repairs both, and Disconnect all asks i
   }
 });
 
-// protects=the connect card's "Let it write notes and propose changes" starts ticked in Settings, as in first setup, so connecting without touching it gives a connection that may write, and unticking it gives one that may not (#3756); fails_when=the box starts unticked in Settings, or the connection's permission differs from the box; no_claim=a connection made before, which keeps the choice it was made with.
+// protects=the connect card's "Let it write and edit notes" starts ticked in Settings, as in first setup, so connecting without touching it gives a connection that may write, and unticking it gives one that may not (#3756); fails_when=the box starts unticked in Settings, or the connection's permission differs from the box; no_claim=a connection made before, which keeps the choice it was made with.
 test("connecting from Settings starts with writing ticked, and the box decides what the connection may do", async () => {
   await claudeCodeInHome(home);
   const { app, window } = await launchApp(dataDir, { home });

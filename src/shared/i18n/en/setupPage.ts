@@ -15,11 +15,11 @@ export const messages = {
   "setupPage.ai.consent.many":
     "{agents} can read all your Documents and notes. What you ask and what they read go to their AI models.",
   "setupPage.ai.consent.many.write":
-    "{agents} can read all your Documents and notes, write notes and propose changes. What you ask and what they read go to their AI models.",
+    "{agents} can read all your Documents and notes, and write and edit notes. What you ask and what they read go to their AI models.",
   "setupPage.ai.consent.one":
     "{agent} can read all your Documents and notes. What you ask and what it reads go to the AI model {agent} uses.",
   "setupPage.ai.consent.one.write":
-    "{agent} can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to the AI model {agent} uses.",
+    "{agent} can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to the AI model {agent} uses.",
   "setupPage.ai.details.metadata":
     "Listing sends each Folder’s name, internal id and place in the tree; each Document’s name, kind and internal id; each note’s name, internal id and last-change time (plus meeting start time); each Canvas’s title, internal id, version, last-change time, HTML and file sizes.",
   "setupPage.ai.details.reads.many":

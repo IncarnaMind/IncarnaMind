@@ -20,7 +20,7 @@ export const messages = {
   "agents.connectAll.reads.all":
     "{agents} 可以读取你的全部文档和笔记。你提的问题和它们读取的内容会发给各自使用的 AI 模型。",
   "agents.connectAll.reads.all.write":
-    "{agents} 可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它们读取的内容会发给各自使用的 AI 模型。",
+    "{agents} 可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它们读取的内容会发给各自使用的 AI 模型。",
   "agents.connectAll.reads.walled":
     "你提的问题和每个应用读取的内容会发给各自使用的 AI 模型。只在本文件夹内工作的文件夹只能单独共享。",
   "agents.connectAll.resultTitle": "AI 应用连接",
