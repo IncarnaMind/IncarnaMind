@@ -40,7 +40,7 @@ export const messages = {
     "IncarnaMind didn’t run this. It came from a chat or check that IncarnaMind is running, and those can only use the IncarnaMind tools they were given. Use those tools. If you opened this program yourself, close it and open it again once the chat or check has finished.",
   "agents.problem.invalid": "IncarnaMind couldn’t read that request.",
   "agents.problem.local-mode":
-    "Agents are paused: “Keep everything on this computer” is on. Turn it off in Settings → Privacy.",
+    "Agents are paused: “Keep everything on this computer” is on. Turn it off in Settings → AI.",
   "agents.problem.no-folders":
     "This agent can’t read any Documents yet. Choose its Folders in Settings → AI.",
   // An outside agent has a figure worked out by IncarnaMind (#3363).

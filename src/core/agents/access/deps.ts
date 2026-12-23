@@ -15,7 +15,7 @@ import type {
 } from "../../answers/checks/judgedOutside";
 import type { MindCheckUsage, OutsideCheck } from "../../answers/checks/mindCheck";
 import type { OnlyCheckApi } from "../../answers/checks/onlyScope";
-import type { ReferenceQuestionsApi } from "../../answers/checks/referenceQuestions";
+import type { DirectRefs, ReferenceQuestionsApi } from "../../answers/checks/referenceQuestions";
 import type { AnswerDocuments } from "../../answers/citations";
 import type { Citing } from "../../answers/citing";
 import type {
@@ -270,6 +270,7 @@ export interface AgentAccessDeps
     peek?: boolean,
     runKey?: string,
     apart?: string,
+    direct?: DirectRefs,
   ): Judged<CheckTask>;
   /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
   checkSheets?(

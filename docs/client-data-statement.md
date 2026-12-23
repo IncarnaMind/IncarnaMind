@@ -10,12 +10,16 @@ For a practice that uses IncarnaMind on client work: what to tell clients about 
 
 Paste the paragraphs under "For your engagement letter" and fill in the brackets.
 - **Before you send it**, open Settings › Privacy in the app: it lists every service that is on.
-- **Never promise "no training" on a provider's behalf.** Keep only the route line that applies. Some providers train on API data unless you opt out, so read your provider's terms. If you use "Use my ChatGPT plan", check OpenAI's terms for ChatGPT plan use.
+- **Never promise "no training" on a provider's behalf.** Keep only the route line that applies. Your AI program works under your own account with its provider: read the terms of that plan or key, and check the program's own privacy settings. Consumer plans may train on what they receive unless you opt out.
 - **Also good to know:**
   - Deleted items stay on your computer for 30 days.
   - Older versions of a quoted document are kept so Citations still open.
-  - Meeting recordings and saved web pages are kept in the app's data folder on your computer.
-  - If you turn on an optional search service (for example Cohere or Voyage), it receives search matches. If you turn on cloud search (hosted embeddings), the full text of your documents goes to that service.
+  - A meeting's audio is deleted 24 hours after the recording unless you keep it. The transcript and saved web pages stay in the app's data folder on your computer.
+  - An AI program you ask in a note reads text copies of the documents you shared with it, in a folder on your computer. They are removed after an hour without a request. The program also has tools of its own, so it can open other files if its settings let it.
+  - A record of what the AI program was sent and read stays in the data folder for 14 days.
+  - The AI program keeps its own copy of a conversation. Deleting it in IncarnaMind also deletes the copy Claude Code, Codex and OpenCode keep; for the others, delete it there.
+  - To keep an AI program to one client's documents, share only that client's Folder with it.
+  - If you turn on an optional search service (Cohere or Voyage AI), it receives search matches. If you turn on cloud search, the full text of your documents goes to that service. If you choose cloud transcription, that service receives the audio of your meetings.
   - A searchable text copy of each document is kept in the app's data folder.
   - After 30 days a deleted item leaves only a small record that it existed.
   - Usage data and crash reports are off unless you agree; test builds you were invited to may send usage data by default.
@@ -26,11 +30,11 @@ Paste the paragraphs under "For your engagement letter" and fill in the brackets
 
 **Where your documents are kept.** Your documents stay on our computers, in the folders where we keep them. IncarnaMind has no account and no server for your documents. By design, its maker never receives your documents or our questions about them.
 
-**What is sent, and to whom.** To answer a question or check our work, IncarnaMind sends only the parts the task needs to an AI model service we have chosen: [the provider, for example Anthropic]. That means the text we are asking about or checking, the matching passages of your documents with their names and pages, and the names of other documents it could search. If we turn on cloud search, the full text of your documents goes to that service. Nothing is sent to a service until we have chosen it in the application.
+**What is sent, and to whom.** To answer a question or check our work, IncarnaMind works with an AI program on our computers: [the program, for example Claude Code]. That program sends what we ask, the text we are checking and what it reads in your documents to its AI model service: [the provider, for example Anthropic]. It can read any document we have shared with it, and may read a whole one. Nothing is sent until we have connected the program. [If we use cloud search or cloud transcription:] [the service] also receives [the full text of your documents / the audio of our meetings].
 
 **Training and retention.** IncarnaMind never trains on your documents. What a model service keeps, and whether it trains on what it receives, depends on how we use it. [Keep the line that applies.]
-- [With our own API key:] [the provider]'s API terms apply: [the provider's data terms, or "see [the provider]'s API terms"].
-- [With a ChatGPT plan:] OpenAI's terms for use through a ChatGPT plan apply.
-- [With "Keep everything on this computer" on and a model running on our own computers:] your documents and our questions are not sent to any AI model service.
+- [With an API key:] [the provider]'s API terms apply: [the provider's data terms, or "see [the provider]'s API terms"].
+- [With a plan, for example Claude or ChatGPT:] [the provider]'s terms for that plan apply.
+- [With an AI program that uses a model on our own computers, for example OpenCode:] your documents and our questions are not sent to any AI model service.
 
 **Your choice.** If you would rather your documents were not sent to any model service, tell us. We will check our work with a model that runs on our own computers, or without AI.

@@ -28,9 +28,9 @@ sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
 The setting lasts until you restart the computer. To keep it after that, put `kernel.apparmor_restrict_unprivileged_userns=0` in a file in `/etc/sysctl.d/`.
 
-## Code on whole files and Skill scripts
+## Code on whole files
 
-When the assistant analyses whole files (Python or a shell command on copies of your Documents) or runs a Skill's script, the code runs in a second sandbox, the operating system's own: bubblewrap. It needs three packages:
+When a check or your AI works figures out over whole files, the code runs on copies of them in a second sandbox, the operating system's own: bubblewrap. It needs three packages:
 
 ```sh
 sudo apt install bubblewrap socat ripgrep      # Debian, Ubuntu

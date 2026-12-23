@@ -107,6 +107,20 @@ describe("words typed and not sent", () => {
     expect(boxes()).toEqual({});
   });
 
+  // protects=letters typed in one window stay while a second one is open; fails_when=the second window writes back the words it hears of, which arrive after the first has typed on
+  test("typed in one window are never written back by another", async () => {
+    const { boxes, home } = await start();
+    const written = vi.spyOn(store, "setItem");
+    kept.set("incarnamind.unsent.note.here", JSON.stringify("Summarize"));
+    told?.({ key: "incarnamind.unsent.note.here", storageArea: localStorage });
+    kept.set("incarnamind.unsent.home", JSON.stringify({ words: "When", scope: null }));
+    told?.({ key: "incarnamind.unsent.home", storageArea: localStorage });
+    expect(boxes()).toEqual({ here: "Summarize" });
+    expect(home().askWords).toBe("When");
+    expect(written).not.toHaveBeenCalled();
+    written.mockRestore();
+  });
+
   // protects=the log never holds what the User typed (#1732); fails_when=a store that is full or doesn't read is logged with its text or its Note
   test("are never in the log", async () => {
     kept.set("incarnamind.unsent.note.here", "Which tide");

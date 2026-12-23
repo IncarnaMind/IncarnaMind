@@ -746,7 +746,7 @@ describe("closest-places end-to-end through core (#4854)", () => {
 
     // Privacy doc and EN/ZH consent strings cover closest places.
     const privacyMd = await readFile(resolve(__dirname, "../../docs/privacy.md"), "utf8");
-    expect(privacyMd).toContain("up to five of them as data");
+    expect(privacyMd).toContain("Up to five close places in your files");
     expect(privacyMd).toContain("240 characters");
 
     const noteReqKeys = Object.keys(enConsent).filter((k) =>

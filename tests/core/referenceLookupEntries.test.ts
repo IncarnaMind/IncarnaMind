@@ -8,9 +8,13 @@
  */
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import type { ReferenceAsk } from "../../src/core/answers/checks/referenceEntries";
+import {
+  numberedAsks,
+  type ReferenceAsk,
+  referenceOfferIn,
+} from "../../src/core/answers/checks/referenceEntries";
 import { referenceQuestionsOf } from "../../src/core/answers/checks/referenceQuestions";
-import { MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core/api";
 import {
   type ReferenceAnswers,
   readReferenceAnswers,
@@ -262,16 +266,20 @@ describe("the reference check sends what the model named an entry (#4382)", () =
     );
   });
 
-  // protects=an entry over two paragraphs, asked about for the lookup alone, is shown to the model with both, as the lookup would send them, and sent once the model names it; fails_when=the model is shown its first paragraph alone, or the entry isn't sent
-  test("an entry over two paragraphs is shown whole", async () => {
-    const first = "Cole, M. (2019). Widgets and the tide. In: Maritime Studies. Berlin:";
-    const { asked, lookedUp } = await checkFile(
-      ["# Harbour report", ...PROSE, "## References", first, "Springer,"],
-      reader,
-      { lookUp: true },
-    );
-    expect(asked).toEqual([`${first} Springer,`]);
-    expect(lookedUp).toHaveLength(1);
+  // protects=an entry over two paragraphs, asked about for the lookup alone, is asked about by each of them, and sent with those the model named: a sentence after it doesn't go out with it, nor keep it back; fails_when=the two are asked about as one, the entry isn't sent, or a paragraph the model didn't name is
+  test("an entry over two paragraphs is asked about by each and sent as far as it is named", async () => {
+    const lines = [
+      "Cole, M. (2019). Widgets and the tide. In: Maritime Studies. Berlin:",
+      "Springer,",
+    ];
+    const file = ["# Harbour report", ...PROSE, "## References", ...lines];
+    const whole = await checkFile(file, every, { lookUp: true });
+    expect(whole.asked).toEqual(lines);
+    expect(whole.toSend).toEqual([lines.join(" ")]);
+    expect(whole.lookedUp).toHaveLength(1);
+    const first = await checkFile(file, reader, { lookUp: true });
+    expect(first.toSend).toEqual([lines[0]]);
+    expect(first.sent.filter((request) => request.includes("Springer"))).toEqual([]);
   }, 60_000);
 
   // protects=an answer naming a number no line was asked by is no answer: the shape decides for that page, so real entries are still looked up, and none is left out of the sentence check on it; fails_when=a stray number makes every entry count as a sentence
@@ -292,20 +300,35 @@ describe("the reference check sends what the model named an entry (#4382)", () =
 
   /**
    * A file's list kept in a Y document, and its reference questions as a check's report answers
-   * them, for an answer to land after the list was edited, or after an earlier one.
+   * them from an AI's own app, for an answer to land after the list was edited, or after an earlier
+   * one.
    */
   function answering(lines: readonly string[]) {
     const doc = new Y.Doc();
     let blocks = listOf("References", lines);
     const questions = referenceQuestionsOf(
-      { editSettings: (_mindId, change) => change(doc.getMap(MIND_SETTINGS_FIELD)) },
+      {
+        edit: (_mindId, change) => change(doc.getXmlFragment(MIND_CONTENT_FIELD)),
+        editSettings: (_mindId, change) => change(doc.getMap(MIND_SETTINGS_FIELD)),
+      },
       () => ({ lines: [], proposal: referenceProposalOf(blocks), skipped: new Set<string>() }),
       () => "",
     );
     return {
-      asks: (): ReferenceAsk[] => questions.lookupAsks("mind", new Set()),
-      answer: (asks: readonly ReferenceAsk[], answer: unknown) =>
-        questions.answerLookup("mind", asks, answer),
+      asks(): ReferenceAsk[] {
+        const open = blocks.map(({ id }) => ({ blockId: id }));
+        const offered = referenceOfferIn(
+          referenceProposalOf(blocks),
+          undefined,
+          open,
+          new Set(open),
+          ({ blockId }) => blockId,
+        );
+        return numberedAsks(offered?.offer ?? []);
+      },
+      answer: (asks: readonly ReferenceAsk[], answer: unknown) => {
+        questions.answerDirect("mind", asks, answer);
+      },
       edit(id: string, text: string) {
         blocks = blocks.map((block) => (block.id === id ? { ...block, text } : block));
       },
@@ -320,9 +343,9 @@ describe("the reference check sends what the model named an entry (#4382)", () =
   test("an answer about an edited entry still names the entry beside it", () => {
     const list = answering(WRAPPED);
     const asks = list.asks();
-    expect(asks.map(({ text }) => text)).toEqual([`${WRAPPED[0]} ${WRAPPED[1]}`, WRAPPED[2]]);
+    expect(asks.map(({ text }) => text)).toEqual(WRAPPED);
     list.edit("1", "team note: the crew should advance departure.");
-    list.answer(asks, [1, 2]);
+    list.answer(asks, [1, 2, 3]);
     expect(list.sent()).toContain("2");
   });
 
