@@ -1506,6 +1506,8 @@ export interface CoreAdapters {
    * side (#3946, #4232). Defaults to 15 minutes; tests shorten it.
    */
   ownAiCheckMs?: number;
+  /** The most programs all checks on the User's own AI run at once (#5036). Defaults to 8. */
+  checkProgramsAtOnce?: number;
   /** Test-only: shorten `CHECK_WAIT_MS` before `check_this_note` returns `running` (#4138). */
   agentCheckWaitMs?: number;
   /** Where each decision model host's requests go (#1907). Defaults to the hosts'; tests use a local fake. */
