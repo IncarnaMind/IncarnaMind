@@ -32,4 +32,6 @@ export const messages = {
   "unreadPlaces.word": "核对没有读取这个文件中的以下内容：{places}。",
   "unreadPlaces.word.pictures": "核对没有查看这个文件中的 {count} 张大图。",
   "unreadPlaces.word.pictures.one": "核对没有查看这个文件中的 1 张大图。",
+  "unreadPlaces.word.sentences": "这个文件中有 {count} 句未核对。",
+  "unreadPlaces.word.sentences.one": "这个文件中有 1 句未核对。",
 } satisfies Record<keyof typeof english, string>;

@@ -45,8 +45,8 @@ export const messages = {
   "checkRecord.origin.ai": "AI 生成的文字",
   "checkRecord.origin.other": "他人的文字",
   "checkRecord.readsTheSame": "文件现在的版本内容相同，SHA-256",
-  "checkRecord.result.kept": "{result}（你保留了原句）",
-  "checkRecord.origin.user": "你写的文字",
+  "checkRecord.result.kept": "{result}（作者保留了原句）",
+  "checkRecord.origin.user": "作者自己的文字",
   "checkRecord.person": "{name} · {time}",
   "checkRecord.person.changed": "{name} · {time} · 核对后已改动",
   "checkRecord.personNote":

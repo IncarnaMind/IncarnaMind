@@ -8,6 +8,7 @@ export const messages = {
   "export.notes.failed.one": "1 note couldn’t be exported",
   "export.notes.failed.other": "{count} notes couldn’t be exported",
   "export.notes.folderName": "Notes {date}",
+  "export.notes.leftFigures": "Old figures are still in {places}. Change them in {app}.",
   "export.notes.menu.one": "Export 1 note…",
   "export.notes.menu.other": "Export {count} notes…",
   "export.notes.none": "No note was exported",
@@ -15,6 +16,9 @@ export const messages = {
   "export.notes.start": "Export",
   "export.notes.stop": "Stop",
   "export.notes.stopped": "Stopped after {done} of {count}.",
+  "export.notes.tells.many": "Check comments name {count} of your Documents",
+  "export.notes.tells.names": "Check comments name {names}",
+  "export.notes.tells.quotes": "Check comments quote your Documents",
   "export.notes.title.one": "Export 1 note",
   "export.notes.title.other": "Export {count} notes",
 } as const satisfies Record<string, string>;

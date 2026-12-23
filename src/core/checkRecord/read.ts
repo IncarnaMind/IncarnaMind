@@ -95,6 +95,7 @@ import { markReadSet } from "./markReadSet";
 import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
 import { gateReplacedQuotes } from "./replacedWall";
 import { shownWorkedOut, soleSentenceSays } from "./says";
+import { tableLinesOf } from "./tableLine";
 import { createPlaceCounter, type UnlistedPlaces, unlistedCounts } from "./unlistedPlaces";
 import {
   candidatesOfPart,
@@ -134,6 +135,8 @@ export interface RecordDocument {
 
 interface RecordItemFields {
   text: string;
+  /** What its file lists in place of `text`: a table's row, or a cell under its row and column. */
+  line?: string;
   origin: TextOrigin;
   says: string | null;
   /** Null when no Document backs it: an unsupported sentence. */
@@ -227,6 +230,7 @@ export type CitationItem =
       kind: "citation";
       result: "gone";
       text: "";
+      line?: never;
       origin: null;
       says: null;
       evidence: null;
@@ -528,6 +532,7 @@ export function readRecord(sources: RecordSources): {
       check: citationState(attributes, documents, sources.kept).check,
     }));
   const checked = checkedSentences(fragment);
+  const lineOf = tableLinesOf(fragment.doc ? verificationOf(fragment.doc) : null);
   for (const {
     element,
     from,
@@ -569,8 +574,7 @@ export function readRecord(sources: RecordSources): {
       continue;
     }
     const origin =
-      blockOrigin(fragment, topOf(fragment, element)) ??
-      (holdsAiText(element, from, to) ? "ai" : "user");
+      blockOrigin(fragment, element) ?? (holdsAiText(element, from, to) ? "ai" : "user");
     const checked = {
       model: model(check.providerId, check.modelId, check.agent),
       at: check.checkedAt === "" ? null : check.checkedAt,
@@ -781,6 +785,7 @@ export function readRecord(sources: RecordSources): {
     sentences.push({
       kind: "sentence",
       text: recordSentence(said),
+      ...lineOf(element, recordSentence(said), check.judgedWith?.file !== undefined || undefined),
       result,
       ...(verdictWord && { verdictWord }),
       ...(kept && { kept: true as const }),
@@ -975,9 +980,21 @@ export function readRecord(sources: RecordSources): {
   for (const child of fragment.toArray()) {
     if (!(child instanceof Y.XmlElement) || child.nodeName === QUESTION_BLOCK) continue;
     if (isProposed(child)) continue;
-    const origin = blockOrigin(fragment, child);
+    const originOf = (note: Footnote) =>
+      blockOrigin(fragment, signedOff.get(idOf.get(note) ?? "")?.element ?? child);
+    const lineOfNote = (note: Footnote, text: string) =>
+      lineOf(signedOff.get(idOf.get(note) ?? "")?.element, text);
     for (const group of groupsOf(readBlock(child, readOptions))) {
-      citations.push(...citationsIn(group, { attributesOf, origin, sources, gate, signOffOf }));
+      citations.push(
+        ...citationsIn(group, {
+          attributesOf,
+          originOf,
+          lineOf: lineOfNote,
+          sources,
+          gate,
+          signOffOf,
+        }),
+      );
     }
   }
   const inlineIds = new Set(idOf.values());
@@ -987,6 +1004,7 @@ export function readRecord(sources: RecordSources): {
     citations.push({
       kind: "citation",
       text: recordSentence(sentence),
+      ...lineOf(element, recordSentence(sentence)),
       result: citationState(citation, sources.documents, sources.kept).check,
       origin: blockOrigin(fragment, element) ?? "user",
       says,
@@ -1031,18 +1049,21 @@ function citationsIn(
   group: readonly Inline[],
   context: {
     attributesOf: ReadonlyMap<Footnote, Partial<CitationAttributes>>;
-    origin: TextOrigin | null;
+    originOf(note: Footnote): TextOrigin | null;
+    lineOf(note: Footnote, text: string): { line?: string };
     sources: RecordSources;
     gate: WallGate;
     signOffOf(note: Footnote): SignOffNow | null;
   },
 ): CitationItem[] {
-  const { attributesOf, origin, sources, gate, signOffOf } = context;
+  const { attributesOf, originOf, lineOf, sources, gate, signOffOf } = context;
   let plain = "";
   const aiAt: boolean[] = [];
   const placed: {
     offset: number;
+    note: Footnote;
     attributes: Partial<CitationAttributes>;
+    origin: TextOrigin | null;
     signOff: SignOffNow | null;
   }[] = [];
   const add = (text: string, ai: boolean) => {
@@ -1060,20 +1081,28 @@ function citationsIn(
     } else if (inline.kind === "citation") {
       const attributes = attributesOf.get(inline.footnote);
       if (attributes)
-        placed.push({ offset: aiAt.length, attributes, signOff: signOffOf(inline.footnote) });
+        placed.push({
+          offset: aiAt.length,
+          note: inline.footnote,
+          attributes,
+          origin: originOf(inline.footnote),
+          signOff: signOffOf(inline.footnote),
+        });
       add(INLINE_NODE, false);
     } else if (inline.kind === "break") {
       add("\n", false);
     }
   }
   const spans = sentenceSpans(plain);
-  return placed.map(({ offset, attributes, signOff }): CitationItem => {
+  return placed.map(({ offset, note, attributes, origin, signOff }): CitationItem => {
     const span = spans.find((each) => each.from <= offset && offset < each.to) ??
       spans.filter((each) => each.from <= offset).at(-1) ?? { from: 0, to: aiAt.length };
     const { says, evidence } = citationRecordFields(attributes, sources, gate);
+    const text = comparableSentence(wordsAt(plain, span));
     return {
       kind: "citation",
-      text: comparableSentence(wordsAt(plain, span)),
+      text,
+      ...lineOf(note, text),
       result: citationState(attributes, sources.documents, sources.kept).check,
       origin: origin ?? (aiAt.slice(span.from, span.to).some(Boolean) ? "ai" : "user"),
       says,

@@ -82,10 +82,13 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await pointAndClick(window, docx);
   const comments = result.getByTestId("export-comments");
   await expect(comments).toHaveText("1 check comment");
-  // The last part before Change on the saved line, with the note's check state below it.
+  const tells = result.getByTestId("export-tells");
+  await expect(tells).toHaveText("Check comments name “Tides”");
+  await capture(window, "export-note-tells");
+  // The last parts before Change on the saved line, with the note's check state below it.
   await expect(
     result.getByTestId("export-done").locator(":scope > div > span").first(),
-  ).toContainText(/1 check comment\s*·\s*Change$/);
+  ).toContainText(/1 check comment\s*·\s*Check comments name “Tides”\s*·\s*Change$/);
   await expect(result.getByTestId("export-unchecked")).toHaveText("1 needs a look");
   await expect(result.getByTestId("export-tracked")).toHaveCount(0);
   await expect(result.getByTestId("export-unmarked")).toHaveCount(0);
@@ -102,6 +105,7 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await expect(result.getByTestId("export-unmarked")).toHaveText(
     "1 Contradicted sentence went out unmarked · Export options…",
   );
+  await expect(tells).toHaveCount(0);
   expect((await saved()).has("word/comments.xml")).toBe(false);
   expect(await readdir(out)).toEqual(["Memo.docx"]);
   await pointAndClick(window, window.getByTestId("undo-action"));
@@ -110,6 +114,7 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
 
   await setLanguage(window, "zh-CN");
   await expect(comments).toHaveText("1 条核对批注");
+  await expect(tells).toHaveText("核对批注写有文档名“Tides”");
   await openMenu();
   await expect(docx).toContainText("附带核对批注");
   await expect(pdf).toContainText("不标记核对发现的问题");
