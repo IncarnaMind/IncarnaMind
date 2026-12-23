@@ -2,14 +2,7 @@
  * Fallback `not-checked` reasons when an outside verdict has no confirmed in-scope quote (#4346).
  */
 import { unsureStretches, unsureWordsDetail } from "../../../shared/unsureWords";
-import type {
-  CheckedVersion,
-  Citation,
-  ClaimCheckFailure,
-  ClaimCheckResult,
-  EvidenceExclusion,
-  LeftOutDocument,
-} from "../../api";
+import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } from "../../api";
 import type { CantCheckCites } from "./claimFailureTypes";
 import type { JudgedSentence, JudgedVerdict } from "./judgedOutside";
 
@@ -43,54 +36,6 @@ export function inScopeCiteOf(
   return (citation) =>
     inNoteScope(citation.documentId) ||
     (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
-}
-
-const RESTS_ON_QUOTES: ReadonlySet<JudgedVerdict> = new Set([
-  "supported",
-  "contradicted",
-  "overstated",
-  "partly-supported",
-]);
-
-/** What says a sentence only because it is, or shares, the text being checked. */
-const SAYS_IT_AGAIN: ReadonlySet<EvidenceExclusion | undefined> = new Set([
-  "checked-document",
-  "same-text",
-  "shared-text",
-]);
-
-/**
- * A verdict whose quotes are all from the document being checked, its copies, or files the User
- * checked before that share its text (#5011): they don't count, so its sentence is Not found and
- * names those files.
- */
-export function withoutSharedText(
-  item: JudgedSentence,
-  inScopeCite: (citation: Citation) => boolean,
-  excluded: ReadonlyMap<string, EvidenceExclusion>,
-): { item: JudgedSentence; leftOut: LeftOutDocument[] } {
-  if (item.worked || !RESTS_ON_QUOTES.has(item.verdict)) return { item, leftOut: [] };
-  const { unsureQuotes = [], noTextQuotes = [] } = item.cantCheckCites ?? {};
-  const cited = [...item.evidence, ...unsureQuotes, ...noTextQuotes];
-  if (
-    cited.some(inScopeCite) ||
-    !cited.some(({ documentId }) => SAYS_IT_AGAIN.has(excluded.get(documentId)))
-  )
-    return { item, leftOut: [] };
-  const leftOut = [
-    ...new Map(
-      cited.flatMap(({ documentId, documentName }): [string, LeftOutDocument][] => {
-        const reason = excluded.get(documentId);
-        return reason === "same-text" || reason === "shared-text"
-          ? [[documentId, { documentId, documentName, reason }]]
-          : [];
-      }),
-    ).values(),
-  ];
-  return {
-    item: { n: item.n, verdict: "not-found", explanation: null, evidence: [] },
-    leftOut,
-  };
 }
 
 export function evidenceFallbackFor(

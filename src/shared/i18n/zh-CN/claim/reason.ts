@@ -14,6 +14,7 @@ export const messages = {
     "{detail} 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
   "claim.reason.beyond-reach.unnamed":
     "你的 AI 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
+  "claim.reason.cites-itself": "你的 AI 把正在核对的文字当成了它自己的依据。请重新核对。",
   "claim.reason.consent-revoked": "未核对：你关闭了向此服务发送内容。",
   "claim.reason.consent-widened": "核对现在发送的内容比你当初允许的更多",
   "claim.reason.cost-cap": "核对这句话可能超出你设置的每月上限。",

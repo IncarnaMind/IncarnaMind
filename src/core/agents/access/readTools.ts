@@ -27,7 +27,7 @@ export function createReadTools(
   readStateMod: ReturnType<typeof createReadState>,
 ) {
   const { call, currentPartBound, deps, pairingId, phraseSearch, readPart, t } = base;
-  const { scopeOf } = scopeMod;
+  const { readScopeOf } = scopeMod;
   const { repeatedOf } = readStateMod;
   /**
    * The Passages a Document holds past `last` now, read in batches while what they show, without
@@ -129,7 +129,7 @@ export function createReadTools(
     readParts(input) {
       const limit = currentPartBound();
       return call("read_passages", "", [READ_DOCUMENTS], async (pairing) => {
-        const reach = new Set(scopeOf(pairing, undefined));
+        const reach = new Set(readScopeOf(pairing, undefined));
         const { result, passages, folder, disclosedDocumentIds, reads, declared, chosen } =
           await readPart(pairing, reach, input, limit);
         const named = summarizeNoteRead(

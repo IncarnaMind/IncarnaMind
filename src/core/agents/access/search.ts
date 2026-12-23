@@ -27,9 +27,9 @@ export function createAccessSearch(
   scopeMod: ReturnType<typeof createAccessScope>,
   readStateMod: ReturnType<typeof createReadState>,
 ): Pick<AgentAccess, "search"> & ThisType<AgentAccess> {
-  const { asResult, call, deps, fitWhile, pairingId, t } = base;
+  const { asResult, call, checkedItem, deps, fitWhile, pairingId, t } = base;
   const { notShared } = callFormatMod;
-  const { defaultSearchScope, partialFor, scopeOf, searchScopeOf, unreadLine, unreadOf } = scopeMod;
+  const { defaultSearchScope, partialFor, searchScopeOf, unreadLine, unreadOf } = scopeMod;
   const { repeatedOf } = readStateMod;
   return {
     search(input) {
@@ -51,6 +51,7 @@ export function createAccessSearch(
         const noteDefault = defaultSearchScope(activePairing, input?.folderIds);
         let allOpenCount =
           noteDefault === null &&
+          checkedItem.leftOut().size === 0 &&
           sharesAll(activePairing) &&
           (input?.folderIds === undefined || input.folderIds.length === 0) &&
           deps.allOpenDocumentCount
@@ -58,7 +59,7 @@ export function createAccessSearch(
             : null;
         let documentIds: string[] = [];
         if (allOpenCount === null) {
-          documentIds = noteDefault ?? scopeOf(activePairing, input?.folderIds);
+          documentIds = noteDefault ?? searchScopeOf(activePairing, input?.folderIds);
           const refresh = deps.refreshLiveTranscripts(documentIds);
           if (refresh) {
             await refresh;

@@ -17,7 +17,7 @@ export type ReportCiteOutcome =
   | { kind: "document-removed" }
   | { kind: "changed"; document: string | null; documentId: string | null }
   | { kind: "unknown" }
-  | { kind: "not-found" };
+  | { kind: "not-found"; document?: string | null; documentId?: string | null };
 
 export interface LiveHandleLookup {
   readonly status: "found" | "cant-check" | "not-found" | "changed" | "unknown";
@@ -57,7 +57,9 @@ export function outcomeFromLiveHandle(
     }
     return { kind: "not-found" };
   }
-  if (resolved.status === "not-found") return { kind: "not-found" };
+  if (resolved.status === "not-found") {
+    return { kind: "not-found", document: resolved.document, documentId: resolved.documentId };
+  }
   // A deleted Document was once in scope for this handle; a live unshared Document stays unknown.
   const place = inspectDeletedPlace();
   if (place && !liveDocIds.has(place.documentId)) return { kind: "document-removed" };
@@ -84,14 +86,17 @@ export function outcomeFromKeptToken(
       ? { kind: "not-found" }
       : { kind: "document-removed" };
   }
-  if (!usableInScope || notCited) return { kind: "not-found" };
+  const { documentId } = kept;
+  // One no longer shared goes by the name the AI was given with the Citation, never a newer one.
+  const documentName = (usableInScope ? liveDoc.name : null) ?? kept.documentName;
+  const notFound: ReportCiteOutcome = { kind: "not-found", document: documentName, documentId };
+  if (!usableInScope || notCited) return notFound;
   const now = recheck(kept);
   const found = foundCitationNow(kept, now);
   if (found) return { kind: "found", citation: found };
   if (now.check === "cant-check" && now.checkReason === "document-removed") {
     return { kind: "document-removed" };
   }
-  const documentName = liveDoc.name ?? kept.documentName;
   const cantCheck = cantCheckCitationNow(kept, now, documentName);
   if (cantCheck) {
     return cantCheck.checkReason === "unsure-word"
@@ -99,10 +104,20 @@ export function outcomeFromKeptToken(
       : { kind: "no-text", citation: cantCheck };
   }
   if (now.contentHash !== null && now.contentHash !== kept.contentHash) {
-    return { kind: "changed", document: documentName, documentId: kept.documentId };
+    return { kind: "changed", document: documentName, documentId };
   }
-  return { kind: "not-found" };
+  return notFound;
 }
+
+/** The Documents of quotes that weren't kept: changed since, or not found where they were cited. */
+export const droppedCitesOf = (
+  outcomes: readonly ReportCiteOutcome[],
+): NonNullable<JudgedSentence["dropped"]> =>
+  outcomes.flatMap((each) =>
+    (each.kind === "changed" || each.kind === "not-found") && each.documentId
+      ? [{ documentId: each.documentId, documentName: each.document ?? "" }]
+      : [],
+  );
 
 function unresolvedRetryProblem(list: readonly ReportCiteOutcome[], includeUnknown = true) {
   const changedDocs = [

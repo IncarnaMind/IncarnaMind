@@ -57,6 +57,8 @@ export type ClaimCheckFailure =
   | "readings-unsettled"
   /** IncarnaMind could not keep the evidence for this sentence (#3961). */
   | "evidence-unkept"
+  /** The User's own AI twice cited the text being checked, or a draft of it, for the sentence (#5070). */
+  | "cites-itself"
   /** A figure's equal number that the quoted table gives in another row's or column's cell. */
   | "other-cell"
   | "library-unsettled"

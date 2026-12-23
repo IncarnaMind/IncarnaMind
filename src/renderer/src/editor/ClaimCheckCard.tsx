@@ -2538,6 +2538,8 @@ export function ClaimCard({
       {signOffWords(signs[0], t, language)}
     </p>
   );
+  const leftOutIsNews =
+    state === "unsupported" || (state === "not-checked" && shown.reason === "cites-itself");
   const excludedLines = check.excluded.map((left) => {
     const document = documents.find((each) => each.id === left.documentId);
     const name = left.documentName || document?.name || "";
@@ -2553,10 +2555,7 @@ export function ClaimCard({
       );
     }
     // The file being checked says every sentence of it: only where nothing else did is it news.
-    if (
-      (left.reason === "checked-document" || left.reason === "same-text") &&
-      state === "unsupported"
-    ) {
+    if ((left.reason === "checked-document" || left.reason === "same-text") && leftOutIsNews) {
       if (left.documentId === verified) return null;
       return (
         <p key={left.documentId} data-testid="claim-left-out" className="citation-card-note">
@@ -2571,7 +2570,7 @@ export function ClaimCard({
         </p>
       );
     }
-    if (left.reason === "shared-text" && state !== "unsupported") return null;
+    if (left.reason === "shared-text" && !leftOutIsNews) return null;
     return (
       (left.reason === "own-file" || left.reason === "shared-text") &&
       document && (
