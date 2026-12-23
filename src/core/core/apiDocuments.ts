@@ -192,9 +192,10 @@ export function apiDocuments(
         assertReviewUnchanged(input, documents.get(input.documentId));
       }
       const updated = documents.setSpeakers(input.documentId, input.speakers);
-      nameSpeakersInNotes({ content, meetings, log: adapters.log ?? silentLogger }, updated);
+      const log = adapters.log ?? silentLogger;
+      const inNotes = nameSpeakersInNotes({ content, meetings, log }, updated);
       events.emit("documents.speakersChanged", [updated]);
-      return updated;
+      return inNotes ? updated : { ...updated, notesUnnamed: true as const };
     },
     deleteDocument: async (id) => removeDocuments(deletable([id])),
     deleteDocuments: async (ids) => removeDocuments(deletable(ids)),

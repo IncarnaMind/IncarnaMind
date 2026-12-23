@@ -36,11 +36,14 @@ export function versionsRead(
 export function createSearchedTranscripts(transcriptsOf: (mindId: string) => CheckedVersion[]) {
   const byTask = new Map<string, readonly CheckedVersion[]>();
   return {
-    searched(mindId: string, task: string, documentIds: ReadonlySet<string>) {
+    /** Reads the versions before the search, which may see a Transcript change; kept once it was used. */
+    searching(mindId: string, task: string, documentIds: ReadonlySet<string>): () => void {
       const transcripts = transcriptsOf(mindId).filter((each) => documentIds.has(each.documentId));
-      if (transcripts.length === 0) return;
-      byTask.set(task, transcripts);
-      capMap(byTask, TASKS_KEPT);
+      return () => {
+        if (transcripts.length === 0) return;
+        byTask.set(task, transcripts);
+        capMap(byTask, TASKS_KEPT);
+      };
     },
     /** The results of a report, each with what was searched for it that hasn't changed since. */
     withSearched(

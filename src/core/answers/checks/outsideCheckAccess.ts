@@ -37,7 +37,7 @@ export function outsideCheckAccess(
     checkSheets: (...args: Parameters<OutsideChecks["checkSheetsOutside"]>) =>
       checks.checkSheetsOutside(...args),
     sheetDelivery: checks.sheetDeliveryOutside,
-    passagesGiven: transcripts.searched,
+    searching: transcripts.searching,
     landJudged: (...args: Parameters<OutsideChecks["landJudgedOutside"]>) => {
       const [mindId, documentIds, agent, task, judged, ...rest] = args;
       const withSearched = transcripts.withSearched(mindId, task, judged);

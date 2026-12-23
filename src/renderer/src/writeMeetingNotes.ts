@@ -8,6 +8,7 @@ import { currentTabOf } from "./layoutSlice";
 import { letGoOfUndoneFill } from "./meetingFillSteps";
 import {
   type CallStop,
+  notesAgentIdOf,
   pendingTemplateOf,
   pendingTemplateVersion,
   setPendingTemplate,
@@ -235,7 +236,7 @@ export async function retryMeetingNotes(
       (key, params) => translate(language, key, params),
       pending,
     );
-    const agentId = current.fill?.agentId ?? null;
+    const agentId = notesAgentIdOf(current);
     void writeMeetingNotes(current, words, agentId, { templateId: pending })
       .then((went) => {
         if (!went && agentId) setTemplateProblem(meetingId, { kind: "agent-unavailable", agentId });

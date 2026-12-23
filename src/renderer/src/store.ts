@@ -110,6 +110,7 @@ import { useNotices } from "./notices";
 import type { ObjectRef } from "./objects";
 import { useRequests } from "./requests";
 import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
+import { saveSpeakers } from "./speakersInNotes";
 import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
@@ -1721,7 +1722,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           const was = get().documents.find((each) => each.id === documentId)?.speakers ?? null;
           if (!guard) shown(to);
           try {
-            const document = await core.setTranscriptSpeakers({
+            const document = await saveSpeakers({
               documentId,
               speakers: to ?? { labels: {}, lines: {} },
               ...guard,

@@ -72,7 +72,7 @@ describe("a sentence of a meeting's notes that was found nowhere (#5036)", () =>
     }
   });
 
-  // protects=a Transcript is named only where it was searched for the task and is still as it was then (#5036); fails_when=a sentence judged without a search, one of another Note, or one whose Transcript was out of the check's scope or changed since says the Transcript was searched
+  // protects=a Transcript is named only where it was searched for the task and is still as it was then (#5036); fails_when=a sentence judged without a search, one of another Note, or one whose Transcript was out of the check's scope or changed during the search or since says the Transcript was searched
   test("names no Transcript that wasn't searched for it", () => {
     let hash = "v1";
     const now: Record<string, () => CheckedVersion[]> = {
@@ -84,14 +84,19 @@ describe("a sentence of a meeting's notes that was found nowhere (#5036)", () =>
     const named = (mindId: string, task: string) =>
       held.withSearched(mindId, task, judged)[0]?.transcripts;
 
-    held.searched("call", "in-scope", new Set(["offer", "transcript"]));
-    held.searched("call", "out-of-scope", new Set(["offer"]));
-    held.searched("plain", "no-call", new Set(["offer"]));
+    held.searching("call", "in-scope", new Set(["offer", "transcript"]))();
+    held.searching("call", "out-of-scope", new Set(["offer"]))();
+    held.searching("plain", "no-call", new Set(["offer"]))();
+    held.searching("call", "never-given", new Set(["transcript"]));
+    const slow = held.searching("call", "changed-meanwhile", new Set(["transcript"]));
     expect(named("call", "in-scope")).toEqual([{ documentId: "transcript", contentHash: "v1" }]);
     expect(named("call", "never-searched")).toBeUndefined();
     expect(named("call", "out-of-scope")).toBeUndefined();
     expect(named("plain", "no-call")).toBeUndefined();
+    expect(named("call", "never-given")).toBeUndefined();
     hash = "v2";
+    slow();
     expect(named("call", "in-scope")).toBeUndefined();
+    expect(named("call", "changed-meanwhile")).toBeUndefined();
   });
 });

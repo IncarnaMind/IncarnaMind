@@ -74,9 +74,10 @@ vi.mock("../../src/renderer/src/core", () => ({
 }));
 vi.mock("../../src/renderer/src/layoutSlice", () => ({ currentMindIdOf: () => null }));
 vi.mock("../../src/renderer/src/store", () => ({
-  useAppStore: {
-    getState: () => ({ openMind: actions.openMind, openSettings: actions.openSettings }),
-  },
+  useAppStore: Object.assign(
+    (select: (state: { settings: null }) => unknown) => select({ settings: null }),
+    { getState: () => ({ openMind: actions.openMind, openSettings: actions.openSettings }) },
+  ),
 }));
 vi.mock("../../src/renderer/src/undo", () => ({
   useUndo: { getState: () => ({ push: actions.push }) },

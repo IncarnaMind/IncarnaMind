@@ -2518,6 +2518,28 @@ describe("who's who in a Transcript (#138)", () => {
     expect(shownNow()).toEqual(dana);
   });
 
+  // protects=a name the notes couldn't take is kept for the Transcript to say, by a choice, an Undo or Try again alike, and goes once they take it; the Document itself never holds it (#5036); fails_when=the Transcript says nothing, or goes on saying it once the notes have the name
+  test("a name the notes couldn't take is said until they take it", async () => {
+    const { saveSpeakers, useNotesUnnamed } = await import(
+      "../../src/renderer/src/speakersInNotes"
+    );
+    const answer = (notesUnnamed?: true) =>
+      method("setTranscriptSpeakers").mockResolvedValue({
+        ...transcript,
+        speakers: dana,
+        ...(notesUnnamed && { notesUnnamed }),
+      });
+    answer(true);
+    await useAppStore
+      .getState()
+      .setTranscriptSpeakers("t", dana, (t) => t("transcript.speaker.change"));
+    expect(useNotesUnnamed.getState()).toEqual({ t: true });
+    expect(useAppStore.getState().documents[0]).toEqual({ ...transcript, speakers: dana });
+    answer();
+    await saveSpeakers({ documentId: "t", speakers: dana });
+    expect(useNotesUnnamed.getState()).toEqual({});
+  });
+
   // protects=a split and who speaks its rest are one step: one Undo sets the line back whole, Redo makes both again, and the Edit menu names it "Split the line"; a choice once something else was done is a step of its own; fails_when=the rest's Speaker is a second step, Undo leaves the split, Redo loses the Speaker, or a late choice amends an older step; no_claim=the menu that asks, which the window spec covers.
   test("a split and who speaks the rest are one Undo step", async () => {
     const split = {
