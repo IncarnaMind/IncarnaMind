@@ -150,7 +150,7 @@ export function createMindIndex(options: {
            r.updated_at IS NULL OR EXISTS (
              SELECT 1 FROM mind_updates u
              WHERE u.mind_id = m.id AND u.deleted_at IS NULL AND u.created_at > r.updated_at))
-         ORDER BY m.updated_at DESC`,
+         ORDER BY coalesce(m.edited_at, m.updated_at) DESC`,
       )
       .map((row) => row.id);
 

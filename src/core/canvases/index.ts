@@ -77,7 +77,7 @@ interface CanvasRow {
   agent: string;
   version: number | bigint;
   created_at: string;
-  updated_at: string;
+  published_at: string;
 }
 
 interface VersionRow {
@@ -99,7 +99,9 @@ interface VersionInfoRow {
 /** The showings kept at once; the oldest goes past it, and its window asks again. */
 const FRAMES_KEPT = 500;
 
-const LIVE = `c.id, c.title, c.folder_id, c.pairing_id, c.agent, c.created_at, c.updated_at,
+const LIVE = `c.id, c.title, c.folder_id, c.pairing_id, c.agent, c.created_at,
+  coalesce((SELECT max(v.created_at) FROM canvas_versions v
+    WHERE v.canvas_id = c.id AND v.deleted_at IS NULL), c.updated_at) AS published_at,
   (SELECT max(v.number) FROM canvas_versions v WHERE v.canvas_id = c.id AND v.deleted_at IS NULL)
     AS version
   FROM canvases c WHERE c.deleted_at IS NULL`;
@@ -111,7 +113,7 @@ const toCanvas = (row: CanvasRow): StoredCanvas => ({
   agent: row.agent,
   version: Number(row.version),
   createdAt: row.created_at,
-  updatedAt: row.updated_at,
+  updatedAt: row.published_at,
   pairingId: row.pairing_id,
 });
 
@@ -150,7 +152,7 @@ export function createCanvases(options: CanvasesOptions) {
   const frames = new Map<string, { canvasId: string; number: number }>();
 
   const list = (): StoredCanvas[] =>
-    db.all<CanvasRow>(`SELECT ${LIVE} ORDER BY c.updated_at DESC, c.rowid DESC`).map(toCanvas);
+    db.all<CanvasRow>(`SELECT ${LIVE} ORDER BY published_at DESC, c.rowid DESC`).map(toCanvas);
 
   const get = (canvasId: string): StoredCanvas | null => {
     const row = db.get<CanvasRow>(`SELECT ${LIVE} AND c.id = ?`, [canvasId]);

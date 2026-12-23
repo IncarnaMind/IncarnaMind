@@ -210,6 +210,7 @@ describe("Linking a folder", { timeout: 30_000 }, () => {
       layout: "flat",
       insideLinkedFolderId: null,
       containsLinkedFolderIds: [],
+      movedLinkedFolderId: null,
     });
     expect(await core.listDocuments()).toEqual([]);
     expect(await core.listLinkedFolders()).toEqual([]);

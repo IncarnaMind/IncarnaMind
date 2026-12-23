@@ -36,6 +36,8 @@ function LinkFolderModal({ linking }: { linking: LinkingFolder }) {
   const t = useT();
   const cancel = useAppStore((state) => state.cancelLinkedFolder);
   const dialog = useModal(true);
+  const movedId = linking.preview?.movedLinkedFolderId ?? null;
+  const moved = useAppStore((state) => state.linkedFolders.find((each) => each.id === movedId));
   return (
     <dialog
       ref={dialog}
@@ -46,11 +48,13 @@ function LinkFolderModal({ linking }: { linking: LinkingFolder }) {
     >
       <div className={dialogBodyClass}>
         <h2 id="link-folder-title" className={dialogTitleClass}>
-          {t(
-            linking.preview?.insideLinkedFolderId != null
-              ? "linkedFolders.preview.titleLinked"
-              : "linkedFolders.preview.title",
-          )}
+          {moved
+            ? t("linkedFolders.preview.moved.title", { name: folderName(moved.path) })
+            : t(
+                linking.preview?.insideLinkedFolderId != null
+                  ? "linkedFolders.preview.titleLinked"
+                  : "linkedFolders.preview.title",
+              )}
         </h2>
         <LinkFolderForm linking={linking} onCancel={cancel} />
       </div>
@@ -116,7 +120,11 @@ function LinkFolderForm({ linking, onCancel }: { linking: LinkingFolder; onCance
               onClick={() => preview && void confirm(preview.layout)}
               className={primaryButtonClass}
             >
-              {t("linkedFolders.preview.confirm")}
+              {t(
+                preview?.movedLinkedFolderId != null
+                  ? "linkedFolders.locateAction.confirm"
+                  : "linkedFolders.preview.confirm",
+              )}
             </button>
           </>
         )}
@@ -193,7 +201,11 @@ function PreviewFacts({ preview }: { preview: LinkedFolderPreview }) {
         </p>
       )}
       <p data-testid="link-folder-promise" className="py-2 text-ui leading-5 text-ink-meta">
-        {t("linkedFolders.preview.becomesFolder")}
+        {t(
+          preview.movedLinkedFolderId !== null
+            ? "linkedFolders.preview.moved"
+            : "linkedFolders.preview.becomesFolder",
+        )}
       </p>
     </div>
   );
