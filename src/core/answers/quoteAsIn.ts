@@ -1,18 +1,11 @@
-import { holdsListNumber } from "../../shared/listNumbers";
-import { joinUnits, quoteInUnits } from "../../shared/locations";
+import { quoteInUnits } from "../../shared/locations";
+import { numberedWords } from "../../shared/numberedQuotes";
 import { quoteInVaultUnits } from "../../shared/obsidianQuote";
-import type { MatchOptions, TextRange } from "../../shared/quoteMatch";
+import type { MatchOptions } from "../../shared/quoteMatch";
 import type { PageText } from "../documents/passages";
 import { fromData } from "../promptData";
 import { withoutCellLabels } from "./wideRows";
 import { quoteWithoutWorkedValues } from "./workedQuotes";
-
-/** A quote that holds a number Word draws, in the Units' own words, where the number is told from a figure (#5023). */
-function withNumbersMarked(units: readonly PageText[], found: readonly TextRange[]): string | null {
-  const { text } = joinUnits(units);
-  const own = found.map(({ start, end }) => text.slice(start, end)).join(" … ");
-  return holdsListNumber(own) ? own : null;
-}
 
 /**
  * A model's quote as these Units hold it: as written, else with the prompt tags its Passage was
@@ -35,7 +28,7 @@ export function quoteAsIn(
   ]);
   for (const quote of readings) {
     const found = quoteInUnits(units, quote, matching);
-    if (found) return withNumbersMarked(units, found) ?? quote;
+    if (found) return numberedWords(units, found) ?? quote;
   }
   for (const quote of readings) {
     const stored = quoteWithoutWorkedValues(units, quote, matching);

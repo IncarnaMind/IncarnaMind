@@ -6,7 +6,6 @@
  * focus (`AnnotationNoteLayer`).
  */
 import type { Annotation, AnnotationColour } from "../../../core/api";
-import { withoutListNumbers } from "../../../shared/listNumbers";
 import { findQuote, findQuoteOccurrences, type TextRange } from "../../../shared/quoteMatch";
 import { iconMarkup } from "../components/icons";
 import { markText, piecesOf, textNodes } from "./domQuote";
@@ -90,7 +89,7 @@ export function markAnnotationsInDom(
     const text = piecesOf(nodes)
       .map((piece) => piece.text + (piece.breakAfter ? "\n" : ""))
       .join("");
-    const chosen = placedRange(text, annotation, withoutListNumbers(annotation.quote));
+    const chosen = placedRange(text, annotation);
     const marks = markText(
       nodes,
       annotation.quote,

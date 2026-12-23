@@ -5,7 +5,6 @@
  * Citation check's own matcher (`findQuoteInPieces`) over the DOM's text
  * nodes, a line break between blocks, so the badge and the highlight agree.
  */
-import { withoutListNumbers } from "../../../shared/listNumbers";
 import {
   findQuoteInPieces,
   type PieceRange,
@@ -155,8 +154,7 @@ export function markText(
       at += piece.text.length + (piece.breakAfter ? 1 : 0);
     }
   } else {
-    // The numbers Word draws are no text of the page drawn here (#5023).
-    found = findQuoteInPieces(pieces, withoutListNumbers(quote)) ?? [];
+    found = findQuoteInPieces(pieces, quote) ?? [];
   }
   if (found.length === 0) return null;
   const marks: HTMLElement[] = [];
