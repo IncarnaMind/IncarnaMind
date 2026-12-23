@@ -169,7 +169,12 @@ beforeEach(() => {
   applied.mockResolvedValue(undefined);
   link.mockResolvedValue("asked");
   askByPairing.mockResolvedValue(true);
-  listAgentsToAsk.mockResolvedValue([]);
+  listAgentsToAsk.mockReset();
+  listAgentsToAsk.mockResolvedValue([
+    { id: "agent-1" },
+    { id: "codex-1" },
+    { id: "chosen" },
+  ] as unknown as AgentPairing[]);
 });
 
 describe("Write notes", () => {
@@ -456,17 +461,17 @@ describe("Write notes", () => {
     expect(followMeetingFillUndo).not.toHaveBeenCalled();
   });
 
-  // protects=a press for its chosen AI that no AI can take, with no AI to ask at all, shows the notice that says why, as the Note's foot does; with another AI connected, the card over the control says it instead (#4319); fails_when=the press ends in silence, or names the AI as gone while it is only paused
+  // protects=a press for a chosen AI that can't read the Note asks nobody (#5036) and, with no AI to ask at all, shows the notice that says why, as the Note's foot does; with another AI connected, the card over the control says it instead (#4319); fails_when=the Note's own AI is asked, the press ends in silence, or it names the AI as gone while it is only paused
   test.each([
     ["no AI to ask at all", [], 1],
     ["another AI connected", [{ id: "other" }], 0],
-  ] as const)("“link” for a chosen AI that can't take it, %s", async (_why, connected, notices) => {
-    ask.mockResolvedValue("link");
+  ] as const)("a chosen AI that can't read the Note, %s", async (_why, connected, notices) => {
     listAgentsToAsk.mockImplementation(async (mindId?: string | null) =>
       mindId === null ? ([...connected] as unknown as AgentPairing[]) : [],
     );
     expect(await writeMeetingNotes(meeting, WORDS, "chosen")).toBe(false);
     expect(noneNotice).toHaveBeenCalledTimes(notices);
+    expect(ask).not.toHaveBeenCalled();
     expect(askByPairing).not.toHaveBeenCalled();
     expect(link).not.toHaveBeenCalled();
   });
