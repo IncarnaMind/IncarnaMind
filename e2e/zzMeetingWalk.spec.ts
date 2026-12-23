@@ -153,17 +153,10 @@ for (const l of LANGS) {
     try {
       const { paths } = await files(l);
       await addDocuments(w, paths);
-      const name = l === "en" ? "Halden Freight" : "海登货运";
-      const folderId = await core(w, async (c, a) => {
-        const f = await c.createLibraryGroup({ name: a, description: "" });
-        for (const d of await c.listDocuments()) await c.assignDocumentGroup(d.id, f.id);
-        await c.updateSettings({ user: { authorName: "Dana Whitfield" } });
-        return f.id;
-      }, name);
-      await connectOwnAiStandIn(w, [folderId]);
+      await core(w, async (c) => { await c.updateSettings({ user: { authorName: "Dana Whitfield" } }); });
+      await connectOwnAiStandIn(w);
       await useOutputLocation(w, out);
       await step(w, "recording", async () => { await recordMeeting(w); });
-      await core(w, async (c, a) => { const m: any = (await c.listMeetings())[0]; const d: any = (await c.listDocuments()).find((x: any) => x.mindId === m.mindId || x.id === m.mindId); console.log(JSON.stringify([m, d])); await c.assignDocumentGroup(d?.id ?? m.mindId, a); }, folderId).catch((e) => problems.push(`file: ${e}`));
       const typed = shorter(l).call.typed;
       await step(w, "typed", async () => {
         await editor().click();
@@ -175,7 +168,11 @@ for (const l of LANGS) {
       await step(w, "sheet-down", async () => { await w.keyboard.press("Escape"); await wait(7000); });
       await step(w, "stopped", async () => { await stopMeeting(w); await transcriptSaved(w); await wait(1500); });
       await step(w, "sheet-saved", async () => { await openMeetingSheet(w); });
-      await step(w, "speaker-menu", async () => { await pointAndClick(w, w.getByTestId("meeting-sheet").getByTestId("transcript-speaker").nth(1)); await w.getByTestId("speaker-menu").waitFor({ timeout: 5000 }); });
+      await step(w, "speaker-menu", async () => { await pointAndClick(w, w.getByTestId("meeting-sheet").getByTestId("transcript-speaker").nth(1)); await w.locator('[data-testid="speaker-menu"]:popover-open').waitFor({ timeout: 5000 }); });
+      const menu = w.locator('[data-testid="speaker-menu"]:popover-open');
+      await step(w, "speaker-named", async () => {
+        await pointAndClick(w, menu.getByTestId("speaker-new")); await menu.getByTestId("speaker-name").fill(l === "en" ? "Priya Raman" : "林若溪"); await w.keyboard.press("Enter"); await wait(900);
+      });
       await w.keyboard.press("Escape"); await wait(300);
       await step(w, "sheet-closed", async () => { const h = w.getByTestId("meeting-sheet-hide"); if (await h.isVisible()) await pointAndClick(w, h); await wait(400); });
       await writeOwnAiScenario(scenario, { mode: "propose-existing", holdBeforeStart: 1, key: "w", changes: [{ paragraph: "¶end+", text: NOTES[l] }], reply: l === "en" ? "The notes are written." : "笔记写好了。" });
@@ -185,6 +182,17 @@ for (const l of LANGS) {
       await step(w, "written", async () => { await editor().getByText(l === "en" ? "Pria" : "林若西").first().waitFor({ timeout: 30_000 }); await wait(500); });
       await step(w, "checked", async () => { await noteCheck(w).and(w.locator('[data-state="look"],[data-state="checked"]')).waitFor({ timeout: 60_000 }); await wait(800); });
       await save("claims.json", await w.evaluate(() => [...document.querySelectorAll('[data-testid="mind-editor"] *')].filter((e) => [...e.attributes].some((a) => /claim|check/i.test(a.name + a.value))).map((e) => e.outerHTML.slice(0, 400))));
+      const marks = frontMind(w).getByTestId("claim-mark");
+      await save("marks.json", await marks.evaluateAll((all) => all.map((e) => [e.getAttribute("data-verdict") ?? e.outerHTML.slice(0, 200), e.getAttribute("aria-label")])));
+      const openAt = async (words: string) => {
+        const text = editor().getByText(words).first();
+        const box = await text.boundingBox();
+        let best = 0; let off = 1e9;
+        for (let i = 0; i < (await marks.count()); i++) { const m = await marks.nth(i).boundingBox(); if (m && box && Math.abs(m.y - box.y) < off) { off = Math.abs(m.y - box.y); best = i; } }
+        if (off > 30) throw new Error(`no mark beside ${words}: ${off}`);
+        await pointAndClick(w, marks.nth(best)); await w.getByTestId("claim-card").waitFor({ timeout: 5000 }); await wait(600);
+        await save(`card-${words.slice(0, 8)}.txt`, await w.getByTestId("claim-card").innerText());
+      };
       await step(w, "check-card", async () => { await checkCard(w); });
       await step(w, "found-added", async () => { const add = w.getByTestId("found-passages-add"); await pointAndClick(w, add); await wait(1200); });
       await w.keyboard.press("Escape"); await wait(400);
@@ -192,7 +200,13 @@ for (const l of LANGS) {
       await step(w, "citation-card", async () => { await pointAndClick(w, editor().getByTestId("citation").first()); await wait(900); });
       await step(w, "citation-opened", async () => { const o = w.getByTestId("citation-card").getByRole("button").first(); await pointAndClick(w, o); await wait(1200); });
       await w.keyboard.press("Escape"); await wait(300);
-      await step(w, "price-card", async () => { await editor().getByText(l === "en" ? "24 euros" : "24 欧元").first().click(); await wait(900); });
+      await step(w, "price-card", async () => { await openAt(l === "en" ? "24 euros" : "24 欧元"); });
+      await step(w, "quote-opened", async () => { await pointAndClick(w, w.getByTestId("claim-card").getByTestId("claim-open-quote").first()); await wait(1500); });
+      await step(w, "quote-closed", async () => { await w.keyboard.press("Escape"); await wait(500); });
+      await step(w, "not-found-card", async () => { await openAt(l === "en" ? "15 January" : "1 月 15 日"); });
+      await w.keyboard.press("Escape"); await wait(200);
+      await step(w, "typed-card", async () => { await openAt(l === "en" ? "ask Jonas" : "小顾"); });
+      await w.keyboard.press("Escape"); await wait(200);
       await w.keyboard.press("Escape");
       for (const [from, to] of FIX[l]) await step(w, `fix-${to}`, async () => {
         await w.evaluate((f) => {
@@ -207,7 +221,7 @@ for (const l of LANGS) {
       await step(w, "recheck-card", async () => { await checkCard(w); });
       await step(w, "rechecked", async () => { await pointAndClick(w, w.getByTestId("check-card-again")); await wait(6000); });
       await w.keyboard.press("Escape"); await wait(300);
-      await step(w, "price-card-2", async () => { await editor().getByText(l === "en" ? "42 euros" : "42 欧元").first().click(); await wait(900); });
+      await step(w, "price-card-2", async () => { await openAt(l === "en" ? "42 euros" : "42 欧元"); });
       await w.keyboard.press("Escape");
       const clip = await stubClipboard(w);
       await step(w, "copy-all", async () => {
@@ -231,6 +245,9 @@ for (const l of LANGS) {
       await w.keyboard.press("Escape");
       await setWindowSize(app, w, 900, 700);
       await still(w, "narrow");
+      await setWindowSize(app, w, 1440, 900);
+      await step(w, "written-again", async () => { await pointAndClick(w, w.getByTestId("meeting-sheet-more")); await wait(300); await pointAndClick(w, w.getByRole("menuitem", { name: l === "en" ? "Fill in again" : /重新/ }).last()); await wait(9000); });
+      await step(w, "written-again-page", async () => { const h = w.getByTestId("meeting-sheet-hide"); if (await h.isVisible()) await pointAndClick(w, h); await wait(500); });
     } finally { await end(); await app.close(); }
   });
 
@@ -280,6 +297,33 @@ for (const l of LANGS) {
       } finally { await app.close(); }
     }
     await end();
+  });
+
+  test(`unshared ${l}`, async () => {
+    test.setTimeout(240_000);
+    begin(`F-${l}`);
+    const { app, window: w, scenario } = await open(l);
+    try {
+      const { paths } = await files(l);
+      await addDocuments(w, paths);
+      const id = await core(w, async (c, a) => {
+        const f = await c.createLibraryGroup({ name: a, description: "" });
+        for (const d of await c.listDocuments()) await c.assignDocumentGroup(d.id, f.id);
+        return f.id;
+      }, l === "en" ? "Halden Freight" : "海登货运");
+      await connectOwnAiStandIn(w, [id]);
+      await writeOwnAiScenario(scenario, { mode: "propose-existing", changes: [{ paragraph: "¶end+", text: NOTES[l].replace(/\{\{me\}\}/g, "Dana") }] });
+      await recordMeeting(w); await firstTranscriptLine(w); await wait(9000);
+      await step(w, "stopped", async () => { await stopMeeting(w); await transcriptSaved(w); await wait(1500); });
+      await step(w, "move-menu", async () => { await w.getByRole("button", { name: l === "en" ? "Move to…" : "移动到…" }).first().click(); await wait(700); });
+      await step(w, "moved", async () => { await w.keyboard.type(l === "en" ? "Halden" : "海登"); await wait(400); await w.keyboard.press("Enter"); await wait(2500); });
+      await step(w, "after-again", async () => { const b = w.getByTestId("meeting-write-notes").or(w.getByTestId("meeting-fill-again")).first(); await pointAndClick(w, b); await wait(6000); });
+      const at = await folder();
+      await writeFile(join(at, "Call with Halden Freight.m4a"), "x".repeat(4000));
+      await writeFile(join(at, "Call.mp4"), "x".repeat(4000));
+      await step(w, "add-audio", async () => { await addDocuments(w, [join(at, "Call with Halden Freight.m4a"), join(at, "Call.mp4")]).catch(() => undefined); await wait(600); });
+      await step(w, "add-audio-show", async () => { await w.getByTestId("skipped-files-show").click(); await wait(700); });
+    } finally { await end(); await app.close(); }
   });
 
   test(`closed ${l}`, async () => {
