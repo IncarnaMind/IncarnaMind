@@ -1,18 +1,11 @@
 /**
- * The window's side of the assistant's commands (#1421). With each Question it offers the
- * assistant its command list, as ⌘K offers it now: every command but those the assistant never
- * runs, those of the User's alone named so it can say where they are, each with what it acts on,
- * whether it deletes and whether it can be taken back. Asked to run one, it runs it as ⌘K does, on
- * what the assistant found, and says how it went; what it changed goes with the Answer's other
- * changes, as one Undo.
+ * The window's commands an assistant may run (#1421), as ⌘K offers them now: every command but those
+ * it never runs, those of the User's alone named so it can say where they are, each with what it
+ * acts on, whether it deletes and whether it can be taken back.
  */
 
-import type { WindowCommandEnd, WindowCommandRequest } from "../../core/api";
-import { TranslatableError } from "../../core/errors";
 import { COMMAND_TARGETS, type CommandTarget, type OfferedCommand } from "../../shared/commands";
-import { messageOf } from "../../shared/errorMessage";
-import { type MessageKey, translate } from "../../shared/i18n";
-import { mindName } from "../../shared/naming";
+import { translate } from "../../shared/i18n";
 import {
   type Command,
   type CommandContext,
@@ -21,21 +14,13 @@ import {
   labelOf,
   offered,
 } from "./commands/registry";
-import { describeError } from "./errors";
-import { translateNow } from "./i18n";
-import type { ObjectKind, ObjectRef, Translate } from "./objects";
+import type { ObjectKind, Translate } from "./objects";
 import { objectInFront } from "./palette";
-import { useAppStore } from "./store";
-import type { Undoable } from "./undo";
 
 const english: Translate = (key, params) => translate("en", key, params);
 
 const isTarget = (kind: ObjectKind): kind is Extract<ObjectKind, CommandTarget> =>
   COMMAND_TARGETS.some((each) => each === kind);
-
-/** What the window can act on of what the assistant found: no command acts on a Tag. */
-const refsOf = (targets: WindowCommandRequest["targets"]): ObjectRef[] =>
-  targets.flatMap(({ kind, id }) => (kind === "tag" ? [] : [{ kind, id }]));
 
 /**
  * Where the assistant's commands act with nothing found: the Note the Question was asked from,
@@ -88,114 +73,4 @@ export function offeredCommands(mindId: string | null): OfferedCommand[] {
       return [];
     }
   });
-}
-
-/** Where a command the assistant runs acts: what it found, else as `inFront`. */
-function contextFor(
-  command: Command,
-  { targets: found, mindId, page }: WindowCommandRequest,
-): CommandContext {
-  if (!command.appliesTo) return { ...inFront(mindId), assistant: true };
-  const targets = refsOf(found);
-  const [one] = targets;
-  if (!one) return { ...inFront(mindId), assistant: true };
-  return targets.length === 1
-    ? {
-        selection: [],
-        focus: one,
-        surface: "palette",
-        assistant: true,
-        ...(page !== undefined && { page }),
-      }
-    : { selection: targets, focus: null, surface: "palette", assistant: true };
-}
-
-/** How a command the assistant asked for ended: why it didn't, or the change it made, for the Undo. */
-export interface AssistantRunEnd {
-  result: WindowCommandEnd;
-  change: Undoable | undefined;
-}
-
-/** Why ⌘K offers a command but not now, as the assistant's card says it with the Note's name. */
-const NAMED_REASONS: Partial<Record<MessageKey, MessageKey>> = {
-  "mindCheck.alreadyChecking": "commands.window.alreadyChecking",
-};
-
-/** The name of the Note a command acts on, by the Note's own name; null for none. */
-function noteOf(ctx: CommandContext): string | null {
-  if (ctx.focus?.kind !== "mind") return null;
-  const id = ctx.focus.id;
-  const mind = useAppStore.getState().minds.find((each) => each.id === id);
-  return mind ? mindName(mind) : null;
-}
-
-/**
- * Starts a command the assistant asked for, as ⌘K runs it: whether it started, and how it ends,
- * with the change it made, for the Answer's Undo, and why it didn't run, in English for the model
- * and in the interface's words for the card. A Check, or a recording waiting for the system's
- * microphone permission, has started while it goes on.
- */
-export function startForAssistant(request: WindowCommandRequest): {
-  started: boolean;
-  ended: Promise<AssistantRunEnd>;
-} {
-  const refused = (result: WindowCommandEnd) => ({
-    started: false,
-    ended: Promise.resolve({ result, change: undefined }),
-  });
-  const command = commands.get(request.command);
-  if (!command || command.assistant === false || command.assistant?.never) {
-    return refused({
-      ran: false,
-      why: `The window has no command ${request.command} the assistant may run.`,
-      wording: null,
-    });
-  }
-  const ctx = contextFor(command, request);
-  const label = labelOf(command, ctx, english);
-  let tried: ReturnType<typeof commands.start>;
-  try {
-    tried = commands.start(request.command, ctx);
-  } catch (error) {
-    return refused({ ran: false, why: messageOf(error), wording: null });
-  }
-  if (!tried.ran) {
-    const named = tried.why === "not-offered" ? undefined : NAMED_REASONS[tried.why];
-    const note = noteOf(ctx);
-    const wording: Extract<WindowCommandEnd, { ran: false }>["wording"] =
-      tried.why === "not-offered"
-        ? {
-            key: "commands.window.notOffered" as const,
-            values: { command: labelOf(command, ctx, translateNow) },
-          }
-        : named && note !== null
-          ? { key: named, values: { name: note } }
-          : { key: tried.why };
-    const why =
-      tried.why === "not-offered"
-        ? `“${label}” doesn't apply here now, so it didn't run.`
-        : `“${label}” can't run now: ${english(tried.why)}`;
-    return refused({ ran: false, why, wording });
-  }
-  return {
-    started: true,
-    ended: tried.change.then(
-      (change) => ({ result: { ran: true, changed: change !== undefined }, change }),
-      (error: unknown) => {
-        const { message, wording: described } = describeError(error);
-        // A Check refused because another window checks the Note says so by its name, never Done.
-        const said = (error instanceof TranslatableError ? error.wording : null) ?? described;
-        const named = said ? NAMED_REASONS[said.key] : undefined;
-        const note = noteOf(ctx);
-        return {
-          result: {
-            ran: false,
-            why: message,
-            wording: named && note !== null ? { key: named, values: { name: note } } : said,
-          },
-          change: undefined,
-        };
-      },
-    ),
-  };
 }

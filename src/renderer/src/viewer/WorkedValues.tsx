@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Document } from "../../../core/api";
-import { cellIndex } from "../../../core/documents/formats/sheetLayout";
+import { placeWorked } from "../../../core/documents/formats/sheetLayout";
 import { joinsUnspaced } from "../../../shared/transcriptTurns";
-import { parseCellRef } from "../../../shared/units";
 import { core } from "../core";
 import { useT } from "../i18n";
 import { useVersionContentHash } from "./useDocumentFile";
@@ -85,18 +84,7 @@ function bySheet(pages: readonly Page[]): Map<string, SheetWorked> {
       from: [],
     };
     sheets.set(name, sheet);
-    for (const [ref, shown] of Object.entries(label.worked ?? {})) {
-      const at = parseCellRef(ref);
-      if (at) sheet.cells.set(cellIndex(at.row, at.column), shown);
-    }
-    for (const [ref, num] of Object.entries(label.workedNumbers ?? {})) {
-      const at = parseCellRef(ref);
-      if (at) sheet.numbers.set(cellIndex(at.row, at.column), num);
-    }
-    for (const ref of label.notWorked ?? []) {
-      const at = parseCellRef(ref);
-      if (at) sheet.notWorkedCells.add(cellIndex(at.row, at.column));
-    }
+    placeWorked(label, sheet.cells, sheet.numbers, sheet.notWorkedCells);
     sheet.notWorked += label.notWorked?.length ?? 0;
     for (const names of Object.values(label.workedFrom ?? {})) {
       sheet.hidden++;

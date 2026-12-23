@@ -34,8 +34,8 @@ export function charWidth(char: string, size: number): number {
 }
 
 /** Measures `text` in CSS pixels in the chart's own font and size, with a pure test fallback. */
-export function chartTextWidth(text: string, size: number, fontFamily = CHART_FONT): number {
-  const measured = measureCanvasText(text, `${size}px ${fontFamily}`);
+export function chartTextWidth(text: string, size: number): number {
+  const measured = measureCanvasText(text, `${size}px ${CHART_FONT}`);
   if (measured !== null) return measured;
   let width = 0;
   for (const char of text) width += charWidth(char, size);
@@ -46,40 +46,30 @@ export function chartTextWidth(text: string, size: number, fontFamily = CHART_FO
  * Measures `text` up to `maxWidth`: for very long labels (thousands of characters), measures a
  * prefix guaranteed to exceed `maxWidth` first so layout stays O(1) per label (#4925).
  */
-export function boundedChartTextWidth(
-  text: string,
-  size: number,
-  maxWidth: number,
-  fontFamily = CHART_FONT,
-): number {
+export function boundedChartTextWidth(text: string, size: number, maxWidth: number): number {
   if (text.length === 0) return 0;
-  if (!Number.isFinite(maxWidth)) return chartTextWidth(text, size, fontFamily);
+  if (!Number.isFinite(maxWidth)) return chartTextWidth(text, size);
   const maxChars = Math.ceil((Math.max(0, maxWidth) + size) / Math.max(1, size * 0.22)) + 8;
-  if (text.length <= maxChars) return chartTextWidth(text, size, fontFamily);
-  const prefixWidth = chartTextWidth(text.slice(0, maxChars), size, fontFamily);
+  if (text.length <= maxChars) return chartTextWidth(text, size);
+  const prefixWidth = chartTextWidth(text.slice(0, maxChars), size);
   if (prefixWidth > maxWidth) return prefixWidth;
-  return chartTextWidth(text, size, fontFamily);
+  return chartTextWidth(text, size);
 }
 
 /** Shortens `text` with an ellipsis only when its width exceeds `maxWidth`. */
-export function fitLabel(
-  text: string,
-  maxWidth: number,
-  size: number,
-  fontFamily = CHART_FONT,
-): string {
+export function fitLabel(text: string, maxWidth: number, size: number): string {
   if (!Number.isFinite(maxWidth)) return text;
   if (text.length === 0) return "";
   const maxChars = Math.ceil((Math.max(0, maxWidth) + size) / Math.max(1, size * 0.22)) + 8;
   let source = text;
   if (text.length > maxChars) {
     const sample = text.slice(0, maxChars);
-    if (chartTextWidth(sample, size, fontFamily) > maxWidth + 0.01) {
+    if (chartTextWidth(sample, size) > maxWidth + 0.01) {
       source = sample;
     }
   }
-  if (source === text && chartTextWidth(text, size, fontFamily) <= maxWidth + 0.01) return text;
-  const ellipsisWidth = chartTextWidth("…", size, fontFamily);
+  if (source === text && chartTextWidth(text, size) <= maxWidth + 0.01) return text;
+  const ellipsisWidth = chartTextWidth("…", size);
   const budget = Math.max(0, maxWidth - ellipsisWidth);
   const chars = [...source];
   let lo = 0;
@@ -87,7 +77,7 @@ export function fitLabel(
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
     const candidate = chars.slice(0, mid).join("");
-    if (chartTextWidth(candidate, size, fontFamily) <= budget + 0.01) lo = mid;
+    if (chartTextWidth(candidate, size) <= budget + 0.01) lo = mid;
     else hi = mid - 1;
   }
   const kept = Math.max(1, lo);

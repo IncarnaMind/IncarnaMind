@@ -32,7 +32,6 @@ import {
   undoCoreChange,
 } from "./appliedEdits";
 import { arrivingInMind, arrivingNow } from "./arrivingChanges";
-import { forgetMindsMadeBy } from "./assistantMinds";
 import { type ChangedMind, changedMinds } from "./changedMinds";
 import { changeFact } from "./changeFacts";
 import { core } from "./core";
@@ -100,12 +99,6 @@ interface HeadlessChange {
 
 const asked = new Map<string, Asked>();
 const askedHere = new Set<string>();
-/**
- * The Answers asked again, until the core says each began again. The Answer's earlier generation
- * can still write it in that time (its checks land after it ends), and what it writes is not the
- * end of the Answer asked for now (#3123).
- */
-const restarting = new Set<string>();
 /** By Answer: the place in front when this window asked for it (#2572). */
 const askedFromHere = new Map<string, TabItem | null>();
 const finishing = new Map<string, Promise<unknown>>();
@@ -327,28 +320,6 @@ async function makeWayForAnswer(
   const outcome = followed.state() === "undone" ? "undone" : "stayed";
   releaseCoreChange(followed);
   return outcome;
-}
-
-/**
- * An Answer about to be asked again: until the core says it began again, or answers that it did,
- * what is written to the Answer is its earlier generation's.
- */
-export function expectRestart(answerId: string): void {
-  restarting.add(answerId);
-}
-
-/** The core has begun the Answer again, so what it writes next is the new generation's. */
-export function sawRestart(answerId: string): void {
-  restarting.delete(answerId);
-}
-
-/** An Answer this window asked for that nothing will be written for: nothing of it is on its way. */
-export function applyNotAsked(answerId: string): void {
-  forgetMindsMadeBy(answerId);
-  askedFromHere.delete(answerId);
-  restarting.delete(answerId);
-  if (!askedHere.delete(answerId)) return;
-  syncArriving();
 }
 
 /**
@@ -778,10 +749,6 @@ export function undoAsked(answerId: string, mindId: string): void {
 
 core.on("conversation.message", (message) => {
   if (message.kind !== "answer" || !askedHere.has(message.id)) return;
-  if (restarting.has(message.id)) {
-    if (message.status !== "streaming") return;
-    restarting.delete(message.id);
-  }
   const answer = message;
   for (const row of changedMinds(answer)) follow(row);
   if (answer.status === "streaming") return;

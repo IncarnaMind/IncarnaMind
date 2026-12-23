@@ -1,7 +1,6 @@
 import type { UnitKind, UnitLabel } from "../../shared/units";
 import type { DeletedRef } from "./citationBasics";
 import type { PassageSearchResult } from "./linkedFolders";
-import type { Tag } from "./sourceDiscovery";
 import type { WebPageLookFailure } from "./webSources";
 
 /** Who put a Tag on a Document: automatic tagging, or the User. */
@@ -281,18 +280,6 @@ export interface TagLinkState {
 export interface RestoreRef extends DeletedRef {
   /** Tag links to put back as they were with it: what `mergeTags` changed in the other Tag. */
   links?: TagLinkState[];
-}
-
-export interface TagMerge {
-  /** The Tag merged into; it is the User's from the merge on. */
-  tag: Tag;
-  /**
-   * Restoring it undoes the merge: the merged Tag comes back, and both Tags' links are as they
-   * were. `restore`'s `tagSources` puts back whether the Tag merged into was the User's.
-   */
-  merged: RestoreRef;
-  /** Whether the Tag merged into was the User's before the merge made it so. */
-  keptMadeByUserBefore: boolean;
 }
 
 /** The text IncarnaMind kept of a Document's current version, Unit by Unit. */

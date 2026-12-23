@@ -1,5 +1,3 @@
-import type { CommandId, CommandTarget } from "../../shared/commands";
-import type { ErrorWording } from "../errors";
 import type { ExternalService } from "./providers";
 
 /**
@@ -309,55 +307,3 @@ export interface Effect {
   action: "read" | "write" | "execute" | "network";
   scope: EffectScope;
 }
-
-/** A Folder or Tag the commands of a Run made, left in place by their Undo: the User filed things in it since. */
-export interface CommandKept {
-  kind: "folder" | "tag";
-  name: string;
-}
-
-/** What `undoCommands` took back (#1110). */
-export interface CommandsUndone {
-  /** The Folders and Tags the Run made that its Undo left in place, from every try so far. */
-  kept: CommandKept[];
-  /**
-   * Why some of its changes weren't taken back, each in English; null: all of them were.
-   * `again`: trying again may take back the rest, once the User fixed the cause (restored a
-   * Document, say). False once a try again took back nothing more.
-   */
-  failed: { reasons: string[]; again: boolean } | null;
-}
-
-/**
- * A command of the window's list the assistant runs (#1421), sent to the window whose Question
- * asked for it: that window runs it as ⌘K does, on `targets` (none: the window in front), and
- * answers with `answerWindowCommand`.
- */
-export interface WindowCommandRequest {
-  requestId: string;
-  answerId: string;
-  toolCallId: string;
-  /** The Run the call is part of: a change the window's Undo takes back goes with its other changes. */
-  run: string;
-  command: CommandId;
-  /** What it acts on. */
-  targets: { kind: CommandTarget; id: string }[];
-  /** The page of the one Document in `targets` that the User names as a source, when they name one (#1554). */
-  page?: number;
-  /** The Note the Question was asked from, which a command with no `targets` acts on; null: none. */
-  mindId: string | null;
-  /** The window whose Question it is, which alone runs it. */
-  clientId: string;
-}
-
-/** How a window command ended: run (`changed`: its Undo takes something back), or not. */
-export type WindowCommandEnd =
-  | { ran: true; changed: boolean }
-  | { ran: false; why: string; wording: ErrorWording | null };
-
-/**
- * What the window says of a command it was asked to run: that it started, as soon as it has, and
- * then how it ended; or only how it ended, when it couldn't start. Why it didn't run is in English
- * for the model and in the interface's words (`wording`) where the window has them.
- */
-export type WindowCommandResult = WindowCommandEnd | { started: true };

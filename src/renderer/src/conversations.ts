@@ -259,10 +259,6 @@ function writingIn(state: ConversationsState, writing: ReadonlySet<string>): str
   return answerOnItsWay(state) ? "" : null;
 }
 
-/** What the composer waits on now (see `writingIn`). */
-export const answerBeingWritten = (): string | null =>
-  writingIn(useConversations.getState(), useAnswers.getState().writing);
-
 /** What the composer waits on, as it changes (see `writingIn`). */
 export function useAnswerBeingWritten(): string | null {
   const writing = useAnswers((state) => state.writing);

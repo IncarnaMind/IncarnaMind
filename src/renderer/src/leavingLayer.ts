@@ -155,10 +155,10 @@ function adoptCurrentSheets(state: LayerState): void {
   adoptIfChanged(state, copies);
 }
 
-function waitForIdleTurn(timeout = 100): Promise<void> {
+function waitForIdleTurn(): Promise<void> {
   return new Promise((resolve) => {
     if (typeof requestIdleCallback === "function") {
-      requestIdleCallback(() => resolve(), { timeout });
+      requestIdleCallback(() => resolve(), { timeout: 100 });
     } else {
       setTimeout(resolve, 0);
     }

@@ -627,8 +627,8 @@ app.whenReady().then(async () => {
     systemLoginItems,
     initialKeepsRunning: keepsRunning,
     closingForUpdate: () => closingForUpdate,
-    setClosingForUpdate: (value) => {
-      closingForUpdate = value;
+    setClosingForUpdate: () => {
+      closingForUpdate = true;
     },
     isFromOurRenderer,
     appWindows,
