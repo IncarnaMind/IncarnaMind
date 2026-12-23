@@ -119,7 +119,7 @@ const CHINESE_ONLY: readonly MessageKey[] = [
 ];
 
 /**
- * A note here is something else: Word's notes, speaker notes, a style's name,
+ * A note here is something else: Word's notes, a cell's, speaker notes, a style's name,
  * or the activity of taking notes, in a ⌘K keyword list or in the offers to
  * take notes in a meeting (#189), which Chinese calls recording the meeting,
  * or the kind of Document a meeting's minutes are (会议记录).
@@ -146,6 +146,8 @@ const ANOTHER_NOTE: readonly MessageKey[] = [
   "setupPage.work.meetings.line",
   "share.page.notes",
   "tags.kind.meetingNotes",
+  "unreadPlaces.cellNote",
+  "unreadPlaces.cellNote.one",
   "viewer.deck.place.notes",
   "viewer.slide.notes",
   "wordImport.keptChange.content",
