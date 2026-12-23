@@ -4,7 +4,7 @@ import type { ProblemAction } from "./components/ProblemLine";
 import { countAsEvidence } from "./evidence";
 import { useAppStore } from "./store";
 
-/** Count it, under a check with nothing else to check against: counts the Document, then `after` (#4978). */
+/** Count it, under a check with nothing else to check against: counts the Document, then `after` (#5011). */
 export const countItAction = (
   { documentId, documentName }: SharedTextDocument,
   t: Translate,

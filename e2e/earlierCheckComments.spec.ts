@@ -21,7 +21,7 @@ import {
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
- * A Word file an earlier check's comments went into comes back (#4978): it's the User's own by
+ * A Word file an earlier check's comments went into comes back (#5011): it's the User's own by
  * default, its comments are counted on one line until Show, in the Note and in the viewer, and the
  * next export takes them out. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */

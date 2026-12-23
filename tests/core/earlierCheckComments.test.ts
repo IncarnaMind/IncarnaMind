@@ -1,5 +1,5 @@
 /**
- * The comments a check's export left in a Word file, when that file comes back (#4978): recognised
+ * The comments a check's export left in a Word file, when that file comes back (#5011): recognised
  * by IncarnaMind's name and the exact form of their words together, out of the text until asked
  * for, and taken out of the file when it is exported again. A person's comment never is.
  */

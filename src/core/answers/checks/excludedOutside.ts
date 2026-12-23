@@ -53,7 +53,7 @@ export function withExcludedSameText(
   return parts ? { ...result, excluded: leftOut, parts } : { ...result, excluded: leftOut };
 }
 
-/** The first Document a scope left out as "shared-text", for a check with nothing else to search (#4978). */
+/** The first Document a scope left out as "shared-text", for a check with nothing else to search (#5011). */
 export function firstSharedText(
   scope: { excluded: ReadonlyMap<string, EvidenceExclusion> },
   documents: { live(ids: readonly string[]): readonly { id: string; name: string }[] },

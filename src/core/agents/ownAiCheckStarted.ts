@@ -40,7 +40,7 @@ export type OwnAiCheckStart =
       unsearchable?: "unreadable";
       /** For "no-documents": the Search scope the User chose for the Note, which holds none (#4292). */
       chosen?: { scope: SearchScope; onlyLeftOut: boolean };
-      /** For "no-documents": a Document left out that the User can count (#4978). */
+      /** For "no-documents": a Document left out that the User can count (#5011). */
       sharedText?: SharedTextDocument;
     } & OwnAiCheckSaid);
 

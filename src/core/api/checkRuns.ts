@@ -129,7 +129,7 @@ export type CheckSentencesResult =
    * items may be deleted, or, `onlyLeftOut`, hold only what the check leaves out (the file the
    * Mind was made from). `unsearchable`: the scope holds Documents, but none with text yet (#3906):
    * "reading", some are still being read for the first time; "unreadable", none could be read.
-   * `sharedText`: the first Document left out as "shared-text", which the User can count (#4978).
+   * `sharedText`: the first Document left out as "shared-text", which the User can count (#5011).
    */
   | {
       kind: "no-documents";

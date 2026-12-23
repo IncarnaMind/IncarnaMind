@@ -10,7 +10,7 @@ export interface OwnCheckFailure extends OwnAiCheckSaid {
   problem: OwnAiCheckProblem;
   versions?: { found: string; lowest: string };
   count?: number;
-  /** For "no-documents": a Document left out that the User can count (#4978). */
+  /** For "no-documents": a Document left out that the User can count (#5011). */
   sharedText?: SharedTextDocument;
 }
 

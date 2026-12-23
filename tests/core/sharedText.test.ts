@@ -1,6 +1,6 @@
 /**
  * A file the User checked before that holds at least half of the text being checked doesn't count
- * as evidence (#4978): an earlier draft says again what the new one got wrong. It may be a source
+ * as evidence (#5011): an earlier draft says again what the new one got wrong. It may be a source
  * too, last quarter's report on the same template, so it is named with Count it.
  */
 import { writeFile } from "node:fs/promises";

@@ -47,7 +47,7 @@ const COPIES: HoldingRule = {
   sampleShare: () => SAMPLE_SHARE,
 };
 
-/** A file the User checked before that holds this share of the text being checked is left out (#4978). */
+/** A file the User checked before that holds this share of the text being checked is left out (#5011). */
 export const SHARED_TEXT_SHARE = 0.5;
 
 export const SHARED_TEXT_SHORTEST = 50;

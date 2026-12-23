@@ -5,7 +5,7 @@ import type { TextCopies, TextVersion } from "./textCopies";
 export type CheckedFiles = ReturnType<typeof createCheckedFiles>;
 
 /**
- * The Documents the User checked (#4978): the file itself, or the Note made of it, the one Edit as
+ * The Documents the User checked (#5011): the file itself, or the Note made of it, the one Edit as
  * a note made or, before checks were kept with the file (#4170), the one its check made.
  */
 export function createCheckedFiles(

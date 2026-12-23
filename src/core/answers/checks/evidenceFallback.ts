@@ -60,7 +60,7 @@ const SAYS_IT_AGAIN: ReadonlySet<EvidenceExclusion | undefined> = new Set([
 
 /**
  * A verdict whose quotes are all from the document being checked, or from files the User checked
- * before that share its text (#4978): they don't count, so its sentence is Not found and names
+ * before that share its text (#5011): they don't count, so its sentence is Not found and names
  * those files, with Count it.
  */
 export function withoutSharedText(

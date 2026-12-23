@@ -3982,7 +3982,7 @@ export function createDocuments(options: DocumentsOptions) {
 
     /**
      * Counts a Document IncarnaMind wrote (#80, see `OwnFile`), or one the User checked that
-     * shares much of a checked file's text (#4978), as evidence, or leaves it out again, and
+     * shares much of a checked file's text (#5011), as evidence, or leaves it out again, and
      * says so.
      */
     setCountedAsEvidence(idInput: unknown, countedInput: unknown): Document {
