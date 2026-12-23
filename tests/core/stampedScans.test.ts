@@ -1,5 +1,5 @@
 /**
- * Pages whose text is there to see and was lost all the same (#5038): lines under a red stamp, and
+ * Pages whose text is there to see and was lost all the same (#5038): lines under a red or blue stamp, and
  * a PDF whose fonts don't say which characters they draw.
  */
 import { join } from "node:path";
@@ -290,6 +290,62 @@ test.each([
   const page = sheet([{ line: 0 }, print], null, [pen]);
   const id = await add(core, "Lease.pdf", buildPdf([{ scan: page }]));
   expect(pageOf(dataDir, id).text).toBe(reads);
+});
+
+const unsure = (line: FakeScanLine, ...words: string[]): FakeScanLine => ({
+  ...(line as { text: string; quad: number[] }),
+  unsure: words,
+});
+
+test.each([
+  {
+    of: "keeps the rent the second look is surer of, to compare with the page",
+    first: [unsure(at(2, "The rent is ARB@hiRt month."), "ARB@hiRt")],
+    second: [at(2, "The rent is £18,650 a month.")],
+    reads: "The rent is ⟦£18,650⟧ ⟦a⟧ month.",
+  },
+  {
+    of: "keeps it in Chinese, where the first look cut the line in two",
+    first: [
+      unsure(at(2, "月租金为国海限公", 0.1, 0.6), "国海限公"),
+      at(2, "每月1日前支付。", 0.6, 0.9),
+    ],
+    second: [at(2, "月租金为186,500元，每月1日前支付。")],
+    reads: "月租金为⟦186,500⟧⟦元⟧⟦，⟧ 每月1日前支付。",
+  },
+  {
+    of: "keeps what the first look read when that was surer",
+    first: [at(2, "The rent is £18,650 a month.")],
+    second: [unsure(at(2, "The rent is E8,65O a month."), "E8,65O")],
+    reads: "The rent is ⟦£18,650⟧ a month.",
+  },
+  {
+    of: "never drops a red minus, however unsure the first look was of it",
+    first: [unsure(at(2, "The result is -18,650 a month."), "-18,650")],
+    second: [at(2, "The result is 18,650 a month.")],
+    reads: "The result is ⟦-18,650⟧ a month.",
+  },
+])("a line under a stamp's letters $of", async ({ first, second, reads }) => {
+  for (const color of [RED_STAMP, BLUE_STAMP]) {
+    const rest = [at(0, "Lease of the depot"), at(4, "The term is ten years.")];
+    const model = looking([...rest, ...first], [...rest, ...second]);
+    const { core, dataDir } = await open(model.options);
+    const letters = { line: 2, from: 0.1, to: 0.9, down: 0.05, width: 8, color };
+    const page = sheet(LEASE, color, [letters]);
+    const id = await add(core, "Lease.pdf", buildPdf([{ scan: page }]));
+    expect(model.read).toHaveLength(2);
+    const [, line] = pageOf(dataDir, id).text.split("\n");
+    expect(line?.replace(/\s/g, " ")).toBe(reads);
+  }
+});
+
+test("a heading in dark blue isn't one struck out", async () => {
+  const model = looking([at(0, "Lease of the depot"), at(2, "The rent is £18,650 a month.")]);
+  const { core, dataDir } = await open(model.options);
+  const edge = { line: 0, from: 0.1, to: 0.9, down: 0.5, width: 5, color: "rgb(50, 80, 190)" };
+  const page = sheet([{ line: 0, color: "#101a5c" }, { line: 2 }], null, [edge]);
+  const id = await add(core, "Lease.pdf", buildPdf([{ scan: page }]));
+  expect(pageOf(dataDir, id).text).toBe("Lease of the depot\nThe rent is £18,650 a month.");
 });
 
 test("a red figure in accounts stays as it was read, and isn't one to doubt", async () => {

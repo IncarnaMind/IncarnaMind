@@ -1,11 +1,12 @@
 /**
  * A page with red or blue ink on it, a company's stamp over a contract's figure, is looked at twice:
  * as it shows, and without that colour (the picture's red or blue channel, where such ink is about
- * as light as paper). The second look only adds: the lines the ink hid, and a doubt about each word
- * it reads otherwise. Nothing the first look read goes away: in accounts a red figure is a negative
- * one. A word a pen may have struck out is one to doubt, whichever look read it: one the second
- * look adds that has ink on it, and one in black with a coloured line through its middle. A black
- * stamp has the print's own colour, so its lines aren't told from it (#5038). Pure.
+ * as light as paper). The second look adds the lines the ink hid, and a doubt about each word it
+ * reads otherwise; it changes only words with ink on them that it is surer of, which stay to doubt.
+ * What only the first look sees never goes away: in accounts a red figure is a negative one. A word
+ * a pen may have struck out is one to doubt, whichever look read it: one the second look adds that
+ * has ink on it, and one in black with a coloured line through its middle. A black stamp has the
+ * print's own colour, so its lines aren't told from it (#5038). Pure.
  */
 import type { PagePicture, RecognizedLine } from "../../adapters";
 import {
@@ -15,6 +16,7 @@ import {
   doubtedUnderInk,
   hasInk,
   isTrace,
+  lineAt,
   partOf,
   runOf,
   type Word,
@@ -87,21 +89,41 @@ function partings(
   return found;
 }
 
-/** The first look's line, each word the second look reads otherwise marked as one to doubt. */
-function doubted(line: RecognizedLine, otherwise: readonly { text: string }[]): RecognizedLine {
+type Characters = RecognizedLine["characters"];
+
+const sureness = (characters: Characters): number => {
+  const read = characters.filter(({ text }) => text.trim() !== "");
+  return read.reduce((sum, { confidence }) => sum + confidence, 0) / Math.max(1, read.length);
+};
+
+/**
+ * The first look's line, each word the second look reads otherwise marked as one to doubt. Where ink
+ * lies on such words, a stamp's letters over a figure, the look that was surer of them is the one
+ * kept: the first read the stamp's name for the rent. A look that only leaves something out, a red
+ * minus or bracket, never replaces the other.
+ */
+function doubted(
+  line: RecognizedLine,
+  read: Characters,
+  otherwise: Characters,
+  colouredInk: ColouredInk,
+): RecognizedLine {
   const a = compared(line.characters);
   const b = compared(otherwise);
   const words = wordsOf(line);
   const doubts = new Set<Word>();
-  const doubtAt = (at: number) => {
+  const wordAt = (at: number) => {
     const index = a[at]?.index;
-    const word =
-      index === undefined
-        ? undefined
-        : words.find((each) => index >= each.start && index < each.end);
+    return index === undefined
+      ? undefined
+      : words.find((each) => index >= each.start && index < each.end);
+  };
+  const doubtAt = (at: number) => {
+    const word = wordAt(at);
     if (word) doubts.add(word);
   };
-  for (const { a: here, b: there } of partings(a, b)) {
+  const parted = partings(a, b);
+  for (const { a: here, b: there } of parted) {
     const said = [...a.slice(...here), ...b.slice(...there)];
     const inNumber = (list: readonly Compared[], at: number) =>
       DIGIT.test(list[at - 1]?.text ?? "") && DIGIT.test(list[at]?.text ?? "");
@@ -114,8 +136,7 @@ function doubted(line: RecognizedLine, otherwise: readonly { text: string }[]): 
       // A whole word only the first look sees is coloured itself: a stamp's own, or a red figure.
       const gone = new Set(a.slice(...here).map(({ index }) => index));
       for (let at = here[0]; at < here[1]; at++) {
-        const index = a[at]?.index ?? -1;
-        const word = words.find((each) => index >= each.start && index < each.end);
+        const word = wordAt(at);
         if (
           word &&
           a.some(
@@ -126,7 +147,50 @@ function doubted(line: RecognizedLine, otherwise: readonly { text: string }[]): 
       }
     } else for (let at = here[0]; at < here[1]; at++) doubtAt(at);
   }
-  return withDoubts(line, [...doubts]);
+
+  /** Where the second look reads what the first has at `at`, when they read it alike. */
+  const alike = (at: number): number | null => {
+    let shift = 0;
+    for (const { a: here, b: there } of parted) {
+      if (at < here[0]) break;
+      if (at < here[1]) return null;
+      shift = there[1] - here[1];
+    }
+    return at + shift;
+  };
+  const kept: Characters = [];
+  let done = 0;
+  for (let first = 0; first < words.length; first++) {
+    if (!doubts.has(words[first] as Word)) continue;
+    let last = first;
+    while (doubts.has(words[last + 1] as Word)) last++;
+    const [start, end] = [words[first] as Word, words[last] as Word];
+    first = last;
+    const from = a.findIndex(({ index }) => index >= start.start);
+    const to = a.findLastIndex(({ index }) => index < end.end) + 1;
+    const before = from === 0 ? -1 : alike(from - 1);
+    const after = to === a.length ? b.length : alike(to);
+    const differ = parted.filter(({ a: here }) => here[1] >= from && here[0] <= to);
+    if (
+      before === null ||
+      after === null ||
+      differ.every(({ b: there }) => there[0] === there[1]) ||
+      isTrace(partOf(line, start, end), colouredInk) ||
+      !hasInk(partOf(line, start, end), colouredInk)
+    )
+      continue;
+    const [opens, closes] = [b[before + 1]?.index, b[after - 1]?.index];
+    if (opens === undefined || closes === undefined || closes < opens) continue;
+    const instead = otherwise.slice(opens, closes + 1);
+    if (sureness(instead) <= sureness(read.slice(start.start, end.end))) continue;
+    kept.push(...withDoubts(line, [...doubts]).characters.slice(done, start.start));
+    kept.push(...instead.map((each) => ({ ...each, confidence: 0 })));
+    done = end.end;
+  }
+  const marked = withDoubts(line, [...doubts]);
+  if (done === 0) return marked;
+  const characters = [...kept, ...marked.characters.slice(done)];
+  return { ...marked, characters, text: characters.map(({ text }) => text).join("") };
 }
 
 /** What two looks at one picture read: `first` as it shows, `second` without its coloured ink. */
@@ -135,7 +199,7 @@ function readTwice(
   second: readonly RecognizedLine[],
   colouredInk: ColouredInk,
 ): RecognizedLine[] {
-  const again = new Map<RecognizedLine, { along: number; characters: { text: string }[] }[]>();
+  const again = new Map<RecognizedLine, { along: number; characters: Characters }[]>();
   const added: RecognizedLine[] = [];
   for (const line of second) {
     if (!hasInk(line, colouredInk)) continue;
@@ -158,14 +222,17 @@ function readTwice(
       const characters = line.characters.slice(word.start, word.end);
       const at = ((characters[0]?.at ?? 0) + (characters.at(-1)?.at ?? 0)) / 2;
       const middle = between(from, to, at);
-      const read = first
-        .map((each) => ({ line: each, along: alongLine(each, middle) }))
-        .find((each) => each.along !== null);
+      const read = lineAt(first, middle);
       if (read) {
         add();
+        const blank = line.characters[word.start - 1];
+        const onRead = [...(blank?.text === " " ? [blank] : []), ...characters].map((each) => ({
+          ...each,
+          at: alongLine(read.line, between(from, to, each.at)) ?? read.along,
+        }));
         again.set(read.line, [
           ...(again.get(read.line) ?? []),
-          { along: read.along ?? 0, characters },
+          { along: read.along, characters: onRead },
         ]);
       } else run.push(word);
     }
@@ -173,12 +240,13 @@ function readTwice(
   }
   return [
     ...withStruckDoubted(first, colouredInk).map((line, index) => {
-      const words = again.get(first[index] as RecognizedLine);
+      const read = first[index] as RecognizedLine;
+      const words = again.get(read);
       if (!words || !hasInk(line, colouredInk)) return line;
       const otherwise = words
         .sort((a, b) => a.along - b.along)
         .flatMap(({ characters }) => characters);
-      return doubted(line, otherwise);
+      return doubted(line, read.characters, otherwise, colouredInk);
     }),
     ...added,
   ];

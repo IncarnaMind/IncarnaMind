@@ -7,10 +7,13 @@ import type { PagePicture, RecognizedLine } from "../../adapters";
 import type { Point } from "./detect";
 import { lineFrame } from "./recognize";
 
-/** A page's picture without its red and blue ink, and where that ink is (1, elsewhere 0). */
+/** A page's picture without its red and blue ink, and what lies where on it. */
 export interface ColouredInk {
   without: PagePicture;
+  /** Where the coloured ink is: 1 for red, 2 for blue, elsewhere 0. */
   ink: PagePicture;
+  /** Where black print is (1, elsewhere 0). */
+  print: PagePicture;
   /** Whether there is enough of it to hide a line, so the page is looked at again. */
   hidesLines: boolean;
 }
@@ -56,20 +59,19 @@ function blueAmongPrint(ink: Uint8Array, print: Uint8Array, width: number): numb
   return count / ink.length;
 }
 
-export function colouredInkOf(
-  data: Uint8ClampedArray,
-  picture: PagePicture,
-): ColouredInk | null {
+export function colouredInkOf(data: Uint8ClampedArray, picture: PagePicture): ColouredInk | null {
   const { width, height, pixels } = picture;
   const colours = new Uint8Array(pixels.length);
   const print = new Uint8Array(pixels.length);
-  let [reds, blues, blueness] = [0, 0, 0];
+  let [reds, redness, blues, blueness] = [0, 0, 0, 0];
   for (let index = 0; index < pixels.length; index++) {
     const grey = pixels[index] as number;
+    const red = data[index * 4] as number;
     const blue = data[index * 4 + 2] as number;
-    if ((data[index * 4] as number) - grey >= COLOURED_ENOUGH) {
+    if (red - grey >= COLOURED_ENOUGH) {
       colours[index] = RED;
       reds++;
+      redness += red;
     } else if (blue - grey >= COLOURED_ENOUGH && blue >= DARK) {
       colours[index] = BLUE;
       blues++;
@@ -77,16 +79,20 @@ export function colouredInkOf(
     } else if (grey < DARK && blue - grey <= NEUTRAL) print[index] = 1;
   }
   if (reds + blues < pixels.length * LEAST_STROKE) return null;
-  const lift = blues === 0 ? 1 : 255 / (blueness / blues);
-  const without = pixels.map((_, index) => {
-    const red = data[index * 4] as number;
-    return blues === 0
-      ? red
-      : Math.min(255, Math.max(red, data[index * 4 + 2] as number) * lift);
-  });
+  // An ink darker than paper in its own channel is lifted to it, or its letters stay over the print.
+  const lift = (count: number, light: number) =>
+    count < pixels.length * LEAST_STROKE ? 0 : (255 * count) / light;
+  const [ofRed, ofBlue] = [lift(reds, redness), lift(blues, blueness)];
+  const without = pixels.map((_, index) =>
+    Math.min(
+      255,
+      Math.max((data[index * 4] as number) * ofRed, (data[index * 4 + 2] as number) * ofBlue),
+    ),
+  );
   return {
     without: { width, height, pixels: without },
-    ink: { width, height, pixels: colours.map((colour) => (colour === 0 ? 0 : 1)) },
+    ink: { width, height, pixels: colours },
+    print: { width, height, pixels: print },
     hidesLines:
       reds >= pixels.length * LEAST_INK || blueAmongPrint(colours, print, width) >= LEAST_INK,
   };
@@ -112,12 +118,10 @@ function shareOf(
 }
 
 export const hasInk = (line: Pick<RecognizedLine, "quad">, { ink }: ColouredInk): boolean =>
-  shareOf(line, ink, (pixel) => pixel === 1) >= INK_ON_LINE;
+  shareOf(line, ink, (pixel) => pixel !== 0) >= INK_ON_LINE;
 
-export const isTrace = (
-  line: Pick<RecognizedLine, "quad">,
-  { without }: ColouredInk,
-): boolean => shareOf(line, without, (pixel) => pixel < DARK) < DARK_SHARE;
+export const isTrace = (line: Pick<RecognizedLine, "quad">, { without }: ColouredInk): boolean =>
+  shareOf(line, without, (pixel) => pixel < DARK) < DARK_SHARE;
 
 /** The way a line's text runs: the middles of its first and last side. */
 export function runOf(line: RecognizedLine): { from: Point; to: Point; breadth: number } {
@@ -147,6 +151,22 @@ export function alongLine(line: RecognizedLine, [x, y]: Point): number | null {
   return aside <= breadth / 2 && along >= -margin && along <= length + margin
     ? along / length
     : null;
+}
+
+/** The line a point is on and how far along it: of two that meet there, the one it is further into. */
+export function lineAt(
+  lines: readonly RecognizedLine[],
+  point: Point,
+): { line: RecognizedLine; along: number } | null {
+  let best: { line: RecognizedLine; along: number; into: number } | null = null;
+  for (const line of lines) {
+    const along = alongLine(line, point);
+    if (along === null) continue;
+    const { from, to } = runOf(line);
+    const into = Math.min(along, 1 - along) * Math.hypot(to[0] - from[0], to[1] - from[1]);
+    if (!best || into > best.into) best = { line, along, into };
+  }
+  return best;
 }
 
 /** A word of a line, or one Chinese or Japanese character: from one of its characters to another. */
@@ -210,10 +230,7 @@ export function partOf(line: RecognizedLine, first: Word, last: Word): Recognize
 }
 
 /** An added line, each of its words that has ink on it marked as one to doubt. */
-export function doubtedUnderInk(
-  line: RecognizedLine,
-  colouredInk: ColouredInk,
-): RecognizedLine {
+export function doubtedUnderInk(line: RecognizedLine, colouredInk: ColouredInk): RecognizedLine {
   const under = wordsOf(line).filter((word) => hasInk(partOf(line, word, word), colouredInk));
   return withDoubts(line, under);
 }
@@ -229,13 +246,16 @@ function isStruck(word: RecognizedLine, colouredInk: ColouredInk): boolean {
   );
   const down = Math.max(1, Math.round(breadth));
   const { width, pixels } = colouredInk.ink;
+  // A heading in dark blue has blue through its middle and no print under it.
+  const printed = shareOf(word, colouredInk.print, (pixel) => pixel === 1) >= DARK_SHARE;
   let [through, over, under] = [0, 0, 0];
   for (let x = 0; x < across; x++) {
     const top = between(topLeft, topRight, (x + 0.5) / across);
     const bottom = between(bottomLeft, bottomRight, (x + 0.5) / across);
     const inked = (y: number) => {
       const [px, py] = between(top, bottom, (y + 0.5) / down);
-      return pixels[Math.floor(py) * width + Math.floor(px)] === 1;
+      const colour = pixels[Math.floor(py) * width + Math.floor(px)];
+      return colour === RED || (colour === BLUE && printed);
     };
     if (inked(0)) over++;
     if (inked(down - 1)) under++;

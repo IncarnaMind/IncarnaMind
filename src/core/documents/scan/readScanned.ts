@@ -94,6 +94,7 @@ export async function readScannedPages(
         const turnedInk = colouredInk && {
           without: turnPicture(colouredInk.without, oriented.turn),
           ink: turnPicture(colouredInk.ink, oriented.turn),
+          print: turnPicture(colouredInk.print, oriented.turn),
           hidesLines: colouredInk.hidesLines,
         };
         const lines = await throughColouredInk(oriented.lines, turnedInk, (without) =>
