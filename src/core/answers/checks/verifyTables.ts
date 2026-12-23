@@ -76,6 +76,7 @@ interface CachedTable {
   rows: Y.XmlElement[];
   headings: string[];
   cellColumns: Map<Y.XmlElement, readonly number[]>;
+  overHeadings: ReadonlySet<Y.XmlElement>;
   caption: string;
   sections: Map<Y.XmlElement, string | undefined>;
   rowData: Map<Y.XmlElement, CachedRow>;
@@ -114,7 +115,7 @@ function cachedTableOf(
   const existing = cache.tables.get(table);
   if (existing) return existing;
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-  const { headings, cellColumns } = tableGridHeadings(rows, workbook);
+  const { headings, cellColumns, overHeadings } = tableGridHeadings(rows, workbook);
   const caption = captionOf(table);
   const sections = new Map<Y.XmlElement, string | undefined>();
   let currentSection: string | undefined;
@@ -125,7 +126,15 @@ function cachedTableOf(
       if (isWorkbookSectionRow(texts)) currentSection = texts[0];
     }
   }
-  const built: CachedTable = { rows, headings, cellColumns, caption, sections, rowData: new Map() };
+  const built: CachedTable = {
+    rows,
+    headings,
+    cellColumns,
+    overHeadings,
+    caption,
+    sections,
+    rowData: new Map(),
+  };
   cache.tables.set(table, built);
   return built;
 }
@@ -136,17 +145,18 @@ function cachedRowOf(table: CachedTable, row: Y.XmlElement, workbook?: WorkbookC
   const cells = row.toArray();
   const rowCells = rowCellsOf(row, workbook);
   const cols = table.cellColumns.get(row) ?? [];
+  const headings = table.overHeadings.has(row) ? [] : table.headings;
   const fullLabel = rowCells[0]?.text ?? "";
   const fullValues = rowCells.flatMap((each, col) => {
     if (each.text === "" || (fullLabel && col === 0)) return [];
-    const heading = table.headings[cols[col] ?? col] ?? "";
+    const heading = headings[cols[col] ?? col] ?? "";
     return [heading ? `${heading}: ${each.text}` : each.text];
   });
   const fullRow =
     fullValues.length > 0
       ? `${fullLabel ? `${fullLabel} — ` : ""}${fullValues.join("; ")}`
-      : table.headings[cols[0] ?? 0]
-        ? `${table.headings[cols[0] ?? 0]}: ${fullLabel}`
+      : headings[cols[0] ?? 0]
+        ? `${headings[cols[0] ?? 0]}: ${fullLabel}`
         : fullLabel;
   const built: CachedRow = { cells, rowCells, fullRow };
   table.rowData.set(row, built);
@@ -176,7 +186,7 @@ function tableOf(
       column,
       cellColumns: cached.cellColumns.get(row) ?? [],
       rows: cached.rows,
-      headings: cached.headings,
+      headings: cached.overHeadings.has(row) ? [] : cached.headings,
       cached,
     };
   }
@@ -184,7 +194,7 @@ function tableOf(
   const column = cells.indexOf(cell);
   if (column < 0) return null;
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-  const { headings, cellColumns } = tableGridHeadings(rows, workbook);
+  const { headings, cellColumns, overHeadings } = tableGridHeadings(rows, workbook);
   return {
     cell,
     row,
@@ -193,7 +203,7 @@ function tableOf(
     column,
     cellColumns: cellColumns.get(row) ?? [],
     rows,
-    headings,
+    headings: overHeadings.has(row) ? [] : headings,
   };
 }
 
