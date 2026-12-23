@@ -491,9 +491,9 @@ describe("workbook and file checks reading Units in parts (#4392)", () => {
       await addAndProcess(core, [
         await writeSourceFile(sourceDir, "Tides.md", `# Tides\n\n${claimB}\n`),
       ]);
-      const [doc] = await addAndProcess(core, [
-        await writeSourceFile(sourceDir, "Filing.txt", `${claimB}\n`),
-      ]);
+      const filing = await writeSourceFile(sourceDir, "Filing.txt", `${claimB}\n`);
+      await savedLongAgo(filing);
+      const [doc] = await addAndProcess(core, [filing]);
       if (!doc) throw new Error("Expected Filing document.");
       const hashB = doc.contentHash;
 

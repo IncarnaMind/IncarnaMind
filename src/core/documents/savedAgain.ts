@@ -89,6 +89,7 @@ export function createSavedAgain(deps: SavedAgainDeps) {
       const among = searched && new Set(searched);
       const isSearched = (id: string) => !among || among.has(id);
       for (const id of saved.filter(isSearched)) {
+        if (stopped(stop)) return;
         if (late.has(id) && blockedOf(id)?.why === "held") await library.lookAgain(id);
       }
       const from = Date.now();
@@ -97,6 +98,7 @@ export function createSavedAgain(deps: SavedAgainDeps) {
         const waited = Date.now() - from;
         const left = behind().filter((id) => isSearched(id) && worthWaiting(id));
         for (const id of left) {
+          if (stopped(stop)) return;
           if (waited < (reading.has(id) ? READ_MS : LOOK_MS)) continue;
           late.set(id, await whyLate(id));
         }
@@ -117,6 +119,7 @@ export function createSavedAgain(deps: SavedAgainDeps) {
       for (;;) {
         if (stopped(stop)) return null;
         await library.lookAgain(documentId);
+        if (stopped(stop)) return null;
         const now = blockedOf(documentId);
         if (!now?.changed) break;
         if (now.why !== "held" || Date.now() - from >= LOOK_MS) return now.why;
