@@ -62,3 +62,4 @@ IncarnaMind 会在你的电脑上完成读取和索引，不会上传到任何 I
 - [你的数据去向](where-your-data-goes.zh-CN.md) — 哪些留在本地，哪些发给你的 AI。
 - [快捷键](keyboard-shortcuts.zh-CN.md) — 应用内所有快捷键。
 - [常见问题排查](troubleshooting.zh-CN.md) — 未签名提示、会议权限、无法读取的文件和 AI 登录问题。
+- [换到新电脑](new-computer.zh-CN.md)

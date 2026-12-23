@@ -3,6 +3,7 @@ import type { messages as english } from "../en/deleted";
 export const messages = {
   "deleted.clear": "取消选择",
   "deleted.command": "打开回收站",
+  "deleted.command.keywords": "废纸篓 垃圾桶 垃圾箱 最近删除 已删除 恢复 找回",
   "deleted.confirm.cancel": "取消",
   "deleted.confirm.delete": "彻底删除",
   "deleted.confirm.empty": "清空回收站",

@@ -12,7 +12,14 @@ import { type MessageKey, type MessageParams, translate } from "../../src/shared
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-type PageId = "check" | "data" | "quickStart" | "connectAi" | "troubleshooting" | "shortcuts";
+type PageId =
+  | "check"
+  | "data"
+  | "quickStart"
+  | "connectAi"
+  | "troubleshooting"
+  | "newComputer"
+  | "shortcuts";
 
 const PAGE_FILES: Readonly<Record<PageId, string>> = {
   check: "how-the-check-works",
@@ -20,6 +27,7 @@ const PAGE_FILES: Readonly<Record<PageId, string>> = {
   quickStart: "quick-start",
   connectAi: "connect-your-ai",
   troubleshooting: "troubleshooting",
+  newComputer: "new-computer",
   shortcuts: "keyboard-shortcuts",
 };
 
@@ -43,6 +51,10 @@ const PAGES: Readonly<Record<PageId, Readonly<Record<Language, string>>>> = {
   troubleshooting: {
     en: read("docs/troubleshooting.md"),
     "zh-CN": read("docs/troubleshooting.zh-CN.md"),
+  },
+  newComputer: {
+    en: read("docs/new-computer.md"),
+    "zh-CN": read("docs/new-computer.zh-CN.md"),
   },
   shortcuts: {
     en: read("docs/keyboard-shortcuts.md"),
@@ -235,6 +247,17 @@ const QUOTES: readonly DocQuote[] = [
   },
   { page: "troubleshooting", key: "noteAsk.signIn" },
   { page: "troubleshooting", key: "noteAsk.tryAgain" },
+  { page: "newComputer", key: "settings.title" },
+  { page: "newComputer", key: "privacy.tabs.general" },
+  { page: "newComputer", key: "export.dataFolder.open" },
+  { page: "newComputer", key: "linkedFolders.locateAction" },
+  { page: "newComputer", key: "sidebar.plus.linkFolder" },
+  { page: "newComputer", key: "viewer.file.locate" },
+  {
+    page: "newComputer",
+    key: "linkedFolders.preview.moved.title",
+    params: { en: { name: "Contracts" }, "zh-CN": { name: "合同" } },
+  },
   { page: "shortcuts", key: "command.palette.open" },
   { page: "shortcuts", key: "settings.title" },
   { page: "shortcuts", key: "settings.pages.meetings" },
@@ -317,13 +340,17 @@ describe("help docs quote the interface", () => {
     }
   });
 
-  test.each(["check", "quickStart", "connectAi", "troubleshooting", "shortcuts"] as const)(
-    "the %s page stays under 800 words",
-    (page) => {
-      const words = PAGES[page].en.trim().split(/\s+/).length;
-      expect(words, `${page} has ${words} words`).toBeLessThan(800);
-    },
-  );
+  test.each([
+    "check",
+    "quickStart",
+    "connectAi",
+    "troubleshooting",
+    "newComputer",
+    "shortcuts",
+  ] as const)("the %s page stays under 800 words", (page) => {
+    const words = PAGES[page].en.trim().split(/\s+/).length;
+    expect(words, `${page} has ${words} words`).toBeLessThan(800);
+  });
 });
 
 describe("keyboard shortcuts pages stay in sync with the command list", () => {

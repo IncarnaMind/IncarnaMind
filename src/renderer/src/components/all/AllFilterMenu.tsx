@@ -2,7 +2,11 @@ import type { ReactNode } from "react";
 import { ALL_SORTS, type AllKind, type AllSort, NO_FOLDER_FILTER } from "../../allItems";
 import type { FilterFolder } from "../../allPlaces";
 import { useAllView } from "../../allView";
-import { useT } from "../../i18n";
+import { LIBRARY_DELETED } from "../../deletedItems";
+import { useLanguage, useT } from "../../i18n";
+import { formatCount } from "../../linkedFolders";
+import { useDeleted } from "../../recentlyDeleted";
+import { useAppStore } from "../../store";
 import { CheckLineIcon, FilterLineIcon } from "../icons";
 import { iconButtonClass, menuClass, menuItemClass, menuRuleClass, menuTitleClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
@@ -61,7 +65,7 @@ function Choice({
 /**
  * Filter and sort: which Folders (the User's own and Linked folders, a Linked folder marked) and
  * which formats to show, and the order, by when each was last opened (the default), changed or
- * added, or by name. It stays open as choices are made.
+ * added, or by name; and the way to Recently deleted, far below a long list. It stays open as choices are made.
  */
 export function AllFilterMenu({
   folders,
@@ -74,6 +78,8 @@ export function AllFilterMenu({
 }) {
   const t = useT();
   const view = useAllView();
+  const language = useLanguage();
+  const deleted = useDeleted((state) => state.items?.length ?? 0);
   const menu = usePopoverMenu({ focus: "first", align: "end" });
   const active = view.folderIds.size + view.kinds.size;
   const label = active > 0 ? `${t("all.filterSort")} (${active})` : t("all.filterSort");
@@ -175,6 +181,25 @@ export function AllFilterMenu({
                     </Choice>
                   ))}
                 </div>
+              </>
+            )}
+            {deleted > 0 && (
+              <>
+                <div className={menuRuleClass} />
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="all-filter-deleted"
+                  onClick={() => {
+                    menu.close();
+                    useAppStore.getState().openLibrary(LIBRARY_DELETED);
+                  }}
+                  className={`${menuItemClass} pl-2`}
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    {t("all.deleted", { count: formatCount(deleted, language) })}
+                  </span>
+                </button>
               </>
             )}
             {active > 0 && (
