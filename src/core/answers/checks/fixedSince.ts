@@ -36,15 +36,28 @@ const wordsIn = (text: string): ReadonlySet<string> =>
 
 const placeOf = ({ cell }: FileLine) => cell && [cell.sheet, cell.row, cell.column].join("\u0000");
 
-/** The lines whose cell no other line of the version shares, by that cell. */
-function byPlace(lines: readonly FileLine[]): ReadonlyMap<string, FileLine> {
-  const found = new Map<string, FileLine | null>();
-  for (const line of lines) {
+/** The cells two lines of one version share: they name no line in either version. */
+function sharedPlaces(lines: readonly FileLine[]): string[] {
+  const seen = new Set<string>();
+  return lines.flatMap((line) => {
     const place = placeOf(line);
-    if (place !== undefined) found.set(place, found.has(place) ? null : line);
-  }
-  return new Map([...found].flatMap(([place, line]) => (line ? [[place, line]] : [])));
+    if (place === undefined) return [];
+    if (seen.has(place)) return [place];
+    seen.add(place);
+    return [];
+  });
 }
+
+const byPlace = (
+  lines: readonly FileLine[],
+  shared: ReadonlySet<string>,
+): ReadonlyMap<string, FileLine> =>
+  new Map(
+    lines.flatMap((line) => {
+      const place = placeOf(line);
+      return place === undefined || shared.has(place) ? [] : [[place, line]];
+    }),
+  );
 
 const sharesOf = (words: ReadonlySet<string>, other: ReadonlySet<string>) =>
   [...words].filter((word) => other.has(word)).length;
@@ -56,8 +69,9 @@ export function fixedAmong(before: readonly FileLine[], after: readonly FileLine
     if (next.text !== line.text && next.state === "supported") fixed++;
   };
 
-  const cellsBefore = byPlace(before);
-  const cellsAfter = byPlace(after);
+  const shared = new Set([...sharedPlaces(before), ...sharedPlaces(after)]);
+  const cellsBefore = byPlace(before, shared);
+  const cellsAfter = byPlace(after, shared);
   const sheets = (lines: readonly FileLine[]) => {
     const names = new Set<string>();
     for (const { cell } of lines) {
@@ -77,12 +91,7 @@ export function fixedAmong(before: readonly FileLine[], after: readonly FileLine
     if (line.state !== "look") continue;
     const next = cellsAfter.get(place);
     if (next) follow(line, next);
-    else if (
-      line.cell &&
-      !mayBeRenamed(line.cell.sheet) &&
-      !after.some((each) => placeOf(each) === place)
-    )
-      removed++;
+    else if (line.cell && !mayBeRenamed(line.cell.sheet)) removed++;
   }
 
   const inOrder = (lines: readonly FileLine[], cells: ReadonlyMap<string, FileLine>) =>
@@ -139,6 +148,7 @@ export function fixedAmong(before: readonly FileLine[], after: readonly FileLine
       // Its words may stand elsewhere now: moved, or made part of another line.
       else if (
         allTaken &&
+        !(line.line.cell && mayBeRenamed(line.line.cell.sheet)) &&
         !written.some((each) => 2 * sharesOf(line.words, each.words) >= line.words.size)
       )
         removed++;

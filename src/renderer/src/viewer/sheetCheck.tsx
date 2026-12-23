@@ -30,11 +30,8 @@ import { useCheckEditor, useDocumentFolder } from "./checkEditor";
 import { MARK_ICON } from "./FileCheckList";
 import { FormulaCellCard } from "./FormulaCellCard";
 import { placeShown, useAskedPlaces, useFileCard } from "./fileClaims";
-import { type CellMark, type CellPlace, cellMarksOf } from "./sheetCells";
+import { type CellIconPlace, type CellMark, type CellPlace, cellMarksOf } from "./sheetCells";
 import { useVersionContentHash } from "./useDocumentFile";
-
-/** What a mark's icon takes of its cell: 11px, and 3px each side. */
-const ICON_ROOM = 17;
 
 export interface SheetCheck extends ReturnType<typeof cellMarksOf> {
   tab: string;
@@ -103,31 +100,14 @@ export function closeCellCard(check: SheetCheck | null): void {
   if (check) setOpenClaim(check.tab, null);
 }
 
-/**
- * How a marked cell is drawn: washed as a sentence is, its icon at the side its text leaves free,
- * and where that has no room, a line along its foot for a result with no wash of its own.
- */
-export function cellCheckLook(
-  mark: CellMark,
-  cell: { filled: boolean; textWidth: number; width: number; right: boolean },
-): { className: string; shadow: string | null; icon: "left" | "right" | null } {
-  const room = cell.textWidth + 2 * ICON_ROOM <= cell.width || cell.textWidth === 0;
-  const washed = mark.wash === "unsupported" || mark.wash === "contradicted";
-  return {
-    className: `viewer-cell--check ${mark.wash ? `claim-wash claim-wash--${mark.wash}` : ""}`,
-    shadow:
-      washed && cell.filled
-        ? `inset 0 0 0 9999px var(--check-overlay-${mark.wash})`
-        : washed || room
-          ? null
-          : "inset 0 -2px 0 var(--check-line)",
-    icon: room ? (cell.right ? "left" : "right") : null,
-  };
-}
-
-export function CellCheckIcon({ mark, side }: { mark: CellMark; side: "left" | "right" }) {
+export function CellCheckIcon({ mark, at }: { mark: CellMark; at: CellIconPlace }) {
   return (
-    <span className="viewer-cell-check" data-side={side} aria-hidden="true">
+    <span
+      className="viewer-cell-check"
+      data-side={at.side}
+      data-corner={at.corner}
+      aria-hidden="true"
+    >
       <ClaimMarkIcon state={MARK_ICON[mark.state]} className="margin-check-icon" />
     </span>
   );

@@ -9,6 +9,8 @@ import {
   hasCheckComments,
   myCommentsPart,
   rewrittenLine,
+  stillTracked,
+  suggestedLeftOut,
   trackedChanges,
   unmarkedChecks,
 } from "../../src/renderer/src/exportChecks";
@@ -213,4 +215,40 @@ test("says how many of an earlier check's comments an export took out", () => {
   expect(earlierCommentsPart(1, t("en"))).toBe("Took out 1 comment from an earlier check");
   expect(earlierCommentsPart(5, t("en"))).toBe("Took out 5 comments from an earlier check");
   expect(earlierCommentsPart(5, t("zh-CN"))).toBe("已移除之前核对留下的 5 条批注");
+});
+
+describe("The changes a clean copy leaves tracked", () => {
+  // protects=a clean copy's line names whose changes are still tracked in it, one or more people, in English and Chinese; fails_when=a changed file goes out as clean without the line saying so
+  test("are named with who made them, and nothing is said when there are none", () => {
+    const said = (count: number, by: string[]) =>
+      (["en", "zh-CN"] as const).map((language) => stillTracked(count, by, t(language)));
+    expect(said(0, [])).toEqual([null, null]);
+    expect(said(1, ["Priya"])).toEqual([
+      "1 change by Priya is still tracked",
+      "Priya 的 1 处修改仍显示为修订",
+    ]);
+    expect(said(3, ["Priya", "Dana"])).toEqual([
+      "3 changes by Priya and Dana are still tracked",
+      "Priya 和 Dana 的 3 处修改仍显示为修订",
+    ]);
+    expect(said(5, ["Priya", "Dana", "Sam"])).toEqual([
+      "5 changes by Priya and 2 others are still tracked",
+      "Priya 等 3 人的 5 处修改仍显示为修订",
+    ]);
+    expect(said(2, [""])).toEqual([
+      "2 changes in the file are still tracked",
+      "文件中有 2 处修改仍显示为修订",
+    ]);
+  });
+
+  // protects=a clean copy's line says the AI's waiting changes aren't in the file; fails_when=they are left out without a word, or it speaks when there are none
+  test("are told apart from the suggested changes that were left out", () => {
+    const said = (count: number) =>
+      (["en", "zh-CN"] as const).map((language) => suggestedLeftOut(count, t(language)));
+    expect([0, 1, 2].map(said)).toEqual([
+      [null, null],
+      ["1 suggested change wasn’t included", "有 1 处建议的修订未包含"],
+      ["2 suggested changes weren’t included", "有 2 处建议的修订未包含"],
+    ]);
+  });
 });

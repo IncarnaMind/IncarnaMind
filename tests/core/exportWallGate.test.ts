@@ -516,8 +516,9 @@ describe.each(["en", "zh-CN"] as const)(
       const comments = docxWithComments.part("word/comments.xml");
       const footnotes = docxWithComments.part("word/footnotes.xml");
       const plainContradicted =
-        language === "zh-CN" ? "与文档矛盾。" : "Contradicted by your Documents.";
-      const plainUnsupported = language === "zh-CN" ? "无依据。" : "Unsupported by your Documents.";
+        language === "zh-CN" ? "与文档矛盾。" : "Contradicted by the Documents checked.";
+      const plainUnsupported =
+        language === "zh-CN" ? "无依据。" : "Unsupported by the Documents checked.";
       expect(comments).toContain(plainContradicted);
       expect(comments).toContain(plainUnsupported);
       expect(comments).toContain(keptInside);

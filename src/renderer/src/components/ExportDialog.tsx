@@ -6,7 +6,6 @@ import type {
   MindCitationStyle,
   OutputSettings,
   TheirChangesShown,
-  WordExportPreferences,
 } from "../../../core/api";
 import {
   type ExportMarks,
@@ -23,7 +22,6 @@ import { useCitationStylePicker, useStyleLabel } from "../citationStylePicker";
 import { shortcutLabel } from "../commands/keymap";
 import { core } from "../core";
 import { errorMessage } from "../errors";
-import { commentsHint, fileCommentsHint } from "../exportChecks";
 import { exportPreferences } from "../exports";
 import { useT } from "../i18n";
 import { chooseOutputLocation, outputFolderLabel } from "../outputFiles";
@@ -31,7 +29,6 @@ import { useAppStore } from "../store";
 import { CitationPlaceRow } from "./CitationPlace";
 import { ExportSheetBody, FormatField, SelectArrow } from "./ExportSheet";
 import { ChevronDownLineIcon, CloseLineIcon } from "./icons";
-import { MarkAiTextRow } from "./MarkAiText";
 import { ProblemLine } from "./ProblemLine";
 import { Switch } from "./Switch";
 import { SwitchRow } from "./SwitchRow";
@@ -44,6 +41,7 @@ import {
   tabSheetClass,
 } from "./ui";
 import { useModal } from "./useModal";
+import { WordReviewRows } from "./WordReviewRows";
 
 /** What each format does with Citations and Questions, under the format. */
 const FORMAT_NOTES: Readonly<Record<ExportFormat, MessageKey>> = {
@@ -57,120 +55,6 @@ const FORMAT_NOTES: Readonly<Record<ExportFormat, MessageKey>> = {
 
 /** A ruled row of the sheet: its words on the left, its control on the right. */
 const rowClass = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2";
-
-/** The hint of the tracked-changes switch, with the name a link to where it is changed. */
-function TrackedAsHint({ name }: { name: string }) {
-  const t = useT();
-  const openSettings = useAppStore((state) => state.openSettings);
-  // The name sits in the sentence wherever the language puts it, so the sentence is cut at it.
-  const mark = "\u0000";
-  const [before = "", after = ""] = t("export.trackChanges.hint", { name: mark }).split(mark);
-  return (
-    <>
-      {before}
-      <button
-        type="button"
-        data-testid="export-author-name"
-        onClick={() => openSettings("general", "author-name")}
-        className="underline"
-      >
-        {name}
-      </button>
-      {after}
-    </>
-  );
-}
-
-/**
- * A Word file's review choices (#107): the User's edits as tracked changes,
- * for a Mind imported from a Word file, and IncarnaMind's comments on AI
- * text and on Citations whose check failed.
- */
-function WordReviewRows({
-  draft,
-  fromWord,
-  othersFile,
-  myComments,
-  myCommentsOptional,
-  fileComments,
-  includeMine,
-  onChange,
-  onOthersChange,
-  onIncludeMine,
-}: {
-  draft: WordExportPreferences;
-  fromWord: boolean;
-  /** A Note made by Verify from someone else's file: this Note's own comment switch (#110); null for the User's own. */
-  othersFile: { checked: boolean } | null;
-  /** The User's own comments and replies in the Note (#328). */
-  myComments: number;
-  /** The file came from someone else: its export offers "Include my comments" (#328). */
-  myCommentsOptional: boolean;
-  /** Comments and replies already in the original Word file, which Word exports keep (#3821). */
-  fileComments: number;
-  /** This Note's own choice, if it was made here: another Note's choice doesn't show. */
-  includeMine: boolean;
-  onChange(next: WordExportPreferences): void;
-  onOthersChange(checked: boolean): void;
-  onIncludeMine(checked: boolean): void;
-}) {
-  const t = useT();
-  const author = useAppStore((state) => state.settings?.author ?? "");
-  const fileCommentsNote = fileCommentsHint(fileComments, t);
-  return (
-    <>
-      {fromWord && (
-        <SwitchRow
-          label={t("export.trackChanges")}
-          hint={<TrackedAsHint name={author} />}
-          checked={draft.trackChanges}
-          onChange={(trackChanges) => onChange({ ...draft, trackChanges })}
-          testId="export-track-changes"
-        />
-      )}
-      <MarkAiTextRow
-        value={draft.markAiText}
-        onChange={(markAiText) => onChange({ ...draft, markAiText })}
-      />
-      {othersFile ? (
-        <SwitchRow
-          label={t("export.commentFailedChecks")}
-          hint={t(commentsHint(othersFile.checked))}
-          checked={othersFile.checked}
-          onChange={onOthersChange}
-          testId="export-comment-failed-checks"
-        />
-      ) : (
-        <SwitchRow
-          label={t("export.commentFailedChecks")}
-          hint={t(commentsHint(null))}
-          checked={draft.commentFailedChecks}
-          onChange={(commentFailedChecks) => onChange({ ...draft, commentFailedChecks })}
-          testId="export-comment-failed-checks"
-        />
-      )}
-      {myCommentsOptional && myComments > 0 ? (
-        <SwitchRow
-          label={t("export.includeMyComments")}
-          hint={
-            fileCommentsNote ? (
-              <span data-testid="export-file-comments">{fileCommentsNote}</span>
-            ) : undefined
-          }
-          checked={includeMine}
-          onChange={onIncludeMine}
-          testId="export-include-my-comments"
-        />
-      ) : (
-        fileCommentsNote && (
-          <p data-testid="export-file-comments" className="py-2.5 text-ui leading-5 text-ink-meta">
-            {fileCommentsNote}
-          </p>
-        )
-      )}
-    </>
-  );
-}
 
 /**
  * How a PDF, an HTML file or Markdown shows someone's changes from a Word file
@@ -465,14 +349,17 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
     fromWord: boolean;
     othersFile: boolean;
     othersComments: boolean;
-    myComments: number;
-    myCommentsOptional: boolean;
+    myCommentsOptional: number;
+    myCommentsIncluded: boolean;
+    fromSomeoneElse: boolean;
     fileComments: number;
     theirChanges: number;
     hiddenColumns: number;
   } | null>(null);
   /** This Note's own comment choice, for someone else's file (#110); null until changed here. */
   const [othersComments, setOthersComments] = useState<boolean | null>(null);
+  /** Whether the User's own Note puts their comments in its Word file (#328); null until changed here. */
+  const [ownComments, setOwnComments] = useState<boolean | null>(null);
   /** The page numbers and watermark each format starts with (#1258, #1741); null until the core has said. */
   const [startingMarks, setStartingMarks] = useState<Record<MarkedFormat, ExportMarks> | null>(
     null,
@@ -497,8 +384,9 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
           fromWord: preview.fromWord,
           othersFile: preview.othersFile,
           othersComments: preview.othersComments,
-          myComments: preview.myComments,
           myCommentsOptional: preview.myCommentsOptional,
+          myCommentsIncluded: preview.myCommentsIncluded,
+          fromSomeoneElse: preview.fromSomeoneElse,
           fileComments: preview.fileComments,
           theirChanges: preview.theirChanges,
           hiddenColumns: preview.hiddenColumns,
@@ -541,6 +429,9 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
       }
       if (othersComments !== null && othersComments !== counts?.othersComments) {
         await core.setCheckComments(mind.id, othersComments);
+      }
+      if (ownComments !== null && ownComments !== counts?.myCommentsIncluded) {
+        await core.setMyComments(mind.id, ownComments);
       }
       onDone();
     } catch (failure) {
@@ -651,19 +542,22 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
             othersFile={
               counts?.othersFile ? { checked: othersComments ?? counts.othersComments } : null
             }
-            myComments={counts?.myComments ?? 0}
-            myCommentsOptional={counts?.myCommentsOptional ?? false}
+            myComments={counts?.myCommentsOptional ?? 0}
             fileComments={counts?.fileComments ?? 0}
             includeMine={
-              draft.docx.myCommentsFile === mind.id && (draft.docx.includeMyComments ?? false)
+              counts?.fromSomeoneElse
+                ? draft.docx.myCommentsFile === mind.id && (draft.docx.includeMyComments ?? false)
+                : (ownComments ?? counts?.myCommentsIncluded ?? false)
             }
             onChange={(docx) => setDraft({ ...draft, docx })}
             onOthersChange={setOthersComments}
             onIncludeMine={(includeMyComments) =>
-              setDraft({
-                ...draft,
-                docx: { ...draft.docx, includeMyComments, myCommentsFile: mind.id },
-              })
+              counts?.fromSomeoneElse
+                ? setDraft({
+                    ...draft,
+                    docx: { ...draft.docx, includeMyComments, myCommentsFile: mind.id },
+                  })
+                : setOwnComments(includeMyComments)
             }
           />
         )}

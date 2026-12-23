@@ -74,8 +74,9 @@ export function createCheckItems(options: CheckItemsOptions) {
     stop: AbortSignal,
   ): Promise<CheckItemStart> {
     let item = shown;
+    const shownHash = versionOf(shown);
     const readAgain =
-      versionOf(shown) === options.document(shown.documentId).contentHash
+      shownHash === options.document(shown.documentId).contentHash
         ? options.readAgain(shown.documentId)
         : null;
     if (readAgain) {
@@ -105,7 +106,8 @@ export function createCheckItems(options: CheckItemsOptions) {
       targetId = made.targetId;
     }
     fileChecks.used(targetId);
-    return checkWhole(targetId, input, pairingId, stop);
+    const start = await checkWhole(targetId, input, pairingId, stop);
+    return hash === shownHash ? start : { ...start, contentHash: hash };
   }
 
   /** A Canvas version's check, made from the text its page shows the first time it is checked. */
