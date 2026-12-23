@@ -6666,36 +6666,16 @@ export function createAgentAccess(
               return itsCheck && line !== undefined && askedAgain.has(itsCheck, line) ? [n] : [];
             }),
           );
-          const looked = conversationFiles
-            ? reported
-            : otherLanguages.searchedResults(
-                itsCheck,
-                reported,
-                allDocumentsOfGrant(grant) ? null : mind.folderId,
-                lineOf,
-                (n, languages) => {
-                  workings.push({ n, problem: t("agents.check.otherLanguage", { languages }) });
-                },
-              );
-          const readOn = conversationFiles
-            ? looked
-            : restOfSource.readResults(itsCheck, looked, lineOf, (n, documents) => {
-                workings.push({ n, problem: t("agents.check.restOfSource", { documents }) });
-              });
-          const judged = landOnRuns(itsCheck, readOn, runs, lineOf, workings, t);
-          const sentBack = reported.flatMap((each) =>
-            judged.includes(each) ? [] : [{ ...each, sentBack: "now" as const }],
-          );
           if (share) {
             inItsTask(
               share,
               task,
-              judged.map((each) => each.n),
+              reported.map((each) => each.n),
             );
           }
           // A report that can land no verdict, as on the task of a Note with nothing left, has no
           // sheets to read first (#3974).
-          const landsNone = judged.length === 0 || task === NOTHING_LEFT_TASK;
+          const landsNone = reported.length === 0 || task === NOTHING_LEFT_TASK;
           const pendingSheets = landsNone
             ? undefined
             : sheetDelivery.forTask(connection, task, pairing.id);
@@ -6709,7 +6689,7 @@ export function createAgentAccess(
               title: clipLabel(mindName(mind)),
               marked: 0,
               unconfirmed: [],
-              unreported: judged.map((each) => each.n),
+              unreported: reported.map((each) => each.n),
               next: t("agents.check.readSheetPartsFirst", { from: 0 }),
             };
             return {
@@ -6742,7 +6722,7 @@ export function createAgentAccess(
                 title: clipLabel(mindName(mind)),
                 marked: 0,
                 unconfirmed: [],
-                unreported: judged.map((each) => each.n),
+                unreported: reported.map((each) => each.n),
                 next: t("agents.check.readSheetPartsFirst", { from: uncovered }),
               };
               return {
@@ -6753,6 +6733,27 @@ export function createAgentAccess(
               };
             }
           }
+          // Asked for only on a report that can land: each of these asks is made once (#5093).
+          const looked = conversationFiles
+            ? reported
+            : otherLanguages.searchedResults(
+                itsCheck,
+                reported,
+                allDocumentsOfGrant(grant) ? null : mind.folderId,
+                lineOf,
+                (n, languages) => {
+                  workings.push({ n, problem: t("agents.check.otherLanguage", { languages }) });
+                },
+              );
+          const readOn = conversationFiles
+            ? looked
+            : restOfSource.readResults(itsCheck, looked, lineOf, (n, documents) => {
+                workings.push({ n, problem: t("agents.check.restOfSource", { documents }) });
+              });
+          const judged = landOnRuns(itsCheck, readOn, runs, lineOf, workings, t);
+          const sentBack = reported.flatMap((each) =>
+            judged.includes(each) ? [] : [{ ...each, sentBack: "now" as const }],
+          );
           const reportDocIds = [
             ...[...resolvedCites.values()].flatMap((each) =>
               each.kind === "found"

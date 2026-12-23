@@ -167,6 +167,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       state.inScope,
       framed,
       windowOf,
+      deps.sheets?.sheetOf,
     ).map((passage) => {
       const win = windowOf(passage);
       return state.formatWindow(passage, win, win.location);

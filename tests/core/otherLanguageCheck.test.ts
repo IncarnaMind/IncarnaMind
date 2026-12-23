@@ -5,9 +5,20 @@
  */
 import { beforeAll, describe, expect, test } from "vitest";
 import { createOtherLanguageSearch, searchesIn } from "../../src/core/agents/otherLanguageSearch";
-import { buildAgentShim } from "../helpers/agents";
+import { buildAgentShim, startAgentsCore } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { checkOnOwnAi, type Judge } from "../helpers/ownCheckAnswers";
-import { type Agent, called, citeOf, type Given } from "../helpers/ownRunShared";
+import {
+  type Agent,
+  called,
+  citeOf,
+  type Given,
+  mindIdOf,
+  reportPage,
+  runner,
+} from "../helpers/ownRunShared";
 
 beforeAll(async () => {
   await buildAgentShim();
@@ -99,6 +110,52 @@ test("Documents in one language say nothing of it, and a “not found” stands 
   });
   expect(pages).toHaveLength(1);
   expect(how[0]).not.toContain("The Documents are in");
+});
+
+test("a report held back until a workbook's sheets are read doesn't use up the asking", async () => {
+  const workbook = new WorkbookBuilder();
+  const about = workbook.sheet("About");
+  for (let row = 1; row <= 400; row += 1) {
+    about.text(`A${row}`, `Assumption ${row}: figures are vehicles counted at the gate at five.`);
+  }
+  const depots = workbook.sheet("Depots").text("A1", "Depot").text("B1", "Vehicles");
+  depots.text("A2", "Langthorne").number("B2", 77);
+
+  const answers: string[][] = [];
+  const { adapter: ownAi } = runner(async (agent, request) => {
+    const mindId = mindIdOf(request);
+    const page = (await called(agent, "check_mind_yourself", { mindId })).given;
+    const results = await notFound(agent, page);
+    const report = { mindId, task: page.task, results };
+    const early = await called(agent, "report_check", report);
+    const told = await reportPage(agent, mindId, page, results);
+    const again = await called(agent, "report_check", report);
+    answers.push([early.text, told.text, again.text]);
+    return { kind: "finished", reply: "" };
+  });
+  const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+  const files = await createSourceFolder();
+  const [call, model] = await addAndProcess(core, [
+    await writeSourceFile(files, "Call.md", CALL),
+    await writeSourceFile(files, "Depots.xlsx", workbook.xlsx()),
+  ]);
+  if (!call || !model) throw new Error("The files weren't added.");
+  const folder = await core.createLibraryGroup({ name: "Rollout", description: "" });
+  for (const { id } of [call, model]) await core.assignDocumentGroup(id, folder.id);
+  await core.setAgentsEnabled(true);
+  await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [folder.id],
+    propose: true,
+  });
+  const ended = new Promise((resolve) => core.on("agents.ownCheck", resolve));
+  await core.checkItem({ item: { kind: "file", documentId: model.id } });
+  await ended;
+  const [early, told, again] = answers[0] ?? [];
+  expect(early).toContain("Read the remaining workbook sheet parts");
+  expect(told).toContain("Documents here are also in Chinese");
+  expect(again).not.toContain("Documents here are also in Chinese");
 });
 
 describe("which language a few words look in", () => {

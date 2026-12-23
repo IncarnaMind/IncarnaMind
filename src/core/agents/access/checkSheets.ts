@@ -27,6 +27,8 @@ import type { createCitationCore } from "./citationCore";
 import type { AdmittedPairing } from "./noteTypes";
 import type { createAccessScope } from "./scope";
 
+const isSheetFile = (kind: string) => kind === "xlsx" || kind === "csv";
+
 /** What the runs that share a check have read, so each Passage is split once for all of them (#4232). */
 const statementsByShare = new WeakMap<object, PassageStatements<WindowedPassage>>();
 
@@ -94,9 +96,13 @@ export function createCheckSheets(
       windowFor: batchWindowFor(),
       sheets: {
         among: (ids) =>
-          deps
-            .documentsNamed(ids)
-            .flatMap(({ id, kind }) => (kind === "xlsx" || kind === "csv" ? [id] : [])),
+          deps.documentsNamed(ids).flatMap(({ id, kind }) => (isSheetFile(kind) ? [id] : [])),
+        // A long sheet is several pages, and a Passage can hold the end of one sheet and the next.
+        sheetOf: ({ documentId, documentKind, contentHash, pageFrom, pageTo }) => {
+          if (!isSheetFile(documentKind)) return null;
+          const pages = deps.pageTexts(documentId, contentHash, pageFrom, pageTo);
+          return JSON.stringify([...new Set(pages.map(({ label }) => label?.sheet ?? ""))]);
+        },
         nameOf: (passage) => passage.documentName,
         unitsOf: ({ documentId, contentHash, pageFrom, pageTo }) =>
           deps.pageTexts(documentId, contentHash, pageFrom, pageTo),
