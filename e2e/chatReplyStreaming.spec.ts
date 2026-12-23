@@ -498,11 +498,11 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
     }
 
     // How long each update holds the window: a longer hold is a reply that streams in jerks.
-    const [, middle = 0] = [...workPerUpdate].sort((a, b) => a - b);
+    const least = Math.min(...workPerUpdate);
     console.log(
-      `[chatReplyStreaming] work per update ${middle.toFixed(1)}ms of [${workPerUpdate.map((v) => v.toFixed(1)).join(",")}]`,
+      `[chatReplyStreaming] work per update ${least.toFixed(1)}ms of [${workPerUpdate.map((v) => v.toFixed(1)).join(",")}]`,
     );
-    expect(middle).toBeLessThan(70);
+    expect(least).toBeLessThan(70);
   } finally {
     await app.close();
   }

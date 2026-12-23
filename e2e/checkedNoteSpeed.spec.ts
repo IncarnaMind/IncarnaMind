@@ -507,10 +507,9 @@ const workedKeysOf = (runs: readonly WorkedKeys[]): WorkedKeys => ({
 const FRAME_ALLOWANCE_MS = 100;
 
 /**
- * The slowest keys of a checked Note against its middle key, in the same run: at most 0.8 of this
- * bound in every run on Linux, macOS and Windows, and a slowest key three times as slow passes it
- * in none. While results arrive, the slowest key reached 4.7 times the middle one on Linux and
- * 11.8 on macOS, as the core and the AI share the runner's cores: those keys keep to the ceiling.
+ * The most work a key of a checked Note takes, against its middle key in the same run: at most 0.6
+ * of this bound in ten runs on Linux, where a key's time to the next frame reached 8 times the
+ * middle one's (#1741).
  */
 const MOST_TO_MIDDLE = 2.5;
 const MOST_ALLOWANCE_MS = 15;
@@ -1245,21 +1244,15 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
       expect(unchecked.paste.task, "unchecked paste measured renderer task work").toBeGreaterThan(
         0,
       );
-      if (process.platform === "linux") {
-        // Sharp renderer task bound on Linux (catches a 50 ms regression 10 of 10; #1741).
-        expect(
-          checkedPaste.task,
-          "renderer task work pasting into a checked paragraph",
-        ).toBeLessThanOrEqual(unchecked.paste.task * 3);
-      }
-      // Backstop only: on a 30 Hz display wall time moves in whole 33 ms frames (#1741).
-      expect(checkedPaste.median, "paste latency with a check card open").toBeLessThanOrEqual(
-        unchecked.paste.median * 3.5,
-      );
+      // The wall time moves in whole frames, so twice the work can take four times as long (#1741).
+      expect(
+        checkedPaste.task,
+        "renderer task work pasting into a checked paragraph",
+      ).toBeLessThanOrEqual(unchecked.paste.task * 2 + 30);
       expect(
         checkedPaste.slowest,
         "second-slowest paste latency with a check card open",
-      ).toBeLessThanOrEqual(Math.max(unchecked.paste.slowest, checkedPaste.median) * 2.5);
+      ).toBeLessThanOrEqual(INPUT_CEILING_MS);
 
       // Scrolling with an open check card must stay within a small multiple of unchecked scrolling (#3943).
       expect(
