@@ -22,7 +22,7 @@ const SHIFTED_DIGITS = /[\u2070\u00b9\u00b2\u00b3\u2074-\u2079\u2080-\u2089]/gu;
 /**
  * A sentence's key, from its words as checks compare them: the same in the
  * core and the window, and short, so a long Mind's run stays small. A digit set raised has the key
- * of a plain one: the core reads "10²" where the window's text says "102" (#5037).
+ * of a plain one: the core reads "10²" where the window's text says "102" (#5040).
  */
 export function sentenceKey(text: string): string {
   let hash = 0x811c9dc5;

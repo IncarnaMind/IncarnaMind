@@ -9309,7 +9309,7 @@
   .check-row:has(.file-check-place) {
     padding-block: 4px;
   }
-  /* Only what the check lists scrolls: the counts over it and the actions under it stay in view (#5037). */
+  /* Only what the check lists scrolls: the counts over it and the actions under it stay in view (#5040). */
   .check-card:has(> .file-check-places) {
     & > * {
       flex: none;

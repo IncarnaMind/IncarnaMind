@@ -78,7 +78,7 @@ const saidTree: CellTree<ProseMirrorNode> = {
   words: (paragraph) => cellRawWords(paragraph, saidRun),
 };
 
-/** `cellText` as the page shows it, its raised digits raised (#5037). */
+/** `cellText` as the page shows it, its raised digits raised (#5040). */
 export const saidCell = (cell: ProseMirrorNode): string => workbookCellLines(cell, saidTree).text;
 
 /** One cell of a row, with the Block id the workbook's record knows it by. */

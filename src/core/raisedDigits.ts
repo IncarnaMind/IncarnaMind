@@ -5,7 +5,7 @@ type Vertical = "superscript" | "subscript";
 
 const RUN = /([\u2070\u00b9\u00b2\u00b3\u2074-\u2079]+|[\u2080-\u2089]+)/u;
 
-/** A stretch of text as it reads: a raised 2 after 10 is "²", or 10² would read 102 (#5037). */
+/** A stretch of text as it reads: a raised 2 after 10 is "²", or 10² would read 102 (#5040). */
 export const readRaised = (text: string, vertical?: Vertical): string =>
   vertical ? shiftedDigits(text, vertical === "superscript") : text;
 

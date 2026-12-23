@@ -1073,7 +1073,7 @@ export function checkedSentencesInBlocks(elements: readonly Y.XmlElement[]): Che
 
 type CheckedSentence = MarkedSentence & {
   sentence: string;
-  /** `sentence` as the page shows it, its raised digits raised (#5037). */
+  /** `sentence` as the page shows it, its raised digits raised (#5040). */
   said: string;
   cited: CitedQuote[];
   /** Its Citations as the Note holds them: what a ✓ on a Passage its check found is held to (#3019). */

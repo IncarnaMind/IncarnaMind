@@ -65,7 +65,7 @@ function said(runs: readonly (string | JSONContent)[], words: string): string | 
   return claim && saidOf(claim);
 }
 
-describe("a sentence with a raised figure, as its card and a request to an AI say it (#5037)", () => {
+describe("a sentence with a raised figure, as its card and a request to an AI say it (#5040)", () => {
   // protects=a power is shown and sent as a power, in English and Chinese; fails_when=10² reaches the card or the AI as 102
   test.each([
     [

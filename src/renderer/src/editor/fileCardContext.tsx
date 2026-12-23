@@ -47,7 +47,7 @@ const CardButton = ({
   </button>
 );
 
-/** Previous and Next, and how far one is: the same on a file's card and a Note's (#5037). */
+/** Previous and Next, and how far one is: the same on a file's card and a Note's (#5040). */
 export function BesideButtons({ beside }: { beside: PlacesBeside }) {
   const t = useT();
   const format = new Intl.NumberFormat(useLanguage());

@@ -177,7 +177,7 @@ describe("earlier check Notes and non-mark file check UI (#4170)", () => {
     expect(useItemChecks.getState().outcomes["earlier-note-uuid"]).toBeUndefined();
   });
 
-  // protects=the card of every kind of file lists the places that need a look, a PDF's and a web page's too, whose text also has marks (#4170, #5037); fails_when=a kind gets no list or another kind's
+  // protects=the card of every kind of file lists the places that need a look, a PDF's and a web page's too, whose text also has marks (#4170, #5040); fails_when=a kind gets no list or another kind's
   test("the check card of every kind of file has a list of its places", async () => {
     const { FileCheckButton } = await import("../../src/renderer/src/viewer/FileCheckButton");
     const docOf = (kind: Document["kind"]) =>

@@ -1,4 +1,4 @@
-/** A Note's words as its page shows them (#5037): a raised 2 after 10 reads "10²", never "102". */
+/** A Note's words as its page shows them (#5040): a raised 2 after 10 reads "10²", never "102". */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { readRaised, verticalIn } from "../../../core/raisedDigits";
 

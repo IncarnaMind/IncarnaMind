@@ -117,7 +117,7 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
     expect(text).toBe(words.corrections([first, second], words.notRead));
   });
 
-  // protects=a PDF that names its own pages is quoted by those names, as a Citation to it is (#5037); fails_when=the corrections give the page's place in the file
+  // protects=a PDF that names its own pages is quoted by those names, as a Citation to it is (#5040); fails_when=the corrections give the page's place in the file
   test("a page is named as the PDF prints it", async () => {
     const lines = (each: string) =>
       language === "en" ? { lines: [each] } : { chineseLines: [each] };

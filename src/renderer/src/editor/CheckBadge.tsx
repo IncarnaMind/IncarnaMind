@@ -596,7 +596,7 @@ function BadgeFrame({
     [place, mindId],
   );
   // Opened as a sentence's card closes, after the last place that needed a look: the focus that card
-  // had stays by the check instead of falling to the page (#5037).
+  // had stays by the check instead of falling to the page (#5040).
   useEffect(() => {
     if (open && document.activeElement === document.body) anchor?.querySelector("button")?.focus();
   }, [open, anchor]);

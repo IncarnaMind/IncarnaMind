@@ -12,7 +12,7 @@ import { footnoteMarkerAt } from "./marginMarks";
 import { looksOf, useLooks } from "./noteLooks";
 import { setWalking, useWalking, type WalkFocus, walkingAt } from "./walking";
 
-/** A Note shown in a tab, whose places needing a look one goes through (#5037). */
+/** A Note shown in a tab, whose places needing a look one goes through (#5040). */
 export interface NoteShown {
   editor: Editor;
   mindId: string;
@@ -25,7 +25,7 @@ useChecks.subscribe(({ openClaim }) => {
     if (openClaim[place] !== markKey) setWalking(place, null);
 });
 
-/** How far down its room a sentence goes whose card opens under it: the card needs the rest (#5037). */
+/** How far down its room a sentence goes whose card opens under it: the card needs the rest (#5040). */
 const ABOVE_ITS_CARD = 0.25;
 
 /**

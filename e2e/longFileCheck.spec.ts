@@ -25,7 +25,7 @@ import {
 } from "./ownAiStandIn";
 
 /*
- * Going through a long file's check (#5037), as a person does over two days: a report of about 80
+ * Going through a long file's check (#5040), as a person does over two days: a report of about 80
  * pages with 40 places that need a look, at 1280 x 800. On the file, the card says where each place
  * is and keeps its buttons in view, the sentence's card says how far one is, and after a restart
  * the count goes on after the last place gone to. In the Note made from it, a decision opens the

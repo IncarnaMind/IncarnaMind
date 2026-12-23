@@ -4,7 +4,7 @@ import { create } from "zustand";
 export type WalkFocus = "card" | "next" | "note";
 
 interface Walking {
-  /** The mark whose card was reached from the check card or from another place's (#5037). */
+  /** The mark whose card was reached from the check card or from another place's (#5040). */
   markKey: string;
   focus: WalkFocus;
 }

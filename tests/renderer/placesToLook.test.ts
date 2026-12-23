@@ -32,7 +32,7 @@ const marks = [
 const order = lookOrder({ marks }, String, "en");
 const beside = (checkId: string, shown = marks) => placesBeside(order, shown, checkId);
 
-describe("the places of a file's check that need a look (#5037)", () => {
+describe("the places of a file's check that need a look (#5040)", () => {
   // protects=what is wrong comes before what is unsure, in the card, Previous, Next and the count alike; fails_when=a contradicted total waits behind the small places before it
   test("the contradicted come first, each kind in the file's order", () => {
     expect(order.map((each: { checkId: string }) => each.checkId)).toEqual([
@@ -90,7 +90,7 @@ describe("the places of a file's check that need a look (#5037)", () => {
 const check = (over: Partial<ClaimCheckAttributes>) =>
   ({ text: "", parts: undefined, evidence: null, ...over }) as ClaimCheckAttributes;
 
-describe("what a row of a file's check card shows of a long sentence (#5037)", () => {
+describe("what a row of a file's check card shows of a long sentence (#5040)", () => {
   const longEn =
     "The crew that moved the pumps to the lower hall in the spring, and that stayed on through the summer to finish the roof, sent 64,633 samples to the laboratory in 2025.";
   const longZh =

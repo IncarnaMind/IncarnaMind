@@ -1,4 +1,4 @@
-/** What a file's check card names above its rows (#5037): a heading, a sheet or a PDF's page. */
+/** What a file's check card names above its rows (#5040): a heading, a sheet or a PDF's page. */
 import { act, createElement } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { FileCheckMark, FileCheckView } from "../../src/renderer/src/fileCheck";
@@ -78,7 +78,7 @@ describe("what stands above the rows of a file's check card", () => {
     place("missing", "look", { page: 3, under: "Outlook" }),
   ];
 
-  // protects=a PDF's card lists its places, each under the name its page prints, as a Citation to it says (#5037); fails_when=a PDF has no list, or its pages go by their place in the file where they print another name
+  // protects=a PDF's card lists its places, each under the name its page prints, as a Citation to it says (#5040); fails_when=a PDF has no list, or its pages go by their place in the file where they print another name
   test.each([
     { language: "en", pages: ["# Page 1", "# Page i", "# Page 2"] },
     { language: "zh-CN", pages: ["# 第 1 页", "# 第 i 页", "# 第 2 页"] },
@@ -105,7 +105,7 @@ describe("what stands above the rows of a file's check card", () => {
     );
   });
 
-  // protects=a PDF that prints no names, or whose names can't be read, still says which page (#5037); fails_when=its rows stand under nothing
+  // protects=a PDF that prints no names, or whose names can't be read, still says which page (#5040); fails_when=its rows stand under nothing
   test("a PDF's page number where it prints none", async () => {
     const numbered = ["# Page 2", "total", "sum", "# Page 1", "partly", "# Page 3", "missing"];
     mocks.readVersionText.mockResolvedValue({ pages: [{ page: 1, label: null }] });
@@ -118,7 +118,7 @@ describe("what stands above the rows of a file's check card", () => {
     said.mockRestore();
   });
 
-  // protects=a Word file's and a web page's rows stand under their headings, named once, and a file without headings gets none made up (#5037); fails_when=the heading comes back on each row, or a page is named that the file doesn't have
+  // protects=a Word file's and a web page's rows stand under their headings, named once, and a file without headings gets none made up (#5040); fails_when=the heading comes back on each row, or a page is named that the file doesn't have
   test("a heading, once above its rows, and nothing where there is none", async () => {
     for (const kind of ["word", "web"])
       expect(await linesOf(kind, marks)).toEqual([

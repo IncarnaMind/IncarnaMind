@@ -175,7 +175,7 @@ describe("Edit as a note", () => {
     );
   });
 
-  // protects=a file whose tables have the same heading row, and rows of the same name, is checked whole, in English and Chinese: a row is asked about once, and the card counts none of them as not checked yet, as the Note made from it doesn't (#5037); fails_when=a later table's row stays "not checked yet" though pressing Check again asks about nothing
+  // protects=a file whose tables have the same heading row, and rows of the same name, is checked whole, in English and Chinese: a row is asked about once, and the card counts none of them as not checked yet, as the Note made from it doesn't (#5040); fails_when=a later table's row stays "not checked yet" though pressing Check again asks about nothing
   test.each([
     { language: "en", head: ["Measure", "Trips"], season: "Spring", pier: "Pier N opened early." },
     { language: "zh-CN", head: ["指标", "班次"], season: "春季", pier: "第N号码头提前开放。" },
@@ -209,7 +209,7 @@ describe("Edit as a note", () => {
     expect((await countsOf(core, client, made.mind.id, coast.id)).health.toCheck).toEqual([]);
   });
 
-  // protects=a digit a Word file sets raised or lowered is checked as such, "10²" and never "102", in a sentence, beside one and in a table row, while the file's own words stay as they were and a line with one that has nothing to check is settled (#5037); fails_when=a check is asked about "102", or such a line or row stays "not checked yet"
+  // protects=a digit a Word file sets raised or lowered is checked as such, "10²" and never "102", in a sentence, beside one and in a table row, while the file's own words stay as they were and a line with one that has nothing to check is settled (#5040); fails_when=a check is asked about "102", or such a line or row stays "not checked yet"
   test("raised and lowered digits are read as such", async () => {
     const { core, files, coast, checked, asked } = await checkedFilesCore(SOURCE, (text) =>
       /^(?:See|Area)/u.test(text)

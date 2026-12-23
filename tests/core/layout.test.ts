@@ -909,7 +909,7 @@ describe("Tabs and groups", () => {
     expect(describeLayout(await again.getLayout(WINDOW), names)).toEqual(["*Report", "*^Beta"]);
   });
 
-  test("a file's tab keeps the place of its check last gone to over a restart, until it shows another file (#5037)", async () => {
+  test("a file's tab keeps the place of its check last gone to over a restart, until it shows another file (#5040)", async () => {
     const { core, dataDir, change, report, paper } = await setUp();
     const opened = await change({ type: "open", item: report, preview: true });
     const { tab } = tabOf(opened, report);

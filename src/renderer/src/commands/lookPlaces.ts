@@ -8,7 +8,7 @@ const withLooks = () => {
   return note && !note.editor.isDestroyed && looksOf(note.editor).length > 0 ? note : null;
 };
 
-/** Previous and Next of a sentence's card (#5037), from ⌘K; they change nothing. */
+/** Previous and Next of a sentence's card (#5040), from ⌘K; they change nothing. */
 export const lookPlaceCommands: readonly Command[] = [
   {
     id: "check.nextPlace",

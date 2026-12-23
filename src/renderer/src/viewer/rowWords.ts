@@ -1,5 +1,5 @@
 /**
- * What a row of a file's check card shows of a sentence (#5037): two lines at most, cut around the
+ * What a row of a file's check card shows of a sentence (#5040): two lines at most, cut around the
  * words its result is about, so that the wrong figure is always among them.
  */
 import type { ClaimCheckAttributes } from "../../../core/api";

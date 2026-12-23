@@ -294,7 +294,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
     vi.unstubAllGlobals();
   });
 
-  // protects=a workbook of several sheets names each once above its rows, never the sheet's whole text (#4188, #5037); fails_when=a row doesn't say which sheet it is on, or Row 1 appears
+  // protects=a workbook of several sheets names each once above its rows, never the sheet's whole text (#4188, #5040); fails_when=a row doesn't say which sheet it is on, or Row 1 appears
   test("the card names a workbook's sheets above their rows", async () => {
     const { useAppStore } = await import("../../src/renderer/src/store");
     await act(() => {

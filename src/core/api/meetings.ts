@@ -78,7 +78,7 @@ export interface DocumentPlace {
   };
 }
 
-/** Where the User has got to in what a file's check asks them to look at (#5037), in its card's order. */
+/** Where the User has got to in what a file's check asks them to look at (#5040), in its card's order. */
 export interface LookedPlace {
   checkId: string;
   /** Its part of the list: the contradicted come before the rest, and a workbook's formulas last. */

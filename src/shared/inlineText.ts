@@ -60,7 +60,7 @@ export function nodePiece(
 
 export interface InlineTextProjection {
   text: string;
-  /** `text` as a check says it, character for character: raised and lowered digits as such (#5037). */
+  /** `text` as a check says it, character for character: raised and lowered digits as such (#5040). */
   said: string;
   rawText: string;
   starts: (number | null)[];

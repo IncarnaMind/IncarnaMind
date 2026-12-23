@@ -1,5 +1,5 @@
 /**
- * Raised and lowered digits in a Note (#5037): an AI reads 10² as a power, never as 102, and what
+ * Raised and lowered digits in a Note (#5040): an AI reads 10² as a power, never as 102, and what
  * it writes back leaves them as they were.
  */
 import { randomUUID } from "node:crypto";
@@ -33,7 +33,7 @@ function given<T>(result: unknown): T {
   return structuredContent as T;
 }
 
-// protects=an agent reads a raised or lowered digit as such, whole or by named paragraph, and its rewrite changes only the words it changed, the power still raised and the words beside it not (#5037); fails_when=10² is read as 102, comes back from a rewrite as plain digits or as a change of its own, or new words after it are raised too
+// protects=an agent reads a raised or lowered digit as such, whole or by named paragraph, and its rewrite changes only the words it changed, the power still raised and the words beside it not (#5040); fails_when=10² is read as 102, comes back from a rewrite as plain digits or as a change of its own, or new words after it are raised too
 test("an agent reads 10² as a power and leaves it one", async () => {
   const { core } = await startAgentsCore(replyingModel());
   const folder = await core.createLibraryGroup({ name: "Harbour", description: "Tanks." });
