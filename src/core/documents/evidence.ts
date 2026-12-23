@@ -87,7 +87,7 @@ export interface EvidenceSearch {
 export interface EvidenceDependencies {
   db: Database;
   textCopies: Pick<TextCopies, "holding" | "importedRead" | "rememberImported">;
-  checkedFiles: CheckedFiles;
+  checkedFiles: Pick<CheckedFiles, "sharing">;
   /** Settles once every Document's text is fingerprinted (`fillTextFingerprints`). */
   textFingerprinted(): Promise<void>;
   /**
