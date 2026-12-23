@@ -35,7 +35,7 @@ Anthropic 和 OpenAI 的服务并非在所有国家和地区都能使用。用�
 
 打开侧边栏的 `首页`，点击侧边栏顶部的 **+**（`新建或添加`），或在 `全部` 中点击 **+**：
 
-- `添加文档…`：在原处读取并索引 PDF、Word、PowerPoint、Excel 和文本文件，不会复制原文件（macOS：⌘O，Windows 和 Linux：Ctrl+O）。
+- `添加文档…`：在原处读取并索引 PDF、Word、PowerPoint、Excel 和文本文件，只保存可搜索的文字，不复制文件本身（macOS：⌘O，Windows 和 Linux：Ctrl+O）。
 - `关联文件夹…`：直接就地读取电脑上的文件夹，不会额外复制文件。
 
 IncarnaMind 会在你的电脑上完成读取和索引，不会上传到任何 IncarnaMind 服务器。

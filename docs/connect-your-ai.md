@@ -22,9 +22,9 @@ When you connect an AI, you pick its scope:
 - `All my Documents and notes, and what I add later` lets it read your Library as it changes. It never includes a Folder set to `Keep this Folder’s work inside it`, and it leaves out the app's examples unless you ask inside an example.
 - `Choose Folders` limits it to the Folders you tick (and Folders inside them). Change an app connection's scope any time under `Folders…`.
 
-Within that scope, a connected AI can list and search Documents, read Passages, Notes and Meeting Transcripts, verify quotes, and ask IncarnaMind to work out figures over your sheets on your computer. When allowed to write, it can create Notes and Canvases, edit the Note you asked from (with Undo), and propose changes to other Notes or PowerPoint decks that write nothing until you confirm them.
+Within that scope, a connected AI can list and search Documents, read Passages, Notes and Meeting Transcripts, verify quotes, and ask IncarnaMind to work out figures over your sheets on your computer. When allowed to write, it can create Notes and Canvases and edit your Notes, each change with Undo. From a Note's conversation, a change to another Note waits for you. A change to a PowerPoint deck always waits until you confirm it.
 
-When you ask a command-line program inside a Note, it runs on your computer under its own settings and tools. When it asks to act outside IncarnaMind, a card asks for your answer before it runs.
+When you ask a command-line program inside a Note, it runs on your computer under its own settings and tools. What it asks before it acts shows as a card. Set to act on its own, it doesn't ask.
 
 ## Choose which AI and model answer in a note
 
@@ -34,7 +34,7 @@ At the bottom of a Note, next to `Ask, or describe a change…`, use the AI pick
 
 What you type and the Passages, Notes or Transcripts your AI reads go from your computer to that AI program and on to the AI model it uses, under that provider's plan and privacy terms. IncarnaMind has no server in between.
 
-Turning on `Keep everything on this computer` in `Settings` › `Privacy` pauses every connected AI at once. For the exact fields each flow sends, see [Where your data goes](where-your-data-goes.md).
+Turning on `Keep everything on this computer` in `Settings` › `AI` pauses every connected AI at once, also one that uses a model on your computer. For the exact fields each flow sends, see [Where your data goes](where-your-data-goes.md).
 
 ## Undo or disconnect
 

@@ -142,7 +142,6 @@ const QUOTES: readonly DocQuote[] = [
   { page: "quickStart", key: "claim.addAsCitation" },
   { page: "connectAi", key: "settings.title" },
   { page: "connectAi", key: "settings.pages.ai" },
-  { page: "connectAi", key: "privacy.tabs.privacy" },
   { page: "connectAi", key: "setupPage.ai.title" },
   { page: "connectAi", key: "setupPage.ai.connect" },
   { page: "connectAi", key: "agents.programs.foundTitle" },

@@ -89,7 +89,7 @@ export const messages = {
     "会议的语音模型、写出实时文字的流式模型，以及区分说话人的模型，只在第一次录制或转写会议时下载一次。如果语音模型之前已经下载，流式模型会在之后某次会议开始时下载。你说的内容不会发送出去。",
   "privacy.traffic.update-check": "检查更新",
   "privacy.traffic.update-check.tip":
-    "启动时向 GitHub Releases 查询新版本，请求含你的版本和操作系统。",
+    "启动时和之后每六小时向 GitHub Releases 查询新版本；应用能自行更新时会下载它。GitHub 会看到你的操作系统。",
   "privacy.traffic.update-check.toggle": "自动检查更新",
   "privacy.traffic.usage-data": "使用数据",
   "privacy.traffic.usage-data.tip":

@@ -126,7 +126,7 @@ export const messages = {
   "providers.test.auth": "密钥被拒绝。请检查密钥是否正确且仍然有效。",
   "providers.test.consent-declined": "没有发送任何内容，因为你选择不向此服务发送数据。",
   "providers.test.consent-revoked": "未发送：你关闭了向此服务发送内容。",
-  "providers.test.cost-cap": "未发送：已达到本月花费上限。可在“设置 → 通用”中更改。",
+  "providers.test.cost-cap": "未发送：已达到本月花费上限。可在“设置 → AI”中更改。",
   "providers.test.cut-short": "模型的回复达到长度上限，已截断。",
   "providers.test.data-retention":
     "密钥可用，但你的组织未开启 {model} 所需的 30 天数据保留。请换一个模型。",
