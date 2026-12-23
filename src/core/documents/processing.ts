@@ -49,6 +49,7 @@ import type { BuiltPassage } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { withReadDigest } from "./readDigest";
 import { finishReadStamp, refuseTooLarge, startReadStamp } from "./readFreshness";
+import { pagesReadBefore } from "./scan/pagesReadBefore";
 import { documentTitle } from "./title";
 import type { PictureProblem } from "./web/pictures";
 
@@ -121,9 +122,11 @@ import type { PictureProblem } from "./web/pictures";
  * 39: #5023 (a PDF's running header is no longer read into the headings of a
  * table that goes on under it). 40: #5023 (a Word file's paragraph is read with the number Word
  * draws before it; a radical a Mac font draws as an ideograph is read as that one, and #3702 a PDF
- * line set apart from the next by more than from its other lines keeps its break).
+ * line set apart from the next by more than from its other lines keeps its break). 41: #5038 (a
+ * scanned page or a picture with red ink on it is read once more without it, and a PDF page whose
+ * fonts don't say what they draw is read from its picture; see `SCAN_CURRENT_SINCE`).
  */
-export const PROCESSING_VERSION = 40;
+export const PROCESSING_VERSION = 41;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -273,14 +276,16 @@ export { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
  * this one would: since version 9 they are read from their pictures (#397),
  * since version 12 a quarter-turned page is normalized first (#1819), and
  * since version 29 a page larger than A4 with its own text keeps that text
- * (#3289): the pages still read from pictures are kept as they were read.
+ * (#3289): the pages still read from pictures are kept as they were read, and
+ * since version 41 the lines under a red stamp are read, on pictures too, and a
+ * page whose fonts don't say what they draw is read from its picture (#5038).
  * Such a PDF processed by an older version is processed again at startup;
  * its pages of text come out as they were. When how pages are read changes
  * (`TextRecognitionModelDefinition.reader`), bump this with the processing
  * version: the pages read before are read again, except those a Citation
  * quotes, which are kept as they were read (see `ScanJob.keep`).
  */
-export const SCAN_CURRENT_SINCE = 29;
+export const SCAN_CURRENT_SINCE = 41;
 
 /**
  * For a web page saved with its pictures, the oldest version that reads
@@ -328,9 +333,10 @@ export interface ScanJob {
    * Scanned pages of a version read already, used as they are when the file
    * is still that version: those read by this reader (a retry reads only the
    * pages that couldn't be read), those a Citation quotes (so it stays
-   * found), and those read before the job was stopped.
+   * found), and those read before the job was stopped. `older`: the others, read by an older
+   * reader, which stand until they are read again.
    */
-  keep: { contentHash: string; units: TextUnit[] } | null;
+  keep: { contentHash: string; units: TextUnit[]; older?: TextUnit[] } | null;
   /**
    * How many of the first pages to read before giving way to a scan whose first pages are unread
    * (`processor.ts`, #2308).
@@ -691,11 +697,7 @@ export async function processFile(
           signal: channel.signal,
           progress: (read, of, unit) => channel.progress(version.contentHash, read, of, unit),
           reader: job.scan.reader,
-          keep: new Map(
-            job.scan.keep?.contentHash === version.contentHash
-              ? job.scan.keep.units.map((unit) => [unit.page, unit])
-              : [],
-          ),
+          ...pagesReadBefore(job.scan.keep, version.contentHash),
           ...(job.kind === "pdf" &&
             job.scan.earlyStored !== version.contentHash && {
               early: async (extracted) => {
