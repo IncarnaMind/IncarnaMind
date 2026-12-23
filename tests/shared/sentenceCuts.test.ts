@@ -105,3 +105,16 @@ test("a person's own check stands on the sentence as it was cut when they made i
   expect(shown(WHOLE[1] ?? "")).toBe("checked");
   expect(shown("Jones own 30% each.")).toBe("changed");
 });
+
+test("a person's own check stands on the line of a wrapped sentence it was made on", () => {
+  const text =
+    "The harbour opened its second pier in May 2024 after two years of\nwork, and the city paid for all of it.";
+  const cited = { documentId: "d1", contentHash: "h1", quote: "the city paid" };
+  const bases = sentencesAt(text, text.indexOf("city")).map((each) =>
+    citationSignOffBasis(each, cited),
+  );
+  expect(bases).toEqual([
+    citationSignOffBasis(text.replace("\n", " "), cited),
+    citationSignOffBasis("work, and the city paid for all of it.", cited),
+  ]);
+});

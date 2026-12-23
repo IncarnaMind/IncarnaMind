@@ -5,8 +5,10 @@
  */
 import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "vitest";
+import { markedSentences, updateChecks } from "../../src/core/answers/checks/sentences";
 import { textBlocks } from "../../src/core/proposals/write";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { keepCheckAsView } from "../../src/shared/claimParts";
 import { buildAgentShim } from "../helpers/agents";
 import { checkedFilesCore, resultsIn } from "../helpers/checkedFiles";
 import { queryDatabase } from "../helpers/core";
@@ -76,6 +78,22 @@ const paragraphsOf = (client: MindClient | FileCheckClient) =>
 const saidBy = (client: MindClient | FileCheckClient) =>
   resultsIn(client).map(({ sentence }) => sentence);
 
+/** Every result kept as written by a person. */
+const keepAll = (client: MindClient | FileCheckClient) =>
+  updateChecks(
+    client.blocks,
+    new Set(markedSentences(client.blocks).map(({ check }) => check.id)),
+    (check) => keepCheckAsView(check),
+  );
+
+const isKept = ({ check }: ReturnType<typeof resultsIn>[number]) =>
+  JSON.stringify(check).includes('"kept":true');
+
+const keptBy = (client: MindClient | FileCheckClient) =>
+  resultsIn(client)
+    .filter(isKept)
+    .map(({ sentence }) => sentence);
+
 const passagesOf = (dataDir: string, documentId: string) =>
   queryDatabase<{ id: string; text: string }>(
     dataDir,
@@ -116,12 +134,13 @@ describe.each(["en", "zh-CN"] as const)("lines broken by hand (%s)", (language) 
     );
 
     leaveAsCheckedBefore(client);
+    keepAll(client);
     await client.settled();
-    expect(saidBy(client)).toEqual(pieces);
+    expect(keptBy(client)).toEqual(pieces);
     asked.sentences.length = 0;
     await press({ kind: "note", mindId: mind.id });
     expect(asked.sentences).toEqual([]);
-    expect(saidBy(client)).toEqual(pieces);
+    expect(keptBy(client)).toEqual(pieces);
   });
 
   test("in a text file, what stands on its own line is asked about on its own", async () => {
@@ -153,6 +172,7 @@ describe.each(["en", "zh-CN"] as const)("lines broken by hand (%s)", (language) 
     if (!cited) throw new Error("The file has no Passage.");
     const joined = [title, wrapped.join(space)].join(space);
     leaveAsCheckedBefore(check, { paragraphs: [joined, named] });
+    keepAll(check);
     const before = saidBy(check);
     core.close();
 
@@ -169,7 +189,7 @@ describe.each(["en", "zh-CN"] as const)("lines broken by hand (%s)", (language) 
       }),
     ).toMatchObject({ check: "found" });
     const client = await connectToFileCheck(again.core, document.id);
-    expect(saidBy(client)).toEqual(before);
+    expect(keptBy(client)).toEqual(before);
     await again.press(item);
     expect(again.asked.sentences).toEqual([]);
     expect(paragraphsOf(client)).toEqual([joined, named]);
@@ -179,7 +199,9 @@ describe.each(["en", "zh-CN"] as const)("lines broken by hand (%s)", (language) 
     if (!next) throw new Error("The next version wasn't added.");
     await again.core.assignDocumentGroup(next.id, coast.id);
     await again.press({ kind: "file", documentId: next.id });
-    expect(paragraphsOf(await connectToFileCheck(again.core, next.id))).toHaveLength(3);
+    const nextCheck = await connectToFileCheck(again.core, next.id);
+    expect(paragraphsOf(nextCheck)).toHaveLength(3);
+    expect(keptBy(nextCheck)).toEqual([named]);
     expect(again.asked.sentences).not.toContain(named);
     expect(again.asked.sentences).toContain(sentences[1]?.replace(edit[0], edit[1]));
   });
