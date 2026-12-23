@@ -20,13 +20,20 @@ test.each<{ added: DocumentKind[]; draft: string | undefined }>([
   expect(addedDraft([earlier, ...files], new Set(files.map(({ id }) => id)))?.id).toBe(draft);
 });
 
-// protects=#4992: PDFs beside one workbook, with no Word file or deck among them, let the User pick which of the files just added to check; fails_when=the workbook is guessed again, a picture is listed, or any other add asks for a pick
+// protects=#4992 and #5023: PDFs beside one workbook, with no Word file or deck among them, and several Word files, whatever is beside them, let the User pick which of the files just added to check; fails_when=the workbook or one of the Word files is guessed, several Word files get no Check, a picture is listed, or any other add asks for a pick
 test.each<{ added: DocumentKind[]; listed: string[] }>([
   { added: ["pdf", "xlsx"], listed: ["pdf-0", "xlsx-1"] },
   {
     added: ["pdf", "pdf", "xlsx", "csv", "image"],
     listed: ["pdf-0", "pdf-1", "xlsx-2", "csv-3"],
   },
+  { added: ["docx", "docx"], listed: ["docx-0", "docx-1"] },
+  {
+    added: ["docx", "image", "docx", "pdf", "xlsx"],
+    listed: ["docx-0", "docx-2", "pdf-3", "xlsx-4"],
+  },
+  { added: ["docx", "pdf", "pdf"], listed: [] },
+  { added: ["pptx", "pptx"], listed: [] },
   { added: ["pdf", "xlsx", "docx"], listed: [] },
   { added: ["pdf", "xlsx", "pptx", "pptx"], listed: [] },
   { added: ["pdf", "xlsx", "xlsx"], listed: [] },

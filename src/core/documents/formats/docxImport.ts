@@ -72,7 +72,7 @@ import {
 } from "../../api";
 import { emuToPixels } from "../../pageDefaults";
 import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
-import { paragraphHeadingLevel, textIn } from "./docx";
+import { textIn } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
 import { holdsUnfilled, isUnfilled, rowsOf } from "./docxControls";
@@ -93,6 +93,7 @@ import {
   WordRefusedError,
   type WordReview,
 } from "./docxPackage";
+import { paragraphHeadingLevel } from "./docxStyles";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
 import { ommlToLatex, standaloneOmml } from "./omml";

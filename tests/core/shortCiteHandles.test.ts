@@ -16,11 +16,11 @@ import {
   rewriteInlineQuoteTags,
 } from "../../src/core/agents/inlineCitations";
 import {
-  citeSpansOf,
   createPassageCiteRegistry,
   formatCitedWindow,
   passageTextHash,
 } from "../../src/core/agents/passageCites";
+import { citeSpansOf } from "../../src/core/agents/passageSentences";
 import { DEFAULT_RESULT_BOUND, resultFits } from "../../src/core/agents/resultBound";
 import {
   MAX_SHORT_HANDLE_SENTENCES,

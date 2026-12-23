@@ -9,10 +9,10 @@
  * hash still match.
  */
 import { targetHash } from "../../shared/proposals";
-import { printedWrapsAsSpaces } from "../answers/wholeSentences";
 import type { DocumentKind } from "../api";
 import type { Database } from "../storage";
 import { CITE_ALPHABET, randomCiteCode } from "./citations";
+import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
 import {
   MAX_SHORT_HANDLE_SENTENCES,
   passageCheckSeed,
@@ -29,7 +29,6 @@ const PASSAGE_CODE_SPACE = CITE_ALPHABET.length ** PASSAGE_CODE_LENGTH;
 const PASSAGE_CODE_STRIDE = 681_493;
 /** Room for a Folder read whole in parts with handles, and the reads around it (#3970). */
 export const MAX_ENTRIES_PER_PAIRING = 4_000;
-const MAX_SENTENCE_CHARS = 1_000;
 
 function randomMask(): number {
   const buf = new Uint32Array(1);
@@ -45,19 +44,6 @@ function encodePassageCode(value: number): string {
     n >>>= 5;
   }
   return code;
-}
-
-const MIDDLE_INITIAL =
-  /(?!(?:Appendix|Section|Part|Chapter|Table|Figure|Exhibit)\b)(\p{Lu}\p{Ll}+(?: +| *\r?\n *)\p{Lu})\.(?=(?: +| *\r?\n *)\p{Lu}\p{Ll}+[.,;])/gu;
-const HAS_WORD_CHAR = /\p{L}|\p{N}/u;
-const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: "sentence" });
-
-export interface PassageSentenceSpan {
-  /** 1-based sentence index within the full Passage text. */
-  index: number;
-  start: number;
-  end: number;
-  text: string;
 }
 
 /**
@@ -136,54 +122,6 @@ export interface PassageCiteStorage {
   db: Database;
   now: () => string;
   newId: () => string;
-}
-
-/**
- * Splits `fullText` into trimmed non-empty sentence spans with exact character
- * offsets. Shared between sentence Citation indexing and `sentencesOf` in `access.ts`.
- */
-export function sentenceSpansOf(
-  fullText: string,
-  options?: { maxChars?: number; requireWord?: boolean; documentKind?: DocumentKind },
-): PassageSentenceSpan[] {
-  const maxChars = options?.maxChars ?? Number.POSITIVE_INFINITY;
-  const requireWord = options?.requireWord ?? false;
-  const spans: PassageSentenceSpan[] = [];
-  const kind = options?.documentKind;
-  const printed = kind === "pdf" || kind === "text";
-  const flow = printed ? printedWrapsAsSpaces(fullText.replace(MIDDLE_INITIAL, "$1 ")) : fullText;
-  const add = (part: string, at: number) => {
-    const text = part.trim();
-    if (!text || text.length > maxChars || (requireWord && !HAS_WORD_CHAR.test(text))) return;
-    const start = at + part.length - part.trimStart().length;
-    spans.push({ index: spans.length + 1, start, end: start + text.length, text });
-  };
-  let lineStart = 0;
-  for (const line of flow.split("\n")) {
-    for (const { segment, index } of sentenceSegmenter.segment(line)) {
-      const at = lineStart + index;
-      const original = fullText.slice(at, at + segment.length);
-      // Keep lines addressable in overlong sentences and plain text records without sentence stops.
-      if (
-        original.includes("\n") &&
-        (original.trim().length > MAX_SENTENCE_CHARS ||
-          (kind === "text" && !/[.!?;。！？；](?:\s|$)/u.test(original)))
-      ) {
-        for (const part of sentenceSegmenter.segment(original)) add(part.segment, at + part.index);
-      } else add(original, at);
-    }
-    lineStart += line.length + 1;
-  }
-  return spans;
-}
-
-/** The sentences of a Passage that get a handle, numbered as its handles number them. */
-export function citeSpansOf(fullText: string, documentKind?: DocumentKind): PassageSentenceSpan[] {
-  return sentenceSpansOf(fullText, {
-    maxChars: MAX_SENTENCE_CHARS,
-    requireWord: true,
-    documentKind,
-  });
 }
 
 /**

@@ -41,7 +41,7 @@
  *   converted, and a character stays one character, so offsets hold
  *   (ADR-0009).
  *
- * The match itself has two tolerances:
+ * The match itself has these tolerances:
  *
  * - A hyphen that ended a line between two letters may be in the quote or
  *   not ("inter-\nnational" matches "international" and "inter-national"), or
@@ -64,6 +64,10 @@
  *   both read with each ligature's letters as one "f". Only there: in other
  *   text, 4% of words would then match another ("of" an "off", "food" a
  *   "flood", "four" a "flour"), which is a word changed (ADR-0009).
+ *
+ * - The number Word draws before a paragraph ("5.2", "第五条", see ./listNumbers) may be in a quote
+ *   that runs into the paragraph or not, but not another number: quotes stored before it was read
+ *   leave it out (#5023).
  *
  * Nothing else is forgiven: a quote with a word changed, added or dropped
  * isn't found.
@@ -91,8 +95,12 @@
  * and so quoted, in its number format ("Jun: 1,560") (#76). A quote found as
  * it is stays found, so a slide's other text is matched as before.
  */
+
+import { asReadBefore } from "./drawnRadicals";
 import { FOOTNOTE_MARK_CHAR, isFootnoteAfterFigure, numberFormatting } from "./figures";
 import { SIMPLIFIED } from "./hanVariants";
+import { listNumberSpans } from "./listNumbers";
+import { type Inspect, type MatchUnit, matchAt, matches, type Units } from "./quoteMatchAt";
 import { type NormalisedUnit, normaliseWithOffsets } from "./text";
 
 /** A span of the original text, in UTF-16 offsets; `end` is exclusive. */
@@ -191,6 +199,7 @@ export interface MatchOptions {
 }
 
 export { lostLigatures } from "./lostLigatures";
+export { type Inspect, matchAt, matches, type Units } from "./quoteMatchAt";
 
 /** An f-ligature's letters, in a normalised, lower-case needle. */
 const LIGATURE_LETTERS = /f(?:f[il]?|[il])/g;
@@ -204,9 +213,6 @@ export function withoutLigatures(needle: string): string {
   }
   return folded;
 }
-
-/** A text's units as they are read: some are kept and shared, so nothing writes to them. */
-export type Units = readonly Readonly<NormalisedUnit>[];
 
 /**
  * A text's units read as `withoutLigatures` reads a needle: a copy with the
@@ -258,11 +264,11 @@ function normaliseNumbers(units: NormalisedUnit[], text: string, spaces: GroupSp
  * with the caret of each "[^N]" marked `removed`, and with `numbers`, number
  * formatting too.
  */
-export function matchUnits(text: string, numbers?: GroupSpaces): NormalisedUnit[] {
+export function matchUnits(text: string, numbers?: GroupSpaces): MatchUnit[] {
   // Same length, so the offsets of the units still point into `text`.
   const original = text.replace(SOFT_HYPHEN_AT_LINE_END, "-");
   const { units } = normaliseWithOffsets(cellBreaksAsSpaces(original));
-  const folded = units.map((unit) => ({
+  const folded: MatchUnit[] = units.map((unit) => ({
     ...unit,
     char: isFootnoteAfterFigure(original, unit.start, unit.end)
       ? FOOTNOTE_MARK_CHAR
@@ -277,8 +283,17 @@ export function matchUnits(text: string, numbers?: GroupSpaces): NormalisedUnit[
     if (end > at + 2 && folded[end]?.char === "]")
       (folded[at + 1] as NormalisedUnit).removed = true;
   }
+  markListNumbers(folded, text);
   if (numbers) normaliseNumbers(folded, text, numbers);
   return folded;
+}
+
+function markListNumbers(units: readonly MatchUnit[], text: string): void {
+  let at = 0;
+  for (const { start, end } of listNumberSpans(text)) {
+    while ((units[at]?.start ?? end) < start) at++;
+    for (let unit = units[at]; unit && unit.start < end; unit = units[++at]) unit.listNumber = true;
+  }
 }
 
 /** About how many units `textUnits` keeps of the texts it has read: about 72 bytes each. */
@@ -335,8 +350,6 @@ export const needleOf = (quote: string, numbers?: GroupSpaces) =>
 
 /** Accepts or refuses a match of `needle` at units `first` to `last`. */
 export type Accept = (needle: string, first: number, last: number) => boolean;
-/** Told each unit index a match reads: -1 before the first unit, `units.length` past the last. */
-export type Inspect = (index: number) => void;
 
 /**
  * Numbers are matched whole: a match that starts with a digit mustn't follow
@@ -384,37 +397,6 @@ export function wholeNumbers(units: Units, inspect?: Inspect): Accept {
     }
     return true;
   };
-}
-
-/**
- * Whether the text's `unit` is the `wanted` character: a footnote's mark in the
- * quote is a digit where the drawn page keeps it one, as a Word page draws a
- * superscript ("1,240.50¹" in "1,240.501"), so its highlight is found (#2474).
- */
-export const matches = (unit: string, wanted: string): boolean =>
-  unit === wanted || (wanted === FOOTNOTE_MARK_CHAR && DIGIT.test(unit));
-
-/**
- * The index of the last unit of a match of `needle` starting at `first`, or -1. `inspect` is told
- * each unit index read, and `units.length` when the units end first.
- */
-export function matchAt(units: Units, needle: string, first: number, inspect?: Inspect): number {
-  let at = first;
-  let last = -1;
-  for (let index = 0; index < needle.length; ) {
-    inspect?.(at);
-    const unit = units[at];
-    if (!unit) return -1;
-    at++;
-    if (unit.optional && needle[index] !== "-") continue; // skip a line-end hyphen
-    if (!unit.optional && unit.removed) continue;
-    if (!matches(unit.char, needle[index] as string)) return -1;
-    last = at - 1;
-    index++;
-    // The line break after a line-end hyphen, copied as a space ("inter- national").
-    if (unit.optional && needle[index] === " ") index++;
-  }
-  return last;
 }
 
 /** The first match of `needle` in `units` starting at or after unit `from`, as unit indices. */
@@ -555,6 +537,11 @@ export function findQuote(
   return null;
 }
 
+function findAsReadBefore(text: string, quote: string, options: MatchOptions): TextRange[] | null {
+  const before = asReadBefore(text, quote);
+  return before === null ? null : findQuote(before, quote, options);
+}
+
 /**
  * The parts of a quote with an ellipsis, as `findQuote` reads them when the quote isn't in a text
  * as it is (see the module comment): none when it has no ellipsis, or a part too short to count.
@@ -586,7 +573,9 @@ export function findQuoteOccurrences(text: string, quote: string): TextRange[] {
     found.push({ start: first.start, end: last.end });
     from = match.last + 1;
   }
-  return found;
+  const before = asReadBefore(text, quote);
+  const then = before === null ? [] : findQuoteOccurrences(before, quote);
+  return then.length > found.length ? then : found;
 }
 
 /**
@@ -638,7 +627,7 @@ export function findQuoteInPieces(
     text += piece.text;
     if (piece.breakAfter) text += "\n";
   }
-  const ranges = findQuote(text, quote, options);
+  const ranges = findQuote(text, quote, options) ?? findAsReadBefore(text, quote, options);
   if (!ranges) return null;
   const covered: PieceRange[] = [];
   for (const range of ranges) {

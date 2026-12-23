@@ -8,6 +8,7 @@
  * classic cross-reference table, maps as compressed streams) is left as it is.
  */
 import { deflateSync, inflateSync } from "node:zlib";
+import { drawnIdeograph } from "../../shared/drawnRadicals";
 
 /** The CJK radicals (supplement) and the Kangxi radicals. */
 const RADICAL = /[⺀-⻿⼀-⿟]/u;
@@ -25,28 +26,12 @@ const SUPPLEMENT = new Map(
   ),
 );
 
-/**
- * The radicals macOS's Songti and Heiti map to another ideograph's glyph: Songti's ⼜ (又) is drawn
- * as 口, and its text is that of every 口 on the page (#5023).
- */
-const DRAWN_AS: readonly (readonly [font: RegExp, ideographs: ReadonlyMap<string, string>])[] = [
-  [/STSong/, new Map([["\u2f1c", "口"]])],
-  [
-    /STHeiti/,
-    new Map([
-      ["\u2f32", "广"],
-      ["\u2fb6", "飘"],
-      ["\u2fd0", "鼸"],
-    ]),
-  ],
-];
-
 /** A code point's ideograph as `font` draws it, if it is a radical that stands for one. */
 function ideographOf(text: string, font: string): string {
-  const drawn = DRAWN_AS.find(([name]) => name.test(font))?.[1];
   return text.replace(
     new RegExp(RADICAL, "gu"),
-    (radical) => drawn?.get(radical) ?? SUPPLEMENT.get(radical) ?? radical.normalize("NFKC"),
+    (radical) =>
+      drawnIdeograph(radical, font) ?? SUPPLEMENT.get(radical) ?? radical.normalize("NFKC"),
   );
 }
 
