@@ -721,7 +721,6 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
           changed: 0,
           waiting: [],
           made: [],
-          fresh: false,
           quiet: false,
           documentsFound: 0,
           questions: [],

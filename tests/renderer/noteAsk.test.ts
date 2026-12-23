@@ -171,8 +171,7 @@ const event = (rest: Partial<NoteTurnEvent>): NoteTurnEvent => ({
   applied: [],
   waiting: [],
   made: [],
-  fresh: false,
-  renewed: false,
+  laterOnly: false,
   quiet: false,
   model: null,
   steps: [],
@@ -280,13 +279,6 @@ describe("the input at a Note's foot (#3627)", () => {
     expect(ask()).toMatchObject({ state: "landed", quiet: false });
     tell(event({ state: "working", doing: { kind: "thinking" } }));
     expect(ask()).toMatchObject({ state: "landed", reply: "Shorter." });
-  });
-
-  // protects=a request that had to begin a new conversation, Claude Code having lost the Note's, says so once in the window that asked; fails_when=the User never learns the AI forgot what came before
-  test("says when a request began a new conversation", async () => {
-    await askInNote("m1", { words: "shorter", quote: "", selection: null });
-    tell(event({ state: "landed", reply: "Shorter.", fresh: true }));
-    expect(useNotices.getState().confirmation).toMatchObject({ message: "noteAsk.fresh" });
   });
 
   // protects=what reads the Notes after a turn, such as Write notes' Check, waits until every Note the turn changed is applied, even when one of them fails, and the failure is said (#3762); fails_when=the first Note's failure lets the wait end while another Note's changes are still being applied, or the failure goes unsaid

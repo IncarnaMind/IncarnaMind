@@ -17,7 +17,7 @@ Paste the paragraphs under "For your engagement letter" and fill in the brackets
   - A meeting's audio is deleted 24 hours after the recording unless you keep it. The transcript and saved web pages stay in the app's data folder on your computer.
   - An AI program you ask in a note reads text copies of the documents you shared with it, in a folder on your computer. They are removed after an hour without a request. The program also has tools of its own, so it can open other files if its settings let it.
   - A record of what the AI program was sent and read stays in the data folder for 14 days.
-  - The AI program keeps its own copy of a conversation. Deleting it in IncarnaMind also deletes the copy Claude Code, Codex and OpenCode keep; for the others, delete it there.
+  - The AI program keeps its own copy of a conversation. If it has lost that copy, your next request sends it the latest messages again. Deleting it in IncarnaMind also deletes the copy Claude Code, Codex and OpenCode keep; for the others, delete it there.
   - To keep an AI program to one client's documents, share only that client's Folder with it.
   - If you turn on an optional search service (Cohere or Voyage AI), it receives search matches. If you turn on cloud search, the full text of your documents goes to that service. If you choose cloud transcription, that service receives the audio of your meetings.
   - A searchable text copy of each document is kept in the app's data folder.

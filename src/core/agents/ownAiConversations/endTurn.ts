@@ -74,11 +74,12 @@ export function createEndTurn(ctx: EndTurnContext) {
     const madeList = rest.made ?? [];
     const waitingList = rest.waiting ?? [];
     const resultMeta: StoredResultMeta | null =
-      madeList.length > 0 || waitingList.length > 0 || newest !== undefined
+      madeList.length > 0 || waitingList.length > 0 || newest !== undefined || rest.laterOnly
         ? {
             ...(madeList.length > 0 && { made: madeList }),
             ...(waitingList.length > 0 && { waiting: waitingList }),
             ...(newest !== undefined && { newest }),
+            ...(rest.laterOnly && { laterOnly: true as const }),
           }
         : null;
     const autoSeen =
@@ -164,8 +165,7 @@ export function createEndTurn(ctx: EndTurnContext) {
         applied: [],
         waiting: [],
         made: [],
-        fresh: false,
-        renewed: false,
+        laterOnly: false,
         quiet: false,
         model: null,
         steps: [],

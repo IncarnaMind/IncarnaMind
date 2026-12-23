@@ -50,6 +50,8 @@ export interface ConversationFilesPromptOptions {
   readonly examplesNotShared?: string;
   /** Whether Settings › General has a name set for the User; passed as boolean so the name isn't sent from Settings (#4864). */
   readonly hasUserName?: boolean;
+  /** The conversation's earlier messages, for a program that holds none of them (#5092). */
+  readonly saidEarlier?: readonly string[];
 }
 
 const MINTED_TAG = /^\[cite:[a-z0-9]{8}\\?\]$/;
@@ -266,6 +268,7 @@ export function conversationFilesPromptOf(
         : [];
   return [
     `${where}, the User's request: ${request}`,
+    ...(options?.saidEarlier ?? []),
     ...(unavailable
       ? [
           "IncarnaMind could not lay out the User's Documents and other Notes into this conversation's folder for this request; tell the User so instead of guessing from memory.",
