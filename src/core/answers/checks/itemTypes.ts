@@ -114,6 +114,12 @@ export type OwnAiNoteCheckStart = (
 ) => Promise<OwnAiCheckStart>;
 
 /** The Check in a Note's conversation, where no program of the User's runs a background Check. */
+/** How far a run in progress is, over all it was given. */
+export interface RunProgress {
+  done: number;
+  total: number;
+}
+
 export interface ConversationChecks {
   /** After the background Check's answer `before`; null when that answer stands. */
   checkWhole(
@@ -124,7 +130,7 @@ export interface ConversationChecks {
     allDocuments?: boolean,
   ): Promise<OwnAiCheckStart | null>;
   stopWhole(mindId: string): void;
-  runningWhole(): readonly { mindId: string }[];
+  runningWhole(): readonly { mindId: string; progress?: RunProgress }[];
   /** The installed programs that can check the Note this way. */
   checkers(mindId: string): Promise<AgentPairing[]>;
   conversationOnly(targetId: string, pairingId?: string): Promise<ConversationOnly | null>;

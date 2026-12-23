@@ -78,6 +78,24 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
     expect(Math.max(...log.bytes)).toBeLessThan(40_000);
   });
 
+  // protects=while a long Note's check runs, its state in a list counts every sentence it was given, as the Check button does; fails_when=only the sentences drawn or decided so far are counted, so it reads "Checking 6 of 6" with most of the Note still to come (#5036)
+  it("counts the whole Note in a list while its check runs", async () => {
+    const seen: { done: number; total: number }[] = [];
+    let state = async (): Promise<void> => {};
+    const run = runner(judging({ drawn: [], bytes: [], before: () => state() }));
+    const { core, mindId, ended } = await written(run.adapter, STATIONS);
+    state = async () => {
+      const [item] = await core.checkStates([{ kind: "note", mindId }]);
+      if (item?.kind === "checking") seen.push({ done: item.done, total: item.total });
+    };
+
+    await core.checkWithOwnAi(mindId);
+    expect((await ended())[0]?.outcome).toBe("landed");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen.map((each) => each.total))).toEqual(new Set([STATIONS.length]));
+    expect(Math.max(...seen.map((each) => each.done))).toBeLessThan(STATIONS.length);
+  });
+
   // protects=a long Note's check starts every run it needs as it starts, so its first marks wait on no run's first draw; fails_when=the runs beside the first start only once it has drawn
   it("starts the runs a long Note needs as it starts", async () => {
     const startedBeside: number[] = [];

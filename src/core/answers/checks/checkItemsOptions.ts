@@ -7,7 +7,7 @@ import type {
   RunningNoteCheck,
 } from "../../api";
 import type { FileChecks } from "./fileChecks";
-import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
+import type { ConversationChecks, OwnAiNoteCheckStart, RunProgress } from "./itemTypes";
 import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
 
 /** What the marks of a check's document count. */
@@ -56,7 +56,7 @@ export interface CheckItemsOptions {
     checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
     stop(targetId: string): void;
     stopReply(turnId: string): void;
-    running(): readonly { mindId: string }[];
+    running(): readonly { mindId: string; progress?: RunProgress }[];
   };
   /** Where no program of the User's runs a background Check: the Note's conversation (#4343). */
   inConversation(): ConversationChecks | undefined;
