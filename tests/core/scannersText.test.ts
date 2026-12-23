@@ -74,4 +74,20 @@ describe("a quote of a scanner's own hidden text (#5038)", () => {
     await writeFile(path, buildPdf([{ scan: picture, invisibleText: true, lines: ["Changed."] }]));
     expect(await core.isScannersText(quoted(1))).toBe(false);
   });
+
+  // protects=showing a quote of a file that is no PDF leaves its Document at the version the check read, as a Transcript still being written during a call (#5040); fails_when=the card that shows a quote takes in the file's newest lines and puts its own result out of date; no_claim=when the new lines are read.
+  test("takes in nothing of a file that is no PDF", async () => {
+    const folder = await createSourceFolder();
+    const path = await writeSourceFile(folder, "Survey notes.md", `${FIGURE}\n`);
+    const core = startCore(await createTempDataFolder());
+    const [document] = await addAndProcess(core, [path]);
+    if (!document) throw new Error("not added");
+    await writeFile(path, `${FIGURE}\n\nA line added since.\n`);
+    const { id: documentId, contentHash } = document;
+    const quoted = { documentId, contentHash, pageFrom: 1, pageTo: 1, quote: FIGURE };
+    expect(await core.isScannersText(quoted)).toBe(false);
+    expect(await core.listDocuments()).toMatchObject([
+      { id: documentId, contentHash, status: "ready" },
+    ]);
+  });
 });

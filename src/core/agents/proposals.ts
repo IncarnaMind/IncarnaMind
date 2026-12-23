@@ -119,6 +119,7 @@ import {
   textBlocks,
   textBlocksOf,
 } from "../proposals/write";
+import { readRaised, verticalIn } from "../raisedDigits";
 import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
 import { visualUserNameReplacer, withNoteUserName } from "./conversationUserName";
@@ -554,7 +555,7 @@ function heldWords(element: Y.XmlElement): string {
     if (!(node instanceof Y.XmlText)) continue;
     for (const run of node.toDelta() as { insert: unknown; attributes?: Attributes }[]) {
       if (typeof run.insert === "string" && !hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes))
-        text += run.insert;
+        text += readRaised(run.insert, verticalIn(run.attributes));
     }
   }
   return text.replace(/\s+/g, " ").trim();

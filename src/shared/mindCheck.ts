@@ -17,13 +17,17 @@ const KEY = MIND_CHECK_KEY;
 /** Where a workbook's settings keep what each row of words said when a check last read it (#5002). */
 export const WORKBOOK_ROWS_KEY = "workbookRows";
 
+const SHIFTED_DIGITS = /[\u2070\u00b9\u00b2\u00b3\u2074-\u2079\u2080-\u2089]/gu;
+
 /**
  * A sentence's key, from its words as checks compare them: the same in the
- * core and the window, and short, so a long Mind's run stays small.
+ * core and the window, and short, so a long Mind's run stays small. A digit set raised has the key
+ * of a plain one: the core reads "10²" where the window's text says "102" (#5040).
  */
 export function sentenceKey(text: string): string {
   let hash = 0x811c9dc5;
-  for (const unit of comparableSentence(text)) {
+  const plain = text.replace(SHIFTED_DIGITS, (digit) => digit.normalize("NFKC"));
+  for (const unit of comparableSentence(plain)) {
     hash ^= unit.codePointAt(0) ?? 0;
     hash = Math.imul(hash, 0x01000193);
   }

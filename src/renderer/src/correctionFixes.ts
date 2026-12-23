@@ -21,6 +21,7 @@ import {
 } from "../../core/api";
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { checkedCitation } from "../../shared/claimParts";
+import { askedWords, sameWords } from "../../shared/raisedWords";
 import { INLINE_NODE } from "../../shared/sentences";
 import { standsIn } from "../../shared/sourceWords";
 import { checkAgain, checkRestorer, fixesFree } from "./checks";
@@ -30,6 +31,7 @@ import { underReview } from "./editor/changePlacement";
 import { citationInsertionPoint } from "./editor/citationInsertion";
 import { claimSpansIn, placeInSentence, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
+import { asWritten, wordsNow } from "./editor/saidWords";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
 import { useNotices } from "./notices";
@@ -85,7 +87,8 @@ function editOf(
   if (!choice || !evidence) return null;
   const old = correction.from;
   const start = span?.start ?? 0;
-  const words = claim.sentence.text.slice(start, span?.end ?? claim.sentence.text.length);
+  // The check was asked 10², which the text holds as "102": found in the one, placed in the other.
+  const words = askedWords(wordsNow(claim.sentence)).slice(start, span?.end);
   const index = words.indexOf(old);
   if (index < 0 || index !== words.lastIndexOf(old)) return null;
   const at = start + index;
@@ -93,7 +96,8 @@ function editOf(
   // The old words alone, with no Citation or worked-out figure inside them that the edit would take.
   if (
     !place ||
-    state.doc.textBetween(place.from, place.to, "\n", INLINE_NODE) !== old ||
+    state.doc.textBetween(place.from, place.to, "\n", INLINE_NODE) !==
+      claim.sentence.text.slice(at, at + old.length) ||
     underReview(state, place.from, place.to)
   )
     return null;
@@ -120,7 +124,7 @@ export function planEdits(
   claim: ShownClaim,
   corrections: readonly { correction: ClaimCorrection; span: ClaimPartSpan | null }[],
 ): CorrectionPlan | null {
-  if (claim.kind === "chart" || claim.check.text !== claim.sentence.text) return null;
+  if (claim.kind === "chart" || !sameWords(claim.check, wordsNow(claim.sentence))) return null;
   const edits = corrections.flatMap((each) => {
     const edit = editOf(state, claim, each.correction, each.span);
     return edit ? [edit] : [];
@@ -193,6 +197,7 @@ export function writeCorrections(tr: Transaction, plans: readonly CorrectionPlan
   for (const plan of [...plans].sort((a, b) => b.claim.sentence.from - a.claim.sentence.from)) {
     for (const edit of [...plan.edits].sort((a, b) => b.from - a.from)) {
       tr.insertText(edit.choice.wording, edit.from, edit.to);
+      asWritten(tr, edit.from, edit.from + edit.choice.wording.length);
       if (!standsIn(edit.evidence.quote, edit.choice.wording))
         tr.addMark(edit.from, edit.from + edit.choice.wording.length, generated.create());
     }

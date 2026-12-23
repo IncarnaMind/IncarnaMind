@@ -19,6 +19,7 @@ import { perNote } from "../../../shared/memo";
 import { blockLineKey, sentenceKey } from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { targetHash } from "../../../shared/proposals";
+import { askedWords } from "../../../shared/raisedWords";
 import type { ReferenceProposal } from "../../../shared/referenceEntries";
 import { rowResultStands } from "../../../shared/rowResults";
 import { isClaim } from "../../../shared/sentences";
@@ -69,6 +70,7 @@ import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import type { AskedAgain } from "./askedAgain";
 import { askAgainByChangedRows, drawAgain, rowsReader } from "./changedRows";
+import { askedIn, askedOf } from "./checkingMark";
 import {
   type CheckDraw,
   type CheckNumbering,
@@ -118,7 +120,7 @@ import {
   forgetAsked,
   referenceQuestionsOf,
 } from "./referenceQuestions";
-import { rowCovered, rowKeyOf } from "./rowResults";
+import { rowCovered, rowKeyOf, rowKeysSaying } from "./rowResults";
 import { capMap, type TranscriptSearched } from "./searchedTranscripts";
 import { contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
@@ -1030,17 +1032,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       if (list) list.push(mark);
       else byElement.set(mark.element, [mark]);
     }
-    return (line: Pick<Line, "element" | "from" | "to" | "text">) => {
+    return (line: Pick<Line, "element" | "from" | "to" | "text" | "projection">) => {
       const list = byElement.get(line.element);
       if (!list) return EMPTY_MARKS;
       if (list.length === 1) {
         const only = list[0];
-        return only && only.from < line.to && only.to > line.from && only.check.text === line.text
+        return only && only.from < line.to && only.to > line.from && askedOf(only.check, line)
           ? list
           : EMPTY_MARKS;
       }
       return list.filter(
-        ({ from, to, check }) => from < line.to && to > line.from && check.text === line.text,
+        ({ from, to, check }) => from < line.to && to > line.from && askedOf(check, line),
       );
     };
   };
@@ -1211,7 +1213,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
    */
   const hasNewerSettledMark = (
     marks: readonly ReturnType<typeof markedSentences>[number][],
-    sentence: Pick<Line, "element" | "from" | "to" | "text">,
+    sentence: Pick<Line, "element" | "from" | "to" | "text" | "projection">,
     priorMarks: ReadonlyMap<string, string>,
     stands: (check: ClaimCheckAttributes) => boolean = () => true,
   ): boolean =>
@@ -1220,7 +1222,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         element === sentence.element &&
         from < sentence.to &&
         to > sentence.from &&
-        check.text === sentence.text &&
+        askedOf(check, sentence) &&
         isSettled(check) &&
         priorMarks.get(check.id) !== revisionOf(check) &&
         stands(check),
@@ -1798,7 +1800,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             id: randomUUID(),
             request,
             agent,
-            text: sentence.text,
+            ...askedIn(sentence),
             scope: scope.check.marked,
             checkedAt: at,
             ...(verification && {
@@ -2309,7 +2311,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               request,
               agent,
               modelId: reportedModel,
-              text: sentence.text,
+              ...askedIn(sentence),
               scope: scope.check.marked,
               checkedAt: at,
               judgedWith: verification
@@ -2334,7 +2336,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 givenAt,
                 reach,
               ),
-              sentenceText: sentence.text,
+              sentenceText: askedWords(askedIn(sentence)),
               chart: values !== null,
               worked,
             });
@@ -2448,8 +2450,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 }
               } else {
                 addSkip(item.sentence.key);
-                const row = verification && rowKeyOf(item.sentence.element);
-                if (row) addSkip(row);
+                if (verification)
+                  for (const row of rowKeysSaying(lines, item.sentence.key)) addSkip(row);
               }
               unmarkSentence(
                 item.sentence.element,
@@ -2693,7 +2695,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 ({ from, to, check }) =>
                   from < sentence.to &&
                   to > sentence.from &&
-                  check.text === sentence.text &&
+                  askedOf(check, sentence) &&
                   check.outside === true &&
                   check.state === "not-checked" &&
                   readingAfter.ofSentence(sentence, check).state !== "needs-recheck",
@@ -2885,7 +2887,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             request,
             agent: entry.agent,
             modelId: entry.modelId,
-            text: sentence.text,
+            ...askedIn(sentence),
             scope: entry.scope,
             checkedAt: at,
             ...(verification && {

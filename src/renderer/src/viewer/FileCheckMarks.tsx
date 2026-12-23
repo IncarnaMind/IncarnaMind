@@ -20,7 +20,7 @@ import { checkedRowCells } from "../editor/rowResults";
 import { type FileCheckMark, useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
 import { markChecksInDom, type SentenceStand, unmarkChecksInDom } from "./checkMarksInDom";
-import { nextToLook, placeShown, showClaim, useAskedPlaces, useFileCard } from "./fileClaims";
+import { placeShown, useAskedPlaces, useFileCard } from "./fileClaims";
 import { columnLeft, type RunBox } from "./pageColumn";
 import { useVersionContentHash } from "./useDocumentFile";
 
@@ -215,7 +215,7 @@ export function FileCheckMarks({
     () => results.filter((mark) => !found.missing.has(mark.checkId)),
     [results, found],
   );
-  const card = useFileCard(document, tab, reachable, beside);
+  const card = useFileCard(document, tab, file, reachable, beside);
   const asked = useAskedPlaces((state) => state.byTab[tab]);
   const wentFor = useRef<typeof asked>(undefined);
   useLayoutEffect(() => {
@@ -226,18 +226,15 @@ export function FileCheckMarks({
       at.scrollIntoView({ block: "center", inline: "nearest" });
       placeShown(tab);
     } else if (found.missing.has(checkId)) {
-      const next = nextToLook(
-        results.filter((mark) => mark.checkId === checkId || !found.missing.has(mark.checkId)),
-        checkId,
-      );
-      if (next) showClaim(tab, next.checkId);
+      const places = card.beside(checkId);
+      if (places) places.next();
       else placeShown(tab);
     } else if (wentFor.current !== asked) {
       wentFor.current = asked;
       const page = results.find((mark) => mark.checkId === checkId)?.page;
       if (page) goToPage?.(page);
     }
-  }, [asked, found, results, tab, goToPage]);
+  }, [asked, found, results, card, tab, goToPage]);
 
   if (!doc || !targetId) return null;
   const box = layer.current;

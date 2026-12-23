@@ -294,19 +294,8 @@ describe("one Check renderer follow-ups (#4188)", () => {
     vi.unstubAllGlobals();
   });
 
-  // protects=a workbook mark without a cell shows the sheet's name (EN and ZH) instead of the sheet's whole text (#4188); fails_when=the whole sheet text or Row 1 appears in .file-check-place
-  // protects=Next goes round what needs a look in the file's order; fails_when=it stops at the last, goes to a supported one, or offers the one that is open
-  test("Next on a file's sentence card goes round what needs a look (#4972)", async () => {
-    const path = "../../src/renderer/src/viewer/fileClaims";
-    const { nextToLook } = await import(path);
-    const mark = (checkId: string, state = "look") => ({ checkId, state });
-    const marks = [mark("a"), mark("b", "supported"), mark("c", "contradicted")];
-    expect(nextToLook(marks, "a").checkId).toBe("c");
-    expect(nextToLook(marks, "c").checkId).toBe("a");
-    expect(nextToLook([mark("a")], "a")).toBeUndefined();
-  });
-
-  test("FileCheckList shows the sheet name instead of whole sheet text for a workbook mark with no cell", async () => {
+  // protects=a workbook of several sheets names each once above its rows, never the sheet's whole text (#4188, #5040); fails_when=a row doesn't say which sheet it is on, or Row 1 appears
+  test("the card names a workbook's sheets above their rows", async () => {
     const { useAppStore } = await import("../../src/renderer/src/store");
     await act(() => {
       useAppStore.setState({
@@ -369,7 +358,9 @@ describe("one Check renderer follow-ups (#4188)", () => {
     );
 
     const places = [...container.querySelectorAll(".file-check-place")].map((el) => el.textContent);
-    expect(places).toEqual(["Rent · 2026", "Costs", "预算"]);
+    expect(places).toEqual(["Rent · 2026"]);
+    const headings = [...container.querySelectorAll('[data-testid="file-check-heading"]')];
+    expect(headings.map((el) => el.textContent)).toEqual(["Costs", "预算"]);
     expect(container.textContent).not.toContain("Row 1:");
     expect(container.textContent).not.toContain('Sheet "');
   });

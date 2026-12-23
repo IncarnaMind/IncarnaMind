@@ -24,6 +24,7 @@ import {
 } from "../../../shared/workbookTable";
 import type { ChangedTextBlock } from "./changedBlocks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
+import { saidRun } from "./saidWords";
 
 /** Words or a node a change adds: not the Mind's until it is accepted. */
 const proposed = (node: ProseMirrorNode) =>
@@ -37,11 +38,14 @@ const notRead = (node: ProseMirrorNode) => {
 };
 
 /** A cell paragraph's projected text matching core `wordsOf` (Citations omitted, calculated figures expanded). */
-export function cellRawWords(paragraph: ProseMirrorNode): string {
+export function cellRawWords(
+  paragraph: ProseMirrorNode,
+  read = (run: ProseMirrorNode) => run.text ?? "",
+): string {
   let out = "";
   paragraph.forEach((child) => {
     if (notRead(child)) return;
-    if (child.isText) out += child.text ?? "";
+    if (child.isText) out += read(child);
     else if (child.type.name === CITATION_NODE) return;
     else if (child.type.name === "hardBreak") out += "\n";
     else out += atomPiece(child.type.name, child.attrs, { from: 0, to: 1 }).shown ?? INLINE_NODE;
@@ -56,7 +60,7 @@ const cellTree: CellTree<ProseMirrorNode> = {
   children: (node) => node.content.content,
   name: (node) => node.type.name,
   attribute: (node, name) => node.attrs[name],
-  words: cellRawWords,
+  words: (paragraph) => cellRawWords(paragraph),
   holed: (node) =>
     node.children.some(
       (child) =>
@@ -68,6 +72,14 @@ const cellTree: CellTree<ProseMirrorNode> = {
 
 /** Every line of a table cell, as the check reads it (#4021). */
 export const cellText = (cell: ProseMirrorNode): string => workbookCellLines(cell, cellTree).text;
+
+const saidTree: CellTree<ProseMirrorNode> = {
+  ...cellTree,
+  words: (paragraph) => cellRawWords(paragraph, saidRun),
+};
+
+/** `cellText` as the page shows it, its raised digits raised (#5040). */
+export const saidCell = (cell: ProseMirrorNode): string => workbookCellLines(cell, saidTree).text;
 
 /** One cell of a row, with the Block id the workbook's record knows it by. */
 export interface RowCell extends WorkbookRowCell {

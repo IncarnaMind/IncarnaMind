@@ -11,6 +11,7 @@ import {
 } from "../../../shared/wordChanges";
 import { PROPOSAL_ATTRIBUTE } from "../../api";
 import { layout } from "../../proposals/write";
+import { readRaised, verticalIn } from "../../raisedDigits";
 
 export interface Run {
   insert: unknown;
@@ -20,6 +21,7 @@ export interface Run {
 interface Stretch {
   /** Its text, an embedded thing in it as U+FFFC; null for an inline node. */
   text: string | null;
+  said?: string;
   node: Y.XmlText | Y.XmlElement;
   from: number;
   to: number;
@@ -45,6 +47,7 @@ function stretchesOf(element: Y.XmlElement): Stretch[] {
       const text = typeof insert === "string" ? insert : INLINE_NODE;
       const stretch = {
         text,
+        said: readRaised(text, verticalIn(attributes)),
         node,
         from,
         to: from + text.length,
@@ -70,15 +73,20 @@ export const isRemoved = (element: Y.XmlElement): boolean =>
 export function inlinePieces(element: Y.XmlElement): InlineTextPiece[] {
   const gone = isRemoved(element);
   const pieces: InlineTextPiece[] = [];
-  for (const { text, node, from, to, changes } of stretchesOf(element)) {
+  for (const { text, said, node, from, to, changes } of stretchesOf(element)) {
     const last = pieces.at(-1);
     if (gone || changeForChecks(changes) === "removed")
       pieces.push({ kind: "removed", text: text ?? INLINE_NODE, from, to });
     else if (node instanceof Y.XmlElement)
       pieces.push(nodePiece(node.nodeName, node.getAttributes(), { from, to }));
     else if (last?.kind === "text" && last.to === from)
-      pieces.splice(-1, 1, { ...last, text: last.text + text, to });
-    else pieces.push({ kind: "text", text: text ?? "", from, to });
+      pieces.splice(-1, 1, {
+        ...last,
+        text: last.text + text,
+        said: (last.said ?? last.text) + (said ?? text),
+        to,
+      });
+    else pieces.push({ kind: "text", text: text ?? "", ...(said && { said }), from, to });
   }
   return pieces;
 }

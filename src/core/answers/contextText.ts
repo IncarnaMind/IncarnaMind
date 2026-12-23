@@ -40,6 +40,7 @@ import {
 } from "../mindText";
 import { changedContent, changeSpans, type ShownChange } from "../shownChanges";
 import type { ContextCitations } from "./contextCitations";
+import { markedText } from "./markedText";
 
 /** The live Documents a Citation's name is looked up in; null: not known, so names stay as cited. */
 type Documents = readonly LiveDocument[] | null;
@@ -399,14 +400,4 @@ function inlineText(inline: Inline): string {
     case "pageBreak":
       return "";
   }
-}
-
-function markedText(text: string, marks: Marks): string {
-  if (marks.code) return `\`${text}\``;
-  let marked = text;
-  if (marks.bold) marked = `**${marked}**`;
-  if (marks.italic) marked = `*${marked}*`;
-  if (marks.strike) marked = `~~${marked}~~`;
-  if (marks.link) marked = `[${marked}](${marks.link})`;
-  return marked;
 }

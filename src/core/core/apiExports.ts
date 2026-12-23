@@ -1,6 +1,7 @@
 import { deflateRawSync } from "node:zlib";
 import { optionsFor } from "../../shared/exportOptions";
 import { translate } from "../../shared/i18n";
+import { printedPagesOf } from "../../shared/printedPages";
 import { exportCheckCommentsOf } from "../answers/checks/fileCheckTargets";
 import type { CheckRecordFailure, CheckRecordFormat, SavedFile } from "../api";
 import { formatScheduleModel } from "../chatModelNames";
@@ -164,6 +165,18 @@ export function apiExports(
           build: (id) => checkRecord.build(id, null, null, { sent: true }),
           read: checkTargets.peek,
           kindOf: (id) => checkTargets.documentOf(id)?.kind,
+          printedPagesOf: (id) => {
+            const file = checkTargets.documentOf(id);
+            if (file?.kind !== "pdf") return new Map();
+            const { id: documentId, contentHash } = file;
+            const text = documents.readVersionText({
+              documentId,
+              contentHash,
+              pageFrom: null,
+              pageTo: null,
+            });
+            return printedPagesOf(text?.pages ?? []);
+          },
         },
         targetId,
       ),
