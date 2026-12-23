@@ -39,11 +39,13 @@ export function findHeaderRowIndex(
   const first = rowNumbers[0];
   if (first === undefined) return -1;
   const firstCells = [...(cellsOfRow(first) ?? [])];
-  if (isHeaderRow(firstCells)) return 0;
+  // One cell of words over a row of headings is the sheet's title.
+  const otherwise = isHeaderRow(firstCells) ? 0 : -1;
+  if (otherwise === 0 && firstCells.length > 1) return 0;
   const limit = Math.min(rowNumbers.length - 1, MAX_PREAMBLE_ROWS);
   for (let idx = 1; idx < limit; idx++) {
     const prevRow = rowNumbers[idx - 1];
-    if (prevRow === undefined || !isPreambleRow([...(cellsOfRow(prevRow) ?? [])])) return -1;
+    if (prevRow === undefined || !isPreambleRow([...(cellsOfRow(prevRow) ?? [])])) return otherwise;
     const rowNum = rowNumbers[idx];
     if (rowNum === undefined) continue;
     const cells = [...(cellsOfRow(rowNum) ?? [])];
@@ -64,5 +66,5 @@ export function findHeaderRowIndex(
     });
     if (hasDataBelow) return idx;
   }
-  return -1;
+  return otherwise;
 }
