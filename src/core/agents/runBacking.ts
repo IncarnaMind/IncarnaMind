@@ -118,7 +118,9 @@ export function withBackers(
       ...backing,
       evidence,
       versions: [...backing.versions, ...versionsOf(backers)],
-      documentIds: [...new Set(evidence.map((each) => each.documentId))],
+      documentIds: [
+        ...new Set([...backing.documentIds, ...backers.map((each) => each.documentId)]),
+      ],
     },
   };
 }
