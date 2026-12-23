@@ -778,7 +778,6 @@ interface GivenTask {
   numbers: readonly number[];
   /** True when the task was created with `again: true` to re-judge already-checked sentences (#3941). */
   every: boolean;
-  conversation: boolean;
   /** Numbers of sentences in this task that have already landed in this pass (#3941). */
   landedNs: Set<number>;
   /** The sentences whose explanation this check asked for again in the Note's language (#3886). */
@@ -1242,7 +1241,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     numbers: readonly number[],
     contextKeys: readonly string[],
     every: boolean,
-    conversation: boolean,
     rawWorkbook?: {
       tables: readonly WorkbookTableInput[];
       activeSkippedItems: ReadonlySet<string>;
@@ -1268,7 +1266,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }),
       numbers,
       every,
-      conversation,
       landedNs: new Set(),
       explainAsked: new Set(),
       ...(workbook && { workbook }),
@@ -1293,7 +1290,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
 
   /**
    * Match a task's original numbers to the sentences as the Note holds them now.
-   * Conversation reports can leave edited or removed sentences out and keep the rest.
+   * A shared check's reports leave edited or removed sentences out and keep the rest.
    */
   const sentencesOf = (
     task: string,
@@ -1532,7 +1529,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             numbers,
             contextKeys,
             allAgain,
-            draw?.numbering !== undefined,
             handoutTables && resolvedBasis
               ? { tables: handoutTables, activeSkippedItems: resolvedBasis.activeSkippedItems }
               : undefined,
@@ -1978,7 +1974,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             () => (narrow ? narrowLinesOf(lines, narrow) : lines.filter(isOpen)),
             liveResolved,
             (sentence) => contextKeyOf(contextOf(sentence.element)),
-            share !== undefined && kept?.conversation === true && verification === null,
+            share !== undefined && verification === null,
           );
           if (typeof taskLines === "string") return { ok: false, reason: taskLines };
           const { matches, missing } = taskLines;

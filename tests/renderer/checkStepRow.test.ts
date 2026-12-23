@@ -161,6 +161,69 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
       "已连接的 AI 都无法在后台运行这次核对。",
       "failed",
     ],
+    [
+      "en",
+      { state: "checking", joined: true } as NoteCheckStep,
+      "Already checking the note",
+      "running",
+    ],
+    [
+      "en",
+      { state: "checking", joined: true, checkedBy: "Codex" } as NoteCheckStep,
+      "Codex is already checking the note",
+      "running",
+    ],
+    ["en", { state: "checked", partly: true } as NoteCheckStep, "Checked part of the note", "done"],
+    [
+      "en",
+      { state: "checked", partly: true, checkedBy: "Codex" } as NoteCheckStep,
+      "Codex checked part of the note",
+      "done",
+    ],
+    [
+      "en",
+      { state: "stopped", problem: "user", partly: true } as NoteCheckStep,
+      "Stopped. What it checked keeps its result.",
+      "stopped",
+    ],
+    [
+      "en",
+      { state: "stopped", problem: "app-closed", partly: true } as NoteCheckStep,
+      "Stopped. What it checked keeps its result.",
+      "stopped",
+    ],
+    [
+      "en",
+      { state: "failed", problem: "offline", agent: "Claude Code", partly: true } as NoteCheckStep,
+      "Claude Code couldn’t connect. Check your internet connection. What it checked keeps its result.",
+      "failed",
+    ],
+    ["zh-CN", { state: "checking", joined: true } as NoteCheckStep, "已经在核对笔记", "running"],
+    [
+      "zh-CN",
+      { state: "checking", joined: true, checkedBy: "Codex" } as NoteCheckStep,
+      "Codex 已经在核对笔记",
+      "running",
+    ],
+    ["zh-CN", { state: "checked", partly: true } as NoteCheckStep, "已核对部分笔记", "done"],
+    [
+      "zh-CN",
+      { state: "checked", partly: true, checkedBy: "Codex" } as NoteCheckStep,
+      "Codex 已核对部分笔记",
+      "done",
+    ],
+    [
+      "zh-CN",
+      { state: "stopped", problem: "user", partly: true } as NoteCheckStep,
+      "已停止。已核对的内容保留结果。",
+      "stopped",
+    ],
+    [
+      "zh-CN",
+      { state: "failed", problem: "offline", agent: "Claude Code", partly: true } as NoteCheckStep,
+      "Claude Code 无法连接。请检查网络连接。已核对的内容保留结果。",
+      "failed",
+    ],
   ] as const)("renders %s %o as %s (%s)", async (language, check, expectedText, expectedState) => {
     const { StepLine } = await import("../../src/renderer/src/components/noteAsk/StepRows");
     const { useAppStore } = await import("../../src/renderer/src/store");
@@ -177,21 +240,23 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
     expect(row?.textContent).not.toContain("Read the check status");
     expect(row?.textContent).not.toContain("查看了核对状态");
     expect(row?.textContent).not.toContain("Checked by");
+    expect(row?.querySelector(".note-column-step-label--problem")?.textContent).toBe(
+      expectedState === "failed" ? expectedText : undefined,
+    );
   });
 
-  // protects=still-checking, stopped, failed, and unavailable check_this_note steps stay visible outside a collapsed step list while landed check steps tuck inside the fold (#4138 boxes 3 & 5); fails_when=a live checking or stopped check step disappears behind the collapsed fold after the reply ends
-  it("pins checking, stopped, failed, and unavailable check steps outside the collapsed fold", () => {
+  // protects=a check_this_note step stays visible outside a collapsed step list unless the conversation's own AI checked the whole Note (#4138 boxes 3 & 5); fails_when=who ran the Check, or that it stopped, failed or left part of the Note, is read only by opening the fold
+  it("pins every check step outside the collapsed fold but one the conversation's own AI finished", () => {
     const checking = checkCall({ state: "checking" });
     const checked = checkCall({ state: "checked" });
     const stopped = checkCall({ state: "stopped", problem: "user" });
     const failed = checkCall({ state: "failed", problem: "offline", agent: "Claude Code" });
     const unavailable = checkCall({ state: "unavailable" });
-    expect(visibleClosedStepsOf([checking, checked, stopped, failed, unavailable])).toEqual([
-      checking,
-      stopped,
-      failed,
-      unavailable,
-    ]);
+    const byAnother = checkCall({ state: "checked", checkedBy: "Codex" });
+    const partly = checkCall({ state: "checked", partly: true });
+    expect(
+      visibleClosedStepsOf([checking, checked, byAnother, partly, stopped, failed, unavailable]),
+    ).toEqual([checking, byAnother, partly, stopped, failed, unavailable]);
   });
 
   // protects=a post-turn steps-only Check settlement keeps a closed line closed, never restores a cleared held/queued state, and ignores turns not shown in this window while updating a live trail (#4138); fails_when=a closed line reappears, held/going returns, or a second window without the line gains state

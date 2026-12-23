@@ -254,17 +254,29 @@ export interface CountedCheckSummary {
   ownViews?: number;
 }
 
+interface CountedItem {
+  scope: ClaimCheckScope;
+  userLibrary?: true;
+  row: CheckRow | null;
+}
+
+/** What of a Note's check record its counts are made from: its page's card counts the same places (#4138). */
+export interface CountedRecord<TItem extends CountedItem = CountedItem> {
+  sentences: readonly TItem[];
+  notChecked?: number;
+  unlisted?: { supported: number; look: number };
+}
+
 /** Counts a Note's check record rows as an outside agent may be told (#4275), omitting empty rows (#4138). */
 export function countNoteCheckRows(
-  sentences: readonly { scope: ClaimCheckScope; userLibrary?: true; row: CheckRow | null }[],
-  extraNotChecked: number | undefined,
+  { sentences, notChecked: unmarked = 0, unlisted }: CountedRecord,
   chosenCovered?: ChosenScopeCovered,
 ): CountedCheckSummary {
   const counted = (row: CheckRow) =>
     sentences.filter((item) => toldCheckRow(item, chosenCovered) === row).length;
-  const supported = counted("supported");
-  const needLook = counted("look");
-  const notChecked = counted("toCheck") + counted("cantCheck") + (extraNotChecked ?? 0);
+  const supported = counted("supported") + (unlisted?.supported ?? 0);
+  const needLook = counted("look") + (unlisted?.look ?? 0);
+  const notChecked = counted("toCheck") + counted("cantCheck") + unmarked;
   const canBeCited = counted("notYetCited");
   const ownViews = counted("ownViews");
   return {
@@ -292,24 +304,20 @@ export function sentenceHasUserLibraryMark(
 
 /** Builds the check-end counts and needing-a-look list as an outside agent may be told (#4275). */
 export function summarizeCheckEnd<
-  TItem extends {
-    scope: ClaimCheckScope;
-    userLibrary?: true;
-    row: CheckRow | null;
+  TItem extends CountedItem & {
     text: string;
     result: string;
     verdictWord?: TVerdict;
   },
   TVerdict extends string = NonNullable<TItem["verdictWord"]>,
 >(
-  sentences: readonly TItem[],
-  extraNotChecked: number | undefined,
+  record: CountedRecord<TItem>,
   chosenCovered: ChosenScopeCovered | undefined,
   firstWords: (text: string) => string,
   claimResultOf: (result: TItem["result"]) => TVerdict,
   lookListed: number,
 ) {
-  const look = sentences.flatMap((item, at) =>
+  const look = record.sentences.flatMap((item, at) =>
     toldCheckRow(item, chosenCovered) === "look"
       ? [
           {
@@ -320,9 +328,11 @@ export function summarizeCheckEnd<
         ]
       : [],
   );
+  const toLook = look.slice(0, lookListed);
+  const toLookMore = look.length + (record.unlisted?.look ?? 0) - toLook.length;
   return {
-    counts: countNoteCheckRows(sentences, extraNotChecked, chosenCovered),
-    toLook: look.slice(0, lookListed),
-    ...(look.length > lookListed && { toLookMore: look.length - lookListed }),
+    counts: countNoteCheckRows(record, chosenCovered),
+    toLook,
+    ...(toLookMore > 0 && { toLookMore }),
   };
 }

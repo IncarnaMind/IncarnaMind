@@ -2137,7 +2137,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     const activeWholeCheck = (of: Taken): NoteDoing | null => {
       const p = of.wholeCheck?.pending ? of.wholeCheck.check.progress() : undefined;
-      return p ? { kind: "checking", ...p } : null;
+      const joined = of.wholeCheck?.step.check?.joined;
+      return p ? { kind: "checking", ...p, ...(joined && { joined }) } : null;
     };
     const wholeChecks = createWholeCheckController({
       db,
@@ -2148,6 +2149,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       lifetime: options.lifetime,
       now: options.now,
       ...(options.toJudge && { toJudge: options.toJudge }),
+      ...(options.checkInProgress && { checkInProgress: options.checkInProgress }),
       isCurrent: (of) => current === of,
       isDeleting,
       heard,
