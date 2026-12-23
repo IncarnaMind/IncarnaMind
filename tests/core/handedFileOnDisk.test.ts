@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { CanvasFiles, OwnAiRunner } from "../../src/core/adapters";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
+import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
 import { hashBytes } from "../../src/core/documents/files";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { translate } from "../../src/shared/i18n";
@@ -90,7 +91,19 @@ async function handed(
     (await core.listVersions({ kind: "document", id: documentId })).versions
       .map(({ number, actor }) => `${number} ${actor.kind}`)
       .reverse();
-  return { ...all, calls, shown, path, give, first, documentId, documentNow, hashNow, versions };
+  return {
+    ...all,
+    agent,
+    calls,
+    shown,
+    path,
+    give,
+    first,
+    documentId,
+    documentNow,
+    hashNow,
+    versions,
+  };
 }
 
 beforeAll(async () => {
@@ -161,6 +174,21 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
     await writeFile(path, CHANGED);
     await core.readHandedFile(documentId);
     expect(read).toEqual([path]);
+  }, 60_000);
+
+  // protects=#5002: a file its sync app keeps online only isn't downloaded by a look at the window; fails_when=its bytes are read
+  test("a file kept online only isn't read", async () => {
+    let online = false;
+    const { core, path, documentId, versions } = await handed({
+      adapters: { deckFiles: { isCloudPlaceholder: async () => online } },
+    });
+    await writeFile(path, CHANGED);
+    online = true;
+    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null });
+    expect(await versions()).toEqual(["1 ai"]);
+    online = false;
+    await core.readHandedFile(documentId);
+    expect(await versions()).toEqual(["1 ai", "2 disk"]);
   }, 60_000);
 
   // protects=#5002: a file gone, half written, of another kind or reached through a link replaces nothing; fails_when=the version the User is reading is lost to a file that doesn't open
@@ -251,6 +279,27 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
     expect(await hashNow()).toBe(hashBytes(CHANGED));
     const next = (await core.readCheckDoc({ kind: "file", documentId }))?.targetId ?? "";
     expect(next).not.toBe(mindId);
+  }, 60_000);
+
+  // protects=#5002: the User's own save of an agent's file is still that agent's item, for one given only what is in no Folder too; fails_when=the agent can't be asked about or check the version read from the disk, or is told to leave the file alone
+  test("the agent that made the file is still asked to fix it", async () => {
+    const { core, agent, path, documentId, writer } = await handed();
+    await core.assignDocumentGroup(documentId, null);
+    await core.updateAgent(writer.pairing.id, { folderIds: [NOT_IN_A_FOLDER_ID] });
+    await checkFile(core, documentId);
+    await writeFile(path, CHANGED);
+    await core.readHandedFile(documentId);
+    await checkFile(core, documentId);
+    const mindId = (await core.readCheckDoc({ kind: "file", documentId }))?.targetId ?? "";
+    expect(await core.handedFileOf(mindId)).toMatchObject({ version: 2 });
+    expect((await core.listAgentsToAsk(mindId)).map(({ id }) => id)).toEqual([writer.pairing.id]);
+    await core.askAgent({
+      pairingId: writer.pairing.id,
+      mindId,
+      ask: { kind: "fix", sentences: [{ sentence: NEVER_CLOSES, verdict: "not-found" }] },
+    });
+    const asked = await agent.callTool({ name: "read_request", arguments: {} });
+    expect(structured<{ request: string }>(asked).request).toContain("hand_over_file");
   }, 60_000);
 
   // protects=#5002: the version being checked stays until its check ends, as in a Linked folder; fails_when=a save while a check runs drops its results or stops it

@@ -3,7 +3,7 @@
  * the agent wrote it once more, and its results are of what it held before. Read when the User
  * looks at the item and before something is made of it, never watched, and that one file alone.
  * Other bytes are the item's next version, which nobody handed over: it is named "Changed on
- * disk" and never checked unasked. A file that is gone, half written, locked or unreadable
+ * this computer" and never checked unasked. A file that is gone, half written, locked or unreadable
  * replaces nothing.
  */
 import { basename, dirname, join } from "node:path";

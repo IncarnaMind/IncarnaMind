@@ -5,6 +5,7 @@
  * Document for the item takes it as its new version, and the check makes a Note of it, as "Check
  * someone else's file" does. The same path handed over again by the same agent is the same item.
  */
+import { FILE_CHECK_PREFIX, isFileCheckTarget } from "../../shared/fileCheckTarget";
 import type { HandedFile } from "../api";
 import { NotFoundError } from "../errors";
 import type { Database } from "../storage";
@@ -112,13 +113,23 @@ export function createAgentFiles(options: { db: Database; now(): string; newId()
 
     /** The item, and which of its versions, a check's Note is of; null for a Note of none. */
     ofMind(mindId: string): { file: StoredHandedFile; version: StoredHandedVersion } | null {
-      const row = db.get<{ file_id: string }>(
-        `SELECT v.file_id FROM agent_file_versions v JOIN agent_files f ON f.id = v.file_id
-         WHERE v.mind_id = ? AND v.deleted_at IS NULL AND f.deleted_at IS NULL LIMIT 1`,
-        [mindId],
+      // A version read from the disk has no Note of its own: its check is the Document's (#5002).
+      const checkId = isFileCheckTarget(mindId) ? mindId.slice(FILE_CHECK_PREFIX.length) : null;
+      const row = db.get<{ file_id: string; number: number | bigint }>(
+        `SELECT v.file_id, v.number
+         FROM agent_file_versions v JOIN agent_files f ON f.id = v.file_id
+         WHERE (v.mind_id = ? OR (v.from_disk = 1 AND EXISTS (
+             SELECT 1 FROM file_checks c WHERE c.id = ? AND c.deleted_at IS NULL
+               AND c.item_kind = 'document' AND c.item_id = f.document_id
+               AND c.version = v.content_hash)))
+           AND v.deleted_at IS NULL AND f.deleted_at IS NULL
+         ORDER BY v.number DESC LIMIT 1`,
+        [mindId, checkId],
       );
       const file = row ? get(row.file_id) : null;
-      const version = file ? versions(file.id).find((each) => each.mindId === mindId) : undefined;
+      const version = file
+        ? versions(file.id).find((each) => each.number === Number(row?.number))
+        : null;
       return file && version ? { file, version } : null;
     },
 
