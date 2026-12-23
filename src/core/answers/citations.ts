@@ -1535,7 +1535,7 @@ function citeSelectionAt(
   input: { documentId: string; parts: readonly SelectedPart[] },
 ): CitedSelection {
   const raw = input.parts.map((part) => part.text).join("\n");
-  const all = foldRadicals(readableQuoteText(raw));
+  const all = readableQuoteText(raw);
   const nowhere: PageRange = { pageFrom: null, pageTo: null };
   const known = input.parts.flatMap((part) => (part.unit === null ? [] : [part.unit]));
   const selected: PageRange =
@@ -1573,7 +1573,7 @@ function citeSelectionAt(
       return { covered, found, location: JSON.stringify(locationOf(covered, found)) };
     });
     const [one] = cited;
-    const unread = foldRadicals(readableQuoteText(text));
+    const unread = readableQuoteText(text);
     if (!one) return refused(NOT_ON_PAGES, otherwise, unread);
     if (places.length > MOST_PLACES || cited.some((each) => each.location !== one.location)) {
       return refused({ check: "not-found", checkReason: "in-several-places" }, otherwise, unread);
@@ -1585,7 +1585,7 @@ function citeSelectionAt(
     if (pageFrom !== null && pageTo !== null && pageTo - pageFrom + 1 > MAX_CITED_PAGES) {
       return refused({ check: "not-found", checkReason: "too-many-pages" }, otherwise, unread);
     }
-    const quote = foldRadicals(readableQuote(joinUnits(one.covered).text, one.found));
+    const quote = readableQuote(joinUnits(one.covered).text, one.found);
     // A Citation's quote is checked again as it is stored, cleaned as a model's is.
     const ranges = quoteInUnits(one.covered, cleanQuote(quote), matching);
     if (!ranges) {
@@ -1605,7 +1605,7 @@ function citeSelectionAt(
   const citeIn = (range: PageRange, text: string): CitedSelection => {
     const covered = inRange(range);
     const [head] = covered;
-    if (!head) return refused(NOT_ON_PAGES, range, foldRadicals(readableQuoteText(text)));
+    if (!head) return refused(NOT_ON_PAGES, range, readableQuoteText(text));
     // The words around a selection at a Unit's edge are in the Unit next to it: they are matched
     // there too, and only places in the selection's own Units are kept.
     const at = units.indexOf(head);
@@ -1652,7 +1652,7 @@ function citeSelectionAt(
     range.pageTo - range.pageFrom + 1 > MAX_CITED_PAGES ||
     (start && end && !sameRun(start, end))
   ) {
-    const quote = foldRadicals(readableQuoteText(text));
+    const quote = readableQuoteText(text);
     return refused({ check: "not-found", checkReason: "too-many-pages" }, range, quote);
   }
   return citeIn(range, text);
