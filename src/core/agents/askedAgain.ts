@@ -1,12 +1,11 @@
-/** Sentences whose first result a check held back, to be reported once more. */
-export interface AskedAgain {
-  /** True the first time it is asked of a sentence's `line` in `check`; its next result stands. */
+/** Sentences whose next result stands: a check sends one back once at most, whatever the reason. */
+interface AskedAgain {
+  /** Marks a sentence's `line` in `check`: true the first time. */
   first(check: object, line: string): boolean;
   has(check: object, line: string): boolean;
 }
 
-/** Kept by the check its runs share: a run that takes over from another asks none twice. */
-export function createAskedAgain(): AskedAgain {
+function createAskedAgain(): AskedAgain {
   const byCheck = new WeakMap<object, Set<string>>();
   const has = (check: object, line: string) => byCheck.get(check)?.has(line) === true;
   return {
@@ -18,6 +17,9 @@ export function createAskedAgain(): AskedAgain {
     },
   };
 }
+
+/** Kept by the check its runs share: a run that takes over from another asks none twice. */
+export const askedAgain = createAskedAgain();
 
 /** The words of a sentence's line, which follow its place (`lineId`). */
 export const wordsOfLine = (line: string): string => line.split("\u0000").slice(2).join(" ");

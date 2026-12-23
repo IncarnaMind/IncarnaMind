@@ -1,7 +1,7 @@
 import { listOf } from "../../shared/i18n/join";
 import { detectLanguage, type TextLanguage } from "../documents/textLanguage";
 import type { AgentAccessDeps } from "./access/deps";
-import { createAskedAgain, wordsOfLine } from "./askedAgain";
+import { askedAgain, wordsOfLine } from "./askedAgain";
 import { AgentRefusedError } from "./refusals";
 import type { ScopeLanguage } from "./searchLanguages";
 
@@ -44,8 +44,6 @@ export function languagesInFolder(
 export const languageNames = (languages: readonly TextLanguage[]): string =>
   listOf(languages, "en");
 
-const askedAgain = createAskedAgain();
-
 /**
  * What a check must search again before a sentence is "not found": a search finds only the
  * language it is in, so the Chinese half of a call was never looked in for an English sentence
@@ -55,7 +53,6 @@ export function createOtherLanguageSearch(
   languagesOf: (folderId: string | null) => readonly ScopeLanguage[],
 ) {
   let searches: string[] = [];
-  const direct = {};
   const languages = (folderId: string | null): readonly TextLanguage[] => {
     const all = languagesOf(folderId).map((each) => each.language);
     return all.length > 1 ? all.slice(0, MOST_LANGUAGES) : [];
@@ -71,7 +68,6 @@ export function createOtherLanguageSearch(
      * sentence, so a second "not found" stands.
      */
     searchedResults<R extends { n: number; verdict: string }>(
-      /** The check all of its runs share, or none for one an agent makes by itself. */
       check: object | undefined,
       results: readonly R[],
       folderId: string | null,
@@ -82,15 +78,17 @@ export function createOtherLanguageSearch(
       const since = searches;
       searches = [];
       const among = results.some((each) => each.verdict === "not-found") ? languages(folderId) : [];
-      if (among.length === 0) return [...results];
+      if (among.length === 0 || !check) return [...results];
       return results.filter(({ n, verdict }) => {
         const line = verdict === "not-found" ? lineOf(n) : undefined;
-        if (line === undefined || askedAgain.has(check ?? direct, line)) return true;
+        if (line === undefined || askedAgain.has(check, line)) return true;
         const words = wordsOfLine(line);
         const missing = among.filter(
           (language) => ![words, ...since].some((each) => searchesIn(each, language)),
         );
-        if (missing.length === 0 || !askedAgain.first(check ?? direct, line)) return true;
+        // One searched for stands too when it is reported again, as for its explanation (#3886).
+        askedAgain.first(check, line);
+        if (missing.length === 0) return true;
         held(n, languageNames(missing));
         return false;
       });

@@ -106,7 +106,7 @@ describe("which sentences speak of all", () => {
       shown: () => [],
       inOneRead: () => ({ document: "Call", passages: [{ text: "[:1.1aa] One." }] }),
     }).readResults(
-      undefined,
+      {},
       [{ n: 1, verdict: "overstated", evidence: [{ documentId: "call" }] }],
       () => `b1\u00000\u0000${sentence}\u0000`,
       (_n, documents) => held.push(documents),

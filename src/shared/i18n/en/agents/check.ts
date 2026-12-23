@@ -84,6 +84,10 @@ export const messages = {
     "Sentence {n} was marked not checked because {cite} couldn’t be kept; continue with any remaining sentences.",
   "agents.check.explainInChinese":
     "Marked with an explanation in English, and the note is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
+  "agents.check.explainInChineseToo":
+    "Its explanation is in English: write it as one plain sentence in Chinese, the language of the text checked.",
+  "agents.check.explainInEnglishToo":
+    "Its explanation is in Chinese: write it as one plain sentence in English, the language of the text checked.",
   "agents.check.explainInEnglish":
     "Marked with an explanation in Chinese, and the note is in English: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in English; a quote, title or name can stay as its Document writes it.",
   "agents.check.failed": "IncarnaMind couldn’t check the note: {message}",

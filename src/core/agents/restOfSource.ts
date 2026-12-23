@@ -1,5 +1,5 @@
 import type { Citation } from "../api";
-import { createAskedAgain, wordsOfLine } from "./askedAgain";
+import { askedAgain, wordsOfLine } from "./askedAgain";
 import type { GivenHandles } from "./handleRepair";
 import { createRunReadTracker, type RunCallRead } from "./readCoverage";
 
@@ -15,8 +15,6 @@ interface OneRead {
   readonly passages: readonly { readonly text: string }[];
 }
 
-const askedAgain = createAskedAgain();
-
 /**
  * What a run must read before it says a source speaks of some and not of all: with a few lines of
  * a call it reported "only for the named depots" of what every manager had asked for (#5036).
@@ -27,7 +25,6 @@ export function createRestOfSource(deps: {
   /** The Document whole, with its handles; null for one longer than a result holds. */
   inOneRead: (documentId: string) => OneRead | null;
 }) {
-  const direct = {};
   const reads = createRunReadTracker();
   const hasRead = (documentId: string, { passages }: OneRead): boolean => {
     if (reads.readWhole(documentId)) return true;
@@ -52,6 +49,7 @@ export function createRestOfSource(deps: {
       lineOf: (n: number) => string | undefined,
       held: (n: number, documents: string) => void,
     ): R[] {
+      if (!check) return [...results];
       const known = new Map<string, string | null>();
       const unread = (documentId: string): string | null => {
         const kept = known.get(documentId);
@@ -65,11 +63,11 @@ export function createRestOfSource(deps: {
         if (verdict !== "overstated" && verdict !== "partly-supported") return true;
         const line = lineOf(n);
         if (line === undefined || !OF_ALL.test(wordsOfLine(line))) return true;
-        if (askedAgain.has(check ?? direct, line)) return true;
+        if (askedAgain.has(check, line)) return true;
         const documents = [...new Set(evidence.map(({ documentId }) => documentId))].flatMap(
           (documentId) => unread(documentId) ?? [],
         );
-        if (documents.length === 0 || !askedAgain.first(check ?? direct, line)) return true;
+        if (documents.length === 0 || !askedAgain.first(check, line)) return true;
         held(n, documents.map((name) => `“${name}”`).join(", "));
         return false;
       });

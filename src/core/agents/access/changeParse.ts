@@ -122,6 +122,12 @@ export const EXPLAIN_IN_LINES: Readonly<
   },
 };
 
+/** What a result sent back for another reason also says of its explanation (#5036). */
+export const EXPLAIN_TOO: Readonly<Record<Language, MessageKey>> = {
+  "zh-CN": "agents.check.explainInChineseToo",
+  en: "agents.check.explainInEnglishToo",
+};
+
 /** A change's text: non-empty words without call markup, returning trimmed text and counted chars. */
 function changeText(value: unknown, name: string, t: Say): { text: string; chars: number } {
   if (typeof value !== "string" || value.trim() === "") {

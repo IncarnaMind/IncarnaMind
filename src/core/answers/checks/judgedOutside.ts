@@ -193,6 +193,11 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
    */
   worked?: Worked | null;
   explanation: string | null;
+  /**
+   * Sent back to be reported again: "now", so nothing of it lands, or "before" in this check, so it
+   * lands and isn't asked for again (#5036).
+   */
+  sentBack?: "now" | "before";
   /** Of `evidence`, the Citations whose quotes the agent said say otherwise than the sentence. */
   otherwise?: readonly Citation[];
   /** On `supported` only, older-Document Citations whose quotes a newer dated Document replaced (#4376). */
@@ -463,6 +468,8 @@ export interface LandedCheck {
     sentences: number[];
     texts?: { n: number; text: string }[];
   } | null;
+  /** The same of results sent back for another reason, which the answer says with it (#5036). */
+  explainToo?: { language: Language; sentences: number[] };
   /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
   evidenceUnkept: EvidenceUnkeptResult[];
   /** The id of each result this report marked, by its sentence's line (#3948). */
@@ -1987,7 +1994,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const reportedCellItems: string[] = [];
             for (const each of judged) {
               const sentence = sentences[numbers.indexOf(each.n)];
-              if (!sentence || seenCheck.has(each.n)) continue;
+              if (!sentence || each.sentBack === "now" || seenCheck.has(each.n)) continue;
               // In a shared check a sentence lands from the one task that holds it (#3946).
               if (share && share.held.get(lineId(sentence)) !== task) continue;
               seenCheck.add(each.n);
@@ -2089,6 +2096,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const heldElsewhere = new Set<number>();
           const explainAgain: number[] = [];
           const explainAgainTexts: { n: number; text: string }[] = [];
+          const explainToo: number[] = [];
           const changesNotKept: LandedCheck["changesNotKept"] = [];
           const replacedOutsideScope: number[] = [];
           const rows = rowsReader();
@@ -2218,6 +2226,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               reported.add(each.n);
               changed.push(each.n);
               if (share && share.held.get(id) === task && share.held.delete(id)) share.left += 1;
+              continue;
+            }
+            if (each.sentBack === "now") {
+              if (explainAsked && inOtherLanguage(each.explanation, language)) {
+                explainAsked.add(id);
+                explainToo.push(each.n);
+              }
               continue;
             }
             // A Supported or Contradicted result whose cites are unknown or point to a changed
@@ -2498,6 +2513,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
             if (
               explainAsked &&
+              item.each.sentBack !== "before" &&
               !explainAsked.has(item.id) &&
               item.result.verdict !== "not-checked" &&
               inOtherLanguage(item.each.explanation, language)
@@ -2637,6 +2653,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 language !== null && explainAgain.length > 0
                   ? { language, sentences: explainAgain, texts: explainAgainTexts }
                   : null,
+              ...(language !== null &&
+                explainToo.length > 0 && { explainToo: { language, sentences: explainToo } }),
               evidenceUnkept,
               results,
               ...(kept?.mindId === mindId && kept.every && { again: true }),

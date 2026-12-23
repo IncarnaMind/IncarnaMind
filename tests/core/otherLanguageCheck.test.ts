@@ -119,15 +119,17 @@ describe("which language a few words look in", () => {
       { language: "Chinese", documents: 1 },
     ]);
     const held: [number, string][] = [];
+    const check = {};
     const report = (n: number) =>
       search.searchedResults(
-        undefined,
+        check,
         [{ n, verdict: "not-found" }],
         null,
         () => `b${n}\u00000\u0000Depot ${n} opens in May.\u0000`,
         (at, languages) => held.push([at, languages]),
       );
     search.searched("五月 开放");
+    expect(report(1)).toHaveLength(1);
     expect(report(1)).toHaveLength(1);
     expect(report(2)).toHaveLength(0);
     expect(held).toEqual([[2, "Chinese"]]);

@@ -95,6 +95,7 @@ import {
   countedBy,
   countsOf,
   EXPLAIN_IN_LINES,
+  EXPLAIN_TOO,
   NOT_KEPT_LINES,
   paragraphStretches,
   parseChanges,
@@ -224,6 +225,7 @@ import {
 } from "./access/text";
 import { createAccessWordTool } from "./access/wordTool";
 import { type Looking, lookingParts } from "./ask";
+import { askedAgain } from "./askedAgain";
 import {
   type CallHears,
   type CallStarting,
@@ -6646,10 +6648,17 @@ export function createAgentAccess(
           const drawnPage = share?.tasks.get(task);
           const lineOf = (n: number) =>
             drawnPage ? drawnPage.lines[drawnPage.numbers.indexOf(n)] : byNumber?.get(n);
+          const itsCheck = share ?? holder;
+          const sentBefore = new Set(
+            reported.flatMap(({ n }) => {
+              const line = lineOf(n);
+              return itsCheck && line !== undefined && askedAgain.has(itsCheck, line) ? [n] : [];
+            }),
+          );
           const looked = conversationFiles
             ? reported
             : otherLanguages.searchedResults(
-                share,
+                itsCheck,
                 reported,
                 allDocumentsOfGrant(grant) ? null : mind.folderId,
                 lineOf,
@@ -6659,9 +6668,12 @@ export function createAgentAccess(
               );
           const judged = conversationFiles
             ? looked
-            : restOfSource.readResults(share, looked, lineOf, (n, documents) => {
+            : restOfSource.readResults(itsCheck, looked, lineOf, (n, documents) => {
                 workings.push({ n, problem: t("agents.check.restOfSource", { documents }) });
               });
+          const sentBack = reported.flatMap((each) =>
+            judged.includes(each) ? [] : [{ ...each, sentBack: "now" as const }],
+          );
           if (share) {
             inItsTask(
               share,
@@ -6785,7 +6797,16 @@ export function createAgentAccess(
                   inScope,
                   pairing.name,
                   task,
-                  passHolds.size > 0 ? judged.filter((each) => !passHolds.has(each.n)) : judged,
+                  [
+                    ...judged.flatMap((each) =>
+                      passHolds.has(each.n)
+                        ? []
+                        : sentBefore.has(each.n)
+                          ? [{ ...each, sentBack: "before" as const }]
+                          : [each],
+                    ),
+                    ...sentBack,
+                  ],
                   libraryVersionOf(pairing, scopeMindId),
                   share,
                   reportRunKey,
@@ -6838,6 +6859,7 @@ export function createAgentAccess(
             changesNotKept,
             replacedOutsideScope = [],
             explainIn,
+            explainToo,
             evidenceUnkept,
             left,
             results,
@@ -6846,7 +6868,16 @@ export function createAgentAccess(
             rowsNotAnswered = [],
             rowExample,
           } = landed.value;
-          narrowCheck.appendCheckAnywayWorkings(workings, landed.value.checkAnywayRefused);
+          const { checkAnywayRefused = [] } = landed.value;
+          for (const n of [...(explainIn?.sentences ?? []), ...checkAnywayRefused]) {
+            const line = lineOf(n);
+            if (itsCheck && line !== undefined) askedAgain.first(itsCheck, line);
+          }
+          for (const n of explainToo?.sentences ?? []) {
+            const working = workings.find((each) => each.n === n);
+            if (working && explainToo) working.problem += ` ${t(EXPLAIN_TOO[explainToo.language])}`;
+          }
+          narrowCheck.appendCheckAnywayWorkings(workings, checkAnywayRefused);
           const told = (rows: readonly string[]) =>
             rows.slice(0, ROWS_NOT_GIVEN).map((row) => clip(row, ROW_NAME_CHARS));
           const rowsNotMap =

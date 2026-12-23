@@ -81,6 +81,10 @@ export const messages = {
     "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
   "agents.check.explainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这篇笔记是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+  "agents.check.explainInChineseToo":
+    "这一句的说明是英文：请用中文写成一句平实的话，与所核对的内容语言一致。",
+  "agents.check.explainInEnglishToo":
+    "这一句的说明是中文：请用英文写成一句平实的话，与所核对的内容语言一致。",
   "agents.check.explainInEnglish":
     "第 {sentences} 句已经标记，但说明是中文，而这篇笔记是英文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.failed": "IncarnaMind 无法核对这篇笔记：{message}",
