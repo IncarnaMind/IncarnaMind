@@ -231,9 +231,7 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     await still(window, `chatgpt-not-here-${language}`);
     await connect.click();
-    const asks = window.getByTestId("setup-panel");
-    await expect(asks).not.toHaveAttribute("data-step", "ai");
-    await expect(asks).toHaveCount(0);
+    await expect(window.getByTestId("setup-panel")).toHaveCount(0);
     await window.keyboard.press("ControlOrMeta+j");
     const notice = window.getByTestId("error-notice");
     await expect(notice).toContainText(say("error.agent.notInstalled", { agent: "ChatGPT" }));
