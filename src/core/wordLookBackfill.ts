@@ -35,7 +35,7 @@ import { diffSteps, splitWords } from "./proposals/diff";
 const DIRECT_MARKS: readonly string[] = [TEXT_COLOR_MARK, SUPERSCRIPT_MARK, SUBSCRIPT_MARK];
 
 /** The look's marks, and formatting the import reads with styles resolved. */
-const GIVEN_MARKS: ReadonlySet<string> = new Set([
+export const LOOK_MARKS: ReadonlySet<string> = new Set([
   WORD_RUN_MARK,
   WORD_TAB_MARK,
   "bold",
@@ -46,7 +46,7 @@ const GIVEN_MARKS: ReadonlySet<string> = new Set([
 ]);
 
 /** The attributes the look gives a node: its key, and the direct formatting it leaves out. */
-const GIVEN_ATTRIBUTES = [WORD_LOOK_ATTRIBUTE, PARAGRAPH_FORMAT_ATTRIBUTE] as const;
+export const LOOK_ATTRIBUTES = [WORD_LOOK_ATTRIBUTE, PARAGRAPH_FORMAT_ATTRIBUTE] as const;
 
 function givenValue(node: NodeJSON, name: string): string | object | null {
   const value = node.attrs?.[name];
@@ -114,7 +114,7 @@ const plainText = (text: Y.XmlText): string =>
 function changesFor(element: Y.XmlElement, node: NodeJSON): LookChange[] | null {
   if (element.nodeName !== node.type) return null;
   const changes: LookChange[] = [];
-  for (const name of GIVEN_ATTRIBUTES) {
+  for (const name of LOOK_ATTRIBUTES) {
     const value = givenValue(node, name);
     if (value !== null) changes.push({ kind: "attribute", element, name, value });
   }
@@ -134,7 +134,7 @@ function changesFor(element: Y.XmlElement, node: NodeJSON): LookChange[] | null 
         const length = each.text?.length ?? 0;
         const marks = Object.fromEntries(
           (each.marks ?? [])
-            .filter((mark) => GIVEN_MARKS.has(mark.type))
+            .filter((mark) => LOOK_MARKS.has(mark.type))
             .map((mark) => [mark.type, mark.attrs ?? {}]),
         );
         if (Object.keys(marks).length > 0 && length > 0) {

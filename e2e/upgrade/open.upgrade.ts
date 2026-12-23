@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { SKILL_MARKDOWN } from "../../src/core/agents/skill";
 import type { Document } from "../../src/core/api";
+import { WORD_LOOK_VERSION } from "../../src/core/documents/formats/docxLook";
 import { forceQuit, launchApp } from "../app";
 import { appendFileCheckMark, askedInNote, openNote, standIns } from "./agents";
 import {
@@ -158,6 +159,9 @@ function differences(
       }
       if (cpNow.reason !== cp.reason) {
         out.push(`Note ${note.title}: History ${cp.id} reason ${cp.reason} → ${cpNow.reason}`);
+      }
+      if (cpNow.current !== cp.current) {
+        out.push(`Note ${note.title}: History ${cp.id} current ${cp.current} → ${cpNow.current}`);
       }
       if (!cp.read || !cpNow.read) {
         out.push(`Note ${note.title}: History ${cp.id} content missing from database`);
@@ -399,6 +403,20 @@ async function standInEnv(): Promise<Record<string, string>> {
   };
 }
 
+/** What the profile holds once the Notes made from Word files have this version's look. */
+async function redrawnManifest(window: Page): Promise<Manifest> {
+  await expect
+    .poll(
+      async () =>
+        (await takeManifest(window)).notes
+          .map((note) => note.read.wordLook)
+          .filter((version) => version !== null && version !== WORD_LOOK_VERSION),
+      { timeout: 5 * 60_000, intervals: [1_000] },
+    )
+    .toEqual([]);
+  return takeManifest(window);
+}
+
 const restore = (snapshot: string, to: string) => restoreTo(join(SNAPSHOTS, snapshot), to);
 
 /** Opens a profile already in `WORK/<profile>`, checks every item, and writes its report entry. */
@@ -427,7 +445,7 @@ async function upgradeInPlace(
   let shown: number;
   let agents: Awaited<ReturnType<typeof agentsGoOn>> | null = null;
   try {
-    now = await takeManifest(opened.window);
+    now = await redrawnManifest(opened.window);
     missing = await citationsMissing(opened.window, now);
     shown = await openSomeCitations(opened.window, now);
     if (options.runAgents !== false && manifest.conversations.length)

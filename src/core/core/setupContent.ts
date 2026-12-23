@@ -77,6 +77,7 @@ export function setupContent(ctx: Stage1) {
           );
         }
       },
+      upgraded: (mindId, before, after) => late.checkpoints.redrawn(mindId, before, after),
       upgrade: (blocks) => {
         const keyed = keyMarks(blocks);
         const cleaned = cleanStagedProposals(blocks);
