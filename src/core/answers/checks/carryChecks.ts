@@ -11,7 +11,7 @@ import {
   workbookItemKey,
 } from "../../../shared/workbookTable";
 import type { ClaimCheckAttributes } from "../../api";
-import { alikeKeyOf, readBefore } from "./alikeLines";
+import { alikeKeyOf, framedAsBefore, readBefore } from "./alikeLines";
 import { carryRows, rowsReadWith } from "./changedRows";
 import { askedIn } from "./checkingMark";
 import { recutsIn } from "./earlierCuts";
@@ -157,6 +157,7 @@ export function carryChecks(
       : null;
   const to = content.readSettings(toMindId, readVerification);
   if (!to) return 0;
+  const alike = byWords ? framedAsBefore(to, fromVer) : to;
   let carriedSkips: string[] = [];
   let left = asLeft([]);
   const taken = content.edit(toMindId, (blocks) => {
@@ -202,7 +203,7 @@ export function carryChecks(
     };
     const keyOf = (sentence: SelectedSentence) =>
       byWords
-        ? alikeKeyOf(sentence, to, tableCache)
+        ? alikeKeyOf(sentence, alike, tableCache)
         : judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
     const lines = everySentence(blocks, { headings: true, figures: !resolvedTo }).map(
       (sentence) => ({

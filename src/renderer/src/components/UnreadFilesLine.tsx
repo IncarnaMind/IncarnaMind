@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { actionParts, MetaLine } from "./MetaLine";
 import { LineAction, ProblemLine } from "./ProblemLine";
+import { useReadHiddenSheets } from "./useReadHiddenSheets";
 
 /**
  * "3 files couldn't be read · Show" (#740; DESIGN.md, Problems): beside an
@@ -65,7 +66,6 @@ function UnreadFileRow({ file }: { file: UnreadFile }) {
   const { documentId } = file;
   const openDocument = useAppStore((state) => state.openDocument);
   const retryDocument = useAppStore((state) => state.retryDocument);
-  const readHiddenSheets = useAppStore((state) => state.readHiddenSheets);
   const retryable = useAppStore((state) =>
     state.documents.some(
       (each) =>
@@ -78,19 +78,7 @@ function UnreadFileRow({ file }: { file: UnreadFile }) {
       : null,
   );
   // The list may be a check's snapshot: read hidden sheets only while the Document still has some.
-  const hiddenWorkbook = useAppStore((state) =>
-    file.reason === "parts" && documentId !== null
-      ? (state.documents.find(
-          (each) =>
-            each.id === documentId &&
-            each.kind === "xlsx" &&
-            each.fileStatus === "available" &&
-            each.status !== "queued" &&
-            each.status !== "extracting" &&
-            (each.unreadParts?.hiddenSheets.length ?? 0) > 0,
-        ) ?? null)
-      : null,
-  );
+  const hiddenSheets = useReadHiddenSheets(file.reason === "parts" ? documentId : null);
   return (
     <li
       data-testid="unread-file"
@@ -150,14 +138,8 @@ function UnreadFileRow({ file }: { file: UnreadFile }) {
                 }}
               />
             ),
-            hiddenWorkbook !== null && (
-              <LineAction
-                action={{
-                  label: t("documents.readHiddenSheets"),
-                  testId: "unread-file-hidden-sheets",
-                  onClick: () => void readHiddenSheets(hiddenWorkbook.id),
-                }}
-              />
+            hiddenSheets !== null && (
+              <LineAction action={{ ...hiddenSheets, testId: "unread-file-hidden-sheets" }} />
             ),
           ]),
         ]}
