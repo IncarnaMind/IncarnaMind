@@ -58,7 +58,6 @@ export function setupExports(ctx: Stage12) {
     keptCitationTexts: () => documents.keptCitationTexts(),
     readableQuote: quoteAsRead,
     language: () => settings.get().language,
-    scopeItemName,
     citationStyle: (mindId) => {
       const { style, ...text } = mindStyleAndText(mindId, notes);
       return { style: citationStyles.resolve(style.style, text.textLanguage), ...text };
@@ -101,6 +100,10 @@ export function setupExports(ctx: Stage12) {
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
     hasWall: (mindId) => hasWallOutside(mindId),
+    isOthersText: (mindId) => {
+      const file = checkTargets.documentOf(mindId);
+      return file !== null && file.handedBy === null && file.ownFile === null;
+    },
     wordCitationTracker: (mindId, reserved) =>
       ctx.db.get("SELECT 1 FROM minds WHERE id = ? AND deleted_at IS NULL", [mindId])
         ? createWordCitationTracker(ctx.db, mindId, now, adapters.log ?? silentLogger, reserved)
@@ -143,7 +146,7 @@ export function setupExports(ctx: Stage12) {
             })
           : null;
     },
-    scopeItemName,
+    documentName: (id) => scopeItemName("document", id),
     localMode: () => embedding.localOnly(),
     language: () => settings.get().language,
     userName: () => settings.get().user.authorName,

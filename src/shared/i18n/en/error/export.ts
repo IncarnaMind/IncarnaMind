@@ -23,4 +23,5 @@ export const messages = {
     "This note is still being imported from its Word file. Try again when the import finishes.",
   "error.export.wordPackageMissing":
     "The Word file this note came from is missing from IncarnaMind’s data. Export another format.",
+  "error.export.withoutSources": "Only a checked file can be saved without quotes and names.",
 } as const satisfies Record<string, string>;

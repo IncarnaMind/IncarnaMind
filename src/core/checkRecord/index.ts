@@ -7,11 +7,10 @@
 import type * as Y from "yjs";
 import type { LiveDocument } from "../../shared/citations";
 import { checkedScope } from "../../shared/claimChecks";
-import type { MessageKey } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { readableQuoteText } from "../../shared/readableQuote";
-import { SCOPE_KINDS, type ScopeKind, scopeIds } from "../../shared/searchScope";
+import { SCOPE_KINDS, scopeIds } from "../../shared/searchScope";
 import { sentWords } from "../../shared/sentWords";
 import type { UnreadPlace } from "../../shared/unreadPlaces";
 import type { Printer } from "../adapters";
@@ -59,8 +58,8 @@ export interface CheckRecordDependencies {
   readableQuote(attributes: Partial<CitationAttributes>): string | null;
   /** Per-build cached `readableQuote` reader when available (#4376). */
   readableQuoteReader?(): (attributes: Partial<CitationAttributes>) => string | null;
-  /** A Folder's, Tag's or Document's name; null for one that isn't there. */
-  scopeItemName(kind: ScopeKind, id: string): string | null;
+  /** A Document's name; null for one that isn't there. */
+  documentName(id: string): string | null;
   localMode(): boolean;
   language(): Language;
   /** The name the User gave themselves, which stands for "Me" in what somebody else reads. */
@@ -86,12 +85,6 @@ export interface CheckRecordDependencies {
   /** Whether any kept-inside Folder exists outside this Mind (even if currently empty) (#4050). */
   hasWall?(mindId: string): boolean;
 }
-
-const GONE: Record<ScopeKind, MessageKey> = {
-  folder: "checkRecord.summary.folderGone",
-  tag: "scope.chip.deleted.tag",
-  document: "scope.chip.deleted.document",
-};
 
 export interface CheckRecord {
   mind: string;
@@ -249,14 +242,14 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       const names = looked
         ? SCOPE_KINDS.flatMap((kind) =>
             scopeIds(looked, kind).flatMap((id) => {
-              if (kind === "document") {
-                const outcome = gate.checkId(id);
-                if (outcome.walledFolder !== null) {
-                  return reach === null ? [withheldDocumentLabel(t)] : [];
-                }
-                if (outcome.outsideReach || outcome.goneUnderWall) return [];
+              // The record goes to others, whom the User's own Folder and Tag names don't concern.
+              if (kind !== "document") return [t("checkRecord.summary.someDocuments")];
+              const outcome = gate.checkId(id);
+              if (outcome.walledFolder !== null) {
+                return reach === null ? [withheldDocumentLabel(t)] : [];
               }
-              return [deps.scopeItemName(kind, id) ?? t(GONE[kind])];
+              if (outcome.outsideReach || outcome.goneUnderWall) return [];
+              return [deps.documentName(id) ?? t("scope.chip.deleted.document")];
             }),
           )
         : [t("checkRecord.summary.allDocuments")];

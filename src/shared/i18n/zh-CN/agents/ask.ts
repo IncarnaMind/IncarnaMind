@@ -50,9 +50,9 @@ export const messages = {
   "agents.ask.line.fixFile": "把 IncarnaMind 在文件{title}里标出来的地方改好。",
   "agents.ask.line.fixFileAll": "把 IncarnaMind 在文件{title}里标出来的 {count} 处改好。",
   "agents.ask.line.fixMyFile":
-    "把 IncarnaMind 在我的文件{title}里标出来的那句改好，在这里告诉我改后的句子。",
+    "把 IncarnaMind 在文件{title}里标出来的那句改好，在这里告诉我改后的句子。",
   "agents.ask.line.fixMyFileAll":
-    "把 IncarnaMind 在我的文件{title}里标出来的 {count} 句改好，在这里告诉我改后的句子。",
+    "把 IncarnaMind 在文件{title}里标出来的 {count} 句改好，在这里告诉我改后的句子。",
   "agents.ask.line.meeting": "先读取我留在 IncarnaMind 里的请求，再按要求整理会议笔记{title}。",
   "agents.ask.line.note": "关于我在 IncarnaMind 中的笔记{title}：",
   "agents.ask.line.question": "关于我在 IncarnaMind 中的笔记{title}：\n\n{question}",
@@ -117,10 +117,10 @@ export const messages = {
   "agents.ask.request.fixFileAll.notFound":
     "在我的文档中没有找到的是第 {numbers} 处：请逐一在文档中找到依据；确实没有的，保留原句，照常提交文件，并告诉我是哪几处。不要编造来源。",
   "agents.ask.request.fixMyFile":
-    "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，这句话{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档改正这句话，在对话里告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。如果我的文档不足以改正这句话，请直接告诉我。",
+    "在 IncarnaMind 中，文件{title}（mindId：{mindId}）经核对，这句话{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档改正这句话，在对话里告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。如果我的文档不足以改正这句话，请直接告诉我。这个文件本身不能作为依据：文件里这样写，不等于有出处。",
   "agents.ask.request.fixMyFile.item": "{n}. {where}这句话{verdict}：{sentence}{quote}",
   "agents.ask.request.fixMyFileAll":
-    "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，有 {count} 句需要留意：\n\n{sentences}\n\n请根据我的文档逐句改正，在对话里按同样的编号告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。哪一句我的文档不足以改正，请直接告诉我。",
+    "在 IncarnaMind 中，文件{title}（mindId：{mindId}）经核对，有 {count} 句需要留意：\n\n{sentences}\n\n请根据我的文档逐句改正，在对话里按同样的编号告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。哪一句我的文档不足以改正，请直接告诉我。这个文件本身不能作为依据：文件里这样写，不等于有出处。",
   "agents.ask.request.fixWordDeletedNote":
     "在 IncarnaMind 中，从我的笔记{title}生成的 Word 文件（第 {version} 版）经核对，这一处{verdict}：\n\n{where}{sentence}{quote}\n\n这篇笔记已删除。文件的文字在笔记 mindId {mindId} 中（用 read_mind 读取）。请根据我的文档改正，其他内容不要改动，然后用 save_as_word、标题{saveAs}、folderId {folderId} 和改正后的 markdown 生成。",
   "agents.ask.request.fixWordDeletedNoteAll":

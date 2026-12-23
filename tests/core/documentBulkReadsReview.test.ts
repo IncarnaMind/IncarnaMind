@@ -537,7 +537,7 @@ describe("PR #4413 review regressions and parity checks", () => {
       documentsFor: () => [],
       keptCitationTexts: () => [],
       readableQuote: () => null,
-      scopeItemName: () => null,
+      documentName: () => null,
       localMode: () => false,
       language: () => "en",
       printer: null,

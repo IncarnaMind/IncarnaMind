@@ -42,8 +42,8 @@ import { differsOf } from "../noteState";
 import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
 import { FileAskAll } from "./FileAskAll";
+import { FileCheckLines } from "./FileCheckLines";
 import { FileCheckList, type ListKind } from "./FileCheckList";
-import { FixedSinceLine } from "./FixedSinceLine";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { showClaim } from "./fileClaims";
 import { lookOrder, nextPlace, rememberLooked } from "./lookOrder";
@@ -347,7 +347,9 @@ export function ItemCheckButton({
                 onCheck={() => runCheck(false, undefined, true)}
               />
             )}
-            {!unreadable && !running && file && <FixedSinceLine file={file} />}
+            {!unreadable && !running && file && (
+              <FileCheckLines file={file} problem={cardProblem !== null} />
+            )}
             {!unreadable && !running && health && (
               <div className="check-rows">
                 <UnreadPlacesRow

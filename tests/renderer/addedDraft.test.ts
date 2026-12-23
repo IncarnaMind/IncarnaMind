@@ -45,6 +45,33 @@ test.each<{ added: DocumentKind[]; listed: string[] }>([
   expect(addedToPick([file("pdf", 99), ...files], ids).map(({ id }) => id)).toEqual(listed);
 });
 
+// protects=a PDF added by itself after a file the page offers to check leaves the choice to the User, the newest first, whatever comes later; fails_when=the first file is still guessed though the PDF is what came to be checked, or sources added together with or before the draft ask for a pick
+test("a PDF added by itself after a draft leaves none guessed", () => {
+  const contract = file("docx", 0);
+  const quote = file("pdf", 1);
+  const terms = file("pdf", 2);
+  const all = [contract, quote, terms, file("image", 3)];
+  const picked = (...adds: Document[][]) => {
+    const sets = adds.map((add) => new Set(add.map(({ id }) => id)));
+    const ids = new Set(sets.flatMap((add) => [...add]));
+    return {
+      draft: addedDraft(all, ids, null, sets)?.id,
+      files: addedToPick(all, ids, sets).map(({ id }) => id),
+    };
+  };
+  const two = { draft: undefined, files: ["pdf-1", "docx-0"] };
+  expect(picked([contract], [quote])).toEqual(two);
+  expect(picked([contract], [quote], [terms])).toEqual({
+    draft: undefined,
+    files: ["pdf-2", "pdf-1", "docx-0"],
+  });
+  expect(picked([contract, file("image", 3)], [quote])).toEqual(two);
+  for (const adds of [[[quote], [contract]], [[contract], [quote, terms]], [[contract, quote]]])
+    expect(picked(...adds)).toEqual({ draft: "docx-0", files: [] });
+  const ids = new Set(["pdf-1"]);
+  expect(addedDraft(all, ids, contract.id, [ids])).toBe(contract);
+});
+
 // protects=#4956: files added after a check that had nothing to check against are offered for that file's check, not for one of their own; fails_when=the workbook added as a source is offered as the draft
 test("files added for a file whose check waits for them name that file", () => {
   const waits = file("docx", 0);

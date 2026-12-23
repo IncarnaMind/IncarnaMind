@@ -19,7 +19,7 @@ const WORDS = {
       "north ramp, and the council paid for its repairs.",
     ],
     whole:
-      "1. Page 1\nNow: Every freight van that crossed the river in the winter used the north ramp, and the council paid for its repairs.\nNot found",
+      "1. Page 1\nNow: Every freight van that crossed the river in the winter used the north ramp, and the council paid for its repairs.\nNot found in the Documents checked",
     right: "The harbour has 42 moorings.",
     facts: "The ferry carried 412,000 passengers in 2025. The harbour has 42 moorings.",
     heading: "Traffic",
@@ -30,16 +30,19 @@ const WORDS = {
       [
         "Corrections: Report",
         `1. ${first ? `${first}\n` : ""}Now: The ferry carried 421,000 passengers in 2025.\nWrite: The ferry carried 412,000 passengers in 2025.\nSource: Harbour facts, ¶ 1`,
-        `2. ${second}\nNow: Every freight van used the north ramp.\nNot found`,
+        `2. ${second}\nNow: Every freight van used the north ramp.\nNot found in the Documents checked`,
         ...(last ? [last] : []),
       ].join("\n\n"),
     places: { pdf: ["Page 1", "Page 2"], deck: ["Slide 1", "Slide 2"] },
     under: "Under “Traffic”",
     cells: [
-      "Sheet “Plan”, cell B2\nNow: North pier — Passengers: 421000\nNot found",
+      "Sheet “Plan”, cell B2\nNow: North pier — Passengers: 421000\nNot found in the Documents checked",
       "Sheet “Plan”, cell B3\nTotal · Passengers: saved 423,000, worked out 421,000",
     ],
-    tableRow: ["1. Now: North pier — 421; 7\nNot found", "1 not checked yet"],
+    tableRow: [
+      "1. Now: North pier — 421; 7\nNot found in the Documents checked",
+      "1 not checked yet",
+    ],
     notRead: "Not read: page 3",
     kept: "Corrections: Report\n\n1. Now: The ferry carried 421,000 passengers in 2025.\nContradicted\nSource: Kept inside its Folder",
   },
@@ -49,7 +52,7 @@ const WORDS = {
     missing: "所有货车都使用北侧坡道。",
     broken: ["所有货车在整个冬季都使用北侧坡道，市政府在三月份", "支付了坡道的全部维修费用。"],
     whole:
-      "1. 第 1 页\n原文：所有货车在整个冬季都使用北侧坡道，市政府在三月份支付了坡道的全部维修费用。\n未找到",
+      "1. 第 1 页\n原文：所有货车在整个冬季都使用北侧坡道，市政府在三月份支付了坡道的全部维修费用。\n未在核对的文档中找到",
     right: "港口共有42个泊位。",
     facts: "2025年渡轮共运送旅客41.2万人次。港口共有42个泊位。",
     heading: "客运情况",
@@ -60,16 +63,16 @@ const WORDS = {
       [
         "更正：Report",
         `1. ${first ? `${first}\n` : ""}原文：2025年渡轮共运送旅客42.1万人次。\n改为：2025年渡轮共运送旅客41.2万人次。\n来源：Harbour facts，第 1 段`,
-        `2. ${second}\n原文：所有货车都使用北侧坡道。\n未找到`,
+        `2. ${second}\n原文：所有货车都使用北侧坡道。\n未在核对的文档中找到`,
         ...(last ? [last] : []),
       ].join("\n\n"),
     places: { pdf: ["第 1 页", "第 2 页"], deck: ["第 1 张幻灯片", "第 2 张幻灯片"] },
     under: "“客运情况”部分",
     cells: [
-      "工作表“Plan”，B2 单元格\n原文：北码头 — 旅客: 421000\n未找到",
+      "工作表“Plan”，B2 单元格\n原文：北码头 — 旅客: 421000\n未在核对的文档中找到",
       "工作表“Plan”，B3 单元格\n合计 · 旅客：保存的是 423,000，重新计算为 421,000",
     ],
-    tableRow: ["1. 原文：北码头 — 421; 7\n未找到", "1 句未核对"],
+    tableRow: ["1. 原文：北码头 — 421; 7\n未在核对的文档中找到", "1 句未核对"],
     notRead: "未读取：第 3 页",
     kept: "更正：Report\n\n1. 原文：2025年渡轮共运送旅客42.1万人次。\n与文档矛盾\n来源：仅在所在文件夹内使用",
   },
@@ -102,7 +105,7 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
   const correctionsOf = async (name: string, data: Uint8Array) => {
     const files = await setup();
     const { document } = await files.checked(await writeSourceFile(files.files, name, data));
-    return files.core.fileCorrections(await targetOf(files, document));
+    return (await files.core.fileCorrections(await targetOf(files, document))).text;
   };
 
   // protects=#4992: whoever holds a PDF's source gets each line that needs a look with its page, the whole corrected sentence or what is wrong, its source and what wasn't read; fails_when=a line, its page or its source is missing, a supported line is listed, or a page without text is passed over in silence
@@ -217,6 +220,8 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
       keepInside: true,
     });
     await core.assignDocumentGroup(source.id, folder.id);
-    expect(await core.fileCorrections(await targetOf(files, document))).toBe(words.kept);
+    expect(await core.fileCorrections(await targetOf(files, document))).toEqual({
+      text: words.kept,
+    });
   });
 });

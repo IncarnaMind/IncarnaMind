@@ -2527,8 +2527,8 @@ describe("walled stored Document id resolving by contentHash to an open live Doc
       folderId: null,
       scope: null,
       title: "Stored wall",
-      scopeItemName: () => null,
       sourceOf: (passage) => passage.documentName ?? "",
+      nameOf: (passage) => passage.documentName ?? null,
       quoteOf: (passage) => passage.quote ?? "",
     });
     const gatedSentence = sentences.get("c-stored-wall");

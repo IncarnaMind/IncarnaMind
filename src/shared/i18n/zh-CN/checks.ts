@@ -23,6 +23,7 @@ export const messages = {
   "checks.everyResult.hide.command": "隐藏有依据的核对结果",
   "checks.everyResult.keywords": "核对 标记 结果 全部 显示 隐藏 有依据 边注",
   "checks.everyResult.show.command": "显示全部核对结果",
+  "checks.file.added": "新增 {count} 处",
   "checks.file.asNote": "把这个文件的内容放进笔记，再由{agent}核对。",
   "checks.file.beyondReach": "这个文件所在的文件夹你的 AI 无法读取。请在设置中查看它的文件夹。",
   "checks.file.busy": "这个文件已经在核对中。",

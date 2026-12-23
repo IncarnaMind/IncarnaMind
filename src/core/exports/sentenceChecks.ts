@@ -1,9 +1,9 @@
 import * as Y from "yjs";
 import { doesntAddUp } from "../../shared/checkedSums";
-import { checkedScope, claimMarkState, coveredPart, saysNotFound } from "../../shared/claimChecks";
+import { readClaimChange } from "../../shared/claimChange";
+import { claimMarkState, coveredPart, saysNotFound } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
 import { headUnsupportedWord } from "../../shared/claimReason";
-import { type ScopeKind, scopeName } from "../../shared/searchScope";
 import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
 import { isFootnote } from "../answers/checks/footnotes";
@@ -38,10 +38,10 @@ export interface SentenceCheckContext {
   scope: SearchScope | null;
   /** The Mind's own title (`TITLE_FRAMES`). */
   title: string;
-  /** A Folder's, Tag's or Document's name; null for one that isn't there. */
-  scopeItemName(kind: ScopeKind, id: string): string | null;
   /** A Passage's Document and Location, as a footnote says it. */
   sourceOf(passage: Partial<CitationAttributes>): string;
+  /** The name of the Document `sourceOf` names; null for one it withholds and for the Library. */
+  nameOf(passage: Partial<CitationAttributes>): string | null;
   /** What a Citation quotes, in the export's words when it is a file's property (#2458). */
   quoteOf(passage: Partial<CitationAttributes>): string;
   /** Whether an export leaves a footnote's words out, as they come from behind a wall. */
@@ -50,7 +50,7 @@ export interface SentenceCheckContext {
 
 function recordCiteComments(
   cites: readonly RecordCiteResult[],
-  context: SentenceCheckContext,
+  context: Pick<SentenceCheckContext, "gate" | "documents" | "sourceOf">,
 ): RecordCiteComment[] {
   const sourceOf = (cite: Partial<CitationAttributes>) =>
     context.sourceOf({ ...cite, contentHash: undefined });
@@ -116,6 +116,12 @@ export function failedSentences(
     const check = withPageConfirmed(marked.check);
     const { id } = check;
     const shown = reading.ofMarked(marked, check);
+    const names = new Set<string>();
+    const sourceOf = (passage: Partial<CitationAttributes>) => {
+      const name = context.nameOf(passage);
+      if (name !== null) names.add(name);
+      return context.sourceOf(passage);
+    };
     if (shown.state === "contradicted") {
       const { calculation, evidence } = check;
       const markWall = evaluateSentenceMarkWall(fragment.doc, check, context.gate);
@@ -139,7 +145,7 @@ export function failedSentences(
           showEvidence && evidence.quote
             ? {
                 quote: restsOnPassage(check) ? null : context.quoteOf(evidence),
-                source: context.sourceOf(evidence),
+                source: sourceOf(evidence),
               }
             : null,
       });
@@ -159,7 +165,6 @@ export function failedSentences(
           (canShowPassage(evidence, context.gate) && !markWall.candidatesBlocked));
       const covers = evidence ? null : coveredPart(check.unsupported);
       const why = check.unsupported;
-      const looked = checkedScope(check.scope);
       const word = headUnsupportedWord(shown, check, cited.length);
       const [judgedOn] = markWall.candidatesBlocked
         ? []
@@ -176,17 +181,16 @@ export function failedSentences(
                 judgedOn.wholePassage || !judgedOn.citation.quote
                   ? null
                   : context.quoteOf(judgedOn.citation),
-              source: context.sourceOf(judgedOn.citation),
+              source: sourceOf(judgedOn.citation),
             }
           : null,
         citations:
           !markWall.withholdReason && !evidence && cited.length > 0 && why?.covered && why.uncovered
             ? { count: cited.length, covered: why.covered, uncovered: why.uncovered }
             : null,
-        scope: looked && scopeName(looked, context.scopeItemName),
         nearest:
           showEvidence && evidence.quote
-            ? { quote: context.quoteOf(evidence), source: context.sourceOf(evidence) }
+            ? { quote: context.quoteOf(evidence), source: sourceOf(evidence) }
             : null,
         covers:
           !markWall.withholdReason && covers
@@ -194,7 +198,7 @@ export function failedSentences(
                 covered: covers.covered,
                 uncovered: covers.uncovered,
                 quote: context.quoteOf(covers.quoted),
-                source: context.sourceOf(covers.quoted),
+                source: sourceOf(covers.quoted),
               }
             : null,
         notFound: saysNotFound(shown, check, cited.length),
@@ -206,7 +210,8 @@ export function failedSentences(
     } else if (shown.state === "supported" && check.citedCaseUnchecked) {
       failed.set(id, { id, check: "cited-case-unchecked", unsupported: false });
     }
-    const recordCites = recordCiteComments(check.recordCites ?? [], context);
+    const recordCites = recordCiteComments(check.recordCites ?? [], { ...context, sourceOf });
+    for (const { candidates } of recordCites) for (const name of candidates) names.add(name);
     if (recordCites.length > 0) {
       const existing = failed.get(id);
       if (existing) failed.set(id, { ...existing, recordCites });
@@ -216,6 +221,20 @@ export function failedSentences(
     if ((mark === "unsupported" || mark === "contradicted") && doesntAddUp(check)) {
       const { sums } = check;
       failed.set(id, { ...(failed.get(id) ?? { id, check: "sums" }), sums });
+    }
+    const change =
+      (mark === "unsupported" || mark === "contradicted") &&
+      !doesntAddUp(check) &&
+      !evaluateSentenceMarkWall(fragment.doc, check, context.gate).withholdReason
+        ? readClaimChange(check.change)
+        : null;
+    const kept = failed.get(id);
+    if (kept) {
+      failed.set(id, {
+        ...kept,
+        ...(change && { change: { sentence: marked.sentence, change } }),
+        ...(names.size > 0 && { names: [...names] }),
+      });
     }
     const found = failed.get(id);
     if (found && rowClaims && inTableCell(marked.element) && !inTextBox(marked.element))

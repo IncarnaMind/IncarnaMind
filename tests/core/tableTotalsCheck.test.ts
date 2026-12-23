@@ -436,7 +436,7 @@ describe("what a total's result says afterwards", () => {
     const verdict = "nothing to check";
     const at = await checkTotals("file", "en", sales("en", "410"), all, { verdict });
     expect((await shownOn(at, "en", "410")).head).toBe(WORDS.en.head);
-    expect((await at.core.fileCorrections(at.mindId)).split("\n\n").slice(1)).toEqual([
+    expect((await at.core.fileCorrections(at.mindId)).text.split("\n\n").slice(1)).toEqual([
       "1. Now: Total — 410\nDoesn’t add up. The rows above add to 400; the total says 410.",
     ]);
     await at.core.close();

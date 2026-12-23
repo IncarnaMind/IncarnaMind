@@ -1,8 +1,8 @@
 /**
  * What became of the lines that needed a look in the last checked version of a file, once a later
  * one is checked too (#5002): fixed, when the line that took one's place reads otherwise and is
- * supported; removed, when nothing took its place. A line whose follower isn't known for sure is
- * in neither count.
+ * supported; removed, when nothing took its place. A line that needs a look only now is added when
+ * the earlier version didn't say it. One whose follower isn't known for sure is in no count.
  */
 import type * as Y from "yjs";
 import { foldRadicals } from "../../../shared/text";
@@ -62,11 +62,24 @@ const byPlace = (
 const sharesOf = (words: ReadonlySet<string>, other: ReadonlySet<string>) =>
   [...words].filter((word) => other.has(word)).length;
 
+interface Read {
+  line: FileLine;
+  words: ReadonlySet<string>;
+}
+
+const readOf = (line: FileLine): Read => ({ line, words: wordsIn(line.text) });
+
+const alike = (one: Read, other: Read): number =>
+  (2 * sharesOf(one.words, other.words)) / (one.words.size + other.words.size || 1);
+
 export function fixedAmong(before: readonly FileLine[], after: readonly FileLine[]) {
   let fixed = 0;
   let removed = 0;
+  /** Each line of `after` that took an earlier one's place, with that one. */
+  const from = new Map<FileLine, FileLine>();
   const follow = (line: FileLine, next: FileLine) => {
-    if (next.text !== line.text && next.state === "supported") fixed++;
+    from.set(next, line);
+    if (line.state === "look" && next.text !== line.text && next.state === "supported") fixed++;
   };
 
   const shared = new Set([...sharedPlaces(before), ...sharedPlaces(after)]);
@@ -88,19 +101,15 @@ export function fixedAmong(before: readonly FileLine[], after: readonly FileLine
   const mayBeRenamed = (sheet: string) =>
     newNames.some((name) => !name.includes("\u0000") || name.startsWith(`${sheet}\u0000`));
   for (const [place, line] of cellsBefore) {
-    if (line.state !== "look") continue;
     const next = cellsAfter.get(place);
     if (next) follow(line, next);
-    else if (line.cell && !mayBeRenamed(line.cell.sheet)) removed++;
+    else if (line.state === "look" && line.cell && !mayBeRenamed(line.cell.sheet)) removed++;
   }
 
   const inOrder = (lines: readonly FileLine[], cells: ReadonlyMap<string, FileLine>) =>
-    lines
-      .filter((line) => cells.get(placeOf(line) ?? "") !== line)
-      .map((line) => ({ line, words: wordsIn(line.text) }));
+    lines.filter((line) => cells.get(placeOf(line) ?? "") !== line).map(readOf);
   const olds = inOrder(before, cellsBefore);
   const news = inOrder(after, cellsAfter);
-  type Read = (typeof olds)[number];
   const gaps: { olds: Read[]; news: Read[] }[] = [{ olds: [], news: [] }];
   let old = 0;
   let next = 0;
@@ -109,17 +118,17 @@ export function fixedAmong(before: readonly FileLine[], after: readonly FileLine
     news.map(({ line }) => line.text),
   )) {
     const gap = gaps.at(-1);
-    const from = olds[old];
+    const was = olds[old];
     const to = news[next];
     if (step !== "insert") old++;
     if (step !== "delete") next++;
-    if (step === "equal") gaps.push({ olds: [], news: [] });
-    else if (step === "delete" && from) gap?.olds.push(from);
+    if (step === "equal") {
+      if (was && to) follow(was.line, to.line);
+      gaps.push({ olds: [], news: [] });
+    } else if (step === "delete" && was) gap?.olds.push(was);
     else if (step === "insert" && to) gap?.news.push(to);
   }
   const written = gaps.flatMap((gap) => gap.news);
-  const alike = (one: Read, other: Read) =>
-    (2 * sharesOf(one.words, other.words)) / (one.words.size + other.words.size || 1);
   /** The one of `among` that reads most like `line`; null when two do as much. */
   const nearest = (line: Read, among: readonly Read[]) => {
     const by = among.map((each) => alike(line, each));
@@ -129,8 +138,7 @@ export function fixedAmong(before: readonly FileLine[], after: readonly FileLine
   for (const gap of gaps) {
     const takenBy = (at: number) => {
       const to = gap.news[at];
-      const from = to && nearest(to, gap.olds);
-      return from === null || from === undefined ? null : from;
+      return (to && nearest(to, gap.olds)) ?? null;
     };
     const follower = (line: Read, at: number): Read | null => {
       const to = nearest(line, gap.news);
@@ -142,9 +150,9 @@ export function fixedAmong(before: readonly FileLine[], after: readonly FileLine
     const followers = gap.olds.map(follower);
     const allTaken = gap.news.every((each) => followers.includes(each));
     gap.olds.forEach((line, at) => {
-      if (line.line.state !== "look") return;
       const found = followers[at];
       if (found) follow(line.line, found.line);
+      else if (line.line.state !== "look") return;
       // Its words may stand elsewhere now: moved, or made part of another line.
       else if (
         allTaken &&
@@ -154,7 +162,31 @@ export function fixedAmong(before: readonly FileLine[], after: readonly FileLine
         removed++;
     });
   }
-  return { fixed, removed };
+  return { fixed, removed, added: addedAmong(before, after, from) };
+}
+
+/** How many lines of `after` need a look and are said for the first time, by what each came `from`. */
+function addedAmong(
+  before: readonly FileLine[],
+  after: readonly FileLine[],
+  from: ReadonlyMap<FileLine, FileLine>,
+): number {
+  const said = new Set(before.map(({ text }) => text));
+  const followed = new Set(from.values());
+  const lost = before.filter((line) => !followed.has(line)).map((line) => readOf(line));
+  return after.filter((line) => {
+    if (line.state !== "look") return false;
+    if (!line.cell && said.has(line.text)) return false;
+    const was = from.get(line);
+    if (was) return was.state !== "look" && was.text !== line.text;
+    const read = readOf(line);
+    // It may be one of the lines nothing is known to follow: moved, or corrected and still wrong.
+    return !lost.some(
+      (other) =>
+        other.line.text === line.text ||
+        (other.line.state === "look" && (line.cell || alike(read, other) >= ALIKE_IN_PLACE)),
+    );
+  }).length;
 }
 
 /** A checked version's lines in reading order, each with how its result stands. */
@@ -213,7 +245,7 @@ export interface FixedSinceOptions {
   };
 }
 
-/** Null where there is nothing to say: this version or no earlier one was checked, or none needed a look. */
+/** Null where there is nothing to say: this version or no earlier one was checked, or neither has what needs a look. */
 export function createFixedSince({ fileChecks, marked }: FixedSinceOptions) {
   const read = (targetId: string) => {
     const { judged, needLook, supportedIds, formulas } = marked(targetId);
@@ -236,8 +268,8 @@ export function createFixedSince({ fileChecks, marked }: FixedSinceOptions) {
       if (fileChecks.isUntouched(targetId)) continue;
       const before = read(targetId);
       if (before.judged === 0) continue;
-      if (before.look === 0) return null;
-      return { ...fixedAmong(before.lines(), read(check.targetId).lines()), of: before.look };
+      const found = fixedAmong(before.lines(), read(check.targetId).lines());
+      return before.look === 0 && found.added === 0 ? null : { ...found, of: before.look };
     }
     return null;
   };

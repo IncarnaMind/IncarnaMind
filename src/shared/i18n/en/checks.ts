@@ -21,6 +21,7 @@ export const messages = {
   "checks.everyResult.hide.command": "Hide supported check results",
   "checks.everyResult.keywords": "check marks results margin supported ticks every all show hide",
   "checks.everyResult.show.command": "Show every check result",
+  "checks.file.added": "{count} new",
   "checks.file.asNote": "{agent} checks this file in a note made from it.",
   "checks.file.beyondReach":
     "This file is in a Folder your AI can’t read. Check its Folders in Settings.",
