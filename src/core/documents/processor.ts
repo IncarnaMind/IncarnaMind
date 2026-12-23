@@ -18,23 +18,20 @@
  * whose first pages are unread waits; it reads on from where it was in its next turn.
  */
 import type { Worker } from "node:worker_threads";
-import type { TextUnit } from "../../shared/units";
-import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
+import type { PagePicture } from "../adapters";
 import type { DocumentKind } from "../api";
 import { closeWorkerThread } from "../workerClose";
 import type {
-  KeywordsJob,
-  MetadataJob,
   MetadataResult,
   ProcessingJob,
   ProcessingResult,
   TableJob,
-  TextJob,
   WorkerJob,
   WorkerRequest,
   WorkerResponse,
   WorkerResult,
 } from "./processing";
+import type { ProcessorHandlers } from "./processorHandlers";
 import {
   insertScanWaiting,
   isReading,
@@ -45,59 +42,6 @@ import {
   takeNextJob,
 } from "./queueOrder";
 import { startReadingWorker } from "./readingWorker";
-import type { PictureProblem } from "./web/pictures";
-
-export interface ProcessorHandlers {
-  /** How many scans are read at once (the host works it out with `scansAtOnce`). Default: one. */
-  scansAtOnce?: number | undefined;
-  /**
-   * A processing job is about to go to a worker, from the queue or its turn in the scan lane:
-   * returns it as it starts, if that has changed since it was queued (the scanned pages it keeps).
-   * `warm`: the worker has read a file of its kind before, so it has nothing to load first (a
-   * new worker starts up, and loads PDF.js for its first PDF).
-   */
-  onStart(job: ProcessingJob, warm: boolean): ProcessingJob | undefined;
-  /**
-   * A job that reads scanned pages goes to wait its turn in the scan lane: from now it reads
-   * nothing, though its worker may still be stopping, and may still finish (`onResult`).
-   */
-  onWaiting(job: ProcessingJob): void;
-  /** A job's version as it can be used while its scanned pages are read (#3289). */
-  onEarly(job: ProcessingJob, result: ProcessingResult): void;
-  onResult(job: ProcessingJob, result: ProcessingResult): void;
-  onMetadata(job: MetadataJob, result: MetadataResult): void;
-  /** A keyword job finished, or its worker crashed: the core writes what it got, if anything. */
-  onKeywords(job: KeywordsJob, result: WorkerResult): void;
-  /**
-   * How far a job is in reading the scanned pages of version `contentHash`:
-   * `read` of `of`, and the page just read.
-   */
-  onProgress(
-    job: ProcessingJob,
-    progress: { contentHash: string; read: number; of: number; unit: TextUnit | null },
-  ): void;
-  /**
-   * Reads a scanned page's picture for a job. Rejects with `unavailable` set
-   * when no page can be read now (the model can't be had).
-   */
-  read(job: ProcessingJob, page: number, picture: PagePicture): Promise<RecognizedLine[]>;
-  /** As `read`, for a picture file (`TextRecognizer.readFile`), or why it was refused. */
-  readFile(
-    job: ProcessingJob,
-    page: number,
-    file: Uint8Array,
-  ): Promise<PictureRead | { refused: PictureProblem }>;
-  /** What a job logs. */
-  onLog(job: ProcessingJob, entry: { event: string; fields: LogFields }): void;
-  /** Whether an error from `read` means no page can be read now. */
-  isUnavailable(error: unknown): boolean;
-  /** The password that opens a job's PDF, when it is locked and one is kept (#763). */
-  password?(job: ProcessingJob): Promise<string | undefined>;
-  /** A text job finished, or its worker crashed. */
-  onText(job: TextJob, result: WorkerResult): void;
-  /** A whole-file table read finished, or its worker crashed (#3962). */
-  onTable?(job: TableJob, result: WorkerResult): void;
-}
 
 export interface Processor {
   /** Queues a job, after those already waiting. */
@@ -126,7 +70,15 @@ export interface Processor {
   close(): void;
 }
 
+export type { ProcessorHandlers } from "./processorHandlers";
 export { scansAtOnce } from "./queueOrder";
+
+const ONLINE_ONLY: WorkerResult = {
+  outcome: "file-unreadable",
+  gone: false,
+  onlineOnly: true,
+  message: "The file is online-only.",
+};
 
 export function createProcessor(
   handlers: ProcessorHandlers,
@@ -368,14 +320,28 @@ export function createProcessor(
         ...(password !== undefined && { password }),
       } satisfies WorkerRequest);
     };
-    if (job.task !== "process" || job.kind !== "pdf" || !handlers.password) {
-      send(undefined);
+    const read = () => {
+      if (job.task !== "process" || job.kind !== "pdf" || !handlers.password) {
+        send(undefined);
+        return;
+      }
+      handlers.password(job).then(send, (error: unknown) => {
+        reportError(error);
+        send(undefined);
+      });
+    };
+    const unasked = job.task === "metadata" || (job.task === "process" && job.unasked);
+    if (!unasked || !handlers.isOnlineOnly) {
+      read();
       return;
     }
-    handlers.password(job).then(send, (error: unknown) => {
-      reportError(error);
-      send(undefined);
-    });
+    handlers.isOnlineOnly(job.file).then(
+      (onlineOnly) => (onlineOnly ? finish(id, ONLINE_ONLY) : read()),
+      (error: unknown) => {
+        reportError(error);
+        read();
+      },
+    );
   }
 
   function pump(): void {

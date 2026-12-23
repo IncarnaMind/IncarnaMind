@@ -136,9 +136,11 @@ export const isGone = (error: unknown): boolean => {
  *   in place of "Paper.pdf".
  * - Since then, iCloud Drive, Dropbox, Google Drive and OneDrive on macOS
  *   leave "dataless" files: the file's size is set, but no block of it is
- *   stored on disk (`stat` reports zero blocks). Only checked on macOS, where
- *   APFS reports blocks reliably; Windows reports none for every file, and
- *   Linux file systems mounted from the network often do too.
+ *   stored on disk (`stat` reports zero blocks). Only trusted on macOS, where
+ *   APFS reports blocks reliably; Linux file systems mounted from the network
+ *   often report none.
+ * - On Windows (OneDrive's Files On-Demand) so do they, but so does a small
+ *   file NTFS keeps in its own table, so the file's attributes decide.
  */
 export function iCloudStubTarget(name: string): string | null {
   const match = /^\.(.+)\.icloud$/.exec(name);
@@ -147,6 +149,24 @@ export function iCloudStubTarget(name: string): string | null {
 
 export const isDataless = (stats: Pick<Stats, "size" | "blocks">): boolean =>
   stats.size > 0 && stats.blocks === 0;
+
+/** How this computer's cloud placeholders are told. */
+export interface OnlineOnlyCheck {
+  /** Zero blocks is enough (macOS). */
+  detectDataless: boolean;
+  /** Asked of a file with zero blocks (Windows): see `LinkedFolderOptions.isCloudPlaceholder`. */
+  isCloudPlaceholder?: ((path: string) => Promise<boolean>) | undefined;
+}
+
+/** Whether the file at `path` is a cloud placeholder, told without reading it. */
+export async function isOnlineOnly(
+  check: OnlineOnlyCheck,
+  path: string,
+  stats: Pick<Stats, "size" | "blocks">,
+): Promise<boolean> {
+  if (!isDataless(stats)) return false;
+  return check.detectDataless || ((await check.isCloudPlaceholder?.(path)) ?? false);
+}
 
 /** Names never indexed in a Linked folder, wherever they are. Hidden names (".git") are left out too. */
 const ALWAYS_IGNORED = new Set(["node_modules"]);

@@ -282,7 +282,7 @@ describe("what the system says of a file being written (#4407)", () => {
     const folder = await createSourceFolder();
     const path = join(folder, "Stalled.pdf");
     const reports: string[][] = [];
-    const watcher = fsWatchFolder(SETTLE_MS, 60_000)(folder, {
+    const watcher = fsWatchFolder(SETTLE_MS, { lookMs: 60_000 })(folder, {
       onChange: (paths) => reports.push(paths),
       onError: () => undefined,
     });

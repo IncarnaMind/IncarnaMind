@@ -1,0 +1,83 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { isWindowsCloudAttributes } from "../core/decks/places";
+
+function powershellPath(): string {
+  const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows";
+  const systemPowershell = join(
+    systemRoot,
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  return existsSync(systemPowershell) ? systemPowershell : "powershell.exe";
+}
+
+// Asks for a file's attributes only, which never downloads it. Paths come by standard input: their
+// characters aren't those of the console's code page, and a folder's are too long for one command.
+const SCRIPT = [
+  "$in = New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)",
+  "while ($null -ne ($p = $in.ReadLine())) {",
+  "  try { [int][IO.File]::GetAttributes($p) } catch {",
+  "    try { [int][IO.File]::GetAttributes('\\\\?\\' + $p) } catch { -1 }",
+  "  }",
+  "}",
+].join("\n");
+
+const START_MS = 10_000;
+const EACH_MS = 20;
+
+/** The Win32 attributes of each file, -1 where they can't be told. */
+export function windowsAttributes(paths: readonly string[]): Promise<number[]> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(powershellPath(), ["-NoProfile", "-NonInteractive", "-Command", SCRIPT], {
+      windowsHide: true,
+      timeout: START_MS + EACH_MS * paths.length,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    let answered = "";
+    child.stdout.setEncoding("utf8").on("data", (piece: string) => {
+      answered += piece;
+    });
+    child.stdin.on("error", reject).end(`${paths.join("\r\n")}\r\n`);
+    child.once("error", reject);
+    child.once("close", () => {
+      const lines = answered.trim().split(/\r?\n/).map(Number);
+      if (lines.length === paths.length) resolve(lines);
+      else reject(new Error(`Asked ${paths.length} files' attributes, told ${lines.length}.`));
+    });
+  });
+}
+
+const TOGETHER_MS = 25;
+
+/**
+ * Whether a file on Windows is a cloud placeholder (OneDrive's online-only files), told without
+ * downloading it. Calls made together are answered by one process; false when it can't be told.
+ */
+export function createCloudPlaceholderCheck(attributes = windowsAttributes) {
+  let asked: { path: string; answer: (is: boolean) => void }[] = [];
+  const look = async () => {
+    const batch = asked;
+    asked = [];
+    try {
+      const told = await attributes(batch.map(({ path }) => path));
+      batch.forEach(({ answer }, at) => {
+        answer(isWindowsCloudAttributes(told[at] ?? -1));
+      });
+    } catch (error) {
+      console.warn(`Couldn't tell which of ${batch.length} files are online-only.`, error);
+      for (const { answer } of batch) answer(false);
+    }
+  };
+  return (path: string): Promise<boolean> =>
+    new Promise((answer) => {
+      if (asked.length === 0) setTimeout(() => void look(), TOGETHER_MS);
+      asked.push({ path, answer });
+    });
+}
+
+export const isWindowsPlaceholder =
+  process.platform === "win32" ? createCloudPlaceholderCheck() : undefined;

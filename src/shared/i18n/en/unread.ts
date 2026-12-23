@@ -39,6 +39,12 @@ export const messages = {
   "unread.parts.rowsFile": "rows {from}+ weren’t read",
   "unread.parts.separator": "; ",
   "unread.reason.binary": "It holds binary data, not text.",
+  "unread.reason.changed":
+    "Changed since it was last read, and couldn’t be read again yet. Wait a moment, then check again.",
+  "unread.reason.changedHeld":
+    "Changed since it was last read, and another app is using it. Close it there or wait a moment, then check again.",
+  "unread.reason.changedOnline":
+    "Changed since it was last read, and it’s online-only. Download it, then check again.",
   "unread.reason.damaged": "The file is damaged or couldn’t be opened.",
   "unread.reason.empty": "There’s no text in it.",
   "unread.reason.emptyPictures": "There’s no text in it; text inside pictures isn’t read.",

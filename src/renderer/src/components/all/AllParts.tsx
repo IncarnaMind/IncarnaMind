@@ -112,7 +112,7 @@ export function useItemDocument(item: AllItem): Document | undefined {
 export function documentHasStatus(document: Document | undefined): boolean {
   if (!document) return false;
   return (
-    fileStatusLabel(document.fileStatus) !== null ||
+    fileStatusLabel(document) !== null ||
     document.status !== "ready" ||
     // Ready while its scanned pages are still read: the row says so (#3289).
     document.stillReading !== undefined

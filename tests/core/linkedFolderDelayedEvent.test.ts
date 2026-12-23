@@ -38,7 +38,7 @@ import {
 test("a light check finds a new Document before the system event is delivered", async () => {
   const root = await createSourceFolder();
   const core = startCore(await createTempDataFolder(), {
-    linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+    linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
   });
   try {
     await linkAndProcess(core, root);

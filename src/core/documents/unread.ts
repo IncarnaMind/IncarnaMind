@@ -7,6 +7,7 @@ import {
   unreadOfParts,
 } from "../../shared/unreadFiles";
 import type { Document, UnreadFile, UnreadReason } from "../api";
+import type { BlockedWhy } from "./blockedFiles";
 
 /** Why a Document that failed couldn't be read (#740): "damaged" for a broken file or anything else. */
 const FAILED: Record<string, UnreadReason> = {
@@ -26,6 +27,27 @@ function failedReason(document: Document): UnreadReason {
   }
   return FAILED[failure?.reason ?? ""] ?? "damaged";
 }
+
+const CHANGED: Record<BlockedWhy, UnreadReason> = {
+  held: "changed-held",
+  "online-only": "changed-online",
+  saving: "changed",
+  refused: "changed",
+};
+
+/** A Document saved since its text was read, its file not readable since: the text is an older one. */
+export const changedUnread = (
+  document: Pick<Document, "id" | "name" | "path" | "linkedFolderId">,
+  why: BlockedWhy,
+): UnreadFile => ({
+  id: document.id,
+  name: basename(document.path) || document.name,
+  reason: CHANGED[why],
+  extension: null,
+  documentId: document.id,
+  pages: [],
+  ...(document.linkedFolderId != null && { linked: true as const }),
+});
 
 /**
  * The Documents among `documents` that couldn't be read, and why: scans with no

@@ -302,6 +302,12 @@ export interface LinkedFolderOptions {
    */
   detectDatalessFiles?: boolean;
   /**
+   * Whether a file whose size is set but whose stored blocks are none is a cloud placeholder, for
+   * a system where such a file may also be an ordinary small one (Windows). It must not read the
+   * file, which would download it. A folder's files are asked about together, in one go.
+   */
+  isCloudPlaceholder?: (path: string) => Promise<boolean>;
+  /**
    * Starts watching a folder: a Linked folder at any depth, a folder holding
    * files added on their own without its subfolders. Defaults to `fs.watch`;
    * tests may pass a fake.

@@ -415,8 +415,7 @@ export function useDeckEditing(document: Document, tabId: string | null): DeckEd
               !on &&
               loadedBytes.current !== null &&
               (key === "error.deck.unwritable.cloud" ||
-                key === "error.document.fileMissing" ||
-                key === "error.document.fileUnavailable" ||
+                /^error\.document\.file(Missing|Unavailable|Held)$/.test(key ?? "") ||
                 describeError(firstError).reason !== null);
             if (!retryWithShown || !loadedBytes.current) throw firstError;
             edited = await send(loadedBytes.current);

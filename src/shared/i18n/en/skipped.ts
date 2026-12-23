@@ -11,6 +11,8 @@ export const messages = {
   "skipped.next.convert": "Convert a copy to {ext} with LibreOffice, then add it",
   "skipped.next.docx": "Save it as .docx in Word, then add it",
   "skipped.next.extensionSpaces": "Its name has spaces after {ext}: remove them, then add it",
+  "skipped.next.inUse":
+    "Another app is using it. Close it there or wait a moment, then add it again.",
   "skipped.next.keynote": "Export it as PDF from Keynote, then add it",
   "skipped.next.mail":
     "Mail isn’t read yet: save it as PDF and add that, or paste its text into a note",
