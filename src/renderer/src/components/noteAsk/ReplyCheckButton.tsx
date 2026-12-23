@@ -115,6 +115,7 @@ export function ReplyCheckButton({
   return (
     <span data-testid="reply-check" data-turn-id={turnId} className="reply-check">
       <CheckButton
+        of={turnId}
         view={view}
         open={open}
         place="line"

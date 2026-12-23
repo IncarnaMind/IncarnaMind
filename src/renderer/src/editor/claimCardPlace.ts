@@ -1,4 +1,5 @@
 import { flip, type Middleware, offset, shift, size, type VirtualElement } from "@floating-ui/dom";
+import { clearOfTheSource } from "./fileCardPlace";
 
 /** The room a card keeps from the window's edge, the check badge, and the Note's input. */
 const GAP = 8;
@@ -123,6 +124,7 @@ export function claimCardPlace(anchor: Element | VirtualElement): Middleware[] {
   const topEdge = Math.max(GAP, tabStripBottomOf(anchor) + GAP);
   const padding = paddingForBox(box, topEdge);
   return [
+    ...clearOfTheSource(anchor),
     offset(4),
     flip({ padding }),
     size({
