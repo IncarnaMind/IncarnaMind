@@ -227,7 +227,7 @@ export interface FoundFile {
  * second as relative to where the app runs.
  */
 export const isPathHere = (path: string): boolean =>
-  process.platform === "win32" ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(path) : path.startsWith("/");
+  sep === "\\" ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(path) : path.startsWith("/");
 
 /** The name of the file or folder at a stored path, also one of another system's. */
 export const nameAt = (path: string): string =>
