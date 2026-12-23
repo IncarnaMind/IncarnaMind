@@ -1,28 +1,31 @@
 import type { OwnAiCheckProblem } from "../../core/api";
-import type { Translate } from "../../shared/locations";
-import { openClaudeCodeSignIn } from "./claudeCodeInstall";
 import type { ProblemAction } from "./components/ProblemLine";
+import { useT } from "./i18n";
 import { useAppStore } from "./store";
+import { type ClaudeCodeSignIn, useClaudeCodeSignIn } from "./useClaudeCodeSignIn";
 
 /** What has to be done before a check a program refused is tried again: signing in (#4956), or installing it (#4995). */
-export function fixFirst(
+export function useFixFirst(
   problem: OwnAiCheckProblem | undefined,
   client: string | null | undefined,
   testId: string,
-  t: Translate,
-): ProblemAction | undefined {
+  at?: string | null,
+): { before: ProblemAction | undefined; words: ClaudeCodeSignIn["words"] } {
+  const t = useT();
+  const signIn = useClaudeCodeSignIn(
+    problem === "signed-out" && client === "claude-code",
+    `${testId}-sign-in`,
+    at,
+  );
   if (problem === "missing") {
     return {
-      label: t("agents.ownCheck.openSettings"),
-      testId: `${testId}-open-settings`,
-      onClick: () => useAppStore.getState().openSettings("ai"),
+      before: {
+        label: t("agents.ownCheck.openSettings"),
+        testId: `${testId}-open-settings`,
+        onClick: () => useAppStore.getState().openSettings("ai"),
+      },
+      words: null,
     };
   }
-  return problem === "signed-out" && client === "claude-code"
-    ? {
-        label: t("noteAsk.signIn"),
-        testId: `${testId}-sign-in`,
-        onClick: () => void openClaudeCodeSignIn(),
-      }
-    : undefined;
+  return { before: signIn?.action, words: signIn?.words ?? null };
 }

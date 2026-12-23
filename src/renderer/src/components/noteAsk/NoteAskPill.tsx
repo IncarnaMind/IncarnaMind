@@ -10,7 +10,6 @@ import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
 import { dismissAgentNote } from "../../agentNotes";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
-import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
@@ -29,6 +28,7 @@ import {
   type StoredTurnAsk,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
+import { useClaudeCodeSignIn } from "../../useClaudeCodeSignIn";
 import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
@@ -409,6 +409,11 @@ export function FailureLine({
     noteAgents.find((each) => each.id === ask.pairingId) ??
     allAgents.find((each) => each.id === ask.pairingId);
   const client = ask.client ?? pairing?.client;
+  const signIn = useClaudeCodeSignIn(
+    ask.problem === "signed-out" && client === "claude-code",
+    "note-ask-sign-in",
+    ask.startedAt,
+  );
   const tryAgainAction: ProblemAction | undefined = again
     ? {
         label: t(ask.problem === "app-closed" ? "ownAsk.askAgain" : "noteAsk.tryAgain"),
@@ -433,12 +438,8 @@ export function FailureLine({
             useAppStore.getState().reportError,
           ),
       }
-    : ask.problem === "signed-out" && client === "claude-code"
-      ? {
-          label: t("noteAsk.signIn"),
-          testId: "note-ask-sign-in",
-          onClick: () => void openClaudeCodeSignIn(),
-        }
+    : signIn?.action
+      ? signIn.action
       : planLimit
         ? switchAiAction
         : tryAgainAction;
@@ -451,7 +452,7 @@ export function FailureLine({
       action={action}
       also={also}
     >
-      {failureProblemText(t, language, { ...ask, ...(client && { client }) })}
+      {signIn?.words ?? failureProblemText(t, language, { ...ask, ...(client && { client }) })}
     </ProblemLine>
   );
 }

@@ -55,6 +55,10 @@ export function foundApps(clients: readonly AgentClient[], claudeCodeHere: boole
     .map(({ client }) => client);
 }
 
+/** An app the User opened, as the list has it now: it may have been installed since. */
+export const asListed = (client: AgentClient, all: readonly AgentClient[]): AgentClient =>
+  all.find((each) => each.id === client.id) ?? client;
+
 /** The apps a step can still connect: found, and not connected already. */
 export const notConnected = (
   found: readonly AgentClient[],

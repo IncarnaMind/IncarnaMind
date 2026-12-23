@@ -35,5 +35,6 @@ export const messages = {
   "agents.install.signIn.done": "我已登录",
   "agents.install.signIn.notYet": "尚未检测到登录完成。请在浏览器中完成登录后重试。",
   "agents.install.signIn.reopen": "重新打开登录页",
+  "agents.install.signIn.signedIn": "已登录 Claude Code。",
   "agents.install.signIn.title": "请在浏览器中登录 Claude Code",
 } satisfies Record<keyof typeof english, string>;

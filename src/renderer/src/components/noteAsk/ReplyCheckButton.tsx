@@ -7,7 +7,6 @@
 import { useRef, useState } from "react";
 import type { NoteCitation } from "../../../../core/api";
 import { setOpenClaim } from "../../checks";
-import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
 import { CheckButton } from "../../editor/CheckButton";
 import { cardStageOf } from "../../editor/checkCardStage";
 import { useCardPlace } from "../../editor/checkPlace";
@@ -17,6 +16,7 @@ import { useT } from "../../i18n";
 import { itemKey, pressCheck, stopItemCheck } from "../../itemCheck";
 import { dismissReplyCheckProblem, useReplyCheckView } from "../../replyCheck";
 import { useAppStore } from "../../store";
+import { useClaudeCodeSignIn } from "../../useClaudeCodeSignIn";
 
 export function ReplyCheckButton({
   turnId,
@@ -42,6 +42,10 @@ export function ReplyCheckButton({
   const state = useReplyCheckView({ turnId, mindId, reply, citations, checkDoc });
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
+  const signIn = useClaudeCodeSignIn(
+    state?.run?.problem === "signed-out" && state.run.pairing?.client === "claude-code",
+    "reply-check-sign-in",
+  );
 
   if (!state) return null;
 
@@ -88,27 +92,19 @@ export function ReplyCheckButton({
   };
 
   const problemOf = (text: string): CardProblem => ({
-    text,
-    action:
-      run?.problem === "signed-out" && run.pairing?.client === "claude-code"
+    text: signIn?.words ?? text,
+    action: signIn?.action
+      ? signIn.action
+      : run?.problem === "unavailable"
         ? {
-            label: t("noteAsk.signIn"),
-            testId: "reply-check-sign-in",
+            label: t("agents.ownCheck.openSettings"),
+            testId: "reply-check-open-settings",
             onClick: () => {
               setOpen(false);
-              void openClaudeCodeSignIn();
+              useAppStore.getState().openSettings("ai");
             },
           }
-        : run?.problem === "unavailable"
-          ? {
-              label: t("agents.ownCheck.openSettings"),
-              testId: "reply-check-open-settings",
-              onClick: () => {
-                setOpen(false);
-                useAppStore.getState().openSettings("ai");
-              },
-            }
-          : { label: t("checks.tryAgain"), testId: "reply-check-try-again", onClick: runCheck },
+        : { label: t("checks.tryAgain"), testId: "reply-check-try-again", onClick: runCheck },
     onClose: () => {
       dismissReplyCheckProblem(turnId);
       setOpen(false);

@@ -23,7 +23,7 @@ import { InstallOfferRow } from "./ClaudeCodeInstallLine";
 import { SetupPanel, type StepPlace } from "./SetupPanel";
 import { YourAiAfter } from "./YourAiAfter";
 import { YourAiConsent } from "./YourAiConsent";
-import { firstTicked, foundApps, notConnected, shownApps } from "./yourAiList";
+import { asListed, firstTicked, foundApps, notConnected, shownApps } from "./yourAiList";
 import {
   appChoiceClass,
   type Choice,
@@ -134,7 +134,7 @@ export function YourAiStep({ place }: { place: StepPlace }) {
         clients={all.filter(
           (c) => c.id !== "custom-acp" && (c.id === "other" || !found.some((e) => e.id === c.id)),
         )}
-        chosen={view.kind === "app" ? view.client : null}
+        chosen={view.kind === "app" ? asListed(view.client, all) : null}
         onChoose={(client) => setView({ kind: "app", client })}
         onBack={() => setView(view.kind === "app" ? { kind: "another" } : { kind: "list" })}
         onDone={(done, choice) =>

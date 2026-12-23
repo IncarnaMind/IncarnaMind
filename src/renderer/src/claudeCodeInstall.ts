@@ -21,6 +21,7 @@ const useStore = create<Store>(() => ({
 let subscribed = false;
 let stateEventSeq = 0;
 let availabilityRequest = 0;
+let stateChangedAt = 0;
 
 const UNAVAILABLE: ClaudeCodeInstallAvailability = {
   supported: false,
@@ -45,9 +46,13 @@ function applyStateFromCall(seenBefore: number, next: unknown): void {
   // arrived on the event channel (#1741).
   if (stateEventSeq !== seenBefore) return;
   if (isInstallState(next)) {
+    stateChangedAt = Date.now();
     useStore.setState({ state: next, loaded: true });
   }
 }
+
+/** When the install or its sign-in last moved, in this window's time; 0 before it did. */
+export const claudeCodeSignInSince = (): number => stateChangedAt;
 
 function refreshAvailability(): void {
   const request = ++availabilityRequest;
@@ -74,6 +79,7 @@ function ensureLoaded(): void {
     core.on("claudeCodeInstall.changed", (next) => {
       if (!isInstallState(next)) return;
       stateEventSeq += 1;
+      stateChangedAt = Date.now();
       useStore.setState({ state: next, loaded: true });
       if (next.kind === "awaiting-sign-in" || next.kind === "signed-in" || next.kind === "idle") {
         refreshAvailability();
@@ -82,14 +88,17 @@ function ensureLoaded(): void {
     core.on("agents.changed", () => {
       refreshAvailability();
     });
+    // Installed outside IncarnaMind meanwhile: noticed as the User comes back.
+    window.addEventListener("focus", refreshAvailability);
   }
   const { loaded, availability } = useStore.getState();
   if (!loaded) {
     const seenBefore = stateEventSeq;
     core.getClaudeCodeInstallState().then(
       (state) => {
-        if (useStore.getState().loaded) return;
-        applyStateFromCall(seenBefore, state);
+        // How it stood already isn't a change: a sign-in that ended before says nothing now.
+        if (useStore.getState().loaded || stateEventSeq !== seenBefore) return;
+        if (isInstallState(state)) useStore.setState({ state, loaded: true });
       },
       () => undefined,
     );

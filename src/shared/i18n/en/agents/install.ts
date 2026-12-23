@@ -40,5 +40,6 @@ export const messages = {
   "agents.install.signIn.notYet":
     "Sign-in hasn’t finished yet. Finish signing in in your browser, then try again.",
   "agents.install.signIn.reopen": "Open sign-in again",
+  "agents.install.signIn.signedIn": "Signed in to Claude Code.",
   "agents.install.signIn.title": "Sign in to Claude Code in your browser",
 } as const satisfies Record<string, string>;

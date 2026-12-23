@@ -4,7 +4,7 @@ import { CheckWithOther } from "../components/CheckWithOther";
 import { countItAction } from "../countIt";
 import type { CardNeedsAi, CardProblem } from "../editor/HealthCardBody";
 import type { CheckedItem } from "../fileCheckStore";
-import { fixFirst } from "../fixFirst";
+import { useFixFirst } from "../fixFirst";
 import { useT } from "../i18n";
 import { dismissItemOutcome, type FileCheckOutcome, itemKey } from "../itemCheck";
 import { useOtherCheckers } from "../otherCheckers";
@@ -47,7 +47,7 @@ export function useItemCardProblem({
   const why = refused?.problem ?? asked?.asked.problem?.problem;
   const client = refused?.client ?? asked?.asked.agent.client ?? null;
   const checkers = useOtherCheckers(item, anotherCanCheck(why) ? client : null) ?? [];
-  const before = fixFirst(why, client, "file-check", t);
+  const { before, words } = useFixFirst(why, client, "file-check", asked?.asked.at);
   const other = checkers.length > 0 && (
     <CheckWithOther checkers={checkers} rest={rest} onPress={onCheckWith} testId="file-check" />
   );
@@ -86,7 +86,7 @@ export function useItemCardProblem({
       };
     }
     return {
-      text: problem.words,
+      text: words ?? problem.words,
       ...(before && { before }),
       action:
         problem.next === "again"
@@ -107,7 +107,7 @@ export function useItemCardProblem({
     // Nothing here helps until the User changed it in the program: Close brings Check back.
     const orgOff = why === "org-plan-off";
     return {
-      text: asked.words,
+      text: words ?? asked.words,
       ...(asked.said !== null && { said: asked.said }),
       ...(before && { before }),
       ...(!orgOff && { action: tryAgain }),

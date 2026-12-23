@@ -12,11 +12,20 @@ Download the build for your computer from the [Releases page](https://github.com
 - **Windows:** run the .exe installer.
 - **Linux:** install the .deb package on Ubuntu or Debian, or make the .AppImage executable.
 
-If macOS or Windows warns that a test build is not signed yet, or if Linux turns off the app's sandbox, see [Troubleshooting](troubleshooting.md).
+Test builds aren't signed yet, so macOS and Windows stop the first opening. [Troubleshooting](troubleshooting.md) says what to press, and what to do if Linux turns off the app's sandbox.
 
 ## 2. Connect your AI
 
 When IncarnaMind opens for the first time, pick what you work on under `What do you work on?` and click `Continue` (or click `Skip`). Next, `Your AI` lists the AI apps found on your computer, with the first one ticked. Make sure the one you use is ticked and click `Connect`. It can then read all your Documents and notes; what you ask and what it reads go to the AI model it uses. IncarnaMind then opens an example note so you can try it out right away.
+
+**No AI program on this computer yet?** Neither of these needs a command typed:
+
+- **With a paid Claude plan** (Pro, Max, Team or Enterprise), click `Install` beside Claude Code. IncarnaMind runs Anthropic's own installer, which needs no administrator rights, and your browser opens to sign in. The free Claude plan doesn't include Claude Code.
+- **With a ChatGPT plan,** install the [ChatGPT desktop app](https://learn.chatgpt.com/docs/app) and sign in there. Come back to IncarnaMind, tick it and click `Connect`. You then ask in ChatGPT's own window.
+
+Anthropic and OpenAI don't offer their services in every country. Where you can't use them, connect a program you can use, such as Qwen Code or Kimi Code, under `Another app…`. Those two are installed with a command.
+
+Or click `Set up later`. Without an AI you can add, read and search your files, write notes and record meetings. Asking and checking need one: click `Connect your AI` when you're ready.
 
 You can connect another AI, or let one read only some of your Folders, any time in `Settings` › `AI`. See [Connect your AI](connect-your-ai.md) for what a connection allows, and [docs/agents.md](agents.md) for each AI's own setup steps.
 

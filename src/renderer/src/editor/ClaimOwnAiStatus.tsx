@@ -2,11 +2,11 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import type { ClaimCheckFailure } from "../../../core/api";
 import { runnerName, useAskedAgent } from "../askedAgent";
 import { askAgent } from "../askYourAi";
-import { openClaudeCodeSignIn } from "../claudeCodeInstall";
 import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { type ClaudeCodeSignIn, useClaudeCodeSignIn } from "../useClaudeCodeSignIn";
 import { measureCardRoom, scrollsWhole } from "./claimCardRoom";
 import { setOwnAiClaimProblem, useOwnAiClaimProblems } from "./followClaimCheck";
 
@@ -116,6 +116,12 @@ export function ClaimOwnAiStatus({
   const t = useT();
   const problem = useOwnAiClaimProblems((state) => (mindId ? state.byMind[mindId] : undefined));
   const openSettings = useAppStore((state) => state.openSettings);
+  const signIn = useClaudeCodeSignIn(
+    mindId && problem
+      ? problem.problem === "signed-out" && problem.pairing.client === "claude-code"
+      : markReason === "signed-out" && (!markAgent || markAgent === "Claude Code"),
+    "claim-sign-in",
+  );
 
   useEffect(() => {
     if (!mindId) return;
@@ -137,26 +143,15 @@ export function ClaimOwnAiStatus({
       found: problem.versions?.found ?? "",
       lowest: problem.versions?.lowest ?? "",
     });
-    const signedOutClaude =
-      problem.problem === "signed-out" && problem.pairing.client === "claude-code";
     const openSettingsAction = SETTINGS_PROBLEMS.has(problem.problem);
     const byLinkOnly = BY_LINK_PROBLEMS.has(problem.problem);
     const byLink = byLinkOnly || problem.problem === "too-old";
     const showRetry = !openSettingsAction && !byLinkOnly;
     return (
       <div data-testid="claim-own-ai-problem" role="status" className="claim-card-problem">
-        <p>{text}</p>
+        <p>{signIn?.words ?? text}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {signedOutClaude && (
-            <button
-              type="button"
-              data-testid="claim-sign-in"
-              className={buttonStyle("primary", "sm")}
-              onClick={() => void openClaudeCodeSignIn()}
-            >
-              {t("noteAsk.signIn")}
-            </button>
-          )}
+          <SignInButton signIn={signIn} />
           {openSettingsAction && (
             <button
               type="button"
@@ -189,7 +184,7 @@ export function ClaimOwnAiStatus({
             <button
               type="button"
               data-testid="claim-own-ai-retry"
-              className={buttonStyle(signedOutClaude || byLink ? "secondary" : "primary", "sm")}
+              className={buttonStyle(signIn?.action || byLink ? "secondary" : "primary", "sm")}
               onClick={() => {
                 setOwnAiClaimProblem(mindId, null);
                 onRetry();
@@ -219,19 +214,27 @@ export function ClaimOwnAiStatus({
       </div>
     );
   }
-  if (markReason === "signed-out" && (!markAgent || markAgent === "Claude Code")) {
+  if (signIn) {
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          data-testid="claim-sign-in"
-          className={buttonStyle("primary", "sm")}
-          onClick={() => void openClaudeCodeSignIn()}
-        >
-          {t("noteAsk.signIn")}
-        </button>
+      <div role="status" className="flex flex-wrap items-center gap-2">
+        {signIn.words && <p>{signIn.words}</p>}
+        <SignInButton signIn={signIn} />
       </div>
     );
   }
   return null;
+}
+
+function SignInButton({ signIn }: { signIn: ClaudeCodeSignIn | null }) {
+  if (!signIn?.action) return null;
+  return (
+    <button
+      type="button"
+      data-testid={signIn.action.testId}
+      className={buttonStyle("primary", "sm")}
+      onClick={signIn.action.onClick}
+    >
+      {signIn.action.label}
+    </button>
+  );
 }

@@ -77,7 +77,7 @@ npm install && npm run dev
 | **Library** | Your files, read where they are: PDF, Word, PowerPoint, Excel and more. Ask them all at once, every page cited. |
 | **Folders** | Link your folders, or file Documents in Folders of your own. |
 | **Meet** | A live transcript made on your computer, help during the call, and notes that cite who said what. Your AI can find and cite a meeting too. |
-| **Write and analyse** | No agent? IncarnaMind's own assistant drafts, charts spreadsheets and asks many documents the same questions, every input cited. |
+| **Write and analyse** | Ask at the foot of a Note: your AI drafts there, charts your spreadsheets and works out figures from them, with its sources cited. With no AI connected you can still read, search, write and record. |
 | **Word** | Edit a Word file and export it as Word again: the parts you didn't touch stay exactly as they were, and your edits can go in as tracked changes. Or export a Note to Word with footnotes in eight citation styles. |
 
 <details>
