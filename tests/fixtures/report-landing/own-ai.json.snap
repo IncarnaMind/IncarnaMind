@@ -306,7 +306,8 @@
         "r0fdd7",
         "vwli7z",
         "rguoif"
-      ]
+      ],
+      "reads": 1
     },
     "ended": []
   },
@@ -829,7 +830,8 @@
       "unexamined": [],
       "unchecked": [
         "dralq5"
-      ]
+      ],
+      "reads": 1
     },
     "ended": []
   },
@@ -1446,7 +1448,8 @@
       "sentences": 6,
       "stop": null,
       "skipped": [],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     },
     "ended": []
   },
@@ -2031,7 +2034,8 @@
       "sentences": 6,
       "stop": null,
       "skipped": [],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     },
     "ended": [
       {

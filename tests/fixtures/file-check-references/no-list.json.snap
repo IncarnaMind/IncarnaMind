@@ -137,7 +137,8 @@
       "sentences": 7,
       "stop": null,
       "skipped": [],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     }
   }
 ]

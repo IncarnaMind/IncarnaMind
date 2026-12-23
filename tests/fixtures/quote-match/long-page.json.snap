@@ -458,7 +458,8 @@
         "12qg7ol",
         "1ikaug6",
         "q8z37v"
-      ]
+      ],
+      "reads": 1
     }
   },
   {
@@ -1058,7 +1059,8 @@
       "sentences": 5,
       "stop": null,
       "skipped": [],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     }
   },
   {
