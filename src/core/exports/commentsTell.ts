@@ -1,7 +1,7 @@
 import { shownDocumentName } from "../../shared/citations";
 import { citationLocation } from "../../shared/locations";
 import type { SourceDocument } from "../../shared/sources";
-import type { CitationAttributes, SentenceChecksExported } from "../api";
+import type { CitationAttributes, SentenceChecksExported, SourcesTold } from "../api";
 import { gateCitation, type WallGate } from "../checkRecord/wallGate";
 import type { Language } from "../language";
 import type { FailedSentence } from "../mindText";
@@ -79,11 +79,11 @@ export function nameTold(
 export function sourcesTold(
   commented: readonly FailedSentence[],
   language: Language,
-): Pick<SentenceChecksExported, "tells"> {
+): SourcesTold | null {
   const { failedSentence } = exportLabels(language);
   const telling = commented.filter(
     (each) => failedSentence(each) !== failedSentence(withoutSources(each)),
   );
-  if (telling.length === 0) return {};
-  return { tells: { names: [...new Set(telling.flatMap(({ names = [] }) => names))] } };
+  if (telling.length === 0) return null;
+  return { names: [...new Set(telling.flatMap(({ names = [] }) => names))] };
 }

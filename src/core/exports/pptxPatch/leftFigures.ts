@@ -6,7 +6,7 @@ import {
   mayHoldFigure,
   type PlaceText,
 } from "../packagePatch/leftFigures";
-import { descriptionsIn, drawnPlaces, titlePlaces } from "../packagePatch/leftPlaces";
+import { descriptionsIn, drawnPlaces, propertyPlaces } from "../packagePatch/leftPlaces";
 import { Deck, type DeckSlide, paragraphsOf } from "./deck";
 import { notesBody } from "./notes";
 
@@ -95,7 +95,7 @@ export async function leftInDeck(
   const deck = Deck.open(now);
   const corrected = new Set(changes.map((each) => each.slide));
   const texts: string[] = [];
-  const places = await titlePlaces(deck.pkg);
+  const places = await propertyPlaces(deck.pkg);
   for (const slide of await deck.slides()) {
     texts.push(...(await slideBodies(deck, slide)).flat());
     places.push(...(await placesOf(deck, slide, corrected.has(slide.part))));
