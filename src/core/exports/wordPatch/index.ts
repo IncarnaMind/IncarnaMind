@@ -556,8 +556,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       : rewordedParagraphs(importedByPlace, current, (node) => sourceOf(node)?.n ?? null);
   if (reworded) await rewordRepeatedTitles(writer, pkg.part, documentRelationships, reworded);
   await updateProperties(writer, reworded);
+  // Tracked or not: accepting the changes leaves a header as it is.
   const leftFigures =
-    reworded &&
+    text !== base.text &&
     (await leftFiguresOf(
       writer,
       pkg.part,

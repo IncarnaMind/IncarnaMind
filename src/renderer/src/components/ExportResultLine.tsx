@@ -329,6 +329,7 @@ function ResultBody({
             )}
             {result.leftFigures && (
               <ProblemLine role="status" testId="export-left-figures">
+                <AttentionDot />
                 {leftFiguresLine(result.leftFigures, t, language)}
               </ProblemLine>
             )}
@@ -391,6 +392,13 @@ function ResultBody({
   );
 }
 
+const AttentionDot = () => (
+  <span
+    aria-hidden="true"
+    className="mr-2 inline-block size-1.5 rounded-full bg-attention align-[2px]"
+  />
+);
+
 /**
  * The Documents whose reference records lack authors or a date, as one count and the way to fill
  * them in: "2 Documents lack authors or dates · Add details", which opens the first one's
@@ -409,10 +417,7 @@ function NeedsDetailsLine({ mindId, documentIds }: { mindId: string; documentIds
         onClick: () => revealNeedsDetails(mindId),
       }}
     >
-      <span
-        aria-hidden="true"
-        className="mr-2 inline-block size-1.5 rounded-full bg-attention align-[2px]"
-      />
+      <AttentionDot />
       {documentIds.length === 1
         ? t("export.needsDetails.line.one")
         : t("export.needsDetails.line.other", { count: documentIds.length })}

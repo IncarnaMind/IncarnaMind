@@ -138,7 +138,9 @@ describe.each(Object.entries(WORDS))("a corrected figure left in a Word file, %s
     ).toBeUndefined();
   });
 
-  test("isn't said while the edit is a tracked change, which leaves the old words in", async () => {
-    expect(await leftIn(withHeader(said(figure)), correct, true)).toBeUndefined();
+  test("is said of a file with the edit tracked, which accepting it leaves in the header", async () => {
+    const left = { figures: [figure], places: ["header"] };
+    expect(await leftIn(withHeader(said(figure)), correct, true)).toEqual(left);
+    expect(await leftIn(withHeader(said(now)), correct, true)).toBeUndefined();
   });
 });

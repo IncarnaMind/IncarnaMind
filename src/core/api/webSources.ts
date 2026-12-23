@@ -103,7 +103,7 @@ export interface WordExportReport {
   furnitureParts: string[];
   /** The User's edits since the import are in the file as tracked changes. */
   editsTracked?: true;
-  /** Absent for none, and while the User's edits are tracked changes, which leave the old words in. */
+  /** Absent for none. */
   leftFigures?: LeftFigures;
 }
 
