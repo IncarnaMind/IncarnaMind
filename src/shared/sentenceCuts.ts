@@ -61,8 +61,8 @@ function sideBySide(
 const isRecut = (each: SentenceSpan | Recut): each is Recut => "earlier" in each;
 
 /** The stretches of a text its sentences are cut differently in since #5013. */
-export const recutsOf = (text: string, figures: readonly number[] = []): Recut[] =>
-  sideBySide(sentenceSpans(text, figures), earlierSentenceSpans(text, figures)).filter(isRecut);
+export const recutsOf = (text: string): Recut[] =>
+  sideBySide(sentenceSpans(text), earlierSentenceSpans(text)).filter(isRecut);
 
 /** The sentences of a text, those of each stretch `keeps` names as they were cut before #5013. */
 export function sentenceSpansKeeping(

@@ -1,10 +1,7 @@
 /**
- * The window's side of the assistant's commands (#1421). With each Question it offers the
- * assistant its command list, as ⌘K offers it now: every command but those the assistant never
- * runs, those of the User's alone named so it can say where they are, each with what it acts on,
- * whether it deletes and whether it can be taken back. Asked to run one, it runs it as ⌘K does, on
- * what the assistant found, and says how it went; what it changed goes with the Answer's other
- * changes, as one Undo.
+ * The window's commands an assistant may run (#1421), as ⌘K offers them now: every command but those
+ * it never runs, those of the User's alone named so it can say where they are, each with what it
+ * acts on, whether it deletes and whether it can be taken back.
  */
 
 import { COMMAND_TARGETS, type CommandTarget, type OfferedCommand } from "../../shared/commands";

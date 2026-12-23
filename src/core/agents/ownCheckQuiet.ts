@@ -9,7 +9,7 @@ export const CHECK_QUIET_MS = 60_000;
  * AI service, and when something comes again: anything at all one of its runs sends counts. While a
  * run waits on one of our own Tools the program isn't the silent one.
  */
-export function createCheckQuiet(tell: (quiet: ProgramQuiet) => void, after = CHECK_QUIET_MS) {
+export function createCheckQuiet(tell: (quiet: ProgramQuiet) => void) {
   const waiting = new Map<number, Set<string>>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const unreached = new Set<number>();
@@ -27,7 +27,7 @@ export function createCheckQuiet(tell: (quiet: ProgramQuiet) => void, after = CH
       if ([...waiting.values()].some(({ size }) => size > 0)) return;
       quiet = true;
       say();
-    }, after);
+    }, CHECK_QUIET_MS);
   };
   const came = () => {
     arm();

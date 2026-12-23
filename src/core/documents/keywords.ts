@@ -166,23 +166,23 @@ function joinedTerms(terms: readonly string[]): string {
 
 /**
  * Bounds a pasted search query by distinct term count rather than position, so repeated
- * boilerplate collapses once and emojis stay whole (#4915). Past `maxTerms`, a question late in
+ * boilerplate collapses once and emojis stay whole (#4915). Past `MAX_TERMS`, a question late in
  * the request, or its end when it asks none, takes up to half of the terms; what stands between and
  * isn't a question isn't searched for (#4936).
  */
-export function boundClosestQuery(query: string, maxTerms = MAX_TERMS): string {
-  const { normalised, terms, cutoff } = scanTerms(query, maxTerms);
+export function boundClosestQuery(query: string): string {
+  const { normalised, terms, cutoff } = scanTerms(query, MAX_TERMS);
   if (terms.length === 0) return normalised.length <= MAX_BOUNDED_QUERY_CHARS ? query : "";
   if (cutoff === null) {
     return query.length <= MAX_BOUNDED_QUERY_CHARS ? query : joinedTerms(terms);
   }
-  const half = Math.floor(maxTerms / 2);
+  const half = Math.floor(MAX_TERMS / 2);
   const late = askedLate(query, terms, half);
   if (late === "") {
     return cutoff <= MAX_BOUNDED_QUERY_CHARS ? normalised.slice(0, cutoff) : joinedTerms(terms);
   }
   const end = boundedStart(late, half);
-  const start = boundedStart(query, maxTerms - end.terms.length);
+  const start = boundedStart(query, MAX_TERMS - end.terms.length);
   const bounded = `${start.text}\n${end.text}`;
   return bounded.length <= MAX_BOUNDED_QUERY_CHARS
     ? bounded

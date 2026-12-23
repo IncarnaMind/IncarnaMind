@@ -11,7 +11,7 @@ import type { ExportLabels } from "./labels";
 import { renderMarkdown } from "./markdown";
 import { citationSource } from "./markdownSources";
 import { noteChecks } from "./noteChecks";
-import { StyledNoteNumbers } from "./styledNoteNumbers";
+import { citationSubjectOf, StyledNoteNumbers } from "./styledNoteNumbers";
 
 /** Resolves a Citation's `CitedWork` with split-Transcript speaker/time placement (#138, #1381). */
 export function resolvedCitedWork(
@@ -69,35 +69,22 @@ export function createMarkdownFootnotes(
     return n;
   };
 
+  const sourceNote = (numbers: Map<string, number>, footnote: Footnote): number => {
+    const source = citationSource(footnote, labels, false);
+    const n = numbers.get(source) ?? push({ kind: "note", text: source });
+    numbers.set(source, n);
+    return n;
+  };
+
   return {
     note(entry) {
-      if (sourceNumbers && entry.kind === "citation") {
-        const source = citationSource(entry.footnote, labels, false);
-        const existing = sourceNumbers.get(source);
-        if (existing !== undefined) return existing;
-        const n = push({ kind: "note", text: source });
-        sourceNumbers.set(source, n);
-        return n;
-      }
+      if (sourceNumbers && entry.kind === "citation")
+        return sourceNote(sourceNumbers, entry.footnote);
       return push(entry);
     },
     citation(item, pending) {
-      if (sourceNumbers) {
-        const source = citationSource(item.footnote, labels, false);
-        const existing = sourceNumbers.get(source);
-        if (existing !== undefined) return existing;
-        const n = push({ kind: "note", text: source });
-        sourceNumbers.set(source, n);
-        return n;
-      }
-      const subject = {
-        documentId: item.work.documentId,
-        documentName: item.work.documentName ?? null,
-        contentHash: item.work.contentHash ?? null,
-        location: item.work.location,
-        unverified: item.footnote.unverified,
-        link: item.footnote.link ?? null,
-      };
+      if (sourceNumbers) return sourceNote(sourceNumbers, item.footnote);
+      const subject = citationSubjectOf(item);
       const shared = !pending && item.inserted === undefined && item.deleted === undefined;
       const key = shared ? footnoteSubjectKey(subject) : null;
       const numbered =
