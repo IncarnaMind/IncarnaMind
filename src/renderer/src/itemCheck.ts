@@ -187,7 +187,11 @@ export async function pressCheck(
   item: CheckItem,
   pairingId?: string,
   page?: CanvasPageText,
-  { allDocuments = false, again = false }: { allDocuments?: boolean; again?: boolean } = {},
+  {
+    allDocuments = false,
+    again = false,
+    added = false,
+  }: { allDocuments?: boolean; again?: boolean; added?: boolean } = {},
 ): Promise<boolean> {
   const key = itemKey(item);
   const startHash = currentHashOf(item);
@@ -203,6 +207,7 @@ export async function pressCheck(
       ...(page && { page }),
       ...(allDocuments && { allDocuments: true }),
       ...(again && { again: true }),
+      ...(added && { added: true }),
     });
     checkedHash = start.contentHash ?? startHash;
     if (runs && start.kind !== "refused") {

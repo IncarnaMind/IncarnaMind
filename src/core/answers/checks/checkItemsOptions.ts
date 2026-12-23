@@ -19,6 +19,8 @@ export interface CheckMarks {
   at: string | null;
   /** No check read it all, and sentences still wait (#4995). */
   partly: boolean;
+  /** Out of date since, and not in `look`. */
+  outdated: number;
 }
 
 export interface CheckItemsOptions {
@@ -43,6 +45,8 @@ export interface CheckItemsOptions {
     stop: AbortSignal,
     keep: boolean,
   ): Promise<FileCheckResult>;
+  /** Says which results a press on a target asks for again though they stand. */
+  askAgainForAdded(targetId: string, added: boolean): void;
   /** Whether no model is set up in IncarnaMind, so the User's own AI checks. */
   noModelSetUp(): Promise<boolean>;
   cancel(requestId: string): void;

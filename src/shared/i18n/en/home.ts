@@ -14,6 +14,8 @@ export const messages = {
   "home.paste": "Or paste text to check it.",
   "home.newMind.more": "More ways to start",
   "home.next.check": "Check “{mind}”",
+  "home.next.checkAgain": "Check {count} sentences in “{mind}” again",
+  "home.next.checkAgain.one": "Check 1 sentence in “{mind}” again",
   "home.next.command": "Do the next step on Home",
   "home.next.export": "Export “{mind}” to Word",
   "home.next.exported": "Open the Word file",

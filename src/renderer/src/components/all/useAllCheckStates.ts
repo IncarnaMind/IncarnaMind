@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CheckItem, CheckItemState } from "../../../../core/api";
 import { type AllItem, checkItemOf } from "../../allItems";
 import { core } from "../../core";
+import { useDocumentVersions } from "../../documentVersions";
 import { useAppStore } from "../../store";
 
 const READ_AGAIN_MS = 150;
@@ -21,6 +22,7 @@ const sameState = (a: CheckItemState | undefined, b: CheckItemState): boolean =>
   a.total === b.total &&
   a.look === b.look &&
   a.partly === b.partly &&
+  a.outdated === b.outdated &&
   a.targetId === b.targetId;
 
 const itemSignature = (key: string, check: CheckItem): string => {
@@ -44,6 +46,7 @@ export function useAllCheckStates(drawn: readonly AllItem[]): ReadonlyMap<string
     return check ? [{ key: each.key, check }] : [];
   });
   const signature = entries.map(({ key, check }) => itemSignature(key, check)).join("|");
+  const versions = useDocumentVersions();
   const latest = useRef(entries);
   latest.current = entries;
   const mounted = useRef(true);
@@ -57,6 +60,7 @@ export function useAllCheckStates(drawn: readonly AllItem[]): ReadonlyMap<string
     };
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again once a Document its results may rest on has another version
   useEffect(() => {
     if (signature === "") return;
     const batch = latest.current;
@@ -125,7 +129,7 @@ export function useAllCheckStates(drawn: readonly AllItem[]): ReadonlyMap<string
       clearTimeout(timer);
       for (const off of offs) off();
     };
-  }, [signature]);
+  }, [signature, versions]);
 
   return states;
 }

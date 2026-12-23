@@ -117,6 +117,7 @@ import {
 } from "./files";
 import { isHeifPicture } from "./formats/images";
 import { isPackageKind, packageSizeError } from "./formats/zip";
+import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary, type LibraryHooks } from "./library";
@@ -155,6 +156,7 @@ import {
 } from "./processing";
 import { createProcessor } from "./processor";
 import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
+import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
@@ -1443,7 +1445,7 @@ export function createDocuments(options: DocumentsOptions) {
       }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
       if (!staged && !restoredQuoted) deletePages(db, version, at);
-      if (!restoredQuoted) textCopies.forget(version);
+      if (!restoredQuoted && result.outcome !== "ready") textCopies.forget(version);
       let status: DocumentStatus;
       if (result.outcome === "ready") {
         if (restoredQuoted && reviveVersionPassages(db, version, at)) {
@@ -1454,7 +1456,9 @@ export function createDocuments(options: DocumentsOptions) {
         if (!staged && !restoredQuoted) {
           insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
         }
-        if (!restoredQuoted) textCopies.record(version, result.pages, result.shingles);
+        if (!restoredQuoted) {
+          textCopies.record(version, result.pages, result.shingles, result.readDigest);
+        }
         stillReading.stored(job.documentId, result.contentHash, result.pages);
         // Searchable now, by its words: while embeddings are off, that is all there is to do.
         status = unchanged
@@ -1496,6 +1500,7 @@ export function createDocuments(options: DocumentsOptions) {
            unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?,
            embedding_model = ?, embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
            embedding_model_b = ?, embedding_dimensions_b = CASE WHEN ? THEN embedding_dimensions_b END,
+           version_since = CASE WHEN content_hash = ? OR ? THEN version_since ELSE ? END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
            title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
          WHERE id = ?`,
@@ -1514,6 +1519,9 @@ export function createDocuments(options: DocumentsOptions) {
           unchanged ? 1 : 0,
           nextModel1,
           unchanged ? 1 : 0,
+          result.contentHash,
+          readAlikeOf(db, row.id, result.contentHash).includes(row.content_hash) ? 1 : 0,
+          at,
           result.contentHash,
           result.size,
           result.creationDate,
@@ -3022,30 +3030,12 @@ export function createDocuments(options: DocumentsOptions) {
       leftOut: readonly string[],
     ) => othersHoldTerms(db, text, except, documentIds, leftOut),
 
-    /**
-     * The live Documents with Passages to search (of all of them, or only of these) that
-     * joined after `since` (ISO 8601, UTC): added then, or, with `folderId`, filed into that
-     * Folder then. `joinedAt` says when.
-     */
-    searchableJoinedAfter(
+    /** See `joinedAfter`: of the live Documents with Passages to search, all or only these. */
+    searchableJoinedAfter: (
       documentIds: readonly string[] | undefined,
       since: string,
       folderId: string | null,
-    ): { id: string; joinedAt: string }[] {
-      const { where, params } = searchable(documentIds);
-      return db
-        .all<{ id: string; joined_at: string }>(
-          `SELECT id, joined_at FROM (
-             SELECT d.id, MAX(d.created_at, COALESCE((
-               SELECT COALESCE(a.filed_at, a.created_at) FROM document_groups a
-               WHERE a.document_id = d.id AND a.group_id = ? AND a.deleted_at IS NULL
-             ), d.created_at)) AS joined_at
-             FROM documents d WHERE ${where}
-           ) WHERE joined_at > ?`,
-          [folderId, ...params, since],
-        )
-        .map((row) => ({ id: row.id, joinedAt: row.joined_at }));
-    },
+    ) => joinedAfter(db, searchable(documentIds), since, folderId),
 
     /**
      * How many live Documents have Passages to search (of all of them, or only

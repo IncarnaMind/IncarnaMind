@@ -10,6 +10,7 @@
  * Changes still waiting don't count: the words and Citations they would add
  * aren't the Mind's yet.
  */
+
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
 import {
@@ -37,15 +38,11 @@ import {
   type KeptMark,
   keptOn,
 } from "../../../shared/claimChecks";
+import { emptyHealth } from "../../../shared/emptyHealth";
 import { readTableBinding } from "../../../shared/figureRuns";
 import { isLeftOut } from "../../../shared/mailThread";
 import { isSkippedLine, sentenceKey } from "../../../shared/mindCheck";
-import {
-  countSentence,
-  countTable,
-  emptyHealth,
-  type NoteHealth,
-} from "../../../shared/noteHealth";
+import { countSentence, countTable, type NoteHealth } from "../../../shared/noteHealth";
 import { isLabelAlone } from "../../../shared/rowResults";
 import { onlyNamesItsTable } from "../../../shared/sentences";
 import { withRecuts } from "../../../shared/skippedRecuts";

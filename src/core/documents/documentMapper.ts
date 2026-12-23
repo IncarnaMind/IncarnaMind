@@ -15,6 +15,7 @@ import { isPlaceholderDate } from "./creationDate";
 import { fileCreatedAt, parseFileProperties } from "./fileProperties";
 import { tooLargeLimit } from "./formats/errors";
 import { parseStoredAliases } from "./obsidianVault";
+import { readAlikeOf } from "./readAlike";
 import { fileSizeLimit } from "./readFreshness";
 import { type DocumentSideTables, loadDocumentSides } from "./sideTables";
 import { webPageInfo } from "./web/store";
@@ -132,12 +133,16 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
     const failed = status === "failed";
     const stillReading = deps.stillReadingOf(row);
     const obsidianVault = row.kind === "markdown" && row.vault_root !== null;
+    const readAlike = sides
+      ? (sides.readAlike.get(row.id) ?? [])
+      : readAlikeOf(db, row.id, row.content_hash);
     const aliases = obsidianVault ? parseStoredAliases(row.aliases) : [];
     return {
       id: row.id,
       name: row.name,
       kind: row.kind as DocumentKind,
       contentHash: row.content_hash,
+      ...(readAlike.length > 0 && { readAlike }),
       path: row.path,
       fileStatus: row.file_status as DocumentFileStatus,
       keptByApp: row.source_kind === "data-folder",

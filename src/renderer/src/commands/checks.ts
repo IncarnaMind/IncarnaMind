@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { verificationOf } from "../../../shared/verification";
-import { documentsAdded, useAddedDocuments } from "../addedDocuments";
+import { useAddedDocuments } from "../addedDocuments";
 import { noModel } from "../askYourAi";
 import {
   checkSentences,
@@ -84,7 +84,7 @@ function withAdded(): string | null {
   const note = noteHandle.current;
   if (!note || note.editor.isDestroyed || useChecks.getState().running[note.mindId]) return null;
   const added = useAddedDocuments.getState().byMind[note.mindId];
-  return documentsAdded(added).length > 0 ? note.mindId : null;
+  return Object.keys(added ?? {}).length > 0 ? note.mindId : null;
 }
 
 function withClaim(find: (editor: Editor) => ShownClaim | null) {

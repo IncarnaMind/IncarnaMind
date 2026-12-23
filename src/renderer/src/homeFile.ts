@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { CheckItemState, Document } from "../../core/api";
 import { addedDraft } from "./addedDraft";
 import { core } from "./core";
+import { useDocumentVersions } from "./documentVersions";
 import type { HomeFile } from "./homeNextStep";
 import { useJustAdded } from "./justAdded";
 import { useLastChecked, waitingFile } from "./lastChecked";
@@ -47,8 +48,11 @@ export function useFileToCheck(): HomeFile | null {
   const [state, setState] = useState<CheckItemState | null>(null);
   const documentId = file?.id ?? null;
   const contentHash = file?.contentHash ?? null;
+  const versions = useDocumentVersions();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another file's state is never this one's
+  useEffect(() => setState(null), [documentId, contentHash]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again once a Document its results may rest on has another version
   useEffect(() => {
-    setState(null);
     if (documentId === null || contentHash === null) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -73,7 +77,7 @@ export function useFileToCheck(): HomeFile | null {
       clearTimeout(timer);
       off();
     };
-  }, [documentId, contentHash]);
+  }, [documentId, contentHash, versions]);
   if (!file || !state) return null;
   const at = [
     file.createdAt,

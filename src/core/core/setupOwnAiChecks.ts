@@ -177,6 +177,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     checkTarget: holdWhileChecked(fileChecks, events.on, (request, signal, keep) =>
       withWholeTableRelease(() => checks.checkTarget(request, { signal, keep })),
     ),
+    askAgainForAdded: (targetId, added) => checks.askAgainForAdded(targetId, added),
     noModelSetUp: noModelForChecks,
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),

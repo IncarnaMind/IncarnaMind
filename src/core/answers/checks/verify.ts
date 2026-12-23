@@ -74,6 +74,7 @@ import { cellName } from "../../workbooks/parse";
 import { WorkbookEngine } from "../../workbooks/recalculate";
 import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
+import type { AskedAgain } from "./askedAgain";
 import { carryChecks } from "./carryChecks";
 import { checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
@@ -187,6 +188,8 @@ export interface VerifyOptions extends CheckRuns, VerifyUnitsOptions, FileShapes
   prepareUnasked(choice: ChatModelChoice | null): Promise<PreparedChatModel | NotAskedReason>;
   /** Each live Document's current version, by id: what a kept result is compared with. */
   documentVersions(): ReadonlyMap<string, string>;
+  /** The results this press asks for again though they stand. */
+  askedAgain: Pick<AskedAgain, "has">;
   /** The Library's lists on this Note's side of the Folder walls (#2525). */
   libraryLists?(mindId: string | null): LibraryLists;
   mindFolder(mindId: string): string | null;
@@ -569,6 +572,7 @@ export function createVerify(options: VerifyOptions) {
                 mark.from < sentence.to &&
                 mark.to > sentence.from &&
                 mark.check.text === sentence.text &&
+                !options.askedAgain.has(mark.check.id) &&
                 checkedSentence({
                   text: sentence.text,
                   hasFigures: (sentence.figures?.length ?? 0) > 0,

@@ -1,7 +1,9 @@
 import { translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
+import { readAlikeEntries } from "../../shared/readAlike";
 import type { AgentReach } from "../agents/workings";
 import type { DocumentKind, LibrarySource, Mind } from "../api";
+import { readAlikeOfAll } from "../documents/readAlike";
 import { documentDataStamp } from "../documents/searchCatalog";
 import type { Language } from "../language";
 import type { Database } from "../storage";
@@ -95,10 +97,17 @@ export function createLibraryListsCache(
     const stamp = documentDataStamp(db);
     if (cachedVersions?.stamp === stamp) return cachedVersions.versions;
     const versions = new Map<string, string>();
+    const alike = readAlikeOfAll(db);
     for (const row of db.all<{ id: string; content_hash: string }>(
       "SELECT id, content_hash FROM documents WHERE deleted_at IS NULL",
     )) {
       versions.set(row.id, row.content_hash);
+      for (const [key, now] of readAlikeEntries({
+        id: row.id,
+        contentHash: row.content_hash,
+        readAlike: alike.get(row.id),
+      }))
+        versions.set(key, now);
     }
     cachedVersions = { stamp, versions };
     return versions;

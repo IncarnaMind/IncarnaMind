@@ -62,9 +62,10 @@ import {
   SETTLE_AT_MOST_MS,
   SETTLE_MS,
 } from "./checkCardHold";
-import { cardStageOf, checkAgainOffer, wholeCheckStands } from "./checkCardStage";
+import { askedAgain, cardStageOf, checkAgainOffer, wholeCheckStands } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
 import { EveryResultSwitch } from "./EveryResultSwitch";
+import { checkAgainWords } from "./HealthCardBody";
 import { MindCheckAsk, MindUnchanged, useRunningCheck } from "./MindCheckLine";
 import { HealthCard, useHealth } from "./NoteHealth";
 import { Popover } from "./Popover";
@@ -238,7 +239,13 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   // A question, a problem's line or the User's own AI's line holds the next step instead.
   const again =
     !shownAsked && !problem && state !== null
-      ? checkAgainOffer(stage, view.kind === "check", state.notChecked, checkedAll)
+      ? checkAgainOffer(
+          stage,
+          view.kind === "check",
+          state.notChecked,
+          checkedAll,
+          askedAgain(state),
+        )
       : null;
   const checkNote = () =>
     void (verification
@@ -317,9 +324,10 @@ export function CheckActions({
   planned: Planned | null;
   /**
    * What the quiet press checks once the Note was checked: null, nothing offered; 0, whatever
-   * changed; "rest", what the check left; else the sentences new or edited since.
+   * changed; "rest", what the check left; `again`, those with some out of date among them; else
+   * the sentences new or edited since.
    */
-  again: number | "rest" | null;
+  again: number | "rest" | { again: number } | null;
   onCheckAgain?: () => void;
 }) {
   const t = useT();
@@ -424,9 +432,11 @@ export function CheckActions({
                 ? t("claim.checkAgain")
                 : offer === "rest"
                   ? t("steps.check.checkTheRest")
-                  : t(offer === 1 ? "checks.checkNew.one" : "checks.checkNew", {
-                      count: new Intl.NumberFormat(language).format(offer),
-                    })}
+                  : typeof offer === "object"
+                    ? checkAgainWords(offer.again, t, language)
+                    : t(offer === 1 ? "checks.checkNew.one" : "checks.checkNew", {
+                        count: new Intl.NumberFormat(language).format(offer),
+                      })}
             </button>
           )}
         </div>

@@ -74,6 +74,7 @@ export interface CoreLate {
   ) => Omit<HandedMarks, "needLook" | "left"> & {
     needLook: (FoundClaim & { checkId: string })[];
     supportedIds: string[];
+    outdated: { all: number; look: number };
   };
   isExampleDocument: (documentId: string) => boolean;
   isLive: (meeting: Meeting) => boolean;

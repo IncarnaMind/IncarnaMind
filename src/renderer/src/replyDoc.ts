@@ -23,6 +23,7 @@ import { citationState, type LiveDocument } from "../../shared/citations";
 import type { KeptMark, NoteFooting } from "../../shared/claimChecks";
 import { withoutTitles } from "../../shared/deckTitles";
 import { readMindCheck } from "../../shared/mindCheck";
+import { versionsNow } from "../../shared/readAlike";
 import { replyBlocks } from "../../shared/replyBlocks";
 import { unreadPages, type Verification } from "../../shared/verification";
 import { wholeCheckStands } from "./editor/checkCardStage";
@@ -187,10 +188,7 @@ export function evaluateCheck(
     omitted?: readonly KeptMark[];
   },
 ): ReplyCheckEvaluation {
-  const versions =
-    documents === null
-      ? null
-      : new Map(documents.map((document) => [document.id, document.contentHash]));
+  const versions = documents === null ? null : versionsNow(documents);
   const { claims, kept } = claimsOf(parsed.root, {
     footing: NO_FOOTING,
     versions,

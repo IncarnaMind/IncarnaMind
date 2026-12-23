@@ -58,6 +58,7 @@ import {
   readLibraryVersion,
 } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { citesProperty, type Quoted, quotedReadsOtherwise, readsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
@@ -755,13 +756,14 @@ export function restsOn(check: ClaimCheckAttributes): (CitationAttributes | Cita
  */
 function staleVersions(
   versions: ClaimCheckBasis["versions"],
-  relied: () => readonly { documentId: string | null }[],
+  relied: () => readonly (Quoted & { documentId: string | null })[],
   now: Pick<ClaimCheckNow, "versions" | "reach">,
   fromAnswer: boolean,
   grantLibrary = false,
 ): RecheckReason | null {
   if (!now.versions) return null;
-  const restsOnIds = new Set(relied().map((each) => each.documentId));
+  const sources = relied();
+  const restsOnIds = new Set(sources.map((each) => each.documentId));
   const useGrantLibrary =
     now.reach != null &&
     grantLibrary &&
@@ -789,8 +791,10 @@ function staleVersions(
     // A carried check relied on every Citation its Answer judged, not only the one that decided.
     if (current === undefined && (restsOnIds.has(version.documentId) || fromAnswer))
       return "document-removed";
-    if (current !== undefined && current !== version.contentHash) return "new-version";
+    if (readsOtherwise(now.versions, version.documentId, version.contentHash)) return "new-version";
   }
+  if (sources.some((each) => citesProperty(each) && quotedReadsOtherwise(now.versions, each)))
+    return "new-version";
   return null;
 }
 
@@ -1200,7 +1204,7 @@ export function analysisFigureShown(
     const current = figure.versions?.get(citation.documentId);
     if (figure.versions && current === undefined)
       return { state: "needs-recheck", why: "document-removed" };
-    if (current !== undefined && citation.contentHash !== null && current !== citation.contentHash)
+    if (quotedReadsOtherwise(figure.versions, citation))
       return { state: "needs-recheck", why: "new-version" };
   }
   if (shown.state === "needs-recheck" || shown.state === "checking") return shown;
@@ -1267,28 +1271,6 @@ export function figureCheckShown(
     ? { state: "unsupported" }
     : shown;
 }
-
-/**
- * Whether Documents added to its scope since could change a check (#993): one
- * found unsupported or not checked. A supported or contradicted one already
- * has its evidence, as have one whose ✓ waits on the Passage it found becoming
- * a Citation and one beside the assistant's own conclusion (#3019), unless an
- * absence read whole backs it, which a new Document can still disprove;
- * contradiction watch makes its own checks again, and a whole read covered
- * only the User's pick.
- */
-export const addedCouldChange = (check: ClaimCheckAttributes, shown: ClaimCheckShown): boolean =>
-  check.action !== "contradiction-watch" &&
-  check.action !== "check-against-document" &&
-  check.checkedAt !== "" &&
-  (shown.state === "unsupported" ||
-    (shown.state === "not-checked" &&
-      shown.reason !== "found-elsewhere" &&
-      shown.reason !== "assistant-conclusion" &&
-      shown.reason !== "library-unsettled") ||
-    ((shown.state === "supported" ||
-      (shown.state === "not-checked" && shown.reason === "assistant-conclusion")) &&
-      (check.readDocuments?.length ?? 0) > 0));
 
 /**
  * A sentence as every surface counts it (#1909): a claim no check covers now
