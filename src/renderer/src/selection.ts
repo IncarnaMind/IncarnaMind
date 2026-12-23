@@ -196,19 +196,20 @@ export function usePruneSelection(): void {
   }, [documents, minds, folders]);
 }
 
-/** Lets go of what a surface no longer lists once it shows another `place`, such as another Folder. */
+/** Lets go of what a surface no longer lists once what `narrowed` holds changes: another Folder, search or filter. */
 export function useSelectionWithin(
   surface: SelectSurface,
   shown: readonly { ref: ObjectRef }[],
-  place: unknown,
+  narrowed: readonly unknown[],
 ): void {
-  const at = useRef(place);
+  const at = useRef(narrowed);
   useEffect(() => {
-    if (at.current === place) return;
-    at.current = place;
+    const before = at.current;
+    if (narrowed.every((each, index) => each === before[index])) return;
+    at.current = narrowed;
     const state = useSelection.getState();
     if (state.surface !== surface || state.items.length === 0) return;
     const listed = new Set(shown.map((each) => refKey(each.ref)));
     state.keepOnly((ref) => listed.has(refKey(ref)));
-  }, [surface, shown, place]);
+  }, [surface, shown, narrowed]);
 }

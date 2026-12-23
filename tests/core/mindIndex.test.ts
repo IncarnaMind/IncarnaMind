@@ -132,6 +132,27 @@ describe("searching inside Minds", () => {
     expect(marked(found[0] as DocumentTextMatch)).toEqual(["notice period"]);
   });
 
+  // protects=a long sentence pasted into Search is marked where it stands (#5078); fails_when=one longer than the excerpt is found with nothing marked, or its Document drops to the word matches.
+  test("a sentence longer than the excerpt is marked as far as it shows", async () => {
+    const core = startCore(await createTempDataFolder());
+    const sentence =
+      "the tenant gives notice in writing at least ninety days before the end of the lease and hands back every key of the building to the landlord or to the person the landlord has named";
+    const text = `Under this contract of tenancy ${sentence}.`;
+    await mindWith(core, [note(text)]);
+    const sources = await createSourceFolder();
+    await addAndProcess(core, [await writeSourceFile(sources, "Lease.md", `${text}\n`)]);
+
+    const [inNote] = await core.searchMinds(sentence);
+    const [inFile] = await core.searchDocumentText(sentence);
+    for (const found of [inNote, inFile]) {
+      const [only, ...others] = found?.highlights ?? [];
+      expect(others).toEqual([]);
+      const shown = found?.excerpt.slice(only?.start, only?.end) ?? "";
+      expect(shown.length).toBeGreaterThan(100);
+      expect(sentence.startsWith(shown)).toBe(true);
+    }
+  });
+
   test("words just typed are found at once, and words taken out are not", async () => {
     const core = startCore(await createTempDataFolder());
     const [id, client] = await mindWith(core, [note("Tides in Bergen")]);
