@@ -1,6 +1,6 @@
 import { closeWorkerThread } from "../../workerClose";
-import type { PicturesRequest, PicturesResponse } from "./worker";
-import startPictureWorker from "./worker?nodeWorker";
+import type { PicturesRequest, PicturesResponse } from "./filePicturesWorker";
+import startPictureWorker from "./filePicturesWorker?nodeWorker";
 
 /** As the reading worker's (see ../readingWorker): past it the worker alone stops. */
 const WORKER_MEMORY_MB = 2048;
