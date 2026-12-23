@@ -42,6 +42,7 @@ export const messages = {
     "This record lists what IncarnaMind checked and how. “Quote found” means the quoted words are on that page; it doesn’t mean they support the sentence.",
   "checkRecord.origin.ai": "AI text",
   "checkRecord.origin.other": "Someone else’s text",
+  "checkRecord.readsTheSame": "the file reads the same now, SHA-256",
   "checkRecord.result.kept": "{result}, kept by you",
   "checkRecord.origin.user": "Your text",
   "checkRecord.person": "{name} · {time}",

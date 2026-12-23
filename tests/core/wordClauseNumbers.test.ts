@@ -4,10 +4,11 @@
  */
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { type Core, DATABASE_FILE, type Document } from "../../src/core";
+import { type CheckItem, type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { withoutListNumbers } from "../../src/shared/listNumbers";
+import { countsOf } from "../helpers/checkedFiles";
 import { checkingModel, type Plan } from "../helpers/checks";
 import { checkedResult } from "../helpers/citations";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
@@ -58,6 +59,7 @@ function withoutNumbers(dataDir: string): void {
 function readBefore(dataDir: string): void {
   const db = openDatabase(join(dataDir, DATABASE_FILE));
   db.run("UPDATE documents SET processing_version = ?", [BEFORE]);
+  db.run("UPDATE text_fingerprints SET read_digest = NULL");
   db.close();
 }
 
@@ -261,6 +263,14 @@ describe.each(CASES)("a Library read before the numbers were ($language)", (each
     await client.settled();
     const noteBefore = claimSpans(readMind(client), null).map((span) => span.check);
     expect(noteBefore).toMatchObject([{ state: "supported" }]);
+    const items = [
+      { kind: "file", documentId: report.id },
+      { kind: "note", mindId: mind.id },
+    ] as const satisfies CheckItem[];
+    const rows = await old.checkStates(items);
+    expect(rows).toMatchObject([{ kind: "checked" }, { kind: "checked" }]);
+    const checkedFile = await connectToFileCheck(old, report.id);
+    const countsBefore = await countsOf(old, checkedFile, checkedFile.targetId, "");
     old.close();
     readBefore(dataDir);
     const asked = calls.length;
@@ -311,6 +321,10 @@ describe.each(CASES)("a Library read before the numbers were ($language)", (each
     expect(claimSpans(readMind(file), null)).toMatchObject([
       { sentence: { text: each.claim }, check: { state: "supported" } },
     ]);
+    expect(await core.checkStates(items)).toEqual(rows);
+    expect(await countsOf(core, file, file.targetId, "")).toEqual(countsBefore);
+    expect(await core.documentsAddedSinceChecks(mind.id)).toEqual([]);
+    expect(await core.documentsAddedSinceChecks(file.targetId)).toEqual([]);
     expect(calls.length).toBe(asked);
     core.close();
   });

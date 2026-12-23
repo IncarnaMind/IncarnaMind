@@ -11,6 +11,7 @@
 import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
 import type { PagePicture } from "../../adapters";
 import type { PdfJs } from "../pdfjs";
+import { type RedInk, redInkOf } from "./inkedWords";
 
 /**
  * Fewer characters than this on an A4 page is too little text; a smaller page needs fewer, in
@@ -225,11 +226,26 @@ export interface CanvasFactory {
   destroy(surface: { canvas: Canvas }): void;
 }
 
+/** A picture as the model reads it, and what red ink it has, if any (see ./redInk). */
+export interface ReadingPicture {
+  picture: PagePicture;
+  redInk: RedInk | null;
+}
+
+export function readingPicture(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+): ReadingPicture {
+  const picture = { width, height, pixels: greys(data) };
+  return { picture, redInk: redInkOf(data, picture) };
+}
+
 /** A page drawn as it shows, turned as the PDF says, in shades of grey, for reading. */
 export async function pagePicture(
   page: PDFPageProxy,
   factory: CanvasFactory,
-): Promise<PagePicture> {
+): Promise<ReadingPicture> {
   const natural = page.getViewport({ scale: 1 });
   const scale = Math.min(
     READING_DPI / 72,
@@ -244,13 +260,13 @@ export async function pagePicture(
     const context = surface.canvas.getContext("2d");
     if (!context) throw new Error("The page couldn't be drawn.");
     const { data } = context.getImageData(0, 0, width, height);
-    return { width, height, pixels: greys(data) };
+    return readingPicture(data, width, height);
   } finally {
     factory.destroy(surface);
   }
 }
 
-export function greys(data: Uint8ClampedArray): Uint8Array {
+function greys(data: Uint8ClampedArray): Uint8Array {
   const pixels = new Uint8Array(data.length / 4);
   for (let index = 0; index < pixels.length; index++) {
     pixels[index] = Math.round(

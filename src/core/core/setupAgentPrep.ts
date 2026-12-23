@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { foundElsewhere } from "../../shared/claimChecks";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { mindScopeOf } from "../../shared/mindScope";
+import { isOutOfDate, outOfDateLook } from "../../shared/outOfDate";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { verificationOf } from "../../shared/verification";
 import type { HandedMarks } from "../agentFiles/handOver";
@@ -75,6 +76,7 @@ export function setupAgentPrep(ctx: Stage29) {
   ): Omit<HandedMarks, "needLook" | "left"> & {
     needLook: (FoundClaim & { checkId: string })[];
     supportedIds: string[];
+    outdated: { all: number; look: number };
   } {
     const say = (key: MessageKey, params?: MessageParams) =>
       translate(settings.get().language, key, params);
@@ -112,6 +114,7 @@ export function setupAgentPrep(ctx: Stage29) {
       let checking = 0;
       let judged = 0;
       const stale: string[] = [];
+      const outdated = { all: 0, look: 0 };
       const needLook: (FoundClaim & { checkId: string })[] = [];
       for (const marked of checkedSentences(fragment)) {
         const { element, sentence } = marked;
@@ -124,6 +127,8 @@ export function setupAgentPrep(ctx: Stage29) {
         judged++;
         // Not counted: a check makes it again, and told as not checked if none can.
         if (shown.state === "needs-recheck") stale.push(check.id);
+        if (isOutOfDate(shown)) outdated.all++;
+        if (outOfDateLook(shown, check)) outdated.look++;
         // The writer's own view, and what the User keeps as theirs: the check doesn't rule on it.
         if (shown.state === "own-view" || shown.state === "kept") continue;
         if (shown.state === "supported" || foundElsewhere({ shown, check })) {
@@ -170,6 +175,7 @@ export function setupAgentPrep(ctx: Stage29) {
         supportedIds,
         checking,
         stale,
+        outdated,
         judged,
         needLook,
         formulas: workbook

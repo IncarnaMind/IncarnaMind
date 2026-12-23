@@ -62,7 +62,10 @@ export function useSettledTarget(target: ViewerTarget): ViewerTarget {
     !file.marks.some(
       (mark) =>
         wordsOf(mark) === opened.line &&
-        (mark.state === "look" || mark.state === "contradicted" || mark.state === "checking"),
+        (mark.state === "look" ||
+          mark.state === "contradicted" ||
+          mark.state === "checking" ||
+          mark.state === "recheck"),
     );
   return useMemo(
     () =>

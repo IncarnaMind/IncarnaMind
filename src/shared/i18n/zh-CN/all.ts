@@ -6,6 +6,8 @@ export const messages = {
   "all.check.checking": "正在核对 {done}/{total}",
   "all.check.checking.uncounted": "正在核对…",
   "all.check.look": "{count} 处需要看",
+  "all.check.outdated": "{count} 处待重新核对",
+  "all.check.outdated.one": "1 处待重新核对",
   "all.column.check": "核对",
   "all.column.folder": "文件夹",
   "all.column.name": "名称",

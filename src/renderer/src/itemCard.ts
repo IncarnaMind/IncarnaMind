@@ -58,7 +58,7 @@ function isWatching(item: CheckedItem): boolean {
 export async function pressCheckFrom(
   item: CheckedItem,
   page?: CanvasPageText,
-  { pairingId, ...options }: { again?: boolean; pairingId?: string } = {},
+  { pairingId, ...options }: { again?: boolean; added?: boolean; pairingId?: string } = {},
 ): Promise<void> {
   if (item.kind === "file") {
     const at = new Date().toISOString();

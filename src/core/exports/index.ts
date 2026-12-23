@@ -40,6 +40,7 @@ import { missingNumberWords } from "../../shared/missingNumbers";
 import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { pendingProposals, proposalRequestOf } from "../../shared/proposals";
+import { versionsNow } from "../../shared/readAlike";
 import type { ScopeKind } from "../../shared/searchScope";
 import { sentWords } from "../../shared/sentWords";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
@@ -1266,7 +1267,7 @@ function checkedLines(
   const marks = fragment.doc ? signOffsOf(fragment.doc) : [];
   if (!marks.some(({ target }) => target.kind === "citation")) return () => [];
   const sentences = citationSentences(fragment);
-  const versions = new Map(documents.map((document) => [document.id, document.contentHash]));
+  const versions = versionsNow(documents);
   const t: Translate = (key, params) => translate(language, key, params);
   return (attributes) => {
     if (typeof attributes.id !== "string") return [];

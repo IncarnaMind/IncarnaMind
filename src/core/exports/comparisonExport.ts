@@ -7,6 +7,7 @@ import { deflateRawSync } from "node:zlib";
 import { citationState, citedLocation, citedName, shownDocumentName } from "../../shared/citations";
 import { comparisonQuestionsOf, comparisonTitleOf } from "../../shared/comparisons";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
+import { versionsNow } from "../../shared/readAlike";
 import { readableQuoteText } from "../../shared/readableQuote";
 import { sentWords } from "../../shared/sentWords";
 import { comparisonCellContent, comparisonCellMarksNow, signOffsOf } from "../../shared/signOffs";
@@ -87,7 +88,7 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
       ...wallWording(t),
     };
     const live = new Set(documents.map((document) => document.id));
-    const versions = new Map(documents.map((document) => [document.id, document.contentHash]));
+    const versions = versionsNow(documents);
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
     let hiddenColumns = 0;
     let title = "";

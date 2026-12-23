@@ -9,13 +9,10 @@ import { listsFor } from "../../src/core/answers/checks/checkSetup";
 import type { ClaimCheckAttributes, LibrarySource } from "../../src/core/api";
 import { libraryLists, libraryVersion } from "../../src/core/library/lists";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
-import {
-  addedCouldChange,
-  claimCheckShown,
-  isUserLibraryCheck,
-} from "../../src/shared/claimChecks";
+import { claimCheckShown, isUserLibraryCheck } from "../../src/shared/claimChecks";
 import { pendingPart } from "../../src/shared/claimParts";
 import { GRANT_LIBRARY_FACTS, LIBRARY_FACTS } from "../../src/shared/libraryFacts";
+import { addedCouldChange } from "../../src/shared/outOfDate";
 import { isCheckRun } from "../helpers/checks";
 import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";

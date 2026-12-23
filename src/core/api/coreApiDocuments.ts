@@ -542,7 +542,7 @@ export interface DocumentsCoreApi {
   makeNewVersion(input: { documentId: string; addedId: string }): Promise<NewVersionMade>;
   /** Undoes `makeNewVersion`: both Documents are back on their own files. InvalidInputError when the older file is gone. */
   takeBackNewVersion(
-    made: Omit<NewVersionMade, "document"> & { documentId: string },
+    made: Omit<NewVersionMade, "document" | "checked"> & { documentId: string },
   ): Promise<void>;
   /**
    * Keeps a Document as the User's own workings, or with false cites it as any

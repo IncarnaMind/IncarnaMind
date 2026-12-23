@@ -3,7 +3,7 @@ import { formulaResults } from "../../../shared/formulaResults";
 import type { Translate } from "../../../shared/locations";
 import type { FileCheckView } from "../fileCheck";
 import type { ListKind } from "./FileCheckList";
-import { needsLook } from "./fileClaims";
+import { countsAsLook } from "./fileClaims";
 import { cellMarksOf } from "./sheetCells";
 
 /** Whether the file itself opens a result's card: not a Canvas or plain text, nor a workbook checked before its cells kept their addresses. */
@@ -24,9 +24,9 @@ export function firstToLook(
     ...file.marks.map((mark) => ({ ...mark, words: mark.text })),
     ...formulas.map((formula) => ({ ...formula, words: formula.quote })),
   ];
-  const inCells = cellMarksOf(file, false, () => "", formulas).results.find(needsLook);
+  const inCells = cellMarksOf(file, false, () => "", formulas).results.find(countsAsLook);
   const first = inCells
     ? all.find((each) => each.checkId === inCells.checkId)
-    : all.find(needsLook);
+    : all.find(countsAsLook);
   return first ? { checkId: first.checkId, page: first.page, words: first.words } : null;
 }

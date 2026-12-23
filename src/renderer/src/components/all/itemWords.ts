@@ -229,7 +229,7 @@ export type CheckWords = { tone: "checked" | "checking" | "look" | "partly"; tex
 
 /**
  * An item's Check state from `core.checkStates` (#4169, #4170): "Checked", "Partly checked",
- * "2 to look at" or "Checking 3 of 12". None for an item never checked, or while its state is still being read.
+ * "2 to look at", "2 to check again" or "Checking 3 of 12". None for an item never checked, or while its state is still being read.
  */
 export function checkWords(
   _item: AllItem,
@@ -248,6 +248,14 @@ export function checkWords(
   }
   if (state.look > 0) {
     return { tone: "look", text: t("all.check.look", { count: state.look }) };
+  }
+  if (state.outdated) {
+    return {
+      tone: "partly",
+      text: t(state.outdated === 1 ? "all.check.outdated.one" : "all.check.outdated", {
+        count: state.outdated,
+      }),
+    };
   }
   if (state.partly) return { tone: "partly", text: t("checks.head.partly") };
   return { tone: "checked", text: t("all.check.checked") };

@@ -181,6 +181,16 @@ export function setupChecks(ctx: Stage10) {
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
       joinedAfter: (documentIds, since, folderId) =>
         documents.searchableJoinedAfter(documentIds ?? undefined, since, folderId),
+      sharing: (documentId, others) => {
+        const [document] = documents.getMany([documentId]);
+        return document
+          ? documents.textCopies.sharing(
+              [{ documentId, contentHash: document.contentHash }],
+              others,
+              new Set(),
+            )
+          : [];
+      },
       names: () => documents.names(),
       stillReading: () => documents.stillReadingIds(),
       live: (documentIds) => documents.getMany(documentIds),
