@@ -37,6 +37,7 @@ import type { Database } from "../storage";
 import type { CheckedFiles } from "./checkedFiles";
 import { createEvidenceSnapshotCache } from "./evidenceCache";
 import { PASSAGE_PARAMETERS } from "./passages";
+import type { SearchedDocuments } from "./savedAgain";
 import type { WindowedPassage } from "./search";
 import type { EvidenceSearchToolOptions, Reranker, SearchToolParameters } from "./searchTool";
 import type { TextCopies, TextVersion } from "./textCopies";
@@ -89,7 +90,7 @@ export interface EvidenceDependencies {
   textCopies: Pick<TextCopies, "holding" | "importedRead" | "rememberImported">;
   checkedFiles: Pick<CheckedFiles, "sharing">;
   /** Settles once the files saved again are read, or waited for long enough (./savedAgain). */
-  documentsCurrent(stop?: AbortSignal): Promise<void>;
+  documentsCurrent(stop?: AbortSignal, within?: SearchedDocuments): Promise<void>;
   /** Settles once every Document's text is fingerprinted (`fillTextFingerprints`). */
   textFingerprinted(): Promise<void>;
   /**
@@ -268,8 +269,12 @@ export function createEvidence(deps: EvidenceDependencies) {
      * fingerprints' wait settles, which it never does after the core closes, so nothing here
      * reads the closed database.
      */
-    ready(stop?: AbortSignal, checked?: () => CheckedDocument): Promise<void> {
-      const filled = Promise.resolve(deps.documentsCurrent(stop))
+    ready(
+      stop?: AbortSignal,
+      checked?: () => CheckedDocument,
+      within?: SearchedDocuments,
+    ): Promise<void> {
+      const filled = Promise.resolve(deps.documentsCurrent(stop, within))
         .then(() => deps.textFingerprinted())
         .then(() => Promise.all(checked ? importedReads(checked()) : []))
         .then(() => {});

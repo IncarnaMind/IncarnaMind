@@ -66,7 +66,12 @@ export function createCheckItems(options: CheckItemsOptions) {
     let item = shown;
     const shownHash = versionOf(shown);
     if (shownHash === options.document(shown.documentId).contentHash) {
+      const shownTarget = targetOfVersion(shown.documentId, shownHash);
       const refused = await options.readAgain(shown.documentId, stop);
+      // The core may be closing: nothing more is read.
+      if (stop.aborted && shownTarget !== null) {
+        return { kind: "app", targetId: shownTarget, result: { kind: "cancelled" } };
+      }
       if (refused) return { kind: "refused", made: refused };
       item = { kind: "file", documentId: shown.documentId };
       const press = presses.get(input.requestId);

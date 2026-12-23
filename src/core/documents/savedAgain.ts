@@ -1,5 +1,5 @@
 import type { Database } from "../storage";
-import type { BlockedFile, BlockedWhy } from "./blockedFiles";
+import { type BlockedFile, type BlockedWhy, openRefusal } from "./blockedFiles";
 import { PROCESSING_VERSION } from "./processing";
 
 /** How long a check waits, in all, for a file saved again that can't be read yet. */
@@ -8,6 +8,9 @@ const LOOK_MS = 5_000;
 const READ_MS = 15_000;
 const POLL_MS = 100;
 const HELD_AGAIN_MS = 500;
+
+/** The Documents a check searches; nothing where that is all of them. */
+export type SearchedDocuments = () => readonly string[] | null | undefined;
 
 export interface SavedAgainDeps {
   db: Database;
@@ -42,8 +45,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export function createSavedAgain(deps: SavedAgainDeps) {
   const { library } = deps;
   const reading = new Set(leftUnread(deps.db));
-  /** Waited for in vain: no check waits for them again until they are read. */
-  const late = new Set<string>();
+  /** Waited for in vain, and why: no check waits for them again until they are read. */
+  const late = new Map<string, BlockedWhy>();
 
   const isRead = (id: string): boolean => {
     const status = deps.row(id)?.status;
@@ -52,12 +55,17 @@ export function createSavedAgain(deps: SavedAgainDeps) {
   const behind = (): string[] => {
     for (const id of reading) if (isRead(id)) reading.delete(id);
     const now = new Set([...library.savedAgain(), ...reading]);
-    for (const id of late) if (!now.has(id)) late.delete(id);
+    for (const id of late.keys()) if (!now.has(id)) late.delete(id);
     return [...now];
   };
   const blockedOf = (id: string): BlockedFile | undefined => {
     const row = deps.row(id);
     return row && library.blocked(row.path);
+  };
+  /** Asked of the file itself: a held one is noted as such only after a while. */
+  const whyLate = async (id: string): Promise<BlockedWhy> => {
+    const row = reading.has(id) ? undefined : deps.row(id);
+    return (row && (await openRefusal(row.path))) ?? "saving";
   };
   const worthWaiting = (id: string): boolean =>
     !late.has(id) && !deps.isPaused(id) && blockedOf(id)?.why !== "online-only";
@@ -69,18 +77,29 @@ export function createSavedAgain(deps: SavedAgainDeps) {
       reading.add(documentId);
     },
 
-    /** Settles once the files saved again are read, or have been waited for long enough. */
-    async settled(stop?: AbortSignal): Promise<void> {
+    /**
+     * Settles once the files saved again are read, or have been waited for long enough. Only those
+     * of `within` are, where it names any: the Documents that will be searched.
+     */
+    async settled(stop?: AbortSignal, within?: SearchedDocuments): Promise<void> {
       if (stopped(stop)) return;
-      for (const id of behind()) {
+      const saved = behind();
+      if (saved.length === 0) return;
+      const searched = within?.();
+      const among = searched && new Set(searched);
+      const isSearched = (id: string) => !among || among.has(id);
+      for (const id of saved.filter(isSearched)) {
         if (late.has(id) && blockedOf(id)?.why === "held") await library.lookAgain(id);
       }
       const from = Date.now();
       for (;;) {
         if (stopped(stop)) return;
         const waited = Date.now() - from;
-        const left = behind().filter(worthWaiting);
-        for (const id of left) if (waited >= (reading.has(id) ? READ_MS : LOOK_MS)) late.add(id);
+        const left = behind().filter((id) => isSearched(id) && worthWaiting(id));
+        for (const id of left) {
+          if (waited < (reading.has(id) ? READ_MS : LOOK_MS)) continue;
+          late.set(id, await whyLate(id));
+        }
         if (left.every((id) => late.has(id))) return;
         await sleep(POLL_MS);
       }
@@ -94,7 +113,7 @@ export function createSavedAgain(deps: SavedAgainDeps) {
       const from = Date.now();
       const settling = () =>
         !blockedOf(documentId) && !reading.has(documentId) && behind().includes(documentId);
-      while (settling() && Date.now() - from < LOOK_MS && !stopped(stop)) await sleep(POLL_MS);
+      while (!stopped(stop) && settling() && Date.now() - from < LOOK_MS) await sleep(POLL_MS);
       for (;;) {
         if (stopped(stop)) return null;
         await library.lookAgain(documentId);
@@ -103,7 +122,7 @@ export function createSavedAgain(deps: SavedAgainDeps) {
         if (now.why !== "held" || Date.now() - from >= LOOK_MS) return now.why;
         await sleep(HELD_AGAIN_MS);
       }
-      while (reading.has(documentId) && !isRead(documentId) && !stopped(stop)) {
+      while (!stopped(stop) && reading.has(documentId) && !isRead(documentId)) {
         if (deps.isPaused(documentId)) break;
         await sleep(POLL_MS);
       }
@@ -116,10 +135,11 @@ export function createSavedAgain(deps: SavedAgainDeps) {
       if (late.size === 0) return blocked;
       const known = new Set(blocked.map(({ id }) => id));
       const wanted = documentIds && new Set(documentIds);
-      const left = behind().filter(
-        (id) => late.has(id) && !known.has(id) && (!wanted || wanted.has(id)),
-      );
-      return [...blocked, ...left.map((id) => ({ id, why: "saving" as const }))];
+      const left = behind().flatMap((id) => {
+        const why = late.get(id);
+        return why && !known.has(id) && (!wanted || wanted.has(id)) ? [{ id, why }] : [];
+      });
+      return [...blocked, ...left];
     },
   };
 }

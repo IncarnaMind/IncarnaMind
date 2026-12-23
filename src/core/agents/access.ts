@@ -5836,14 +5836,17 @@ export function createAgentAccess(
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
           assertEditableMind(mind.id);
+          const scopeMindId =
+            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           if (!heldTasks.has(mind.id)) {
-            const outdated = await deps.savedAgain?.(mind.id, hears?.signal);
+            const outdated = await deps.savedAgain?.(
+              { targetId: mind.id, scopeMindId, allDocuments: allDocumentsOfGrant(grant) },
+              hears?.signal,
+            );
             if (outdated) throw new AgentRefusedError("changed", outdated);
             notStopped(hears);
           }
           const askedCheckHolds = deps.askedChecks.holds(pairing.id, mind.id);
-          const scopeMindId =
-            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           if (
             input?.sheetsFrom !== undefined &&
             (typeof input.sheetsFrom !== "number" ||

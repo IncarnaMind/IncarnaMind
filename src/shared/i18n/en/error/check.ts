@@ -12,7 +12,7 @@ export const messages = {
   "error.check.localMode": "Not checked: “Keep everything on this computer” is on.",
   "error.check.notFound": "That check no longer exists. Check the file again.",
   "error.check.savedAgain.held":
-    "“{name}” was saved again, but another app is using it. Close it there or wait a moment, then try again.",
+    "“{name}” has changed, but another app is using it. Close it there or wait a moment, then try again.",
   "error.check.savedAgain.online-only":
     "“{name}” was saved again, but the new version is online-only. Download it, then try again.",
   "error.check.savedAgain.read":

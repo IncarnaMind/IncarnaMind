@@ -571,7 +571,7 @@ for (const language of ["en", "zh-CN"] as const) {
         fileCheckProblem({ kind: "saved-again", name: "Harbour report", why: "held" }, t, language),
       ).toEqual({
         words: {
-          en: "“Harbour report” was saved again, but another app is using it. Close it there or wait a moment, then try again.",
+          en: "“Harbour report” has changed, but another app is using it. Close it there or wait a moment, then try again.",
           "zh-CN":
             "“Harbour report”已重新保存，但另一个应用正在使用它。请在那里关闭它或稍等片刻，然后重试。",
         }[language],

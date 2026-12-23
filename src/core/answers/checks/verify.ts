@@ -195,7 +195,7 @@ export interface VerifyOptions extends CheckRuns, VerifyUnitsOptions, FileShapes
   mindFolder(mindId: string): string | null;
   evidenceScope(mindId: string, allDocuments: boolean, verification: Verification): MindCheckScope;
   /** Settles once `evidenceScope` can tell every copy of the file by its text, or `stop` aborts (#2216). */
-  evidenceReady(stop: AbortSignal, mindId: string): Promise<void>;
+  evidenceReady(stop: AbortSignal, mindId: string, allDocuments: boolean): Promise<void>;
   claimCheck(request: ClaimCheckRequest): Promise<ClaimCheckResult>;
   withResult(
     check: ClaimCheckAttributes,
@@ -404,7 +404,7 @@ export function createVerify(options: VerifyOptions) {
   ): Promise<VerifyClaimsResult> {
     const { mindId, requestId } = input;
     let verification = verificationOf(mindId);
-    await options.evidenceReady(signal, mindId);
+    await options.evidenceReady(signal, mindId, input.allDocuments);
     if (signal.aborted) return { kind: "cancelled" };
     const scoped = options.evidenceScope(mindId, input.allDocuments, verification);
     if (scoped.empty) return scoped.empty;

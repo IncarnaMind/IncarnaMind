@@ -258,7 +258,11 @@ export function apiCitations(
       const scope = parseSearchScope(options?.scope);
       const mindId = typeof options?.mindId === "string" ? options.mindId : null;
       const checked = parseCheckedDocument(options?.checked);
-      await evidence.ready(undefined, () => checked);
+      await evidence.ready(
+        undefined,
+        () => checked,
+        () => scopeDocuments(scope, mindId),
+      );
       const found = await evidence.search(
         query,
         evidence.scope(mindId, scopeDocuments(scope, mindId), checked),

@@ -90,6 +90,7 @@ export function setupHandedOnDisk(ctx: Stage31) {
     isLive: (documentId) => documents.getMany([documentId]).length > 0,
     handed: (documentId) => (handedFiles.holding(documentId).length > 0 ? handedOnDisk : null),
     savedAgain: documents.savedAgain,
+    searched: (mindId, allDocuments) => late.checks.searchedDocuments(mindId, allDocuments),
     say: (key, values) => translate(settings.get().language, key, values),
     sleep,
     signal: lifetime.signal,

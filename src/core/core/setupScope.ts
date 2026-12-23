@@ -91,7 +91,7 @@ export function setupScope(ctx: Stage6) {
     db,
     textCopies: documents.textCopies,
     checkedFiles,
-    documentsCurrent: (stop) => documents.savedAgain.settled(stop),
+    documentsCurrent: documents.savedAgain.settled,
     textFingerprinted: () => documents.fillTextFingerprints(),
     readImported: (sha256) => {
       const kept = late.wordImports.keptFile(sha256);

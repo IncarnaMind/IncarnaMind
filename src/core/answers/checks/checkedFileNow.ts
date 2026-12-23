@@ -1,7 +1,7 @@
 /** A file's check is of what the file holds as it is pressed, never of the text read before. */
 import type { MessageKey } from "../../../shared/i18n/types";
 import type { Document, FileCheckMade } from "../../api";
-import type { createSavedAgain } from "../../documents/savedAgain";
+import type { createSavedAgain, SearchedDocuments } from "../../documents/savedAgain";
 import { InvalidInputError } from "../../errors";
 import type { FileChecks } from "./fileChecks";
 
@@ -13,6 +13,13 @@ export type FileSavedAgain = Extract<FileCheckMade, { reason: "saved-again" }>;
 
 type SaidOfFile = FileSavedAgain["why"] | "read";
 
+/** A check an outside AI starts: of what, and from which Note's scope it reads. */
+export interface CheckToStart {
+  targetId: string;
+  scopeMindId: string;
+  allDocuments: boolean;
+}
+
 export interface CheckedFileNowDeps {
   fileChecks: Pick<FileChecks, "ofTarget">;
   document(documentId: string): Document;
@@ -23,6 +30,7 @@ export interface CheckedFileNowDeps {
   ): { readAgain(documentId: string): Promise<unknown>; held(documentId: string): boolean } | null;
   /** Reads the file of any other Document again (../../documents/savedAgain). */
   savedAgain: Pick<ReturnType<typeof createSavedAgain>, "readAgain" | "settled">;
+  searched(mindId: string, allDocuments: boolean): ReturnType<SearchedDocuments>;
   say(key: MessageKey, values: Record<string, string>): string;
   sleep(ms: number): Promise<void>;
   signal: AbortSignal;
@@ -52,6 +60,7 @@ export function createCheckedFileNow(deps: CheckedFileNowDeps) {
       }
     }
     const why = await deps.savedAgain.readAgain(documentId, stop);
+    if (stop?.aborted) return null;
     deps.signal.throwIfAborted();
     return why && savedAgain(documentId, why === "saving" ? "held" : why);
   }
@@ -78,17 +87,20 @@ export function createCheckedFileNow(deps: CheckedFileNowDeps) {
     /** Throws when the file was saved again: its new text can't be read, or isn't the target's. */
     async require(targetId: string, stop?: AbortSignal): Promise<void> {
       const said = await outdated(targetId, stop);
-      if (said) throw new InvalidInputError(said);
+      if (said) throw new InvalidInputError({ key: said.key, values: said.values });
     },
 
     /**
-     * As an outside AI starts a check: the files saved again are read first. Resolves with what it
-     * is told when the file it checks was saved again.
+     * As an outside AI starts a check: the files saved again that it searches are read first.
+     * Resolves with what it is told when the file it checks was saved again.
      */
-    async outside(targetId: string, stop?: AbortSignal): Promise<string | null> {
+    async outside(
+      { targetId, scopeMindId, allDocuments }: CheckToStart,
+      stop?: AbortSignal,
+    ): Promise<string | null> {
       const said = await outdated(targetId, stop);
       if (said) return deps.say(said.key, said.values);
-      await deps.savedAgain.settled(stop);
+      await deps.savedAgain.settled(stop, () => deps.searched(scopeMindId, allDocuments));
       return null;
     },
   };

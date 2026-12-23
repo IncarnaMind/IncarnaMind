@@ -86,14 +86,14 @@ describe.each(Object.entries(NAMES))("%s", (_language, words) => {
     held.add(source.path);
     await writeFile(source.path, `${words.factsNow}\n`);
     // The app learns of the save from its watcher, so a check pressed at once may still miss it.
-    await vi.waitFor(async () => {
+    const { state, unread } = await vi.waitFor(async () => {
       await press({ kind: "file", documentId: document.id }, true);
-      const { state, unread } = await reportOf(core, document.id, coast.id);
-      expect(unread.map(({ name, reason }) => ({ name, reason }))).toEqual([
-        { name: "Harbour facts.md", reason: "changed-held" },
-      ]);
-      expect(state?.kind).toBe("needs-look");
+      const report = await reportOf(core, document.id, coast.id);
+      expect(report.unread).toHaveLength(1);
+      return report;
     });
+    expect(unread[0]).toMatchObject({ name: "Harbour facts.md", reason: "changed-held" });
+    expect(state?.kind).toBe("needs-look");
     await vi.waitFor(async () => expect((await now(core, source)).fileBlocked).toBe("held"));
     // All asks for its list again as the key changes: when the file is held, and when it is read.
     expect(await askKey()).not.toBe(before);
@@ -236,4 +236,33 @@ test("checked against all Documents, a held source counts where a result rests o
   );
   expect(await checkedWhileHeld(source)).toMatchObject({ kind: "needs-look", unread: 1 });
   held.delete(source.path);
+});
+
+// protects=a check of one Folder starts at once while a file outside it is saved again and held, and still waits for one inside it; fails_when=every check waits for any file of the Library; no_claim=how fast a check is on a slow computer.
+test("a check of one Folder waits for a file saved again in it, and for no other", async () => {
+  const words = NAMES.en;
+  const { core, asked, document, files, source } = await reportOnFacts(words);
+  const [outside] = await addAndProcess(core, [
+    await writeSourceFile(files, "Lighthouse.md", "The lighthouse was painted white.\n"),
+  ]);
+  if (!outside) throw new Error("It wasn't added.");
+  const startsAfterMs = async () => {
+    const sent = asked.sentences.length;
+    const from = Date.now();
+    await core.checkItem({ item: { kind: "file", documentId: document.id }, again: true });
+    await expect.poll(() => asked.sentences.length, { timeout: 30_000 }).toBeGreaterThan(sent);
+    return Date.now() - from;
+  };
+  const savedAndHeld = async ({ path }: Document) => {
+    held.add(path);
+    await writeFile(path, `${words.factsNow}\n`);
+  };
+  // A check waits five seconds for a held file.
+  await savedAndHeld(outside);
+  await vi.waitFor(async () => expect((await now(core, outside)).fileBlocked).toBe("held"));
+  expect(await startsAfterMs()).toBeLessThan(5_000);
+  await savedAndHeld(source);
+  await vi.waitFor(async () => expect((await now(core, source)).fileBlocked).toBe("held"));
+  expect(await startsAfterMs()).toBeGreaterThanOrEqual(5_000);
+  held.clear();
 });

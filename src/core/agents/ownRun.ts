@@ -300,7 +300,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     if (target.kind === "reply" && !options.replyCheckGrant) return { kind: "link" };
     const tried = new Set<string>();
     let checkUnsupported: OwnAiCheckStart | null = null;
-    await options.documentsCurrent?.(canceled);
+    await options.documentsCurrent?.(canceled, target.scopeMindId, widensToAllDocuments(target));
     for (;;) {
       if (canceled.aborted) return { kind: "stopped" };
       const picked = await pick(runner, target, pairingId, tried);

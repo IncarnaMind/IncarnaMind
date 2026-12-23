@@ -122,7 +122,8 @@ export function setupOwnAiChecks(ctx: Stage33) {
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: agents.replyCheckGrant,
     ensureReachable: () => agents.ensureReachable(),
-    documentsCurrent: documents.savedAgain.settled,
+    documentsCurrent: (stop, mindId, allDocuments) =>
+      documents.savedAgain.settled(stop, () => checks.searchedDocuments(mindId, allDocuments)),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hosted.checkHeldBack,
     mindReadOnly: (mindId) =>

@@ -31,6 +31,7 @@ import {
   addAndProcess,
   createSourceFolder,
   linkAndProcess,
+  savedLongAgo,
   writeSourceFile,
 } from "../helpers/documents";
 import { appResult, checkFile, connectToFileCheck } from "../helpers/fileChecks";
@@ -70,6 +71,7 @@ async function seedMultiPartText(
 ) {
   const path = join(sourceDir, `multi-${contentHash}.txt`);
   await writeFile(path, `${marker}\n`);
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const nowIso = new Date().toISOString();
@@ -177,6 +179,7 @@ async function seedMultiPartWorkbook(
 ) {
   const path = join(sourceDir, `multi-${contentHash}.xlsx`);
   await writeFile(path, "placeholder xlsx");
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const nowIso = new Date().toISOString();
