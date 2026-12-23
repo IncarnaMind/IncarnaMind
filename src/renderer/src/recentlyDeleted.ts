@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { DeletedItem, LibrarySnapshot, RestoreResult } from "../../core/api";
 import { expiredKey } from "./changes";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { folderPathLabel } from "./folders";
 import { languageNow, translateNow as t } from "./i18n";
 import type { Words, WordsInLine } from "./lineNames";
@@ -16,6 +17,7 @@ import {
 } from "./mutate";
 import { useAppStore } from "./store";
 import { sayWhileSlow, type Undoable, useUndo } from "./undo";
+import { dropUnsentOfGoneNotes } from "./unsentWords";
 import { wallLines } from "./walls";
 
 /**
@@ -242,6 +244,7 @@ export async function deleteItemsPermanently(items: readonly DeletedItem[]): Pro
   } finally {
     // Gone even when a file of theirs couldn't be removed yet, which the problem then says.
     await refresh();
+    await dropUnsentOfGoneNotes().catch(logCaught);
   }
 }
 

@@ -177,8 +177,11 @@ export interface VerifyOptions extends CheckRuns, VerifyUnitsOptions, FileShapes
   requireMind(mindId: string): void;
   /** An existing saved check target for this Document version, if one is already live (#4392). */
   existingCheck?(documentId: string, contentHash: string): string | null;
-  /** A new, empty check document for this version of the Document: its target id (./fileChecks). */
-  createCheck(documentId: string, contentHash: string): string;
+  /**
+   * A new, empty check document for this version of the Document: its target id (./fileChecks).
+   * With `readAgain`, beside the check the version has.
+   */
+  createCheck(documentId: string, contentHash: string, readAgain?: true): string;
   defaultModel(): ChatModelChoice | null;
   prepare(choice: ChatModelChoice | null): Promise<Prepared>;
   /**
@@ -734,6 +737,7 @@ export function createVerify(options: VerifyOptions) {
     document: Document,
     expectedHash: string,
     asked: { sheet: unknown; range: unknown; allSheets: boolean },
+    readAgain?: true,
   ): Promise<MakeFileCheckResult> {
     const refused = await checkTextReadOrRefuse(options, document.id, expectedHash, false);
     if (refused) return refused;
@@ -773,9 +777,11 @@ export function createVerify(options: VerifyOptions) {
     if (options.document(document.id).contentHash !== expectedHash) {
       return VERSION_CHANGED_UNREADABLE;
     }
-    const existing = adoptedCheck(options.existingCheck, document.id, expectedHash);
+    const existing = readAgain
+      ? null
+      : adoptedCheck(options.existingCheck, document.id, expectedHash);
     if (existing) return existing;
-    const targetId = options.createCheck(document.id, expectedHash);
+    const targetId = options.createCheck(document.id, expectedHash, readAgain);
     content.edit(targetId, (blocks) => {
       const doc = blocks.doc;
       if (!doc) return;
@@ -879,6 +885,7 @@ export function createVerify(options: VerifyOptions) {
   async function makePagesCheck(
     document: Document,
     expectedHash: string,
+    readAgain?: true,
   ): Promise<MakeFileCheckResult> {
     const refused = await checkTextReadOrRefuse(options, document.id, expectedHash, true);
     if (refused) return refused;
@@ -913,9 +920,11 @@ export function createVerify(options: VerifyOptions) {
     if (options.document(document.id).contentHash !== expectedHash) {
       return VERSION_CHANGED_UNREADABLE;
     }
-    const existing = adoptedCheck(options.existingCheck, document.id, expectedHash);
+    const existing = readAgain
+      ? null
+      : adoptedCheck(options.existingCheck, document.id, expectedHash);
     if (existing) return existing;
-    const targetId = options.createCheck(document.id, expectedHash);
+    const targetId = options.createCheck(document.id, expectedHash, readAgain);
     content.edit(targetId, (blocks) => {
       const doc = blocks.doc;
       if (!doc) return;
@@ -1010,7 +1019,8 @@ export function createVerify(options: VerifyOptions) {
   }
 
   return {
-    carryChecks: (from: string, to: string) => carryChecks(options, from, to),
+    carryChecks: (from: string, to: string, readAgain?: true) =>
+      carryChecks(options, from, to, readAgain),
 
     /**
      * The check document of the Document's version now, its lines written in (#4170): a workbook
@@ -1019,17 +1029,20 @@ export function createVerify(options: VerifyOptions) {
     async makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult> {
       const document = options.document(input.documentId);
       const expectedHash = input.contentHash ?? document.contentHash;
-      const existing = adoptedCheck(options.existingCheck, document.id, expectedHash);
+      const existing = input.readAgain
+        ? null
+        : adoptedCheck(options.existingCheck, document.id, expectedHash);
       if (existing) return existing;
       if (document.contentHash !== expectedHash) return VERSION_CHANGED_UNREADABLE;
       return dedupeMake(makeCheckKey(document, expectedHash, input), () =>
         document.kind !== "xlsx"
-          ? makePagesCheck(document, expectedHash)
-          : makeWorkbookCheck(document, expectedHash, {
-              sheet: input.sheet,
-              range: input.range,
-              allSheets: input.allSheets === true,
-            }),
+          ? makePagesCheck(document, expectedHash, input.readAgain)
+          : makeWorkbookCheck(
+              document,
+              expectedHash,
+              { sheet: input.sheet, range: input.range, allSheets: input.allSheets === true },
+              input.readAgain,
+            ),
       );
     },
 

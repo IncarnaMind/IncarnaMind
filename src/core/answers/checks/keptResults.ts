@@ -7,26 +7,16 @@
  * One such check is stored per file beside those the User ran, the newest version's: a large
  * sheet's takes tens of MB, and all it holds is copied from a check that stays.
  */
-import type { Document } from "../../api";
 import { NotFoundError } from "../../errors";
 import type { Logger } from "../../logger";
 import { LANDED } from "./carryChecks";
 import { carryRun } from "./carryRun";
 import type { FileCheck, FileChecks } from "./fileChecks";
 import { newestCheckedAt } from "./newestCheck";
-import type { MakeFileCheckInput, MakeFileCheckResult } from "./verify";
+import { createReadAgain, type ReadAgainOptions } from "./readAgain";
 
-export interface KeptResultsOptions {
-  fileChecks: Pick<
-    FileChecks,
-    "find" | "ofDocuments" | "content" | "hold" | "isUntouched" | "setUntouched" | "removeUntouched"
-  >;
-  document(documentId: string): Pick<Document, "contentHash" | "kind">;
-  checks: {
-    makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
-    /** Copies the results of one check's lines onto the lines of another that read the same. */
-    carryChecks(fromTargetId: string, toTargetId: string): number;
-  };
+export interface KeptResultsOptions extends ReadAgainOptions {
+  fileChecks: ReadAgainOptions["fileChecks"] & Pick<FileChecks, "find" | "ofDocuments">;
   log: Pick<Logger, "warn">;
 }
 
@@ -35,6 +25,7 @@ export function createKeptResults(options: KeptResultsOptions) {
   const { content } = fileChecks;
   const going = new Map<string, Promise<void>>();
   /** When each check's newest result landed, null with none, so its document is decoded once. */
+  const readAgain = createReadAgain(options);
   const newestResults = new Map<string, { updatedAt: string; at: string | null }>();
 
   const newestResultOf = ({ targetId, updatedAt }: FileCheck): string | null => {
@@ -101,16 +92,18 @@ export function createKeptResults(options: KeptResultsOptions) {
   }
 
   /**
-   * Resolves once the results of the version before that still speak for this one are on it; at
-   * once for a version that has a check, or a file never checked. Never rejects: without them the
+   * Resolves once the results of the version before that still speak for this one are on it, or
+   * those of the same version as it was read before (./readAgain); at once for a version whose
+   * check is of what it reads now, or a file never checked. Never rejects: without them the
    * file is checked whole, as a new one is.
    */
   return (documentId: string, contentHash: string): Promise<void> => {
     const key = `${documentId}:${contentHash}`;
     const running = going.get(key);
     if (running) return running;
-    if (fileChecks.find(documentId, contentHash)) return Promise.resolve();
-    const run = keep(documentId, contentHash)
+    const check = fileChecks.find(documentId, contentHash);
+    if (check && !readAgain.since(check)) return Promise.resolve();
+    const run = (check ? readAgain.renew(check) : keep(documentId, contentHash))
       .catch((error: unknown) => {
         if (error instanceof NotFoundError) return;
         options.log.warn("checks.keptResults.failed", {

@@ -19,7 +19,7 @@ import {
 } from "../../shared/referenceEntries";
 import type { ListedReference } from "../../shared/referenceList";
 import { INLINE_NODE } from "../../shared/sentences";
-import { readVerification, type Verification } from "../../shared/verification";
+import { readOtherwiseSince, readVerification, type Verification } from "../../shared/verification";
 import { claimWash, markOf, markShown, type ShownClaim } from "./editor/claimChecks";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { listBlocksOf } from "./editor/referenceBlocks";
@@ -78,6 +78,8 @@ export interface FileCheckView {
   referencesWithheld: number;
   /** How many of them its check leaves out of the sentences it checks (#4244). */
   referencesLeftOut: number;
+  /** How many results that needed a look read differently since the file was read again (#5046). */
+  readOtherwise: number;
   /** A workbook's cells as their table names them, by the cell's line. */
   cellNames: Readonly<Record<string, string>>;
 }
@@ -226,6 +228,7 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
     });
     const structure = structureOf(checkDoc.targetId, parsed.root, Boolean(verification?.workbook));
     const { cellNames } = structure;
+    const run = mindCheckOf(parsed.doc);
     const { references, withheld } = sendingOf(structure, readReferenceAnswers(parsed.doc));
     return {
       checkDoc,
@@ -235,7 +238,8 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
       references,
       referencesWithheld: withheld,
       // Not cached with the structure: what is left out changes with the marks (#4244).
-      referencesLeftOut: referencesLeftOutOf(parsed.root, mindCheckOf(parsed.doc)?.skipped ?? []),
+      referencesLeftOut: referencesLeftOutOf(parsed.root, run?.skipped ?? []),
+      readOtherwise: readOtherwiseSince(verification, run),
       cellNames,
     };
   } finally {

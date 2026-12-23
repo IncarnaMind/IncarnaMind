@@ -43,6 +43,12 @@ interface Row {
   updated_at: string;
 }
 
+/**
+ * What stands between a version and when an earlier reading of it was made: a file read again
+ * better keeps the check of what it read as before beside the one shown (#5046).
+ */
+const READING = "@";
+
 const COLUMNS = "id, item_kind, item_id, version, created_at, updated_at";
 
 const fileCheckOf = (row: Row): FileCheck => ({
@@ -119,7 +125,7 @@ export function createFileChecks(options: FileChecksOptions) {
     itemOf: (check) => `${check.kind}:${check.itemId}`,
     onSaved(check, at) {
       const updated = keepMeta({ ...check, updatedAt: at });
-      options.changed?.(updated);
+      if (!check.version.includes(READING)) options.changed?.(updated);
     },
     onGone(checkId) {
       meta.delete(checkId);
@@ -159,6 +165,45 @@ export function createFileChecks(options: FileChecksOptions) {
     docs.drop(check.id);
   };
 
+  const create = (itemId: string, version: string, kind: CheckedItem): FileCheck => {
+    const at = options.now();
+    const id = options.newId();
+    db.transaction(() => {
+      const replaced = db.all<{ id: string }>(
+        `SELECT id FROM file_checks
+         WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
+        [kind, itemId, version],
+      );
+      for (const old of replaced) updateStore.softDelete(old.id, at);
+      db.run(
+        `UPDATE file_checks SET deleted_at = ?, updated_at = ?
+         WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
+        [at, at, kind, itemId, version],
+      );
+      db.run(
+        `INSERT INTO file_checks (id, item_kind, item_id, version, doc, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, kind, itemId, version, EMPTY_CHECK_DOC, at, at],
+      );
+    });
+    for (const [keptId, kept] of meta) {
+      if (kept.kind === kind && kept.itemId === itemId && kept.version === version) {
+        meta.delete(keptId);
+        docs.drop(keptId);
+      }
+    }
+    return keepMeta(
+      fileCheckOf({
+        id,
+        item_kind: kind,
+        item_id: itemId,
+        version,
+        created_at: at,
+        updated_at: at,
+      }),
+    );
+  };
+
   return {
     content,
 
@@ -172,7 +217,7 @@ export function createFileChecks(options: FileChecksOptions) {
       return row ? fileCheckOf(row) : null;
     },
 
-    /** Each Document's checks, newest version first. */
+    /** Each Document's checks, newest version first, an earlier reading of a version left out. */
     ofDocuments(documentIds: readonly string[]): FileCheck[] {
       if (documentIds.length === 0) return [];
       const marks = documentIds.map(() => "?").join(", ");
@@ -180,6 +225,7 @@ export function createFileChecks(options: FileChecksOptions) {
         .all<Row>(
           `SELECT ${COLUMNS} FROM file_checks
            WHERE item_kind = 'document' AND item_id IN (${marks}) AND deleted_at IS NULL
+             AND instr(version, '${READING}') = 0
            ORDER BY created_at DESC, rowid DESC`,
           [...documentIds],
         )
@@ -192,43 +238,54 @@ export function createFileChecks(options: FileChecksOptions) {
     },
 
     /** A new, empty check of this version, in place of one it had. */
-    create(itemId: string, version: string, kind: CheckedItem = "document"): FileCheck {
+    create: (itemId: string, version: string, kind: CheckedItem = "document"): FileCheck =>
+      create(itemId, version, kind),
+
+    /** An empty check for a version read again, to be put in the place of the one it has. */
+    createReading: (itemId: string, version: string): FileCheck =>
+      create(itemId, `${version}${READING}`, "document"),
+
+    /**
+     * Puts what `readingId` holds in `targetId`'s place, whose id stays, at once or not at all.
+     * What it held is kept as an earlier reading, or dropped where nothing of it is left out.
+     */
+    putReading(targetId: string, readingId: string, keepEarlier: boolean): void {
+      const shown = required(targetId);
+      const reading = required(readingId);
       const at = options.now();
-      const id = options.newId();
       db.transaction(() => {
-        const replaced = db.all<{ id: string }>(
-          `SELECT id FROM file_checks
-           WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
-          [kind, itemId, version],
-        );
-        for (const old of replaced) updateStore.softDelete(old.id, at);
         db.run(
-          `UPDATE file_checks SET deleted_at = ?, updated_at = ?
-           WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
-          [at, at, kind, itemId, version],
+          `UPDATE file_check_updates SET check_id = CASE check_id WHEN ? THEN ? ELSE ? END
+           WHERE check_id IN (?, ?) AND deleted_at IS NULL`,
+          [shown.id, reading.id, shown.id, shown.id, reading.id],
+        );
+        const held = db.get<{ doc: Uint8Array }>("SELECT doc FROM file_checks WHERE id = ?", [
+          shown.id,
+        ]);
+        db.run(
+          `UPDATE file_checks SET doc = (SELECT doc FROM file_checks WHERE id = ?),
+             created_at = ?, updated_at = ? WHERE id = ?`,
+          [reading.id, at, at, shown.id],
         );
         db.run(
-          `INSERT INTO file_checks (id, item_kind, item_id, version, doc, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [id, kind, itemId, version, EMPTY_CHECK_DOC, at, at],
+          `UPDATE file_checks SET doc = ?, version = ?, created_at = ?, updated_at = ?,
+             deleted_at = ? WHERE id = ?`,
+          [
+            held?.doc ?? EMPTY_CHECK_DOC,
+            `${shown.version}${READING}${shown.createdAt}`,
+            shown.createdAt,
+            shown.updatedAt,
+            keepEarlier ? null : at,
+            reading.id,
+          ],
         );
+        if (!keepEarlier) updateStore.dropLive(reading.id);
       });
-      for (const [keptId, kept] of meta) {
-        if (kept.kind === kind && kept.itemId === itemId && kept.version === version) {
-          meta.delete(keptId);
-          docs.drop(keptId);
-        }
+      for (const { id } of [shown, reading]) {
+        meta.delete(id);
+        docs.drop(id);
       }
-      return keepMeta(
-        fileCheckOf({
-          id,
-          item_kind: kind,
-          item_id: itemId,
-          version,
-          created_at: at,
-          updated_at: at,
-        }),
-      );
+      options.changed?.(required(targetId));
     },
 
     /** The whole document of a check, encoded as one update. */

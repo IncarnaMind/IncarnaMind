@@ -485,7 +485,7 @@ export function judgedWithOf(
  * figure whose result kept the framing rows that apply to it, by those rows (#3986); else by the
  * file.
  */
-function fileNow(
+export function fileNow(
   sentence: SelectedSentence,
   recorded: JudgedWith,
   verification: Verification | null,

@@ -34,6 +34,8 @@ export const messages = {
   "checks.file.fixed": "{fixed} of {of} fixed",
   "checks.file.more": "More options",
   "checks.file.none": "This file has no sentences to check.",
+  "checks.file.readOtherwise": "{count} that needed a look read differently now",
+  "checks.file.readOtherwise.one": "1 that needed a look reads differently now",
   "checks.file.removed": "{count} removed",
   "checks.head.against": "against “{scope}” ({count} Documents)",
   "checks.head.against.all": "against all {count} Documents",

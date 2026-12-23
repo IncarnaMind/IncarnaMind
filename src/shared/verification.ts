@@ -11,8 +11,9 @@
  */
 
 import type * as Y from "yjs";
-import { type ClaimPartPlan, MIND_SETTINGS_FIELD } from "../core/api";
+import { type ClaimPartPlan, MIND_SETTINGS_FIELD, type MindCheckRun } from "../core/api";
 import { readPartPlans } from "./claimParts";
+
 import { isRecord } from "./record";
 import type { UnreadPlace } from "./unreadPlaces";
 import { wordSourceOf } from "./wordFiles";
@@ -124,6 +125,11 @@ export interface Verification {
    * check didn't make them again (#3412); none after a check of every line.
    */
   kept?: number;
+  /**
+   * How many results that needed a look stay with what the file read as before (#5046), since its
+   * words there read otherwise now, and when it was read again.
+   */
+  readOtherwise?: { count: number; at: string };
   /** A deck's slides as the file holds them, by slide number, for what its lines are read with (#3455). */
   slides?: Readonly<Record<string, string>>;
   /** A workbook's sheets as the file holds them, by sheet page number, for what its rows are read with (#3506). */
@@ -311,6 +317,14 @@ function verificationFrom(
     ...(unread && { unread }),
     ...(Object.keys(overPages).length > 0 && { overPages }),
     ...(count(value.kept) > 0 && { kept: count(value.kept) }),
+    ...(isRecord(value.readOtherwise) &&
+      typeof value.readOtherwise.at === "string" &&
+      count(value.readOtherwise.count) > 0 && {
+        readOtherwise: {
+          count: count(value.readOtherwise.count),
+          at: value.readOtherwise.at,
+        },
+      }),
     ...(isRecord(value.slides) && { slides: textsOf(value.slides) }),
     ...(isRecord(value.sheets) && { sheets: textsOf(value.sheets) }),
     ...(isRecord(value.canvas) && { canvas: { charts: count(value.canvas.charts) } }),
@@ -368,11 +382,21 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
     }),
     ...(verification.overPages && { overPages: { ...verification.overPages } }),
     ...(verification.kept !== undefined && { kept: verification.kept }),
+    ...(verification.readOtherwise && { readOtherwise: { ...verification.readOtherwise } }),
     ...(verification.slides !== undefined && { slides: { ...verification.slides } }),
     ...(verification.sheets !== undefined && { sheets: { ...verification.sheets } }),
     ...(verification.canvas && { canvas: { ...verification.canvas } }),
   });
 }
+
+/** How many results that needed a look are on words that read otherwise now, until a check is run. */
+export const readOtherwiseSince = (
+  verification: Pick<Verification, "readOtherwise"> | null,
+  run: MindCheckRun | null,
+): number => {
+  const since = verification?.readOtherwise;
+  return since && (run === null || run.at < since.at) ? since.count : 0;
+};
 
 /** Calls `listener` whenever what the Mind verifies may have changed. Returns how to stop. */
 export function observeVerification(doc: Y.Doc, listener: () => void): () => void {

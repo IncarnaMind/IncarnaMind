@@ -50,7 +50,10 @@ export function createCheckItems(options: CheckItemsOptions) {
     return targetOfVersion(item.documentId, versionOf(item));
   };
 
-  /** A version seen without a check starts on what it keeps of the one before: "checkDoc.changed" says when. */
+  /**
+   * A version seen without a check, or read again since its own, starts on what it keeps:
+   * "checkDoc.changed" says when.
+   */
   const keepResults = (item: Extract<CheckItem, { kind: "file" }>): void =>
     void options.keepResults(item.documentId, versionOf(item));
 
@@ -77,11 +80,8 @@ export function createCheckItems(options: CheckItemsOptions) {
     }
     const document = options.document(item.documentId);
     const hash = versionOf(item);
+    await options.keepResults(document.id, hash);
     let targetId = targetOfVersion(document.id, hash);
-    if (targetId === null) {
-      await options.keepResults(document.id, hash);
-      targetId = targetOfVersion(document.id, hash);
-    }
     if (targetId === null) {
       // Only the version the Library holds now has its text to make a check of.
       if (hash !== document.contentHash) {
@@ -187,6 +187,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     const targetId = targetOf(item);
     if (targetId === null && item.kind === "file") keepResults(item);
     const marks = targetId === null ? null : options.marksOf(targetId);
+    if (targetId !== null && item.kind === "file" && !running.has(targetId)) keepResults(item);
     const base = { item, targetId, done: 0, total: 0, look: 0, checkedAt: null };
     if (targetId === null || marks === null) return { ...base, kind: "not-checked" };
     const look = marks.look;
@@ -317,7 +318,10 @@ export function createCheckItems(options: CheckItemsOptions) {
       const contentHash = versionOf(item);
       const of = { kind: "file", documentId: item.documentId, contentHash } as const;
       const check = fileChecks.find(item.documentId, contentHash);
-      if (check) return { targetId: check.targetId, of, state: fileChecks.state(check.targetId) };
+      if (check) {
+        keepResults(item);
+        return { targetId: check.targetId, of, state: fileChecks.state(check.targetId) };
+      }
       const note = options.noteOfVersion(item.documentId, contentHash);
       if (note === null) keepResults(item);
       return note === null ? null : { targetId: note, of, state: options.noteState(note) };

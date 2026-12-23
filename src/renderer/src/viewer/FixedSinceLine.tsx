@@ -6,12 +6,13 @@ import { useLanguage, useT } from "../i18n";
 
 /**
  * "3 of 4 fixed · 1 removed" on a file's check card (#5002): what this version put right of the
- * lines that needed a look in the one checked before it. Nothing where that isn't known.
+ * lines that needed a look in the one checked before it; and how many of its own read differently
+ * since the file was read again (#5046). Nothing where that isn't known.
  */
 export function FixedSinceLine({ file }: { file: FileCheckView }) {
   const t = useT();
   const language = useLanguage();
-  const { checkDoc } = file;
+  const { checkDoc, readOtherwise } = file;
   const [since, setSince] = useState<FixedSince | null>(null);
   useEffect(() => {
     if (checkDoc.of.kind !== "file") return;
@@ -34,6 +35,10 @@ export function FixedSinceLine({ file }: { file: FileCheckView }) {
       since.fixed > 0 &&
       t("checks.file.fixed", { fixed: format(since.fixed), of: format(since.of) }),
     since && since.removed > 0 && t("checks.file.removed", { count: format(since.removed) }),
+    readOtherwise > 0 &&
+      t(readOtherwise === 1 ? "checks.file.readOtherwise.one" : "checks.file.readOtherwise", {
+        count: format(readOtherwise),
+      }),
   ].filter((each) => typeof each === "string");
   return words.length > 0 ? (
     <p data-testid="file-check-fixed" className="check-card-note">

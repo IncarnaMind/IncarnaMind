@@ -6,6 +6,8 @@ import { join } from "node:path";
 export async function copyTree(from: string, to: string): Promise<void> {
   await cp(from, to, {
     recursive: true,
+    // A file that looks changed since would be read as the User's edit of it.
+    preserveTimestamps: true,
     filter: (src) => !lstatSync(src).isSocket(),
   });
 }
