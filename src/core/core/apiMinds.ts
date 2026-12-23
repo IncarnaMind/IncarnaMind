@@ -8,6 +8,7 @@ import { mindName } from "../../shared/naming";
 import { wordFontsOf, wordLookOf } from "../../shared/wordLook";
 import { DEFAULT_MIND_KIND } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
+import { MY_COMMENTS_KEY } from "../exports/noteComments";
 import { accessFor, isKnownKind, parseKind } from "../mindAccess";
 import { madeMindOptions, parseCreateMindInput, parseMindId } from "../minds";
 import { touchedBy } from "../noteTouches";
@@ -106,7 +107,7 @@ export function apiMinds(
       content.editSettings(copy.id, (mindSettings) => {
         for (const key of [...mindSettings.keys()]) mindSettings.delete(key);
         for (const [key, value] of settingsOfSource) {
-          if (key !== APPLIED_CHANGE_KEY) mindSettings.set(key, value);
+          if (key !== APPLIED_CHANGE_KEY && key !== MY_COMMENTS_KEY) mindSettings.set(key, value);
         }
       });
       wordImports.copyPackage(source.id, copy.id);

@@ -258,6 +258,24 @@ describe("Accept writes the change and keeps every Citation and figure where it 
     expect(generatedText(editor)).toEqual(["one", "boat", " until 2027"]);
   });
 
+  // protects=words the source's quote holds aren't marked as AI text once the User accepts them, and words the AI wrote stay marked (#5015); fails_when=a quoted correction is marked as AI text, or the AI's own wording loses its mark
+  test("the source's own words aren't marked as AI text, and the AI's own words are", () => {
+    const text = "The pontoon takes two boats at a time.";
+    for (const [written, marks] of [
+      ["one boat at a time", []],
+      ["only one boat at a time", ["only one", "boat"]],
+    ] as const) {
+      const attrs = {
+        ...overstated(text, { replace: "two boats at a time", with: written }),
+        evidence: source,
+      };
+      const { editor, doc } = editorWith([marked(text, attrs)]);
+      expect(acceptChange(editor, MIND, doc, claim(editor), false)).toBe(true);
+      expect(textOf(editor)).toBe(`The pontoon takes ${written}.`);
+      expect(generatedText(editor)).toEqual(marks);
+    }
+  });
+
   test("a change around a Citation in the middle of the sentence keeps it after the words it cites", () => {
     const text = "Revenue rose 8% in Q3 and margins fell.";
     const attrs = overstated(text, { replace: "8% in Q3", with: "9% in Q4" });

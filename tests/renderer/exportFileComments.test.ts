@@ -25,8 +25,10 @@ const state = vi.hoisted(() => ({
     othersFile: false,
     othersComments: false,
     myComments: 0,
-    myCommentsShown: true,
-    myCommentsOptional: true,
+    myCommentsOptional: 0,
+    myCommentsLeftOut: 0,
+    myCommentsIncluded: false,
+    fromSomeoneElse: true,
     fileComments: 0,
   } as MindExportPreview,
 }));
@@ -173,7 +175,7 @@ const BASE_SAVED: Extract<ExportResult, { state: "saved" }> = {
   citationPlace: null,
   markAiText: true,
   myComments: 0,
-  myCommentsShown: true,
+  myCommentsLeftOut: 0,
   fileComments: 0,
 };
 
@@ -208,8 +210,7 @@ beforeEach(async () => {
   state.preview = {
     ...state.preview,
     myComments: 0,
-    myCommentsShown: true,
-    myCommentsOptional: true,
+    myCommentsOptional: 0,
     fileComments: 0,
   };
   useExports.setState({ result: null });
@@ -240,7 +241,7 @@ describe("Export dialog disclosure for original Word file comments (#3821)", () 
     state.preview = {
       ...state.preview,
       myComments: 1,
-      myCommentsOptional: true,
+      myCommentsOptional: 1,
       fileComments: 2,
     };
     await renderDialog(MIND);
@@ -262,7 +263,7 @@ describe("Export dialog disclosure for original Word file comments (#3821)", () 
     state.preview = {
       ...state.preview,
       myComments: 0,
-      myCommentsOptional: false,
+      myCommentsOptional: 0,
       fileComments: 1,
     };
     await renderDialog(MIND);
@@ -274,7 +275,7 @@ describe("Export dialog disclosure for original Word file comments (#3821)", () 
   });
 
   test("omits the disclosure when fileComments is zero or the chosen format is not Word", async () => {
-    state.preview = { ...state.preview, myComments: 1, myCommentsOptional: true, fileComments: 0 };
+    state.preview = { ...state.preview, myComments: 1, myCommentsOptional: 1, fileComments: 0 };
     await renderDialog(MIND);
     expect(container.querySelector('[data-testid="export-file-comments"]')).toBeNull();
 
@@ -294,7 +295,7 @@ describe("Saved line disclosure for original Word file comments (#3821)", () => 
           ...BASE_SAVED,
           at: Date.now(),
           myComments: 1,
-          myCommentsShown: false,
+          myCommentsLeftOut: 1,
           fileComments: 1,
         },
       });
@@ -314,7 +315,7 @@ describe("Saved line disclosure for original Word file comments (#3821)", () => 
           ...BASE_SAVED,
           at: Date.now(),
           myComments: 0,
-          myCommentsShown: true,
+          myCommentsLeftOut: 0,
           fileComments: 3,
         },
       });

@@ -8,6 +8,7 @@ import type { Mark } from "@tiptap/pm/model";
 import type * as Y from "yjs";
 import { CLAIM_CHECK_MARK, GENERATED_MARK } from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
+import { standsIn } from "../../shared/sourceWords";
 import { checkAgain, checkRestorer, useChecks } from "./checks";
 import { core } from "./core";
 import { blockIdAt } from "./correctionFixes";
@@ -25,6 +26,7 @@ import { checksHandedFile } from "./handedFiles";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
 import { useNotices } from "./notices";
+import { foundPassageOf } from "./unsupportedFixes";
 import { recordUsage } from "./usage";
 
 /**
@@ -65,10 +67,11 @@ const REFUSED_LINE: Record<Exclude<ChangeRefused, "none">, MessageKey> = {
 const rechecks = new Map<string, Promise<void>>();
 
 /**
- * Writes the change the User's own AI gave over its words, as AI text by that agent, with one Undo
- * (#3715). With a model set up in IncarnaMind the sentence is checked again like any edit; with
- * only the User's own AI it reads Needs re-check until that AI checks it again. Nothing here
- * turns it into Supported.
+ * Writes the change the User's own AI gave over its words, with one Undo (#3715): as AI text by
+ * that agent, unless all of it stands in the quote its check found, when the words are the
+ * source's (#5015). With a model set up in IncarnaMind the sentence is checked again like any
+ * edit; with only the User's own AI it reads Needs re-check until that AI checks it again.
+ * Nothing here turns it into Supported.
  */
 export function acceptChange(
   editor: Editor,
@@ -86,7 +89,8 @@ export function acceptChange(
   const tr = editor.state.tr;
   const { marks } = tr.doc.type.schema;
   const checkType = marks[CLAIM_CHECK_MARK];
-  const generated = marks[GENERATED_MARK];
+  const quote = foundPassageOf(claim)?.quote ?? "";
+  const generated = standsIn(quote, placed.change.with) ? undefined : marks[GENERATED_MARK];
   // The check's mark isn't inclusive: words written at its end, or in place of all its words, would
   // lose it.
   let checked: Mark | undefined;

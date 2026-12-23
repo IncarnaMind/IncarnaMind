@@ -537,8 +537,10 @@ describe("exporting a Mind", () => {
       othersFile: false,
       othersComments: false,
       myComments: 0,
-      myCommentsShown: true,
-      myCommentsOptional: false,
+      myCommentsOptional: 0,
+      myCommentsLeftOut: 0,
+      myCommentsIncluded: false,
+      fromSomeoneElse: false,
       fileComments: 0,
     });
   });

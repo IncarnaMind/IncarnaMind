@@ -16,6 +16,7 @@ import { messages as citationPlaceMessages } from "./citationPlace";
 import { messages as citationStyleMessages } from "./citationStyle";
 import { messages as citedCitationsMessages } from "./citedCitations";
 import { messages as citedDocumentsMessages } from "./citedDocuments";
+import { messages as cleanMessages } from "./clean";
 import { messages as commentMessages } from "./comment";
 import { messages as commentFailedChecksMessages } from "./commentFailedChecks";
 import { messages as contentsMessages } from "./contents";
@@ -85,6 +86,7 @@ export const messages = {
   ...citationStyleMessages,
   ...citedCitationsMessages,
   ...citedDocumentsMessages,
+  ...cleanMessages,
   ...commentMessages,
   ...commentFailedChecksMessages,
   ...contentsMessages,

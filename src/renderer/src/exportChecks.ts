@@ -3,28 +3,33 @@ import { optionsFor } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
 import type { Translate } from "../../shared/locations";
 
-/** Targets whose last export came from a checked Word file's ⋯ menu (#4170). */
-const checkedWordTargets = new Set<string>();
+/** A Word file with choices of its own: a checked file with its check comments (#4170), or a clean copy. */
+export type WordVariant = "checked" | "clean";
 
-/** Records whether `mindId`'s active export is a checked Word file export from the result card menu. */
-export function markCheckedWordExport(mindId: string, on: boolean): void {
-  if (on) checkedWordTargets.add(mindId);
-  else checkedWordTargets.delete(mindId);
+const variants = new Map<string, WordVariant>();
+
+/** Records what `mindId`'s active export is; null for one with the User's own choices. */
+export function markWordVariant(mindId: string, variant: WordVariant | null): void {
+  if (variant) variants.set(mindId, variant);
+  else variants.delete(mindId);
 }
 
-/** Whether `mindId` is a file check or its last export came from the checked Word file's ⋯ menu. */
-export const isCheckedWordExport = (mindId?: string): boolean =>
-  mindId !== undefined && (mindId.startsWith("file:") || checkedWordTargets.has(mindId));
+export const wordVariantOf = (mindId?: string): WordVariant | null =>
+  mindId === undefined
+    ? null
+    : mindId.startsWith("file:")
+      ? "checked"
+      : (variants.get(mindId) ?? null);
 
-/** Export options for `mindId` in `chosen`, using check comments for a checked Word file (#4170). */
+/** Export options for `mindId` in `chosen`: a variant's own, or the User's choices. */
 export const exportOptionsFor = (
   mindId: string,
   chosen: ExportMindOptions["format"],
   preferences: ExportPreferences,
-  checkedWord = false,
+  variant: WordVariant | null = null,
 ): ExportMindOptions =>
   chosen === "docx"
-    ? wordOptionsFor(mindId, preferences, checkedWord)
+    ? wordOptionsFor(mindId, preferences, variant)
     : optionsFor(chosen, preferences);
 
 /** Whether exporting `mindId` in `chosen` should update the User's saved default export format. */
@@ -32,19 +37,23 @@ export const savesExportFormat = (
   mindId: string,
   chosen: ExportMindOptions["format"],
   savedFormat: ExportPreferences["format"],
-  checkedWord: boolean,
+  variant: WordVariant | null,
 ): boolean =>
-  !checkedWord && !mindId.startsWith("file:") && chosen !== savedFormat && chosen !== "share-page";
+  variant === null &&
+  !mindId.startsWith("file:") &&
+  chosen !== savedFormat &&
+  chosen !== "share-page";
 
-/** Word export options for a Note, or for a checked Word file (a file check or an earlier Note) with comments (#4170). */
+/** Word export options for a Note, its clean copy, or a checked Word file (a file check or an earlier Note) with comments (#4170). */
 export function wordOptionsFor(
   mindId: string,
   preferences: ExportPreferences,
-  checkedWord = false,
+  variant: WordVariant | null = null,
 ): ExportMindOptions {
-  if (checkedWord || mindId.startsWith("file:")) {
+  if (variant === "checked" || mindId.startsWith("file:")) {
     return { format: "docx", commentFailedChecks: true, checkComments: true };
   }
+  if (variant === "clean") return { ...optionsFor("docx", preferences), cleanCopy: true };
   const mine =
     preferences.docx.myCommentsFile === mindId ? preferences.docx.includeMyComments : undefined;
   return {
@@ -179,6 +188,30 @@ export function unmarkedChecks(checks: SentenceChecksExported, t: Translate): st
     list &&
     t(list.last === 1 ? "export.unmarked.one" : "export.unmarked.other", { list: list.text })
   );
+}
+
+/**
+ * The changes a clean copy still shows as tracked, by whose they are: the User hasn't decided on
+ * them, and a copy never decides for them. Null for none.
+ */
+export function stillTracked(count: number, by: readonly string[], t: Translate): string | null {
+  if (count === 0) return null;
+  const [first, ...others] = by.filter((name) => name !== "");
+  const [second] = others;
+  if (first === undefined) {
+    return count === 1
+      ? t("export.clean.tracked.unnamed.one")
+      : t("export.clean.tracked.unnamed", { count });
+  }
+  const name =
+    second === undefined
+      ? first
+      : others.length === 1
+        ? t("export.clean.two", { first, second })
+        : t("export.clean.more", { first, count: others.length, total: others.length + 1 });
+  return count === 1
+    ? t("export.clean.tracked.one", { name })
+    : t("export.clean.tracked", { count, name });
 }
 
 /** The changes waiting that went into a Word file as tracked changes; null when none did. */

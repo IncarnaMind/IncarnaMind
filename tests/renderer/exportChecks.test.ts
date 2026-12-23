@@ -9,6 +9,7 @@ import {
   hasCheckComments,
   myCommentsPart,
   rewrittenLine,
+  stillTracked,
   trackedChanges,
   unmarkedChecks,
 } from "../../src/renderer/src/exportChecks";
@@ -213,4 +214,29 @@ test("says how many of an earlier check's comments an export took out", () => {
   expect(earlierCommentsPart(1, t("en"))).toBe("Took out 1 comment from an earlier check");
   expect(earlierCommentsPart(5, t("en"))).toBe("Took out 5 comments from an earlier check");
   expect(earlierCommentsPart(5, t("zh-CN"))).toBe("已移除之前核对留下的 5 条批注");
+});
+
+describe("The changes a clean copy leaves tracked", () => {
+  // protects=a clean copy's line names whose changes are still tracked in it, one or more people, in English and Chinese; fails_when=a changed file goes out as clean without the line saying so
+  test("are named with who made them, and nothing is said when there are none", () => {
+    const said = (count: number, by: string[]) =>
+      (["en", "zh-CN"] as const).map((language) => stillTracked(count, by, t(language)));
+    expect(said(0, [])).toEqual([null, null]);
+    expect(said(1, ["Priya"])).toEqual([
+      "1 change by Priya is still tracked",
+      "Priya的 1 处修改仍显示为修订",
+    ]);
+    expect(said(3, ["Priya", "Dana"])).toEqual([
+      "3 changes by Priya and Dana are still tracked",
+      "Priya和Dana的 3 处修改仍显示为修订",
+    ]);
+    expect(said(5, ["Priya", "Dana", "Sam"])).toEqual([
+      "5 changes by Priya and 2 others are still tracked",
+      "Priya等 3 人的 5 处修改仍显示为修订",
+    ]);
+    expect(said(2, [""])).toEqual([
+      "2 changes in the file are still tracked",
+      "文件中有 2 处修改仍显示为修订",
+    ]);
+  });
 });

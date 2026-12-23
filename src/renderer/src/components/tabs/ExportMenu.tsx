@@ -173,6 +173,16 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
       onClick={() => exportAs(format)}
     />
   );
+  // Not for someone else's file: it goes back with its changes showing.
+  const cleanCopy = reading && !reading.othersFile && (
+    <Item
+      testId="export-as-clean"
+      icon={<FormatIcon format="docx" />}
+      label={t("export.clean.menu")}
+      detail={t("export.clean.detail")}
+      onClick={() => run("mind.exportCleanCopy")}
+    />
+  );
   // The web page is not a format (#1258): its own sheet shares it, next to HTML.
   const shareWebPage = (
     <Item
@@ -226,6 +236,7 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
                     <span className="flex-1">{stateLine.label}</span>
                   </button>
                 )}
+                {format === "docx" && cleanCopy}
               </Fragment>
             ))}
             <button
