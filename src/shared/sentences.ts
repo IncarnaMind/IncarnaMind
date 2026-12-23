@@ -47,7 +47,7 @@ const COMPANY_ABBREVIATION = /(?:^|\s)(?:inc|ltd|co|corp)\.$/iu;
 const LINE_NUMBER = /^(?:\d{1,3}(?:\.\d{1,3})*|[A-Za-z]|[IVXivx]+)[.．]$/u;
 
 /** Whether the words from `from` to `to` only number the line they start, with more of it to come. */
-const numbersItsLine = (text: string, from: number, to: number) =>
+export const numbersItsLine = (text: string, from: number, to: number) =>
   LINE_NUMBER.test(text.slice(from, to)) &&
   text.slice(text.lastIndexOf("\n", from) + 1, from).trim() === "" &&
   hasWords(text.slice(to).split("\n", 1)[0] ?? "");
