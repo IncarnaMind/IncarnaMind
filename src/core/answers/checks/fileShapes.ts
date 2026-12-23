@@ -55,11 +55,14 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
             pdfTablePages(bytes, await pdfPassword(documentId)),
           )
         : null) ?? new Map(),
-    /** What a PDF's pages draw besides their text; none for another kind of file, or when it can't be read again. */
-    readDrawnPages: async (documentId: string): Promise<ReadonlyMap<number, DrawnPage>> =>
+    /** What a PDF's pages draw besides their text, but for those `leftOut`; none for another kind of file, or when it can't be read again. */
+    readDrawnPages: async (
+      documentId: string,
+      leftOut: ReadonlySet<number>,
+    ): Promise<ReadonlyMap<number, DrawnPage>> =>
       (document(documentId).kind === "pdf"
         ? await readAgain(documentId, "verify.pictures_unread", async (bytes) =>
-            pdfDrawnPages(bytes, await pdfPassword(documentId)),
+            pdfDrawnPages(bytes, leftOut, await pdfPassword(documentId)),
           )
         : null) ?? new Map(),
     /** A deck's slides; null for another kind of file, or when it can't be read again. */
