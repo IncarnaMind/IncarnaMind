@@ -217,9 +217,9 @@ function judgeWithEntries(
     const verdict = rule.verdict;
     let cite = existingCites[0] ?? null;
     if (!cite && rule.sourceQuote) {
-      const hit = entries.find(
-        (e) => e.line.includes(rule.sourceQuote) || rule.sourceQuote.includes(e.line),
-      );
+      const hit =
+        entries.find((e) => e.line.includes(rule.sourceQuote)) ??
+        entries.find((e) => rule.sourceQuote.includes(e.line));
       cite = hit?.handle ?? null;
     }
     if (!cite && (verdict === "supported" || verdict === "contradicted")) {
@@ -576,7 +576,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
             : []),
         ];
         for (const quote of neededQuotes) {
-          if (entries.some((e) => e.line.includes(quote) || quote.includes(e.line))) continue;
+          if (entries.some((e) => e.line.includes(quote))) continue;
           const searched = await callTool("search", {
             query: String(quote).slice(0, 120),
             cited: true,

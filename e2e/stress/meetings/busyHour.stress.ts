@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../../src/core/api";
@@ -739,6 +739,7 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
     const resetsAt = new Date(Date.now() + 2 * 3_600_000).toISOString();
     const askedBefore = askedLines(stage).length;
     await configure(stage, { limitAfter: 1, resetsAt });
+    await rm(hold);
     await openFromAllByKey(window, `mind:${stage.typedId}`);
     await expect.poll(() => runningPrograms(stage, "check").length, { timeout: 120_000 }).toBe(0);
     await pause(2_000);
