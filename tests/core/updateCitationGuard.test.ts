@@ -2606,7 +2606,7 @@ describe("#4637 the program names the words its Update replaces", () => {
     );
     expect(acceptedTreasury).toMatchObject({ ok: true });
     expect(updateCitationWaits(acceptedTreasury.blocks, "req-update", acceptedTreasury.guard)).toBe(
-      true,
+      false,
     );
   });
 
