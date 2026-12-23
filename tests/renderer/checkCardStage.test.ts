@@ -11,6 +11,7 @@ import {
   cardHeadWords,
   cardStageOf,
   checkAgainOffer,
+  readLess,
   rowShownAt,
   wholeCheckStands,
 } from "../../src/renderer/src/editor/checkCardStage";
@@ -19,6 +20,7 @@ import { noteStateOf } from "../../src/renderer/src/noteState";
 import { formatDateTime } from "../../src/shared/dates";
 import { withoutTitles } from "../../src/shared/deckTitles";
 import { translate } from "../../src/shared/i18n";
+import { CHECK_READS } from "../../src/shared/mindCheck";
 import { checkRows, countSentence, emptyHealth } from "../../src/shared/noteHealth";
 import type { Verification } from "../../src/shared/verification";
 
@@ -519,7 +521,24 @@ describe("where the card says the Note's check stands", () => {
         "en",
       );
       expect(view?.kind).toBe(button);
-      expect(checkAgainOffer(stage, view?.kind === "check", state?.notChecked ?? 0)).toBe(offer);
+      expect(checkAgainOffer(stage, view?.kind === "check", state?.notChecked ?? 0, run())).toBe(
+        offer,
+      );
+    },
+  );
+
+  // protects=#5003: a sentence a check by an older release never read isn't called new; fails_when=after an update the card of a Note nobody edited says "Check 5 new"
+  test.each([
+    { by: "this version", reads: CHECK_READS, waiting: 5, offer: 5 },
+    { by: "an older release", reads: undefined, waiting: 5, offer: "rest" },
+    { by: "an older release", reads: undefined, waiting: 0, offer: 0 },
+  ])(
+    "a done check by $by, with $waiting sentences to check, offers $offer",
+    ({ reads, waiting, offer }) => {
+      const done = { kind: "done", at: CHECKED_AT } as const;
+      const last = { ...run(), reads };
+      expect(checkAgainOffer(done, false, waiting, last)).toBe(offer);
+      expect(rowShownAt(done, "toCheck", readLess(last))).toBe(reads === undefined);
     },
   );
 });

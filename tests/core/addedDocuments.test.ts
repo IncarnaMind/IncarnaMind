@@ -7,9 +7,15 @@ import { join } from "node:path";
 import { StatementSync } from "node:sqlite";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test, vi } from "vitest";
-import { type CheckMindInput, DATABASE_FILE } from "../../src/core";
+import {
+  type CheckMindInput,
+  DATABASE_FILE,
+  MIND_SETTINGS_FIELD,
+  type MindCheckRun,
+} from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { CHECK_READS, MIND_CHECK_KEY, mindCheckOf } from "../../src/shared/mindCheck";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
@@ -98,6 +104,27 @@ const checksIn = async (client: Awaited<ReturnType<typeof setUp>>["client"]) => 
 };
 
 describe("Documents added since a Mind's checks", () => {
+  // protects=#5003: checking again for Documents added since reads no sentence without a check, so it doesn't count as having read the Note; fails_when=after it, a Note last checked by an older release calls its sentences new
+  test("Check again for them leaves how much of the Note was read as the last check has it", async () => {
+    const { core, client, clock, add, mindId, folderId } = await setUp();
+    const colony = await add("Colony.md", `# Colony\n\n${PENGUINS}\n`);
+    await core.checkMind(request(mindId, "all"));
+    await client.settled();
+    expect(mindCheckOf(client.doc)?.reads).toBe(CHECK_READS);
+
+    const settings = client.doc.getMap(MIND_SETTINGS_FIELD);
+    const { reads: _, ...older } = settings.get(MIND_CHECK_KEY) as MindCheckRun;
+    settings.set(MIND_CHECK_KEY, older);
+    await client.settled();
+    clock.advance(60_000);
+    await core.moveToFolder({ documentIds: [colony.id], folderId });
+    clock.advance(60_000);
+    expect(await core.checkMind(request(mindId, "added"))).toMatchObject({ checked: 2 });
+    await client.settled();
+    expect(mindCheckOf(client.doc)?.at).not.toBe(older.at);
+    expect(mindCheckOf(client.doc)?.reads).toBeUndefined();
+  });
+
   test("only an unsupported check is offered, for a Document filed into its Folder since, and Check again checks it alone", async () => {
     const { core, client, clock, plans, add, mindId, folderId, checkRuns } = await setUp();
     const colony = await add("Colony.md", `# Colony\n\n${PENGUINS}\n`);

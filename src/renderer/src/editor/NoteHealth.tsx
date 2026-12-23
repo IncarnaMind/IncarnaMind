@@ -34,7 +34,7 @@ import { CheckCardHead, checkedByOf } from "./CheckCardHead";
 import { CheckNotReady } from "./CheckNotReady";
 import { Counted } from "./Counted";
 import { roomBeside, textUnder } from "./checkCardHold";
-import { type CardStage, rowShownAt } from "./checkCardStage";
+import { type CardStage, readLess, rowShownAt } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
 import { coverageOf, markKeyOf, sameCoverage, shownClaims } from "./claimChecks";
 import { ROW_WORDS, RowMark } from "./HealthCardBody";
@@ -311,7 +311,9 @@ export function HealthCard({
       )}
       <AddedDocumentsLine doc={doc} mindId={mindId} />
       <div ref={rowsRef} className="check-rows" data-testid="mind-health">
-        {rows.filter(({ row: part }) => rowShownAt(stage, part)).map(({ row: part }) => row(part))}
+        {rows
+          .filter(({ row: part }) => rowShownAt(stage, part, readLess(checkedAll)))
+          .map(({ row: part }) => row(part))}
         {stage?.kind !== "checking" && state?.unreadPlaces && (
           <UnreadPlacesRow
             places={state.unreadPlaces}

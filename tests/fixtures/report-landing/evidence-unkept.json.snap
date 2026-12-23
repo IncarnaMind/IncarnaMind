@@ -201,7 +201,8 @@
       "sentences": 2,
       "stop": null,
       "skipped": [],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     },
     "ended": [
       {
@@ -409,7 +410,8 @@
       "sentences": 2,
       "stop": null,
       "skipped": [],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     },
     "ended": [
       {
@@ -617,7 +619,8 @@
       "sentences": 2,
       "stop": null,
       "skipped": [],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     },
     "ended": [
       {
