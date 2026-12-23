@@ -22,8 +22,6 @@ export { COMPACT_AFTER_UPDATES };
 
 /** The origin of the core's own changes to a Mind's document. */
 const CORE_ORIGIN = Symbol("the core");
-/** The origin of an upgrade: stored and reported, but not as an edit of the User's (#5003). */
-const UPGRADE_ORIGIN = Symbol("an upgrade");
 
 /** What is stored for a Mind doesn't decode as a Yjs document. */
 export class MindDamagedError extends Error {
@@ -75,7 +73,7 @@ interface LoadedMind {
   /** Rows stored for this Mind, a compacted one included. */
   storedRows: number;
   /** Updates the document emitted that aren't reported and stored yet. */
-  outbox: { update: Uint8Array; cause: EditCause | undefined; upgrade: boolean }[];
+  outbox: { update: Uint8Array; cause: EditCause | undefined }[];
   /** Whether the document holds just what is stored: no change it made waits to be stored. */
   stored: boolean;
   cause: EditCause | undefined;
@@ -114,6 +112,11 @@ export interface MindContentOptions {
    * true when it changed anything. The change is stored, but not reported as an edit.
    */
   upgrade?(blocks: Y.XmlFragment): boolean;
+  /**
+   * `upgrade` is storing the Mind, `before` it and `after`; runs inside that write's transaction,
+   * and an error rolls the write back.
+   */
+  upgraded?(mindId: string, before: Y.Doc, after: Y.Doc): void;
   /** Some of the Mind's changes couldn't be stored, or (null) all of them are now. */
   unsaved?(
     mindId: string,
@@ -238,9 +241,9 @@ export function createMindContent(
     };
     // Listening only after loading, so the stored rows aren't stored again. The
     // listener must not throw: Yjs calls it while finishing a transaction.
-    doc.on("update", (update: Uint8Array, origin: unknown) => {
+    doc.on("update", (update: Uint8Array) => {
       mind.cachedState = null;
-      mind.outbox.push({ update, cause: mind.cause, upgrade: origin === UPGRADE_ORIGIN });
+      mind.outbox.push({ update, cause: mind.cause });
       mind.stored = false;
     });
     loaded.set(mindId, mind);
@@ -282,11 +285,10 @@ export function createMindContent(
     return updates.length;
   };
 
-  /** Reports what the document emitted since the last flush, and stores it. */
-  const flush = (mindId: string, mind: LoadedMind) => {
-    if (mind.outbox.length === 0) return;
+  /** Reports what the document emitted since the last flush, and hands it over to be stored. */
+  const report = (mindId: string, mind: LoadedMind, upgrade = false) => {
     const updates = mind.outbox.splice(0);
-    for (const { update, cause, upgrade } of updates) {
+    for (const { update, cause } of updates) {
       try {
         onChanged(mindId, update, cause, upgrade);
       } catch (error) {
@@ -294,6 +296,13 @@ export function createMindContent(
         console.error(`Mind ${mindId}: what follows a change failed`, error);
       }
     }
+    return updates;
+  };
+
+  /** Reports what the document emitted since the last flush, and stores it. */
+  const flush = (mindId: string, mind: LoadedMind) => {
+    if (mind.outbox.length === 0) return;
+    const updates = report(mindId, mind);
     store(
       mindId,
       mind,
@@ -655,9 +664,39 @@ export function createMindContent(
       return result as T;
     },
 
-    /** As `edit`, for an upgrade the User didn't make: the Note keeps when they last edited it. */
+    /**
+     * As `edit`, for an upgrade the User didn't make (#5003): reported as one, so the Note keeps
+     * when they last edited it. Stored before the document changes, together with what
+     * `options.upgraded` writes: when either is refused it throws, and nothing has changed.
+     */
     upgrade<T>(mindId: string, change: (blocks: Y.XmlFragment) => T): T {
-      return this.edit(mindId, change, UPGRADE_ORIGIN);
+      const mind = load(mindId);
+      requireWritable(mind);
+      flush(mindId, mind);
+      if (mind.unsaved) throw new Error(`Mind ${mindId} has changes that aren't stored yet.`);
+      const after = docOf([{ data: Y.encodeStateAsUpdate(mind.doc) }]);
+      try {
+        const updates: Uint8Array[] = [];
+        after.on("update", (update: Uint8Array) => updates.push(update));
+        const result = after.transact(() => {
+          const changed = change(after.getXmlFragment(MIND_CONTENT_FIELD));
+          stampContentVersion(after);
+          return changed;
+        }, CORE_ORIGIN);
+        if (updates.length === 0) return result;
+        const at = now();
+        db.transaction(() => {
+          for (const update of updates) insert(mindId, update, at);
+          options.upgraded?.(mindId, mind.doc, after);
+        });
+        for (const update of updates) Y.applyUpdate(mind.doc, update, CORE_ORIGIN);
+        report(mindId, mind, true);
+        mind.stored = true;
+        mind.storedRows += updates.length;
+        return result;
+      } finally {
+        after.destroy();
+      }
     },
 
     /**
