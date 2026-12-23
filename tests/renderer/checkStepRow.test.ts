@@ -240,6 +240,9 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
     expect(row?.textContent).not.toContain("Read the check status");
     expect(row?.textContent).not.toContain("查看了核对状态");
     expect(row?.textContent).not.toContain("Checked by");
+    expect(row?.querySelector(".note-column-step-label--problem")?.textContent).toBe(
+      expectedState === "failed" ? expectedText : undefined,
+    );
   });
 
   // protects=a check_this_note step stays visible outside a collapsed step list unless the conversation's own AI checked the whole Note (#4138 boxes 3 & 5); fails_when=who ran the Check, or that it stopped, failed or left part of the Note, is read only by opening the fold
