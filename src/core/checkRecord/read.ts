@@ -569,8 +569,7 @@ export function readRecord(sources: RecordSources): {
       continue;
     }
     const origin =
-      blockOrigin(fragment, topOf(fragment, element)) ??
-      (holdsAiText(element, from, to) ? "ai" : "user");
+      blockOrigin(fragment, element) ?? (holdsAiText(element, from, to) ? "ai" : "user");
     const checked = {
       model: model(check.providerId, check.modelId, check.agent),
       at: check.checkedAt === "" ? null : check.checkedAt,
@@ -975,9 +974,10 @@ export function readRecord(sources: RecordSources): {
   for (const child of fragment.toArray()) {
     if (!(child instanceof Y.XmlElement) || child.nodeName === QUESTION_BLOCK) continue;
     if (isProposed(child)) continue;
-    const origin = blockOrigin(fragment, child);
+    const originOf = (note: Footnote) =>
+      blockOrigin(fragment, signedOff.get(idOf.get(note) ?? "")?.element ?? child);
     for (const group of groupsOf(readBlock(child, readOptions))) {
-      citations.push(...citationsIn(group, { attributesOf, origin, sources, gate, signOffOf }));
+      citations.push(...citationsIn(group, { attributesOf, originOf, sources, gate, signOffOf }));
     }
   }
   const inlineIds = new Set(idOf.values());
@@ -1031,18 +1031,19 @@ function citationsIn(
   group: readonly Inline[],
   context: {
     attributesOf: ReadonlyMap<Footnote, Partial<CitationAttributes>>;
-    origin: TextOrigin | null;
+    originOf(note: Footnote): TextOrigin | null;
     sources: RecordSources;
     gate: WallGate;
     signOffOf(note: Footnote): SignOffNow | null;
   },
 ): CitationItem[] {
-  const { attributesOf, origin, sources, gate, signOffOf } = context;
+  const { attributesOf, originOf, sources, gate, signOffOf } = context;
   let plain = "";
   const aiAt: boolean[] = [];
   const placed: {
     offset: number;
     attributes: Partial<CitationAttributes>;
+    origin: TextOrigin | null;
     signOff: SignOffNow | null;
   }[] = [];
   const add = (text: string, ai: boolean) => {
@@ -1060,14 +1061,19 @@ function citationsIn(
     } else if (inline.kind === "citation") {
       const attributes = attributesOf.get(inline.footnote);
       if (attributes)
-        placed.push({ offset: aiAt.length, attributes, signOff: signOffOf(inline.footnote) });
+        placed.push({
+          offset: aiAt.length,
+          attributes,
+          origin: originOf(inline.footnote),
+          signOff: signOffOf(inline.footnote),
+        });
       add(INLINE_NODE, false);
     } else if (inline.kind === "break") {
       add("\n", false);
     }
   }
   const spans = sentenceSpans(plain);
-  return placed.map(({ offset, attributes, signOff }): CitationItem => {
+  return placed.map(({ offset, attributes, origin, signOff }): CitationItem => {
     const span = spans.find((each) => each.from <= offset && offset < each.to) ??
       spans.filter((each) => each.from <= offset).at(-1) ?? { from: 0, to: aiAt.length };
     const { says, evidence } = citationRecordFields(attributes, sources, gate);

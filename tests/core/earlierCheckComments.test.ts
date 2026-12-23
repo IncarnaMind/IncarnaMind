@@ -127,7 +127,7 @@ const said = (text: string, more: Partial<MindComment> = {}): MindComment => ({
 const everyComment = (language: Language): string[] => {
   const labels = exportLabels(language);
   const unread = unreadInWord(
-    { places: [{ kind: "textBox", at: 0, words: "Unread" }], pictures: 1 },
+    { places: [{ kind: "textBox", at: 0, words: "Unread" }], pictures: 1, sentences: 0 },
     (key, params) => translate(language, key, params),
     language,
   );
@@ -138,6 +138,14 @@ const everyComment = (language: Language): string[] => {
     labels.failedCheck(failed("contradicted", null)),
     labels.failedCheck(failed("unsupported", null)),
     unread ?? "",
+    ...[1, 1200].map(
+      (sentences) =>
+        unreadInWord(
+          { places: [], pictures: 0, sentences },
+          (key, params) => translate(language, key, params),
+          language,
+        ) ?? "",
+    ),
   ];
 };
 

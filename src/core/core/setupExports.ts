@@ -12,6 +12,7 @@ import {
   type MindExportPreview,
 } from "../api";
 import { createCheckRecord } from "../checkRecord";
+import { linesWithoutComment } from "../checkRecord/linesNotChecked";
 import { InvalidInputError } from "../errors";
 import { createExports, type ExportsDependencies } from "../exports";
 import type { NoteReader } from "../exports/agentWordFiles";
@@ -112,7 +113,10 @@ export function setupExports(ctx: Stage12) {
     now,
   });
   const exportDependencies = exportDependenciesOf(checkTargets.exportNotes(storedNotes));
-  const mindExports = createExports(exportDependencies);
+  const mindExports = createExports({
+    ...exportDependencies,
+    notChecked: async (mindId) => linesWithoutComment(await checkRecord.build(mindId)),
+  });
   const comparisonExport = createComparisonExport(exportDependencies);
   const checkRecord = createCheckRecord({
     mind: (mindId) =>

@@ -12,6 +12,7 @@ import {
   noteStateShowsUnread,
   noteStateUnreadWords,
 } from "../noteState";
+import { type CardStage, leftUnchecked } from "./checkCardStage";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -20,7 +21,8 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
  * - `check`: primary one-press action (never checked, or out of date after an edit when `outdated` is true)
  * - `checking`: active run with progress and Stop
  * - `checked`: all supported, neutral quiet pill
- * - `look`: some need a look — the count and warning colour always mean what needs a look
+ * - `look`: some need a look — the count and warning colour always mean what needs a look; while
+ *   sentences are left unchecked it reads Partly checked, and its title counts both
  * - `unavailable`: cannot be checked (empty, waiting changes, or unreadable) — stays in place, muted
  * - `failed`: run failed or stopped with a problem — warning pill opening the card
  * - `said`: passive status from an external AI ask while waiting
@@ -141,6 +143,8 @@ export interface CheckButtonInput {
   wholeCheck: boolean;
   /** Its last whole check ran to its end, whatever it left unreported. */
   ranToEnd?: boolean;
+  /** What its card's head says: the two never disagree on a check that left sentences. */
+  stage?: CardStage | null;
 }
 
 /**
@@ -247,12 +251,13 @@ export function checkButtonOf(
   // Some need a look: count always means what needs a look; mark matches the margin's worst finding.
   // Where each is out of date, it is asked again first.
   if (state.kind === "needs-look" && look !== null && state.look > outdated.look) {
+    const partly = leftUnchecked(input.stage ?? null) ? t("checks.head.partly") : null;
     return {
       ...base,
       kind: "look",
-      words: look,
+      words: partly ?? look,
       short: format(state.look),
-      title: titled(look),
+      title: partly === null ? titled(look) : `${partly} · ${titled(look)}`,
       tone: "warning",
       mark: state.mark,
     };

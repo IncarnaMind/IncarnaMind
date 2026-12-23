@@ -42,6 +42,7 @@ function taken(names: readonly string[], wanted: string): boolean {
 export function MoveToPicker({
   anchor,
   name,
+  title,
   current,
   forFolder,
   offeredFolderIds,
@@ -52,8 +53,10 @@ export function MoveToPicker({
 }: {
   /** What it opens beside; it takes the focus back once closed. Null: closed. */
   anchor: HTMLElement | null;
-  /** What is moved: a Mind's title, or "3 Documents". */
+  /** What is moved: a Mind's title or a Folder's name. */
   name: string;
+  /** The title in place of the one with that name, for several things moved together. */
+  title?: string | undefined;
   /** Where it is now (null: Not in a Folder), or undefined for things in different places. */
   current: string | null | undefined;
   /** Set while a Folder is moved: itself, so it and the Folders inside it can't be chosen. */
@@ -143,7 +146,7 @@ export function MoveToPicker({
     <SearchPicker<Choice>
       anchor={anchor}
       {...(shared && { widthClass: "w-[320px] max-w-[calc(100vw-16px)]" })}
-      title={t("move.title", { name })}
+      title={title ?? t("move.title", { name })}
       searchLabel={t("move.search")}
       noMatch={() => t("move.none")}
       options={matching}

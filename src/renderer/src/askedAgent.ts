@@ -36,7 +36,7 @@ import { afterCheckDocRefresh } from "./fileCheckStore";
 import { useLanguage, useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
 import { notifyOwnCheckSettled } from "./ownCheckSettled";
-import { ownCheckWords, saidLine, useResetPassing } from "./ownCheckWords";
+import { ownCheckWords, saidLine, silentLine, useResetPassing } from "./ownCheckWords";
 import { useEmptyScopeLine } from "./scopeDocuments";
 import { useAppStore } from "./store";
 
@@ -244,7 +244,7 @@ function silenced({ mindId, pairingId, quiet }: OwnAiCheckQuiet): void {
   const now = useAgentAsked.getState().byKey[key];
   if (!now?.background || now.agent.id !== pairingId || now.state !== "working") return;
   const { silent: _, ...heardFrom } = now;
-  put(key, quiet ? { ...heardFrom, silent: true } : heardFrom);
+  put(key, quiet ? { ...heardFrom, silent: quiet } : heardFrom);
 }
 
 /** A background own-AI check started in any window: show it as working with Stop in all windows (#3937). */
@@ -392,6 +392,6 @@ export function useAskedAgent(
     words,
     short,
     said: now.state === "failed" ? saidLine(now.problem?.said, agent, t) : null,
-    silent: now.silent ? t("agents.ownCheck.quiet", { agent }) : null,
+    silent: silentLine(now.silent, agent, t),
   };
 }

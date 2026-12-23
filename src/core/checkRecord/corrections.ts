@@ -16,6 +16,7 @@ import { BLOCK_ID_ATTRIBUTE, type DocumentKind, type FileCorrections } from "../
 import { changeText, oneLine } from "./changeWords";
 import type { CheckRecord } from "./index";
 import { resultText, type Translator, translatorFor } from "./labels";
+import { linesNotChecked } from "./linesNotChecked";
 import type { RecordDocument, SentenceItem } from "./read";
 import { withheldDocumentLabel } from "./withheldLabel";
 
@@ -39,9 +40,16 @@ function placeText(place: FilePlace, printed: ReadonlyMap<number, string>, t: Tr
     case "page":
       return t("corrections.place.page", { page: printed.get(place.page) ?? place.page });
     case "slide":
-      return t("corrections.place.slide", { slide: place.slide });
+      return t(place.notes ? "corrections.place.slideNotes" : "corrections.place.slide", {
+        slide: place.slide,
+      });
     case "heading":
       return t("corrections.place.heading", { heading: place.heading });
+    case "footnote":
+    case "endnote":
+      return place.heading === null
+        ? t(`corrections.place.${place.kind}`)
+        : t(`corrections.place.${place.kind}.under`, { heading: place.heading });
     case "cell":
       return place.cell === null
         ? t("corrections.place.sheet", { sheet: place.sheet })
@@ -190,9 +198,7 @@ export async function fileCorrections(
 /** What the check didn't look at, as its card names it. */
 function uncheckedLine(record: CheckRecord, t: Translator): string[] {
   const { language, unreadPlaces, unreadPictures = 0 } = record;
-  const waiting =
-    record.notChecked +
-    record.sentences.filter(({ row }) => row === "toCheck" || row === "cantCheck").length;
+  const waiting = linesNotChecked(record);
   const said = [
     ...unreadPlacesParts({ ...(unreadPlaces && { unreadPlaces }) }, t, language),
     ...unreadPictureParts(unreadPictures, t, language),

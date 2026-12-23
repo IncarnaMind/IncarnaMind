@@ -27,7 +27,7 @@ const actions = vi.hoisted(() => ({
   openSettings: vi.fn(),
   reportError: vi.fn(),
   language: "en" as "en" | "zh-CN",
-  /** The core's answers a test sets, by method; any other method answers an empty list. */
+  /** The core's answers a test sets, by method; any other but a text read answers an empty list. */
   core: {} as Record<string, (...args: unknown[]) => unknown>,
   /** The permission guide's state the main process tells the window, if any. */
   guide: null as PermissionGuideState | null,
@@ -96,7 +96,10 @@ vi.mock("../../src/renderer/src/core", () => ({
     {},
     {
       get: (_target, name) =>
-        name === "on" ? () => () => undefined : (actions.core[String(name)] ?? (async () => [])),
+        name === "on"
+          ? () => () => undefined
+          : (actions.core[String(name)] ??
+            (async () => (name === "readDocumentText" ? { pages: [] } : []))),
     },
   ),
   files: new Proxy(

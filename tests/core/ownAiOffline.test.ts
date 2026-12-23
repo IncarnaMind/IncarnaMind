@@ -47,9 +47,11 @@ describe("a request that fails while the computer is offline", () => {
       expect(sendsAgain(ended?.problem ?? null)).toBe(true);
       const ask = { problem: ended?.problem ?? null, agent: "Claude Code", versions: null };
       expect(failureProblemText(en, "en", ask)).toBe(
-        "Claude Code couldn’t connect. Check your internet connection.",
+        "Claude Code couldn’t reach its AI service. Check your internet connection or sign in to this network.",
       );
-      expect(failureProblemText(zh, "zh-CN", ask)).toBe("Claude Code 无法连接。请检查网络连接。");
+      expect(failureProblemText(zh, "zh-CN", ask)).toBe(
+        "Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络。",
+      );
     },
   );
 
@@ -67,6 +69,25 @@ describe("a request that fails while the computer is offline", () => {
     expect(await turnEnded()).toMatchObject({ state: "failed", problem: "plan-limit" });
   });
 
+  // protects=a question the model's safety rules refused says so, offline or not, asks for other words or another AI, and offers no Try again, in both languages; fails_when=it reads as a network problem or a stop with no reason, or the same words are sent again to the same refusal
+  it.each([true, false])(
+    "says the safety rules refused a question (online: %s)",
+    async (online) => {
+      const { core, mindId, turnEnded } = await failing("safety", online);
+      await core.askInNote({ mindId, words: "what do the stations log?" });
+      const ended = await turnEnded();
+      expect(ended).toMatchObject({ state: "failed", problem: "safety" });
+      expect(sendsAgain(ended?.problem ?? null)).toBe(false);
+      const ask = { problem: ended?.problem ?? null, agent: "Claude Code", versions: null };
+      expect(failureProblemText(en, "en", ask)).toBe(
+        "The safety rules of Claude Code stopped it from answering this. Try other words, or another AI.",
+      );
+      expect(failureProblemText(zh, "zh-CN", ask)).toBe(
+        "Claude Code 的安全规则不允许它回答这个问题。请换个说法，或换一个 AI。",
+      );
+    },
+  );
+
   // protects=a Note's background Check that fails while offline ends as offline with the connection's words; fails_when=it reads as the program stopping, or online it reads as offline
   it("says the connection when the Note's Check fails offline, and not online", async () => {
     for (const online of [false, true]) {
@@ -77,9 +98,11 @@ describe("a request that fails while the computer is offline", () => {
       if (online || !end?.problem) continue;
       const key = ownCheckProblemKey(end.problem, "claude-code");
       expect(en(key, { agent: "Claude Code" })).toBe(
-        "Claude Code couldn’t connect. Check your internet connection.",
+        "Claude Code couldn’t reach its AI service. Check your internet connection or sign in to this network.",
       );
-      expect(zh(key, { agent: "Claude Code" })).toBe("Claude Code 无法连接。请检查网络连接。");
+      expect(zh(key, { agent: "Claude Code" })).toBe(
+        "Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络。",
+      );
     }
   });
 

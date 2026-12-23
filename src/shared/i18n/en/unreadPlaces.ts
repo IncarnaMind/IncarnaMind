@@ -30,4 +30,6 @@ export const messages = {
   "unreadPlaces.word": "Check didn’t read these places in this file: {places}.",
   "unreadPlaces.word.pictures": "Check didn’t look at {count} large pictures in this file.",
   "unreadPlaces.word.pictures.one": "Check didn’t look at 1 large picture in this file.",
+  "unreadPlaces.word.sentences": "{count} sentences in this file weren’t checked.",
+  "unreadPlaces.word.sentences.one": "1 sentence in this file wasn’t checked.",
 } as const satisfies Record<string, string>;

@@ -21,6 +21,8 @@ export interface OwnAiFailedEnd {
  */
 export type OwnAiProgress =
   | { kind: "heard" }
+  /** The program can't reach its AI service and tries again (`now`), or reached it after that. */
+  | { kind: "unreached"; now: boolean }
   | { kind: "compacting" }
   | { kind: "compacted" }
   | { kind: "said"; text: string; delta?: string; partId?: string }

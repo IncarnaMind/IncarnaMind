@@ -17,6 +17,8 @@ const HOME_PATH =
 /** Quoted, such a path goes whole: a folder's name may hold spaces. */
 const QUOTED_HOME_PATH =
   /(["'`])(?:file:\/\/)?(?:\/(?:Users|home|root|var\/root)\/|[A-Za-z]:[\\/]+Users[\\/]+|~[\\/])(?:(?!\1).)*\1/gi;
+/** A page that answered in the service's place, or Claude Code's own line for a failed request. */
+const RAW = /<\/?[a-z!][^>]*>|\bAPI Error:/i;
 /** Shorter than `redactSecrets` takes out, or cut or masked by the program: no word looks so. */
 const KEY_LIKE =
   /(?<![\p{L}\p{N}])(?:(?:sk|pk|rk|key|ghp|gho|xox[a-z])[-_][\w*.…-]+|(?=[\w+/=*-]*\d)(?=[\w+/=*-]*[A-Za-z])[\w+/=*-]{20,}|[\w-]*\*{3,}[\w-]*)/giu;
@@ -29,7 +31,7 @@ const KEY_LIKE =
 export function programSaid(raw: unknown, home = homedir()): string | null {
   if (typeof raw !== "string") return null;
   let line = raw.replace(ANSI, "").trim().split(/\r?\n/, 1)[0] ?? "";
-  if (line.length > MOST_READ) return null;
+  if (line.length > MOST_READ || RAW.test(line)) return null;
   line = line
     .replace(/[“”]/g, '"')
     .replace(/‘([^’]*)’/g, "'$1'")

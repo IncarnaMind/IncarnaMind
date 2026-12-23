@@ -13,6 +13,7 @@ export const messages = {
   "documents.drop": "松开即可添加文件；松开文件夹则添加为关联文件夹",
   "documents.failure.appStopped": "读取时 IncarnaMind 停止了运行",
   "documents.failure.binary": "文件是二进制数据，不是文字",
+  "documents.failure.diskFull": "磁盘已满",
   "documents.failure.fileMissing": "找不到文件",
   "documents.failure.formsUnread": "有些表单字段未能读取",
   "documents.failure.misnamed": "文件名与内容不符",

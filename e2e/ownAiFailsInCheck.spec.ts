@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -51,6 +51,15 @@ test.afterEach(async () => {
 
 const truth = LINES.map((text) => ({ match: text, verdict: "supported", sourceQuote: text }));
 
+const parts = (window: Page) => {
+  const card = window.getByTestId("file-check-card");
+  return {
+    button: window.getByTestId("file-check").getByTestId("note-check"),
+    card,
+    problem: card.getByTestId("file-check-problem"),
+  };
+};
+
 async function launched() {
   const ownAi = await installOwnAiDriverShim(bin);
   await installProgram(programAt(bin, "codex"), join(__dirname, "fixtures", "fakeCodex.mjs"));
@@ -72,7 +81,11 @@ async function launched() {
     for (const program of ["codex", "claude-code"] as const)
       await core.setOwnAiProgram(program, true);
   });
-  await addDocuments(window, [join(sources, "Berths.md"), join(sources, "Draft.docx")]);
+  const there = await window.evaluate(() =>
+    (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+  );
+  if (there.length === 0)
+    await addDocuments(window, [join(sources, "Berths.md"), join(sources, "Draft.docx")]);
   return { app, window };
 }
 
@@ -88,18 +101,16 @@ async function shot(window: Page, name: string) {
     await window.screenshot({ path: join(folder, `${name}.png`), animations: "disabled" });
 }
 
-// protects=a Word draft's check that Claude Code's plan cut halfway says so with when it resets, keeps and shows what it checked, reads Partly checked on its card and in All, and one press has Codex check the rest alone, in English and Chinese; fails_when=the User has to find the other program, a result is lost or asked twice, or a half-checked draft reads as Checked
+// protects=a Word draft's check that Claude Code's plan cut halfway says so with when it resets, keeps and shows what it checked, reads Partly checked on its card and in All, and the reason is still there after the app was closed, and one press has Codex check the rest alone, in English and Chinese; fails_when=the User has to find the other program, a result is lost or asked twice, or a half-checked draft reads as Checked
 test("a draft's check cut by a plan's limit is finished with the other program", async () => {
   test.setTimeout(150_000);
   const resetsAt = new Date(Date.now() + 3 * 86_400_000).toISOString();
   await writeOwnAiCheckConfig(bin, { truth, limitAfter: 1, resetsAt });
-  const { app, window } = await launched();
+  let { app, window } = await launched();
   try {
     await openDocumentFromAll(window, "Draft");
-    const button = window.getByTestId("file-check").getByTestId("note-check");
+    let { button, card, problem } = parts(window);
     await pointAndClick(window, button);
-    const card = window.getByTestId("file-check-card");
-    const problem = card.getByTestId("file-check-problem");
     for (const language of ["zh-CN", "en"] as const) {
       if (language === "zh-CN") await expect(problem).toBeVisible({ timeout: 60_000 });
       await setLanguage(window, language);
@@ -132,10 +143,19 @@ test("a draft's check cut by a plan's limit is finished with the other program",
     await window.keyboard.press("Escape");
     await openAll(window);
     await expect(allItem(window, "Draft").getByTestId("all-check")).toHaveText("Partly checked");
+    await app.close();
+    ({ app, window } = await launched());
     await openDocumentFromAll(window, "Draft");
+    ({ button, card, problem } = parts(window));
+    await expect(button).toBeVisible();
+    await expect(card).toBeHidden();
+    await pointAndClick(window, button);
+    await expect(problem).toContainText(
+      translate("en", "agents.ownCheck.problem.plan-limit.plan", { plan: "Claude" }).slice(0, -1),
+    );
+    await shot(window, "own-ai-limit-after-restart");
 
     // Codex's stand-in finds nothing, so its results tell apart from those kept.
-    await pointAndClick(window, button);
     await pointAndClick(window, card.getByTestId("file-check-with"));
     await expect.poll(async () => (await results(window)).length, { timeout: 60_000 }).toBe(24);
     const all = await results(window);
@@ -145,6 +165,149 @@ test("a draft's check cut by a plan's limit is finished with the other program",
     await expect(allItem(window, "Draft").getByTestId("all-check")).not.toHaveText(
       "Partly checked",
     );
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a sign-in page answering for the AI's service halfway through a draft's check is said while Claude Code tries again and once it gives up, never in the page's words; what was checked stays, after the app was closed the button reads Partly checked, and Check the rest asks only the rest, in English and Chinese; fails_when=the card shows only Checking, an error text or HTML, a sentence the failure cut is kept as a result, or one is asked twice
+test("a draft's check cut by a network's sign-in page says so, and goes on with the rest", async () => {
+  test.setTimeout(150_000);
+  const logFile = join(bin, "asked.jsonl");
+  const [first = "", ...others] = truth;
+  const marked = [{ ...(first as (typeof truth)[number]), verdict: "contradicted" }, ...others];
+  const page = {
+    parts: 1,
+    status: null,
+    says: "API Error: Can't reach <!DOCTYPE html><title>Hotel Wi-Fi sign in</title>",
+  };
+  const asked = async () =>
+    (await readFile(logFile, "utf8"))
+      .trim()
+      .split("\n")
+      .flatMap((line) => (JSON.parse(line) as { texts: string[] }).texts);
+  await writeOwnAiCheckConfig(bin, {
+    truth: marked,
+    unreachableAfter: { ...page, retrying: true },
+  });
+  let { app, window } = await launched();
+  try {
+    await openDocumentFromAll(window, "Draft");
+    let { button, card, problem } = parts(window);
+    await pointAndClick(window, button);
+    await expect(button).toHaveAttribute("data-state", "checking");
+    await pointAndClick(window, button);
+    const trying = card.getByTestId("file-check-silent");
+    await expect(trying).toBeVisible({ timeout: 60_000 });
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      await expect(trying).toHaveText(
+        translate(language, "agents.ownCheck.unreached", { agent: "Claude Code" }),
+      );
+      await shot(window, `own-ai-unreached-trying-${language}`);
+    }
+
+    await writeOwnAiCheckConfig(bin, { truth: marked, unreachableAfter: page });
+    await expect(problem).toBeVisible({ timeout: 30_000 });
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      await expect(problem).toContainText(
+        translate(language, "agents.ownCheck.problem.offline", { agent: "Claude Code" }),
+      );
+      await expect(card).not.toContainText(/API Error|Hotel|DOCTYPE/);
+      await shot(window, `own-ai-unreached-${language}`);
+    }
+    const kept = await results(window);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(LINES.length);
+
+    await writeOwnAiCheckConfig(bin, { truth: marked, logFile });
+    await app.close();
+    ({ app, window } = await launched());
+    await openDocumentFromAll(window, "Draft");
+    ({ button, card } = parts(window));
+    await pointAndClick(window, button);
+    const rest = card.getByTestId("file-check-again");
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      await expect(button).toContainText(translate(language, "checks.head.partly"));
+      await expect(rest).toHaveText(translate(language, "steps.check.checkTheRest"));
+      await shot(window, `file-check-the-rest-${language}`);
+    }
+    await pointAndClick(window, rest);
+    await expect.poll(async () => (await results(window)).length, { timeout: 60_000 }).toBe(24);
+    const texts = await asked();
+    expect(new Set(texts).size).toBe(texts.length);
+    expect(texts).toHaveLength(LINES.length - kept.length);
+    await expect(button).not.toContainText(translate("en", "checks.head.partly"));
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a page of a draft that the model's safety rules refuse leaves the rest checked: the card says why in our words, never the network, a raw line or a link, and Codex checks that page alone, in English and Chinese; fails_when=one page about an illness stops the whole check, or the User is sent to look at their Wi-Fi
+test("a page the model's safety rules refuse is left for the other program", async () => {
+  test.setTimeout(150_000);
+  await writeOwnAiCheckConfig(bin, { truth, refuses: "Berth 1 handled" });
+  const { app, window } = await launched();
+  try {
+    await openDocumentFromAll(window, "Draft");
+    const { button, card, problem } = parts(window);
+    await pointAndClick(window, button);
+    await expect(problem).toBeVisible({ timeout: 60_000 });
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      await expect(problem).toContainText(
+        translate(language, "agents.ownCheck.problem.safety", { agent: "Claude Code" }),
+      );
+      await expect(card).not.toContainText(/API Error|anthropic|Haiku/);
+      await expect(card.getByTestId("file-check-with")).toHaveText(
+        translate(language, "agents.ownCheck.checkRestWith", { agent: "Codex" }),
+      );
+      await shot(window, `own-ai-safety-${language}`);
+    }
+    const kept = await results(window);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(LINES.length);
+
+    await pointAndClick(window, card.getByTestId("file-check-with"));
+    await expect.poll(async () => (await results(window)).length, { timeout: 60_000 }).toBe(24);
+    const all = await results(window);
+    expect(all.filter((each) => each === "supported")).toHaveLength(kept.length);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=on a Note, a certificate Claude Code doesn't accept is said with who can help and no Try again; fails_when=the raw error shows, or a button offers what can only fail
+test("a Note's check stopped by a network's certificate says to ask the IT team", async () => {
+  test.setTimeout(120_000);
+  await writeOwnAiCheckConfig(bin, {
+    unreachableAfter: {
+      parts: 0,
+      status: null,
+      says: "API Error: Unable to connect to API: Self-signed certificate detected (DEPTH_ZERO_SELF_SIGNED_CERT). The certificate comes from an authority Claude Code doesn't trust.",
+    },
+  });
+  const { app, window } = await launched();
+  try {
+    const mindId = await writeNote(
+      window,
+      "Harbour notes",
+      LINES.slice(0, 2).map((text) => ({ text })),
+    );
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await pointAndClick(window, noteCheck(window));
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      await expect(window.getByTestId("checks-asked")).toHaveText(
+        translate(language, "agents.ownCheck.problem.certificate", { agent: "Claude Code" }),
+        { timeout: 30_000 },
+      );
+      await expect(window.getByTestId("checks-asked-line-ask")).toHaveCount(0);
+      await expect(window.getByTestId("checks-asked-line-with")).toBeVisible();
+      await shot(window, `own-ai-certificate-note-${language}`);
+    }
   } finally {
     await app.close();
   }
