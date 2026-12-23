@@ -1260,15 +1260,15 @@ function checkedLines(
   const versions = new Map(documents.map((document) => [document.id, document.contentHash]));
   const t: Translate = (key, params) => translate(language, key, params);
   return (attributes) => {
-    const sentence =
-      typeof attributes.id === "string" ? sentences.get(attributes.id)?.sentence : undefined;
-    if (typeof attributes.id !== "string" || sentence === undefined) return [];
+    if (typeof attributes.id !== "string") return [];
+    const read = sentences.get(attributes.id)?.sentences;
+    if (!read) return [];
     const cited = {
       documentId: attributes.documentId ?? null,
       contentHash: attributes.contentHash ?? null,
       quote: attributes.quote ?? null,
     };
-    return citationMarksNow(marks, attributes.id, sentence, cited, versions, null).map((now) =>
+    return citationMarksNow(marks, attributes.id, read, cited, versions, null).map((now) =>
       checkedByLine(now, (at) => formatDate(at, language), t),
     );
   };

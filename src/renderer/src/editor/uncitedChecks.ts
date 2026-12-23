@@ -9,7 +9,8 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { UncitedCheck } from "../../../core/api";
-import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
+import { sentenceSpansKeeping } from "../../../shared/sentenceCuts";
+import { comparableSentence, INLINE_NODE, type SentenceSpan } from "../../../shared/sentences";
 import { translateNow } from "../i18n";
 import { hideMarkCard, showMarkCard } from "./markCards";
 
@@ -123,9 +124,11 @@ export function uncitedCheckDecorations(
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
     const text = textOf(node);
-    for (const span of sentenceSpans(text)) {
+    const checkOn = ({ from, to }: SentenceSpan) =>
+      bySentence.get(comparableSentence(text.slice(from, to).replaceAll(INLINE_NODE, "")));
+    for (const span of sentenceSpansKeeping(text, ({ earlier }) => earlier.some(checkOn))) {
       const words = text.slice(span.from, span.to);
-      const check = bySentence.get(comparableSentence(words.replaceAll(INLINE_NODE, "")));
+      const check = checkOn(span);
       if (!check || words.includes(INLINE_NODE)) continue;
       const end = span.from + words.trimEnd().length;
       decorations.push(

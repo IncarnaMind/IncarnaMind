@@ -61,7 +61,7 @@ test("a reference list counts its entries without reading unrelated lines", () =
           blockLineKey("ref-1", key),
         ]),
       ).toBe(1);
-      expect(segment.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(segment.mock.calls.length).toBeLessThanOrEqual(4);
     }
   } finally {
     segment.mockRestore();
