@@ -14,7 +14,7 @@
  *   that it supports the User's sentence.
  */
 import { locationOf, quoteInUnits } from "../../shared/locations";
-import { sentenceSpans } from "../../shared/sentences";
+import { sentenceSpansByLine } from "../../shared/sentences";
 import { sameRun } from "../../shared/units";
 import type { Citation, CitationLocation, FoundPassage } from "../api";
 import type { CitationSource } from "../documents";
@@ -133,7 +133,7 @@ export function matchingTerms(terms: readonly string[], text: string): string[] 
 export function bestQuote(text: string, wanted: string): string {
   const terms = matchingTerms(keywordTerms(wanted), text);
   if (terms.length === 0) return text;
-  const scored = sentenceSpans(text)
+  const scored = sentenceSpansByLine(text)
     .map(({ from, to }) => ({
       from,
       to,

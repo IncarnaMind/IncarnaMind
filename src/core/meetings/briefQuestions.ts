@@ -1,6 +1,6 @@
 import { generateText } from "ai";
 import { isRecord } from "../../shared/record";
-import { sentenceSpans } from "../../shared/sentences";
+import { sentenceSpansByLine } from "../../shared/sentences";
 import { estimateTokens } from "../answers/context";
 import { fenceClosedBy, fenceOpened } from "../answers/jsonFences";
 import { parseJson } from "../answers/judge";
@@ -45,7 +45,9 @@ export function completeBriefAnswer(source: string, quote: string) {
     )
   )
     return false;
-  return sentenceSpans(source).some(({ from, to }) => source.slice(from, to).trim() === quote);
+  return sentenceSpansByLine(source).some(
+    ({ from, to }) => source.slice(from, to).trim() === quote,
+  );
 }
 
 export function readBriefQuestions(

@@ -3,6 +3,7 @@ import type { NodeJSON } from "./blockJson";
 import { readCalculatedFigureEvidence } from "./calculatedFigures";
 import { INLINE_NODE } from "./sentences";
 import { readWordAtom, showsPrompt, wordAtomInSentence } from "./wordFiles";
+import { breaksRead } from "./wrappedLines";
 
 export interface InlineAtom {
   kind: "atom";
@@ -210,6 +211,32 @@ export function sliceInlineText(
     rawStarts: projection.rawStarts.slice(start, end),
     rawEnds: projection.rawEnds.slice(start, end),
   };
+}
+
+/** `sliceInlineText` of a sentence, with its words on one line (`onOneLine`), each still by its place. */
+export function sentenceIn(
+  projection: InlineTextProjection,
+  start: number,
+  end: number,
+): InlineTextProjection | null {
+  const sentence = sliceInlineText(projection, start, end);
+  if (!sentence?.text.includes("\n")) return sentence;
+  const read = { ...sentence, text: "" };
+  const kept: number[] = [];
+  let at = 0;
+  const keep = (to: number, words: string) => {
+    read.text += words;
+    for (; at < to; at++) kept.push(at);
+  };
+  for (const { from, to, read: words } of breaksRead(sentence.text)) {
+    keep(from, sentence.text.slice(at, from));
+    keep(from + words.length, words);
+    at = to;
+  }
+  keep(sentence.text.length, sentence.text.slice(at));
+  for (const places of ["starts", "ends", "rawStarts", "rawEnds"] as const)
+    read[places] = kept.map((each) => sentence[places][each] ?? null);
+  return read;
 }
 
 /** Each inline node of a Block's content, where it starts: a text node takes its length, any other one. */

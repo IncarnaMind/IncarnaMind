@@ -18,6 +18,7 @@
 import { isRecord } from "../../../shared/record";
 import { isSpaceless } from "../../../shared/text";
 import type { Anchor } from "../../../shared/units";
+import { MID_SENTENCE, WIDE, widthOf } from "../../../shared/wrappedLines";
 import type { ClaimPartPlan, DocumentText } from "../../api";
 import { hasPrintedLines } from "../../documents/deposition";
 import { replyJson } from "../judge";
@@ -42,12 +43,6 @@ const STARTS = /^[\p{Lu}\p{N}"“‘(（[【「『•·–—-]/u;
 /** A numbered heading: "2 Costs", "3.1 Roof", "二、", "（一）". */
 export const HEADING =
   /^(?:\d{1,2}(?:\.\d{1,2})*\.?\s+\p{Lu}|[一二三四五六七八九十]+、|[（(][一二三四五六七八九十\d]{1,2}[)）])/u;
-/** A line that stops mid-sentence, at a comma or a little word no heading ends with: the next goes on with it. */
-export const MID_SENTENCE =
-  /(?:[,，、]|\b(?:a|an|the|of|to|in|on|at|by|for|with|and|or|from|as|than|that|is|are|was|were|be|per))$/iu;
-/** A character as wide as two Latin letters: CJK, and full-width marks. */
-const WIDE =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303F\uFF00-\uFFEF]/u;
 /** A line this much narrower than a full one of its page ends where it does on purpose. */
 export const SHORT = 0.7;
 /** So does a caption's line, set in smaller type, when it is only a little narrower. */
@@ -69,10 +64,6 @@ export function joinLines(before: string, after: string): string {
   if (WIDE.test(before.at(-1) ?? "") || WIDE.test(after[0] ?? "")) return before + after;
   return `${before} ${after}`;
 }
-
-/** How wide a line is, in Latin letters. */
-export const widthOf = (line: string): number =>
-  [...line].reduce((width, char) => width + (WIDE.test(char) ? 2 : 1), 0);
 
 /** How wide a full line of the page is: as wide as a quarter of its lines, or wider. */
 export function fullWidth(lines: readonly string[]): number {

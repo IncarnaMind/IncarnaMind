@@ -52,13 +52,15 @@ import {
   inlineRange,
   nodePiece,
   projectInlineText,
+  sentenceIn,
+  sliceInlineText,
   wholeInlineRange,
 } from "../../../shared/inlineText";
 import { ySyncOf } from "../../../shared/markKeys";
 import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
 import { sentenceSpansWith } from "../../../shared/sentenceCuts";
-import { numbersItsLine } from "../../../shared/sentences";
+import { numbersItsLine, wordsAt } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
@@ -135,9 +137,7 @@ function computeClaimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
     const to = citations
       .filter((cite) => cite.from >= end && cite.to <= next)
       .reduce((last, cite) => Math.max(last, cite.to), end);
-    return [
-      { start: span.from, end: span.to, from, to, text: projection.text.slice(span.from, span.to) },
-    ];
+    return [{ start: span.from, end: span.to, from, to, text: wordsAt(projection.text, span) }];
   });
   const inline = raw.inline.map((each) => {
     const at = projection.rawStarts.findIndex((start) => start !== null && start >= each.at);
@@ -175,9 +175,11 @@ export function placeInSentence(
   if (!$start.parent.inlineContent) return null;
   const places = claimPlaces($start.parent, $start.start() - 1);
   const at = places.starts.indexOf(claim.sentence.from);
-  if (at < 0 || places.text.slice(at, at + claim.sentence.text.length) !== claim.sentence.text)
-    return null;
-  return wholeInlineRange(places, at + from, at + to);
+  const whole = places.sentences.find((each) => each.start === at && each.to === claim.sentence.to);
+  const read = whole
+    ? sentenceIn(places, whole.start, whole.end)
+    : sliceInlineText(places, at, at + claim.sentence.text.length);
+  return read?.text === claim.sentence.text ? wholeInlineRange(read, from, to) : null;
 }
 
 /** A check where it is in the editor now. */
@@ -346,7 +348,7 @@ function ownChecksOf(block: ProseMirrorNode): readonly BlockCheck[] {
           sentence: {
             from: sentenceFrom,
             to: sentenceTo,
-            text: text.slice(start, end),
+            text: touched.length === 1 && touched[0] ? touched[0].text : text.slice(start, end),
           },
           ...(typeof blockId === "string" &&
             typeof placeFrom === "number" &&

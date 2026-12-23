@@ -35,6 +35,7 @@ import {
 import { memoized, perBlockText } from "../../../shared/memo";
 import { targetHash } from "../../../shared/proposals";
 import { citedNameStretches, isNameNumber } from "../../../shared/sourceNames";
+import { onOneLine } from "../../../shared/wrappedLines";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
@@ -493,7 +494,8 @@ function inSentence(
     if (known) return known;
     countFigureSteps(span.to - span.from);
     const stretch = placed(span.from, span.to);
-    const words = wordsIn(stretch.from.offset, stretch.to.offset);
+    const said = wordsIn(stretch.from.offset, stretch.to.offset);
+    const words = span === whole ? said : onOneLine(said);
     const found: Around = {
       span,
       key: targetHash(raw.slice(span.from, span.to)),

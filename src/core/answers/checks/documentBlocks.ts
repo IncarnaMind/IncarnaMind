@@ -7,6 +7,7 @@ import type { NodeJSON } from "../blocks";
 import { type DocumentPage, type PageParagraph, pageParagraphs } from "./claims";
 import { withoutContents } from "./pdfContents";
 import { lastOfText, overPage, runningLines, withoutPageLines } from "./pdfLines";
+import { followsOn, isPlainText, linesRunOn, textParagraphs, textWidth } from "./textParagraphs";
 import { tableNode } from "./verifyTables";
 
 /** A Block the PDF's text makes, with the page of each of its rows (one for a paragraph). */
@@ -43,13 +44,14 @@ function scannedParts(page: ScannedText["pages"][number]): PagePart[] | null {
   return parts;
 }
 
-/** The Blocks a PDF's text makes: its paragraphs, and its tables where its pages have them. */
+/** The Blocks a PDF's or a text file's text makes: its paragraphs, and its tables where its pages have them. */
 export function documentBlocks(
   pages: readonly DocumentPage[],
   tables: ReadonlyMap<number, PagePart[]>,
   scanned: ScannedText["pages"],
 ): DocumentBlock[] {
   const blocks: ReadBlock[] = [];
+  const width = textWidth(pages);
   const running = runningLines(pages);
   const read = pages.map((unit) => {
     const scan = scanned.find((each) => each.page === unit.page);
@@ -64,7 +66,10 @@ export function documentBlocks(
     const startsAt = blocks.length;
     parts.forEach((part, index) => {
       if (part.kind === "text") {
-        for (const text of pageParagraphs({ ...unit, text: part.text }, whole))
+        const read = { ...unit, text: part.text };
+        for (const text of isPlainText(unit)
+          ? textParagraphs(read, width)
+          : pageParagraphs(read, whole))
           blocks.push({ text, pages: [unit.page], ...(part.running && { running: true }) });
         return;
       }
@@ -96,6 +101,7 @@ export function documentBlocks(
       });
     });
     if (unit.kind === "page") joinOverPage(blocks, startsAt, unit.page);
+    else if (followsOn(pages[at - 1], unit)) joinOverPage(blocks, startsAt, unit.page, linesRunOn);
   }
   return blocks.map(({ grid, text, first, pages: shown }) => ({
     node: grid ? tableNode(grid) : paragraphNode(text),
@@ -105,7 +111,12 @@ export function documentBlocks(
 }
 
 /** Gives the page before the end of a sentence that `page`, whose Blocks begin at `startsAt`, begins with. */
-function joinOverPage(blocks: ReadBlock[], startsAt: number, page: number): void {
+function joinOverPage(
+  blocks: ReadBlock[],
+  startsAt: number,
+  page: number,
+  runsOn?: typeof linesRunOn,
+): void {
   const at = blocks.findIndex((block, index) => index >= startsAt && !block.running);
   const after = blocks[at];
   const before = blocks
@@ -113,7 +124,7 @@ function joinOverPage(blocks: ReadBlock[], startsAt: number, page: number): void
     .filter((block) => !block.running && block.pages.at(-1) === page - 1);
   const texts = before.slice(before.findLastIndex((block) => block.grid) + 1);
   const last = texts[lastOfText(texts.flatMap((block) => block.text ?? []))];
-  const over = last?.text && after?.text && overPage(last.text, after.text);
+  const over = last?.text && after?.text && overPage(last.text, after.text, runsOn);
   if (!over || !last?.text || !after?.text) return;
   last.text = { ...last.text, text: over.text };
   last.first = over.first;

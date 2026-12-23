@@ -1,6 +1,6 @@
 /**
  * Where a paragraph's sentences are while results stand on some of them that a check cut the way
- * checks did before #5013: such a result stays on its words, and is asked again, whole, only once
+ * checks did before #5013 and #5021: such a result stays on its words, and is asked again, whole, only once
  * the User edits them.
  */
 import {
@@ -10,6 +10,7 @@ import {
   hasWords,
   type SentenceSpan,
   sentenceSpans,
+  wordsAt,
 } from "./sentences";
 
 /** A check's result by its place in the text; `text` is the words it judged, unless they are known to stand. */
@@ -80,10 +81,7 @@ const overlap = (a: SentenceSpan, b: SentenceSpan) => a.from < b.to && b.from < 
 function isJudged(text: string, span: SentenceSpan, result: PlacedResult): boolean {
   if (!overlap(span, result)) return false;
   if (result.text !== undefined)
-    return (
-      comparableCheckSentence(text.slice(span.from, span.to)) ===
-      comparableCheckSentence(result.text)
-    );
+    return comparableCheckSentence(wordsAt(text, span)) === comparableCheckSentence(result.text);
   return !(
     hasWords(text.slice(span.from, result.from)) ||
     hasWords(text.slice(result.to, span.to)) ||
@@ -123,7 +121,7 @@ export function sentencesAt(text: string, at: number, figures: readonly number[]
   const words = [sentenceSpans(text, figures), earlierSentenceSpans(text, figures)].flatMap(
     (spans) => {
       const span = spans.find((each) => each.from <= at && at < each.to);
-      return span ? [text.slice(span.from, span.to)] : [];
+      return span ? [wordsAt(text, span)] : [];
     },
   );
   return words.filter(

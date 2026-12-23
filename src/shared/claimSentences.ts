@@ -4,7 +4,7 @@ import {
   type InlineTextProjection,
   inlineRange,
   projectInlineText,
-  sliceInlineText,
+  sentenceIn,
 } from "./inlineText";
 import { readNote } from "./noteSources";
 import { ENDS_A_SENTENCE } from "./saidIn";
@@ -124,7 +124,7 @@ export function claimSentenceFrame(
   const occurrences = new Map<string, number>();
   const spans = rawSpans.flatMap((span, index, all) => {
     const range = inlineRange(projection, span.from, span.to);
-    const sliced = sliceInlineText(projection, span.from, span.to);
+    const sliced = sentenceIn(projection, span.from, span.to);
     if (!range || !sliced || !holdsMark(projection, pieces, span.from, span.to)) return [];
     const { from, to } = range;
     const inIt = holes.get(index);
