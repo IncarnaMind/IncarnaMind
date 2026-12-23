@@ -292,6 +292,7 @@ describe("help docs quote the interface", () => {
     const release = read(".github/release-intro.md");
     for (const steps of [
       "open it once and click **Done**, not **Move to Trash**. Then open **System Settings › Privacy & Security**, scroll down, click **Open Anyway** there and again in the next warning, and enter your Mac's password.",
+      "click **…** beside the file, then **Keep**. Click the arrow on **Delete**, then **Keep anyway**.",
       "click **More info**, then **Run anyway**.",
     ]) {
       expect(release).toContain(steps);
@@ -300,6 +301,7 @@ describe("help docs quote the interface", () => {
     }
     for (const steps of [
       "先打开一次并点击**完成**，不要点**移到废纸篓**。然后前往**系统设置 › 隐私与安全性**，向下找到**仍要打开**并点击，在接着出现的提示里再点一次**仍要打开**，最后输入这台 Mac 的密码。",
+      "点击文件旁的 **…**，选择**保留**，再点击**删除**上的箭头，选择**仍然保留**。",
       "点击**更多信息**，再点击**仍要运行**。",
     ]) {
       expect(release).toContain(steps);

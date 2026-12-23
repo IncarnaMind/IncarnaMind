@@ -2,13 +2,14 @@
 
 **English** · [简体中文](troubleshooting.zh-CN.md)
 
-Each entry below starts with what you see in IncarnaMind or your operating system, followed by what to do.
+Each entry starts with what you see, then what to do.
 
 ## Unsigned build warning on macOS or Windows
 
 Test builds are not yet signed on every platform (see the [code signing policy](code-signing-policy.md)).
 
 - **macOS says it cannot verify IncarnaMind:** open it once and click **Done**, not **Move to Trash**. Then open **System Settings › Privacy & Security**, scroll down, click **Open Anyway** there and again in the next warning, and enter your Mac's password.
+- **Edge says the file “isn't commonly downloaded”:** click **…** beside the file, then **Keep**. Click the arrow on **Delete**, then **Keep anyway**.
 - **Windows says “Windows protected your PC”:** click **More info**, then **Run anyway**.
 - **Linux says the app is running without its sandbox:** install the .deb package instead of the .AppImage, or see [Turning the sandbox back on, on Linux](linux-sandbox.md).
 
@@ -19,12 +20,12 @@ Test builds are not yet signed on every platform (see the [code signing policy](
   1. Click `Open System Settings` on macOS, or `Open Settings` on Windows and Linux.
   2. On macOS, turn IncarnaMind on under `Privacy & Security › Microphone` or `Privacy & Security › Screen & System Audio Recording`.
   3. For computer sound on macOS, once IncarnaMind shows `Done. Restart to record the computer’s sound.`, click `Restart`. For the microphone, stop the recording and start it again.
-  4. On Windows and Linux, allow microphone access for desktop apps in your system privacy settings, then start recording again.
+  4. On Windows and Linux, allow microphone access for desktop apps in your system privacy settings, then record again.
 
 ## Linux keyring when saving API keys
 
 - **What you see:** `No keyring is running` — `No keyring is running: keys would be saved as plain text. Start GNOME Keyring or KWallet, then restart IncarnaMind.` (Or `This system can’t encrypt API keys, so they can’t be saved. Use Ollama or a server that needs no key.`)
-- **What to do:** if you use your own connected AI program (such as Claude Code or Codex), you do not need an API key in IncarnaMind. If you do save an API key on Linux, start and unlock GNOME Keyring or KWallet for your session, then restart IncarnaMind. Only if your system has no keyring and you accept the risk, tick `Store keys without a keyring anyway. Anyone who can read my files could read them.`
+- **What to do:** your own connected AI program (such as Claude Code or Codex) needs no API key in IncarnaMind. To save one, start and unlock GNOME Keyring or KWallet, then restart IncarnaMind. Only if your system has no keyring and you accept the risk, tick `Store keys without a keyring anyway. Anyone who can read my files could read them.`
 
 ## A file couldn't be read
 
