@@ -25,6 +25,10 @@ const KEPT: Readonly<Record<string, { colours: readonly string[]; why: string }>
     colours: ["#000"],
     why: "a mask's opaque end: only its alpha is used, never shown as a colour",
   },
+  "src/editor/noteClipboard.ts": {
+    colours: ["#000"],
+    why: "a copied table's lines on the other app's paper, which has no tokens",
+  },
   "src/viewer/viewer.css": {
     colours: [
       "#000",
