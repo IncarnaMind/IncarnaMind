@@ -53,6 +53,18 @@ export function withoutMailThread(
   return sentences.filter(({ element, from }) => !isLeftOut(thread.get(element), from));
 }
 
+/** The stretches of a Block that are not of that thread. */
+export function outsideMailThread(blocks: Y.XmlFragment, element: Y.XmlElement): LeftOutRange[] {
+  const out: LeftOutRange[] = [];
+  let from = 0;
+  for (const range of [...(threadOf(blocks).get(element) ?? [])].sort((a, b) => a.from - b.from)) {
+    if (range.from > from) out.push({ from, to: range.from });
+    from = Math.max(from, range.to);
+  }
+  const to = textOf(element).length;
+  return to > from ? [...out, { from, to }] : out;
+}
+
 /** The Note's own sentences a contradiction watch reads: none the User keeps as their view. */
 export function sentencesToWatch(blocks: Y.XmlFragment): readonly SelectedSentence[] {
   const marks = markedSentences(blocks);

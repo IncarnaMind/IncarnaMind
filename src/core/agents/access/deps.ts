@@ -57,15 +57,15 @@ import type { InPartsDeps } from "../reportFileQuoteResolver";
 import type { AgentRequests } from "../requests";
 import type { ResultBound } from "../resultBound";
 import type * as revise from "../reviseProposal";
-import type { SheetFramingInput } from "../sheetParts";
 import type { AgentReach, AgentWorkings, WorkOutDeps } from "../workings";
-import type { AgentCheckRecord, CheckRuns } from "./checkTypes";
+import type { AgentCheckRecord, CheckAsideDeps, CheckRuns, CheckSheets } from "./checkTypes";
 import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
 import type { UnkeptDeps } from "./unkeptDeps";
 
 export interface AgentAccessDeps
   extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
+    CheckAsideDeps,
     OwnChangesAccess,
     UnkeptDeps,
     revise.MeetingNotes {
@@ -280,11 +280,7 @@ export interface AgentAccessDeps
     documentIds: ReadonlySet<string>,
     libraryVersion?: string | null,
     allDocuments?: boolean,
-  ): Judged<{
-    sheets: string[];
-    framingSheets: string[];
-    sheetFraming?: readonly SheetFramingInput[];
-  }>;
+  ): Judged<CheckSheets>;
   /** Core-owned per-task sheet delivery store shared across connections of a run (#3974). */
   sheetDelivery?: SheetDeliveryStore;
   /**

@@ -9,7 +9,7 @@ import { checkingModel } from "./checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "./documents";
 import { connectToFileCheck, type FileCheckClient } from "./fileChecks";
 import type { MindClient } from "./mindClient";
-import { type Agent, called, mindIdOf, type RunRequest, runner } from "./ownRunShared";
+import { type Agent, called, type Given, mindIdOf, type RunRequest, runner } from "./ownRunShared";
 
 /** A verdict, and for one with corrected words, those. */
 export type Verdict = (
@@ -19,6 +19,8 @@ export type Verdict = (
 interface Asked {
   sentences: string[];
   passages: string[];
+  /** How each part of a check said its text begins and ends. */
+  textEnds: Given["textEnds"][];
 }
 
 /**
@@ -31,6 +33,7 @@ const checkingBy =
     let { given } = await called(agent, "check_mind_yourself", { mindId });
     while (given.task && (given.sentences ?? []).length > 0) {
       asked.sentences.push(...(given.sentences ?? []).map(({ text }) => text));
+      asked.textEnds.push(given.textEnds);
       asked.passages.push(...(given.passages ?? []).map(({ text }) => text));
       const handleFor = (refs: readonly string[] = []) =>
         (given.passages ?? [])
@@ -63,7 +66,7 @@ const checkingBy =
 
 /** A core whose Claude Code answers each line by `verdict`, on the data an earlier one left. */
 export async function checkingCore(verdict: Verdict, dataDir?: string) {
-  const asked: Asked = { sentences: [], passages: [] };
+  const asked: Asked = { sentences: [], passages: [], textEnds: [] };
   const own = runner(checkingBy(verdict, asked));
   const started = await startAgentsCore(
     checkingModel({}, []),

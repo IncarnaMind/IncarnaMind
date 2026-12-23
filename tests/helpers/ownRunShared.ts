@@ -29,6 +29,7 @@ export interface Given {
   marked?: number;
   unconfirmed?: number[];
   unreported?: number[];
+  textEnds?: { begins: string; ends?: string };
 }
 
 /** The stations' log, one line each; a Note's sentences are its lines. */

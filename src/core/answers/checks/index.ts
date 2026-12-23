@@ -169,6 +169,7 @@ import {
   updateCheck,
 } from "./sentences";
 import { framingReader } from "./standing";
+import { createTextEnds } from "./textEnds";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
 import { createContradictionWatch, type WatchOptions } from "./watch";
@@ -683,6 +684,7 @@ export function createChecks(given: ChecksOptions) {
   /** A Note's own title; an Answer's sentences have none. */
   const titleOf = (targetId: string) =>
     replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
+  const textEnds = createTextEnds(content, titleOf);
 
   const landings = scannedPagesLanded(options.now);
   function noteResult(
@@ -1367,7 +1369,7 @@ export function createChecks(given: ChecksOptions) {
         queued,
         (sentence, attempt) =>
           attempt(
-            claimCheck,
+            textEnds.given(claimCheck),
             checkRequest(sentence, evidenceScope, ready.prepared, mindId, signal),
           ),
         {
@@ -1581,7 +1583,7 @@ export function createChecks(given: ChecksOptions) {
     evidenceScope: (mindId, allDocuments, verification) =>
       scopeOf(mindId, allDocuments, { documentIds: [verification.documentId] }),
     evidenceReady,
-    claimCheck,
+    claimCheck: textEnds.given(claimCheck),
     withResult: noteResult,
     retainEvidence,
     recordUnread,
@@ -1607,7 +1609,7 @@ export function createChecks(given: ChecksOptions) {
     recordUnread,
     isRunning: (requestId) => running.has(requestId),
     // The run reads its sentences itself, to show what a reading leans to as it comes.
-    claimCheck: checkByAiModel,
+    claimCheck: textEnds.given(checkByAiModel),
     firstReading,
     withResult: noteResult,
     retainEvidence,
@@ -1879,6 +1881,7 @@ export function createChecks(given: ChecksOptions) {
     checkMind: (input: unknown) => mindCheck.checkMind(input),
     checkMindOutside: (mindId: string, reach: ReadonlySet<string>, outsideLists?: LibraryLists) =>
       mindCheck.checkOutside(mindId, reach, outsideLists),
+    textEndsOutside: textEnds.outside,
     checkTaskOutside: (...args: Parameters<typeof judgedOutside.task>) =>
       withScopeMind(args[0], () => judgedOutside.task(...args)),
     checkSheetsOutside: (

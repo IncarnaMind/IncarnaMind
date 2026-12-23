@@ -21,7 +21,7 @@ import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "../work
 import type { AccessStage3 } from "./base";
 import type { createCallFormat } from "./callFormat";
 import type { createCheckTargets } from "./checkTargets";
-import type { AgentCheckTask, DrawnPart } from "./checkTypes";
+import type { AgentCheckTask, CheckAside, DrawnPart } from "./checkTypes";
 import type { createCitationCore } from "./citationCore";
 import type { AdmittedPairing } from "./noteTypes";
 import type { createAccessScope } from "./scope";
@@ -188,23 +188,28 @@ export function createCheckSheets(
     ];
     return prefixes.length > 0 ? `${prefixes.join("\n")}\n\n${how}` : how;
   };
-  /** What a check of `mind` tells of its Folder's Documents read only in part (#3962). */
-  const notReadOfCheck = (
+  /**
+   * What each page of a check of `mind` says beside its sentences: its Folder's Documents read only
+   * in part (#3962), and how the text begins and ends.
+   */
+  const besideCheck = (
     pairing: AdmittedPairing,
     mind: Mind,
-  ): { text: string | null; ids: string[] } => {
+  ): { aside: CheckAside; notReadIds: string[] } => {
     const scopedIds =
       mind.folderId !== null && !allDocumentsOfGrant(grant)
         ? scopeOf(pairing, [mind.folderId])
         : scopeOf(pairing, undefined);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
+    const notRead = notReadSummary(partials);
+    const textEnds = deps.textEnds?.(mind.id);
     return {
-      text: notReadSummary(partials),
-      ids: partials.map((each) => each.id),
+      aside: { ...(notRead !== null && { notRead }), ...(textEnds && { textEnds }) },
+      notReadIds: partials.map((each) => each.id),
     };
   };
   /** A draw of a check IncarnaMind started, as `check_mind_yourself` gives it (#3946). */
-  const drawnTask = (mind: Mind, part: DrawnPart, notRead: string | null): AgentCheckTask => ({
+  const drawnTask = (mind: Mind, part: DrawnPart, aside: CheckAside): AgentCheckTask => ({
     mindId: mind.id,
     title: clipLabel(mindName(mind)),
     task: part.task,
@@ -216,7 +221,7 @@ export function createCheckSheets(
     how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes) + refs.ask(part),
     ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
     ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
-    ...(notRead !== null && { notRead }),
+    ...(part.sentences.length > 0 ? aside : aside.notRead && { notRead: aside.notRead }),
   });
   const planOfDelivery = (delivery: SheetDeliveryRecord): SheetFramingPlan | undefined =>
     delivery.plan as SheetFramingPlan | undefined;
@@ -254,7 +259,7 @@ export function createCheckSheets(
     shareOf,
     omittedSheetLines,
     withSheetNotes,
-    notReadOfCheck,
+    besideCheck,
     drawnTask,
     planOfDelivery,
     sentencesBesideSheets,
