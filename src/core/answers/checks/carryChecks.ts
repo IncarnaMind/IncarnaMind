@@ -13,6 +13,7 @@ import {
 import type { ClaimCheckAttributes } from "../../api";
 import { alikeKeyOf, readBefore } from "./alikeLines";
 import { carryRows, rowsReadWith } from "./changedRows";
+import { askedIn } from "./checkingMark";
 import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
 import {
@@ -182,6 +183,8 @@ export function carryChecks(
       const { judgedWith } = check;
       const words = outOfDate && {
         text: sentence.text,
+        // One asked about the plain digits stays so (#5040).
+        ...(check.raised !== undefined && askedIn(sentence)),
         ...(judgedWith &&
           !outOfDate.has(check.id) && {
             judgedWith: {

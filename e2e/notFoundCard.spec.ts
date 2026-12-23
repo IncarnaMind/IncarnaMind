@@ -265,7 +265,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const shown = await card
         .locator(".citation-card-actions button")
         .evaluateAll((all) => all.map((each) => each.getAttribute("data-testid")));
-      expect(shown).toEqual(BUTTONS);
+      expect(shown).toEqual([...BUTTONS, "claim-previous", "claim-next"]);
       await expect(card.getByTestId(IDS.askAgent)).toHaveText(words.askAgent);
       await expect(card.getByTestId(IDS.askAgent)).toHaveClass(/citation-card-action--primary/);
       await expect(card.getByTestId(IDS.keep)).toHaveText(words.keep);

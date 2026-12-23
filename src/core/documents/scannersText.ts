@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { extname } from "node:path";
 import type { Logger } from "../adapters";
 import type { ScannedQuote, ScannedQuoteInput } from "../api";
 import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
@@ -10,6 +9,7 @@ import { MIN_PICTURE_SHARE, pictureShare, shownCharacters } from "./scan/pages";
 const HIDDEN_AT_LEAST = 0.75;
 
 export interface ScannersTextOptions {
+  isPdf(documentId: string): boolean;
   filePath(documentId: string): Promise<string>;
   /** The password a locked PDF opens with; undefined for one that has none. */
   password(documentId: string): Promise<string | undefined>;
@@ -26,9 +26,10 @@ export function createScannersText(options: ScannersTextOptions) {
   const known = new Map<string, Promise<boolean>>();
 
   async function readPages(input: ScannedQuoteInput, pages: readonly number[]): Promise<boolean> {
-    const path = await options.filePath(input.documentId);
-    if (extname(path).toLowerCase() !== ".pdf") return false;
-    const bytes = await readFile(path);
+    // Asking for a file takes in what changed in it, such as a call's newest lines, which would put
+    // the check whose card shows the quote out of date (#5040).
+    if (!options.isPdf(input.documentId)) return false;
+    const bytes = await readFile(await options.filePath(input.documentId));
     const hash = createHash("sha256").update(bytes).digest("hex");
     if (input.contentHash !== null && input.contentHash !== hash) return false;
     const password = await options.password(input.documentId);

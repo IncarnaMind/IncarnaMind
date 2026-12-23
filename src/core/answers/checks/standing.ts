@@ -12,6 +12,7 @@ import {
   judgedOtherwise,
   type NoteFooting,
 } from "../../../shared/claimChecks";
+import { askedWith } from "../../../shared/raisedWords";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
 import { workbookCellLines } from "../../../shared/workbookCell";
 import {
@@ -38,6 +39,7 @@ import {
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { skippedIn } from "../../referenceChecks/list";
+import { askedIn } from "./checkingMark";
 import { WORDS } from "./earlierCuts";
 import { framesAbove } from "./figureOccurrences";
 import { rowGivenWith } from "./fileTableFrame";
@@ -615,6 +617,7 @@ export interface Reader {
 /** A stored result's place, as `checkedSentences` gives one. */
 interface MarkedPlace {
   sentence: string;
+  said: string;
   citations: SelectedSentence["citations"];
   noteText?: string;
   place?: RecordCitePlace;
@@ -668,7 +671,7 @@ export function readingOf(
       claimCheckShown(check, {
         ...now,
         figureContexts: figureContextsFor(check),
-        text: sentence.text,
+        ...askedIn(sentence),
         citations: sentence.citations,
         note: note({ blockId: sentence.blockId, from: sentence.from }),
         noteText: () => noteTextOf(sentence),
@@ -683,7 +686,7 @@ export function readingOf(
       claimCheckShown(check, {
         ...now,
         figureContexts: figureContextsFor(check),
-        text: marked.sentence,
+        ...askedWith(marked.sentence, marked.said),
         citations: marked.citations,
         note: note(marked.place),
         ...noteTextOfMarked(marked),

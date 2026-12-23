@@ -1,6 +1,5 @@
 import type { Editor } from "@tiptap/core";
 import { verificationOf } from "../../../shared/verification";
-import { useAddedDocuments } from "../addedDocuments";
 import { noModel } from "../askYourAi";
 import {
   checkSentences,
@@ -19,7 +18,6 @@ import { checkOpinion, opinionAt } from "../editor/opinionChecks";
 import { showClaimCard } from "../editor/showClaimCard";
 import { useFindSources } from "../findSources";
 import { fixableAt, fixSentence } from "../fixSentence";
-import { startMindCheck } from "../mindCheck";
 import { acceptChange, changeAt } from "../ownChange";
 import { readableNow } from "../readableDocuments";
 import {
@@ -38,7 +36,9 @@ import {
   sentenceOf,
   unsupportedAt,
 } from "../unsupportedFixes";
+import { addedDocumentsCheck } from "./addedDocumentsCheck";
 import { noteHandle } from "./handles";
+import { lookPlaceCommands } from "./lookPlaces";
 import type { Command, CommandContext } from "./registry";
 
 /** The Mind last written in, while it has text selected to check and no check of it runs. */
@@ -79,13 +79,6 @@ const checkAgainstDocuments: Command = {
     if (note) void checkSentences(note.editor, note.mindId, note.doc, "check-against-documents");
   },
 };
-
-function withAdded(): string | null {
-  const note = noteHandle.current;
-  if (!note || note.editor.isDestroyed || useChecks.getState().running[note.mindId]) return null;
-  const added = useAddedDocuments.getState().byMind[note.mindId];
-  return Object.keys(added ?? {}).length > 0 ? note.mindId : null;
-}
 
 function withClaim(find: (editor: Editor) => ShownClaim | null) {
   const note = noteHandle.current;
@@ -203,6 +196,7 @@ export const checkCommands: readonly Command[] = [
     },
   },
   checkAgainstDocuments,
+  ...lookPlaceCommands,
   {
     // On a Document the assistant names ("the source is the lease"), it opens beside the Note for
     // the User to select the words; else as the card's action. The Citation is one step of Undo.
@@ -234,17 +228,7 @@ export const checkCommands: readonly Command[] = [
       );
     },
   },
-  {
-    id: "check.addedDocuments",
-    label: "checks.added.command",
-    group: "main",
-    reversible: true,
-    when: () => withAdded() !== null,
-    run() {
-      const mindId = withAdded();
-      if (mindId) void startMindCheck(mindId, "added");
-    },
-  },
+  addedDocumentsCheck,
   {
     id: "check.cutUnsupported",
     label: "claim.cutUnsupported",

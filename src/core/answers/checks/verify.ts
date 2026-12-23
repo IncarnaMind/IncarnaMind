@@ -76,7 +76,7 @@ import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
 import type { AskedAgain } from "./askedAgain";
 import { carryChecks } from "./carryChecks";
-import { checkingMark } from "./checkingMark";
+import { askedIn, askedOf, checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
 import { type DocumentBlock, documentBlocks, overPagesOf } from "./documentBlocks";
 import { fileCheckIdOf } from "./fileChecks";
@@ -574,7 +574,7 @@ export function createVerify(options: VerifyOptions) {
                 mark.element === sentence.element &&
                 mark.from < sentence.to &&
                 mark.to > sentence.from &&
-                mark.check.text === sentence.text &&
+                askedOf(mark.check, sentence) &&
                 !options.askedAgain.has(mark.check.id) &&
                 checkedSentence({
                   text: sentence.text,
@@ -602,9 +602,7 @@ export function createVerify(options: VerifyOptions) {
                 mark.from < sentence.to &&
                 mark.to > sentence.from,
             );
-            const previous = earlierOf(
-              owners.find((mark) => mark.check.text === sentence.text)?.check,
-            );
+            const previous = earlierOf(owners.find((mark) => askedOf(mark.check, sentence))?.check);
             const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
             const said = saidOf(sentence, verification, liveSheets, tableCache, liveFramingSheets);
             const attrs: ClaimCheckAttributes = checkingMark({
@@ -613,7 +611,7 @@ export function createVerify(options: VerifyOptions) {
               action: "check-against-documents",
               providerId: ready.prepared.provider.id,
               modelId: ready.prepared.modelId,
-              text: sentence.text,
+              ...askedIn(sentence),
               scope: check.marked,
               checkedAt: startedAt,
               ...(reach !== null && { outside: true as const }),

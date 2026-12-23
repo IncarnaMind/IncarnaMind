@@ -147,8 +147,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card.getByTestId("claim-court-decision")).toHaveText(words.body);
     await expect(card.getByTestId("claim-nothing")).toHaveCount(0);
     await expect(card.getByTestId("claim-keep")).toHaveCount(0);
-    // Its one action is its one button; its ⋯ holds no way to look elsewhere (#2869).
-    await expect(card.locator(".citation-card-actions button")).toHaveCount(1);
+    // Its one action is its one button beside Previous and Next; its ⋯ holds no way to look
+    // elsewhere (#2869).
+    await expect(card.locator(".citation-card-actions button")).toHaveCount(3);
     await expect(card.getByTestId("claim-remove")).toBeVisible();
     const menu = await openCardMenu(window, card);
     for (const gone of ["check.findSources", "claim-search-web", "claim-cut-sentence"])

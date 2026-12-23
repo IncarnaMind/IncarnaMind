@@ -44,6 +44,7 @@ export function run(
     strike?: boolean;
     highlight?: boolean;
     font?: string;
+    vertical?: "superscript" | "subscript";
   } = {},
 ): string {
   const rPr = [
@@ -53,6 +54,7 @@ export function run(
     format.strike ? "<w:strike/>" : "",
     format.highlight ? '<w:highlight w:val="yellow"/>' : "",
     format.u ? '<w:u w:val="single"/>' : "",
+    format.vertical ? `<w:vertAlign w:val="${format.vertical}"/>` : "",
   ].join("");
   return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}<w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
 }

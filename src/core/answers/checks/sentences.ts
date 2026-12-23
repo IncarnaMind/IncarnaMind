@@ -29,6 +29,7 @@ import {
 } from "../../../shared/inlineText";
 import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
 import { perBlockText, perElement } from "../../../shared/memo";
+import { askedWords } from "../../../shared/raisedWords";
 import { sentencesAt } from "../../../shared/sentenceCuts";
 import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
@@ -63,6 +64,7 @@ import {
 } from "../../api";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
 import type { NoteParagraph, RecordCiteNote, RecordCitePlace } from "../../recordCites/referents";
+import { askedIn } from "./checkingMark";
 import { earlierCutsOf } from "./earlierCuts";
 import {
   type FigureOccurrence,
@@ -188,7 +190,7 @@ export function wordsReader(element: Y.XmlElement): (from: number, to: number) =
   }
   const pieces = inlinePieces(element);
   const projection = projectInlineText(pieces);
-  return (from, to) => projectedRange(projection, pieces, from, to)?.text ?? "";
+  return (from, to) => projectedRange(projection, pieces, from, to)?.said ?? "";
 }
 
 /** Where a sentence starts in its paragraph as `recordCiteParagraphs` gives it. */
@@ -209,7 +211,7 @@ export const recordReadingOf = (sentence: SelectedSentence) => ({
 
 /** A sentence's words as its check judges them: `checkText`'s claim, without the reading around it. */
 export const claimTextOf = (sentence: SelectedSentence): string =>
-  sentence.projection?.text ?? wordsOf(sentence.element, sentence.from, sentence.to);
+  sentence.projection?.said ?? wordsOf(sentence.element, sentence.from, sentence.to);
 
 /**
  * A sentence as its check reads it: its words; the paragraph it is in, under what stands above it
@@ -352,13 +354,11 @@ function perCellWorkbookReader(doc: Y.Doc | null): () => boolean {
 /** The sentences a mark from `from` to `to` lies on, and their words as a check reads them. */
 function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: number) {
   const touched = frame.spans.filter((span) => span.from < to && span.to > from);
-  return {
-    touched,
-    sentence:
-      touched.length === 1 && touched[0]
-        ? touched[0].text
-        : frame.text.slice(touched[0]?.start ?? 0, touched.at(-1)?.end ?? 0),
-  };
+  const words = (read: "text" | "said") =>
+    touched.length === 1 && touched[0]
+      ? touched[0].projection[read]
+      : frame.projection[read].slice(touched[0]?.start ?? 0, touched.at(-1)?.end ?? 0);
+  return { touched, sentence: words("text"), said: words("said") };
 }
 
 function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
@@ -376,7 +376,7 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
     cited: citedIn(element, span.from, span.extent),
     citations: citationsIn(element, span.from, span.extent),
   }));
-  return { text: frame.text, pieces: frame.pieces, projection: frame.projection, spans };
+  return { text: frame.projection.said, pieces: frame.pieces, projection: frame.projection, spans };
 }
 
 /** A table's header cell names its column or row: a heading, not a sentence to check (#2378). */
@@ -1059,13 +1059,13 @@ export function hasAiText(
 /** Whether the User keeps a sentence as their own view (#1111, #1909): a kept mark at its place, with its words as they were. */
 export function keptAsView(
   marks: readonly MarkedSentence[],
-  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text">,
+  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text" | "projection">,
 ): boolean {
   return keptOn(
     marks
       .filter((mark) => mark.check.kept === true && mark.element === sentence.element)
-      .map((mark) => ({ from: mark.from, to: mark.to, text: mark.check.text })),
-    sentence,
+      .map((mark) => ({ from: mark.from, to: mark.to, text: askedWords(mark.check) })),
+    { from: sentence.from, to: sentence.to, text: askedWords(askedIn(sentence)) },
   );
 }
 
@@ -1084,6 +1084,8 @@ export function checkedSentencesInBlocks(elements: readonly Y.XmlElement[]): Che
 
 type CheckedSentence = MarkedSentence & {
   sentence: string;
+  /** `sentence` as the page shows it, its raised digits raised (#5040). */
+  said: string;
   cited: CitedQuote[];
   /** Its Citations as the Note holds them: what a ✓ on a Passage its check found is held to (#3019). */
   citations: Partial<CitationAttributes>[];
@@ -1106,11 +1108,12 @@ const checkedOfBlock = cachedPerBlockAndRecord(
         return {
           ...marked,
           sentence: textOf(element),
+          said: textOf(element),
           cited: [],
           citations: [],
           sentences: { from: 0, to: 1 },
         };
-      const { touched, sentence } = sentenceOfMark(
+      const { touched, sentence, said } = sentenceOfMark(
         claimFrame(element, isPerCellWorkbook),
         from,
         to,
@@ -1120,6 +1123,7 @@ const checkedOfBlock = cachedPerBlockAndRecord(
       return {
         ...marked,
         sentence,
+        said,
         cited: touched.flatMap((span) => span.cited),
         citations: touched.flatMap((span) => span.citations),
         noteText: readTextOf(element).within(start, touched.at(-1)?.to ?? 0),

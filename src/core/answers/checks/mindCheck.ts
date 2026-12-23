@@ -70,7 +70,7 @@ import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
-import { checkingMark } from "./checkingMark";
+import { askedIn, askedOf, checkingMark } from "./checkingMark";
 import {
   admitOutsideCheckDocuments,
   markReaderFor,
@@ -600,7 +600,7 @@ export function createMindCheck(options: MindCheckOptions) {
             continue;
           }
           if (reach && sentenceHasUserLibraryMark(marks, sentence)) userOwned.add(sentence);
-          if (mark && (mark.check.text === sentence.text || !isClaim(sentence.text))) {
+          if (mark && (askedOf(mark.check, sentence) || !isClaim(sentence.text))) {
             again.push(sentence);
             if (mark.check.scope.widened) widened.add(sentence);
           } else fresh.push(sentence);
@@ -649,7 +649,7 @@ export function createMindCheck(options: MindCheckOptions) {
         }
         if (state.kind === "to-check") {
           if (reach && sentenceHasUserLibraryMark(marks, sentence)) userOwned.add(sentence);
-          if (state.fresh || (mark?.check.text !== sentence.text && isClaim(sentence.text)))
+          if (state.fresh || (!askedOf(mark?.check, sentence) && isClaim(sentence.text)))
             fresh.push(sentence);
           else {
             again.push(sentence);
@@ -868,7 +868,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const owners = (placement.marksByElement.get(sentence.element) ?? []).filter(
         (each) => each.from < sentence.to && each.to > sentence.from,
       );
-      const sameText = owners.find((each) => each.check.text === sentence.text)?.check;
+      const sameText = owners.find((each) => askedOf(each.check, sentence))?.check;
       const previousParts = sameText?.parts;
       const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
       const within = scopeFor(claim);
@@ -878,7 +878,7 @@ export function createMindCheck(options: MindCheckOptions) {
         action: "check-against-documents",
         providerId: ready.prepared.provider.id,
         modelId: ready.prepared.modelId,
-        text: sentence.text,
+        ...askedIn(sentence),
         scope: within.marked,
         checkedAt,
         ...(reach && { outside: true as const }),
