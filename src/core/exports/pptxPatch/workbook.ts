@@ -7,7 +7,16 @@ import { deflateRawSync } from "node:zlib";
 import { child, descendants, elements, textOf, type XmlElement } from "../../documents/formats/xml";
 import { openPackage } from "../../documents/formats/zip";
 import { checkWellFormed, PackagePartError, PackageWriter } from "../packagePatch/package";
-import { appendInside, applySplices, endOf, type Splice, startOf } from "../packagePatch/text";
+import {
+  appendInside,
+  applySplices,
+  closeTag,
+  endOf,
+  openTag,
+  type Splice,
+  selfClosing,
+  startOf,
+} from "../packagePatch/text";
 import { escapeXml } from "../wordml";
 
 const SPREADSHEET_RELATIONSHIPS =
@@ -17,6 +26,9 @@ const VML_RELATIONSHIP = `${SPREADSHEET_RELATIONSHIPS}/vmlDrawing`;
 const COMMENTS_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
 const VML_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.vmlDrawing";
+
+const CELL_TYPE = /\st\s*=\s*(["']).*?\1/;
+const FULL_CALCULATION = /\sfullCalcOnLoad\s*=\s*(["']).*?\1/;
 
 /** A cell reference split: "B12" → column 2, row 12. */
 export function cellAt(ref: string): { column: number; row: number } {
@@ -167,6 +179,65 @@ export class Workbook {
       );
     }
     this.pkg.set(name, applySplices(part.text, splices));
+  }
+
+  /**
+   * Writes what formulas give now beside them. A result that isn't known keeps the saved one, and
+   * the workbook asks Excel to work everything out when it opens.
+   */
+  async writeResults(sheet: string, values: ReadonlyMap<string, number | null>): Promise<void> {
+    const name = await this.sheetPart(sheet);
+    const part = await this.pkg.part(name);
+    if (!part) throw new PackagePartError(name, "is missing.");
+    const splices: Splice[] = [];
+    for (const cell of descendants(part.root, "c")) {
+      const value = values.get(cell.attrs.r ?? "");
+      const saved = child(cell, "v");
+      if (typeof value === "number" && saved) {
+        const tag = openTag(part.text, saved);
+        // The saved result was text or an error, and is a number now.
+        if (cell.attrs.t !== undefined && cell.attrs.t !== "n") {
+          splices.push({
+            from: startOf(cell),
+            to: startOf(cell) + openTag(part.text, cell).length,
+            text: openTag(part.text, cell).replace(CELL_TYPE, ""),
+          });
+        }
+        splices.push({
+          from: startOf(saved),
+          to: endOf(saved),
+          text: `${tag}${value}${closeTag(saved)}`,
+        });
+      }
+    }
+    if (splices.length > 0) this.pkg.set(name, applySplices(part.text, splices));
+    if ([...values.values()].includes(null)) await this.calculateOnOpening();
+  }
+
+  private async calculateOnOpening(): Promise<void> {
+    const workbook = await this.pkg.part("xl/workbook.xml");
+    if (!workbook) return;
+    const calc = child(workbook.root, "calcPr");
+    // The schema's order puts calcPr right after these.
+    const before = ["definedNames", "externalReferences", "functionGroups", "sheets"]
+      .map((each) => child(workbook.root, each))
+      .find((each) => each !== undefined);
+    if (!calc && !before) return;
+    const prefix = /^.*:/.exec(workbook.root.name)?.[0] ?? "";
+    const tag = calc
+      ? openTag(workbook.text, calc).replace(FULL_CALCULATION, "")
+      : `<${prefix}calcPr>`;
+    const from = calc ? startOf(calc) : before ? endOf(before) : 0;
+    this.pkg.set(
+      "xl/workbook.xml",
+      applySplices(workbook.text, [
+        {
+          from,
+          to: calc ? (calc.openEnd ?? endOf(calc)) : from,
+          text: `${tag.slice(0, -1)} fullCalcOnLoad="1"${!calc || selfClosing(calc) ? "/>" : ">"}`,
+        },
+      ]),
+    );
   }
 
   /**

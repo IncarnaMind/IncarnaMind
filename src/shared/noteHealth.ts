@@ -16,9 +16,13 @@ import {
   foundElsewhere,
   supportedByOwnNotesOnly,
 } from "./claimChecks";
+import { onlyNamesASlide } from "./deckTitles";
+import { emptyHealth } from "./emptyHealth";
 import { ANALYSIS_REASONS } from "./figureChecks";
 import { sentenceKey } from "./mindCheck";
+import { countOutOfDate } from "./outOfDate";
 import { isClaim } from "./sentences";
+import type { UnreadPlace } from "./unreadPlaces";
 
 /**
  * Where each part's sentences or Citations are, top to bottom: its count is
@@ -49,6 +53,8 @@ export interface NoteHealth {
   unsupported: number[];
   contradicted: number[];
   toCheck: number[];
+  /** The headings among it that claim nothing: a deck's own titles are left out (`deckTitles.ts`). */
+  titles?: number[];
   failed: number[];
   /** The failed checks running again cannot settle: a Citation kept inside another Folder. */
   uncheckable: number[];
@@ -60,6 +66,10 @@ export interface NoteHealth {
   recheck: number[];
   /** The rechecks a change to their sentence made, which a check of it can settle. */
   edited: number[];
+  /** The rechecks a change to what they rest on made, with no edit of theirs (`isOutOfDate`). */
+  outdated?: number[];
+  /** Those of them that needed a look and still count so, among `lookClaims`. */
+  outdatedLook?: number[];
   checking: number[];
   kept: number[];
   keptCharts: number[];
@@ -84,11 +94,15 @@ export interface NoteHealth {
   checkable: number;
   supported: number;
   checkedAt: string | null;
+  /** Newest check time in the Note's record, including checked sentences edited since (#4853). */
+  lastCheckedAt?: string | null;
   unexamined: number[];
   /** Sentences an outside AI wrote or left unreported (#3862) that still wait in `toCheck`. */
   unchecked: number[];
   /** Sentences a check judged "nothing to check" that still sit in the Note (#4278). */
   skipped: number;
+  /** What no check reads though it says something (#4978); none when left out. */
+  unreadPlaces?: readonly UnreadPlace[];
 }
 
 /** A check that landed a verdict: an edit of its sentence is a re-check, not an upgrade of one that never ran. */
@@ -118,43 +132,14 @@ export interface CountedSentence {
   }[];
   /** It is in a table cell. */
   inTable: boolean;
+  /** It is a heading, which a slide's own title is in its deck's check. */
+  heading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
   /** The sentence was judged "nothing to check" by a previous check (#4278). */
   skippedByCheck?: boolean;
 }
-
-export const emptyHealth = (): NoteHealth => ({
-  found: [],
-  notFound: [],
-  lookClaims: [],
-  lookNotFound: [],
-  unsupported: [],
-  contradicted: [],
-  toCheck: [],
-  failed: [],
-  uncheckable: [],
-  notRecalculated: [],
-  recheck: [],
-  edited: [],
-  checking: [],
-  kept: [],
-  keptCharts: [],
-  tableCells: [],
-  noCitation: [],
-  ownNotes: [],
-  supportedAt: [],
-  notYetCited: [],
-  citable: [],
-  ownViews: [],
-  checkable: 0,
-  supported: 0,
-  checkedAt: null,
-  unexamined: [],
-  unchecked: [],
-  skipped: 0,
-});
 
 /** Adds a sentence to the health: what its check found and where it counts. */
 export function countSentence(
@@ -165,6 +150,7 @@ export function countSentence(
     claim,
     citations,
     inTable: table,
+    heading,
     state,
     kind,
     inUncheckedBlock,
@@ -173,14 +159,14 @@ export function countSentence(
   unexamined: ReadonlySet<string> = new Set(),
   unchecked: ReadonlySet<string> = new Set(),
 ): void {
-  const checkedAt = (at: string) => {
-    if (
-      at !== "" &&
-      !Number.isNaN(Date.parse(at)) &&
-      (health.checkedAt === null || Date.parse(at) > Date.parse(health.checkedAt))
-    )
+  const recordCheckedTime = (at: string, covered: boolean) => {
+    if (at === "" || Number.isNaN(Date.parse(at))) return;
+    if (health.lastCheckedAt == null || Date.parse(at) > Date.parse(health.lastCheckedAt))
+      health.lastCheckedAt = at;
+    if (covered && (health.checkedAt === null || Date.parse(at) > Date.parse(health.checkedAt)))
       health.checkedAt = at;
   };
+  const checkedAt = (at: string) => recordCheckedTime(at, true);
   const missing: number[] = [];
   for (const citation of citations) {
     const { check } = citation;
@@ -215,8 +201,9 @@ export function countSentence(
   }
   if (state.kind === "to-check") {
     health.checkable++;
-    lookFor(true);
+    const looked = lookFor(true);
     health.toCheck.push(from);
+    if (heading && onlyNamesASlide(state, text)) health.titles = [...(health.titles ?? []), from];
     const cantSettle =
       (claim !== null && cantBeChecked(claim.shown)) ||
       (claim?.shown.state === "not-checked" && ANALYSIS_REASONS.has(claim.shown.reason));
@@ -227,6 +214,8 @@ export function countSentence(
         health.notRecalculated.push(from);
     } else if (state.why === "recheck") {
       health.recheck.push(from);
+      if (claim) countOutOfDate(health, from, claim, looked);
+      if (claim && RAN.has(claim.check.state)) recordCheckedTime(claim.check.checkedAt, false);
       // An edit marks a check that ran and would still hold with its own words; one that never
       // ran, or whose Document changed since, stays Not checked in the headline (#2313).
       if (
@@ -378,6 +367,8 @@ export function checkRows(health: NoteHealth): { row: CheckRow; places: readonly
 export function checkRowOf(sentence: CountedSentence): CheckRow | null {
   const health = emptyHealth();
   countSentence(health, sentence);
+  // One out of date is told as not checked, whatever its result was: nothing of it is passed on.
+  if (health.outdatedLook) health.lookClaims = [];
   // `ownNotes` lists a supported sentence a second time, under `supported`.
   return checkRows(health).find(({ row }) => row !== "ownNotes")?.row ?? null;
 }

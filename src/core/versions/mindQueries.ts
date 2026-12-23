@@ -1,6 +1,6 @@
 import * as Y from "yjs";
-import { MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../api";
-import { isRecord, NotFoundError } from "../errors";
+import { writtenApartFromLook } from "../checkpoints/apartFromLook";
+import { NotFoundError } from "../errors";
 import { docOf } from "../proposals/merge";
 import type { Database } from "../storage";
 import { cleanRequest, displayAgent } from "./actorHelpers";
@@ -43,31 +43,11 @@ export interface LegacyNoteOutputRow {
   conv_first_request: string | null;
 }
 
-const ordered = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(ordered)
-    : isRecord(value)
-      ? Object.fromEntries(
-          Object.keys(value)
-            .sort()
-            .map((key) => [key, ordered(value[key])]),
-        )
-      : value;
-
+/** What tells one version from another: not the look, which an upgrade draws anew (#5003). */
 export function writtenFingerprint(bytes: Uint8Array): string {
   const doc = docOf(bytes);
   try {
-    return JSON.stringify(
-      [...doc.share.keys()]
-        .filter((name) => name !== MIND_SETTINGS_FIELD)
-        .sort()
-        .map((name) =>
-          name === MIND_CONTENT_FIELD
-            ? ([name, doc.getXmlFragment(name).toString()] as const)
-            : ([name, ordered(doc.getMap(name).toJSON())] as const),
-        )
-        .filter(([, val]) => val !== "" && !(isRecord(val) && Object.keys(val).length === 0)),
-    );
+    return writtenApartFromLook(doc);
   } finally {
     doc.destroy();
   }

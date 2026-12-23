@@ -6,6 +6,7 @@ import { ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import * as Y from "yjs";
 import type { NoteFooting } from "../../../shared/claimChecks";
+import { versionsNow } from "../../../shared/readAlike";
 import { CitationView } from "../editor/CitationView";
 import { checklistLabel } from "../editor/checklistLabel";
 import {
@@ -77,8 +78,7 @@ export function useCheckEditor(file: FileCheckView | null, place: CheckPlace, ed
   // Before the marks are placed, which read the checks from it.
   useLayoutEffect(() => {
     if (editor.isDestroyed) return;
-    const versions =
-      documents === null ? null : new Map(documents.map((each) => [each.id, each.contentHash]));
+    const versions = documents === null ? null : versionsNow(documents);
     setClaimInline(editor.view, true);
     setClaimEveryResult(editor.view, everyResult);
     setClaimContext(editor.view, {

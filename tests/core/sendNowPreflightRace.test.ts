@@ -3,7 +3,6 @@
  * close while an earlier turn is still in preflight must never start a second concurrent run on
  * the same conversation, overwrite the live Running entry, or lose the pressed request.
  */
-import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
@@ -119,7 +118,6 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       maxConcurrent: () => maxConcurrent,
       shutdown: async () => {
         await core.close();
-        await rm(dataDir, { recursive: true, force: true });
       },
     };
   }

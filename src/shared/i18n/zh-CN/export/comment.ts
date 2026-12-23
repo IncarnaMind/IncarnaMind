@@ -18,12 +18,13 @@ export const messages = {
     "与文档矛盾：根据文档算出 {shown}，句子里写的是不低于 {stated}。",
   "export.comment.sentence.contradicted.worked.at most":
     "与文档矛盾：根据文档算出 {shown}，句子里写的是不超过 {stated}。",
+  "export.comment.sentence.documentsCover": "核对的文档支持{covered}，但不支持{uncovered}的部分。",
   "export.comment.sentence.needs-recheck.context": "需重新核对：核对之后，它上方的内容改过了。",
   "export.comment.sentence.needs-recheck.document-removed": "需重新核对：核对时用到的文档已删除。",
   "export.comment.sentence.needs-recheck.edited": "需重新核对：核对后已修改。",
   "export.comment.sentence.needs-recheck.figures":
     "需重新核对：核对它时，其中的数字尚未逐个对照各自的来源。",
-  "export.comment.sentence.needs-recheck.library": "需重新核对：核对之后，资料库有了变动。",
+  "export.comment.sentence.needs-recheck.library": "需重新核对：核对之后，文档有了变动。",
   "export.comment.sentence.needs-recheck.new-version": "需重新核对：核对时用到的文档有了新版本。",
   "export.comment.sentence.needs-recheck.reach":
     "需重新核对：它依据的文档不在智能体能读取的文件夹里。",
@@ -34,7 +35,8 @@ export const messages = {
   "export.comment.sentence.needs-recheck.search-scope": "需重新核对：这篇笔记的搜索范围已更改。",
   "export.comment.sentence.notFound": "未找到：未在“{scope}”中找到。",
   "export.comment.sentence.notFound.more": "未找到：未在“{scope}”等 {total} 项中找到。",
-  "export.comment.sentence.ownWorkings": "无依据：只有你自己的工作文件这样写。",
+  "export.comment.sentence.inNote": "本条注释：“{sentence}”",
+  "export.comment.sentence.ownWorkings": "无依据：只有作者自己的工作文件这样写。",
   "export.comment.sentence.placed": "{said}（{source}）",
   "export.comment.sentence.quoted": "{said}（“{quote}”，{source}）",
   "export.comment.sentence.unsupported.citation":
@@ -42,14 +44,15 @@ export const messages = {
   "export.comment.sentence.unsupported.citations":
     "无依据：引用支持{covered}，但不支持{uncovered}的部分。",
   "export.comment.sentence.unsupported.covers":
-    "无依据：你的文档支持{covered}，但不支持{uncovered}的部分（“{quote}”，{source}）",
+    "无依据：核对的文档支持{covered}，但不支持{uncovered}的部分（“{quote}”，{source}）",
   "export.comment.sentence.unsupported.differs":
-    "无依据：你的文档里是另一种说法（“{quote}”，{source}）",
+    "无依据：核对的文档里是另一种说法（“{quote}”，{source}）",
   "export.comment.sentence.unsupported.notConfirmed":
     "无依据：有段落的说法可能与此不同，但核对未能确认。",
   "export.comment.sentence.unsupported.notConfirmed.reason":
     "无依据：有段落的说法可能与此不同，但核对未能确认。{reason}",
   "export.comment.sentence.unsupported.plain": "无依据。",
   "export.comment.sentence.unsupported.reason": "无依据：{reason}",
+  "export.comment.sentence.verdict": "{verdict}：{reason}",
   "export.comment.unsupported": "核对的文档中无依据（{source}）",
 } satisfies Record<keyof typeof english, string>;

@@ -47,14 +47,14 @@ import {
 } from "../../shared/meetingPanel";
 import { themeWindow, windowColour } from "../appearance";
 import { handle } from "../ipc";
+import { isPanelWindow, markWindowRole } from "../windowRoles";
+
+export { isPanelWindow };
 
 /** The panel's width before its page says its size, and its distance from the screen's top right corner. */
 const FIRST_WIDTH = 408;
 const FIRST_HEIGHT = 320;
 const MARGIN = 24;
-
-const panelWindows = new WeakSet<BrowserWindow>();
-export const isPanelWindow = (window: BrowserWindow) => panelWindows.has(window);
 
 export interface MeetingPanelOptions {
   rendererUrl: string | undefined;
@@ -307,7 +307,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
         additionalArguments: [MEETING_PANEL_ARGUMENT],
       },
     });
-    panelWindows.add(window);
+    markWindowRole(window, "panel");
     themeWindow(window, "sheet");
     panel = window;
     reported = { folded: false, pinned: false };

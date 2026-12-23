@@ -81,15 +81,21 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       });
     });
 
+  const track = <T>(started: Promise<T>, conversation = ""): Promise<T> =>
+    deps.filesWork ? deps.filesWork.track(started, conversation) : started;
+
   const clearInLane = (conversationId: string): Promise<void> => {
     const marked = forget(conversationId);
-    return registry.queue(conversationId, () =>
-      slots(async () => {
-        drop(conversationId);
-        await marked;
-        await deps.store.clear(conversationId);
-        registry.disown(conversationId);
-      }),
+    return track(
+      registry.queue(conversationId, () =>
+        slots(async () => {
+          drop(conversationId);
+          await marked;
+          await deps.store.clear(conversationId);
+          registry.disown(conversationId);
+        }),
+      ),
+      conversationId,
     );
   };
 
@@ -118,11 +124,13 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       registry
         .queue(conversationId, run)
         .then((result) => (result === LAYOUT_STOPPED ? attempt() : result));
-    return attempt().finally(() => {
-      const left = (layouts.get(conversationId) ?? 1) - 1;
-      if (left > 0) layouts.set(conversationId, left);
-      else layouts.delete(conversationId);
-    });
+    return track(
+      attempt().finally(() => {
+        const left = (layouts.get(conversationId) ?? 1) - 1;
+        if (left > 0) layouts.set(conversationId, left);
+        else layouts.delete(conversationId);
+      }),
+    );
   };
 
   /** Asks the layout running again, for removals already waiting: what they take may have grown. */
@@ -253,6 +261,21 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     readDocumentText: (id: string, notRead?: string): string => documentTextOf(deps, id, notRead),
 
+    documentText(conversationId: string, documentId: string, contentHash: string): string | null {
+      const saved = plans.get(conversationId);
+      if (!saved) return null;
+      const entry = saved.plan.entries.find(
+        (each) => each.kind === "document" && each.documentId === documentId,
+      );
+      if (entry?.kind !== "document" || entry.contentHash !== contentHash) return null;
+      const liveText = saved.liveTexts?.get(documentId);
+      if (liveText !== undefined) return liveText;
+      if (deps.currentDocumentHash && deps.currentDocumentHash(documentId) !== contentHash) {
+        return null;
+      }
+      return documentTextOf(deps, documentId, entry.notRead);
+    },
+
     inFlightIds(): ReadonlySet<string> {
       return new Set([...inFlight, ...layouts.keys()]);
     },
@@ -266,12 +289,15 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
      * and lay out again, rather than before a clear queued behind them (#4392).
      */
     clearInTurn: (conversationId: string): Promise<void> =>
-      slots(async () => {
-        drop(conversationId);
-        await markPending(conversationId);
-        await deps.store.clear(conversationId);
-        registry.disown(conversationId);
-      }),
+      track(
+        slots(async () => {
+          drop(conversationId);
+          await markPending(conversationId);
+          await deps.store.clear(conversationId);
+          registry.disown(conversationId);
+        }),
+        conversationId,
+      ),
 
     /** Cancels every layout asked for so far: each ends with nothing laid out. */
     cancelAsked: (conversationId: string): void => registry.cancel(conversationId),
@@ -292,22 +318,22 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
      * Clears the conversations recorded by an earlier launch that, when each one's turn comes,
      * has no row and no layout asked for in this launch (#4392).
      */
-    async clearUnclaimed(
+    clearUnclaimed(
       conversationIds: readonly string[],
       hasRow: (conversationId: string) => boolean,
     ): Promise<void> {
       const claimed = (id: string) => registry.isOwned(id) || hasRow(id);
-      throwSettled(
-        await Promise.allSettled(
+      return track(
+        Promise.allSettled(
           [...new Set(conversationIds)].map((id) =>
             registry.queue(id, () =>
               slots(async () => {
-                if (claimed(id)) return;
+                if (deps.closing?.aborted || claimed(id)) return;
                 await deps.store.clear(id);
               }),
             ),
           ),
-        ),
+        ).then((results) => throwSettled(results)),
       );
     },
 
@@ -318,27 +344,31 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
      * folder a move kept beside a conversation's own is cleared even then: its live copy is never
      * there.
      */
-    async clearAll(): Promise<void> {
+    clearAll(): Promise<void> {
       const ids = registry.ids();
       const asked = new Set(ids);
       const clears: Promise<void>[] = ids.map((id) => clearInLane(id));
-      try {
-        for (const { id, moved } of (await deps.store.onDisk?.()) ?? []) {
-          if (asked.has(id) && moved.length === 0) continue;
-          clears.push(
-            registry.queue(id, () =>
-              slots(async () => {
-                const own = asked.has(id) || registry.isOwned(id) ? [] : [deps.store.clear(id)];
-                const each = moved.map((name) => deps.store.clearMoved?.(id, name));
-                throwSettled(await Promise.allSettled([...own, ...each]));
-              }),
-            ),
-          );
-        }
-      } catch (error: unknown) {
-        clears.push(Promise.reject(error));
-      }
-      throwSettled(await Promise.allSettled(clears));
+      return track(
+        (async () => {
+          try {
+            for (const { id, moved } of (await deps.store.onDisk?.()) ?? []) {
+              if (asked.has(id) && moved.length === 0) continue;
+              clears.push(
+                registry.queue(id, () =>
+                  slots(async () => {
+                    const own = asked.has(id) || registry.isOwned(id) ? [] : [deps.store.clear(id)];
+                    const each = moved.map((name) => deps.store.clearMoved?.(id, name));
+                    throwSettled(await Promise.allSettled([...own, ...each]));
+                  }),
+                ),
+              );
+            }
+          } catch (error: unknown) {
+            clears.push(Promise.reject(error));
+          }
+          throwSettled(await Promise.allSettled(clears));
+        })(),
+      );
     },
   };
 }

@@ -8,6 +8,7 @@ import { basename, dirname, sep } from "node:path";
 import type { DocumentKind } from "../api";
 import type { Database } from "../storage";
 import { type FileIdentity, isGone } from "./files";
+import type { placeValues } from "./libraryHelpers";
 
 export const FRESH_BATCH_SIZE = 25;
 const PREPARE_CONCURRENCY = 8;
@@ -120,7 +121,7 @@ export interface FreshDocumentRow {
   kind: DocumentKind;
   size: number;
   path: string;
-  place: readonly [string | null, string | null, string, string | null];
+  place: ReturnType<typeof placeValues>;
   mtimeMs: number;
   identity: readonly [string | null, string | null, string | null];
   at: string;
@@ -130,9 +131,9 @@ export interface FreshDocumentRow {
 export function insertDocumentRow(db: Database, row: FreshDocumentRow): void {
   db.run(
     `INSERT INTO documents (id, content_hash, name, kind, size, status, path, linked_folder_id,
-       folder_id, source_kind, relative_path, file_status, file_mtime_ms, file_device,
+       folder_id, source_kind, relative_path, vault_root, file_status, file_mtime_ms, file_device,
        file_number, file_created_ns, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.contentHash,
@@ -161,7 +162,7 @@ export async function processFreshInBatches<F extends { path: string }>(
     shouldSkip: (file: F) => boolean;
     hashFile: (path: string) => Promise<{ contentHash: string; size: number }>;
     identify: (path: string) => Promise<FileIdentity | null>;
-    markUnreadable: (path: string) => void;
+    markUnreadable: (path: string, error: unknown) => void;
     clearUnreadable: (path: string) => void;
     tryRelocate: (
       file: F,
@@ -196,7 +197,7 @@ export async function processFreshInBatches<F extends { path: string }>(
       if (ops.isClosed()) return;
       if (!item) continue;
       if (item.error !== undefined) {
-        if (!isGone(item.error)) ops.markUnreadable(item.file.path);
+        if (!isGone(item.error)) ops.markUnreadable(item.file.path, item.error);
         continue;
       }
       if (!item.hashed) continue;

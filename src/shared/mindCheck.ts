@@ -14,14 +14,20 @@ import { comparableSentence } from "./sentences";
 /** Where a Note's settings keep its check record. */
 export const MIND_CHECK_KEY = "mindCheck";
 const KEY = MIND_CHECK_KEY;
+/** Where a workbook's settings keep what each row of words said when a check last read it (#5002). */
+export const WORKBOOK_ROWS_KEY = "workbookRows";
+
+const SHIFTED_DIGITS = /[\u2070\u00b9\u00b2\u00b3\u2074-\u2079\u2080-\u2089]/gu;
 
 /**
  * A sentence's key, from its words as checks compare them: the same in the
- * core and the window, and short, so a long Mind's run stays small.
+ * core and the window, and short, so a long Mind's run stays small. A digit set raised has the key
+ * of a plain one: the core reads "10²" where the window's text says "102" (#5040).
  */
 export function sentenceKey(text: string): string {
   let hash = 0x811c9dc5;
-  for (const unit of comparableSentence(text)) {
+  const plain = text.replace(SHIFTED_DIGITS, (digit) => digit.normalize("NFKC"));
+  for (const unit of comparableSentence(plain)) {
     hash ^= unit.codePointAt(0) ?? 0;
     hash = Math.imul(hash, 0x01000193);
   }
@@ -45,6 +51,12 @@ export const lineKeys = (blockId: string, text: string, byWords = true): string[
 
 /** A `blockLineKey`'s Block; a key by words alone, or a workbook cell's, has none. */
 const BLOCK_LINE_KEY = /^([^:\s]+):[0-9a-z]+$/;
+
+/** The Block a `blockLineKey` is of; null for any other key. */
+export const blockOfLineKey = (key: string): string | null => BLOCK_LINE_KEY.exec(key)?.[1] ?? null;
+
+/** Whether a key leaves a line out by its words alone, in whatever Block. */
+export const isWordsKey = (key: string): boolean => /^[0-9a-z]+$/.test(key);
 
 /**
  * The key a check keeps beside the lines it left out with a Block (#4244), from the Block's words
@@ -70,8 +82,8 @@ export function skippedNow(
   };
   const now = new Set<string>();
   for (const key of skipped) {
-    const block = BLOCK_LINE_KEY.exec(key)?.[1];
-    if (block !== undefined && !standingNow().has(block)) continue;
+    const block = blockOfLineKey(key);
+    if (block !== null && !standingNow().has(block)) continue;
     now.add(key);
   }
   return now;
@@ -83,6 +95,12 @@ export const isSkippedLine = (
   blockId: string,
   key: string,
 ): boolean => skipped.has(key) || (blockId !== "" && skipped.has(blockLineKey(blockId, key)));
+
+/**
+ * What a check reads of a Note, raised when it begins to read more (form controls and waiting
+ * tracked changes, #4978). A check that read less says nothing of whether a sentence is new.
+ */
+export const CHECK_READS = 1;
 
 /** The last whole-Mind check, or null for none (or one this version can't read). */
 export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {
@@ -104,19 +122,31 @@ export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {
       : { skipped: [], unexamined: keysOf(value.skipped) }),
     ...(unchecked.length > 0 && { unchecked }),
     ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
+    ...(typeof value.reads === "number" && { reads: value.reads }),
   };
 }
 
 const keysOf = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((each): each is string => typeof each === "string") : [];
 
+/** Whether a check read every sentence there was: none stopped it, and it left none open. */
+export const readWhole = (run: MindCheckRun | null): boolean =>
+  run !== null &&
+  run.stop === null &&
+  run.unexamined.length === 0 &&
+  !run.unchecked?.length &&
+  !run.uncheckedBlocks?.length;
+
 export const mindCheckOf = (doc: Y.Doc): MindCheckRun | null =>
   readMindCheck(doc.getMap(MIND_SETTINGS_FIELD));
 
+/** Records a check; one that doesn't say what it `reads` keeps what the last one did. */
 export function writeMindCheck(settings: Y.Map<unknown>, run: MindCheckRun): void {
   const { unchecked, uncheckedBlocks, ...base } = run;
+  const reads = run.reads ?? readMindCheck(settings)?.reads;
   settings.set(KEY, {
     ...base,
+    ...(reads !== undefined && { reads }),
     stop: run.stop && { ...run.stop },
     skipped: [...run.skipped],
     unexamined: [...run.unexamined],
@@ -124,6 +154,13 @@ export function writeMindCheck(settings: Y.Map<unknown>, run: MindCheckRun): voi
     ...(uncheckedBlocks && uncheckedBlocks.length > 0 && { uncheckedBlocks: [...uncheckedBlocks] }),
   });
 }
+
+/** Records a finished check. `whole`: it went through all a check of this version reads. */
+export const recordMindCheck = (
+  settings: Y.Map<unknown>,
+  whole: boolean,
+  run: MindCheckRun,
+): void => writeMindCheck(settings, whole ? { ...run, reads: CHECK_READS } : run);
 
 /**
  * Adds `blockIds` to an existing complete `MindCheckRun`'s `uncheckedBlocks` list without

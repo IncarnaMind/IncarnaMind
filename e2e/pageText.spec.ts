@@ -110,6 +110,8 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
 
   // Its menu is the sidebar row's, in the same order, with Style as a submenu before Delete, the counts first.
   const menu = await openPageMenu(window);
+  // The counts come in once the page is counted, in idle time.
+  await expect(menu.getByTestId("page-counts")).toBeVisible();
   const pageItems = await menuItemIds(menu);
   // Three groups under the counts: what to do with the Note, where it is and how it reads, and
   // Delete (#3766).
@@ -195,8 +197,10 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
   await window.keyboard.press(`Shift+${WORD_KEY}+ArrowRight`);
   await window.keyboard.press(`Shift+${WORD_KEY}+ArrowRight`);
   await openPageMenu(window);
+  // Moving by a word on Windows takes the space after it too, as everywhere on Windows.
+  const selected = process.platform === "win32" ? 9 : 8;
   await expect(counts).toHaveText(
-    `2 of ${countFor(lines, "words")} words · 8 of ${countFor(lines, "characters")} characters`,
+    `2 of ${countFor(lines, "words")} words · ${selected} of ${countFor(lines, "characters")} characters`,
   );
 
   // ⌘K reaches the switch too: the count shows at the page's bottom left.

@@ -5,6 +5,7 @@ import { Mapping } from "@tiptap/pm/transform";
 import { ANSWER_BLOCK, COMPARISON_TABLE_NODE, PICTURE_NODE } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { files } from "../core";
+import { pickFiles } from "../filePicker";
 import { translateNow } from "../i18n";
 import { useNotices } from "../notices";
 import { isHeicPicture, preparePicture } from "../pictureFile";
@@ -17,10 +18,17 @@ const IMAGE_NAME = /\.(png|jpe?g|heic|heif|webp|gif|bmp|avif)$/i;
 function holdsForeignPicture(html: string): boolean {
   if (html === "") return false;
   const document = new DOMParser().parseFromString(html, "text/html");
+  // A picture in a link that has words is the small mark beside a site's name.
   return [...document.querySelectorAll("img")].some(
-    (image) => !(image.getAttribute("src") ?? "").startsWith("data:image/"),
+    (image) =>
+      !(image.getAttribute("src") ?? "").startsWith("data:image/") &&
+      (image.closest("a")?.textContent ?? "").trim() === "",
   );
 }
+
+/** A sheet puts a picture of the copied cells beside them: nothing the cells don't hold. */
+const FROM_A_SHEET =
+  /urn:schemas-microsoft-com:office:(?:excel|spreadsheet)|<google-sheets-html-origin/i;
 
 /**
  * A picture the web engine can't read (a HEIC), as a PNG: this computer's own decoder,
@@ -147,31 +155,18 @@ export async function insertPictures(
 
 /** Asks the User for pictures on the computer and puts them in the Note, where "/" and ⌘K's Picture do. */
 export function choosePictures(editor: Editor, options: PictureInsertOptions = {}): void {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = "image/*,.heic,.heif";
-  input.multiple = true;
-  input.addEventListener(
-    "change",
-    () => {
-      const files = Array.from(input.files ?? []);
-      input.remove();
-      if (files.length > 0) void insertPictures(editor, files, options);
+  pickFiles({
+    accept: "image/*,.heic,.heif",
+    multiple: true,
+    onPick: (files) => {
+      void insertPictures(editor, files, options);
     },
-    { once: true },
-  );
-  input.addEventListener(
-    "cancel",
-    () => {
-      input.remove();
+    onCancel: () => {
       if (!document.activeElement || document.activeElement === document.body) {
         focusNow(editor);
       }
     },
-    { once: true },
-  );
-  document.body.append(input);
-  input.click();
+  });
 }
 
 declare module "@tiptap/core" {
@@ -228,11 +223,12 @@ export const Pictures = Extension.create({
             // Words copied with a picture that isn't the Note's own (a page's paragraph and its
             // chart, Word's text and a picture): the words paste as they are and the picture
             // isn't added, said once. Copied alone (Chrome's Copy image), a picture pastes.
-            if (words !== "" && (holdsForeignPicture(html) || pictureFilesOf(data).length > 0)) {
-              useNotices.getState().confirm("editor.picture.pastedAsText");
+            const files = pictureFilesOf(data);
+            if (words !== "" && (holdsForeignPicture(html) || files.length > 0)) {
+              if (holdsForeignPicture(html) || !FROM_A_SHEET.test(html))
+                useNotices.getState().confirm("editor.picture.pastedAsText");
               return false;
             }
-            const files = pictureFilesOf(data);
             if (files.length === 0) return false;
             event.preventDefault();
             void insertPictures(editor, files, { onProblem });

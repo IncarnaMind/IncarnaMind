@@ -38,6 +38,7 @@ import type {
   AskedCheckEnd,
   NoteCheckRunningEvent,
   OwnAiCheckProgress,
+  OwnAiCheckQuiet,
   ReplyCheckEnd,
 } from "./noteCheckEvents";
 import type {
@@ -46,6 +47,7 @@ import type {
   AgentNoteChange,
   AgentRequest,
   NoteDraftEvent,
+  NoteTurnStepsEvent,
 } from "./noteTurns";
 import type { AiUseStatus, JevSettings, PrivacySettings } from "./privacy";
 import type { EmbeddingModelStatus, RerankSettings } from "./providers";
@@ -161,7 +163,7 @@ export interface CoreEvents {
   "ollama.pullProgress": OllamaPullProgress;
   /**
    * Documents whose file moved to another Folder on disk, or into or out of
-   * a Linked folder. Carries each moved Document whole.
+   * a Linked folder, or notes whose Obsidian vault came or went. Carries each Document whole.
    */
   "documents.moved": Document[];
   /** Documents removed from the index, by the User or with their Linked folder: their ids. */
@@ -305,6 +307,8 @@ export interface CoreEvents {
   /** A check on the User's own AI ended (see `checkWithOwnAi`). */
   "agents.ownCheck": OwnAiCheckEnd;
   "agents.ownCheckProgress": OwnAiCheckProgress;
+  /** Nothing has come from a check's program for a minute, or something came again (#4995). */
+  "agents.ownCheckQuiet": OwnAiCheckQuiet;
   /** A check the User asked of their AI in its own chat ended (#3961). */
   "agents.askedCheckEnded": AskedCheckEnd;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
@@ -313,6 +317,8 @@ export interface CoreEvents {
   "checkDoc.changed": CheckDocChanged;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */
   "agents.noteTurn": NoteTurnEvent;
+  /** Steps-only update when a background `check_this_note` settles after a turn ended (#4138). */
+  "agents.noteTurnSteps": NoteTurnStepsEvent;
   /** Live streamed text of a `propose_changes` call filling a Note as it is written (#4046). */
   "agents.noteDraft": NoteDraftEvent;
   /** The mode the input shows for a conversation may have changed (see `noteModels`). */

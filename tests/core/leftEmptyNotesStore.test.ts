@@ -22,6 +22,12 @@ interface Column {
 const columnsOf = (dataDir: string, table: string) =>
   queryDatabase<Column>(dataDir, `SELECT * FROM pragma_table_info('${table}')`);
 
+/**
+ * Columns with a Note id that neither keep a Note nor hold its content: a Note emptied after a
+ * Word copy is still discarded, and these rows go when it is purged at the next start.
+ */
+const EXEMPT_COLUMNS = ["word_export_citations.mind_id", "word_export_files.mind_id"];
+
 /** Columns that hold a Note id under another name. */
 const OTHER_NOTE_ID_COLUMNS = ["ai_outputs.target_id"];
 
@@ -88,12 +94,13 @@ const listed = async (core: Core, mindId: string) =>
 
 describe("The store's rows that name a Note (#1337)", () => {
   // protects=a table added with a Note id is decided on: it keeps the Note, or holds what every Note has; fails_when=a new table names a Note and is in neither list, so a Note used there could be discarded; no_claim=columns naming a Note other than by `mind_id`, beyond those named in the test.
-  test("every column with a Note id counts, or is named as what every Note has", async () => {
+  test("every column with a Note id counts, is named as what every Note has, or is exempt", async () => {
     const dataDir = await createTempDataFolder();
     startCore(dataDir).close();
     const listedColumns = [
       ...NOTE_USED_COLUMNS.map(([table, column]) => `${table}.${column}`),
       ...Object.keys(NOTE_CONTENT_COLUMNS),
+      ...EXEMPT_COLUMNS,
     ];
     expect(noteIdColumns(dataDir).sort()).toEqual(listedColumns.sort());
   });
@@ -110,5 +117,22 @@ describe("The store's rows that name a Note (#1337)", () => {
     } finally {
       core.close();
     }
+  });
+
+  test("a Note emptied after a Word copy is discarded, and its Word rows go at the next start (#109)", async () => {
+    const dataDir = await createTempDataFolder();
+    const rows = () => queryDatabase(dataDir, "SELECT 1 FROM word_export_citations");
+    const core = startCore(dataDir);
+    try {
+      const { mindId, tabId } = await newNote(core);
+      insertNaming(dataDir, "word_export_citations", "mind_id", mindId);
+      await core.changeLayout("main", { type: "close", tabId });
+      expect(await listed(core, mindId)).toBe(false);
+      expect(rows()).toHaveLength(1);
+    } finally {
+      core.close();
+    }
+    startCore(dataDir).close();
+    expect(rows()).toHaveLength(0);
   });
 });

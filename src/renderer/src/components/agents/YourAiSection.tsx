@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import type { AgentClient, AgentPairing, AgentSettings, LibraryGroup } from "../../../../core/api";
 import { unitsOf } from "../../../../shared/i18n/join";
 import {
@@ -34,6 +34,7 @@ import { type ManyAgentsChoice, useManyAgentConnection } from "./ConnectManyFiel
 import { CustomAcpProgramRow } from "./CustomAcpProgramRow";
 import { leftBehindBy } from "./leftBehind";
 import { OwnAiProgramsSection } from "./OwnAiProgramsSection";
+import { useSignedInHandoff } from "./useSignedInHandoff";
 
 /** One empty list for every read before the Library is: a new one each time would redraw forever. */
 const NO_FOLDERS: readonly LibraryGroup[] = [];
@@ -119,7 +120,9 @@ export function useAgentsRead(): AgentsRead {
         list();
       }
     });
+    window.addEventListener("focus", list);
     return () => {
+      window.removeEventListener("focus", list);
       offAgents();
       offInstall();
     };
@@ -201,19 +204,11 @@ export function YourAiSection({
     }
   }, [clients, connection]);
 
-  const handedOffSignIn = useRef(false);
-  useEffect(() => {
-    if (installState.kind === "signed-in" && !handedOffSignIn.current && !hasClaudeCodePairing) {
-      const claudeCode = clients?.find((each) => each.id === "claude-code");
-      if (claudeCode) {
-        handedOffSignIn.current = true;
-        connection.clearProblem();
-        setConnecting(claudeCode);
-      }
-    } else if (installState.kind !== "signed-in") {
-      handedOffSignIn.current = false;
-    }
-  }, [installState.kind, hasClaudeCodePairing, clients, connection]);
+  useSignedInHandoff(
+    installState.kind === "signed-in",
+    !hasClaudeCodePairing && clients?.some((each) => each.id === "claude-code") === true,
+    openClaudeCodeConnect,
+  );
 
   const keepDesktop = useCallback(() => {
     if (connected.some((each) => each.client === "claude-desktop")) return;
@@ -258,14 +253,21 @@ export function YourAiSection({
     if (client.id === "claude-code") void resetClaudeCodeInstall();
   };
 
+  // Once it is installed the programs found are listed: the sign-in it waits for stays above them.
+  const installUnderWay = installState.kind !== "idle";
   const showInstallRow =
     !hasClaudeCodePairing &&
     installAvailability?.supported === true &&
     (!installAvailability.cliAgentPresent ||
-      (installState.kind !== "idle" && installState.kind !== "signed-in"));
+      (installUnderWay && installState.kind !== "signed-in"));
 
-  const offerInstall =
-    showInstallRow && (showClient("claude-code") || installState.kind !== "idle");
+  const installRow = showInstallRow && (installUnderWay || showClient("claude-code")) && (
+    <ClaudeCodeInstallRow
+      pairings={connected}
+      onSignedIn={openClaudeCodeConnect}
+      onKeepDesktop={keepDesktop}
+    />
+  );
 
   const clientRow = (client: AgentClient) => (
     <SettingsRow
@@ -428,6 +430,7 @@ export function YourAiSection({
       >
         <div className="flex flex-col gap-3">
           {search}
+          {installRow && installUnderWay && <SettingsGroup>{installRow}</SettingsGroup>}
           {showPrograms && foundPrograms.length > 0 && (
             <OwnAiProgramsSection
               found={foundPrograms.filter((client) => showClient(client.id))}
@@ -458,7 +461,7 @@ export function YourAiSection({
           {(otherConnected.length > 0 ||
             (switchShown && connected.length > 0) ||
             !listed ||
-            offerInstall) && (
+            (installRow && !installUnderWay)) && (
             <SettingsGroup>
               {switchShown && connected.length > 0 && (
                 <SettingsSwitchRow
@@ -503,13 +506,7 @@ export function YourAiSection({
                   onDisconnected={(agent, left) => setLeftBehind(leftBehindBy([{ agent, left }]))}
                 />
               ))}
-              {offerInstall && (
-                <ClaudeCodeInstallRow
-                  pairings={connected}
-                  onSignedIn={openClaudeCodeConnect}
-                  onKeepDesktop={keepDesktop}
-                />
-              )}
+              {!installUnderWay && installRow}
               {!listed && connectAllRow}
               {!listed && (
                 <SettingsRowAction
@@ -554,7 +551,7 @@ export function YourAiSection({
       </SettingsSection>
 
       <ConnectAgentDialog
-        client={connecting}
+        client={connecting && (clients?.find((c) => c.id === connecting.id) ?? connecting)}
         busy={connection.busy}
         problem={connection.problem}
         onAllow={(choice) => connecting && void allow(connecting, choice)}

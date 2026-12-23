@@ -1,7 +1,8 @@
 export const messages = {
-  "startGuide.ask.body": "Press {shortcut} and ask; add the Answer to your note with one click.",
+  "startGuide.ask.body":
+    "Press {shortcut} to ask your AI about your Documents, with every quote checked.",
   "startGuide.ask.example": "e.g. What do these reports say about Q3 revenue?",
-  "startGuide.ask.title": "Ask a Question",
+  "startGuide.ask.title": "Ask your AI",
   "startGuide.check.body": "{mark}: quote found in your Document. Click it to open the page.",
   "startGuide.check.title": "Check where each claim comes from",
   "startGuide.documents.addFiles": "Add Documents…",

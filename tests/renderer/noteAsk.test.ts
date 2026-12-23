@@ -677,13 +677,23 @@ describe("the input at a Note's foot (#3627)", () => {
     });
   });
 
-  // protects=the pill shows a reply's first words as the User reads them: no Markdown marks, no Citation tokens, the first line that has words; fails_when=the pill shows "**", "# " or "[cite:…]"
+  // protects=the pill shows a reply's first words as the User reads them: no Markdown marks, no Citation tokens, the first line that has words; fails_when=the pill shows "**", "*", "_", "# " or "[cite:…]"
   test("shows a reply's first words, its marks and Citation tokens left out", () => {
     expect(
       firstWordsOf("## Summary\n\n**Ten interviews** [cite:ab12cd34] say the boat is fine."),
     ).toBe("Summary");
     expect(firstWordsOf("- **Kofi** says the ramp is hard [cite:x9y8z7w6].\n- Mei agrees.")).toBe(
       "Kofi says the ramp is hard.",
+    );
+    expect(
+      firstWordsOf(
+        "I have drafted a one-page board summary covering *Harbour-Operations-Manual-2026*, `v2`, and [notes](https://example.com) (Harbour_Operations_Manual, 2*3*4).",
+      ),
+    ).toBe(
+      "I have drafted a one-page board summary covering Harbour-Operations-Manual-2026, v2, and notes (Harbour_Operations_Manual, 2*3*4).",
+    );
+    expect(firstWordsOf("已完成关于*港口*运营与_码头_扩建的摘要。\n第二行")).toBe(
+      "已完成关于港口运营与码头扩建的摘要。",
     );
   });
 
@@ -1066,8 +1076,7 @@ describe("a change made while the request runs (#3885)", () => {
   });
 
   // protects=each Note keeps its own unsent draft without leaking into another Note, and clearing removes the entry (#3919); fails_when=drafts are shared across Notes or empty keys linger
-  test("keeps unsent drafts per Note and merges saved drafts on reload", async () => {
-    const { withReloadedNoteDrafts } = await import("../../src/renderer/src/noteConversations");
+  test("keeps unsent drafts per Note", () => {
     setNoteDraft("m1", "Question for Note 1");
     setNoteDraft("m2", "Question for Note 2");
     expect(useNoteColumns.getState().draftByMind).toEqual({
@@ -1076,15 +1085,6 @@ describe("a change made while the request runs (#3885)", () => {
     });
     setNoteDraft("m1", "");
     expect(useNoteColumns.getState().draftByMind).toEqual({ m2: "Question for Note 2" });
-    expect(
-      withReloadedNoteDrafts(
-        { m2: "Typed after reload" },
-        { m1: "Saved for Note 1", m2: "Stale", bad: 42, empty: "" },
-      ),
-    ).toEqual({
-      m1: "Saved for Note 1",
-      m2: "Typed after reload",
-    });
   });
 
   // protects=a window sitting on New conversation is never yanked onto another window's History or new conversation, while a window opened on an empty pairing still adopts the first conversation started elsewhere (#3937); fails_when=heard(event) overwrites an explicit New conversation (null) with another window's conversation
@@ -1183,7 +1183,7 @@ describe("a change made while the request runs (#3885)", () => {
     },
   );
 
-  test("holds landed writes until turn end while allowing Accept/Reject/typing/queuing during the closing turn (#4272)", async () => {
+  test("holds landed writes until turn end while allowing Accept/Reject/typing/queuing during the turn (#4272, #4253)", async () => {
     bridge.start = { kind: "started", pairing: claude, conversationId: "c-land", turnId: "t-land" };
     const { doc, editor } = openNote();
     const unregister = registerMindEditor("m1", editor);
@@ -1192,7 +1192,7 @@ describe("a change made while the request runs (#3885)", () => {
       const working = { conversationId: "c-land", turnId: "t-land" };
       tell(event({ ...working }));
 
-      // 1) Landed write during the closing turn waits for turn end while early apply is off (#4272).
+      // 1) Landed write during working waits for turn end (#4272, #4253).
       proposed(doc, "r-landed");
       const applied = [{ mindId: "m1", request: "r-landed", changed: 0, added: 1, tables: 0 }];
       tell(event({ ...working, doing: { kind: "landed", what: "written" }, applied }));

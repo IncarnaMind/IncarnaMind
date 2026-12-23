@@ -125,6 +125,66 @@ describe("the fixture deck", () => {
       axisColour: "#888888",
     });
   });
+
+  test("keeps drawing column-and-line combo, dual-axis, log-with-zero, and >5,000-point charts on slides", async () => {
+    const chartFrame = (rId: string) =>
+      `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Chart"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="5715000" cy="3810000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rId}"/></a:graphicData></a:graphic></p:graphicFrame>`;
+
+    const comboChart = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart><c:lineChart><c:ser><c:idx val="1"/><c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:lineChart><c:catAx/><c:valAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
+
+    const logZeroChart = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>0</c:v></c:pt><c:pt idx="1"><c:v>100</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:lineChart><c:catAx/><c:valAx><c:scaling><c:logBase val="10"/></c:scaling></c:valAx></c:plotArea></c:chart></c:chartSpace>`;
+
+    const manyPts = Array.from(
+      { length: 5005 },
+      (_, i) => `<c:pt idx="${i}"><c:v>${i + 1}</c:v></c:pt>`,
+    ).join("");
+    const bigChart = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:val><c:numRef><c:numCache><c:ptCount val="5005"/>${manyPts}</c:numCache></c:numRef></c:val></c:ser></c:lineChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
+
+    const deck = await drawPptx(
+      pptxOf({
+        slides: [
+          {
+            shapes: chartFrame("rCh1"),
+            rels: rel("rCh1", "chart", "../charts/chart1.xml"),
+          },
+          {
+            shapes: chartFrame("rCh2"),
+            rels: rel("rCh2", "chart", "../charts/chart2.xml"),
+          },
+          {
+            shapes: chartFrame("rCh3"),
+            rels: rel("rCh3", "chart", "../charts/chart3.xml"),
+          },
+        ],
+        parts: [
+          { name: "ppt/charts/chart1.xml", data: comboChart },
+          { name: "ppt/charts/chart2.xml", data: logZeroChart },
+          { name: "ppt/charts/chart3.xml", data: bigChart },
+        ],
+      }),
+    );
+
+    const comboItem = drawn(deck, 1).items.find((item) => item.kind === "chart");
+    expect(comboItem?.kind === "chart" && comboItem.chart?.kind).toBe("combo");
+    expect(comboItem?.kind === "chart" && comboItem.chart?.series).toHaveLength(2);
+    expect(comboItem?.kind === "chart" && comboItem.chart?.series[0]).toMatchObject({
+      kind: "column",
+      axis: "primary",
+      values: [10, 20],
+    });
+    expect(comboItem?.kind === "chart" && comboItem.chart?.series[1]).toMatchObject({
+      kind: "line",
+      axis: "secondary",
+      values: [1, 2],
+    });
+
+    const logItem = drawn(deck, 2).items.find((item) => item.kind === "chart");
+    expect(logItem?.kind === "chart" && logItem.chart?.kind).toBe("line");
+    expect(logItem?.kind === "chart" && logItem.chart?.valueAxis?.logBase).toBeUndefined();
+
+    const bigItem = drawn(deck, 3).items.find((item) => item.kind === "chart");
+    expect(bigItem?.kind === "chart" && bigItem.chart?.series[0]?.values).toHaveLength(5005);
+  });
 });
 
 /** A master with Office's title and body styles, and title and body placeholders. */

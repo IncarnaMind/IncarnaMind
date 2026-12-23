@@ -38,16 +38,14 @@ import { type CitationDecision, partDecisions } from "./alreadyCited";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import type { CardAction } from "./cardActions";
 import { useReadableQuote } from "./citationScan";
-import { QuoteSource } from "./QuoteSource";
-
-export { QuoteSource };
-
 import type { ShownClaim } from "./claimChecks";
 import { placeWords } from "./claimSentenceMarks";
+import { FileCardContext } from "./fileCardContext";
 import { LibrarySource } from "./LibrarySource";
 import { SignOffsContext, useCitedOrigin } from "./mindContext";
 import { PropertySource, showFileProperties } from "./PropertySource";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
 import { evidenceCheck, quotePlace } from "./quoteGroups";
 import { SignOffLine } from "./SignOff";
 import {
@@ -223,7 +221,7 @@ export function PartQuote({
   editor,
   claim,
   citation,
-  decision,
+  decision: what = { kind: "none" },
   more,
   onOpen,
   citations,
@@ -247,6 +245,7 @@ export function PartQuote({
   const documents = useAppStore((store) =>
     store.status.kind === "ready" ? store.documents : null,
   );
+  const openTitle = useOpenQuoteTitle(documents);
   const kept = useAppStore((store) => store.keptCitationTexts);
   const state = citationState(citation, documents, kept);
   const quote = useReadableQuote(citation);
@@ -256,6 +255,7 @@ export function PartQuote({
   const speakers = citedSpeakers(citation, documents);
   const where = location ? formatLocation(location, t, { speakers, quote: citation.quote }) : null;
   const records = useContext(SignOffsContext);
+  const fileCard = useContext(FileCardContext);
   const personId = usePersonId();
   const versions = useDocumentVersions();
   const id = typeof citation.id === "string" ? citation.id : null;
@@ -276,15 +276,14 @@ export function PartQuote({
   const open = () => {
     if (!citation.documentId || library) return;
     if (property) return showFileProperties(citation.documentId, onOpen);
-    void openCited(
-      { ...citation, documentId: state.documentId ?? citation.documentId },
-      {
-        origin,
-        check: evidenceCheck(claim, citation, state.check),
-        withQuote: quoteSaysSo(state.check),
-        label: where,
-      },
-    );
+    const cited = { ...citation, documentId: state.documentId ?? citation.documentId };
+    void openCited(cited, {
+      origin,
+      check: evidenceCheck(claim, citation, state.check),
+      withQuote: quoteSaysSo(state.check),
+      label: where,
+      line: claim && fileCard?.lineOf(claim.check.id),
+    });
     onOpen();
   };
   // A part that rests on its Passage shows no quote: its place opens instead (#3118).
@@ -294,7 +293,6 @@ export function PartQuote({
         {t(`citation.open.${openKind(location)}`)}
       </QuoteLink>
     ) : null;
-  const what = decision ?? { kind: "none" as const };
   const citing =
     what.kind === "already" ? (
       <OpenCitation
@@ -354,7 +352,7 @@ export function PartQuote({
           )}
         </>
       ) : (
-        <>
+        <QuoteTarget opens={Boolean(citation.quote && !part.restsOnPassage && citation.documentId)}>
           {citation.quote &&
             !part.restsOnPassage &&
             (citation.documentId ? (
@@ -362,7 +360,7 @@ export function PartQuote({
                 type="button"
                 className="claim-part-citation"
                 data-testid="claim-part-citation"
-                title={t(`citation.open.${openKind(location)}`)}
+                title={openTitle(citation, location)}
                 onClick={open}
               >
                 <span className="claim-part-quote">
@@ -382,10 +380,11 @@ export function PartQuote({
             documents={documents}
             testId="claim-part-source"
             extras={[more, openPlace, link]}
+            openPage={open}
           >
             {citing}
           </QuoteSource>
-        </>
+        </QuoteTarget>
       )}
       {!ownNow && <SignOffLine now={signOff} />}
       {target && (
@@ -632,7 +631,7 @@ export function partFix(
     checking: boolean;
     correction?: ClaimCorrection;
     onCorrect(span: ClaimPartSpan): void;
-    onUseWording(part: ClaimCheckPart): void;
+    onUseWording?: ((part: ClaimCheckPart) => void) | undefined;
     onCheck(span: ClaimPartSpan): void;
   },
 ): CardAction | null {
@@ -658,18 +657,15 @@ export function partFix(
       primary: true,
       onClick: () => onCorrect(part.span),
     };
-  if (
-    part.unsupported?.kind === "forecast-certainty" &&
-    (part.unsupported.quoted?.quote ?? part.evidence[0]?.quote)
-  )
-    return {
-      key: `wording:${row.key}`,
-      testId: "claim-use-wording",
-      icon: QuoteIcon,
-      label: t("claim.useDocumentWording"),
-      onClick: () => onUseWording(part),
-    };
-  return null;
+  if (!onUseWording || part.unsupported?.kind !== "forecast-certainty") return null;
+  if (!(part.unsupported.quoted?.quote ?? part.evidence[0]?.quote)) return null;
+  return {
+    key: `wording:${row.key}`,
+    testId: "claim-use-wording",
+    icon: QuoteIcon,
+    label: t("claim.useDocumentWording"),
+    onClick: () => onUseWording(part),
+  };
 }
 
 /** What a quantified part covers, above its rows, and the quotes that say what its domain is. */

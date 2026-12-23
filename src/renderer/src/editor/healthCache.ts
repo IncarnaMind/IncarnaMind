@@ -10,15 +10,17 @@ import {
   type KeptCitationText,
 } from "../../../core/api";
 import { liveVersions, tableShownIn } from "../../../shared/analysisTables";
+import { appRecordLinesOf } from "../../../shared/appRecordLines";
 import { citationState } from "../../../shared/citations";
 import { keptBinding } from "../../../shared/figureRuns";
-import { verificationOf } from "../../../shared/verification";
 import { useAppStore } from "../store";
 import { useKeptInsideOf } from "../turnWall";
 import { goneCitationPositions, onCitationLooksChange } from "./citationLooks";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { type NoteHealth as Health, noteHealth } from "./healthCounts";
+import { countedLinesOf } from "./healthInput";
 import { shouldCountHealthNow } from "./noteHealthTiming";
+import { setLooks } from "./noteLooks";
 import { opinionSentenceRanges } from "./opinionLocations";
 import { COUNT_IDLE_MS } from "./WordCount";
 
@@ -67,6 +69,7 @@ interface HealthCacheInputs {
   unexamined: ReadonlySet<string>;
   unchecked: ReadonlySet<string>;
   uncheckedBlocks: ReadonlySet<string>;
+  appRecordLines: ReadonlySet<string>;
   keptInside: (documentId: string) => string | null;
 }
 
@@ -99,7 +102,8 @@ function sameKey(a: HealthCacheKey, b: HealthCacheKey): boolean {
     sameSet(a.skipped, b.skipped) &&
     sameSet(a.unexamined, b.unexamined) &&
     sameSet(a.unchecked, b.unchecked) &&
-    sameSet(a.uncheckedBlocks, b.uncheckedBlocks)
+    sameSet(a.uncheckedBlocks, b.uncheckedBlocks) &&
+    sameSet(a.appRecordLines, b.appRecordLines)
   );
 }
 
@@ -159,6 +163,7 @@ export function useHealth(
         unexamined,
         unchecked,
         uncheckedBlocks,
+        appRecordLines: appRecordLinesOf(doc),
         keptInside,
       }),
     );
@@ -171,7 +176,7 @@ export function useHealth(
   }, [drawn]);
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const inputs: HealthCacheInputs = {
+    const inputs = {
       documents,
       kept,
       skipped,
@@ -183,6 +188,7 @@ export function useHealth(
     const count = () => {
       timer = undefined;
       if (editor.isDestroyed) return;
+      const appRecordLines = appRecordLinesOf(doc);
       const claims = shownClaims(editor.state);
       const spans = keptSpans(editor.state);
       const goneCitations = goneCitationPositions(editor.view);
@@ -196,18 +202,28 @@ export function useHealth(
         unexamined,
         unchecked,
         uncheckedBlocks,
+        appRecordLines,
         omitted: opinionSentenceRanges(editor.state.doc, doc),
         kept: spans,
         tableShown: (table) =>
           tableShownIn(doc, table.toJSON(), "en", liveVersions(documents), keptInside),
         tableKept: (table) => keptBinding(doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-        verification: verificationOf(doc),
-        headings: verificationOf(doc) !== null,
+        ...countedLinesOf(doc),
       });
       if (goneCitations.size === 0) {
-        rememberHealth(editor, doc, keyOf(editor, claims, spans, inputs), health);
+        rememberHealth(
+          editor,
+          doc,
+          keyOf(editor, claims, spans, { ...inputs, appRecordLines }),
+          health,
+        );
       }
       setDrawn({ through: seen.current, health });
+      setLooks(editor, {
+        places: health.lookClaims,
+        doc: editor.state.doc,
+        recount: countNow,
+      });
     };
     const countNow = () => {
       seen.current += 1;
@@ -236,8 +252,16 @@ export function useHealth(
     };
     const cached = editor.isDestroyed
       ? null
-      : cachedHealthOf(editor, keyOf(editor, lastClaims, lastKept, inputs));
+      : cachedHealthOf(
+          editor,
+          keyOf(editor, lastClaims, lastKept, { ...inputs, appRecordLines: appRecordLinesOf(doc) }),
+        );
     if (cached) {
+      setLooks(editor, {
+        places: cached.lookClaims,
+        doc: editor.state.doc,
+        recount: countNow,
+      });
       setDrawn((prev) =>
         prev.health === cached && prev.through === seen.current
           ? prev

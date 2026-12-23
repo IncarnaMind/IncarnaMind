@@ -161,11 +161,11 @@ test("Settings › AI: the saved Copilot plan opens its notice before signing in
   await expect(settings).toBeHidden();
   const row = await openSavedCopilot(window);
   await expect(row).toContainText("GitHub Copilot Pro, Pro+, Business or Enterprise");
-  await expect(row).toContainText("Answers count toward your plan’s limits.");
+  await expect(row).toContainText("Model requests count toward your plan’s limits.");
 
   await pointAndClick(window, row.getByTestId("plans-copilot-sign-in"));
   await expect(row.getByTestId("copilot-notice-usage")).toHaveText(
-    "Answers count toward your Copilot plan’s usage limits.",
+    "Model requests count toward your Copilot plan’s usage limits.",
   );
   expect(github.requests).toEqual([]);
   await pointAndClick(window, row.getByTestId("copilot-sign-in"));
@@ -176,7 +176,7 @@ test("Settings › AI: the saved Copilot plan opens its notice before signing in
   await expect(account).toHaveText(`Signed in to GitHub as ${LOGIN}`);
   await expect(row.getByText("Experimental", { exact: true })).toHaveCount(0);
   await expect(row.getByTestId("plans-copilot-sign-out")).toBeFocused();
-  await expect(row).toContainText("Answers count toward your plan’s usage limits.");
+  await expect(row).toContainText("Model requests count toward your plan’s usage limits.");
   const signOut = row.getByTestId("plans-copilot-sign-out");
   const [accountBox, signOutBox] = await Promise.all([
     account.boundingBox(),
@@ -192,7 +192,7 @@ test("Settings › AI: the saved Copilot plan opens its notice before signing in
   await setLanguage(window, "zh-CN");
   await expect(row).toContainText("GitHub Copilot Pro、Pro+、Business 或 Enterprise");
   await expect(account).toHaveText(`已登录 GitHub：${LOGIN}`);
-  await expect(row).toContainText("回答会计入订阅的用量限额。");
+  await expect(row).toContainText("模型请求会计入订阅的用量限额。");
   await screenshot(row, "settings-copilot-signed-in-zh");
   await setLanguage(window, "en");
 

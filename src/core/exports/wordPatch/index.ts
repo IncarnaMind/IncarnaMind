@@ -20,7 +20,7 @@ import type { ResolvedCitationStyle } from "../../../shared/citationStyles";
 import type { PrintedMarks } from "../../../shared/exportMarks";
 import { proposalRequestOf } from "../../../shared/proposals";
 import type { SourceContext } from "../../../shared/sources";
-import { readWordAtom, wordFileOf, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
+import { wordFileOf, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import { wordLookOf } from "../../../shared/wordLook";
 import {
   CALCULATED_FIGURE_NODE,
@@ -31,7 +31,6 @@ import {
   IMAGE_NODE,
   type MindComment,
   PAGE_BREAK_NODE,
-  TABLE_OF_CONTENTS_NODE,
   WORD_ATOM_NODE,
   type WordExportLoss,
   type WordExportReport,
@@ -40,6 +39,7 @@ import { nodesByPlace, noteXmlIn, readWordDocument } from "../../documents/forma
 import { WORD_LOOK_VERSION } from "../../documents/formats/docxLook";
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { relationshipsOf } from "../../documents/formats/officePackage";
+import { keptWholeIn } from "../../documents/formats/wordControls";
 import { listOfParagraph, readWordNumbering } from "../../documents/formats/wordNumbering";
 import { readStyleTable } from "../../documents/formats/wordStyleTable";
 import {
@@ -61,11 +61,12 @@ import {
   readInlineNodes,
 } from "../../mindText";
 import { withholdWalledTextFigures } from "../citations";
-import { type ContentsEntry, DocxWriter } from "../docx";
+import { DocxWriter } from "../docx";
 import { figureWithheldText } from "../figures";
 import type { ExportLabels } from "../labels";
 import { noteChecks } from "../noteChecks";
 import { checkWellFormed, PackagePartError, PackageWriter } from "../packagePatch/package";
+import { updateProperties } from "../packagePatch/properties";
 import {
   appendInside,
   applySplices,
@@ -75,6 +76,7 @@ import {
   selfClosing,
   startOf,
 } from "../packagePatch/text";
+import type { WordCitationTracker } from "../wordCitationTracker";
 import {
   FOOTER_CONTENT_TYPE,
   FOOTER_RELATIONSHIP,
@@ -86,17 +88,19 @@ import {
 } from "../wordFurniture";
 import { Review, type ReviewChoices, trackInline } from "../wordReview";
 import { AtomPlan, copiedText } from "./atoms";
+import { annotateKeptCitations, recordKeptCitationBookmarks } from "./citationRoundTrip";
 import { styleWritten, type Written } from "./citations";
 import { DocumentPatch } from "./document";
 import { refreshFields } from "./fields";
+import { leftFiguresOf } from "./leftFigures";
 import {
   type Counterpart,
   changesWithin,
   counterpartsOf,
   importedChangesWithin,
-  isFurniture,
   mindJson,
 } from "./mind";
+import { countsFootnotesPlainly, repairOrphanedNoteRefs } from "./noteRefs";
 import { notesSplices } from "./notes";
 import { currentTokens, sourceOf as keptSourceOf, type Token } from "./paragraph";
 import {
@@ -109,6 +113,16 @@ import {
   RELATIONSHIP_TYPES,
   reserveIds,
 } from "./parts";
+import { rewordedParagraphs, rewordRepeatedTitles } from "./repeatedTitles";
+import {
+  commentLosses,
+  furnitureParts,
+  holdsUserEdits,
+  keptFurniture,
+  unknownParts,
+} from "./report";
+import { takeOutComments } from "./takeOutComments";
+import { prepareWordToc } from "./toc";
 
 export interface WordPatchInput {
   /** The package kept when the Mind was imported. */
@@ -133,8 +147,14 @@ export interface WordPatchInput {
   review: ReviewChoices;
   /** The Mind's comments (#328), written back into the file with their threads and resolved state. */
   comments?: readonly MindComment[];
+  /** The file's comments to take out of it, by `w:id`. */
+  takeOut?: ReadonlySet<string> | "all";
   /** The page numbers and watermark the file carries (#1258). */
   marks?: PrintedMarks;
+  /** Whether a note of the file whose own mark is gone may keep its text (./noteRefs). */
+  bodiesOpen: boolean;
+  /** Local bookmark tracker for Word Citation round-trip (#109). */
+  citationMarks?: (reserved: Iterable<string>) => WordCitationTracker | null;
 }
 
 export interface WordPatchResult {
@@ -146,51 +166,16 @@ export interface WordPatchResult {
   /** The footnotes the finished document refers to, the ones the file already had included (#2193). */
   footnotes: number;
   aiTextMarked: boolean;
+  /** How many of `takeOut` were taken out. */
+  takenOut: number;
 }
 
 /** The text width a section leaves, in twips, for new tables and pictures: US Letter's with 1 inch margins if it doesn't say. */
 const DEFAULT_WIDTH = 9360;
 
-/**
- * The comments whose words the Mind no longer has (#328): the text they were
- * on was deleted, so the file can't keep their range. The User hears of each
- * before saving, as the file's own comment on a deleted paragraph.
- */
-function commentLosses(
-  blocks: readonly NodeJSON[],
-  comments: readonly MindComment[],
-): WordExportLoss[] {
-  const marked = new Set<string>();
-  const visit = (node: NodeJSON) => {
-    for (const mark of node.marks ?? []) {
-      const id = mark.type === "comment" ? mark.attrs?.id : undefined;
-      if (typeof id === "string") marked.add(id);
-    }
-    for (const each of node.content ?? []) visit(each);
-  };
-  for (const block of blocks) visit(block);
-  return comments
-    .filter((comment) => !marked.has(comment.id))
-    .map((comment) => ({
-      key: `comment:${comment.id}`,
-      kind: "comment" as const,
-      author: comment.author,
-      text: comment.text.slice(0, 120),
-    }));
-}
-
-/** Content types IncarnaMind knows a Word package to have: a part of any other is listed as unknown. */
-const KNOWN_TYPES = [
-  /^application\/vnd\.openxmlformats-/,
-  /^application\/vnd\.ms-(word|office|package|opentype|excel|powerpoint)/,
-  /^image\//,
-  /^application\/(xml|pdf|x-emf|x-msmetafile|x-font[\w.-]*)$/,
-  /^text\/xml$/,
-];
-
 export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchResult> {
   const pkg = await openWordPackage(input.bytes);
-  const base = await readWordDocument(pkg, await reviewOf(pkg));
+  const base = await readWordDocument(pkg, await reviewOf(pkg), keptWholeIn(input.blocks));
   const writer = new PackageWriter(pkg.zip);
   // Checks the part can be spliced: it encodes back to the same bytes.
   await writer.text(pkg.part);
@@ -214,7 +199,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     if (!source || !element) return null;
     const fits =
       (node.type === "table" && element.name === "w:tbl") ||
-      ((node.type === "paragraph" || node.type === "heading") && element.name === "w:p");
+      (element.name === "w:p" && ["paragraph", "heading", "blockMath"].includes(node.type));
     return fits ? source.n : null;
   };
   const importedByPlace = nodesByPlace(base.structure);
@@ -232,6 +217,13 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     );
     return before.length !== now.size || before.some(([key]) => !now.has(key));
   };
+  const { kept: keptCitations, forceRewrite } = annotateKeptCitations(
+    doc,
+    base,
+    current,
+    yOf,
+    input.listed,
+  );
   const editedNodes = new Map<NodeJSON, boolean>();
   const edited = (node: NodeJSON) => {
     const known = editedNodes.get(node);
@@ -239,6 +231,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     const source = sourceOf(node);
     const element = yOf.get(node);
     const result =
+      forceRewrite.has(node) ||
       !source ||
       !element ||
       wordFingerprint(element) !== source.f ||
@@ -296,6 +289,8 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   const bookmarks = new Set<string>();
   await reserveIds(writer, target.ids, bookmarks);
   target.reserveBookmarks(bookmarks);
+  const citationTracker = input.citationMarks?.(bookmarks) ?? null;
+  if (citationTracker) recordKeptCitationBookmarks(base, keptCitations, plan, citationTracker);
   const review = new Review(
     input.review,
     target.ids,
@@ -303,40 +298,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     () => target.styles.comment,
     input.comments ?? [],
   );
-  // The headings the file now holds, an added table of contents' entries. Each gets a bookmark
-  // in its paragraph, with a name that can't take one the file already has; the field's links
-  // name those bookmarks without asking Word to update fields on opening.
-  const headingOf = (node: NodeJSON) => {
-    if (node.type !== "heading") return null;
-    const text = (node.content ?? [])
-      .flatMap((each) => (each.type === "text" ? [each.text ?? ""] : []))
-      .join("")
-      .trim();
-    if (text === "") return null;
-    const level = Math.min(Math.max(Number(node.attrs?.level) || 1, 1), 6);
-    return { level, text };
-  };
-  const hasContents = (nodes: readonly NodeJSON[]): boolean =>
-    nodes.some(
-      (node) =>
-        node.type === TABLE_OF_CONTENTS_NODE ||
-        (Array.isArray(node.content) && hasContents(node.content)),
-    );
-  let nextToc = 90000001;
-  const contents: ContentsEntry[] = [];
-  const bookmarksOf = new Map<string, { id: number; name: string }>();
-  for (const node of hasContents(current) ? current : []) {
-    const heading = headingOf(node);
-    if (!heading) continue;
-    let name = "";
-    do name = `_Toc${nextToc++}`;
-    while (bookmarks.has(name));
-    bookmarks.add(name);
-    const bookmark = { id: target.ids.take("annotation"), name };
-    const id = node.attrs?.id;
-    if (typeof id === "string") bookmarksOf.set(id, bookmark);
-    contents.push({ ...heading, name });
-  }
+  const { contents, bookmarkOf, registerHeadings } = prepareWordToc(current, bookmarks, target.ids);
   const docxWriter = new DocxWriter(
     input.labels,
     textWidthOf(base.root),
@@ -345,11 +307,8 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     [],
     contents,
     noteChecks(readBlocks(input.blocks, input.readOptions)),
+    citationTracker ?? undefined,
   );
-  const bookmarkOf = (node: NodeJSON) => {
-    const id = node.attrs?.id;
-    return typeof id === "string" ? (bookmarksOf.get(id) ?? null) : null;
-  };
 
   // What is written new, read as the native export reads it, then its Citations styled together.
   const options = input.readOptions;
@@ -419,7 +378,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
         }
       } else if (counterpart.kind === "other" || counterpart.kind === "table") {
         const element = yOf.get(counterpart.node);
-        const each: Written = { blocks: element ? readBlock(element, options) : [] };
+        const blocks = element ? readBlock(element, options) : [];
+        registerHeadings(counterpart.node, blocks, docxWriter);
+        const each: Written = { blocks };
         written.set(counterpart.node, each);
         order.push(each);
       }
@@ -465,7 +426,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       const known = written.get(node)?.blocks;
       if (known) return known;
       const element = yOf.get(node);
-      return element ? readBlock(element, options) : [];
+      const blocks = element ? readBlock(element, options) : [];
+      registerHeadings(node, blocks, docxWriter);
+      return blocks;
     },
     firstNumberOf: (list, nested) => {
       const element = yOf.get(list);
@@ -487,8 +450,20 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   });
   let text: string;
   let placedWatermark = false;
+  let keptFootnotes = new Set<string>();
+  let addedFootnotes = 0;
   try {
     text = comments.placeReplies(docxWriter.finish(patch.write()), input.comments ?? [], review);
+    ({ text, keptFootnotes, addedFootnotes } = repairOrphanedNoteRefs(
+      base,
+      text,
+      () => target.ids.take("annotation"),
+      {
+        bodiesOpen: input.bodiesOpen,
+        renumbers:
+          text.includes("NOTEREF") && (await countsFootnotesPlainly(pkg.zip, pkg.part, base.root)),
+      },
+    ));
     if (input.marks) {
       const marked = await writePageMarks(writer, pkg.part, text, input.marks);
       text = marked.text;
@@ -536,6 +511,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     ids: target.ids,
     review,
     reading,
+    keptFootnotes,
   });
   if (base.notes.footnote) footnotes.edit(base.notes.footnote.text, notes.footnote);
   if (endnotes && notes.endnote.length > 0) {
@@ -564,29 +540,53 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
           },
     );
     if (refreshed !== text) writer.set(pkg.part, refreshed);
+    text = refreshed;
   }
+  const takenOut = await takeOutComments(
+    writer,
+    pkg.part,
+    documentRelationships,
+    input.takeOut ?? new Set(),
+  );
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
+  // With the User's edits tracked, the file still reads the old words until they are accepted.
+  const reworded =
+    text === base.text || input.review.trackAs !== null
+      ? null
+      : rewordedParagraphs(importedByPlace, current, (node) => sourceOf(node)?.n ?? null);
+  if (reworded) await rewordRepeatedTitles(writer, pkg.part, documentRelationships, reworded);
+  await updateProperties(writer, reworded);
+  // Tracked or not: accepting the changes leaves a header as it is.
+  const leftFigures =
+    text !== base.text &&
+    (await leftFiguresOf(
+      writer,
+      pkg.part,
+      documentRelationships,
+      importedByPlace,
+      current,
+      (node) => sourceOf(node)?.n ?? null,
+    ));
 
   const report: WordExportReport = {
     notKept: [
       ...plan.losses,
       ...patch.losses,
-      // Tracking keeps a deleted paragraph in the file, the file's own comment's range with it; a
-      // comment made here has no range in the original, so it is reported even when tracking is on.
-      ...commentLosses(
-        current,
-        input.review.trackAs === null
-          ? (input.comments ?? [])
-          : (input.comments ?? []).filter((comment) => comment.word === undefined),
-      ),
+      ...commentLosses(current, input.comments ?? [], input.review.trackAs !== null),
     ],
     unknownParts: await unknownParts(writer),
     keptFurniture: keptFurniture(base.structure.blocks, current),
     furnitureParts: furnitureParts(base.structure.blocks, current),
+    ...(holdsUserEdits(review, text, [...notes.footnote, ...notes.endnote]) && {
+      editsTracked: true as const,
+    }),
+    ...(leftFigures && { leftFigures }),
   };
-  const data = await writer.write(deflateRawSync, checkWellFormed);
+  const patched = await writer.write(deflateRawSync, checkWellFormed);
+  const data = (await citationTracker?.readBack(patched)) ?? patched;
+  citationTracker?.commit();
   if (
-    writer.changedParts().length > 0 &&
+    (writer.changedParts().length > 0 || data !== patched) &&
     pkg.zip.names().some((name) => name.startsWith("_xmlsignatures/"))
   ) {
     report.notKept.push(signatureLoss);
@@ -596,8 +596,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     report,
     commented: review.commentedSentences(),
     checkComments: review.checkComments(),
-    footnotes: docxWriter.footnoteCount,
+    footnotes: docxWriter.footnoteCount + addedFootnotes,
     aiTextMarked: review.hasAiTextMarks(),
+    takenOut,
   };
 }
 
@@ -739,47 +740,4 @@ function textWidthOf(root: XmlElement): number {
   const left = Number(margins?.attrs["w:left"]) || 0;
   const right = Number(margins?.attrs["w:right"]) || 0;
   return width > left + right ? width - left - right : DEFAULT_WIDTH;
-}
-
-/** The header and the footer whose Blocks the Mind no longer has: they stay in the file. */
-function keptFurniture(
-  base: readonly NodeJSON[],
-  current: readonly NodeJSON[],
-): ("header" | "footer")[] {
-  const kinds = (blocks: readonly NodeJSON[]) =>
-    new Set(blocks.filter(isFurniture).map((node) => node.attrs?.kind as string));
-  const now = kinds(current);
-  return [...kinds(base)].filter(
-    (kind): kind is "header" | "footer" =>
-      (kind === "header" || kind === "footer") && !now.has(kind),
-  );
-}
-
-/** The header and footer parts whose Blocks the Mind no longer has. */
-function furnitureParts(base: readonly NodeJSON[], current: readonly NodeJSON[]): string[] {
-  const sources = (blocks: readonly NodeJSON[]) =>
-    blocks.filter(isFurniture).flatMap((node) => readWordAtom(node.attrs ?? {}).source ?? []);
-  const now = new Set(sources(current));
-  return sources(base).filter((source) => !now.has(source));
-}
-
-/** Parts whose content type IncarnaMind doesn't know: copied as they are, and listed. */
-async function unknownParts(writer: PackageWriter): Promise<string[]> {
-  const types = await writer.part("[Content_Types].xml");
-  if (!types) return [];
-  const overrides = new Map<string, string>();
-  const defaults = new Map<string, string>();
-  for (const each of elements(types.root)) {
-    if (each.name.endsWith("Override") && each.attrs.PartName) {
-      overrides.set(each.attrs.PartName.slice(1), each.attrs.ContentType ?? "");
-    } else if (each.name.endsWith("Default") && each.attrs.Extension) {
-      defaults.set(each.attrs.Extension.toLowerCase(), each.attrs.ContentType ?? "");
-    }
-  }
-  return writer.zip.names().filter((name) => {
-    if (name.endsWith("/") || name === "[Content_Types].xml") return false;
-    const type =
-      overrides.get(name) ?? defaults.get(name.slice(name.lastIndexOf(".") + 1).toLowerCase());
-    return type !== undefined && !KNOWN_TYPES.some((known) => known.test(type));
-  });
 }

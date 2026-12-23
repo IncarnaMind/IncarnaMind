@@ -47,6 +47,7 @@ export type VersionActor =
 /** That version's Check state (populated when per-version check data is present, null otherwise). */
 export type VersionCheckState =
   | { status: "unchecked" }
+  | { status: "partly" }
   | { status: "checked" }
   | { status: "issues"; count: number };
 

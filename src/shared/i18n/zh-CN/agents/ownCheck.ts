@@ -1,8 +1,12 @@
 import type { messages as english } from "../../en/agents/ownCheck";
 
 export const messages = {
-  "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
+  "agents.ownCheck.checkRestWith": "让 {agent} 核对其余内容",
+  "agents.ownCheck.checkWith": "让 {agent} 核对",
+  "agents.ownCheck.marksStay": "{why}已核对的内容保留结果。",
   "agents.ownCheck.openSettings": "打开设置",
+  "agents.ownCheck.problem.org-plan-off":
+    "你所在的组织已在 {agent} 中停用 Claude 订阅。可在 {agent} 中改用 API 密钥，或联系管理员。",
   "agents.ownCheck.problem.access": "{agent} 已无法读取这篇笔记，核对已停止。",
   "agents.ownCheck.problem.access.item": "{agent} 已无法读取这份内容，核对已停止。",
   "agents.ownCheck.problem.bad-config":
@@ -48,6 +52,8 @@ export const messages = {
   "agents.ownCheck.problem.newer-version.item":
     "较新版本的 IncarnaMind 修改过这份内容。更新后即可编辑。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
+  "agents.ownCheck.problem.no-new-results":
+    "{agent} 已有 15 分钟没有给出新结果，核对已停止。再试一次。",
   "agents.ownCheck.problem.no-marks":
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",
   "agents.ownCheck.problem.no-marks.item":
@@ -61,8 +67,13 @@ export const messages = {
   "agents.ownCheck.problem.partly-checked.one": "有 1 句未能核对。其余标记保持不变。再试一次。",
   "agents.ownCheck.problem.plan-limit":
     "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。稍后再试。",
+  "agents.ownCheck.problem.plan-limit.plan": "你的 {plan} 订阅已达用量上限。",
   "agents.ownCheck.problem.plan-limit.other":
     "{agent} 已停止：你的 {agent} 订阅或 API 密钥已达用量上限。稍后再试。",
+  "agents.ownCheck.quiet": "{agent} 一分钟没有回应",
+  "agents.ownCheck.resetsAt": "{why}重置时间：{time}。",
+  "agents.ownCheck.resetsOn": "{why}重置时间：{time}。",
+  "agents.ownCheck.said": "{agent} 说：{words}",
   "agents.ownCheck.problem.reading": "文档仍在读取中，请过一分钟再点“核对”。",
   "agents.ownCheck.problem.refused": "这次核对已停止，因为同一份报告无法接受。再试一次。",
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",

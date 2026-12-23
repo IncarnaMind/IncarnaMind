@@ -32,12 +32,13 @@ export const isAgentTool = (name: string): name is AgentToolName =>
   (AGENT_TOOLS as readonly string[]).includes(name);
 export const MAX_QUOTE = MAX_NOTE_ASK_CHARS;
 export const MAX_CARET = 200;
-export const MAX_SELECTED_BLOCKS = 200;
+export const MAX_SELECTED_BLOCKS = 2_000;
 
 export const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnProblem> = {
   "signed-out": "signed-out",
   "plan-limit": "plan-limit",
   billing: "billing",
+  "org-plan-off": "org-plan-off",
   timeout: "timeout",
   isolation: "isolation",
   stalled: "stalled",

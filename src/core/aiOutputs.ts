@@ -861,7 +861,7 @@ export function createAiOutputs(options: AiOutputsOptions) {
          FROM agent_file_versions v
          JOIN agent_files f ON f.id = v.file_id AND f.deleted_at IS NULL
          LEFT JOIN (SELECT id FROM minds WHERE deleted_at IS NULL UNION ALL SELECT 'file:' || id FROM file_checks WHERE deleted_at IS NULL) cm ON cm.id = v.mind_id
-         WHERE v.deleted_at IS NULL
+         WHERE v.deleted_at IS NULL AND v.from_disk = 0
          ORDER BY v.file_id ASC, v.number ASC`,
       );
       const fileVersionsById = new Map<string, FileVersionRow[]>();
@@ -899,7 +899,7 @@ export function createAiOutputs(options: AiOutputsOptions) {
                   (options.hasUncheckedText ? options.hasUncheckedText(checkMindId) : true);
                 return {
                   id: `${kind}:${row.file_id}:v${versionNumber}`,
-                  version: index + 1,
+                  version: versionNumber,
                   name: displayName,
                   createdAt: vRow.created_at,
                   pairingId,

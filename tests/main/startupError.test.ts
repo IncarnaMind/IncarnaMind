@@ -66,7 +66,6 @@ describe("startupDialog", () => {
   };
 
   it.each([
-    ["a -shm another process maps on Windows (#2067)", sqliteError(1546, "disk I/O error")],
     ["a lock SQLite met", sqliteError(5, "database is locked")],
     ["a lock the migration worker met", new DatabaseHeldError(sqliteError(517, "x"))],
   ])("says another program holds the data, and that it is safe, for %s", (_name, error) => {
@@ -82,20 +81,22 @@ describe("startupDialog", () => {
     });
   });
 
-  it("keeps SQLite's words for a disk that really failed, and for a failed truncate off Windows", () => {
-    onPlatform("win32", () => {
-      expect(startupDialog(sqliteError(10, "disk I/O error"), "en").detail).toBe(
-        native("disk I/O error"),
-      );
-    });
-    onPlatform("darwin", () => {
-      expect(startupDialog(sqliteError(1546, "disk I/O error"), "en").detail).toBe(
-        native("disk I/O error"),
-      );
-      expect(startupDialog(sqliteError(5, "database is locked"), "en").detail).toBe(
-        "Another program is using IncarnaMind’s data. Nothing is lost.",
-      );
-    });
+  it("keeps SQLite's words for a disk or truncate failure on every platform, in both languages", () => {
+    for (const host of ["win32", "darwin", "linux"] as const) {
+      onPlatform(host, () => {
+        for (const errcode of [10, 1546]) {
+          expect(startupDialog(sqliteError(errcode, "disk I/O error"), "en").detail).toBe(
+            native("disk I/O error"),
+          );
+          expect(startupDialog(sqliteError(errcode, "disk I/O error"), "zh-CN").detail).toBe(
+            "无法打开你的数据文件夹。\n\ndisk I/O error",
+          );
+        }
+        expect(startupDialog(sqliteError(5, "database is locked"), "en").detail).toBe(
+          "Another program is using IncarnaMind’s data. Nothing is lost.",
+        );
+      });
+    }
   });
 
   it("says in plain words that another copy may still be starting, in both languages", () => {

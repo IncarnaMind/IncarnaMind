@@ -5,22 +5,26 @@ import { verificationOf } from "../../shared/verification";
 import { silentLogger } from "../activityLog";
 import type { OwnAiClient } from "../adapters";
 import { checkNoteOfVersion } from "../agentFiles/earlierCheckNotes";
-import { agentServiceOf, HOSTED_CHECK_SENDS, serviceOf } from "../agents";
+import { HOSTED_CHECK_SENDS, serviceOf } from "../agents";
 import { replyTurnIdOf } from "../agents/askedChecks";
 import { formatDocumentUnitsText } from "../agents/conversationFilesFormat";
-import { createCoreConversationFiles } from "../agents/conversationFilesHooks";
 import { snapshotLiveMeetingTranscripts } from "../agents/conversationFilesMeeting";
+import { createCoreConversationFiles } from "../agents/conversationFilesWiring";
+import { createHostedConsent } from "../agents/hostedConsent";
 import { createHostedReach } from "../agents/hostedReach";
+import { createItemCheckers } from "../agents/itemCheckers";
 import { createNoteCheckShares } from "../agents/noteCheckShares";
 import { createNoteQuoteGate } from "../agents/noteQuoteGate";
 import { createResolveAskScope } from "../agents/noteScopeReach";
+import { noteTitles } from "../agents/noteTitles";
 import { ownCheckCoreFeedback } from "../agents/ownCheckFeedback";
 import { createOwnAiChecks } from "../agents/ownRun";
 import { createCheckItems } from "../answers/checks/checkItems";
+import { createCheckMarks } from "../answers/checks/checkMarks";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
-import { checkedSentences } from "../answers/checks/sentences";
-import { type AgentPairing, CONTENT_SCHEMA_VERSION, type DataKind } from "../api";
-import { ConsentDeclinedError, NotFoundError } from "../errors";
+import { createFixedSince } from "../answers/checks/fixedSince";
+import { holdWhileChecked } from "../answers/checks/heldWhileChecked";
+import { type AgentPairing, CONTENT_SCHEMA_VERSION } from "../api";
 import { meetingRecord } from "../meetings";
 import type { Stage33 } from "./setupMeetingBriefs";
 
@@ -28,6 +32,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
   const {
     adapters,
     agentMarkdown,
+    agentMarkdownCopy,
     agents,
     bind,
     canvases,
@@ -43,8 +48,10 @@ export function setupOwnAiChecks(ctx: Stage33) {
     examples,
     fileChecks,
     filesClosing,
+    gatedAutoTitle,
     handedMarks,
     hasWallOutside,
+    keepResults,
     late,
     library,
     lifetime,
@@ -61,19 +68,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     wall,
     walledFolderName,
   } = ctx;
-  /** Whether the User's consent lets IncarnaMind start this agent to send `sends`, asking once if not. */
-  const hostedConsent = async (pairing: AgentPairing, sends: readonly DataKind[]) => {
-    const service = agentServiceOf(pairing);
-    // Taken back in Settings › Privacy: the job goes by the link until the User allows it again.
-    if (consent.takenBack("hosted-agents", service)) return false;
-    try {
-      await consent.ensure("hosted-agents", service, sends);
-      return true;
-    } catch (error) {
-      if (error instanceof ConsentDeclinedError) return false;
-      throw error;
-    }
-  };
+  const hostedConsent = createHostedConsent(consent);
   const { ownAi } = adapters;
   const hosted = createHostedReach({
     agents,
@@ -85,15 +80,11 @@ export function setupOwnAiChecks(ctx: Stage33) {
     ownAi,
     events,
   });
-  const hostedTitleOf = (mindId: string) => {
-    if (fileCheckIdOf(mindId) !== null) return checkTargets.title(mindId);
-    const mind = minds.list().find((each) => each.id === mindId);
-    return (mind && mindName(mind)) || translate(settings.get().language, "mind.untitled");
-  };
-  const hostedOwnTitleOf = (mindId: string) => {
-    const mind = minds.list().find((each) => each.id === mindId);
-    return mind ? mindName(mind) : "";
-  };
+  const hostedTitles = noteTitles({ minds: () => minds.list(), gatedAutoTitle });
+  const hostedTitleOf = (mindId: string) =>
+    fileCheckIdOf(mindId) !== null
+      ? checkTargets.title(mindId)
+      : hostedTitles.titleForAi(mindId) || translate(settings.get().language, "mind.untitled");
   const hostedNoteStatus = () => {
     const untitled = translate(settings.get().language, "mind.untitled");
     const byId = new Map(minds.list().map((each) => [each.id, mindName(each) || untitled]));
@@ -122,6 +113,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
   const everInstalledOwnAi = new Set<OwnAiClient>();
   const isTickedOnlyOwnAi = (pairing: AgentPairing) =>
     agents.settings().tickedOnly?.includes(pairing.id) === true;
+  const log = adapters.log ?? silentLogger;
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
@@ -130,6 +122,8 @@ export function setupOwnAiChecks(ctx: Stage33) {
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: agents.replyCheckGrant,
     ensureReachable: () => agents.ensureReachable(),
+    documentsCurrent: (stop, mindId, allDocuments) =>
+      documents.savedAgain.settled(stop, () => checks.searchedDocuments(mindId, allDocuments)),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hosted.checkHeldBack,
     mindReadOnly: (mindId) =>
@@ -138,6 +132,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
       content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
     ...ownCheckCoreFeedback(events, checks, hosted.checkReach),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
+    mostPrograms: adapters.checkProgramsAtOnce,
     onReachChange: hosted.onReachChange,
     started: (event) => {
       activeOwnChecks.add(event.mindId);
@@ -145,9 +140,11 @@ export function setupOwnAiChecks(ctx: Stage33) {
     },
     ended: (end) => {
       activeOwnChecks.delete(end.mindId);
+      agents.oneOffUses.ended(end.mindId);
       releaseWholeTablesIfIdle();
       events.emit("agents.ownCheck", end);
     },
+    quiet: (event) => events.emit("agents.ownCheckQuiet", event),
     replyEnded: (end) => {
       releaseWholeTablesIfIdle();
       events.emit("agents.replyCheck", end);
@@ -160,10 +157,9 @@ export function setupOwnAiChecks(ctx: Stage33) {
     isTickedOnly: isTickedOnlyOwnAi,
     everInstalled: everInstalledOwnAi,
     lifetime: lifetime.signal,
-    log: adapters.log ?? silentLogger,
+    log,
   });
-  bind({ ownAiChecks });
-  bind({ acpNarrowChecks: undefined });
+  bind({ ownAiChecks, acpNarrowChecks: undefined });
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
   const noModelForChecks = async () => {
@@ -173,41 +169,42 @@ export function setupOwnAiChecks(ctx: Stage33) {
   const checkItems = createCheckItems({
     fileChecks,
     document: (documentId) => documents.get(documentId),
+    readAgain: ctx.checkedFileNow.readAgain,
     makeCheck: (input) => checks.makeCheck(input),
+    keepResults,
     canvas: (canvasId) => canvases.get(canvasId),
-    checkTarget: (request, signal) =>
-      withWholeTableRelease(() => checks.checkTarget(request, { signal })),
+    checkTarget: holdWhileChecked(fileChecks, events.on, (request, signal, keep) =>
+      withWholeTableRelease(() => checks.checkTarget(request, { signal, keep })),
+    ),
+    askAgainForAdded: (targetId, added) => checks.askAgainForAdded(targetId, added),
     noModelSetUp: noModelForChecks,
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
+      ...ownAiChecks,
       check: (targetId, pairingId, again, allDocuments) =>
-        ownAiChecks.check(targetId, pairingId, again, allDocuments),
+        agents.oneOffUses.press(targetId, pairingId, () =>
+          ownAiChecks.check(targetId, pairingId, again, allDocuments),
+        ),
       checkReply: async (turnId, pairingId) =>
         ownAiChecks.checkReply(late.replyToCheck(turnId), pairingId),
-      stop: (targetId) => ownAiChecks.stop(targetId),
-      stopReply: (turnId) => ownAiChecks.stopReply(turnId),
-      running: () => ownAiChecks.runningChecks(),
     },
     inConversation: () => late.acpNarrowChecks,
-    marksOf: (targetId) => {
-      try {
-        const marks = handedMarks(targetId, null);
-        const at = checkTargets.peek(targetId, (fragment) =>
-          checkedSentences(fragment).reduce<string | null>(
-            (newest, { check }) =>
-              check.state !== "checking" && (newest === null || check.checkedAt > newest)
-                ? check.checkedAt
-                : newest,
-            null,
-          ),
-        );
-        return { checking: marks.checking, judged: marks.judged, look: marks.needLook.length, at };
-      } catch (error) {
-        if (error instanceof NotFoundError) return null;
-        throw error;
-      }
-    },
+    checkers: createItemCheckers({
+      runner: adapters.ownAi,
+      hosted,
+      consent,
+      inConversation: async (mindId) => (await late.acpNarrowChecks?.checkers(mindId)) ?? [],
+    }),
+    marksOf: createCheckMarks({
+      marked: (targetId) => handedMarks(targetId, null),
+      peek: checkTargets.peek,
+      unmarked: (targetId) => checks.toJudgeOutside(targetId, true),
+    }),
+    fixedSince: createFixedSince({
+      fileChecks,
+      marked: (targetId) => handedMarks(targetId, null),
+    }),
     noteOfVersion: (documentId, contentHash) => {
       const mindId = checkNoteOfVersion(db, documentId, contentHash);
       return mindId !== null && mindExists(mindId) ? mindId : null;
@@ -240,62 +237,60 @@ export function setupOwnAiChecks(ctx: Stage33) {
     folderDocuments: (pairingId, folderIds, mindId) =>
       agents.folderDocuments(pairingId, folderIds, mindId, { hosted: true }),
   });
-  const { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs } =
-    createCoreConversationFiles({
-      adapters,
-      db,
-      agents,
-      mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
-      resolveScope,
-      documentWalls: () => wall.walledByDocument(),
-      askScope: resolveAskScope,
-      library,
-      documents,
-      liveTranscripts: () =>
-        snapshotLiveMeetingTranscripts({
-          meetings: meetings.list(),
-          minds: minds.list(),
-          docById: new Map(documents.rows().map((row) => [row.id, row])),
-          transcriptName: (meetingId) => transcriptName(meetingRecord(db, meetingId)),
-          confirmedCues: (meetingId) => transcripts?.confirmedCues(meetingId) ?? [],
-          linesEndAt: (meetingId) => transcripts?.linesEndAt(meetingId) ?? 0,
-          speakersOf: (documentId) => documents.speakersOf(documentId),
-          formatUnits: formatDocumentUnitsText,
-        }),
-      minds,
-      mindMarkdown: agentMarkdown,
-      activeConversationIds: () => late.ownAiConversations.activeConversationIds(),
-      mayHoldFiles: (pairingId) =>
-        !embedding.localOnly() &&
-        agents
-          .settings()
-          .pairings.some(
-            (p) => p.id === pairingId && consent.allows("hosted-agents", serviceOf(p)),
-          ),
-      onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
-      lifetime: lifetime.signal,
-      filesClosing: filesClosing.signal,
-      filesWork: filesClosing.flows,
-      events,
-    });
+  const files = createCoreConversationFiles({
+    adapters,
+    db,
+    agents,
+    mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+    resolveScope,
+    documentWalls: () => wall.walledByDocument(),
+    askScope: resolveAskScope,
+    library,
+    documents,
+    mindIndex: ctx.mindIndex,
+    liveTranscripts: () =>
+      snapshotLiveMeetingTranscripts({
+        meetings: meetings.list(),
+        minds: minds.list(),
+        gatedAutoTitle,
+        docById: new Map(documents.rows().map((row) => [row.id, row])),
+        transcriptName: (meetingId) => transcriptName(meetingRecord(db, meetingId)),
+        confirmedCues: (meetingId) => transcripts?.confirmedCues(meetingId) ?? [],
+        linesEndAt: (meetingId) => transcripts?.linesEndAt(meetingId) ?? 0,
+        speakersOf: (documentId) => documents.speakersOf(documentId),
+        formatUnits: formatDocumentUnitsText,
+      }),
+    minds,
+    gatedAutoTitle,
+    mindMarkdown: agentMarkdown,
+    mindMarkdownCopy: agentMarkdownCopy,
+    activeConversationIds: () => late.ownAiConversations.activeConversationIds(),
+    mayHoldFiles: (pairingId) =>
+      !embedding.localOnly() &&
+      agents
+        .settings()
+        .pairings.some((p) => p.id === pairingId && consent.allows("hosted-agents", serviceOf(p))),
+    onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
+    lifetime: lifetime.signal,
+    filesClosing: filesClosing.signal,
+    filesWork: filesClosing.flows,
+    events,
+  });
   return {
     allowDocumentQuote,
     allowFixQuote,
     checkItems,
-    conversationFiles,
-    conversationFilesClear,
+    ...files,
     everInstalledOwnAi,
     fixQuoteVerifiable,
     hosted,
     hostedConsent,
     hostedNoteStatus,
-    hostedOwnTitleOf,
+    hostedTitles,
     isTickedOnlyOwnAi,
     noModelForChecks,
     noteCheckShares,
-    nowMs,
     ownAiChecks,
-    reportClearLeftBehind,
     resolveAskScope,
     withWholeTableRelease,
   };

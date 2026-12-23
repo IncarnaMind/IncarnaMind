@@ -40,7 +40,7 @@ export const messages = {
     "IncarnaMind didn’t run this. It came from a chat or check that IncarnaMind is running, and those can only use the IncarnaMind tools they were given. Use those tools. If you opened this program yourself, close it and open it again once the chat or check has finished.",
   "agents.problem.invalid": "IncarnaMind couldn’t read that request.",
   "agents.problem.local-mode":
-    "Agents are paused: “Keep everything on this computer” is on. Turn it off in Settings → Privacy.",
+    "Agents are paused: “Keep everything on this computer” is on. Turn it off in Settings → AI.",
   "agents.problem.no-folders":
     "This agent can’t read any Documents yet. Choose its Folders in Settings → AI.",
   // An outside agent has a figure worked out by IncarnaMind (#3363).
@@ -59,7 +59,7 @@ export const messages = {
   "agents.problem.reachChanged":
     "What this agent may read changed while it waited, so nothing was given back. Call again.",
   "agents.problem.read-only":
-    "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
+    "This agent may only read. To let it write and edit notes, allow it in Settings → AI.",
   "agents.problem.repeated":
     "This report was refused twice for the same reason, so the check stopped. Don’t send it again.",
   "agents.problem.requestNoteDeleted":

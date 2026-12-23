@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
-import { expectDocumentStatus } from "./all";
+import { expectDocumentStatus, openDocumentFromAll } from "./all";
 import {
   acceptPlainTextKeys,
+  addDocuments,
   checkCard,
   checkNote,
   createDataFolder,
@@ -15,6 +16,7 @@ import {
   launchApp,
   newMind,
   openSettings,
+  pointAndClick,
   removeDataFolder,
   setWindowSize,
 } from "./app";
@@ -86,12 +88,12 @@ test("First Run offers one-press Claude Code install in EN and ZH-CN when no com
   await window.getByTestId("setup-skip").click();
   await expect(window.getByTestId("setup-panel")).toHaveAttribute("data-step", "ai");
 
-  // With no AI app found, the list's one row offers Claude Code, with its one button (#3791).
+  // With no AI app found, Claude Code comes first, with the list's one main button (#3791, #5055).
   const offer = window.getByTestId("setup-install-row");
   await expect(offer).toBeVisible();
   await expect(offer).toContainText("Claude Code");
   await expect(offer.getByTestId("setup-install-line")).toContainText(
-    "Downloads from Anthropic into your user folder.",
+    "For a paid Claude plan. Downloads from Anthropic.",
   );
   await expect(offer.getByTestId("setup-install-claude-code")).toHaveText("Install");
   await offer.getByTestId("setup-install-details").click();
@@ -109,7 +111,7 @@ test("First Run offers one-press Claude Code install in EN and ZH-CN when no com
   await setLanguage(window, "zh-CN");
   await expect(offer).toContainText("Claude Code");
   await expect(offer.getByTestId("setup-install-line")).toContainText(
-    "从 Anthropic 下载到你的用户文件夹。",
+    "适合 Claude 付费套餐。从 Anthropic 下载。",
   );
   await expect(offer.getByTestId("setup-install-claude-code")).toHaveText("安装");
   await expect(offer.getByTestId("setup-install-disclosure")).toContainText(
@@ -260,6 +262,43 @@ test("empty states and Settings › AI offer Install Claude Code, Cancel restore
   expect(standIn.installCalls).toBe(1);
 });
 
+// protects=a file's card with no AI connected offers what the Note's does, installing Claude Code or connecting one, and downloads nothing before the press (#4956); fails_when=only Connect your AI is left, which takes someone with no AI at all to a page they can't use
+test("a file's card offers Install Claude Code as a Note's does (#4956)", async () => {
+  standIn = await startInstallerStandIn({ install: "hold" });
+  const launched = await launchApp(dataDir, {
+    ...STAND_INS,
+    home,
+    claudeInstaller: standIn.origin,
+  });
+  app = launched.app;
+  const { window } = launched;
+  await assertNoBuiltInChatModel(window);
+  await dismissChatSetup(window);
+  await setWindowSize(app, window, 1440, 900);
+  const paths = ["Estuary report", "Tide tables"].map((name) => join(home, `${name}.md`));
+  for (const path of paths) {
+    await writeFile(path, "# Estuary\n\nSalinity stayed stable across all four weeks.\n");
+  }
+  await addDocuments(window, paths);
+  await openDocumentFromAll(window, "Estuary report");
+  await pointAndClick(window, window.getByTestId("file-check").getByTestId("note-check"));
+  const problem = window.getByTestId("file-check-problem");
+  const install = problem.getByTestId("checks-install-claude-code");
+  await expect(install).toHaveText("Install Claude Code");
+  await expect(problem.getByTestId("checks-connect-ai")).toHaveText("Connect your AI");
+  await expect(problem).toContainText("Downloads and installs Claude Code from Anthropic");
+  await shot(window, "file-card-en-1440");
+  await setWindowSize(app, window, 900, 760);
+  await setLanguage(window, "zh-CN");
+  await expect(problem).toContainText("核对需要连接你的 AI");
+  await assertNoHorizontalOverflow(window);
+  await shot(window, "file-card-zh-900");
+  expect(standIn.installCalls).toBe(0);
+  await pointAndClick(window, install);
+  await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
+  await expect(window.getByTestId("claude-code-install-progress")).toBeVisible();
+});
+
 test("failure, retry, browser sign-in handoff, plan without Claude Code, and Connect consent flow (#3638)", async () => {
   standIn = await startInstallerStandIn({ install: "fail-network" });
   const launched = await launchApp(dataDir, {
@@ -325,7 +364,9 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
   await signIn.getByTestId("claude-code-install-check-auth").click();
   const noPlan = window.getByTestId("claude-code-install-no-plan");
   await expect(noPlan).toBeVisible();
-  await expect(noPlan).toContainText("Your Anthropic plan doesn’t include Claude Code.");
+  await expect(noPlan).toContainText(
+    "Claude Code needs a paid Claude plan, which this account doesn’t have.",
+  );
   await expect(noPlan.getByTestId("claude-code-no-plan-model")).toHaveCount(0);
   await expect(noPlan.getByRole("button")).toHaveCount(2);
   await expect(noPlan.getByTestId("claude-code-no-plan-desktop")).toHaveText(
@@ -337,7 +378,7 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
   await shot(window, "no-plan-en-1440");
 
   await setLanguage(window, "zh-CN");
-  await expect(noPlan).toContainText("你当前的 Anthropic 套餐不包含 Claude Code。");
+  await expect(noPlan).toContainText("Claude Code 需要 Claude 付费套餐，这个账号没有。");
   await expect(noPlan.getByTestId("claude-code-no-plan-model")).toHaveCount(0);
   await setLanguage(window, "en");
 

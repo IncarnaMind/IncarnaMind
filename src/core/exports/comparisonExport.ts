@@ -7,16 +7,15 @@ import { deflateRawSync } from "node:zlib";
 import { citationState, citedLocation, citedName, shownDocumentName } from "../../shared/citations";
 import { comparisonQuestionsOf, comparisonTitleOf } from "../../shared/comparisons";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
+import { versionsNow } from "../../shared/readAlike";
 import { readableQuoteText } from "../../shared/readableQuote";
+import { sentWords } from "../../shared/sentWords";
 import { comparisonCellContent, comparisonCellMarksNow, signOffsOf } from "../../shared/signOffs";
 import { findBlock, nodeOf } from "../answers/blocks";
-import { type CitationAttributes, COMPARISON_TABLE_NODE } from "../api";
-import {
-  createWallGate,
-  gateCitation,
-  isWallBlocked,
-  withheldDocumentLabel,
-} from "../checkRecord/wallGate";
+import { type CitationAttributes, COMPARISON_TABLE_NODE, type UnnamedSources } from "../api";
+import { createWallGate, gateCitation, isWallBlocked } from "../checkRecord/wallGate";
+import { wallWording } from "../checkRecord/wallWording";
+import { unnamedSourcesOf, withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import { NotFoundError } from "../errors";
 import { safeFileName } from "../fileNames";
 import { type Footnote, type ReadOptions, readComparisonTable, reviewReading } from "../mindText";
@@ -38,6 +37,7 @@ export type ComparisonExportDependencies = Pick<
   | "citationStyle"
   | "keptInside"
   | "hasWall"
+  | "userName"
   | "now"
 >;
 
@@ -48,6 +48,7 @@ export interface ComparisonFile {
   unverifiedCitations: number;
   /** The columns left out of the file, for the app to say so. */
   hiddenColumns: number;
+  unnamedSources?: UnnamedSources;
 }
 
 interface ComparisonRead {
@@ -56,6 +57,7 @@ interface ComparisonRead {
   name: string;
   unverified: number;
   hiddenColumns: number;
+  unnamed: Pick<ComparisonFile, "unnamedSources">;
 }
 
 export function createComparisonExport(deps: ComparisonExportDependencies) {
@@ -81,12 +83,12 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
     });
     const figureWriting = {
       gate,
-      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-      partsSeparator: t("export.parts.separator"),
+      ...wallWording(t),
     };
     const live = new Set(documents.map((document) => document.id));
-    const versions = new Map(documents.map((document) => [document.id, document.contentHash]));
+    const versions = versionsNow(documents);
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
+    const keep = keepDocumentIds ? new Set(keepDocumentIds) : null;
     let hiddenColumns = 0;
     let title = "";
     const reading = deps.read(mind.id, (fragment) => {
@@ -113,9 +115,7 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
         comparisonRowName: (documentId) => {
           if (documentId === "") return undefined;
           const outcome = gate.checkId(documentId);
-          return isWallBlocked(outcome)
-            ? withheldDocumentLabel(outcome.walledFolder ?? "", t)
-            : undefined;
+          return isWallBlocked(outcome) ? withheldDocumentLabel(t) : undefined;
         },
         documentRemoved: (documentId) => !live.has(documentId),
         leaveOutHiddenColumns: true,
@@ -130,14 +130,12 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
         // A table still waiting as a change is exported as it is shown.
         review: reviewReading(fragment),
       };
-      return readComparisonTable(table, options);
+      return readComparisonTable(table, options, (id) => keep?.has(id) ?? true);
     });
     if (!reading) throw new NotFoundError({ key: "error.comparison.notFound" });
-    const keep = keepDocumentIds ? new Set(keepDocumentIds) : null;
-    const filtered = keep ? reading.rows.filter((row) => keep.has(row.documentId)) : reading.rows;
     const rows = gate.seesAllDocuments
-      ? filtered
-      : filtered.map((row) => ({
+      ? reading.rows
+      : reading.rows.map((row) => ({
           ...row,
           cells: row.cells.map((cell) =>
             cell.kind === "answer"
@@ -157,7 +155,7 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
         const check = citationState(attributes, documents, kept).check;
         if (gated.ownBlocked) {
           return {
-            document: withheldDocumentLabel(gated.own.walledFolder ?? "", t),
+            document: withheldDocumentLabel(t),
             location: null,
             quote: null,
             check,
@@ -172,7 +170,11 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
             t,
             language,
           ),
-          location: citedLocation(attributes, t, documents),
+          location: citedLocation(
+            attributes,
+            sentWords(language, deps.userName?.() ?? null),
+            documents,
+          ),
           quote: attributes.quote
             ? (deps.readableQuote(attributes) ?? readableQuoteText(attributes.quote))
             : null,
@@ -186,17 +188,19 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
       name: safeFileName(title || t("comparison.title"), t("comparison.title")),
       unverified,
       hiddenColumns,
+      unnamed: unnamedSourcesOf(gate),
     };
   }
 
   return {
     workbook(mindId: unknown, tableId: unknown): ComparisonFile {
-      const { book, name, unverified, hiddenColumns } = read(mindId, tableId);
+      const { book, name, unverified, hiddenColumns, unnamed } = read(mindId, tableId);
       return {
         fileName: `${name}.xlsx`,
         data: writeXlsx(book, deflateRawSync, { author: "IncarnaMind", created: deps.now() }),
         unverifiedCitations: unverified,
         hiddenColumns,
+        ...unnamed,
       };
     },
 
@@ -206,12 +210,17 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
         Array.isArray(documentIds) && documentIds.every((id) => typeof id === "string")
           ? (documentIds as string[])
           : undefined;
-      const { book, name, unverified, hiddenColumns, sourcesHeading } = read(mindId, tableId, keep);
+      const { book, name, unverified, hiddenColumns, sourcesHeading, unnamed } = read(
+        mindId,
+        tableId,
+        keep,
+      );
       return {
         fileName: `${name}.csv`,
         data: new TextEncoder().encode(comparisonCsv(book, sourcesHeading)),
         unverifiedCitations: unverified,
         hiddenColumns,
+        ...unnamed,
       };
     },
   };

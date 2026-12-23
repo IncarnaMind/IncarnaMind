@@ -11,7 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { Logger, OwnAiRunner } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
@@ -26,6 +26,7 @@ import {
   type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
 } from "../../src/core/api";
+import { resolveOwnAiPrompt } from "../../src/core/ownAiPrompt";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -209,6 +210,79 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
     const allowed = parseComposedRequest(withIdFields.composed, 20_000, (id) => id === "doc-1");
     expect(allowed?.quoteBlocked).toBeUndefined();
     expect(allowed?.words).toContain("CONFIDENTIAL: revenue rose 9.7% after restatement");
+  });
+
+  // protects=a quote whose Document stops being shared after its run started and before the program takes the request is not sent (#822, #4253); fails_when=the request built at the start, with the quote, goes in its place
+  it("refuses an update-citation quote whose Document is unshared between the start and the delivery", async () => {
+    const secretQuote = "CONFIDENTIAL-at-delivery-9.7-restatement";
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const delivered: string[] = [];
+    let unshare = async () => {};
+    const core = openTestCore(
+      dataDir,
+      makeRunner({
+        prompts: [],
+        onRun: async (request) => {
+          await unshare();
+          delivered.push(resolveOwnAiPrompt(request.deliverPrompt ?? request.prompt));
+          return { kind: "finished", reply: "Updated." };
+        },
+      }),
+    );
+    try {
+      const noteFolder = await core.createLibraryGroup({ name: "Note Folder", description: "" });
+      const docFolder = await core.createLibraryGroup({ name: "Doc Folder", description: "" });
+      const mind = await core.createMind({ title: "Board Memo", folderId: noteFolder.id });
+      const [doc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Board pack Q3.txt", secretQuote),
+      ]);
+      if (!doc) throw new Error("Expected Document");
+      await core.assignDocumentGroup(doc.id, docFolder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing } = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [noteFolder.id, docFolder.id],
+        propose: true,
+      });
+      await core.allowDataFlow("agents", `agent:${pairing.id}`);
+      await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+      const ask = {
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: null,
+        words: "",
+        fixAsk: true,
+        purpose: { kind: "update-citation" as const },
+        composed: {
+          kind: "update-citation" as const,
+          sentence: "Revenue rose 12% in 2025.",
+          documentId: doc.id,
+          documentName: "Board pack Q3.txt",
+          newQuote: secretQuote,
+          language: "en" as const,
+        },
+      };
+      await askAndLand(core, ask);
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]).toContain(secretQuote);
+
+      unshare = async () => {
+        await core.updateAgent(pairing.id, { folderIds: [noteFolder.id] });
+      };
+      const started = await core.askInNote(ask);
+      if (started.kind !== "started") throw new Error(`Expected started, got ${started.kind}`);
+      await vi.waitFor(async () => {
+        const turn = (await core.noteConversation(started.conversationId)).find(
+          (each) => each.id === started.turnId,
+        );
+        expect(turn).toMatchObject({ outcome: "unsent", problem: "document-not-shared" });
+      });
+      expect(delivered).toHaveLength(1);
+    } finally {
+      await core.close();
+    }
   });
 
   // protects=update-citation keeps documentId and re-checks live sharing on every send across unshared, moved out, walled, and deleted for Send, Send now (running/preflighting/idle), Ask again, and restart, keeping Not sent with document-not-shared (#822); fails_when=any resend path leaks the quote or sends the request after Document access is removed
@@ -968,9 +1042,10 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
           )
           .toBe("landed");
         const sent = prompts.at(-1) ?? "";
-        for (const sentence of texts) expect(sent).toContain(sentence);
-        expect(sent).toContain(quotes[0]);
-        expect(sent).not.toContain(quotes[1]);
+        const requestPart = sent.split("\nIncarnaMind has already searched")[0] ?? sent;
+        for (const sentence of texts) expect(requestPart).toContain(sentence);
+        expect(requestPart).toContain(quotes[0]);
+        expect(requestPart).not.toContain(quotes[1]);
         expect(sent).not.toContain(quotes[2]);
       } finally {
         blocker.open();

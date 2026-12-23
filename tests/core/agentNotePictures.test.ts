@@ -1027,10 +1027,10 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     const rows = await pageRows(core, made.mindId);
     expect(done.checked).toMatchObject({
       supported: rows.supported,
-      needLook: 0,
-      notChecked: 0,
       claims: [],
     });
+    expect(done.checked?.needLook).toBeUndefined();
+    expect(done.checked?.notChecked).toBeUndefined();
     expect(rows.supported).toBe(3);
   });
 

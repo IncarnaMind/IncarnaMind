@@ -1,0 +1,24 @@
+import { migration as m0201 } from "./0201-keep-own-ai-question-our-tool";
+import { migration as m0202 } from "./0202-word-package-copy-lineage";
+import { migration as m0203 } from "./0203-word-export-citations";
+import { migration as m0204 } from "./0204-second-embedding-slot";
+import { migration as m0205 } from "./0205-look-again-at-edited-files";
+import { migration as m0206 } from "./0206-obsidian-vault-notes";
+import { migration as m0207 } from "./0207-word-citation-sentences";
+import { migration as m0208 } from "./0208-handed-file-changed-on-disk";
+import { migration as m0209 } from "./0209-when-a-document-took-its-version";
+import { migration as m0210 } from "./0210-which-versions-read-the-same";
+import type { Migration } from "./types";
+
+export const migrations0201To0300: readonly Migration[] = [
+  m0201,
+  m0202,
+  m0203,
+  m0204,
+  m0205,
+  m0206,
+  m0207,
+  m0208,
+  m0209,
+  m0210,
+];

@@ -10,6 +10,7 @@ import { rowsSaid } from "./changeParse";
 import type { createCitationCore } from "./citationCore";
 import { MAX_TOLD } from "./constants";
 import type { createNotePaging } from "./notePaging";
+import { createGivenTracker } from "./noteToldGiven";
 import type { AdmittedPairing } from "./noteTypes";
 import { grantedFolders, reachedFolders } from "./reach";
 import type { createAccessScope } from "./scope";
@@ -21,10 +22,12 @@ export function createNoteTold(
   citationCoreMod: ReturnType<typeof createCitationCore>,
   notePagingMod: ReturnType<typeof createNotePaging>,
 ) {
-  const { conversationFiles, deps, t } = base;
+  const { conversationFiles, deps, grant, t } = base;
   const { scopeOf } = scopeMod;
   const { mint } = citationCoreMod;
   const { reaches } = notePagingMod;
+  const realReads = new Map<string, Set<number> | null>();
+  const conversationId = grant?.kind === "conversation" ? grant.front.conversationId : undefined;
   /** Keeps the version a pairing is told of a Note, the Blocks it names and its settled version. */
   const told = (
     key: string,
@@ -32,6 +35,7 @@ export function createNoteTold(
     settled: Settled,
     update:
       | { act: "read"; readNumbers: readonly number[] | null }
+      | { act: "given"; readNumbers: readonly number[] | null }
       | {
           act: "applied";
           endedAt: string | null;
@@ -57,7 +61,7 @@ export function createNoteTold(
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
     const knownInfo =
-      update.act === "read"
+      update.act === "read" || update.act === "given"
         ? mergeReadKnown({
             existing: kept,
             version: note.version,
@@ -66,30 +70,82 @@ export function createNoteTold(
             readNumbers: update.readNumbers,
           })
         : { known: update.known, movedFrom: update.movedFrom };
+    if (update.act === "read") {
+      const rk = `${key}\u0001${note.version}`;
+      if (update.readNumbers === null) {
+        realReads.set(rk, null);
+      } else {
+        const existingReal = realReads.get(rk);
+        if (existingReal !== null) {
+          const nextReal = existingReal ?? new Set<number>();
+          for (const n of update.readNumbers) nextReal.add(n);
+          realReads.set(rk, nextReal);
+        }
+      }
+    }
+    const existing = kept?.told.find((each) => each.version === note.version);
+    const createdEntry = {
+      version: note.version,
+      settled: settled.version,
+      kept: settled.kept,
+      blocks,
+      act: update.act,
+      ...(update.act === "applied" && update.endedAt !== null && { endedAt: update.endedAt }),
+      ...(update.act === "waiting" && {
+        waitingRequest: update.waitingRequest,
+        ...(update.waitingEnd !== null && { waitingEnd: update.waitingEnd }),
+      }),
+      known: knownInfo.known,
+      movedFrom: knownInfo.movedFrom,
+    };
+    const nextTold =
+      update.act === "given" && existing
+        ? (kept?.told ?? []).map((each) =>
+            each.version === note.version
+              ? { ...each, known: knownInfo.known, movedFrom: knownInfo.movedFrom }
+              : each,
+          )
+        : [
+            ...(kept?.told ?? []).filter((each) => each.version !== note.version),
+            createdEntry,
+          ].slice(-MAX_TOLD);
+    const nextByConv =
+      conversationId !== undefined && update.act !== "given"
+        ? new Map(kept?.lastCallByConversation)
+        : kept?.lastCallByConversation;
+    if (conversationId !== undefined && update.act !== "given" && nextByConv) {
+      nextByConv.delete(conversationId);
+      nextByConv.set(conversationId, createdEntry);
+      if (nextByConv.size > 50) {
+        const oldest = nextByConv.keys().next().value;
+        if (oldest !== undefined) nextByConv.delete(oldest);
+      }
+    }
     deps.versions.set(key, {
-      wrote: update.act === "read" ? (kept?.wrote ?? null) : settled.version,
-      wroteRaw: update.act === "read" ? (kept?.wroteRaw ?? null) : update.rawVersion,
-      wroteNeutral: update.act === "read" ? (kept?.wroteNeutral ?? null) : update.neutralSettled,
-      wroteSeq: update.act === "read" ? (kept?.wroteSeq ?? 0) : nextWriteSeq(deps.versions, key),
-      told: [
-        ...(kept?.told ?? []).filter((each) => each.version !== note.version),
-        {
-          version: note.version,
-          settled: settled.version,
-          kept: settled.kept,
-          blocks,
-          act: update.act,
-          ...(update.act === "applied" && update.endedAt !== null && { endedAt: update.endedAt }),
-          ...(update.act === "waiting" && {
-            waitingRequest: update.waitingRequest,
-            ...(update.waitingEnd !== null && { waitingEnd: update.waitingEnd }),
-          }),
-          known: knownInfo.known,
-          movedFrom: knownInfo.movedFrom,
-        },
-      ].slice(-MAX_TOLD),
+      wrote:
+        update.act === "read" || update.act === "given" ? (kept?.wrote ?? null) : settled.version,
+      wroteRaw:
+        update.act === "read" || update.act === "given"
+          ? (kept?.wroteRaw ?? null)
+          : update.rawVersion,
+      wroteNeutral:
+        update.act === "read" || update.act === "given"
+          ? (kept?.wroteNeutral ?? null)
+          : update.neutralSettled,
+      wroteSeq:
+        update.act === "read" || update.act === "given"
+          ? (kept?.wroteSeq ?? 0)
+          : nextWriteSeq(deps.versions, key),
+      told: nextTold,
+      ...(nextByConv && { lastCallByConversation: nextByConv }),
     });
   };
+  const toldGiven = createGivenTracker({
+    versions: deps.versions,
+    realReads,
+    recordGiven: (key, note, settled, readNumbers) =>
+      told(key, note, settled, { act: "given", readNumbers }),
+  });
   /** Whether the pairing reaches a Citation's Document, as `namedWords` reads it. */
   const reachesIn =
     (inScope: ReadonlySet<string>, live: readonly LiveDocument[]) =>
@@ -200,5 +256,5 @@ export function createNoteTold(
       },
     };
   };
-  return { told, reachesIn, namedWords, reachOf, workFor };
+  return { told, toldGiven, reachesIn, namedWords, reachOf, workFor };
 }

@@ -33,6 +33,9 @@ export function documentIdFromUrl(url: string): string | null {
 export const documentImageUrl = (documentId: string, path: string): string =>
   `${documentFileUrl(documentId)}${path.split("/").map(encodeURIComponent).join("/")}`;
 
+/** What starts the path of a picture found through a vault note's embed, never one written in a file. */
+export const EMBEDDED_PICTURE = "vault:";
+
 /** The Document and the picture's path a `documentImageUrl` names, or null if it isn't one. */
 export function documentImageFromUrl(url: string): { documentId: string; path: string } | null {
   const parsed = URL.parse(url);
@@ -57,7 +60,10 @@ export interface DocumentLocation extends DocumentPlace {
 }
 
 /** What the viewer knows of the Citation it was opened from. */
-export type ViewerCitation = TabCitation;
+export type ViewerCitation = TabCitation & {
+  /** The line of a checked file it was opened for was put right since: nothing is marked (#5002). */
+  settled?: true;
+};
 
 /** The most quotes one opening of a Document marks: those of the Citations one chip stands for. */
 export const MOST_QUOTES_AT_ONCE = 50;

@@ -14,15 +14,11 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
 } from "../../src/core/api";
-import {
-  ClaimChecks,
-  claimPlaces,
-  claimsOf,
-  paragraphPlaces,
-} from "../../src/renderer/src/editor/claimChecks";
+import { ClaimChecks, claimPlaces, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { sentencesToCheck } from "../../src/renderer/src/editor/healthCounts";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { opinionSentenceRanges, opinionsIn } from "../../src/renderer/src/editor/opinionLocations";
+import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { partWithResult, pendingPart } from "../../src/shared/claimParts";

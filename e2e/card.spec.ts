@@ -25,7 +25,7 @@ import { assertNoBuiltInChatModel } from "./ownAiStandIn";
  * sits in one card, 8px from the sidebar and from the window's top, right and
  * bottom edges, with its 36px tab band inside, and the sidebar header has one
  * "+" menu. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots
- * of the shell at 1440 and 1000px, in English and in Chinese.
+ * of the shell at 1440 and 1064px, in English and in Chinese.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -63,7 +63,8 @@ test("the Mind sits in a card 8px from the sidebar and the window's edges, with 
 
   for (const [width, requested] of [
     [1440, 860],
-    [1000, 700],
+    // Two groups fit here on Windows too, where the last keeps the window buttons' room.
+    [1064, 700],
   ] as const) {
     await setWindowSize(app, window, width, requested);
     // The screen may not have room for the height asked for: the card follows the page's.
@@ -182,7 +183,7 @@ test("the divider in the gap before the card is grabbed with the mouse and moved
   await app.close();
 });
 
-test("the + menu in the sidebar header offers New note, Add Documents…, New Folder, Record a meeting, Voice memo and More, with the rest under More, by mouse and by keyboard", async () => {
+test("the + menu in the sidebar header offers New note, Add Documents…, Link a folder…, New Folder, Record a meeting, Voice memo and More, with the rest under More, by mouse and by keyboard", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await assertNoBuiltInChatModel(window);
@@ -198,7 +199,7 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
   await expect(plus).toHaveAccessibleName("New or add");
   await expect(plus).toHaveAttribute("aria-haspopup", "menu");
 
-  // Opened by the mouse, its six rows are menu items, each with its keys, and the first has the focus.
+  // Opened by the mouse, its seven rows are menu items, each with its keys, and the first has the focus.
   await window.mouse.move(button.x - 40, button.y + 14);
   await window.mouse.move(button.x + 14, button.y + 14, { steps: 6 });
   await window.mouse.down();
@@ -209,6 +210,7 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
   await expect(items).toHaveText([
     /New note/,
     new RegExp(add),
+    /Link a folder…/,
     /New Folder/,
     /Record a meeting/,
     /Voice memo/,
@@ -223,7 +225,7 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
 
   // More opens beside it as the pointer comes onto it, with the rest: no Compare Documents…, which
   // only a model in IncarnaMind can fill (#3767).
-  await items.nth(5).hover();
+  await items.nth(6).hover();
   await expect(more).toBeVisible();
   await expect(more.getByRole("menuitem")).toHaveText([
     /Import a Word file…/,
@@ -238,12 +240,12 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
   await window.keyboard.press("ArrowDown");
   await expect(items.nth(1)).toBeFocused();
   await window.keyboard.press("End");
-  await expect(items.nth(5)).toBeFocused();
+  await expect(items.nth(6)).toBeFocused();
   await window.keyboard.press("ArrowRight");
   await expect(more.getByRole("menuitem").first()).toBeFocused();
   await window.keyboard.press("ArrowLeft");
   await expect(more).toBeHidden();
-  await expect(items.nth(5)).toBeFocused();
+  await expect(items.nth(6)).toBeFocused();
   await window.keyboard.press("ArrowDown");
   await expect(items.first()).toBeFocused();
   await window.keyboard.press("Escape");
@@ -303,6 +305,7 @@ test("the + menu and the shell speak Chinese too", async () => {
   await expect(window.getByRole("menuitem")).toHaveText([
     /新建笔记/,
     new RegExp(addFilesLabel("zh-CN")),
+    /关联文件夹…/,
     /新建文件夹/,
     /录制会议/,
     /语音备忘/,

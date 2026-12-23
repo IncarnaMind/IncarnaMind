@@ -35,6 +35,8 @@
  * phone build share it.
  */
 import { SIMPLIFIED } from "./hanVariants";
+import { languageSeparators } from "./languageSeparators";
+import { LIST_NUMBER_END, listNumberSpans } from "./listNumbers";
 import { INVISIBLE, normaliseWithOffsets } from "./text";
 
 /** What a figure measures. */
@@ -120,7 +122,7 @@ export interface Figure extends Reading {
 }
 
 /** How a Document writes its numbers: "1,234.5" has decimal "." and group ",". */
-interface Separators {
+export interface Separators {
   decimal: "." | ",";
   group: "," | "." | " " | "'";
 }
@@ -234,7 +236,7 @@ export const isFootnoteAfterFigure = (text: string, start: number, end: number):
   MARK_AFTER_FIGURE.test(text.slice(start, end)) &&
   ENDS_FIGURE.test(text.slice(Math.max(0, start - 1), start));
 
-interface Prepared {
+export interface Prepared {
   /** The normalised text (./text, ADR-0009), one character per character read. */
   s: string;
   /** Where each character of `s` came from in the original text. */
@@ -262,7 +264,7 @@ interface Prepared {
  * the punctuation they are, so "增长3。5月" doesn't become 3.5.
  * Traditional characters read as simplified ones ("億" as "亿").
  */
-function prepare(text: string, midLine = false): Prepared {
+export function prepare(text: string, midLine = false): Prepared {
   const { units } = normaliseWithOffsets(text);
   let s = "";
   const from: number[] = [];
@@ -289,7 +291,7 @@ function prepare(text: string, midLine = false): Prepared {
     let char = unit.char;
     if (char === " ") {
       if (LINE_BREAK.test(original)) char = "\n";
-      else if (original === " ") char = " ";
+      else if (original === " " || original === LIST_NUMBER_END) char = " ";
       else char = SPACE_LIKE.test(original) ? NBSP : "\t";
     } else if (isFootnoteMark(text, unit.start, unit.end)) {
       char = FOOTNOTE_MARK_CHAR;
@@ -328,7 +330,7 @@ function countBefore(positions: readonly number[], at: number): number {
 }
 
 /** Where the line that `at` ends or is in starts: just after the last line break before `at`. */
-function lineStart({ breaks }: Prepared, at: number): number {
+export function lineStart({ breaks }: Prepared, at: number): number {
   const before = countBefore(breaks, at);
   return before === 0 ? 0 : (breaks[before - 1] as number) + 1;
 }
@@ -451,28 +453,6 @@ export function numberFormatting(
 }
 
 // How a Document writes numbers ----------------------------------------------
-
-/** A language's separators, as Intl formats 1,234,567.5 in it; null for a language it doesn't know. */
-function languageSeparators(language: string): Separators | null {
-  let format: Intl.NumberFormat;
-  try {
-    format = new Intl.NumberFormat(language);
-  } catch {
-    // Not a language tag at all ("English"): the language says nothing.
-    return null;
-  }
-  // An unknown language falls back to the computer's own, which says nothing about the Document.
-  const asked = language.split(/[-_]/)[0]?.toLowerCase();
-  if (format.resolvedOptions().locale.split("-")[0]?.toLowerCase() !== asked) return null;
-  const parts = format.formatToParts(1234567.5);
-  const decimal = parts.find((part) => part.type === "decimal")?.value;
-  const group = parts.find((part) => part.type === "group")?.value ?? "";
-  if (decimal !== "." && decimal !== ",") return null;
-  if (group === "," || group === ".") return { decimal, group };
-  if (/^[\s\u00a0\u202f]$/.test(group)) return { decimal, group: " " };
-  if (group === "'" || group === "’") return { decimal, group: "'" };
-  return null;
-}
 
 /**
  * The headings whose column keeps its digits as written: an identifier or a
@@ -803,7 +783,7 @@ const DOLLARS: Readonly<Record<string, string>> = {
 const YUAN: Readonly<Record<string, string>> = { TW: "TWD", HK: "HKD", MO: "MOP" };
 
 /** What the context settles, once per text. */
-interface Settled {
+export interface Settled {
   /** The decimal mark, or null when the language and the Document's numbers don't say, or disagree. */
   decimal: "." | "," | null;
   /** Whether a plain space groups thousands. */
@@ -859,7 +839,7 @@ function periodHeaderEnd(prepared: Prepared): number {
   return end;
 }
 
-function settle(context: FigureContext): Settled {
+export function settle(context: FigureContext): Settled {
   const byLanguage = context.language ? languageSeparators(context.language) : null;
   const byText = context.separators ?? null;
   const agree = !byLanguage || !byText || byLanguage.decimal === byText.decimal;
@@ -1399,7 +1379,7 @@ function fromRunStarts(s: string, sticky: RegExp): Span[] {
 }
 
 /** A stated unit in positions of the prepared text, its words as written. */
-interface Statement extends Span {
+export interface Statement extends Span {
   exponent: number;
   scaleWord: string | null;
   unit: FigureUnit;
@@ -1709,7 +1689,7 @@ function scaleBeforeException(bracket: string): boolean {
   return scale >= 0 && (exception < 0 || scale < exception);
 }
 
-function statementsIn(prepared: Prepared, text: string, settled: Settled): Statement[] {
+export function statementsIn(prepared: Prepared, text: string, settled: Settled): Statement[] {
   const { s } = prepared;
   const written = (at: [number, number] | undefined) =>
     at ? text.slice(prepared.from[at[0]], prepared.to[at[1] - 1]) : null;
@@ -3386,7 +3366,7 @@ function readingOf(draft: Draft, written?: Written, number: Digits = draft.core.
  * Stated units that read a figure alike, kept once: a report states 单位：万元 over each table,
  * and each figure has the one reading they all give (#2512).
  */
-function distinctStatements(statements: readonly Statement[]): Statement[] {
+export function distinctStatements(statements: readonly Statement[]): Statement[] {
   const seen = new Set<string>();
   return statements.filter(({ exponent, scaleWord, unit }) => {
     const key = JSON.stringify([exponent, scaleWord, unit]);
@@ -3580,11 +3560,19 @@ export function readFigures(text: string, context: FigureContext = {}): Figure[]
 }
 
 /** A digit or a Chinese numeral: a text with neither holds no figure, and isn't read for one. */
-const MAY_HOLD_FIGURE = /[\d〇零一二三四五六七八九十百千万亿两]/;
+export const MAY_HOLD_FIGURE = /[\d〇零一二三四五六七八九十百千万亿两]/;
 
 /** Whether `text` holds a figure, as a Note counts a sentence with one. */
 export const holdsFigures = (text: string): boolean =>
   MAY_HOLD_FIGURE.test(text) && readFigures(text).length > 0;
+
+/** The numbers Word draws before paragraphs, which are never figures (#5023). */
+function listNumbersIn(text: string, { from }: Prepared): Span[] {
+  return listNumberSpans(text).map(({ start, end }) => ({
+    from: countBefore(from, start),
+    to: countBefore(from, end),
+  }));
+}
 
 function figuresIn(text: string, context: FigureContext): Figure[] {
   const prepared = prepare(text, context.midLine);
@@ -3603,7 +3591,8 @@ function figuresIn(text: string, context: FigureContext): Figure[] {
     negativeBrackets: context.negativeBrackets ?? SAYS_BRACKETS_NEGATIVE.test(s),
   };
   const dateSpans = datesIn(s);
-  const blocked = [...statements, ...dateSpans].sort((a, b) => a.from - b.from);
+  const numberSpans = listNumbersIn(text, prepared);
+  const blocked = [...statements, ...dateSpans, ...numberSpans].sort((a, b) => a.from - b.from);
   const dates = new Set(dateSpans);
   const drafts: Draft[] = [];
   let floor = 0;

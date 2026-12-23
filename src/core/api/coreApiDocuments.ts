@@ -25,7 +25,9 @@ import type {
   DocumentText,
   DocumentVersionText,
   EvidenceSearchResult,
+  ResolvedVaultLink,
   TranscriptSpeakers,
+  VaultLinkRequest,
 } from "./documents";
 import type {
   SearchEvidenceOptions,
@@ -61,6 +63,7 @@ import type {
 import type {
   AddFoundSourceResult,
   Document,
+  NewVersionMade,
   ReadCitedPageInput,
   RecheckCitationInput,
   ReferenceFilesResult,
@@ -89,7 +92,8 @@ export interface DocumentsCoreApi {
   renameDocument(id: string, name: string): Promise<Document>;
   /**
    * Sets who's who in a Meeting's Transcript (#138), whole: what Undo sets back too. Its file
-   * isn't touched. Returns the Document, which "documents.speakersChanged" carries as well.
+   * isn't touched. Returns the Document, which "documents.speakersChanged" carries as well, with
+   * `notesUnnamed` when the notes written from it couldn't take the names: set again, they do (#5036).
    * InvalidInputError for a Document that isn't a Meeting's Transcript, or names "Me".
    */
   setTranscriptSpeakers(input: {
@@ -97,7 +101,7 @@ export interface DocumentsCoreApi {
     expectedSpeakers?: TranscriptSpeakers | null;
     expectedContentHash?: string;
     speakers: TranscriptSpeakers;
-  }): Promise<Document>;
+  }): Promise<Document & { notesUnnamed?: true }>;
   /**
    * Removes a Document from the index: soft-deletes it, its Passages and its
    * Tags, so search ignores them. The file isn't touched. A Document in a
@@ -179,12 +183,22 @@ export interface DocumentsCoreApi {
    */
   readScannedQuote(input: ScannedQuoteInput): Promise<ScannedQuote | null>;
   /**
+   * Whether a Citation's quote is text a scanner laid, unseen, behind the page's picture (#5038):
+   * a PDF's own text, which may not say what the page shows. False when its file can't be read.
+   */
+  isScannersText(input: ScannedQuoteInput): Promise<boolean>;
+  /**
    * A Citation's quote as its Document's text reads it (#905): a word a PDF split at a line end
    * whole again, and a quote that stops at one run to the end of its word. The line breaks the
    * Document's viewer shows as its own (a text file's lines, a transcript's turns) stay (#3587).
    * Null when the quote isn't in the Units it cites, which leaves the quote as it is.
    */
   readableQuote(input: ScannedQuoteInput): Promise<string | null>;
+  /** Resolves Obsidian `[[...]]` / `![[...]]` links inside a vault Markdown Document (#576). */
+  resolveVaultLinks(
+    documentId: string,
+    requests: readonly VaultLinkRequest[],
+  ): Promise<ResolvedVaultLink[]>;
   /** The built-in text recognition model's download state (#397). */
   getTextRecognitionModel(): Promise<EmbeddingModelStatus>;
   /**
@@ -514,12 +528,28 @@ export interface DocumentsCoreApi {
    */
   searchEvidence(query: string, options?: SearchEvidenceOptions): Promise<EvidenceSearchResult>;
   /**
-   * Counts a Document IncarnaMind wrote as evidence from now on ("Count it"),
-   * or, with false, leaves it out again: its Undo, and its menu. Returns it,
-   * and "document.status" says so. InvalidInputError for a Document
-   * IncarnaMind didn't write.
+   * Counts a Document IncarnaMind wrote, or one the User checked that shares much of a checked
+   * file's text, as evidence from now on ("Count it"), or, with false, leaves it out again: its
+   * Undo, and its menu. Returns it, and "document.status" says so.
    */
   setCountedAsEvidence(documentId: string, counted: boolean): Promise<Document>;
+  /**
+   * The Document an added file may be the corrected draft of (#5011): one the User checked, of the
+   * same kind, that shares its text as "shared-text" says (`EvidenceExclusion`), the closest of
+   * several. Null for none, for a file in a Linked folder, where both files stay, and for one with
+   * a check of its own.
+   */
+  olderVersionOf(documentId: string): Promise<Document | null>;
+  /**
+   * Makes an added file the new version of a Document, in place of the Document the add made: it
+   * keeps its id, Folder, Tags and the results of the lines that didn't change. InvalidInputError
+   * when it can't be.
+   */
+  makeNewVersion(input: { documentId: string; addedId: string }): Promise<NewVersionMade>;
+  /** Undoes `makeNewVersion`: both Documents are back on their own files. InvalidInputError when the older file is gone. */
+  takeBackNewVersion(
+    made: Omit<NewVersionMade, "document" | "checked"> & { documentId: string },
+  ): Promise<void>;
   /**
    * Keeps a Document as the User's own workings, or with false cites it as any
    * Document again (see `Document.notCited`): its Undo, and its menu. Returns
@@ -551,6 +581,13 @@ export interface DocumentsCoreApi {
    * provider while local mode is on.
    */
   saveEmbeddingProvider(input: SaveEmbeddingProviderInput): Promise<EmbeddingSettings>;
+  /**
+   * Keeps the model that still answers searches, instead of the one the switch `switchId` names
+   * (`EmbeddingRebuild.switchId`) builds. Chooses no service, so it allows nothing the User took
+   * back; does nothing once that switch is over or `canRevert` is false. Gives the settings as they
+   * are then.
+   */
+  cancelEmbeddingSwitch(switchId: string): Promise<EmbeddingSettings>;
   /**
    * Embeds one fixed text, nothing of the User's. A cloud provider's
    * "embeddings" flow needs consent first, as for a chat provider's test.
@@ -622,7 +659,9 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   readCitedPage: true,
   readScannedText: true,
   readScannedQuote: true,
+  isScannersText: true,
   readableQuote: true,
+  resolveVaultLinks: true,
   getTextRecognitionModel: true,
   downloadTextRecognitionModel: true,
   previewLinkedFolder: true,
@@ -676,11 +715,15 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   citePassage: true,
   searchEvidence: true,
   setCountedAsEvidence: true,
+  olderVersionOf: true,
+  makeNewVersion: true,
+  takeBackNewVersion: true,
   setNotCited: true,
   getEmbeddingModel: true,
   downloadEmbeddingModel: true,
   getEmbeddingSettings: true,
   saveEmbeddingProvider: true,
+  cancelEmbeddingSwitch: true,
   testEmbeddingConnection: true,
   retryEmbedding: true,
   setLocalOnly: true,

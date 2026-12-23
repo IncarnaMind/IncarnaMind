@@ -1,7 +1,8 @@
-import { chmod, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openDatabase } from "../src/core/storage";
 import { processRunning } from "../tests/helpers/processRunning";
 import { openFromAllByKey } from "./all";
 import {
@@ -17,12 +18,14 @@ import {
   launchApp,
   openPrivacySettings,
   openSettings,
+  ownStepWords,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 /*
  * What the User's own OpenCode asks in a Note's conversation, and does with its own tools (#3653):
@@ -41,11 +44,7 @@ test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "opencode"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeOpenCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "opencode"), 0o755);
+  await installProgram(programAt(bin, "opencode"), join(__dirname, "fixtures", "fakeOpenCode.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, home, bin]) await removeDataFolder(folder);
@@ -132,7 +131,7 @@ async function lastSteps(window: Page): Promise<string[]> {
     await pointAndClick(window, toggle);
   }
   await expect(turn.getByTestId("own-step").first()).toBeVisible();
-  const steps = await turn.getByTestId("own-step").allTextContents();
+  const steps = await ownStepWords(turn);
   await fromConversationMenu(window, panel, "note-ask-fold");
   return steps;
 }
@@ -160,42 +159,48 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
   test.setTimeout(150_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownOpenCode: join(bin, "opencode"),
+    ownOpenCode: programAt(bin, "opencode"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
     await setWindowSize(app, window, 1440, 900);
     const mindId = await harbourNotes(window);
 
-    // 1. First request asks consent in OpenCode's own words, never Claude Code's or Codex's.
+    // 1. A pre-#4850 OpenCode connection (no hosted-agents row) asks once in OpenCode's
+    // own words, with one sentence visible and the full list under closed-by-default Details (#4850).
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      db.run("DELETE FROM data_flow_consents WHERE flow = 'hosted-agents'");
+    } finally {
+      db.close();
+    }
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-command", "Mark the late crossings");
     const consent = window.getByTestId("consent-dialog");
     await expect(consent).toBeVisible({ timeout: 20_000 });
-    // Title, purpose line, OpenCode server disclosure, and both actions stay pinned and unclipped when the 5-item list scrolls.
     const consentGeometry = await consent.evaluate((dialog) => {
       const box = dialog.getBoundingClientRect();
       const title = dialog.querySelector("#consent-title")?.getBoundingClientRect();
-      const note = dialog
-        .querySelector('[data-testid="consent-opencode-note"]')
+      const line = dialog
+        .querySelector('[data-testid="consent-hosted-line"]')
         ?.getBoundingClientRect();
       const allow = dialog.querySelector('[data-testid="consent-allow"]')?.getBoundingClientRect();
-      const list = dialog.querySelector("ul")?.parentElement;
       return {
         dialogScrollTop: dialog.scrollTop,
-        listScrollTop: list?.scrollTop ?? 0,
         titleInView: Boolean(title && title.top >= box.top && title.bottom <= box.bottom),
-        noteInView: Boolean(note && note.top >= box.top && note.bottom <= box.bottom),
+        lineInView: Boolean(line && line.top >= box.top && line.bottom <= box.bottom),
         allowInView: Boolean(allow && allow.top >= box.top && allow.bottom <= box.bottom),
       };
     });
     expect(consentGeometry).toEqual({
       dialogScrollTop: 0,
-      listScrollTop: 0,
       titleInView: true,
-      noteInView: true,
+      lineInView: true,
       allowInView: true,
     });
+    const details = consent.getByTestId("consent-details");
+    await expect(details).not.toHaveAttribute("open", "");
+    await pointAndClick(window, details.locator("summary"));
     await expect(consent).toContainText("start OpenCode on this computer when you ask in a note");
     await expect(consent.getByTestId("consent-opencode-note")).toHaveText(
       "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
@@ -289,7 +294,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await fromConversationMenu(window, panel, "note-ask-fold");
     before = (await outcomesOf(window, mindId)).length;
     const unaskedAt = new Date(Date.now() + 2000);
-    await utimes(join(bin, "opencode"), unaskedAt, unaskedAt);
+    await utimes(programAt(bin, "opencode"), unaskedAt, unaskedAt);
     await send(window, "conv-unasked", "Count them unasked");
     await ended(window, mindId, before);
     before = (await outcomesOf(window, mindId)).length;
@@ -343,7 +348,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     );
     await expect(card.getByTestId("own-ask-show")).toHaveText("显示详情");
     await expect(card).toContainText("这个文件会改变 OpenCode 以后的行为。");
-    await expect.poll(() => answersOf(card)).toEqual(["Allow once", "Always allow", "Reject"]);
+    await expect.poll(() => answersOf(card)).toEqual(["允许", "始终允许", "拒绝"]);
     await pointAndClick(window, card.getByTestId("own-ask-option-reject"));
     await ended(window, mindId, before);
   } finally {
@@ -355,7 +360,7 @@ test("OpenCode hosted model (opencode/*): connect sheet and pairing consent disc
   test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownOpenCode: join(bin, "opencode"),
+    ownOpenCode: programAt(bin, "opencode"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   const sentMethods = async () => {
@@ -395,16 +400,11 @@ test("OpenCode hosted model (opencode/*): connect sheet and pairing consent disc
 
     const mindId = await harbourNotes(window);
 
-    // 2. Default opencode/big-pickle asks ONLY the single OpenCode pairing consent (which discloses opencode.ai),
-    // then sends session/prompt straight through with NO extra hosted-model consent dialog.
+    // 2. Connecting OpenCode already covers hosted-agents (#4850): the first request on
+    // opencode/big-pickle sends session/prompt straight through with ZERO consent dialogs.
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-hosted-default", "Check the crossings");
     const consent = window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await expect(consent.getByTestId("consent-opencode-note")).toHaveText(
-      "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
-    );
-    await pointAndClick(window, consent.getByTestId("consent-allow"));
     await ended(window, mindId, before);
     await expect(consent).toBeHidden();
     expect((await sentMethods()).filter((method) => method === "session/prompt")).toHaveLength(1);

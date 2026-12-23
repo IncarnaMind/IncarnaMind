@@ -67,6 +67,8 @@ export interface DocumentPlace {
    * part ("w:p#12", "w:tbl#3"), as a Mind imported from it records (`WordSource.n`, #736).
    */
   wordPlace?: string;
+  /** A Markdown heading name to scroll to (e.g. from an Obsidian `[[Note#Heading]]` link, #576). */
+  heading?: string;
   /** The original Transcript cue, or an exact displayed speaker part within it. */
   transcriptCue?: {
     startMs: number;
@@ -74,6 +76,15 @@ export interface DocumentPlace {
     part?: true;
     excerpt?: TextRange & { cueHash: string };
   };
+}
+
+/** Where the User has got to in what a file's check asks them to look at (#5040), in its card's order. */
+export interface LookedPlace {
+  checkId: string;
+  /** Its part of the list: the contradicted come before the rest, and a workbook's formulas last. */
+  rank: number;
+  /** Which of the file's results it was, to go on from there once it is settled or gone. */
+  at: number;
 }
 
 export interface LayoutTab {
@@ -90,6 +101,8 @@ export interface LayoutTab {
   place: DocumentPlace | null;
   /** How many times it was opened with a place: each time, the viewer goes there again. */
   opened: number;
+  /** The place of its file's check last gone to, kept with the tab. */
+  looked?: LookedPlace;
 }
 
 export interface LayoutGroup {
@@ -163,6 +176,8 @@ export type LayoutChange =
   /** A preview becomes a normal tab. */
   | { type: "keep"; tabId: string }
   | { type: "pin"; tabId: string; pinned: boolean }
+  /** A place of the check of a tab's file was gone to. */
+  | { type: "looked"; tabId: string; looked: LookedPlace }
   | { type: "focus"; groupId: string }
   /** The groups' widths, left to right, in any unit: they are made shares of 1. */
   | { type: "resize"; widths: number[] }
@@ -336,7 +351,8 @@ export interface MeetingFillStretch {
  * - "not-allowed": the User hasn't allowed sending to the model's service yet (`service`);
  * - "no-model": no model is set up, or it needs a key or a sign-in;
  * - "model-removed": the Note's own model, on this computer, was removed, and the default is in the
- *   cloud: nothing is sent until the User picks a model in the Note or closes the composer's line;
+ *   cloud: nothing is sent automatically; Try again forgets the removed pick and uses `model`
+ *   (the model in Settings), on the same consent path as any other Note;
  * - "no-transcript": the Transcript has no lines;
  * - "added": a voice memo's tidied note had words that weren't said.
  */
@@ -366,7 +382,7 @@ export interface MeetingFillProblem {
   agent?: string;
   /** For "model" from the provider: its error's kind, which the line may word as an Answer's does. */
   error?: ProviderErrorKind;
-  /** With `error`: the model the fill asked. */
+  /** For "model" (with `error`): the model the fill asked. For "model-removed": the model in Settings that Try again uses. */
   model?: ChatModelChoice;
 }
 

@@ -1,7 +1,8 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useState } from "react";
-import { currentTabOf, firstGroupLead, useCardWidth } from "../layoutSlice";
+import { currentTabOf, useCardWidth } from "../layoutSlice";
 import { useOwnAiRead } from "../ownAiPanel";
 import { useAppStore } from "../store";
+import { firstGroupLead, lastGroupTrail } from "../stripEnds";
 import { focusTabContent } from "../tabFocus";
 import { PanelBoundary } from "./PanelBoundary";
 import { TabGroups } from "./tabs/TabGroups";
@@ -64,7 +65,8 @@ function useMeasuredCard(card: HTMLElement | null, sidebarHidden: boolean): void
   useLayoutEffect(() => {
     if (!card) return;
     // The laid-out width: a slide's transform must not count.
-    const measure = () => useCardWidth.setState({ width: card.offsetWidth });
+    const measure = () =>
+      useCardWidth.setState({ width: card.offsetWidth, trail: lastGroupTrail() });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(card);

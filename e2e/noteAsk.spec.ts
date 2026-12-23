@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -24,10 +24,9 @@ import {
   urlsOpened,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
-
 /*
  * The input at a Note's foot (#3627): with no model set up and Claude Code connected, the User
  * selects words, says what to change and presses Return; the change lands in the Note at once,
@@ -46,11 +45,7 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
@@ -131,7 +126,7 @@ const SECOND = "Harbour pilots went on strike in July.";
 test("a request at a Note's foot changes the selected words at once, says what it does, stops, fails with a line, lets a read-only agent propose, and keeps the conversation", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -263,10 +258,10 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await selectIn(window, "in July.");
     await nextRun("change");
     await send("Put these in capitals");
-    await expect(problem).toContainText("Claude Code may only read. Let it propose changes?");
+    await expect(problem).toContainText("Claude Code may only read. Let it write and edit notes?");
     await expect(box.getByTestId("note-ask-allow")).toHaveText("Allow");
     await both(app, window, "note-ask-permission", async () => {
-      await expect(problem).toContainText("Claude Code 只能读取。允许它提出修改吗？");
+      await expect(problem).toContainText("Claude Code 只能读取。允许它新建和修改笔记吗？");
     });
     await pointAndClick(window, box.getByTestId("note-ask-allow"));
     await expect(words).toHaveText("Put the selected words in capitals.");
@@ -347,7 +342,7 @@ const cutShort = (name: Locator) =>
 test("the words and Send have a row of their own in the Note's input, the Note, the model and the mode one row under them, wherever the box is and whatever the Note's title", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -465,7 +460,7 @@ test("with only built-in examples, the sidebar count is 0 and the AI receives ex
   const { app, window } = await launchApp(dataDir, {
     home,
     examples: true,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);

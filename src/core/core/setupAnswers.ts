@@ -195,7 +195,15 @@ export function setupAnswers(ctx: Stage7) {
       passagesCovering: (documentId, from, to, overlapping) =>
         documents.passagesCovering(documentId, from, to, overlapping),
       searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds ?? undefined),
-      unread: (documentIds) => documents.unreadFiles(documentIds ?? undefined),
+      unread: (documentIds, place) =>
+        place
+          ? ctx.unreadFor({
+              kind: "note",
+              mindId: place.mindId,
+              ...(place.wallId !== undefined && { wallId: place.wallId }),
+              scope: null,
+            })
+          : documents.unreadFiles(documentIds ?? undefined),
       reading: (documentIds) => documents.readingNames(documentIds ?? undefined),
       search: searchDocuments,
       highlightText: (documentIds, query) => {
@@ -212,6 +220,7 @@ export function setupAnswers(ctx: Stage7) {
                 {
                   speakers:
                     match.location.kind === "time" ? documents.speakersOf(match.documentId) : null,
+                  plainSection: true,
                 },
               )
             : "";

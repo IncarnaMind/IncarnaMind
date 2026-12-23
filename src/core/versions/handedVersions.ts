@@ -98,6 +98,8 @@ export function createHandedVersions(deps: HandedVersionsDeps) {
       let actor: VersionActor;
       if (restoredFrom !== null) {
         actor = { kind: "restore", fromNumber: restoredFrom, fromName: null };
+      } else if (ver.fromDisk) {
+        actor = { kind: "disk", citedCount: 0 };
       } else if (ver.agent === "") {
         actor = { kind: "user" };
       } else {

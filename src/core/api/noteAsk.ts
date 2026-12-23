@@ -17,6 +17,26 @@ import type {
   NoteTurnProblem,
   NoteTurnReading,
 } from "./noteCheckEvents";
+import type { AgentToolName } from "./noteTurns";
+
+/**
+ * When a tool ask card targets IncarnaMind's own MCP server with a known Tool name (#4850),
+ * carries the Tool and its resolved target so the card uses plain words matching the step list.
+ * Never set for another server or an unknown tool name.
+ */
+export interface NoteActionOurTool {
+  tool: AgentToolName;
+  /** Resolved target Note id when this Tool targets a specific Note (#4850). */
+  mindId?: string;
+  /** True when the target Note is the Note the request belongs to (checked against the Note in front). */
+  thisNote?: true;
+  /** Resolved target Document id(s) when this Tool targets specific Documents (#4887). */
+  documentIds?: readonly string[];
+  /** Target Note title, Document name, file name, or search query. */
+  target?: string;
+  /** Number of additional Documents beyond `target` when reading several Documents (#4862). */
+  more?: number;
+}
 
 /**
  * What the User's own AI does, or asks to do, with a tool of its own in a Note's conversation
@@ -58,6 +78,8 @@ export interface NoteAction {
   /** For a tool: the server it is on, and the input it would send, one row per field. */
   server?: string;
   input?: { name: string; value: string }[];
+  /** Present only for a known IncarnaMind Tool on IncarnaMind's own run server (#4850). */
+  ourTool?: NoteActionOurTool;
   /**
    * For a file it writes or changes: a new file, a whole file written again, or lines changed, in
    * `count` lines; a text changed everywhere it appears; a notebook's cell added, written again, or
@@ -265,6 +287,8 @@ export interface NoteTurnEvent {
   doing: NoteDoing | null;
   problem: NoteTurnProblem | null;
   limit?: NoteTurnLimit;
+  /** The program's own sentence for a problem with no words of ours (#4995): never kept. */
+  said?: string;
   versions?: { found: string; lowest: string };
   /** The AI's reply, as Markdown: whole at the end, and as it is written while it writes. */
   reply: string;

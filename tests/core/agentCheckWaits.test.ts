@@ -9,8 +9,18 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { DECK, type Handed, handOver, started, structured } from "../helpers/handedFiles";
+import {
+  DECK,
+  type Handed,
+  handOver,
+  NORTH,
+  OFFICE,
+  SOUTH,
+  started,
+  structured,
+} from "../helpers/handedFiles";
 import type { ModelCall } from "../helpers/models";
+import { plainDeck } from "../helpers/pptx";
 
 const TIDES = "# Tides\n\nSpring tides happen twice a month, at new moon and full moon.";
 const NOTE = [
@@ -145,6 +155,42 @@ describe("what an outside agent writes waits for the User's Check (#3576)", () =
     const after = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
     expect(after.why).not.toBe(FILE_WAITS);
     expect(after.status).toBe("checked");
+  });
+
+  // protects=#4972: a next version whose changed slide holds no result yet is told as not checked, with what still stands, until a check reads the rest; fails_when=the agent reads "checked" with nothing to look at and tells the User the file is right
+  it("tells the agent a next version isn't checked while what changed in it waits", async () => {
+    const { coast, writer: pairing, files } = await started([], { asItLands: false });
+    const agent = await connectLegacyAgent(pairing.launch);
+    const path = join(files, "Harbour review.pptx");
+    const deck = (south: string) =>
+      plainDeck([{ title: "Harbour review" }, { lines: [NORTH] }, { lines: [south] }]);
+    const check = async ({ mindId }: Handed) => {
+      const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const results = given.sentences.map(({ n, text }) =>
+        text === "Harbour review"
+          ? { n, verdict: "nothing to check" }
+          : { n, verdict: "not found", explanation: "No Document says so." },
+      );
+      structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: { mindId, task: given.task, results },
+        }),
+      );
+    };
+    const again = async () => structured<Handed>(await handOver(agent, { path }));
+    await writeFile(path, deck(SOUTH));
+    await check(structured<Handed>(await handOver(agent, { path, folderId: coast.id })));
+    expect(await again()).toMatchObject({ status: "checked", why: null, needLook: 2 });
+
+    await writeFile(path, deck(OFFICE));
+    const second = await again();
+    expect(second).toMatchObject({ version: 2, status: "not-checked", needLook: 1 });
+    expect(second.why).toMatch(/^Only part of this version is checked: /);
+    await check(second);
+    expect(await again()).toMatchObject({ version: 2, status: "checked", why: null, needLook: 2 });
   });
 
   // protects=with no model and checking as it lands off, a handed-over file says only that it waits for the User, not to check it now (#3576); fails_when=the agent is told to check the file itself unasked

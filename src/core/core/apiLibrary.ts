@@ -33,6 +33,7 @@ export function apiLibrary(
     bindFolderOnDisk,
     canvases,
     checks,
+    closingWork,
     conversations,
     conversationsChanged,
     db,
@@ -43,6 +44,7 @@ export function apiLibrary(
     keptDecks,
     late,
     library,
+    lifetime,
     mayFileWithin,
     meetings,
     minds,
@@ -119,7 +121,7 @@ export function apiLibrary(
     deletePermanently: async (refs) => {
       const purged = recentlyDeleted.deletePermanently(refs);
       const notRemoved = meetings.dropPurged();
-      await Promise.all([
+      const removals: (Promise<unknown> | undefined)[] = [
         webPages.dropPurged(),
         sources.dropPurged(),
         wordImports.dropPurged(),
@@ -127,9 +129,13 @@ export function apiLibrary(
         canvases.dropPurged(),
         ownAiConversations.dropPurged(),
         ...purged.map((mindId) => adapters.requestTraces?.remove(mindId)),
-      ]);
-      await keptDecks.dropGone(documentLive);
-      transcripts?.dropPurged();
+      ];
+      for (const removal of removals) {
+        if (removal) closingWork.track(removal);
+      }
+      await Promise.all(removals);
+      await closingWork.track(keptDecks.dropGone(documentLive, undefined, lifetime.signal));
+      if (!lifetime.signal.aborted) transcripts?.dropPurged();
       // Said for these Notes only: one left from an earlier delete is retried, quietly, as at start.
       if (notRemoved.some((mindId) => purged.includes(mindId))) {
         throw new TranslatableError({ key: "error.meeting.purgeFailed" });

@@ -265,6 +265,15 @@ export type ClaimJudgment =
       readBeyondEvidence?: readonly string[];
     };
 
+/** A total in a table, as written, and what the rows above it add to, written alike (#2994). */
+export interface CheckedSum {
+  column: string;
+  says: string;
+  adds: string;
+  /** They differ, and the User's own AI said those rows are all of the total's parts. */
+  differs?: true;
+}
+
 /**
  * A sentence's check, as its `CLAIM_CHECK_MARK` stores it in the Mind: the
  * result and what it was made from, so it is known to need a re-check once
@@ -291,13 +300,19 @@ export interface ClaimCheckBasis {
   agent?: string | null;
   /** The sentence as checked; part ranges index this exact text. */
   text: string;
+  /**
+   * `text` with its raised and lowered digits as such, as the check was asked it, where it has any
+   * (#5040): 10² is "102" in `text`. A result without it was asked about the plain digits.
+   */
+  raised?: string;
   /** "supported" and "contradicted": the Passage that decides it, as a Citation found. */
   evidence: CitationAttributes | null;
   /** A confirmed contradiction's correction; absent for every other result. */
   correction?: ClaimCorrection;
   /**
    * The change the User's own AI gave with a verdict that needs a look (#3715): its words in place
-   * of `replace`, which occurs exactly once in `text`. Absent for every other result.
+   * of `replace`, which occurs exactly once in the sentence as asked (`raised`, else `text`).
+   * Absent for every other result.
    */
   change?: ClaimChange;
   /**
@@ -317,6 +332,8 @@ export interface ClaimCheckBasis {
    * and beside the quotes a verdict stands on when those back it alone.
    */
   scanQuotes?: CitationAttributes[];
+  /** What the rows above its totals add to, as the check found them (#2994). */
+  sums?: CheckedSum[];
   /** "supported" and "contradicted": what the Document says, in one plain sentence. */
   says: string | null;
   /** "unsupported": why. */

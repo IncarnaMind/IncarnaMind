@@ -1,15 +1,16 @@
 export const messages = {
-  "privacy.aiUse.body": "Records what AI wrote, answered, searched and checked.",
+  "privacy.aiUse.body": "Records what AI wrote, edited, searched and checked.",
   "privacy.aiUse.clear": "Clear record",
   "privacy.aiUse.cleared": "Cleared the AI use record.",
   "privacy.aiUse.entries": "Entries: {count}",
-  "privacy.aiUse.private":
+  "privacy.aiUse.private": "Stays on this computer: no entry is sent.",
+  "privacy.aiUse.private.usageData":
     "Stays on this computer: no entry is sent. With usage data on, a weekly count of checks is sent.",
   "privacy.aiUse.title": "AI use record",
   "privacy.changeAnyTime": "Change it any time in Settings → Privacy.",
   "privacy.crashReports.body": "Off until you turn it on. Never includes your text.",
   "privacy.crashReports.body.details":
-    "The report holds the error, where in IncarnaMind’s code it happened and when, the app version, your operating system and its version, your computer’s chip type and model family, its processor count and memory size, and the versions of Electron, Chrome and Node that IncarnaMind runs on. File paths, your Documents’ text, your notes, Questions and Answers are removed first, and no IP address is stored with it.",
+    "The report holds the error, where in IncarnaMind’s code it happened and when, the app version, your operating system and its version, your computer’s chip type and model family, its processor count and memory size, and the versions of Electron, Chrome and Node that IncarnaMind runs on. File paths, your Documents’ text, your notes and conversations are removed first, and no IP address is stored with it.",
   "privacy.crashReports.title": "Crash reports",
   "privacy.crashReports.toggle": "Send crash reports",
   "privacy.flows.allow": "Allow",
@@ -45,8 +46,8 @@ export const messages = {
   "privacy.runtimeFolder":
     "Microsoft’s model runtime keeps usage data in a folder on this computer, and earlier versions of IncarnaMind may have added to it. It is safe to delete.",
   "privacy.screen.body": "Only your chosen window is read, on this computer.",
-  "privacy.screen.sendsPicture": "A visual question can also send one picture.",
-  "privacy.screen.sendsText": "Questions can send screen text to your selected model.",
+  "privacy.screen.sendsPicture": "A visual question in a call can send one picture.",
+  "privacy.screen.sendsText": "Call help can send screen text to your selected model.",
   "privacy.screen.stop": "Stopping the meeting deletes captured frames and screen text.",
   "privacy.screen.title": "Shared screen",
 
@@ -54,13 +55,13 @@ export const messages = {
   "privacy.tabs.privacy": "Privacy",
   "privacy.traffic.chatgpt-sign-in": "Sign in with ChatGPT",
   "privacy.traffic.chatgpt-sign-in.tip":
-    "Signs you in with OpenAI, renews and ends the sign-in, and reads OpenAI’s signing keys and the models your plan offers. Questions are the chat flow above.",
+    "Signs you in with OpenAI, renews and ends the sign-in, and reads OpenAI’s signing keys and the models your plan offers. Requests go through the flows above.",
   "privacy.traffic.claude-sign-in": "Sign in with Claude",
   "privacy.traffic.claude-sign-in.tip":
-    "Signs you in with Anthropic and renews the sign-in. Questions are the chat flow above.",
+    "Signs you in with Anthropic and renews the sign-in. Requests go through the flows above.",
   "privacy.traffic.copilot-sign-in": "Sign in with GitHub for Copilot",
   "privacy.traffic.copilot-sign-in.tip":
-    "Signs you in with GitHub, renews the sign-in, and reads your account name and the models your plan offers. Questions are the chat flow above.",
+    "Signs you in with GitHub, renews the sign-in, and reads your account name and the models your plan offers. Requests go through the flows above.",
   "privacy.traffic.embedding-model": "Search model download",
   "privacy.traffic.embedding-model.tip":
     "The built-in search model is downloaded once, the first time a Document needs it.",
@@ -91,11 +92,11 @@ export const messages = {
     "The speech model for meetings, the streaming model that writes their live words, and the models that tell speakers apart are downloaded once, the first time a meeting is recorded or transcribed. Where the speech model was already here, the streaming model downloads when a later meeting starts. Nothing you say is sent.",
   "privacy.traffic.update-check": "Update checks",
   "privacy.traffic.update-check.tip":
-    "On start, asks GitHub Releases for a new version, sending your version and operating system.",
+    "At start and every six hours, asks GitHub Releases for a new version, and downloads it where the app can update itself. GitHub sees your operating system.",
   "privacy.traffic.update-check.toggle": "Check for updates automatically",
   "privacy.traffic.usage-data": "Usage data",
   "privacy.traffic.usage-data.tip":
-    "Anonymous events, only while this is on: which features are used and where people get stuck, with a random install ID. Never your Documents, names, Questions, Answers or typing.",
+    "Anonymous events, only while this is on: which features are used and where people get stuck, with a random install ID. Never your Documents, names, notes or typing.",
   "privacy.usageData.details": "Every event and field",
   "privacy.usageData.localMode": "Off while “Keep everything on this computer” is on.",
   "privacy.usageData.resetDone": "Reset: events from now on carry a new ID.",

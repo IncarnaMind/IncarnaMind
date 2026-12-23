@@ -16,6 +16,8 @@ export const messages = {
   "agents.handOver.notChecked.consent-needed":
     "The User hasn’t allowed IncarnaMind’s checks to go to their AI model’s service, so it wasn’t checked. They can check it from its note.",
   "agents.handOver.notChecked.failed": "The check failed: {message}",
+  "agents.handOver.notChecked.left":
+    "Only part of this version is checked: what it says that is new or changed isn’t. Don’t tell the User the file is right. It waits for their Check in IncarnaMind; if they asked you to check it, check it now: check_mind_yourself with its mindId, then report_check.",
   "agents.handOver.notChecked.local-mode":
     "“Keep everything on this computer” is on in IncarnaMind, so it wasn’t checked.",
   "agents.handOver.notChecked.no-documents": "Its Folder has no Documents to check it against.",
@@ -48,6 +50,7 @@ export const messages = {
   "agents.handOver.unreadable":
     "IncarnaMind reads only the file at the path you named, and couldn’t read one there: give the full path of the file itself, not of a folder or a link.",
   "agents.handOver.untitled": "Untitled file",
+  "agents.handOver.where.cell": "cell {cell} of the sheet “{sheet}”",
   "agents.handOver.where.page": "page {n}",
   "agents.handOver.where.sheet": "sheet “{sheet}”",
   "agents.handOver.where.slide": "slide {n}",

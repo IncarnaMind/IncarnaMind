@@ -20,7 +20,7 @@ import { useGroupsMerged } from "../../useWindowWidth";
 import { useWordImport } from "../../wordImport";
 import { ExportResultLine } from "../ExportResultLine";
 import { useIsExample } from "../GettingStarted";
-import { MoveDownIcon, PlusLineIcon } from "../icons";
+import { MoveDownIcon } from "../icons";
 import { MeetingInMind } from "../MeetingInMind";
 import { MindEditor } from "../MindEditor";
 import { EventBar } from "../meetings/EventBar";
@@ -33,7 +33,6 @@ import {
 import { NoteFootAsk } from "../noteAsk/NoteFootAsk";
 import { SaveMeetingTemplateCard } from "../SaveMeetingTemplateCard";
 import { dropIntoClass } from "../sidebarRows";
-import { buttonStyle } from "../ui";
 import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
 import { useVersionView } from "../versions/useVersions";
 import { VersionMoreMenu } from "../versions/VersionMoreMenu";
@@ -253,6 +252,7 @@ export function MindTab({ mindId }: { mindId: string }) {
           {/* The input where the User asks their own AI to change the Note stays at the page's foot (#3627). */}
           <div
             ref={setFoot}
+            data-page-foot=""
             className={`note-ask-foot ${meetingFoot ? "note-ask-foot--meeting" : ""}`}
             style={{ paddingRight: scrollbar }}
           >
@@ -343,39 +343,4 @@ function useWordFileDrop() {
       else void useAppStore.getState().addDropped([file], []);
     },
   });
-}
-
-/** A window with no tab open: a way to start a Mind. */
-export function NoTabOpen() {
-  const t = useT();
-  const createMind = useAppStore((state) => state.createMind);
-  const [creating, setCreating] = useState(false);
-  // A double-click's second press comes while the first Note is still being made: it makes
-  // none (#2771).
-  const newNote = async () => {
-    if (creating) return;
-    setCreating(true);
-    try {
-      await createMind({ titled: true, discardIfLeftEmpty: true });
-    } finally {
-      setCreating(false);
-    }
-  };
-  return (
-    <div
-      data-testid="mind-none-open"
-      className="flex h-full flex-col items-center justify-center gap-2 px-10 pb-11 text-center"
-    >
-      <h1 className="font-sans text-heading font-semibold text-ink">{t("mind.noneOpen.title")}</h1>
-      <p className="max-w-sm text-ui text-ink-secondary">{t("mind.noneOpen.body")}</p>
-      <button
-        type="button"
-        onClick={() => void newNote()}
-        className={`mt-3 ${buttonStyle("primary")}`}
-      >
-        <PlusLineIcon />
-        {t("sidebar.newMind")}
-      </button>
-    </div>
-  );
 }

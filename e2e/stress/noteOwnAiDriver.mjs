@@ -129,6 +129,23 @@ if (args[0] === "auth") {
 }
 if (args[0] === "purge") process.exit(0);
 
+/** Each program started, for a test that counts those running and looks that none is left. */
+const logProgram = (entry) => {
+  if (!scenarioDir) return;
+  appendFileSync(
+    join(scenarioDir, "programs.jsonl"),
+    `${JSON.stringify({ ...entry, at: Date.now() })}\n`,
+  );
+};
+logProgram({
+  pid: process.pid,
+  kind: args.includes("--restricted")
+    ? "check"
+    : args.includes("--safe-mode")
+      ? "meeting"
+      : "conversation",
+});
+
 const say = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const gateFile = (key) => join(scenarioDir, `step.${key}`);
@@ -366,7 +383,9 @@ async function runTurn(message) {
   }
 
   const agent = new Client({ name: "stress-driver", version: "1.0.0" });
-  await agent.connect(new StdioClientTransport({ ...serverOf(), stderr: "pipe" }));
+  const transport = new StdioClientTransport({ ...serverOf(), stderr: "pipe" });
+  await agent.connect(transport);
+  logProgram({ pid: transport.pid, kind: "server" });
   const { tools } = await agent.listTools();
   say({
     type: "system",
@@ -421,19 +440,55 @@ async function runTurn(message) {
   ) {
     const library = readLaidOutLibrary(process.cwd());
     const zh = /[\u4e00-\u9fff]/.test(prompt);
+    const exactCodeMatch = (sentenceText) => {
+      const code =
+        sentenceText.match(/\bF\d-\d{2}\b/)?.[0] ??
+        sentenceText.match(/(?:Interview \d+ key finding:|访谈 \d+ 核心结论：)/)?.[0] ??
+        null;
+      if (!code) return null;
+      for (const entry of library) {
+        for (const rawLine of entry.text.split("\n")) {
+          const trimmed = rawLine.trim();
+          if (!trimmed.includes(code)) continue;
+          const cleaned = trimmed
+            .replace(/^\[[^\]]+\]\s*/, "")
+            .replace(
+              /^(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|对方)\s*[:：]\s*/iu,
+              "",
+            )
+            .replace(/^<v [^>]+>/, "")
+            .trim();
+          return { file: entry.file, quote: cleaned };
+        }
+      }
+      return null;
+    };
     let batch = await callTool("check_mind_yourself", { mindId: targetMindId });
     let totalMarked = 0;
-    for (let round = 0; round < 50; round += 1) {
+    for (let round = 0; round < 80; round += 1) {
       const sentences = Array.isArray(batch?.sentences) ? batch.sentences : [];
       const task = typeof batch?.task === "string" ? batch.task : "";
       if (sentences.length === 0 || !task) break;
       const results = sentences.map((sentence) => {
         const text = String(sentence.text ?? "");
-        let best = null;
-        for (const entry of library) {
-          const match = closestLine(entry.text, text);
-          if (match && (!best || match.score > best.score)) {
-            best = { file: entry.file, quote: match.line, score: match.score };
+        const trimmed = text.trim();
+        if (
+          trimmed === "Regional" ||
+          trimmed === "区域" ||
+          /^TBL-\d{2}$/.test(trimmed) ||
+          /\bScope:\s*Regional\b/i.test(trimmed) ||
+          /类别[：:]\s*区域/.test(trimmed)
+        ) {
+          return { n: sentence.n, verdict: "nothing to check" };
+        }
+        const direct = exactCodeMatch(text);
+        let best = direct ? { ...direct, score: 1000 } : null;
+        if (!best) {
+          for (const entry of library) {
+            const match = closestLine(entry.text, text);
+            if (match && (!best || match.score > best.score)) {
+              best = { file: entry.file, quote: match.line, score: match.score };
+            }
           }
         }
         if (best) {
@@ -481,8 +536,8 @@ async function runTurn(message) {
           {
             type: "tool_use",
             id,
-            name: "mcp__incarnamind__read_passages",
-            input: { documentId: scenario.docId, cited: true },
+            name: "mcp__incarnamind__read_mind",
+            input: { mindId: targetMindId, named: true },
           },
         ],
       },
@@ -490,8 +545,8 @@ async function runTurn(message) {
     markStage(key, "during-tool");
     await waitGate(key, 1);
     const res = await agent.callTool({
-      name: "read_passages",
-      arguments: { documentId: scenario.docId, cited: true },
+      name: "read_mind",
+      arguments: { mindId: targetMindId, named: true },
     });
     say({
       type: "user",
@@ -562,76 +617,32 @@ async function runTurn(message) {
     return;
   }
 
-  // N1: Question answered with Citations (including deep PDF page)
+  // N1: Question answered on the files path (checked via reply Check to open page 17 of PDF, #4392)
   if (scenario.mode === "question-cited") {
-    const docIds = scenario.docIds ?? [];
-    const tokens = [];
-    for (const docId of docIds) {
-      const read = await callTool("read_passages", { documentId: docId, cited: true });
-      const passages = Array.isArray(read?.passages) ? read.passages : [];
-      for (const p of passages) {
-        const text = String(p.text ?? "");
-        if (scenario.quoteMatch && !text.includes(scenario.quoteMatch)) continue;
-        if (scenario.quoteMatch) {
-          // Handles prefix each sentence (`[:P.Sxx] Sentence text`), so pick the last handle BEFORE quoteMatch
-          const at = text.indexOf(scenario.quoteMatch);
-          const before = text.slice(0, at);
-          const allBefore = before.match(/\[:\d+\.\d+[a-z]{2}\]/g);
-          const match = allBefore?.at(-1);
-          if (match) {
-            tokens.push(match);
-            break;
-          }
-        }
-        const match = text.match(/\[:\d+\.\d+[a-z]{2}\]/);
-        if (match) {
-          tokens.push(match[0]);
-          break;
-        }
-      }
-      if (tokens.length === 0 && passages[0]?.text) {
-        const match = String(passages[0].text).match(/\[:\d+\.\d+[a-z]{2}\]/);
-        if (match) tokens.push(match[0]);
-      }
-    }
+    readLaidOutLibrary(process.cwd());
     const reply =
       scenario.lang === "zh"
-        ? `根据文档记录，鹿特丹港区在 2026 年第三季度共完成 4,820 次集装箱吊装 ${tokens[0] ?? ""}。`
-        : `According to the report, Rotterdam terminal completed 4,820 container lifts during Q3 2026 ${tokens[0] ?? ""}.`;
+        ? "根据文档记录，鹿特丹港区在 2026 年第三季度共完成 4,820 次集装箱吊装。"
+        : "According to the report, Rotterdam terminal completed 4,820 container lifts during Q3 2026.";
     sayText(reply);
     await agent.close();
     finish(reply);
     return;
   }
 
-  // Helper to collect N citation handles from docs with exact sentence quotes
-  const collectHandles = async (docIds, limit) => {
-    const collected = [];
-    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
-    for (const docId of docIds) {
-      if (collected.length >= limit) break;
-      const read = await callTool("read_passages", { documentId: docId, cited: true });
-      const passages = Array.isArray(read?.passages) ? read.passages : [];
-      for (const p of passages) {
-        const text = String(p.text ?? "");
-        const lines = text.split("\n");
-        for (const l of lines) {
-          const matches = [...l.matchAll(handleRe)];
-          for (let i = 0; i < matches.length; i += 1) {
-            if (collected.length >= limit) break;
-            const m = matches[i];
-            const handle = m[0];
-            const start = (m.index ?? 0) + handle.length;
-            const end = i + 1 < matches.length ? (matches[i + 1].index ?? l.length) : l.length;
-            const quote = l.slice(start, end).replace(/\s+/g, " ").trim();
-            collected.push({ handle, docId, quote });
-          }
-          if (collected.length >= limit) break;
-        }
-        if (collected.length >= limit) break;
+  /** Reads numbered factual lines (`Metric F...` / `指标 F...`) from laid-out `library/` files. */
+  const collectLibraryFacts = (limit) => {
+    const library = readLaidOutLibrary(process.cwd());
+    const facts = [];
+    for (const entry of library) {
+      for (const rawLine of entry.text.split("\n")) {
+        const line = rawLine.trim();
+        if (!/^(?:Metric|指标)\s+F\d-\d{2}/.test(line)) continue;
+        facts.push({ file: entry.file, text: line });
+        if (facts.length >= limit) return facts;
       }
     }
-    return collected;
+    return facts;
   };
 
   const cleanText = (raw) =>
@@ -759,23 +770,30 @@ async function runTurn(message) {
 
   // N2: Three-point summary into empty Note (or appended when scenario.append is true)
   if (scenario.mode === "three-point-summary") {
-    const handles = await collectHandles(scenario.docIds ?? [], 3);
+    const facts = collectLibraryFacts(90);
+    const pick = (code, fallback) => facts.find((f) => f.text.includes(code))?.text ?? fallback;
+    const f1 = pick(
+      "F1-01",
+      scenario.lang === "zh"
+        ? "指标 F1-01：西雅图枢纽第 1 条航线季度货运量保持强劲增长。"
+        : "Metric F1-01: Seattle Hub corridor 1 delivered strong quarterly freight volume.",
+    );
+    const f2 = pick(
+      "F2-01",
+      scenario.lang === "zh"
+        ? "指标 F2-01：鹿特丹枢纽持续提升港口吞吐效率。"
+        : "Metric F2-01: Rotterdam Hub sustained high throughput across corridors.",
+    );
+    const f3 = pick(
+      "F3-01",
+      scenario.lang === "zh"
+        ? "指标 F3-01：新加坡枢纽整体运营利润率稳步改善。"
+        : "Metric F3-01: Singapore Hub maintained resilient operating margins.",
+    );
     const body =
       scenario.lang === "zh"
-        ? [
-            "## 运营三点摘要",
-            "",
-            `- 第一点：西雅图枢纽第 1 条航线季度货运量保持强劲增长 ${handles[0]?.handle ?? ""}。`,
-            `- 第二点：鹿特丹枢纽持续提升港口吞吐效率 ${handles[1]?.handle ?? ""}。`,
-            `- 第三点：新加坡枢纽整体运营利润率稳步改善 ${handles[2]?.handle ?? ""}。`,
-          ].join("\n")
-        : [
-            "## Three-Point Operations Summary",
-            "",
-            `- First point: Seattle Hub corridor 1 delivered strong quarterly freight volume ${handles[0]?.handle ?? ""}.`,
-            `- Second point: Rotterdam Hub sustained high throughput across corridors ${handles[1]?.handle ?? ""}.`,
-            `- Third point: Singapore Hub maintained resilient operating margins ${handles[2]?.handle ?? ""}.`,
-          ].join("\n");
+        ? ["## 运营三点摘要", "", `- ${f1}`, `- ${f2}`, `- ${f3}`].join("\n")
+        : ["## Three-Point Operations Summary", "", `- ${f1}`, `- ${f2}`, `- ${f3}`].join("\n");
     let version;
     let paragraph = "¶0+";
     if (scenario.append) {
@@ -783,8 +801,7 @@ async function runTurn(message) {
       version = read?.version;
       paragraph = "¶end+";
     }
-    const handleMap = new Map(handles.map((h) => [h.handle, h]));
-    writeExpectedManifest(extractExpectedBlocks(body, handleMap));
+    writeExpectedManifest(extractExpectedBlocks(body, new Map()));
     await streamAndPropose({
       mindId: targetMindId,
       ...(version ? { version } : {}),
@@ -801,9 +818,10 @@ async function runTurn(message) {
     return;
   }
 
-  // N3: 3,000-word report with a 25-row table and 100 Citations
+  // N3: 3,000-word report with a 25-row table and 100 citable facts (cited via Check on the files path, #4392)
   if (scenario.mode === "long-report-100-cites") {
-    const handles = await collectHandles(scenario.docIds ?? [], 100);
+    const facts = collectLibraryFacts(100);
+    const stripEnd = (s) => s.replace(/[.。]+$/, "");
     const sections = [];
     sections.push(
       scenario.lang === "zh"
@@ -812,51 +830,46 @@ async function runTurn(message) {
     );
     sections.push("");
 
-    // 75 body paragraphs (~40 words each => ~3,000+ words) with 1 Citation each (75 citations)
+    // 75 single-sentence body paragraphs (~45 words / ~95 CJK chars each => ~3,400+ words / ~7,100+ chars)
     for (let i = 0; i < 75; i += 1) {
-      const h = handles[i]?.handle ?? "";
+      const fact = stripEnd(facts[i]?.text ?? `Metric F1-${String(i + 1).padStart(2, "0")}`);
       const marker = `SEC-${String(i + 1).padStart(3, "0")}`;
       if (i % 15 === 0) {
         sections.push(
           scenario.lang === "zh"
-            ? `## 第 ${Math.floor(i / 15) + 1} 部分：区域走廊表现分析`
-            : `## Section ${Math.floor(i / 15) + 1}: Regional Corridor Performance Review`,
+            ? `## 第 ${Math.floor(i / 15) + 1} 部分：区域表现复盘`
+            : `## Section ${Math.floor(i / 15) + 1}: Regional Performance Review`,
         );
         sections.push("");
       }
       const para =
         scenario.lang === "zh"
-          ? `条目 ${marker}：该走廊在 2026 年季度调度复盘中展现出稳定的周转能力与舱位利用率，运营团队通过提前排班、优化冷链装卸窗口以及加强岸电协同，使单箱等待时长明显缩短并保持较高准点表现 ${h}。同时各站点持续跟踪能耗、加班工时与设备维护周期，确保高峰期运力平稳衔接并降低突发延误风险。`
-          : `Entry ${marker}: Operational review across this regional corridor confirmed disciplined vessel turnaround, steady berth utilization, and predictable cold-chain transfer windows throughout the 2026 schedule ${h}. Dispatch teams coordinated early manifest verification, shore-power readiness, crane preventative maintenance, and balanced shift rosters so peak cargo arrivals cleared without backlogs or avoidable overtime expenses.`;
+          ? `条目 ${marker} 核实${fact}；同时该站点在季度调度复盘中展现出稳定的周转能力与舱位利用率，运营团队通过提前排班、优化冷链装卸窗口、加强岸电协同并跟踪设备维护周期，使单箱等待时长明显缩短且高峰期运力衔接平稳。`
+          : `Entry ${marker} confirms ${fact}; operational review further verified disciplined vessel turnaround, steady berth utilization, predictable cold-chain transfer windows, early manifest checks, shore-power readiness, crane preventative maintenance, and balanced shift rosters so peak cargo arrivals cleared without backlogs or avoidable overtime expenses.`;
       sections.push(para);
       sections.push("");
     }
 
-    // 25-row summary table carrying the remaining 25 Citations (total = 100 Citations!)
-    sections.push(
-      scenario.lang === "zh" ? "## 走廊指标汇总表" : "## Corridor Metrics Summary Table",
-    );
+    // 25-row summary table carrying the remaining 25 citable facts (total = 100 Citations after Check!)
+    sections.push(scenario.lang === "zh" ? "## 指标汇总表" : "## Metrics Summary Table");
     sections.push("");
     sections.push(
-      scenario.lang === "zh"
-        ? "| 编号 | 走廊区域 | 核验记录 |"
-        : "| Row | Corridor | Verified Record |",
+      scenario.lang === "zh" ? "| 编号 | 类别 | 核验记录 |" : "| Row | Scope | Verified Record |",
     );
     sections.push("| --- | --- | --- |");
     for (let r = 0; r < 25; r += 1) {
       const idx = 75 + r;
-      const h = handles[idx]?.handle ?? "";
+      const fact = facts[idx]?.text ?? `Metric F4-${String(r + 1).padStart(2, "0")}.`;
       const rowCode = `TBL-${String(r + 1).padStart(2, "0")}`;
       sections.push(
         scenario.lang === "zh"
-          ? `| ${rowCode} | 走廊 ${idx + 1} | 季度运营数据已核验 ${h} |`
-          : `| ${rowCode} | Corridor ${idx + 1} | Quarterly corridor record verified ${h} |`,
+          ? `| ${rowCode} | 区域 | ${fact} |`
+          : `| ${rowCode} | Regional | ${fact} |`,
       );
     }
 
     const reportText = sections.join("\n");
-    const handleMap = new Map(handles.map((h) => [h.handle, h]));
-    writeExpectedManifest(extractExpectedBlocks(reportText, handleMap));
+    writeExpectedManifest(extractExpectedBlocks(reportText, new Map()));
     await streamAndPropose({
       mindId: targetMindId,
       changes: [{ paragraph: "¶0+", text: reportText }],
@@ -866,8 +879,8 @@ async function runTurn(message) {
     await agent.close();
     finish(
       scenario.lang === "zh"
-        ? `已将包含表格与 ${handles.length} 处引用的长报告写入笔记。`
-        : `Wrote the 3,000-word report with a 25-row table and ${handles.length} Citations into the Note.`,
+        ? `已将包含表格与 ${facts.length} 处事实的长报告写入笔记。`
+        : `Wrote the 3,000-word report with a 25-row table and ${facts.length} sourced facts into the Note.`,
     );
     return;
   }
@@ -897,7 +910,6 @@ async function runTurn(message) {
   if (scenario.mode === "propose-existing") {
     const read = await callTool("read_mind", { mindId: targetMindId, named: true });
     let version = read?.version;
-    const handles = scenario.docIds?.length ? await collectHandles(scenario.docIds, 5) : [];
     const resolveParagraph = (c) => {
       if (c.paragraph || !c.matchText) return c.paragraph;
       const line = String(read?.markdown ?? "")
@@ -905,26 +917,18 @@ async function runTurn(message) {
         .find((l) => l.includes(c.matchText));
       return line?.match(/^(¶\d+)/)?.[1] ?? "¶1";
     };
-    const changes = (scenario.changes ?? []).map((c, idx) => {
+    const changes = (scenario.changes ?? []).map((c) => {
       const { matchText: _matchText, ...rest } = c;
       return {
         ...rest,
         paragraph: resolveParagraph(c),
-        ...(typeof c.text === "string"
-          ? {
-              text: c.text.replaceAll(
-                "{{H}}",
-                handles[idx % Math.max(1, handles.length)]?.handle ?? "",
-              ),
-            }
-          : {}),
+        ...(typeof c.text === "string" ? { text: c.text.replaceAll("{{H}}", "") } : {}),
       };
     });
-    const handleMap = new Map(handles.map((h) => [h.handle, h]));
     writeExpectedManifest({
       changes: changes.map((c) => ({
         paragraph: c.paragraph,
-        ...extractExpectedBlocks(c.text ?? "", handleMap),
+        ...extractExpectedBlocks(c.text ?? "", new Map()),
       })),
     });
     let res;
@@ -1041,17 +1045,15 @@ async function runTurn(message) {
 
   // N10: Concurrent run in one of 3 Notes
   if (scenario.mode === "concurrent-note") {
-    const handles = scenario.docIds?.length ? await collectHandles(scenario.docIds, 2) : [];
     markStage(key, "running");
     if (scenario.gated) await waitGate(key, 1);
     const read = await callTool("read_mind", { mindId: targetMindId, named: true });
     const marker = scenario.marker || `NOTE-${key}`;
     const text =
       scenario.lang === "zh"
-        ? `并发写入标记 ${marker}：该段落仅属于当前笔记，引用核验正常 ${handles[0]?.handle ?? ""}。`
-        : `Concurrent write marker ${marker}: This paragraph belongs exclusively to this Note with verified citation ${handles[0]?.handle ?? ""}.`;
-    const handleMap = new Map(handles.map((h) => [h.handle, h]));
-    writeExpectedManifest(extractExpectedBlocks(text, handleMap));
+        ? `并发写入标记 ${marker}：该段落仅属于当前笔记，引用核验正常。`
+        : `Concurrent write marker ${marker}: This paragraph belongs exclusively to this Note with verified citation.`;
+    writeExpectedManifest(extractExpectedBlocks(text, new Map()));
     await streamAndPropose({
       mindId: targetMindId,
       version: read.version,
@@ -1064,45 +1066,35 @@ async function runTurn(message) {
     return;
   }
 
-  // N12: Summarize 10 long Transcripts
+  // N12: Summarize 10 long Transcripts on the files path (cited via Check, #4392)
   if (scenario.mode === "ten-transcripts-summary") {
-    const docIds = scenario.docIds ?? [];
+    const library = readLaidOutLibrary(process.cwd());
+    const findings = [];
+    for (const entry of library) {
+      for (const rawLine of entry.text.split("\n")) {
+        const line = rawLine
+          .trim()
+          .replace(/^\[[^\]]+\]\s*/, "")
+          .replace(/^(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|对方)\s*[:：]\s*/iu, "")
+          .replace(/^<v [^>]+>/, "")
+          .trim();
+        const m = line.match(/(?:Interview (\d+) key finding:|访谈 (\d+) 核心结论：)/);
+        if (!m) continue;
+        findings.push({ num: Number(m[1] ?? m[2]), line });
+        break;
+      }
+    }
+    findings.sort((a, b) => a.num - b.num);
     const lines = [
       scenario.lang === "zh"
         ? "## 十份访谈转写稿综合摘要"
         : "## Summary Across Ten Interview Transcripts",
       "",
+      ...findings.map((f) => `- ${f.line}`),
     ];
-    const handleMap = new Map();
-    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
-    for (let i = 0; i < docIds.length; i += 1) {
-      const read = await callTool("read_passages", { documentId: docIds[i], cited: true });
-      const passages = Array.isArray(read?.passages) ? read.passages : [];
-      let handle = "";
-      for (const p of passages) {
-        for (const l of String(p.text ?? "").split("\n")) {
-          const matches = [...l.matchAll(handleRe)];
-          if (matches.length > 0) {
-            const m = matches[0];
-            handle = m[0];
-            const start = (m.index ?? 0) + handle.length;
-            const end = matches.length > 1 ? (matches[1].index ?? l.length) : l.length;
-            const quote = l.slice(start, end).replace(/\s+/g, " ").trim();
-            handleMap.set(handle, { handle, docId: docIds[i], quote });
-            break;
-          }
-        }
-        if (handle) break;
-      }
-      lines.push(
-        scenario.lang === "zh"
-          ? `- 访谈 ${i + 1} 要点：泊位 ${i + 1} 早高峰延误及通道扩容建议已核实 ${handle}。`
-          : `- Interview ${i + 1} takeaway: Berth ${i + 1} morning delay and lane expansion recommendation verified ${handle}.`,
-      );
-    }
     const read = await callTool("read_mind", { mindId: targetMindId, named: true });
     const summaryText = lines.join("\n");
-    writeExpectedManifest(extractExpectedBlocks(summaryText, handleMap));
+    writeExpectedManifest(extractExpectedBlocks(summaryText, new Map()));
     await streamAndPropose({
       mindId: targetMindId,
       version: read.version,
@@ -1252,40 +1244,7 @@ async function runTurn(message) {
       return;
     }
 
-    let handle = "";
-    if (file) {
-      handle = (matchedBody.match(/\[kept:[^\]]*\]/g) ?? []).join("");
-    } else if (newQuote) {
-      const found = await callTool("search", { query: newQuote, cited: true });
-      const passages = Array.isArray(found?.passages) ? found.passages : [];
-      const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
-      // A handle can fall inside the quote where the passage splits at an abbreviation (#4637).
-      const quoteAt = (text) =>
-        text.includes(newQuote) ? text.indexOf(newQuote) : text.indexOf(newQuote.slice(-20));
-      for (const p of passages) {
-        const text = String(p.text ?? "");
-        if (quoteAt(text) !== -1) {
-          const before = text.slice(0, quoteAt(text));
-          const allBefore = before.match(handleRe);
-          handle = allBefore?.at(-1) ?? "";
-          if (handle) break;
-        }
-      }
-      if (!handle && passages[0]) {
-        const readDoc = await callTool("read_passages", {
-          documentId: passages[0].documentId,
-          cited: true,
-        });
-        for (const p of readDoc?.passages ?? []) {
-          const text = String(p.text ?? "");
-          if (quoteAt(text) !== -1) {
-            const before = text.slice(0, quoteAt(text));
-            handle = before.match(handleRe)?.at(-1) ?? "";
-            if (handle) break;
-          }
-        }
-      }
-    }
+    const handle = file ? (matchedBody.match(/\[kept:[^\]]*\]/g) ?? []).join("") : "";
 
     if (
       updateMode === "delete" ||

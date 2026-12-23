@@ -9,7 +9,7 @@ export const messages = {
   "agents.note.nothingToUndo":
     "Nothing of {name}’s change to “{mind}” is left to undo: what it changed was deleted since.",
   "agents.note.undoGone":
-    "This change can’t be undone any more. The note’s History has its version from before it.",
+    "This change can’t be undone any more. The version from before it is in the note’s Versions.",
   // An outside agent writes a new note (#3306).
   "agents.note.writtenBy": "Written by {name}, {when}",
   // A note an outside agent wrote or changed, said where the Library's work shows (#3371).

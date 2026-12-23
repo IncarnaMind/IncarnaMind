@@ -14,10 +14,12 @@ import { xlsxPackage } from "../helpers/office";
 const cell = (ref: string, value: string) =>
   `<c r="${ref}" t="inlineStr"><is><t>${value}</t></is></c>`;
 
+const readCheckDoc = vi.hoisted(() => vi.fn(async () => null));
 vi.mock("../../src/renderer/src/core", () => ({
   core: {
     on: () => () => undefined,
     readDocumentText: async () => ({ contentHash: "h1", pages: [] }),
+    readCheckDoc,
     listApprovalRequests: async () => [],
     annotationCounts: async () => ({}),
     listAnnotations: async () => [],
@@ -45,6 +47,10 @@ async function renderCapture(
   });
   Object.defineProperty(win.HTMLElement.prototype, "clientHeight", {
     value: 600,
+    configurable: true,
+  });
+  Object.defineProperty(win.HTMLElement.prototype, "scrollIntoView", {
+    value: () => undefined,
     configurable: true,
   });
   class StubResizeObserver {
@@ -95,6 +101,7 @@ async function renderCapture(
     await act(() => root.unmount());
     container.remove();
   };
+  readCheckDoc.mockClear();
   const view = createElement(SheetView, { document: doc, target });
   await act(async () => {
     root.render(
@@ -121,6 +128,8 @@ async function renderCapture(
       ),
     );
   });
+  // The picture of a cited sheet holds none of its check's marks (#4972).
+  if (area) expect(readCheckDoc).not.toHaveBeenCalled();
   for (let i = 0; i < 100 && !failure; i++) {
     if (area ? areaGetter !== null : container.querySelector("table") !== null) break;
     await act(async () => {
@@ -250,7 +259,7 @@ describe("SheetView real DOM capture regressions (#3963)", () => {
       ],
       parts: [{ name: "xl/drawings/drawing1.xml", data: drawingXml }],
     });
-    const interactive = await renderCapture(bytes, null, "148");
+    const interactive = await renderCapture(bytes, null, "100");
     expect(interactive.root.querySelectorAll('[data-testid="viewer-sheet-shape"]')).toHaveLength(1);
     await cleanup?.();
     cleanup = null;

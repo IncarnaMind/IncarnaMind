@@ -13,6 +13,7 @@ import { currentTabOf } from "./layoutSlice";
 import { showCitedInTranscript } from "./meetingSheet";
 import { closeOldConversationIf, useOldConversationSheet } from "./oldConversationSheet";
 import { type AppState, useAppStore, type ViewerTarget } from "./store";
+import { type CheckedLine, lineOpenedFor, sourceOpened } from "./viewer/openedForLine";
 
 /** Whether opening the cited place washes the quote: it is there, unless the check could not find it. */
 export const quoteSaysSo = (check: CitationCheck) =>
@@ -62,6 +63,8 @@ export function openCited(
     currentVersion?: boolean;
     /** Opened from a Note-conversation reply: raise the meeting's own Transcript sheet when citing it. */
     inReply?: boolean;
+    /** The line of a checked file it is opened for (#5002). */
+    line?: CheckedLine | null;
   },
 ): void {
   const target = {
@@ -96,6 +99,7 @@ export function openCited(
     : previous && sourceIsUsable(previous, useAppStore.getState())
       ? { ...previous, documentId: citation.documentId }
       : null;
+  sourceOpened(target.documentId, how.line ?? null, target.quote ?? null);
   const openSheetId = useOldConversationSheet.getState().openId;
   const opened = useAppStore.getState().openDocument(target, {
     as: "citation",
@@ -209,6 +213,7 @@ export function openCurrentVersionOf(target: ViewerTarget): Promise<void> {
       withQuote: true,
       ...(cited.number !== undefined && { number: cited.number }),
       label: cited.label ?? null,
+      line: lineOpenedFor(target),
     },
   );
 }

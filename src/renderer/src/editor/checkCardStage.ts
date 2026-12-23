@@ -2,6 +2,7 @@ import type { MindCheckRun } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import { formatDateTime } from "../../../shared/dates";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
+import { CHECK_READS } from "../../../shared/mindCheck";
 import type { NoteState } from "../noteState";
 import { type CheckRow, checkRows, healthSummary, type NoteHealth } from "./healthCounts";
 
@@ -17,6 +18,7 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
 export type CardStage =
   | { kind: "checking"; words: string | null; done: number; total: number }
   | { kind: "not-checked"; sentences: number; inRow: boolean }
+  | { kind: "partly-checked"; at: string | null; edited: number; sentences: number }
   | { kind: "done"; at: string | null }
   | { kind: "clean"; at: string | null; sentences: number };
 
@@ -36,6 +38,14 @@ export const wholeCheckStands = (
   health.unexamined.length === 0 &&
   health.unchecked.length === 0;
 
+const newestCheckAt = (health: Pick<NoteHealth, "checkedAt" | "lastCheckedAt">): string | null => {
+  const a = health.checkedAt;
+  const b = health.lastCheckedAt ?? null;
+  if (a === null) return b;
+  if (b === null) return a;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+};
+
 export function cardStageOf({
   progress,
   state,
@@ -54,12 +64,22 @@ export function cardStageOf({
   if (progress) return { kind: "checking", ...progress };
   if (health.checking.length > 0) return { kind: "checking", words: null, done: 0, total: 0 };
   if (state === null) return null;
-  if ((!wholeCheck || problem) && state.notChecked > 0) {
-    const inRow = checkRows(health).some(({ row }) => row !== "toCheck");
-    return { kind: "not-checked", sentences: state.notChecked, inRow };
+  const waiting = new Set(checkRows(health).find((each) => each.row === "toCheck")?.places ?? []);
+  if ((!wholeCheck || problem) && waiting.size > 0) {
+    const hadCheckAt = newestCheckAt(health);
+    const editedWaiting = new Set(health.edited.filter((pos) => waiting.has(pos))).size;
+    if (hadCheckAt !== null || editedWaiting > 0) {
+      return {
+        kind: "partly-checked",
+        at: hadCheckAt,
+        edited: editedWaiting,
+        sentences: waiting.size,
+      };
+    }
+    return { kind: "not-checked", sentences: waiting.size, inRow: false };
   }
-  // When the newest check ended, as Home and the Saved line say it.
-  const at = health.checkedAt;
+  // Newest check time across standing and edited sentences (#4863).
+  const at = newestCheckAt(health);
   return allSupported(health, state, problem)
     ? { kind: "clean", at, sentences: health.supported }
     : { kind: "done", at };
@@ -77,6 +97,7 @@ function allSupported(health: NoteHealth, state: NoteState, problem: boolean): b
   });
   return (
     summary?.kind === "all" &&
+    state.look === 0 &&
     state.unread === 0 &&
     health.kept.length === 0 &&
     health.keptCharts.length === 0 &&
@@ -84,24 +105,59 @@ function allSupported(health: NoteHealth, state: NoteState, problem: boolean): b
   );
 }
 
+/** Whether the last check read less of a Note than a check does now (#5003). */
+export const readLess = (run: MindCheckRun | null): boolean => run?.reads !== CHECK_READS;
+
 /**
  * Whether the card shows a row at this stage: never one its head, its line or its foot already
- * counts — the sentences being checked or waiting, or every one supported.
+ * counts — the sentences being checked or waiting, or every one supported. `rest`: the foot offers
+ * to check the rest, uncounted.
  */
-export function rowShownAt(stage: CardStage | null, row: CheckRow): boolean {
+export function rowShownAt(stage: CardStage | null, row: CheckRow, rest = false): boolean {
   switch (stage?.kind) {
     case "checking":
       return row !== "checking" && row !== "toCheck";
     case "not-checked":
       return row !== "toCheck" || stage.inRow;
+    case "partly-checked":
+      return row !== "toCheck" || stage.edited === 0 || stage.edited < stage.sentences;
     case "done":
-      return row !== "toCheck";
+      return row !== "toCheck" || rest;
     case "clean":
       return row !== "supported";
     default:
       return true;
   }
 }
+
+/** The sentences a press on Check asks about where some are out of date; 0 where none is. */
+export const askedAgain = (state: Pick<NoteState, "notChecked" | "outdated"> | null): number =>
+  state?.outdated ? state.notChecked + state.outdated.look + (state.outdated.cited ?? 0) : 0;
+
+/**
+ * What the card's quiet press offers: the new and edited sentences by their number once the check
+ * is done, 0 for Check again, or the rest: what a check left, where the button says what it found
+ * and so isn't the Check itself, or what one that read less may never have seen (#5003). With
+ * something out of date it is always counted, as All counts it; nothing beside a button that asks
+ * those itself, since Check again would ask everything.
+ */
+export function checkAgainOffer(
+  stage: CardStage | null,
+  buttonChecks: boolean,
+  notChecked: number,
+  run: MindCheckRun | null,
+  again = 0,
+): number | "rest" | { again: number } | null {
+  if (again > 0 && stage !== null && stage.kind !== "checking")
+    return buttonChecks ? null : { again };
+  if (stage?.kind === "done" || stage?.kind === "clean")
+    return notChecked > 0 && readLess(run) ? "rest" : notChecked;
+  return stage?.kind === "partly-checked" && !buttonChecks ? "rest" : null;
+}
+
+/** Whether only sentences edited since the check wait: it read them all, and says Checked. */
+export const onlyEdited = (stage: Extract<CardStage, { kind: "partly-checked" }>): boolean =>
+  stage.edited > 0 && stage.edited === stage.sentences;
 
 /** The head's words, and what stands at its right end: how far a run has got, or when it ended. */
 export function cardHeadWords(
@@ -124,6 +180,11 @@ export function cardHeadWords(
         : { words: stage.words ?? t("checkButton.checking.uncounted"), aside: null };
     case "not-checked":
       return { words: t("checks.head.notChecked"), aside: null };
+    case "partly-checked":
+      return {
+        words: t(onlyEdited(stage) ? "health.state.checked.noTime" : "checks.head.partly"),
+        aside: when(stage.at),
+      };
     case "done":
       return { words: t("checks.head.done"), aside: when(stage.at) };
     case "clean":

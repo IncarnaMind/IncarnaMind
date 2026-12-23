@@ -13,23 +13,13 @@ import {
   useState,
 } from "react";
 import type { Document } from "../../../core/api";
-import { extractCsv } from "../../../core/documents/formats/csv";
-import {
-  type Cell,
-  gridUnits,
-  headerRow,
-  MAX_ROWS,
-  type Sheet,
-  type Workbook,
-} from "../../../core/documents/formats/grid";
-import { shortDatePattern } from "../../../core/documents/formats/numberDisplay";
-import {
-  cellIndex,
-  type SheetLayout,
-  type WorkbookLayout,
-} from "../../../core/documents/formats/sheetLayout";
-import { noSheetRead, readWorkbook } from "../../../core/documents/formats/xlsx";
-import type { CellStyle, FontStyle } from "../../../core/documents/formats/xlsxStyles";
+import { type Cell, headerRow, MAX_ROWS, type Sheet } from "../../../core/documents/formats/grid";
+import type {
+  ChartReadResult,
+  ChartSourceRange,
+} from "../../../core/documents/formats/officeChart";
+import { cellIndex, type WorkbookLayout } from "../../../core/documents/formats/sheetLayout";
+import type { CellStyle } from "../../../core/documents/formats/xlsxStyles";
 import type { PageArea } from "../../../shared/citedPage";
 import { anchorsCovered, quoteInUnits } from "../../../shared/locations";
 import { columnName, parseCellRef, type TextUnit } from "../../../shared/units";
@@ -43,7 +33,6 @@ import { useAppStore, type ViewerTarget } from "../store";
 import { CitedAreaContext, useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { DamagedSheetsNotice } from "./DamagedSheetsNotice";
-import { sha256Hex } from "./documentBytes";
 import { FileStates } from "./FileStates";
 import { CitationMark, MARK_HEIGHT, quoteMarkOf, quoteTone, useMarkMeasure } from "./quoteMark";
 import {
@@ -57,9 +46,17 @@ import {
 } from "./quoteSteps";
 import { citeRangeAction, SheetSelectionMenu } from "./SelectionMenu";
 import { CellText } from "./SheetCellText";
-import { CaptureRowGap, Drawing, SheetColGroup, SheetTableHead, Spacer } from "./SheetGridParts";
+import { SheetChartSheet } from "./SheetChartSheet";
+import {
+  CaptureRowGap,
+  SheetColGroup,
+  SheetDrawingsLayer,
+  SheetTableHead,
+  Spacer,
+} from "./SheetGridParts";
+import { SheetTabs } from "./SheetTabs";
 import { addRangeToNote, askAboutRange, copyRange } from "./selectionActions";
-import { autoFitUnstatedColumns, csvWidths, fullFont } from "./sheetAutoFit";
+import { fullFont } from "./sheetAutoFit";
 import {
   CAPTURE_GAP_WIDTH,
   captureSpills,
@@ -69,6 +66,17 @@ import {
   SHEET_HEADER_HEIGHT,
   SHEET_ROW_HEADER_WIDTH,
 } from "./sheetCaptureSlice";
+import { type CellPlace, cellBox, cellCheckLook } from "./sheetCells";
+import {
+  CellCheckIcon,
+  closeCellCard,
+  openCellCard,
+  type SheetCheck,
+  SheetClaim,
+  useAskedCell,
+  useOpenCell,
+  useSheetCheck,
+} from "./sheetCheck";
 import { useSheetFind } from "./sheetFind";
 import {
   Axis,
@@ -76,19 +84,31 @@ import {
   borderWidth,
   cellEdges,
   cellsInView,
-  type Edge,
-  fontCss,
-  rowHeightFor,
   scrollToShow,
 } from "./sheetGeometry";
+import {
+  canvasFont,
+  type LoadedSheetFile,
+  measureSheetText as measure,
+  readCsvFile,
+  readXlsxFile,
+} from "./sheetLoader";
 import { type MarkPlace, markGutter, placeSheetMark, scrollAcross } from "./sheetMark";
 import type { SheetMatch } from "./sheetMatches";
+import {
+  buildModel,
+  CELL_PADDING,
+  edgeCss,
+  MAX_COLUMNS,
+  type Merge,
+  styleIndexAt,
+} from "./sheetModel";
 import { cellsOn, withRowNames } from "./sheetRowNames";
 import { isInRange, rangeBetween, rangeParts, rangeSize, rangeTable } from "./sheetSelection";
 import { useDocumentFile } from "./useDocumentFile";
+import { useSheetCharts, workedCellMapOf } from "./useSheetCharts";
 import { ViewerHeader } from "./ViewerHeader";
 import "./officeFonts.css";
-import { officeFontName } from "./officeFontNames";
 import { useWorkedValues, WorkedValuesNotice } from "./WorkedValues";
 
 /** The header row's height and the row numbers' width, in CSS pixels; rows and columns drawn past the view. */
@@ -96,63 +116,22 @@ const HEADER_HEIGHT = SHEET_HEADER_HEIGHT;
 const ROW_HEADER_WIDTH = SHEET_ROW_HEADER_WIDTH;
 const OVERSCAN = 12;
 const COLUMN_OVERSCAN = 4;
-/** The most columns drawn. */
-const MAX_COLUMNS = 256;
 /** A worked-out value that reads as a number or date, which Excel aligns right. */
 const NUMBER_LIKE = /^[^\p{L}]*\d[^\p{L}]*$/u;
 const NONE_WORKED: ReadonlyMap<number, string> = new Map();
-/** A CSV's default row height. */
-const CSV_ROW_HEIGHT = 24;
-/** The space a cell keeps between its text and its edges, as Excel does. */
-const CELL_PADDING = 3;
 /** One indent level, in CSS pixels. */
 const INDENT = 9;
-
-interface Loaded {
-  workbook: Workbook;
-  units: TextUnit[];
-  /** SHA-256 of the bytes read into `workbook` (for xlsx); binds worked values to what is drawn (#3963). */
-  bytesHash?: string;
-}
-
-const readXlsx = async (bytes: Uint8Array, readHiddenSheets: boolean): Promise<Loaded> => {
-  const [workbook, bytesHash] = await Promise.all([
-    readWorkbook(
-      bytes,
-      undefined,
-      { shortDate: shortDatePattern(navigator.language) },
-      readHiddenSheets,
-    ),
-    sha256Hex(bytes),
-  ]);
-  if (workbook.unreadable.length > 0) {
-    console.warn("viewer.xlsx.partsNotRead", workbook.unreadable.join(", "));
-  }
-  // As the Library reads it: no sheet read whole is a damaged file, not an empty one (#3963).
-  if (noSheetRead(workbook)) throw new Error("No sheet of the workbook could be read whole.");
-  // The workbook's fonts, loaded before text is measured to fit rows and spill over cells.
-  const fonts = new Set(
-    (workbook.layout?.styles ?? [])
-      .slice(0, 64)
-      .map((style) => canvasFont(fullFont(style, workbook.layout ?? null), 11)),
-  );
-  await Promise.allSettled([...fonts].map((font) => globalThis.document.fonts.load(font)));
-  return { workbook, units: gridUnits(workbook.sheets, true), bytesHash };
-};
-
-const readCsv = (bytes: Uint8Array, textEncoding: string | null, documentId: string): Loaded =>
-  extractCsv(bytes, undefined, textEncoding, documentId);
 
 /**
  * An Excel workbook or a CSV file (ADR-0011): its sheets as Excel shows them,
  * read with the code that indexed them, with sheet tabs at the bottom as in
  * Excel. A workbook keeps its own look: fonts, fills, borders, alignment,
  * number formats, column widths and row heights, hidden rows and columns,
- * frozen panes, gridlines, notes, and its pictures (a chart is a labelled
- * placeholder). A CSV, which has no look, is a plain grid with its columns
- * fitted to their values. Opened at a Citation, it shows the cited rows'
- * sheet, washes the cells the quote covers, scrolls them into view and sets
- * the Citation's mark beside them. Only the rows and columns in view are drawn.
+ * frozen panes, gridlines, notes, pictures and charts. A CSV, which has no look,
+ * is a plain grid with its columns fitted to their values. Opened at a Citation,
+ * it shows the cited rows' sheet, washes the cells the quote covers, scrolls
+ * them into view and sets the Citation's mark beside them. Only the rows and
+ * columns in view are drawn.
  */
 export function SheetView({ document, target }: { document: Document; target: ViewerTarget }) {
   const { loaded, reload } = useDocumentFile(
@@ -160,8 +139,8 @@ export function SheetView({ document, target }: { document: Document; target: Vi
     // A workbook read with its hidden sheets or a CSV with another recorded encoding looks different at the same content hash (#740, #4032).
     `${document.contentHash}:${document.readHiddenSheets ? "hidden" : "visible"}:${document.textEncoding ?? ""}`,
     document.kind === "csv"
-      ? (bytes) => readCsv(bytes, document.textEncoding, document.id)
-      : (bytes) => readXlsx(bytes, document.readHiddenSheets),
+      ? (bytes) => readCsvFile(bytes, document.textEncoding, document.id)
+      : (bytes) => readXlsxFile(bytes, document.readHiddenSheets),
   );
   return (
     <FileStates
@@ -208,6 +187,10 @@ interface ScrollRequest {
   sheet: string;
   /** Only if they are out of view, as Find brings a match into view. */
   soft?: boolean;
+  /** Also select this range in the grid (e.g. from an unsupported chart's source button, #2079). */
+  select?: boolean;
+  /** The focus stays where it is: the check card opening there takes it. */
+  unfocused?: boolean;
   top: number;
   bottom: number;
   left: number;
@@ -220,7 +203,7 @@ function Sheets({
   document,
   target,
 }: {
-  loaded: Loaded;
+  loaded: LoadedSheetFile;
   document: Document;
   target: ViewerTarget;
 }) {
@@ -308,6 +291,28 @@ function Sheets({
   ]);
 
   const sheet = sheets[active];
+  const workedAll = useMemo(() => workedCellMapOf(worked), [worked]);
+  const charts = useSheetCharts(
+    loaded.bytes,
+    workbook,
+    sheet?.layout?.drawings,
+    workedAll,
+    worked === null,
+  );
+  const isChartSheet = Boolean(
+    sheet &&
+      sheet.cells.length === 0 &&
+      sheet.layout?.drawings.some((drawing) => drawing.relAnchor !== undefined),
+  );
+  const selectChartSource = useCallback(
+    (source: ChartSourceRange) => {
+      const index = sheets.findIndex((each) => each.name === source.sheet);
+      if (index < 0) return;
+      setActive(index);
+      setScrollTo({ ...source, select: true, request: Date.now() });
+    },
+    [sheets],
+  );
   // A sheet's own header row, among its first ten: the range's chip and table bring it along (#118).
   const headerRows = useMemo(() => {
     const rows = new Map<string, number | null>();
@@ -412,6 +417,27 @@ function Sheets({
     [sheets],
   );
   const find = useSheetFind({ sheets, active, box, show: showMatch });
+  const check = useSheetCheck(document, bytesHash);
+  const showCell = useCallback(
+    ({ sheet: name, row, column }: CellPlace) => {
+      const index = sheets.findIndex((each) => each.name === name);
+      if (index < 0) return;
+      setActive(index);
+      setScrollTo({
+        sheet: name,
+        soft: true,
+        select: true,
+        unfocused: true,
+        top: row,
+        bottom: row,
+        left: column,
+        right: column,
+        request: -1,
+      });
+    },
+    [sheets],
+  );
+  useAskedCell(check, showCell);
 
   return (
     <QuoteStepContext.Provider value={step}>
@@ -424,7 +450,14 @@ function Sheets({
         className="viewer-sheet relative flex min-h-0 flex-1 flex-col"
       >
         {find.bar}
-        {sheet && hasContent ? (
+        {sheet && isChartSheet ? (
+          <SheetChartSheet
+            drawings={sheet.layout?.drawings}
+            charts={charts}
+            t={t}
+            onSelectSource={selectChartSource}
+          />
+        ) : sheet && hasContent ? (
           <Grid
             key={active}
             sheet={sheet}
@@ -437,6 +470,9 @@ function Sheets({
             mark={found?.sheet === sheet.name ? mark : null}
             scrollTo={scrollTo?.sheet === sheet.name ? scrollTo : null}
             worked={worked && (worked.get(sheet.name)?.cells ?? NONE_WORKED)}
+            charts={charts}
+            onSelectSource={selectChartSource}
+            check={check}
           />
         ) : (
           <ProblemLine
@@ -466,221 +502,10 @@ function Sheets({
         )}
         <DamagedSheetsNotice names={workbook.damagedSheets ?? []} />
         <WorkedValuesNotice worked={sheet ? worked?.get(sheet.name) : undefined} />
-        <div
-          role="tablist"
-          aria-label={t("viewer.sheet.tabs")}
-          data-testid="viewer-sheet-tabs"
-          className="viewer-sheet-tabs"
-        >
-          {sheets.map((each, index) => (
-            <button
-              key={each.name || index}
-              type="button"
-              role="tab"
-              aria-selected={index === active}
-              data-testid="viewer-sheet-tab"
-              onClick={() => setActive(index)}
-              className="viewer-sheet-tab"
-              data-hidden={each.hidden}
-              title={each.hidden ? t("viewer.sheet.hidden") : undefined}
-              style={
-                each.layout?.tabColor
-                  ? ({ "--sheet-tab-color": each.layout.tabColor } as CSSProperties)
-                  : undefined
-              }
-            >
-              {each.name || name || t("viewer.sheet.csv")}
-            </button>
-          ))}
-        </div>
+        <SheetTabs sheets={sheets} active={active} fileName={name} onPick={setActive} />
       </div>
     </QuoteStepContext.Provider>
   );
-}
-
-/* Measuring text, for a CSV's column widths, text that spills into the next cells, and "####". */
-
-let measuring: CanvasRenderingContext2D | null = null;
-
-/** A font as the canvas takes it: concrete families, as `var()` means nothing there. */
-function canvasFont(font: FontStyle, fallbackPoints: number): string {
-  const size = ((font.size ?? fallbackPoints) * 4) / 3;
-  const family = font.name ? `"${officeFontName(font.name).replace(/["\\]/g, "")}", ` : "";
-  return `${font.italic ? "italic " : ""}${font.bold ? 700 : 400} ${size}px ${family}system-ui, sans-serif`;
-}
-
-function measure(text: string, font: string): number {
-  if (!measuring) measuring = globalThis.document.createElement("canvas").getContext("2d");
-  if (!measuring) return text.length * 7;
-  measuring.font = font;
-  return measuring.measureText(text).width;
-}
-
-/** How many lines text wraps to in `width` pixels, breaking at spaces as Excel does. */
-function wrappedLines(text: string, font: string, width: number): number {
-  let lines = 0;
-  for (const paragraph of text.split("\n")) {
-    lines++;
-    let line = 0;
-    for (const word of paragraph.split(/(?<=\s)/)) {
-      const size = measure(word, font);
-      if (line > 0 && line + measure(word.trimEnd(), font) > width) {
-        lines++;
-        line = size;
-      } else line += size;
-    }
-  }
-  return Math.max(1, lines);
-}
-
-/** What the grid draws for a sheet: its cells, styles, sizes and merges, worked out once. */
-interface Model {
-  cells: Map<number, Cell>;
-  look: SheetLayout | null;
-  book: WorkbookLayout | null;
-  /** The style of each cell format, as CSS, by index. */
-  css: CSSProperties[];
-  /** A merged range by each cell it covers. */
-  merges: Map<number, Merge>;
-  rowSizes: Map<number, number>;
-  columnSizes: Map<number, number>;
-  defaultRow: number;
-  defaultColumn: number;
-  /** The rows and columns there is something in. */
-  usedRows: number;
-  usedColumns: number;
-  frozen: { rows: number; columns: number };
-  gridlines: boolean;
-  /** The default font's size, in points. */
-  points: number;
-  /** Cells' text widths as measured, by `cellIndex`. */
-  widths: Map<number, number>;
-}
-
-interface Merge {
-  top: number;
-  left: number;
-  bottom: number;
-  right: number;
-}
-
-function buildModel(sheet: Sheet, book: WorkbookLayout | null): Model {
-  const look = sheet.layout ?? null;
-  const cells = new Map(sheet.cells.map((cell) => [cellIndex(cell.row, cell.column), cell]));
-  const merges = new Map<number, Merge>();
-  for (const range of sheet.merges) {
-    const [start, end] = range.split(":");
-    const a = parseCellRef(start ?? "");
-    const b = parseCellRef(end ?? start ?? "");
-    if (!a || !b) continue;
-    const merge = { top: a.row, left: a.column, bottom: b.row, right: b.column };
-    // Huge merges are rare; the cells past the drawn columns don't matter.
-    for (let row = merge.top; row <= Math.min(merge.bottom, merge.top + 5000); row++) {
-      for (let column = merge.left; column <= Math.min(merge.right, MAX_COLUMNS); column++) {
-        merges.set(cellIndex(row, column), merge);
-      }
-    }
-  }
-  const css = (book?.styles ?? []).map((style): CSSProperties => {
-    const result: CSSProperties = { ...fontCss(fullFont(style, book)) };
-    if (style.fill) result.background = style.fill;
-    return result;
-  });
-  const rowSizes = new Map<number, number>();
-  const columnSizes = new Map<number, number>();
-  const defaultFont = fullFont(undefined, book);
-  const points = defaultFont.size ?? 11;
-  if (look) {
-    for (const [column, each] of look.columns) {
-      if (each.hidden) columnSizes.set(column, 0);
-      else if (each.width !== undefined) columnSizes.set(column, each.width);
-    }
-    autoFitUnstatedColumns({
-      sheet,
-      look,
-      book,
-      cells,
-      columnSizes,
-      merges,
-      maxColumns: MAX_COLUMNS,
-      cellPadding: CELL_PADDING,
-      defaultPoints: points,
-      cellIndex,
-      canvasFont,
-      measure,
-    });
-    // Rows the file gives no height grow, as Excel's do, to a larger font or wrapped text.
-    const grown = new Map<number, number>();
-    for (const [at, index] of look.styles) {
-      const style = book?.styles[index];
-      if (!style) continue;
-      const row = Math.floor(at / 16_384);
-      const column = at % 16_384;
-      if (look.rows.get(row)?.height !== undefined) continue;
-      const font = fullFont(style, book);
-      let lines = 1;
-      const cell = cells.get(at);
-      if (style.wrap && cell) {
-        const width = (columnSizes.get(column) ?? look.defaultColumnWidth) - 2 * CELL_PADDING;
-        const text = look.shown.get(at)?.text ?? cell.value;
-        lines = wrappedLines(text, canvasFont(font, points), Math.max(1, width));
-      }
-      const height = rowHeightFor(font.size ?? points, lines);
-      if (height > (grown.get(row) ?? look.defaultRowHeight)) grown.set(row, height);
-    }
-    for (const [row, height] of grown) rowSizes.set(row, height);
-    for (const [row, each] of look.rows) {
-      if (each.hidden) rowSizes.set(row, 0);
-      else if (each.height !== undefined) rowSizes.set(row, each.height);
-    }
-  } else {
-    for (const [column, width] of csvWidths(sheet, MAX_COLUMNS, measure))
-      columnSizes.set(column, width);
-  }
-  const frozen = look?.frozen ?? { rows: 0, columns: 0 };
-  return {
-    cells,
-    look,
-    book,
-    css,
-    merges,
-    rowSizes,
-    columnSizes,
-    defaultRow: look?.defaultRowHeight ?? CSV_ROW_HEIGHT,
-    defaultColumn: look?.defaultColumnWidth ?? 96,
-    usedRows: Math.max(sheet.rowCount, look?.extent.rows ?? 0, frozen.rows, 1),
-    usedColumns: Math.min(
-      MAX_COLUMNS,
-      Math.max(sheet.columnCount, look?.extent.columns ?? 0, frozen.columns, 1),
-    ),
-    frozen,
-    gridlines: look?.showGridLines ?? true,
-    points,
-    widths: new Map(),
-  };
-}
-
-/** The style index of a cell: its own, else its row's, else its column's. */
-function styleIndexAt(model: Model, row: number, column: number): number {
-  const look = model.look;
-  if (!look) return 0;
-  return (
-    look.styles.get(cellIndex(row, column)) ??
-    (model.cells.has(cellIndex(row, column))
-      ? 0
-      : (look.rows.get(row)?.style ?? look.columns.get(column)?.style ?? 0))
-  );
-}
-
-/** An edge as a CSS border, or the gridline as an inset shadow. */
-function edgeCss(edge: Edge, side: "right" | "bottom", css: CSSProperties, shadows: string[]) {
-  if (edge === "grid") {
-    shadows.push(
-      side === "right" ? "inset -1px 0 0 var(--grid-line)" : "inset 0 -1px 0 var(--grid-line)",
-    );
-  } else if (edge) {
-    css[side === "right" ? "borderRight" : "borderBottom"] = borderCss(edge);
-  }
 }
 
 function Grid({
@@ -694,6 +519,9 @@ function Grid({
   mark,
   scrollTo,
   worked,
+  charts,
+  onSelectSource,
+  check,
 }: {
   sheet: Sheet;
   doc: Document;
@@ -707,8 +535,13 @@ function Grid({
   scrollTo: ScrollRequest | null;
   /** The values worked out for formulas the file saved no result for, by `cellIndex`; null while read. */
   worked: ReadonlyMap<number, string> | null;
+  charts: ReadonlyMap<string, ChartReadResult>;
+  onSelectSource: (source: ChartSourceRange) => void;
+  check: SheetCheck | null;
 }) {
   const t = useT();
+  const checkMarks = check?.marks.get(sheet.name);
+  const openCell = useOpenCell(check, sheet.name);
   const step = useContext(QuoteStepContext);
   const scroller = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
@@ -720,6 +553,7 @@ function Grid({
   } | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<VirtualElement | null>(null);
   const keys = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef(false);
   const { measured, onSize: measuredMark } = useMarkMeasure(mark);
   const gutter = measured ? markGutter(measured, view.width - ROW_HEADER_WIDTH) : 0;
   /** The scroll asked for last: an opening's, or a step's to a quote in rows not drawn. */
@@ -772,6 +606,10 @@ function Grid({
     [doc, activeRange, activeTable, activeParts],
   );
   const activeSize = activeRange ? rangeSize(activeRange, t).text : "";
+  const pickedCheck =
+    pick && pick.anchor.row === pick.focus.row && pick.anchor.column === pick.focus.column
+      ? checkMarks?.get(cellIndex(pick.focus.row, pick.focus.column))
+      : undefined;
   const pickRef = useRef(pick);
   pickRef.current = pick;
   const citationPick = usePickIn(doc.id);
@@ -892,6 +730,14 @@ function Grid({
     if (view.height !== element.clientHeight || view.width !== element.clientWidth) return;
     if (mark && !measured) return;
     applied.current = scrollTo;
+    if (scrollTo.select) {
+      setPick({
+        anchor: { row: scrollTo.top, column: scrollTo.left },
+        focus: { row: scrollTo.bottom, column: scrollTo.right },
+      });
+      setMenuAnchor(null);
+      pendingFocus.current = !scrollTo.unfocused;
+    }
     const frozenHeight = rows.start(model.frozen.rows + 1);
     const body = element.clientHeight - HEADER_HEIGHT - frozenHeight;
     const headers = { height: HEADER_HEIGHT, width: ROW_HEADER_WIDTH };
@@ -914,6 +760,7 @@ function Grid({
       gutter,
     );
     updateView();
+    if (scrollTo.select && !scrollTo.unfocused) keys.current?.focus({ preventScroll: true });
   }, [
     scrollTo,
     updateView,
@@ -927,6 +774,13 @@ function Grid({
     gutter,
     capturing,
   ]);
+  useEffect(() => {
+    if (pendingFocus.current) {
+      pendingFocus.current = false;
+      if (window.document.activeElement !== keys.current)
+        keys.current?.focus({ preventScroll: true });
+    }
+  });
 
   /** The cell under a pointer or an event's target, if it is one of the grid's. */
   const cellAt = useCallback((target: EventTarget | null) => {
@@ -959,6 +813,12 @@ function Grid({
     if (place) setMenuAnchor({ getBoundingClientRect: () => place });
   }, []);
   // The range stays drawn after the mouse comes up; its menu opens when the drag was one, or with Shift.
+  const focusGrid = useCallback(() => keys.current?.focus({ preventScroll: true }), []);
+  const hiddenBy = useCallback(
+    ({ row, column }: { row: number; column: number }) =>
+      rows.size(row) === 0 ? "row" : columns.size(column) === 0 ? "column" : null,
+    [rows, columns],
+  );
   const [dragging, setDragging] = useState(false);
   const dragMoved = useRef(false);
   const pickedWithKeys = useRef(false);
@@ -968,18 +828,19 @@ function Grid({
       setDragging(false);
       const current = pickRef.current;
       if (current && dragMoved.current) openMenu(current);
+      else if (current) openCellCard(check, { sheet: sheet.name, ...current.focus }, false);
       dragMoved.current = false;
     };
     window.addEventListener("pointerup", onUp);
     return () => window.removeEventListener("pointerup", onUp);
-  }, [dragging, openMenu]);
+  }, [dragging, openMenu, check, sheet.name]);
   const onPointerDown = (event: ReactPointerEvent) => {
     if (event.button !== 0) return;
     const cell = cellAt(event.target);
     if (!cell) return;
     // Cells are selected, not the words in them.
     event.preventDefault();
-    keys.current?.focus();
+    keys.current?.focus({ preventScroll: true });
     pickedWithKeys.current = false;
     const anchor = event.shiftKey && pick ? pick.anchor : cell;
     setPick({ anchor, focus: cell });
@@ -1010,6 +871,7 @@ function Grid({
     const step = steps[event.key];
     if (step) {
       event.preventDefault();
+      closeCellCard(check);
       const base = pick?.focus ?? { row: Math.max(1, rows.indexAt(view.top)), column: 0 };
       const next = {
         row: Math.min(Math.max(1, base.row + step[0]), model.usedRows),
@@ -1023,13 +885,19 @@ function Grid({
       setMenuAnchor(null);
       return;
     }
+    if (event.key === " " && pick) {
+      event.preventDefault();
+      if (!event.repeat) openCellCard(check, { sheet: sheet.name, ...pick.focus }, true);
+      return;
+    }
     const command = event.metaKey || event.ctrlKey;
     if (pick && (event.key === "Enter" || (command && event.key === "/"))) {
       event.preventDefault();
+      closeCellCard(check);
       openMenu(pick);
       return;
     }
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !event.defaultPrevented) {
       if (menuAnchor) setMenuAnchor(null);
       else setPick(null);
     }
@@ -1208,6 +1076,12 @@ function Grid({
     };
   };
 
+  /** How wide a cell's text is drawn on one line; past its room where it wraps or was cut. */
+  const textWidthOf = ({ at, display, text, font, wraps }: ReturnType<typeof layoutOf>) =>
+    wraps || display !== text
+      ? measure(display, canvasFont(font, model.points))
+      : (model.widths.get(at) ?? measure(text, canvasFont(font, model.points)));
+
   /** The cell before `column` whose text runs on into it, when the columns between aren't drawn. */
   const carriedInto = (row: number, column: number) => {
     if (!spillable(row, column)) return null;
@@ -1355,6 +1229,36 @@ function Grid({
         // A filled cell keeps its fill, washed over.
         shadows.push("inset 0 0 0 9999px var(--quote-overlay)");
       }
+      const centred = model.look?.centred.has(at) ?? false;
+      const align =
+        horizontal === "general"
+          ? centred
+            ? "center"
+            : numeric
+              ? "right"
+              : "left"
+          : horizontal === "centerContinuous"
+            ? "center"
+            : horizontal === "fill"
+              ? "left"
+              : horizontal === "distributed"
+                ? "justify"
+                : horizontal;
+      const indent = (style?.indent ?? 0) * INDENT;
+      const checked = capturePlan ? undefined : checkMarks?.get(at);
+      const checkLook = checked
+        ? cellCheckLook(checked, {
+            filled: css.background !== undefined,
+            textWidth: textWidthOf(layout) + indent,
+            width,
+            align,
+            under: {
+              left: column === 0 || column === model.frozen.columns,
+              top: [0, rows.start(firstBody)].includes(rows.start(row)),
+            },
+          })
+        : null;
+      if (checkLook?.shadow) shadows.push(checkLook.shadow);
       if (isPicked && activeRange) {
         // The range's edge is drawn on its cells, and the cells washed under it (#118).
         if (top === activeRange.fromRow) shadows.push("inset 0 2px 0 var(--color-accent)");
@@ -1371,13 +1275,16 @@ function Grid({
         css.position = "sticky";
         if (frozen) css.top = HEADER_HEIGHT + rows.start(row);
         if (column < model.frozen.columns) css.left = ROW_HEADER_WIDTH + columns.start(column);
-        css.zIndex = frozen && column < model.frozen.columns ? 4 : frozen ? 3 : 2;
+        const over = checkLook?.icon?.corner ? 1 : 0;
+        css.zIndex = frozen && column < model.frozen.columns ? 5 : (frozen ? 3 : 2) + over;
         if (!css.background) {
           css.background = isHighlighted
             ? "var(--quote-wash)"
             : isPicked
               ? "var(--selection-wash)"
-              : "var(--color-sheet)";
+              : checked?.wash === "unsupported" || checked?.wash === "contradicted"
+                ? `var(--check-wash-${checked.wash})`
+                : "var(--color-sheet)";
         }
       }
 
@@ -1385,23 +1292,7 @@ function Grid({
       if (clampedWidth !== undefined) wrapsClamped = true;
       const borderRight = edges.right && edges.right !== "grid" ? borderWidth(edges.right) : 0;
       const borderBottom = edges.bottom && edges.bottom !== "grid" ? borderWidth(edges.bottom) : 0;
-      const centred = model.look?.centred.has(at) ?? false;
-      const align =
-        horizontal === "general"
-          ? centred
-            ? "center"
-            : numeric
-              ? "right"
-              : "left"
-          : horizontal === "centerContinuous"
-            ? "center"
-            : horizontal === "fill"
-              ? "left"
-              : horizontal === "distributed"
-                ? "justify"
-                : horizontal;
       const vertical = style?.vertical ?? "bottom";
-      const indent = (style?.indent ?? 0) * INDENT;
       const boxStyle: CSSProperties = {
         ...(clampedWidth === undefined && { height: Math.max(0, boxHeight - borderBottom) }),
         width: Math.max(0, (clampedWidth ?? width) - borderRight),
@@ -1428,9 +1319,13 @@ function Grid({
           data-selected={isPicked ? "" : undefined}
           rowSpan={spanRows > 1 ? spanRows : undefined}
           colSpan={spanColumns > 1 ? spanColumns : undefined}
-          title={note ?? (unworked ? t("sheet.noSavedValue") : undefined)}
+          data-check={checked?.state}
+          title={
+            [note, checked?.label].filter(Boolean).join("\n") ||
+            (unworked ? t("sheet.noSavedValue") : undefined)
+          }
           aria-label={unworked ? t("sheet.noSavedValue") : undefined}
-          className={`${csv && numeric ? "viewer-cell--number" : ""} ${isHighlighted ? `viewer-cell--quote${quoteClass(quote, step)}` : ""} ${note ? "viewer-cell--note" : ""} ${unworked ? "viewer-cell--unsaved" : ""}`}
+          className={`${csv && numeric ? "viewer-cell--number" : ""} ${isHighlighted ? `viewer-cell--quote${quoteClass(quote, step)}` : ""} ${note ? "viewer-cell--note" : ""} ${unworked ? "viewer-cell--unsaved" : ""} ${checkLook?.className ?? ""}`}
           style={css}
         >
           {csv ? (
@@ -1446,6 +1341,7 @@ function Grid({
               />
             </div>
           )}
+          {checked && checkLook?.icon && <CellCheckIcon mark={checked} at={checkLook.icon} />}
         </td>,
       );
       // The columns its text spilled over are drawn by it (a merge's are skipped above).
@@ -1520,7 +1416,11 @@ function Grid({
         {t("viewer.selection.range")}
       </button>
       <span className="sr-only" role="status" data-testid="viewer-selection-announce">
-        {activeRange ? `${t("viewer.selection.range")} · ${activeSize}` : ""}
+        {activeRange
+          ? [t("viewer.selection.range"), activeSize, pickedCheck?.label]
+              .filter(Boolean)
+              .join(" · ")
+          : ""}
       </span>
       <div className="relative w-max" style={style}>
         <table
@@ -1566,21 +1466,34 @@ function Grid({
             )}
           </tbody>
         </table>
-        {!capturePlan &&
-          model.look?.drawings.map((drawing, index) => (
-            <Drawing
-              // biome-ignore lint/suspicious/noArrayIndexKey: the drawings never reorder
-              key={index}
-              drawing={drawing}
-              rows={rows}
-              columns={columns}
-              label={t}
-              // One anchored in the frozen panes lies over them, as it does in Excel.
-              raised={
-                drawing.from.row <= model.frozen.rows || drawing.from.column < model.frozen.columns
-              }
-            />
-          ))}
+        {!capturePlan && (
+          <SheetDrawingsLayer
+            drawings={model.look?.drawings}
+            charts={charts}
+            rows={rows}
+            columns={columns}
+            frozen={model.frozen}
+            view={view}
+            label={t}
+            onSelectSource={onSelectSource}
+          />
+        )}
+        {check && openCell && !capturing && (
+          <SheetClaim
+            check={check}
+            checkId={openCell.checkId}
+            box={cellBox(
+              openCell.at,
+              model.merges.get(cellIndex(openCell.at.row, openCell.at.column)),
+              { rows, columns },
+              model.frozen,
+              view,
+              { width: ROW_HEADER_WIDTH, height: HEADER_HEIGHT },
+            )}
+            hidden={hiddenBy}
+            onClosed={focusGrid}
+          />
+        )}
         {mark && place && (
           <CitationMark
             mark={mark}

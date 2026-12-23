@@ -8,12 +8,12 @@ import { fixAction } from "../fixAction";
 import { useT } from "../i18n";
 import { billingUrlOfProvider } from "../keyRefusals";
 import { useFillStep } from "../meetingFillSteps";
-import { useNotesAsked } from "../meetingNotesAsked";
+import { useNotesAgentId, useNotesAsked } from "../meetingNotesAsked";
 import { useMeetings } from "../meetings";
 import { clockTime } from "../meetingTime";
 import { showMeetingNoteView } from "../meetingViews";
 import { useModelNames, useServiceName } from "../modelNames";
-import { useNoAiForNote } from "../ownAiPanel";
+import { useNoAiForNote, useNoteReadSinceStop } from "../ownAiPanel";
 import { answerProblem } from "../problems";
 import { speechModelDownload } from "../speechModelDownload";
 import { useAppStore } from "../store";
@@ -120,16 +120,19 @@ const WORDS = {
  */
 export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?: object }) {
   const t = useT();
+  const names = useModelNames();
   const place = useTabPlace();
   const step = useFillStep(meeting.id, editor);
   const problem = useMeetings((state) => state.problems[meeting.id]);
   const provider = useProviderProblem(meeting.fill?.problem);
   const noModel = useNoModel();
   const noAi = useNoAiForNote(meeting.mindId) && noModel;
+  const readNow = useNoteReadSinceStop(meeting);
   const memoNotesAsked = useNotesAsked(
     meeting,
     meeting.kind === "memo" && meeting.fill?.state === "own-ai",
   );
+  const notesAgentId = useNotesAgentId(meeting);
   if (!meeting.fill) return null;
   // The editor holding the fill on its own Undo is ahead of the core, which follows it.
   const fill =
@@ -139,10 +142,11 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
         ? { ...meeting.fill, state: "filled" as const }
         : meeting.fill;
   // Write notes at the Note's foot asks the User's own AI there (#3762).
-  if (fill.state === "own-ai" && fill.agentId) {
+  if (fill.state === "own-ai" && notesAgentId) {
     if (meeting.kind === "meeting" || memoNotesAsked !== false) return null;
-    return <MeetingAgentNotes meeting={meeting} agentId={fill.agentId} />;
+    return <MeetingAgentNotes meeting={meeting} agentId={notesAgentId} />;
   }
+  if (readNow) return null;
   const words = WORDS[meeting.kind];
   const again = (label: string): ProblemAction => ({
     label,
@@ -188,7 +192,11 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
         : problem?.kind === "no-model" && problem.agent
           ? "meetings.fill.problem.agentUnreached"
           : REASONS[problem?.kind ?? "model"],
-      { service: problem?.service ?? "", agent: problem?.agent ?? "" },
+      {
+        service: problem?.service ?? "",
+        agent: problem?.agent ?? "",
+        model: problem?.model ? names(problem.model.modelId, problem.model.providerId).name : "",
+      },
     );
 
   // A provider's sentence is one of its own, so it gets a frame of its own (#3099).

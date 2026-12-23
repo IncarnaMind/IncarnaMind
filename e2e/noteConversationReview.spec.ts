@@ -1,4 +1,4 @@
-import { chmod, realpath, unlink, utimes, writeFile } from "node:fs/promises";
+import { realpath, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -21,10 +21,9 @@ import {
   urlsOpened,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-ins start from shell scripts.");
-
 let dataDir: string;
 let sources: string;
 let home: string;
@@ -35,16 +34,8 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
-  await writeFile(
-    join(bin, "codex"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCodex.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "codex"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
+  await installProgram(programAt(bin, "codex"), join(__dirname, "fixtures", "fakeCodex.mjs"));
 });
 
 test.afterEach(async () => {
@@ -74,7 +65,7 @@ test("blank conversation sign-in failure keeps both sent turns Not sent and type
   const launch = async () => {
     const launched = await launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
     await acceptPlainTextKeys(launched.window);
@@ -206,7 +197,7 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
   const launch = async () => {
     const launched = await launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
     await acceptPlainTextKeys(launched.window);
@@ -268,7 +259,7 @@ test("blank conversation B's sign-in failure never leaks into stored conversatio
     await stepTo(0);
     await nextMode("signed-out-gated");
     const signedOutAt = new Date(Date.now() + 2000);
-    await utimes(join(bin, "claude"), signedOutAt, signedOutAt);
+    await utimes(programAt(bin, "claude"), signedOutAt, signedOutAt);
     await pointAndClick(running.window, input());
     await running.window.keyboard.type("First in B");
     await running.window.keyboard.press("Enter");
@@ -355,7 +346,7 @@ test("usage limit with a queued follow-up shows Not sent on the first row and ke
   const launch = async () => {
     const launched = await launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
     await acceptPlainTextKeys(launched.window);
@@ -474,8 +465,8 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
   const launch = async () => {
     const launched = await launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
-      ownCodex: join(bin, "codex"),
+      ownAi: programAt(bin, "claude"),
+      ownCodex: programAt(bin, "codex"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
     await acceptPlainTextKeys(launched.window);
@@ -547,10 +538,8 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
     await pointAndClick(running.window, input());
     await running.window.keyboard.type("Check pier capacity");
     await running.window.keyboard.press("Enter");
-    const consent = running.window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(running.window, consent.getByTestId("consent-allow"));
     await expect(group().getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
+    await expect(running.window.getByTestId("consent-dialog")).toBeHidden();
 
     await openNoteById(running.window, noteC);
     await stepTo(1);
@@ -620,7 +609,7 @@ test("installed program with failing version probe says unreachable, and removed
   const launch = async () => {
     const launched = await launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
     await interceptOpenExternal(launched.app);
@@ -744,7 +733,7 @@ test("installed program with failing version probe says unreachable, and removed
 
     // 2. Remove the binary from disk after it was seen installed: both Ask and Check report
     //    missing ("isn’t installed") without falling back to a link (#4243, #4260 #3).
-    await unlink(join(bin, "claude"));
+    await unlink(programAt(bin, "claude"));
     await expectAskProblem(
       "en",
       "Ask after uninstall",
@@ -762,7 +751,7 @@ test("installed program with failing version probe says unreachable, and removed
 test("an unchecked saved quote shows why it was not sent in English and Chinese", async () => {
   const running = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {

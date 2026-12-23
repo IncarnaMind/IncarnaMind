@@ -502,7 +502,7 @@ describe("Check a file", () => {
       "paragraph",
       "paragraph",
       "table",
-      "paragraph",
+      "heading",
       "table",
       "paragraph",
       "table",

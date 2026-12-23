@@ -39,12 +39,20 @@ export const messages = {
   "unread.parts.rowsFile": "rows {from}+ weren’t read",
   "unread.parts.separator": "; ",
   "unread.reason.binary": "It holds binary data, not text.",
+  "unread.reason.changed":
+    "Changed since it was last read, and couldn’t be read again yet. Wait a moment, then check again.",
+  "unread.reason.changedHeld":
+    "It has changed, but another app is using it. Close it there or wait a moment, then check again.",
+  "unread.reason.changedOnline":
+    "Changed since it was last read, and it’s online-only. Download it, then check again.",
   "unread.reason.damaged": "The file is damaged or couldn’t be opened.",
   "unread.reason.empty": "There’s no text in it.",
   "unread.reason.emptyPictures": "There’s no text in it; text inside pictures isn’t read.",
   "unread.reason.emptySheets": "Its sheets have no cells with anything in them.",
   "unread.reason.format":
     "Format not read yet ({extension}). Convert it to PDF, Word, PowerPoint or Excel.",
+  "unread.reason.mail":
+    "Mail isn’t read yet ({extension}). Save it as PDF, or paste its text into a note.",
   "unread.reason.misnamed":
     "Its name doesn’t match its content: rename it to end in {extension}, then add it again.",
   "unread.reason.olderOffice": "An older Office file: save it as {extension}, then add it again.",

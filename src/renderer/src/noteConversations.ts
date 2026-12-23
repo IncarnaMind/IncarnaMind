@@ -118,19 +118,6 @@ export function setNoteDraft(mindId: string, draft: string): void {
   });
 }
 
-/** Merges saved per-Note drafts after an in-window page reload, keeping any words typed since. */
-export function withReloadedNoteDrafts(
-  current: Readonly<Record<string, string>>,
-  saved: unknown,
-): Readonly<Record<string, string>> {
-  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return current;
-  const restored: Record<string, string> = {};
-  for (const [mindId, value] of Object.entries(saved)) {
-    if (typeof value === "string" && value !== "") restored[mindId] = value;
-  }
-  return { ...restored, ...current };
-}
-
 /** Opens the conversation at a reply, as pressing the line does. */
 export const openColumnAt = (turnId: string | null) =>
   useNoteColumns.setState({ open: true, at: turnId });
@@ -177,7 +164,12 @@ function setActiveConversation(
 }
 
 /** Sets the active conversation for a connected AI and keeps it across Note switches. */
-export function selectConversation(pairingId: string, conversationId: string | null): void {
+export function selectConversation(
+  pairingId: string,
+  conversationId: string | null,
+  mindId?: string,
+): void {
+  if (mindId) setSelectedPairingForMind(mindId, pairingId);
   setActiveConversation(pairingId, conversationId, false, true);
 }
 
@@ -193,7 +185,8 @@ export function setSelectedPairingForMind(mindId: string, pairingId: string): vo
 }
 
 /** Starts a fresh empty conversation for `pairingId`; the earlier one stays in History (#3731). */
-export function startNewConversation(pairingId: string): void {
+export function startNewConversation(pairingId: string, mindId?: string): void {
+  if (mindId) setSelectedPairingForMind(mindId, pairingId);
   selectConversation(pairingId, null);
   useNoteColumns.setState({ open: true, at: null });
 }

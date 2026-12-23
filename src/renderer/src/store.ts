@@ -43,7 +43,7 @@ import { resolveLanguage } from "../../core/language";
 import { leadGroupOf } from "../../core/workKinds";
 import { displayName } from "../../shared/documentNames";
 import { isProcessing, isSearchable } from "../../shared/documentStatus";
-import type { DocumentLocation } from "../../shared/documentViewer";
+import type { DocumentLocation, ViewerCitation } from "../../shared/documentViewer";
 import { errorForWindow } from "../../shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
@@ -53,16 +53,15 @@ import { showJustLinked } from "./allLinked";
 import { onlyFolderOf, showAllOf, useAllView } from "./allView";
 import { openNewNoteForScope } from "./askScopeReach";
 import { loadConnectedAgents, preloadAgentsToAsk, refreshRunsHere } from "./askYourAi";
-import { canvasOf, loadCanvases } from "./canvases";
-import { deleted, documentsAdded, folderLinked, linkedFolderPaused, renamed } from "./changes";
-import { describeDocumentDelete, loadCitedIn, withCitedInSelection } from "./citedIn";
+import { loadCanvases } from "./canvases";
+import { documentsAdded, folderLinked, linkedFolderPaused } from "./changes";
+import { loadCitedIn, withCitedInSelection } from "./citedIn";
 import { useComposer } from "./composer";
 import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
 import { applyAssignments, applyDocumentChanges, createDocumentUpdates } from "./documentUpdates";
 import { describeError, errorMessage } from "./errors";
-import { folderPathLabel, folderWallOf, isInsideFolder } from "./folders";
-import { languageNow } from "./i18n";
+import { newestSettings, readSettings } from "./i18nLanguage";
 import {
   activeTabOf,
   createLayoutSlice,
@@ -75,9 +74,23 @@ import {
   WINDOW_ID,
 } from "./layoutSlice";
 import type { LibraryBridge } from "./libraryBridges";
+import {
+  optimisticDeleteCanvas,
+  optimisticDeleteDocuments,
+  optimisticDeleteFolder,
+  optimisticDeleteMind,
+} from "./libraryDeletes";
+import { optimisticMoveFolders, optimisticMoveToFolder } from "./libraryMoves";
 import { createLibraryRefresh, librarySnapshotState } from "./libraryRefresh";
+import {
+  type LibraryMutationHost,
+  optimisticRenameDocument,
+  optimisticRenameFolder,
+  optimisticRenameMind,
+} from "./libraryRenames";
 import type { WordsInLine } from "./lineNames";
-import { formatCount, folderName as linkedFolderName } from "./linkedFolders";
+import { folderName as linkedFolderName } from "./linkedFolders";
+import { listPlace } from "./listPlace";
 import { isListedDocument } from "./meetingTranscript";
 import { showNotesOf } from "./meetingViews";
 import {
@@ -86,21 +99,21 @@ import {
   type MoveItems,
   madeMessage,
   movedLocally,
-  moveMessage,
-  moveName,
   type Names,
   namesOfFolders,
   namesOfMoving,
   undoMoves,
 } from "./moves";
+import { onReadAgain, reapplyPendingOverlays } from "./mutate";
 import { untitledFolderName } from "./newFolder";
 import { useNotices } from "./notices";
 import type { ObjectRef } from "./objects";
 import { useRequests } from "./requests";
 import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
+import { saveSpeakers } from "./speakersInNotes";
 import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
-import { asOneStep, makeInTurn, sayWhileSlow, type Undoable, UndoRefused, useUndo } from "./undo";
+import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
 import { recordUsage } from "./usage";
 import { wallChange, wallLines } from "./walls";
 
@@ -118,6 +131,7 @@ export interface LinkingFolder {
 
 /** What a Document tab shows: its Document, opened at a location. */
 export interface ViewerTarget extends DocumentLocation {
+  citation?: ViewerCitation;
   /** Counts every opening of the tab at a place, so opening it there again re-applies it. */
   request: number;
 }
@@ -126,7 +140,7 @@ export interface ViewerTarget extends DocumentLocation {
  * How a Document opens:
  * - "citation": from a Citation or link in a group (`from`), as a preview in the
  *   group to its right, the focus staying where it was (unless the groups are merged);
- * - "list": from the sidebar, ⌘K or a test, as a preview beside the Mind;
+ * - "list": from the sidebar, ⌘K or a test, as a preview beside the Mind, or over Home, All and the example;
  * - "library": from a Library row in group `from`, as a preview to its right;
  * - "here": a normal tab in group `from` (⌘-click in the Library).
  *
@@ -562,13 +576,14 @@ const addingBatches = new Set<string>();
  * `createDocumentUpdates`). A store action that sets the Documents or the
  * Library itself flushes them first, so nothing older lands on top of it.
  */
-const documentUpdates = createDocumentUpdates((changes) =>
+const documentUpdates = createDocumentUpdates((changes) => {
   useAppStore.setState((state) => ({
     documents: applyDocumentChanges(state.documents, changes.upserted, changes.removed),
     // Before the Library is loaded there is nothing to change: loading reads it whole.
     ...(state.library && { library: applyAssignments(state.library, changes.assignments) }),
-  })),
-);
+  }));
+  reapplyPendingOverlays();
+});
 
 /**
  * Whole lists the core pushes by event, and `load` reads too. A list pushed
@@ -627,7 +642,20 @@ export const useAppStore = create<AppState>()((set, get) => {
       // The assignments that came before the snapshot are in it already: it replaces them.
       documentUpdates.flush();
       set(librarySnapshotState(library, get().libraryFolderId));
+      reapplyPendingOverlays();
     },
+  );
+  onReadAgain((still) =>
+    Promise.all([
+      core.listMinds().then((minds) => {
+        if (still()) set({ minds });
+      }),
+      core.listDocuments().then((documents) => {
+        documentUpdates.flush();
+        if (still()) set({ documents });
+      }),
+      libraryRefresh.refresh(),
+    ]),
   );
   /** The interface's words, outside React: for the lines the store writes (Undo's). */
   const t = (key: MessageKey, params?: MessageParams) =>
@@ -821,42 +849,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     );
   };
 
-  /**
-   * Built here, not in the action that reads the Minds, Documents and Library: closures made in
-   * one scope all keep what any of them uses, and the undo stack keeps these as long as the session.
-   * `named` and `names` are cut to what the line and the refusal say.
-   */
-  const moveChange = (made: {
-    moving: MoveItems;
-    folderId: string | null;
-    folderName: string;
-    named: Names;
-    names: ReadonlyMap<string, string>;
-    done: FolderMove;
-    walls?: { entered: string | null; left: readonly string[] };
-  }): Undoable => {
-    const { moving, folderId, folderName, named, names, walls } = made;
-    let { done } = made;
-    return {
-      said: (t) => {
-        const message = moveMessage(
-          t,
-          moving,
-          folderId === null ? t("library.unsorted") : folderName,
-          named,
-        );
-        const suffix = walls ? wallLines(t, walls.entered, walls.left) : "";
-        return suffix ? `${message}${t("text.sentenceBreak")}${suffix}` : message;
-      },
-      name: (t) => moveName(t, moving, named),
-      undo: () => putBack(done, names),
-      redo: async () => {
-        if (folderId !== null) refuseIfDeleted([folderId], names);
-        done = await move(moving, folderId);
-      },
-    };
-  };
-
   const folderMade = (made: {
     folderId: string;
     going: MoveItems | null;
@@ -899,13 +891,12 @@ export const useAppStore = create<AppState>()((set, get) => {
    */
   let justMade: { id: string; step: Undoable; stepNamed(name: string): Undoable } | null = null;
 
-  /** A Mind renamed from `before`, with Undo, if its title changed. */
-  const offerRename = (mind: Mind, before: string) => {
-    if (before === mind.title) return;
-    const rename = (name: string) => core.renameMind(mind.id, name);
-    push(
-      renamed((t) => mindName(mind) || t("mind.untitled"), rename, { before, after: mind.title }),
-    );
+  const mutationHost: LibraryMutationHost = {
+    get,
+    set,
+    flushDocumentUpdates: () => documentUpdates.flush(),
+    invalidateLibraryRefresh: () => libraryRefresh.invalidate(),
+    refuseIfDeleted,
   };
 
   /** Puts a Folder's fields back as given. */
@@ -1150,7 +1141,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           privacy,
         ] = await Promise.all([
           readList("minds", core.listMinds(), readAt),
-          readList("settings", core.getSettings(), readAt),
+          readList("settings", readSettings(core), readAt),
           readList("chatReadiness", core.getChatReadiness(), readAt),
           readList("folders", core.listFolders(), readAt),
           readList("embeddingModel", core.getEmbeddingModel(), readAt),
@@ -1243,7 +1234,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             where: { in: "place" },
           });
         } else await get().openHome();
-        const [settings, every] = await Promise.all([core.getSettings(), readEveryExample()]);
+        const [settings, every] = await Promise.all([readSettings(core), readEveryExample()]);
         set({ settings, ...examplesBy(every, settings.device.work) });
         void get().updateSettings({ device: { openedBefore: true } });
       } catch (error) {
@@ -1315,44 +1306,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         ...(kind !== "folder" && { folderId: null }),
       }),
 
-    moveToFolder: async (items, folderId) => {
-      let change: Undoable | null = null;
-      await attempt(async () => {
-        const { minds, documents, library } = get();
-        // Only what isn't there already: dropping a Mind back on its own Folder moves nothing.
-        const folderOf = new Map(
-          library?.assignments.map((each) => [each.documentId, each.groupId]),
-        );
-        const mindIds = itemsOf(items).mindIds.filter(
-          (id) => minds.find((mind) => mind.id === id)?.folderId !== folderId,
-        );
-        const documentIds = itemsOf(items).documentIds.filter(
-          (id) => (folderOf.get(id) ?? null) !== folderId,
-        );
-        if (mindIds.length + documentIds.length === 0) return;
-        const moving = { mindIds, documentIds };
-        const done = await move(moving, folderId);
-        change = moveChange({
-          moving,
-          folderId,
-          folderName: library?.groups.find((group) => group.id === folderId)?.name ?? "",
-          named: namesOfMoving(moving, { minds, documents }),
-          names: namesOfFolders(library, [folderId, ...foldersMovedFrom(done)]),
-          done,
-          walls: wallChange(
-            library?.groups ?? [],
-            [
-              ...done.minds.map((item) => item.from),
-              ...done.documents.map((item) => item.from),
-              ...done.conversations.map((item) => item.from),
-            ],
-            folderId,
-          ),
-        });
-        push(change);
-      });
-      return change;
-    },
+    moveToFolder: (items, folderId) => optimisticMoveToFolder(mutationHost, items, folderId),
 
     createFolder: async (items, named, parentId) => {
       let madeId: string | null = null;
@@ -1410,30 +1364,25 @@ export const useAppStore = create<AppState>()((set, get) => {
       return madeId;
     },
 
-    nameNewFolder: (folderId, name) =>
-      attempt(async () => {
-        const folder = get().library?.groups.find((group) => group.id === folderId);
-        const trimmed = name.trim();
-        if (!folder || !trimmed || trimmed === folder.name) return;
-        const made = justMade;
-        if (made?.id !== folderId || useUndo.getState().done.at(-1) !== made.step) {
-          await get().editFolder(folderId, { name: trimmed, description: folder.description });
-          return;
-        }
-        await core.updateLibraryGroup(folderId, { name: trimmed, description: folder.description });
-        await get().refreshLibrary();
-        justMade = null;
-        useUndo.getState().withdraw(made.step);
-        push(made.stepNamed(trimmed));
-      }),
+    nameNewFolder: (folderId, name) => {
+      const trimmed = name.trim();
+      const made = justMade;
+      if (trimmed && made?.id === folderId && useUndo.getState().done.at(-1) === made.step) {
+        return optimisticRenameFolder(mutationHost, folderId, name, {
+          previous: made.step,
+          replacement: made.stepNamed(trimmed),
+          onApply: () => {
+            justMade = null;
+          },
+          onRevert: () => {
+            justMade = made;
+          },
+        });
+      }
+      return optimisticRenameFolder(mutationHost, folderId, name);
+    },
 
-    renameFolder: (folderId, name) =>
-      attempt(async () => {
-        const folder = get().library?.groups.find((group) => group.id === folderId);
-        const trimmed = name.trim();
-        if (!folder || !trimmed || trimmed === folder.name) return;
-        await get().editFolder(folderId, { name: trimmed, description: folder.description });
-      }),
+    renameFolder: (folderId, name) => optimisticRenameFolder(mutationHost, folderId, name),
 
     async editFolder(folderId, input) {
       const folder = get().library?.groups.find((group) => group.id === folderId);
@@ -1471,88 +1420,10 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     moveFolder: (folderId, parentId) => get().moveFolders([folderId], parentId),
 
-    moveFolders: (folderIds, parentId) =>
-      attempt(async () => {
-        const groups = get().library?.groups ?? [];
-        const chosen = [...new Set(folderIds)].flatMap((folderId) => {
-          const folder = groups.find((group) => group.id === folderId);
-          return folder ? [folder] : [];
-        });
-        // A Folder moved with one of its own Folders goes with it, so the tree keeps its shape.
-        const moving = chosen.filter(
-          (folder) =>
-            !chosen.some(
-              (other) => other.id !== folder.id && isInsideFolder(groups, folder.id, other.id),
-            ),
-        );
-        const changes = moving.filter((folder) => folder.parentId !== parentId);
-        if (changes.length === 0) return;
-        // Work that leaves or enters a wall says so, as a Document's move does.
-        const after = parentId === null ? null : folderWallOf(groups, parentId);
-        const crossed = changes
-          .map((folder) => ({
-            before: folderWallOf(groups, folder.id),
-            after: folder.keepInside ? folder.id : after,
-          }))
-          .filter(({ before, after }) => before !== after);
-        const path = (id: string) => folderPathLabel(groups, id);
-        const entered = crossed.find(({ after }) => after !== null)?.after ?? null;
-        const walls = {
-          entered: entered === null ? null : path(entered),
-          left: [
-            ...new Set(crossed.flatMap(({ before }) => (before === null ? [] : [path(before)]))),
-          ],
-        };
-        const moved = await core.moveLibraryGroups(
-          changes.map((folder) => ({ id: folder.id, parentId })),
-        );
-        await get().refreshLibrary();
-        const went = new Set(moved);
-        const used = changes.filter((folder) => went.has(folder.id));
-        if (used.length === 0) return;
-        const before = folderPathLabel(groups, used[0]?.parentId ?? null);
-        const afterLabel = parentId === null ? null : folderPathLabel(groups, parentId);
-        push({
-          said: (t) => {
-            const line =
-              used.length === 1
-                ? parentId === null
-                  ? t("folder.moved.out", { name: used[0]?.name ?? "", from: before })
-                  : t("folder.moved.into", { name: used[0]?.name ?? "", into: afterLabel ?? "" })
-                : parentId === null
-                  ? t("folder.moved.many.top", { count: used.length })
-                  : t("folder.moved.many.into", {
-                      count: used.length,
-                      into: afterLabel ?? "",
-                    });
-            const suffix = wallLines(t, walls.entered, walls.left);
-            return suffix ? `${line}${t("text.sentenceBreak")}${suffix}` : line;
-          },
-          name: (t) => t(used.length === 1 ? "undo.name.moveFolder" : "undo.name.moveFolders"),
-          undo: async () => {
-            await core.moveLibraryGroups(
-              used.map((folder) => ({ id: folder.id, parentId: folder.parentId })),
-            );
-            await get().refreshLibrary();
-          },
-          redo: async () => {
-            await core.moveLibraryGroups(used.map((folder) => ({ id: folder.id, parentId })));
-            await get().refreshLibrary();
-          },
-        });
-      }),
+    moveFolders: (folderIds, parentId) => optimisticMoveFolders(mutationHost, folderIds, parentId),
 
     // Its Minds' list follows the core's "minds.changed" event, the Library its "library.changed".
-    deleteFolder: (folderId) =>
-      attempt(async () => {
-        const folder = get().library?.groups.find((group) => group.id === folderId);
-        const remove = async () => {
-          await core.deleteLibraryGroup(folderId);
-          await get().refreshLibrary();
-        };
-        await remove();
-        if (folder) push(deleted(folder.name, [{ kind: "folder", id: folderId }], remove));
-      }),
+    deleteFolder: (folderId) => optimisticDeleteFolder(mutationHost, folderId),
 
     deleteSelection: (items) => {
       const ids = (kind: ObjectRef["kind"]) =>
@@ -1671,20 +1542,13 @@ export const useAppStore = create<AppState>()((set, get) => {
             return t("tabs.notice.maxGroups");
           case "merged":
             return t("tabs.notice.merged");
-          case "assistantNarrow":
-            return t("assistant.narrow");
         }
       };
       useUndo.getState().tell({ says });
     },
 
-    // The list follows the core's "minds.changed" event, which arrives before these calls return.
-    renameMind: (id, title) =>
-      attempt(async () => {
-        const before = get().minds.find((mind) => mind.id === id)?.title;
-        const mind = await core.renameMind(id, title);
-        if (before !== undefined) offerRename(mind, before);
-      }),
+    // The list follows the core's "minds.changed" event, with local edits overlaid while in flight.
+    renameMind: (id, title) => optimisticRenameMind(mutationHost, id, title),
 
     duplicateMind: async (id) => {
       const source = get().minds.find((mind) => mind.id === id);
@@ -1700,27 +1564,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       });
     },
 
-    deleteMind: (id) =>
-      attempt(async () => {
-        const mind = get().minds.find((each) => each.id === id);
-        const remove = () => core.deleteMind(id);
-        await remove();
-        push(
-          deleted(
-            (t) => (mind && mindName(mind)) || t("mind.untitled"),
-            [{ kind: "mind", id }],
-            remove,
-          ),
-        );
-      }),
+    deleteMind: (id) => optimisticDeleteMind(mutationHost, id),
 
-    deleteCanvas: (id) =>
-      attempt(async () => {
-        const title = canvasOf(id)?.title ?? "";
-        const remove = () => core.deleteCanvas(id);
-        await remove();
-        push(deleted((t) => title || t("canvas.untitled"), [{ kind: "canvas", id }], remove));
-      }),
+    deleteCanvas: (id) => optimisticDeleteCanvas(id),
 
     reportError(error) {
       useNotices.getState().showError(error);
@@ -1731,11 +1577,14 @@ export const useAppStore = create<AppState>()((set, get) => {
       useComposer.setState({ citedSource: null });
       const { documentId, ...place } = location;
       const item = { kind: "document", documentId } as const;
-      const at = Object.keys(place).length > 0 ? { place } : {};
-      const focusViewer = how.focus === true;
-      const origin = focusViewer ? document.activeElement : null;
-      // A merged window shows one group: what opens to the side comes to the front.
+      const placed = Object.keys(place).length > 0;
+      const at = placed ? { place } : {};
+      // A merged window shows one group: what opens to the side comes to the front, and the focus
+      // goes with it, as the place it was in is out of sight.
       const merged = groupsMerged();
+      const toFront = merged && how.as !== "here" && how.as !== "list" && !how.stay;
+      const focusViewer = how.focus === true || toFront;
+      const origin = focusViewer ? document.activeElement : null;
       const keep = how.keep ? { keep: true } : {};
       const change: LayoutChange =
         how.as === "here"
@@ -1752,7 +1601,7 @@ export const useAppStore = create<AppState>()((set, get) => {
                 item,
                 ...at,
                 preview: true,
-                where: { in: "beside" },
+                where: listPlace(get(), placed),
                 focus: focusViewer || merged,
               }
             : {
@@ -1762,7 +1611,7 @@ export const useAppStore = create<AppState>()((set, get) => {
                 ...keep,
                 preview: !how.stay,
                 where: { in: "side", ...(how.from && { from: how.from }) },
-                focus: focusViewer || (merged && !how.stay),
+                focus: focusViewer,
               };
       const next = await get().changeLayout(change);
       if (focusViewer && next) {
@@ -1792,7 +1641,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       set({ settingsOpen: false, settingsAt: null });
     },
 
-    saveSettings: async (patch) => set({ settings: await core.updateSettings(patch) }),
+    saveSettings: async (patch) => takeSettings(await core.updateSettings(patch)),
     updateSettings: (patch) => attempt(() => get().saveSettings(patch)),
 
     previewLayout(layout) {
@@ -1851,19 +1700,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         : "other";
     },
 
-    renameDocument: (id, name) =>
-      attempt(async () => {
-        const before = get().documents.find((each) => each.id === id)?.name;
-        const rename = async (to: string) => {
-          const document = await core.renameDocument(id, to);
-          documentUpdates.flush();
-          set((state) => ({ documents: upsert(state.documents, document) }));
-          return document;
-        };
-        const document = await rename(name);
-        if (before === undefined || before === document.name) return;
-        push(renamed(displayName(document), rename, { before, after: document.name }));
-      }),
+    renameDocument: (id, name) => optimisticRenameDocument(mutationHost, id, name),
 
     setTranscriptSpeakers: async (
       documentId,
@@ -1887,7 +1724,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           const was = get().documents.find((each) => each.id === documentId)?.speakers ?? null;
           if (!guard) shown(to);
           try {
-            const document = await core.setTranscriptSpeakers({
+            const document = await saveSpeakers({
               documentId,
               speakers: to ?? { labels: {}, lines: {} },
               ...guard,
@@ -1930,61 +1767,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       return step;
     },
 
-    deleteDocuments: (ids) =>
-      attempt(() =>
-        makeInTurn(async () => {
-          const before = get().documents;
-          // A second ⌘⌫ waits for the first: what that one took is gone by now.
-          const asked = new Set(ids);
-          const live = before.filter((each) => asked.has(each.id)).map((each) => each.id);
-          if (live.length === 0) return;
-          const first = before.find((each) => each.id === live[0]);
-          const gone = new Set(live);
-          const removed = before.filter((each) => gone.has(each.id));
-          const at = new Map(before.map((each, index) => [each.id, index]));
-          const placeOf = (document: Document) => at.get(document.id) ?? before.length;
-          const takeOut = () =>
-            set((state) => ({ documents: state.documents.filter((each) => !gone.has(each.id)) }));
-          const putBack = () =>
-            set((state) => {
-              const here = new Set(state.documents.map((each) => each.id));
-              const back = [...state.documents, ...removed.filter((each) => !here.has(each.id))];
-              return { documents: back.sort((a, b) => placeOf(a) - placeOf(b)) };
-            });
-          const work = async () => {
-            await core.deleteDocuments(live);
-            documentUpdates.flush();
-            takeOut();
-          };
-          const remove = () =>
-            live.length > 1
-              ? sayWhileSlow(
-                  (t) =>
-                    t("object.deleting.documents", {
-                      count: formatCount(live.length, languageNow()),
-                    }),
-                  work,
-                )
-              : work();
-          await remove();
-          const shown = first ? displayName(first) : "";
-          const change = deleted(
-            shown,
-            live.map((id) => ({ kind: "document", id })),
-            remove,
-            { putBack, takeOut },
-          );
-          // A Linked folder's file stays where it is: the line says so (ADR-0010, #3613).
-          const onDisk = get().linkedFolders.find((each) => each.id === first?.linkedFolderId);
-          describeDocumentDelete(
-            change,
-            live,
-            shown,
-            onDisk ? linkedFolderName(onDisk.path) : null,
-          );
-          push(change);
-        }),
-      ),
+    deleteDocuments: (ids) => optimisticDeleteDocuments(mutationHost, ids),
 
     // Its status follows the core's "document.status" event too.
     retryDocument: (id) =>
@@ -2087,6 +1870,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             showLinked(await core.setLinkedFolderLayout(again.id, layout));
             useRequests.getState().ask({ showLinked: again.id });
           },
+          () => link.linkedFolderId,
         );
         // Its line shows at once, within 100 ms of the click, whatever the folder holds; its Undo waits for the link.
         linkSteps.set(step, link);
@@ -2310,10 +2094,12 @@ function tickIndexed(): void {
     updateGettingStarted({ indexed: true });
 }
 
+const takeSettings = newestSettings<Settings>((settings) => useAppStore.setState({ settings }));
+
 // Settings can change outside this window (another window, or the core itself), so follow the core's event.
 core.on("settings.changed", (settings) => {
   pushed("settings");
-  useAppStore.setState({ settings });
+  void takeSettings(settings);
 });
 
 // The same for the list of Minds: created, renamed, deleted, or reordered by an edit.
@@ -2322,6 +2108,7 @@ core.on("minds.changed", (minds) => {
   pushed("minds");
   const state = useAppStore.getState();
   useAppStore.setState({ minds });
+  reapplyPendingOverlays();
   // An example Mind deleted like any other: no longer an example.
   for (const examples of allExamples(state)) {
     if (examples.mindId && !minds.some((mind) => mind.id === examples.mindId)) {

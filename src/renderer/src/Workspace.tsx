@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { isViewerBesideNote } from "../../shared/sidebarFold";
+import { ensureModelCatalog } from "../../core/providers/catalog";
+import { isSourceBeside } from "../../shared/sidebarFold";
 import { useCalendars } from "./calendars";
 import { loadCallHelpOffer } from "./callHelpOffer";
 import { useComingUp } from "./comingUp";
@@ -25,7 +26,6 @@ import { PictureViewer } from "./components/PictureViewer";
 import { ChatGptWelcomeDialog } from "./components/providers/ChatGptSignIn";
 import { RequestedDialogs } from "./components/RequestedDialogs";
 import { ResizeRod } from "./components/ResizeRod";
-import { SettingsDialog } from "./components/SettingsDialog";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
@@ -37,26 +37,43 @@ import { useDragState } from "./dragDrop";
 import { useEscapeToDismiss } from "./escapeDismiss";
 import { useExamplesMenu, useExportMenu } from "./exportMenu";
 import { useT } from "./i18n";
-import { currentTabOf } from "./layoutSlice";
+import { currentTabOf, useCardWidth } from "./layoutSlice";
 import type { Words } from "./lineNames";
 import { useMeetingHelpInWindow } from "./meetingHelp";
 import { useMeetingOffers } from "./meetingOffers";
 import { useMeetings } from "./meetings";
 import { importReferenceFile, isReferenceFile } from "./referenceImport";
 import { useAppStore } from "./store";
+import { CARD_GAP, mergedWhenFolded } from "./stripEnds";
 import { tabTitle } from "./tabs";
 import { useSidebarControl } from "./useSidebarControl";
 import { useSidebarSlide } from "./useSidebarSlide";
-import { useGroupsMerged, useWindowWidth } from "./useWindowWidth";
+import { useWindowWidth } from "./useWindowWidth";
 import "./viewer/viewer.css";
 import { sidebarFrameClass } from "./components/ui";
 import { useWebPages } from "./webPages";
 
-/** The card's distance from the sidebar, and from the window's top, right and bottom edges. */
-const CARD_GAP = 8;
 const SIDEBAR = { min: 165, max: 480 };
 /** What the card keeps beside the sidebar (and an assistant docked beside it), at least. */
 const CARD_MIN = 300;
+type SettingsDialogComponent = typeof import("./components/SettingsDialog").SettingsDialog;
+let loadedSettingsDialog: SettingsDialogComponent | null = null;
+let loadingSettingsDialog: Promise<SettingsDialogComponent> | null = null;
+function loadSettingsDialog(): Promise<SettingsDialogComponent> {
+  if (loadedSettingsDialog) return Promise.resolve(loadedSettingsDialog);
+  loadingSettingsDialog ??= Promise.all([
+    import("./components/SettingsDialog"),
+    ensureModelCatalog(),
+  ])
+    .then(([module]) => {
+      loadedSettingsDialog = module.SettingsDialog;
+      return loadedSettingsDialog;
+    })
+    .finally(() => {
+      loadingSettingsDialog = null;
+    });
+  return loadingSettingsDialog;
+}
 
 function useWindowTitle(): void {
   const t = useT();
@@ -162,15 +179,28 @@ export function Workspace() {
       : null;
   const windowWidth = useWindowWidth();
   const openSettings = useAppStore((state) => state.openSettings);
+  const settingsOpen = useAppStore((state) => state.settingsOpen);
+  const [SettingsComponent, setSettingsComponent] = useState<SettingsDialogComponent | null>(
+    () => loadedSettingsDialog,
+  );
+  useEffect(() => {
+    if (!settingsOpen || SettingsComponent) return;
+    let cancelled = false;
+    void loadSettingsDialog().then((component) => {
+      if (!cancelled) setSettingsComponent(() => component);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsOpen, SettingsComponent]);
   const sidebarWidth = layout?.sidebarWidth ?? device?.sidebarWidth;
   const sidebarHidden = layout?.sidebarHidden ?? device?.sidebarHidden ?? false;
-  const merged = useGroupsMerged();
-  const optimisticViewerBesideNote = useAppStore((state) => state.optimisticViewerBesideNote);
-  const viewerBesideNote = useMemo(() => {
-    if (merged) return false;
-    if (optimisticViewerBesideNote !== null) return optimisticViewerBesideNote;
-    return layout ? isViewerBesideNote(layout, false) : false;
-  }, [merged, layout, optimisticViewerBesideNote]);
+  const trail = useCardWidth((state) => state.trail);
+  const optimisticSourceBeside = useAppStore((state) => state.optimisticSourceBeside);
+  const sourceBeside = useMemo(() => {
+    if (!layout || mergedWhenFolded(windowWidth, layout.groups.length, trail)) return false;
+    return optimisticSourceBeside ?? isSourceBeside(layout, false);
+  }, [windowWidth, trail, layout, optimisticSourceBeside]);
   useWindowTitle();
   useKeymap();
   useMeetingHelpInWindow();
@@ -180,7 +210,7 @@ export function Workspace() {
   useRememberSidebarWidth(sidebarWidth);
   const workbench = useRef<HTMLDivElement>(null);
   const beforeSlide = useSidebarSlide(workbench);
-  const sidebar = useSidebarControl(sidebarHidden, viewerBesideNote, beforeSlide);
+  const sidebar = useSidebarControl(sidebarHidden, sourceBeside, beforeSlide);
   useExportMenu();
   useExamplesMenu();
   const peek = useSidebarPeek(sidebar.hidden, beforeSlide);
@@ -279,7 +309,7 @@ export function Workspace() {
             aria-hidden="true"
             className="pointer-events-none fixed top-16 left-[calc(50%-8rem)] size-px"
           />
-          <SettingsDialog />
+          {SettingsComponent && <SettingsComponent />}
           <RequestedDialogs />
           <InfoPanel />
           <OldConversationSheet />

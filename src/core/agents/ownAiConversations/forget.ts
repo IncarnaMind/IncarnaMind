@@ -121,6 +121,7 @@ export function createForget(ctx: ForgetContext) {
         for (const each of going) each.stop.abort();
         await Promise.all(going.map((each) => each.ended));
       }
+      if (recheck && options.lifetime.aborted) return [];
       const at = options.now();
       const deletedTurnIds: string[] = [];
       deletedIds = db.transaction(() => {
@@ -146,7 +147,7 @@ export function createForget(ctx: ForgetContext) {
           // What the User typed and selected, each reply, its stored citations and check doc, and
           // what the AI asked go; the rows stay as deletions to sync.
           db.run(
-            `UPDATE own_ai_questions SET value = '', server = NULL, deleted_at = ?, updated_at = ?
+            `UPDATE own_ai_questions SET value = '', server = NULL, our_tool = NULL, deleted_at = ?, updated_at = ?
              WHERE deleted_at IS NULL
                AND turn_id IN (SELECT id FROM own_ai_turns WHERE conversation_id = ?)`,
             [at, at, id],
@@ -190,7 +191,7 @@ export function createForget(ctx: ForgetContext) {
         const left = (deleting.get(id) ?? 1) - 1;
         if (left <= 0) deleting.delete(id);
         else deleting.set(id, left);
-        if (left <= 0 && !deletedSet.has(id)) ctx.nextHeld(id);
+        if (left <= 0 && !deletedSet.has(id) && !options.lifetime.aborted) ctx.nextHeld(id);
       }
     }
   }

@@ -1,4 +1,5 @@
 import type { LayoutChange, TabItem, WindowLayout } from "../core/api";
+import { documentOpensOver } from "./documentPlace";
 import { findOpenTab, oneTabEach, sameTabItem } from "./layoutReveal";
 
 const MAX_TAB_GROUPS = 3;
@@ -17,35 +18,23 @@ interface SimGroup {
 }
 
 /**
- * Whether `layout` shows a Document viewer and a Note side-by-side (DESIGN.md, D76).
- * Always false when groups are merged into one strip.
+ * Whether `layout` shows a Document viewer beside a Note (DESIGN.md, D76) or beside another
+ * Document, as a source stands beside the file it was found for. Always false when groups are
+ * merged into one strip.
  */
-export function isViewerBesideNote(layout: Pick<WindowLayout, "groups">, merged: boolean): boolean {
-  if (merged || layout.groups.length < 2) return false;
-  let hasViewer = false;
-  let hasMind = false;
-  for (const group of layout.groups) {
-    const active = group.tabs.find((tab) => tab.id === group.activeTabId);
-    if (active?.item.kind === "document") hasViewer = true;
-    else if (active?.item.kind === "mind") hasMind = true;
-  }
-  return hasViewer && hasMind;
+export function isSourceBeside(layout: Pick<WindowLayout, "groups">, merged: boolean): boolean {
+  return !merged && showsSourceBeside(layout.groups);
 }
 
-function activeOf(group: SimGroup): SimTab | undefined {
-  return group.tabs.find((tab) => tab.id === group.activeTabId);
-}
+const activeOf = <T extends { id: string }>(group: {
+  tabs: readonly T[];
+  activeTabId: string | null;
+}) => group.tabs.find((tab) => tab.id === group.activeTabId);
 
-function hasViewerAndMind(groups: readonly SimGroup[]): boolean {
-  if (groups.length < 2) return false;
-  let hasViewer = false;
-  let hasMind = false;
-  for (const group of groups) {
-    const active = activeOf(group);
-    if (active?.item.kind === "document") hasViewer = true;
-    else if (active?.item.kind === "mind") hasMind = true;
-  }
-  return hasViewer && hasMind;
+function showsSourceBeside(groups: readonly Pick<SimGroup, "tabs" | "activeTabId">[]): boolean {
+  const shown = groups.map((group) => activeOf(group)?.item.kind);
+  const viewers = shown.filter((kind) => kind === "document").length;
+  return viewers > 1 || (viewers === 1 && shown.includes("mind"));
 }
 
 function neighborOrNew(groups: SimGroup[], from: SimGroup, leftFirst: boolean): SimGroup {
@@ -94,12 +83,12 @@ function findTab(groups: SimGroup[], tabId: string): { group: SimGroup; tab: Sim
 }
 
 /**
- * Predicts whether `change` will leave a Document viewer beside a Note (`viewerBesideNote`, D76)
+ * Predicts whether `change` will leave a source beside what the User reads (`sourceBeside`, D76)
  * so the renderer can fold or unfold the sidebar in the same frame as the click before
  * `core.changeLayout` resolves. Returns null when only the core can know (e.g. `reopen`, or a
  * change the core would refuse because a tab/group id or resize vector is invalid).
  */
-export function predictViewerBesideNote(
+export function predictSourceBeside(
   layout: WindowLayout,
   change: LayoutChange,
   merged: boolean,
@@ -117,7 +106,7 @@ export function predictViewerBesideNote(
   const focused = () => groups.find((group) => group.id === layout.focusedGroupId) ?? groups[0];
   const result = () => {
     tidyEmpty(groups);
-    return merged ? false : hasViewerAndMind(groups);
+    return merged ? false : showsSourceBeside(groups);
   };
 
   switch (change.type) {
@@ -155,7 +144,7 @@ export function predictViewerBesideNote(
       } else if (where.in === "side") {
         target = neighborOrNew(groups, from, leftFirst);
       } else if (where.in === "beside") {
-        target = shown?.item.kind === "document" ? from : neighborOrNew(groups, from, leftFirst);
+        target = documentOpensOver(shown?.item) ? from : neighborOrNew(groups, from, leftFirst);
       } else {
         target = from;
       }
@@ -263,6 +252,7 @@ export function predictViewerBesideNote(
     }
 
     case "keep":
+    case "looked":
     case "pin": {
       return findTab(groups, change.tabId) ? result() : null;
     }

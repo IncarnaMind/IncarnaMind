@@ -29,7 +29,13 @@ export interface KnownExport {
 interface Step {
   id: string;
   before: Uint8Array | null;
-  comments: boolean | null;
+  choice: NoteChoice | null;
+}
+
+/** A Note's own choice about its Word file's comments: the check's (#110), or the User's (#328). */
+export interface NoteChoice {
+  of: "check" | "mine";
+  on: boolean;
 }
 
 export interface ExportLedgerOptions {
@@ -44,9 +50,9 @@ export function createExportLedger({ outputs, folderOf }: ExportLedgerOptions) {
   const steps = new Map<string, Step[]>();
   const turns = new Map<string, Promise<void>>();
 
-  const keepStep = (path: string, before: Uint8Array | null, comments: boolean | null) => {
+  const keepStep = (path: string, before: Uint8Array | null, choice: NoteChoice | null) => {
     const id = crypto.randomUUID();
-    steps.set(path, [...(steps.get(path) ?? []), { id, before, comments }]);
+    steps.set(path, [...(steps.get(path) ?? []), { id, before, choice }]);
     return id;
   };
   const ownFile = (known: KnownExport) => ({
@@ -90,13 +96,13 @@ export function createExportLedger({ outputs, folderOf }: ExportLedgerOptions) {
     /**
      * Writes an export again, in place while its file still holds what IncarnaMind wrote. A file
      * the User changed since, or made read-only, is left as it is: the bytes go in a copy beside
-     * it, and `changedFile` names the one left. `comments` is the Note's comment choice before
+     * it, and `changedFile` names the one left. `choice` is the Note's comment choice before
      * this Change, which its Undo gives back.
      */
     async rewrite(
       known: KnownExport,
       data: Uint8Array,
-      comments: boolean | null,
+      choice: NoteChoice | null,
     ): Promise<{ file: SavedFile; step: string; changedFile?: string }> {
       const own = ownFile(known);
       const written = await outputs.rewrite(known.path, data, known.wrote, own);
@@ -105,7 +111,7 @@ export function createExportLedger({ outputs, folderOf }: ExportLedgerOptions) {
       let step: string;
       if (written.kind === "written") {
         file = written.file;
-        step = keepStep(file.path, written.before, comments);
+        step = keepStep(file.path, written.before, choice);
       } else {
         changedFile = basename(known.path);
         try {
@@ -120,7 +126,7 @@ export function createExportLedger({ outputs, folderOf }: ExportLedgerOptions) {
         } catch (error) {
           throw fileProblem(changedFile, error);
         }
-        step = keepStep(file.path, null, comments);
+        step = keepStep(file.path, null, choice);
       }
       files.set(file.path, { ...known, path: file.path, wrote: fingerprintOf(data) });
       return { file, step, ...(changedFile !== undefined && { changedFile }) };
@@ -135,7 +141,7 @@ export function createExportLedger({ outputs, folderOf }: ExportLedgerOptions) {
     async restore(
       path: unknown,
       step: unknown,
-    ): Promise<{ mindId: string; comments: boolean | null }> {
+    ): Promise<{ mindId: string; choice: NoteChoice | null }> {
       const known = typeof path === "string" ? files.get(path) : undefined;
       const taken = known ? steps.get(known.path) : undefined;
       const at = taken?.findIndex((each) => each.id === step) ?? -1;
@@ -168,7 +174,7 @@ export function createExportLedger({ outputs, folderOf }: ExportLedgerOptions) {
       else files.delete(known.path);
       taken.pop();
       if (taken.length === 0) steps.delete(known.path);
-      return { mindId: known.mindId, comments: kept.comments };
+      return { mindId: known.mindId, choice: kept.choice };
     },
   };
 }

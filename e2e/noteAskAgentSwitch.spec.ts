@@ -1,4 +1,4 @@
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -17,6 +17,7 @@ import {
   setWindowSize,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 /*
  * Two connected AI programs in a Note's box (#4442): the box names the AI from the moment the Note
@@ -33,16 +34,8 @@ test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
-  await writeFile(
-    join(bin, "codex"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCodex.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "codex"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
+  await installProgram(programAt(bin, "codex"), join(__dirname, "fixtures", "fakeCodex.mjs"));
 });
 
 test.afterEach(async () => {
@@ -107,8 +100,8 @@ test("the Note's box names the AI, switches between two connected programs, and 
   const launch = () =>
     launchApp(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
-      ownCodex: join(bin, "codex"),
+      ownAi: programAt(bin, "claude"),
+      ownCodex: programAt(bin, "codex"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     });
 
@@ -251,17 +244,15 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveCount(0);
     await expectInputRows(box);
 
-    // Send on Codex: Codex asks for consent on its first request, answers, and shows its model.
+    // Send on Codex: connecting Codex already covers hosted-agents (#4850), so it answers with no consent dialog and shows its model.
     await nextRun("explain");
     await pointAndClick(window, box.getByTestId("note-ask-input"));
     await window.keyboard.type("Note what Codex sees");
     await window.keyboard.press("Enter");
-    const consent = window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(window, consent.getByTestId("consent-allow"));
     await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
       timeout: 20_000,
     });
+    await expect(window.getByTestId("consent-dialog")).toBeHidden();
     await expect(box.getByTestId("note-ask-model-only")).toBeVisible();
 
     // Switch back to Claude Code via the shared popover menu: Claude Code's model and mode come back.

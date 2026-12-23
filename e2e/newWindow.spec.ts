@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
-import { chmod, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, type TestInfo, test } from "@playwright/test";
+import { openDatabase } from "../src/core/storage";
 import { appLink } from "../src/shared/appLinks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { processRunning } from "../tests/helpers/processRunning";
@@ -41,6 +42,7 @@ import {
   installOwnAiDriverShim,
   writeOwnAiCheckConfig,
 } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 import { startAnotherCopy } from "./secondCopy";
 
 /*
@@ -79,11 +81,7 @@ test.beforeEach(async () => {
       `@echo off\r\n"${process.execPath}" "${fakeClaude}" %*\r\n`,
     );
   } else {
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${fakeClaude}" "$@"\n`,
-    );
-    await chmod(join(bin, "claude"), 0o755);
+    await installProgram(programAt(bin, "claude"), fakeClaude);
   }
 });
 
@@ -597,15 +595,11 @@ test("One Note in two windows syncs typing, waiting changes, running Checks with
 });
 
 test("A Note's own-AI conversation shows the same turns in two windows (#3937)", async () => {
-  test.skip(
-    process.platform === "win32",
-    "The stand-in for Claude Code uses a POSIX shell script.",
-  );
   test.setTimeout(180_000);
   await claudeCodeInHome(home);
   const { app, window: win1 } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },
@@ -646,16 +640,11 @@ test("A Note's own-AI conversation shows the same turns in two windows (#3937)",
 });
 
 test("A Note's OpenCode conversation shares live state across two windows and stops from either (#3937)", async () => {
-  test.skip(process.platform === "win32", "The stand-in for OpenCode uses a POSIX shell script.");
   test.setTimeout(180_000);
-  await writeFile(
-    join(bin, "opencode"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeOpenCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "opencode"), 0o755);
+  await installProgram(programAt(bin, "opencode"), join(__dirname, "fixtures", "fakeOpenCode.mjs"));
   const { app, window: win1 } = await launchApp(dataDir, {
     home,
-    ownOpenCode: join(bin, "opencode"),
+    ownOpenCode: programAt(bin, "opencode"),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },
@@ -683,7 +672,13 @@ test("A Note's OpenCode conversation shares live state across two windows and st
     const win2 = await waitForAppWindow(app, () => runCommand(win1, "window.new", "New Window"));
     await openKestrelNote(win2, noteId);
 
-    // 1. First request in Window 1: consent approved in Window 1 dismisses in Window 2 too, and both show the same reply.
+    // 1. Pre-#4850 OpenCode pairing (no hosted-agents row): consent approved in Window 1 dismisses in Window 2 too, and both show the same reply.
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      db.run("DELETE FROM data_flow_consents WHERE flow = 'hosted-agents'");
+    } finally {
+      db.close();
+    }
     await writeFile(join(bin, "mode"), "conv-planted");
     await pointAndClick(
       win1,

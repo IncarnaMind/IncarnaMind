@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { documentOpensOver } from "../shared/documentPlace";
 import { MOST_QUOTES_AT_ONCE } from "../shared/documentViewer";
 import { findOpenTab, firstOfOneTabEach, oneTabEach, sameTabItem } from "../shared/layoutReveal";
 import { parseCitedArea, parseLocation } from "../shared/locations";
@@ -12,7 +13,6 @@ import {
   type LayoutGroup,
   type LayoutTab,
   MAX_TAB_GROUPS,
-  type OpenWhere,
   type TabCitation,
   type TabItem,
   type WindowLayout,
@@ -24,6 +24,7 @@ import {
   readPx,
   readSavedAssistant,
 } from "./layoutAssistant";
+import { isId, parseWhere, readLooked, requireId } from "./layoutInput";
 import { pruneTabs } from "./layoutPrune";
 
 /*
@@ -78,9 +79,6 @@ const storageKey = (windowId: string) => `windowLayout.${windowId}`;
 
 // ---------------------------------------------------------------------------
 // Reading input: the renderer's changes, and layouts saved by any version.
-
-const isId = (value: unknown): value is string =>
-  typeof value === "string" && value.trim() !== "" && value.length <= 200;
 
 const isUnit = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1;
@@ -193,11 +191,11 @@ function parsePlace(value: unknown): DocumentPlace {
     if (!isUnit(value[key])) throw new InvalidInputError("Units count from 1.");
     place[key] = value[key];
   }
-  if (value.quote !== undefined) {
-    if (typeof value.quote !== "string" || value.quote.length > MAX_TEXT) {
+  for (const key of ["quote", "heading"] as const) {
+    if (value[key] === undefined) continue;
+    if (typeof value[key] !== "string" || value[key].length > MAX_TEXT)
       throw new InvalidInputError("A quote is text.");
-    }
-    place.quote = value.quote;
+    place[key] = value[key];
   }
   if (value.quotes !== undefined) {
     const quotes = value.quotes;
@@ -270,33 +268,6 @@ function parsePlace(value: unknown): DocumentPlace {
   return place;
 }
 
-function parseWhere(value: unknown): OpenWhere {
-  if (value === undefined) return { in: "place" };
-  if (isRecord(value)) {
-    if (value.in === "place" || value.in === "beside") return { in: value.in };
-    if (value.in === "side" && (value.from === undefined || isId(value.from))) {
-      return value.from === undefined ? { in: "side" } : { in: "side", from: value.from };
-    }
-    if (
-      value.in === "group" &&
-      (value.groupId === undefined || isId(value.groupId)) &&
-      (value.before === undefined || value.before === null || isId(value.before))
-    ) {
-      return {
-        in: "group",
-        ...(value.groupId !== undefined && { groupId: value.groupId }),
-        ...(value.before !== undefined && { before: value.before }),
-      };
-    }
-  }
-  throw new InvalidInputError("Open it in place, to the side, beside or in a group.");
-}
-
-function requireId(value: unknown, name: string): string {
-  if (!isId(value)) throw new InvalidInputError(`The change needs its ${name}.`);
-  return value;
-}
-
 /** A change as the renderer sent it, checked. */
 export function parseLayoutChange(value: unknown): LayoutChange {
   if (!isRecord(value)) throw new InvalidInputError("A layout change is an object.");
@@ -355,6 +326,11 @@ export function parseLayoutChange(value: unknown): LayoutChange {
       if (pinned === undefined) throw new InvalidInputError("Pin or unpin it.");
       return { type: "pin", tabId: requireId(value.tabId, "tab"), pinned };
     }
+    case "looked": {
+      const looked = readLooked(value.looked);
+      if (!looked) throw new InvalidInputError("A place of a check has its id and its order.");
+      return { type: "looked", tabId: requireId(value.tabId, "tab"), looked };
+    }
     case "resize": {
       const widths = value.widths;
       if (
@@ -398,6 +374,7 @@ function readSavedTab(value: unknown): LayoutTab | null {
   if (!isRecord(value) || !isId(value.id)) return null;
   try {
     const item = parseItem(value.item);
+    const looked = readLooked(value.looked);
     return {
       id: value.id,
       item,
@@ -405,6 +382,7 @@ function readSavedTab(value: unknown): LayoutTab | null {
       pinned: value.pinned === true,
       place: value.place == null ? null : parsePlace(value.place),
       opened: isUnit(value.opened) ? value.opened : 0,
+      ...(looked && { looked }),
     };
   } catch {
     return null;
@@ -448,7 +426,6 @@ function readSavedLayout(value: unknown): Layout | null {
 // The changes.
 
 const sameItem = sameTabItem;
-const findOpen = findOpenTab;
 
 function emptyLayout(newId: () => string): Layout {
   const group: LayoutGroup = { id: newId(), tabs: [], activeTabId: null, width: 1 };
@@ -628,7 +605,7 @@ function open(
   const shown = from.tabs.find((tab) => tab.id === from.activeTabId);
   // The Library and Home have one tab per window; anything else is revealed wherever it is
   // open, and only a tab asked for in a group (Open in a new tab) can be a second one.
-  const found = where.in !== "group" || oneTabEach(item) ? findOpen(layout, item) : null;
+  const found = where.in !== "group" || oneTabEach(item) ? findOpenTab(layout, item) : null;
   // Showing a Document that is behind the Mind in the group it is opened from would replace
   // the Mind in view: its tab moves to the group a new tab would open in.
   const behindMind =
@@ -654,7 +631,7 @@ function open(
   } else if (where.in === "side") {
     target = side(from);
   } else if (where.in === "beside") {
-    target = shown?.item.kind === "document" ? from : side(from);
+    target = documentOpensOver(shown?.item) ? from : side(from);
   } else {
     target = from;
   }
@@ -675,6 +652,7 @@ function open(
     replaced.item = item;
     replaced.place = place ?? null;
     replaced.opened += 1;
+    delete replaced.looked;
     if (!behind) show(layout, target, replaced, focus);
   } else {
     const tab: LayoutTab = {
@@ -798,6 +776,9 @@ class WindowState {
         group.tabs.splice(pinned, 0, tab);
         break;
       }
+      case "looked":
+        requireTab(layout, change.tabId).tab.looked = change.looked;
+        break;
       case "focus":
         layout.focusedGroupId = requireGroup(layout, change.groupId).id;
         break;
@@ -834,7 +815,7 @@ class WindowState {
     const { tab, index } = closed;
     // Opened again since it closed: that tab is shown, not a second one. The
     // Library and Home have one tab per window; anything else one per group.
-    const single = oneTabEach(tab.item) ? findOpen(layout, tab.item) : null;
+    const single = oneTabEach(tab.item) ? findOpenTab(layout, tab.item) : null;
     if (single) {
       show(layout, single.group, single.tab, true);
       return;

@@ -23,8 +23,8 @@ const SENTENCE = {
   "zh-CN": "笔记：在这里写作、向文档提问，每条引文都会核对。",
 } as const;
 const TOOLTIP = {
-  en: "New note: write and ask your Documents",
-  "zh-CN": "新建笔记：写作并向文档提问",
+  en: "New note: write and ask your AI",
+  "zh-CN": "新建笔记：写作并向你的 AI 提问",
 } as const;
 
 let dataDir: string;

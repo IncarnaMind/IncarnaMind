@@ -1,3 +1,5 @@
+import type { Stats } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
 import type { Database } from "../storage";
@@ -88,12 +90,13 @@ export const fileMetadataChanged = (
 /**
  * Whether a file's modified time moved from the one the app knew: a Citation's card says the day
  * its Document changed from it, so the window hears of the move. A time first learnt, as for a
- * Document an older version of the app added, isn't a move.
+ * Document an older version of the app added, isn't a move, and neither is less than a millisecond:
+ * no Document's time says more, and migration 0205 moves it by that to have a file looked at again.
  */
 export const fileTimeMoved = (
   row: { file_mtime_ms: number | null },
   file: { mtimeMs: number },
-): boolean => row.file_mtime_ms !== null && row.file_mtime_ms !== file.mtimeMs;
+): boolean => row.file_mtime_ms !== null && Math.abs(row.file_mtime_ms - file.mtimeMs) >= 1;
 
 /** What one pass over the Linked folders looks at. */
 export interface PassRequest {
@@ -120,14 +123,22 @@ export interface Place {
   folderId: string | null;
   sourceKind: SourceKind;
   relativePath: string | null;
+  /** See `FoundFile.vaultRoot`. */
+  vaultRoot: string | null;
 }
 
 /** A Place's columns, set together with `placeValues`. */
 export const PLACE_COLUMNS =
-  "linked_folder_id = ?, folder_id = ?, source_kind = ?, relative_path = ?";
+  "linked_folder_id = ?, folder_id = ?, source_kind = ?, relative_path = ?, vault_root = ?";
 
 export const placeValues = (place: Place) =>
-  [place.linkedFolderId, place.folderId, place.sourceKind, place.relativePath] as const;
+  [
+    place.linkedFolderId,
+    place.folderId,
+    place.sourceKind,
+    place.relativePath,
+    place.vaultRoot,
+  ] as const;
 
 export const placeDiffers = (
   row: {
@@ -135,13 +146,15 @@ export const placeDiffers = (
     folder_id: string | null;
     source_kind: string;
     relative_path: string | null;
+    vault_root: string | null;
   },
   place: Place,
 ): boolean =>
   row.linked_folder_id !== place.linkedFolderId ||
   row.folder_id !== place.folderId ||
   row.source_kind !== place.sourceKind ||
-  row.relative_path !== place.relativePath;
+  row.relative_path !== place.relativePath ||
+  row.vault_root !== place.vaultRoot;
 
 const EDITED_SIZE_SHARE = 0.1;
 const EDITED_SIZE_BYTES = 16 * 1024;
@@ -176,6 +189,18 @@ export function queryDocumentsUnder<Row>(db: Database, columns: string, path: st
      WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
     [key, from, to],
   );
+}
+
+/**
+ * What is at `path` itself, a link not followed, for why it was skipped (#4032): null when
+ * nothing is there, which the reason already says.
+ */
+export async function entryAt(path: string): Promise<Stats | null> {
+  try {
+    return await lstat(path);
+  } catch {
+    return null;
+  }
 }
 
 /** Whether two file sizes are close enough to match a Document moved and edited across disks. */

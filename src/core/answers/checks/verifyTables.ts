@@ -4,6 +4,7 @@
  * over the page carrying its headings on, and each row one claim, said with its columns' headings.
  */
 import * as Y from "yjs";
+import { isLabelAlone } from "../../../shared/rowResults";
 import {
   formatWorkbookColumnHeading,
   isOnlyWorkedOutRow,
@@ -13,96 +14,12 @@ import {
   workbookCellClaim,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
-import type { ScannedText } from "../../api";
-import type { PagePart } from "../../documents/extract";
-import { findTables, scannedRows, type TableGrid } from "../../documents/tables";
+import type { TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
-import { type DocumentPage, paragraphsOf } from "./claims";
-import { paragraphOf, rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
+import { rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
+import { inTextBox } from "./textBox";
+import { firstCellText, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf } from "./workbookCellTree";
-
-/** A Block the PDF's text makes, with the page of each of its rows (one for a paragraph). */
-export interface DocumentBlock {
-  node: NodeJSON;
-  pages: number[];
-}
-
-function scannedParts(page: ScannedText["pages"][number]): PagePart[] | null {
-  const rows = scannedRows(page.text, page.anchors, page.label?.scan?.turn ?? 0);
-  const tables = findTables(rows);
-  if (tables.length === 0) return null;
-  const lines = page.text.split("\n");
-  const parts: PagePart[] = [];
-  let at = 0;
-  for (const table of tables) {
-    const before = lines.slice(at, table.first).join("\n").trim();
-    if (before) parts.push({ kind: "text", text: before });
-    parts.push({ kind: "table", grid: table.grid });
-    at = table.last + 1;
-  }
-  const after = lines.slice(at).join("\n").trim();
-  if (after) parts.push({ kind: "text", text: after });
-  return parts;
-}
-
-/** The Blocks a PDF's text makes: its paragraphs, and its tables where its pages have them. */
-export function documentBlocks(
-  pages: readonly DocumentPage[],
-  tables: ReadonlyMap<number, PagePart[]>,
-  scanned: ScannedText["pages"],
-): DocumentBlock[] {
-  const blocks: { grid?: TableGrid; node?: NodeJSON; pages: number[] }[] = [];
-  for (const unit of pages) {
-    const scan = scanned.find((each) => each.page === unit.page);
-    const parts = tables.get(unit.page) ??
-      (scan && scannedParts(scan)) ?? [{ kind: "text" as const, text: unit.text }];
-    parts.forEach((part, index) => {
-      if (part.kind === "text") {
-        for (const { text, heading } of paragraphsOf([{ ...unit, text: part.text }])) {
-          blocks.push({
-            node: {
-              type: heading ? "heading" : "paragraph",
-              ...(heading && { attrs: { level: 2 } }),
-              content: [{ type: "text", text }],
-            },
-            pages: [unit.page],
-          });
-        }
-        return;
-      }
-      const last = blocks.at(-1);
-      // The page's first part, in the columns of the table that ended the page before: the same table.
-      if (index === 0 && last?.grid && last.grid.numeric.length === part.grid.numeric.length) {
-        const repeated = part.grid.headings.join("|") === last.grid.headings.join("|");
-        const headed = part.grid.headings.some((heading) => heading !== "");
-        if (repeated || !headed) {
-          last.grid = { ...last.grid, rows: [...last.grid.rows, ...part.grid.rows] };
-          last.pages.push(...part.grid.rows.map(() => unit.page));
-          return;
-        }
-      }
-      const headed = part.grid.headings.some((heading) => heading !== "");
-      const earlier = [...blocks].reverse().find((block) => block.grid);
-      // Over the page, with a running head between: a table with no headings of its own takes the one before's.
-      const carried =
-        !headed &&
-        earlier?.grid &&
-        earlier.pages.at(-1) === unit.page - 1 &&
-        earlier.grid.numeric.length === part.grid.numeric.length
-          ? earlier.grid.headings
-          : null;
-      const grid = carried ? { ...part.grid, headings: carried } : part.grid;
-      blocks.push({
-        grid,
-        pages: [...(headed || carried ? [unit.page] : []), ...part.grid.rows.map(() => unit.page)],
-      });
-    });
-  }
-  return blocks.map(({ grid, node, pages: shown }) => ({
-    node: grid ? tableNode(grid) : (node as NodeJSON),
-    pages: shown,
-  }));
-}
 
 const cell = (type: string, text: string, right: boolean | undefined): NodeJSON => ({
   type,
@@ -149,8 +66,6 @@ export interface WorkbookCells {
 const cellsOf = (row: Y.XmlElement, workbook?: WorkbookCells) =>
   rowCellsOf(row, workbook).map((each) => each.text);
 
-const isSection = isWorkbookSectionRow;
-
 interface CachedRow {
   cells: unknown[];
   rowCells: readonly WorkbookRowCell[];
@@ -160,6 +75,8 @@ interface CachedRow {
 interface CachedTable {
   rows: Y.XmlElement[];
   headings: string[];
+  cellColumns: Map<Y.XmlElement, readonly number[]>;
+  overHeadings: ReadonlySet<Y.XmlElement>;
   caption: string;
   sections: Map<Y.XmlElement, string | undefined>;
   rowData: Map<Y.XmlElement, CachedRow>;
@@ -184,6 +101,7 @@ interface FoundTable {
   table: Y.XmlElement;
   cells: unknown[];
   column: number;
+  cellColumns: readonly number[];
   rows: Y.XmlElement[];
   headings: string[];
   cached?: CachedTable;
@@ -197,25 +115,26 @@ function cachedTableOf(
   const existing = cache.tables.get(table);
   if (existing) return existing;
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-  const first = rows[0];
-  const headed =
-    first instanceof Y.XmlElement && first.toArray()[0] instanceof Y.XmlElement
-      ? (first.toArray()[0] as Y.XmlElement).nodeName === "tableHeader"
-      : false;
-  const headings = headed && first ? cellsOf(first) : [];
+  const { headings, cellColumns, overHeadings } = tableGridHeadings(rows, workbook);
   const caption = captionOf(table);
   const sections = new Map<Y.XmlElement, string | undefined>();
   let currentSection: string | undefined;
   for (const each of rows) {
     sections.set(each, currentSection);
-    const firstPara = paragraphOf(each.toArray()[0]);
-    const firstText = firstPara ? wordsOf(firstPara).trim() : "";
-    if (/[:：]$/.test(firstText)) {
+    if (/[:：]$/.test(firstCellText(each))) {
       const texts = cellsOf(each, workbook);
-      if (isSection(texts)) currentSection = texts[0];
+      if (isWorkbookSectionRow(texts)) currentSection = texts[0];
     }
   }
-  const built: CachedTable = { rows, headings, caption, sections, rowData: new Map() };
+  const built: CachedTable = {
+    rows,
+    headings,
+    cellColumns,
+    overHeadings,
+    caption,
+    sections,
+    rowData: new Map(),
+  };
   cache.tables.set(table, built);
   return built;
 }
@@ -225,17 +144,19 @@ function cachedRowOf(table: CachedTable, row: Y.XmlElement, workbook?: WorkbookC
   if (existing) return existing;
   const cells = row.toArray();
   const rowCells = rowCellsOf(row, workbook);
+  const cols = table.cellColumns.get(row) ?? [];
+  const headings = table.overHeadings.has(row) ? [] : table.headings;
   const fullLabel = rowCells[0]?.text ?? "";
   const fullValues = rowCells.flatMap((each, col) => {
     if (each.text === "" || (fullLabel && col === 0)) return [];
-    const heading = table.headings[col] ?? "";
+    const heading = headings[cols[col] ?? col] ?? "";
     return [heading ? `${heading}: ${each.text}` : each.text];
   });
   const fullRow =
     fullValues.length > 0
       ? `${fullLabel ? `${fullLabel} — ` : ""}${fullValues.join("; ")}`
-      : table.headings[0]
-        ? `${table.headings[0]}: ${fullLabel}`
+      : headings[cols[0] ?? 0]
+        ? `${headings[cols[0] ?? 0]}: ${fullLabel}`
         : fullLabel;
   const built: CachedRow = { cells, rowCells, fullRow };
   table.rowData.set(row, built);
@@ -263,8 +184,9 @@ function tableOf(
       table,
       cells: rowData.cells,
       column,
+      cellColumns: cached.cellColumns.get(row) ?? [],
       rows: cached.rows,
-      headings: cached.headings,
+      headings: cached.overHeadings.has(row) ? [] : cached.headings,
       cached,
     };
   }
@@ -272,13 +194,17 @@ function tableOf(
   const column = cells.indexOf(cell);
   if (column < 0) return null;
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-  const first = rows[0];
-  const headed =
-    first instanceof Y.XmlElement && first.toArray()[0] instanceof Y.XmlElement
-      ? (first.toArray()[0] as Y.XmlElement).nodeName === "tableHeader"
-      : false;
-  const headings = headed && first ? cellsOf(first) : [];
-  return { cell, row, table, cells, column, rows, headings };
+  const { headings, cellColumns, overHeadings } = tableGridHeadings(rows, workbook);
+  return {
+    cell,
+    row,
+    table,
+    cells,
+    column,
+    cellColumns: cellColumns.get(row) ?? [],
+    rows,
+    headings: overHeadings.has(row) ? [] : headings,
+  };
 }
 
 function sectionAbove(
@@ -288,12 +214,9 @@ function sectionAbove(
 ): string | undefined {
   for (let i = rows.indexOf(row) - 1; i >= 0; i--) {
     const each = rows[i];
-    if (!each) continue;
-    const first = paragraphOf(each.toArray()[0]);
-    const firstText = first ? wordsOf(first).trim() : "";
-    if (!/[:：]$/.test(firstText)) continue;
+    if (!each || !/[:：]$/.test(firstCellText(each))) continue;
     const texts = cellsOf(each, workbook);
-    if (isSection(texts)) return texts[0];
+    if (isWorkbookSectionRow(texts)) return texts[0];
   }
   return undefined;
 }
@@ -305,14 +228,31 @@ const captionOf = (table: Y.XmlElement): string => {
     : "";
 };
 
+/** The table a file's row is in, and what of its place the row's result stands on (`rowClaim`). */
+export function tableRowFrame(element: Y.XmlElement, tableCache?: TableCache) {
+  const found = tableOf(element, undefined, tableCache);
+  if (!found || found.cell.nodeName === "tableHeader" || inTextBox(element)) return null;
+  const { cached, rows, row, table } = found;
+  const before = table.prevSibling;
+  return {
+    table,
+    rowIndex: rows.indexOf(row),
+    captionBlock: before instanceof Y.XmlElement ? before : null,
+    caption: cached ? cached.caption : captionOf(table),
+    section: (cached ? cached.sections.get(row) : sectionAbove(rows, row)) ?? "",
+  };
+}
+
+type TableSentence = Pick<SelectedSentence, "element" | "text">;
+
 function rowClaim(
-  sentence: SelectedSentence,
+  sentence: TableSentence,
   workbook?: WorkbookCells,
   tableCache?: TableCache,
 ): { claim: string; context: string } | "not-a-claim" | null {
   const found = tableOf(sentence.element, workbook, tableCache);
-  if (!found) return null;
-  const { cell, row, table, column, rows, headings, cached } = found;
+  if (!found || inTextBox(sentence.element)) return null;
+  const { cell, row, table, column, cellColumns, rows, headings, cached } = found;
   const rowCells = cached ? cachedRowOf(cached, row, workbook).rowCells : rowCellsOf(row, workbook);
   if (workbook?.typed && isOnlyWorkedOutRow(rowCells)) return "not-a-claim";
   const texts = rowCells.map((each) => each.text);
@@ -320,17 +260,16 @@ function rowClaim(
   if (cell.nodeName === "tableHeader" || column !== anchor) {
     return "not-a-claim";
   }
-  if (isSection(texts)) return "not-a-claim";
-  const label = anchor === 0 ? texts[0] : "";
+  if (isWorkbookSectionRow(texts) || isLabelAlone(texts)) return "not-a-claim";
+  const label = anchor === 0 ? (texts[0] ?? "") : "";
   const values = texts.flatMap((text, col) => {
     if (text === "" || (label && col === 0)) return [];
-    const heading = headings[col] ?? "";
+    const heading = headings[cellColumns[col] ?? col] ?? "";
     return [heading ? `${heading}: ${text}` : text];
   });
-  if (values.length === 0) return "not-a-claim";
   const section = cached ? cached.sections.get(row) : sectionAbove(rows, row, workbook);
   const caption = cached ? cached.caption : captionOf(table);
-  const claim = `${label ? `${label} — ` : ""}${values.join("; ")}`;
+  const claim = values.length > 0 ? `${label ? `${label} — ` : ""}${values.join("; ")}` : label;
   const context = [caption, section].filter((each) => each).join("\n");
   return { claim, context: context || claim };
 }
@@ -370,10 +309,11 @@ export interface TableClaim {
  * A table's claim and context: for PDFs, decks and pre-#3920 workbooks (`cells === undefined`),
  * one row-anchored claim on the row's first non-empty cell; for per-cell workbooks (#3920),
  * one claim per eligible cell (excluding headers, section rows and formula cells on formula-only
- * rows) with the whole row in its context. "not-a-claim" for ineligible cells; null outside a table.
+ * rows) with the whole row in its context. "not-a-claim" for ineligible cells; null outside a table
+ * and in a box (`inTextBox`).
  */
 export function tableClaim(
-  sentence: SelectedSentence,
+  sentence: TableSentence,
   workbook?: WorkbookCells,
   tableCache?: TableCache,
 ): TableClaim | "not-a-claim" | null {

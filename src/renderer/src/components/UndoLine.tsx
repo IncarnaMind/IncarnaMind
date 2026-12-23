@@ -1,7 +1,5 @@
 import { type ReactNode, type RefObject, useContext, useEffect, useRef } from "react";
-import { useAllView } from "../allView";
 import { shortcutLabel } from "../commands/keymap";
-import { commands } from "../commands/registry";
 import { registerDismissable, useDismissOnEscape } from "../escapeDismiss";
 import { useT } from "../i18n";
 import { type Said, saidInLine } from "../lineNames";
@@ -10,14 +8,21 @@ import { useAppStore } from "../store";
 import { type LineAction, lineShownAt, UNDO_SHOWN_MS, type UndoLineState, useUndo } from "../undo";
 import { showsUndoPill } from "../undoPill";
 import { useHeld } from "../useHeld";
+import {
+  AddedFileActions,
+  addedActionClass as actionClass,
+  CheckAddedFile,
+  CheckNamedFile,
+  useLinkedDraft,
+} from "./AddedFileActions";
+import { AddedUnread, useAddedUnread } from "./AddedUnread";
+import { NewVersionOffer, useNewVersionOffered } from "./NewVersionOffer";
 import { SidebarControlContext } from "./SidebarToggle";
 
 const lineClass = (inPill: boolean) =>
   `${inPill ? "" : "mx-2 pt-0.5 pb-1 pl-2"} flex min-w-0 shrink-0 gap-1 text-small leading-4 text-ink-secondary`;
 const changeLineClass = (inPill: boolean) =>
   `${inPill ? "" : "mx-2 pt-0.5 pb-1 pl-2"} min-w-0 shrink-0 text-small leading-4 text-ink-secondary`;
-const actionClass =
-  "h-6 shrink-0 rounded-md px-1 text-small leading-5 text-ink-secondary hover:bg-hover hover:text-ink";
 
 /**
  * The undo line (CONTEXT.md) at the foot of the sidebar, above Settings: what
@@ -95,10 +100,17 @@ export function UndoLineBody({
   const t = useT();
   const shown = useRef<HTMLDivElement>(null);
   const working = useRef<HTMLSpanElement>(null);
+  const linked = useLinkedDraft(line.change?.linkedFolderId);
+  const newVersion = useNewVersionOffered(line.change?.addedDocuments);
+  const unread = useAddedUnread(line.change?.addedDocuments);
   useFade(shown, fade);
   useBreathing(working, Boolean(line.note && line.busy));
 
-  useGoesBy(line.change || line.told || (line.note && !line.busy) ? line.id : null, held);
+  useGoesBy(
+    line.change || line.told || (line.note && !line.busy) ? line.id : null,
+    held,
+    [newVersion?.older.id, unread.length > 0 && "unread"].filter(Boolean).join(" ") || undefined,
+  );
   useDismissOnEscape(dismissOnEscape, () => useUndo.getState().dismiss());
 
   if (line.told) {
@@ -186,12 +198,16 @@ export function UndoLineBody({
       {t("move.undo")}
     </button>
   );
-  if (also || addedDocuments) {
+  if (also || addedDocuments || linked) {
     return (
       <div ref={shown} className={`${lineClass(inPill)} flex-col`}>
-        <span data-testid="undo-message" className="min-w-0 break-words text-balance">
-          {message}
+        <span className={`min-w-0 break-words ${unread.length > 0 ? "" : "text-balance"}`}>
+          <span data-testid="undo-message">{message}</span>
+          {unread.length > 0 && <AddedUnread files={unread} />}
         </span>
+        {addedDocuments && <CheckAddedFile ids={addedDocuments} />}
+        {newVersion && <NewVersionOffer offered={newVersion} />}
+        {linked && <CheckNamedFile {...linked} />}
         <span className="-ml-1 flex items-center gap-1">
           {addedDocuments && <AddedFileActions ids={addedDocuments} />}
           {also && (
@@ -204,7 +220,7 @@ export function UndoLineBody({
               {also.label(t)}
             </button>
           )}
-          <span aria-hidden="true">·</span>
+          {!linked && <span aria-hidden="true">·</span>}
           {undo}
         </span>
       </div>
@@ -247,52 +263,6 @@ function ChangeLine({
   );
 }
 
-function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
-  const t = useT();
-  const file = useAppStore((state) =>
-    ids.size === 1 ? state.documents.find((doc) => ids.has(doc.id)) : undefined,
-  );
-  const label = file ? t("undo.openAdded", { name: file.name }) : t("undo.showAdded");
-  const open = () => {
-    const store = useAppStore.getState();
-    if (file) {
-      void store.openDocument({ documentId: file.id }, { as: "list", focus: true });
-    } else {
-      store.openLibrary("all");
-      useAllView.setState({ batchIds: ids });
-    }
-  };
-  const ask = () => {
-    const selection = Array.from(ids, (id) => ({ kind: "document" as const, id }));
-    commands
-      .run("document.ask", { surface: "library", selection, focus: selection[0] ?? null })
-      .catch(report);
-  };
-  return (
-    <>
-      <button
-        type="button"
-        title={label}
-        data-testid="open-added-documents"
-        className={`${actionClass} min-w-0 shrink! truncate`}
-        onClick={open}
-      >
-        {label}
-      </button>
-      <span aria-hidden="true">·</span>
-      <button
-        type="button"
-        data-testid="ask-added-documents"
-        aria-label={file ? t("documents.ask") : t("library.ask.documents", { count: ids.size })}
-        className={actionClass}
-        onClick={ask}
-      >
-        {t("undo.askAdded")}
-      </button>
-    </>
-  );
-}
-
 function ActionButton({ action }: { action: LineAction }) {
   const t = useT();
   const label = action.label(t);
@@ -313,17 +283,22 @@ function ActionButton({ action }: { action: LineAction }) {
   );
 }
 
-let expiry: { lineId: number; timer: ReturnType<typeof setTimeout> } | null = null;
+let expiry: {
+  lineId: number;
+  offer: string | undefined;
+  timer: ReturnType<typeof setTimeout>;
+} | null = null;
 
 /**
  * A change's line goes after a few seconds, unless a newer line took its place; ⌘Z still reaches
- * it. `held`: the pointer or the focus rests on the line, so its clock doesn't run.
+ * it. `held`: the pointer or the focus rests on the line, so its clock doesn't run. `offer`: what
+ * the line came to offer after it showed, which starts its clock again.
  */
-export function useGoesBy(lineId: number | null, held = false): void {
+export function useGoesBy(lineId: number | null, held = false, offer?: string): void {
   useEffect(() => {
     if (lineId === null || useUndo.getState().line?.id !== lineId) return;
     // The foot and the pill can trade places without giving the same line another ten seconds.
-    if (expiry?.lineId === lineId && !held) return;
+    if (expiry?.lineId === lineId && !held && (!offer || expiry.offer === offer)) return;
     if (expiry) {
       clearTimeout(expiry.timer);
       expiry = null;
@@ -333,6 +308,6 @@ export function useGoesBy(lineId: number | null, held = false): void {
       expiry = null;
       if (useUndo.getState().line?.id === lineId) useUndo.getState().dismiss();
     }, UNDO_SHOWN_MS);
-    expiry = { lineId, timer };
-  }, [lineId, held]);
+    expiry = { lineId, offer, timer };
+  }, [lineId, held, offer]);
 }

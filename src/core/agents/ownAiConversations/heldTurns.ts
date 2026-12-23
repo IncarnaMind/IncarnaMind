@@ -118,7 +118,7 @@ export function createHeldTurns(ctx: HeldTurnsContext) {
    * written: the message stays held, as it was.
    */
   function startHeld(conversationId: string, message: Held): boolean {
-    if (ctx.isDeleting(conversationId)) return true;
+    if (options.lifetime.aborted || ctx.isDeleting(conversationId)) return true;
     if (running.has(conversationId) || preflighting.has(conversationId)) return false;
     const conversation = ctx.conversationById(conversationId);
     const cannot = (each: Held) =>
@@ -180,7 +180,8 @@ export function createHeldTurns(ctx: HeldTurnsContext) {
         blank: false,
         turnRequest: wordsNow,
         quote: "",
-        caret: "",
+        caret: message.caret ?? "",
+        ...(message.caretBlockId !== undefined && { caretBlockId: message.caretBlockId }),
         selection: null,
         scope: message.scope,
         fixAsk: message.fixAsk === true,
@@ -209,6 +210,7 @@ export function createHeldTurns(ctx: HeldTurnsContext) {
    */
   function nextHeld(conversationId: string): void {
     if (
+      options.lifetime.aborted ||
       running.has(conversationId) ||
       preflighting.has(conversationId) ||
       ctx.isDeleting(conversationId)

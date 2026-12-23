@@ -15,6 +15,7 @@ import {
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_DELETE_MARK,
+  WORD_ATOM_NODE,
 } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import {
@@ -23,18 +24,16 @@ import {
   correctContradictions,
   correctionsFor,
 } from "../../src/renderer/src/correctionFixes";
+import { offersCut } from "../../src/renderer/src/cutPart";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
-import {
-  ClaimChecks,
-  paragraphPlaces,
-  shownClaims,
-} from "../../src/renderer/src/editor/claimChecks";
+import { ClaimChecks, shownClaims } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
 import { saidInLine } from "../../src/renderer/src/lineNames";
 import { useNotices } from "../../src/renderer/src/notices";
 import type { Translate } from "../../src/renderer/src/objects";
 import { nextToRedo, useUndo } from "../../src/renderer/src/undo";
-import { offersFixes } from "../../src/renderer/src/unsupportedFixes";
+import { offersFixes, offersUseFigure } from "../../src/renderer/src/unsupportedFixes";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { checkWithParts } from "../../src/shared/claimParts";
 import { translate } from "../../src/shared/i18n";
@@ -270,7 +269,8 @@ describe("Change to… replaces the words and checks the sentence again", () => 
 
     expect(saveCheckpoint).toHaveBeenCalledWith("mind", "accept");
     expect(textOf(editor)).toBe(`The rate is 38.6%${INLINE_NODE}.`);
-    expect(generatedText(editor)).toEqual(["38.6%"]);
+    // The source's own words, put in by the User, aren't AI text.
+    expect(generatedText(editor)).toEqual([]);
     expect(citationsOf(editor)).toEqual([expect.objectContaining({ documentId: "report" })]);
     await vi.waitFor(() =>
       expect(asked.checks).toEqual([
@@ -297,6 +297,46 @@ describe("Change to… replaces the words and checks the sentence again", () => 
     expect(claim(editor, "one").shown.state).toBe("contradicted");
     expect(claim(editor, "one").check.correction).toEqual(attrs.correction);
     expect(citationsOf(editor)).toEqual([]);
+  });
+
+  // protects=a correction in a sentence with a power is offered and written, also when the power is what it changes (#5040); fails_when=the sentence reads "102" where its check was asked 10², so the correction is dropped, or its new digits come out raised
+  test.each([
+    { from: "36.8%", to: "38.6%", now: "On 120 m2 it is 38.6%" },
+    { from: "120 m²", to: "120 km", now: "On 120 km it is 36.8%" },
+    { from: "²", to: "3", now: "On 120 m3 it is 36.8%" },
+  ])("in a sentence with a raised digit, from $from to $to", ({ from, to, now }) => {
+    const text = "On 120 m2 it is 36.8%.";
+    const attrs = {
+      ...check("one", text, from, [{ wording: to, evidence: evidence("report", to) }]),
+      raised: "On 120 m² it is 36.8%.",
+    };
+    const { editor, doc } = editorWith([
+      {
+        type: "paragraph",
+        attrs: { id: "block-one" },
+        content: [
+          marked("On 120 m", attrs),
+          {
+            type: "text",
+            text: "2",
+            marks: [{ type: CLAIM_CHECK_MARK, attrs }, { type: "superscript" }],
+          },
+          marked(" it is 36.8%.", attrs),
+        ],
+      },
+    ]);
+    expect(claim(editor, "one").shown.state).toBe("contradicted");
+
+    expect(applyCorrection(editor, "mind", doc, claim(editor, "one"))).toBe(true);
+
+    expect(textOf(editor)).toBe(`${now}${INLINE_NODE}.`);
+    const raised: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.marks.some((mark) => mark.type.name === "superscript")) raised.push(node.text ?? "");
+    });
+    expect(raised).toEqual(from === "36.8%" ? ["2"] : []);
+    undoManager(editor)?.undo();
+    expect(textOf(editor)).toBe(text);
   });
 
   test("changes the words in the contradicted part, not the same words in another part", async () => {
@@ -401,6 +441,114 @@ describe("Change to… replaces the words and checks the sentence again", () => 
 
     expect(textOf(editor)).toBe(`See ${INLINE_NODE} the rate is 38.6%${INLINE_NODE}.`);
     expect(editor.state.doc.firstChild?.child(1).type.name).toBe(FOOTNOTE_NODE);
+  });
+
+  // protects=a wrong figure in a Word control or another program's field is never typed over: no Change to… and no Use {figure} is offered on it, while one beside it still is (#4978); fails_when=either fix takes the control out of the User's Word file
+  test("offers no fix over the value of a Word control", () => {
+    const text = "The rate is 36.8% of sales of 40%.";
+    const control = {
+      type: WORD_ATOM_NODE,
+      attrs: {
+        kind: "control",
+        label: "36.8%",
+        text: "",
+        source: "w:sdt#0",
+        hash: "h",
+        info: null,
+      },
+    };
+    const shownWith = (attrs: ClaimCheckAttributes) => {
+      const { editor } = editorWith([
+        {
+          type: "paragraph",
+          content: [marked("The rate is ", attrs), control, marked(" of sales of 40%.", attrs)],
+        },
+      ]);
+      expect(claim(editor, "one").sentence.text).toBe(text);
+      return { editor, shown: claim(editor, "one") };
+    };
+    const over = shownWith(check("one", text));
+    expect(correctionsFor(over.editor, over.shown)).toEqual([]);
+    const beside = shownWith(check("one", text, "40%"));
+    expect(correctionsFor(beside.editor, beside.shown)).toHaveLength(1);
+
+    const figured = (stated: string): ClaimCheckAttributes =>
+      checkWithParts(basis("one", text), [
+        part(0, text.length, "contradicted", {
+          calculation: {
+            agrees: false,
+            stated,
+            figure: {
+              label: "Rate",
+              formula: "n1",
+              inputs: [
+                {
+                  name: "n1",
+                  label: "Rate",
+                  citation: evidence(),
+                  number: {
+                    chars: "38.6%",
+                    at: 12,
+                    value: 0.386,
+                    scale: 1,
+                    scaleWord: null,
+                    unit: { kind: "percent" },
+                    decimals: 1,
+                    approximate: false,
+                    reading: null,
+                  },
+                  cell: null,
+                  unitStatement: null,
+                },
+              ],
+              value: 0.386,
+              unit: { kind: "percent" },
+              approximate: false,
+              shown: "38.6%",
+              show: { language: "en", as: "percent", decimals: null, scale: null },
+              literals: [],
+              engine: 1,
+              written: null,
+            },
+          },
+        }),
+      ]);
+    const figure = shownWith(figured("36.8%"));
+    expect(offersUseFigure(figure.editor, figure.shown)).toBe(false);
+    const other = shownWith(figured("40%"));
+    expect(offersUseFigure(other.editor, other.shown)).toBe(true);
+  });
+
+  // protects=Cut the unsupported part has the whole sentence written again, so it is offered only where no value of the Word file would be lost with it (#4978); fails_when=the sentence with a control offers it, or the same sentence in plain words doesn't
+  test("offers no cut of a sentence that holds a Word control's value", () => {
+    const words = "The rate is 36.8% of sales";
+    const attrs = checkWithParts(basis("one", `${words}.`), [
+      part(0, words.length + 1, "unsupported", {
+        unsupported: { reason: null, covered: "The rate is 36.8%", uncovered: "of sales" },
+      }),
+    ]);
+    const control = {
+      type: WORD_ATOM_NODE,
+      attrs: {
+        kind: "control",
+        label: "36.8%",
+        text: "",
+        source: "w:sdt#0",
+        hash: "h",
+        info: null,
+      },
+    };
+    const offered = (...content: JSONContent[]) => {
+      const { editor } = editorWith([
+        {
+          type: "paragraph",
+          content: [...content, citation(evidence()), marked(".", attrs)],
+        },
+      ]);
+      return offersCut(editor, claim(editor, "one"));
+    };
+    expect(offered(marked(words, attrs))).toBe(true);
+    expect(offered(marked("The rate is ", attrs), control, marked(" of sales", attrs))).toBe(false);
   });
 
   test("uses the first, newest Document's choice when two Documents disagree", () => {
@@ -565,7 +713,7 @@ describe("Change to… replaces the words and checks the sentence again", () => 
     expect(textOf(editor)).toBe(
       `The break fee is $57,000, and the deposit is returned within 30 days${INLINE_NODE}${INLINE_NODE}.\nThe rate is 38.6%${INLINE_NODE}.`,
     );
-    expect(generatedText(editor)).toEqual(["$57,000", "30 days", "38.6%"]);
+    expect(generatedText(editor)).toEqual([]);
     await vi.waitFor(() => expect(asked.checks).toHaveLength(2));
 
     expect(undoManager(editor)?.undoStack).toHaveLength(1);

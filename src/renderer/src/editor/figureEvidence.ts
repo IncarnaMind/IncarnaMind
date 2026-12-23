@@ -20,6 +20,7 @@ import {
 import { useAppStore } from "../store";
 import { withoutTableBindings } from "./analysisTableCommands";
 import { clipboardBlocks, FIGURE_RUNS_ATTRIBUTE } from "./copyCitations";
+import { noteHtmlOf } from "./noteClipboard";
 import { titlePaste } from "./titleLine";
 
 export const FigureEvidence = Extension.create<{ doc: Y.Doc | null }>({
@@ -39,7 +40,7 @@ export const FigureEvidence = Extension.create<{ doc: Y.Doc | null }>({
               const blocks = clipboardBlocks(slice.content);
               const analysis = calculatedFiguresIn(blocks).some(({ figure }) => figure.analysis);
               const tables = boundTablesIn(blocks).length > 0;
-              const html = event.clipboardData?.getData("text/html") ?? "";
+              const html = noteHtmlOf(event.clipboardData);
               if (!analysis && !tables && !html.includes(FIGURE_RUNS_ATTRIBUTE)) return false;
               const holder = view.dom.ownerDocument.implementation.createHTMLDocument("").body;
               holder.innerHTML = html;

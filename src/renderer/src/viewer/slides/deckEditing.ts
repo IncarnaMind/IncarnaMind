@@ -27,6 +27,7 @@ import {
   useHandVersions,
   useSteadyVersion,
 } from "./handVersions";
+import { tookCorrection } from "./leftInDeck";
 
 /** What a shape's text box that runs past it would fit at, to say so where it is. */
 export interface Overflow {
@@ -285,6 +286,7 @@ export function useDeckEditing(document: Document, tabId: string | null): DeckEd
         });
         return null;
       }
+      tookCorrection(result);
       if (result.documentId !== document.id) {
         // The sitting goes on in the copy beside the deck, in a tab of its own beside this one.
         setHere(document.id, null);
@@ -311,9 +313,7 @@ export function useDeckEditing(document: Document, tabId: string | null): DeckEd
         hash: result.contentHash,
         waiting: null,
       });
-      if (result.saved.kind === "file") {
-        setWroteFile(true);
-      }
+      if (result.saved.kind === "file") setWroteFile(true);
       return result;
     },
     [document.id, tabId, keyOf],
@@ -415,8 +415,7 @@ export function useDeckEditing(document: Document, tabId: string | null): DeckEd
               !on &&
               loadedBytes.current !== null &&
               (key === "error.deck.unwritable.cloud" ||
-                key === "error.document.fileMissing" ||
-                key === "error.document.fileUnavailable" ||
+                /^error\.document\.file(Missing|Unavailable|Held)$/.test(key ?? "") ||
                 describeError(firstError).reason !== null);
             if (!retryWithShown || !loadedBytes.current) throw firstError;
             edited = await send(loadedBytes.current);

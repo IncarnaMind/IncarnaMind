@@ -2,7 +2,20 @@ import type { OwnAiLimit } from "../core/adapters";
 
 const KEY_HINT = /\bapi[\s-]?key\b|credit balance|insufficient_quota|billing/i;
 const PLAN_HINT = /\b(plan|subscription|session|weekly|5-?hour|five-?hour|pro|max|plus)\b/i;
+const RESETS_IN = /\bresets in (?=\d)(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?/i;
+/** Codex says this of a ChatGPT plan alone: an API key's quota has another sentence (0.170.0). */
+const CODEX_PLAN_LIMIT = /\byou['’]ve hit your usage limit\b/i;
+/** As Codex 0.170.0 writes it, in this computer's own time: the time alone when it is today. */
+const CODEX_RETRY_AT =
+  /\btry again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) ([AP]M)\b/i;
+const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 const ISO_IN_TEXT = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})\b/;
+
+/** A program may name a time no date can hold. */
+const isoAt = (ms: number): string | undefined => {
+  const at = new Date(ms);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
+};
 
 function parseResetValue(
   value: unknown,
@@ -10,10 +23,10 @@ function parseResetValue(
   relative: "seconds" | "ms" | null,
 ): string | undefined {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    if (relative === "seconds") return new Date(nowMs + value * 1000).toISOString();
-    if (relative === "ms") return new Date(nowMs + value).toISOString();
-    if (value >= 1e12) return new Date(value).toISOString();
-    if (value >= 1e9) return new Date(value * 1000).toISOString();
+    if (relative === "seconds") return isoAt(nowMs + value * 1000);
+    if (relative === "ms") return isoAt(nowMs + value);
+    if (value >= 1e12) return isoAt(value);
+    if (value >= 1e9) return isoAt(value * 1000);
     return undefined;
   }
   if (typeof value !== "string") return undefined;
@@ -32,7 +45,36 @@ function parseResetValue(
   return undefined;
 }
 
+function resetFromText(text: string, nowMs: number): string | undefined {
+  const iso = text.match(ISO_IN_TEXT)?.[0];
+  if (iso && !Number.isNaN(Date.parse(iso))) return new Date(iso).toISOString();
+  const left = text.match(RESETS_IN);
+  if (left) {
+    const [days = 0, hours = 0, minutes = 0, seconds = 0] = left
+      .slice(1)
+      .map((part) => Number(part ?? 0));
+    const ms = (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
+    return ms > 0 ? isoAt(nowMs + ms) : undefined;
+  }
+  const retry = CODEX_PLAN_LIMIT.test(text) ? text.match(CODEX_RETRY_AT) : null;
+  if (!retry) return undefined;
+  const [, month, day, year, hour, minute, half] = retry;
+  const now = new Date(nowMs);
+  const at = new Date(
+    year ? Number(year) : now.getFullYear(),
+    month ? MONTHS.indexOf(month.toLowerCase()) : now.getMonth(),
+    day ? Number(day) : now.getDate(),
+    (Number(hour) % 12) + (half?.toUpperCase() === "PM" ? 12 : 0),
+    Number(minute),
+  );
+  return at.getTime() > nowMs ? at.toISOString() : undefined;
+}
+
+/** Whether Codex's own sentence says the User's plan has reached its limit. */
+export const codexPlanLimitSaid = (text: string): boolean => CODEX_PLAN_LIMIT.test(text);
+
 function kindFromText(text: string): "plan" | "key" | undefined {
+  if (CODEX_PLAN_LIMIT.test(text)) return "plan";
   const key = KEY_HINT.test(text);
   const plan = PLAN_HINT.test(text);
   if (key && !plan) return "key";
@@ -53,11 +95,8 @@ function collect(
       if (inferred) out.kind = inferred;
     }
     if (!out.resetsAt) {
-      const embedded = source.match(ISO_IN_TEXT)?.[0];
-      if (embedded) {
-        const parsed = Date.parse(embedded);
-        if (!Number.isNaN(parsed)) out.resetsAt = new Date(parsed).toISOString();
-      }
+      const resetsAt = resetFromText(source, nowMs);
+      if (resetsAt) out.resetsAt = resetsAt;
     }
     return;
   }

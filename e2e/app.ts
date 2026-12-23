@@ -52,6 +52,7 @@ import {
   openFolderInAll,
   sidebarFolder,
 } from "./all";
+import { guardClipboard } from "./clipboardGuard";
 import { type Engine, launchEnvironment, standIns } from "./launchEnvironment";
 import { assertPackagedMain, mainExecutable } from "./lifecycle";
 import { assertTestBuild } from "./testBuild";
@@ -573,6 +574,7 @@ export async function launchApp(
     )
     .first()
     .waitFor();
+  await guardClipboard(app);
   await waitUntilLive(app, window);
   if (citationNumbers) {
     await window.evaluate(() =>
@@ -597,7 +599,9 @@ export async function launchApp(
  * install file, which the User's own copy of Claude received.
  */
 async function recordOpens(app: ElectronApplication): Promise<void> {
-  await app.evaluate(({ shell }) => {
+  await app.evaluate(({ shell, app: electron }) => {
+    // Each app a test opens a link in counts as installed, whatever is on the computer it runs on.
+    electron.getApplicationNameForProtocol = () => "Stand-in";
     const kept = globalThis as {
       pathsOpened?: string[];
       urlsOpened?: string[];
@@ -2379,15 +2383,16 @@ export const emit = (app: ElectronApplication, name: string, payload: unknown) =
     { channel: EVENT_CHANNEL, name, payload },
   );
 
-/** Switches the interface's language, as Settings does. */
-export function setLanguage(window: Page, language: "en" | "zh-CN"): Promise<unknown> {
-  return window.evaluate(
+/** Switches the interface's language, as Settings does, and waits until the window shows it. */
+export async function setLanguage(window: Page, language: "en" | "zh-CN"): Promise<void> {
+  await window.evaluate(
     (value) =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
         user: { language: value },
       }),
     language,
   );
+  await expect(window.locator("html")).toHaveAttribute("lang", language);
 }
 
 /** Has what the assistant writes checked as it lands, as its switch in Settings does: off on a fresh profile (#3154). */
@@ -3217,6 +3222,16 @@ export async function checkChanged(window: Page): Promise<Locator> {
   return card;
 }
 
+/** The User's own AI's steps in `scope`, in words: a row also shows its time once it took a second (#1741). */
+export const ownStepWords = (scope: Locator): Promise<string[]> =>
+  scope.getByTestId("own-step").evaluateAll((steps) =>
+    steps.map((step) => {
+      const words = step.cloneNode(true) as Element;
+      words.querySelector(".note-column-step-duration")?.remove();
+      return words.textContent ?? "";
+    }),
+  );
+
 /**
  * A Mind's Checks card (#909): open already, as a question opens it, or opened from ⌘K's Checks
  * once a run in `scope` has ended. Not from the Check button while its Note is in front: its press
@@ -3590,7 +3605,12 @@ export async function slideSelect(
     // After a drag, ProseMirror puts its selection back into the page in a task queued as the
     // mouse comes up; a key pressed before that task runs is undone by it. This waits for it.
     await window.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
-    if (!to) expect(await window.evaluate(() => getSelection()?.toString())).toBe(words);
+    const selected = (await window.evaluate(() => getSelection()?.toString())) ?? "";
+    if (to) {
+      const letters = (text: string) => text.replace(/\s+/g, "");
+      expect(letters(selected).startsWith(letters(words)), `selected "${selected}"`).toBe(true);
+      expect(letters(selected).endsWith(letters(to.words)), `selected "${selected}"`).toBe(true);
+    } else expect(selected).toBe(words);
   }).toPass({ timeout: 20_000 });
 }
 
@@ -4318,9 +4338,13 @@ export async function mindWrittenBefore(
   );
 }
 
+/** The clipboard format a Note's copy keeps its Citations in, for a paste into a Note (#5017). */
+export const NOTE_HTML_TYPE = "application/x-incarnamind-note";
+
 /**
  * Stubs the window's clipboard, so a test can read what Copy wrote and the
- * computer's own clipboard stays as it was. `copied()` gives it, by type.
+ * computer's own clipboard stays as it was. `copied()` gives it, by type. A Copy that asks the page
+ * for a copy event gets one with a clipboard of its own.
  */
 export async function stubClipboard(window: Page) {
   await window.evaluate(() => {
@@ -4330,6 +4354,16 @@ export async function stubClipboard(window: Page) {
       for (const item of items) {
         for (const type of item.types) copied[type] = await (await item.getType(type)).text();
       }
+    };
+    const run = document.execCommand.bind(document);
+    document.execCommand = (command, ...rest) => {
+      if (command !== "copy") return run(command, ...rest);
+      const data = new DataTransfer();
+      (document.activeElement ?? document.body).dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+      for (const type of data.types) copied[type] = data.getData(type);
+      return true;
     };
   });
   return () =>
@@ -4845,13 +4879,19 @@ export function controlReads(
 }
 
 /**
- * A window picture for the pull request's before and after, where `INCARNAMIND_SCREENSHOTS`
- * names a folder, or with the test's results where they are kept (Run named specs): motion
- * settled first, so nothing is caught moving.
+ * Where a pull request's window pictures go: the folder `INCARNAMIND_SCREENSHOTS` names, or beside
+ * the test's results where they are kept (Run named specs). Undefined where nobody asked for any.
+ */
+export const shotsFolder = (): string | undefined =>
+  process.env.INCARNAMIND_SCREENSHOTS ??
+  (KEEP_ARTIFACTS ? test.info().outputPath("shots") : undefined);
+
+/**
+ * A window picture for the pull request's before and after, where there is a folder for them
+ * (`shotsFolder`): motion settled first, so nothing is caught moving.
  */
 export async function capture(window: Page, name: string): Promise<void> {
-  const kept = KEEP_ARTIFACTS ? test.info().outputPath("shots") : undefined;
-  const folder = process.env.INCARNAMIND_SCREENSHOTS ?? kept;
+  const folder = shotsFolder();
   if (!folder) return;
   await motionSettled(window);
   await window.screenshot({ path: join(folder, `${name}.png`) });

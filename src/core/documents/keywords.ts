@@ -22,6 +22,7 @@ import { normaliseText } from "../../shared/text";
 
 // The "zh" locale makes ICU use its Chinese and Japanese dictionary; other scripts split as usual.
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
+const sentenceSegmenter = new Intl.Segmenter("zh", { granularity: "sentence" });
 
 /** Keeps a pasted paragraph from becoming a huge query. */
 const MAX_TERMS = 64;
@@ -65,6 +66,52 @@ const SINGLE_HAN = /^[㐀-鿿]$/;
 /** An English possessive: "costco's" (curly apostrophes are straight by now). */
 const POSSESSIVE = /^(.+)'s$/;
 
+const MAX_BOUNDED_QUERY_CHARS = 2_000;
+
+function scanTerms(
+  query: string,
+  maxTerms: number,
+): { normalised: string; terms: string[]; cutoff: number | null } {
+  const normalised = normaliseText(query);
+  const terms: string[] = [];
+  const seen = new Set<string>();
+  let cutoff: number | null = null;
+  const pushTerm = (term: string, endOffset: number) => {
+    if (seen.has(term) || seen.size >= maxTerms) return;
+    seen.add(term);
+    terms.push(term);
+    if (seen.size >= maxTerms) cutoff = endOffset;
+  };
+  let run: string[] = [];
+  let runEnd = 0;
+  const endRun = () => {
+    if (run.length > 0) pushTerm(run.join(" "), runEnd);
+    run = [];
+  };
+  for (const segment of segmenter.segment(simplified(normalised))) {
+    if (!segment.isWordLike) {
+      endRun();
+      if (seen.size >= maxTerms) break;
+      continue;
+    }
+    const word = segment.segment.toLowerCase().replace(POSSESSIVE, "$1");
+    const segEnd = segment.index + segment.segment.length;
+    if (STOPWORDS.has(word)) {
+      endRun();
+      if (seen.size >= maxTerms) break;
+    } else if (SINGLE_HAN.test(word)) {
+      run.push(word);
+      runEnd = segEnd;
+    } else {
+      endRun();
+      pushTerm(word, segEnd);
+      if (seen.size >= maxTerms) break;
+    }
+  }
+  endRun();
+  return { normalised, terms, cutoff };
+}
+
 /**
  * The words a search looks for: each distinct word of the query that isn't a
  * stopword, in order. An English possessive is searched without its "'s": the
@@ -74,27 +121,78 @@ const POSSESSIVE = /^(.+)'s$/;
  * a phrase that matches the same run in the index.
  */
 export function keywordTerms(query: string): string[] {
-  const terms: string[] = [];
-  let run: string[] = [];
-  const endRun = () => {
-    if (run.length > 0) terms.push(run.join(" "));
-    run = [];
-  };
-  for (const segment of segmenter.segment(simplified(normaliseText(query)))) {
-    if (!segment.isWordLike) {
-      endRun();
-      continue;
-    }
-    const word = segment.segment.toLowerCase().replace(POSSESSIVE, "$1");
-    if (STOPWORDS.has(word)) endRun();
-    else if (SINGLE_HAN.test(word)) run.push(word);
-    else {
-      endRun();
-      terms.push(word);
-    }
+  return scanTerms(query, MAX_TERMS).terms;
+}
+
+const ASKS = /[?？]["'”’」』）)\]]*$/;
+
+/**
+ * What a long request asks past the terms `kept` from its start: its questions, or its sentences
+ * when it has none, the last ones up to `maxTerms` between them.
+ */
+function askedLate(query: string, kept: readonly string[], maxTerms: number): string {
+  const sentences = [...sentenceSegmenter.segment(query)]
+    .map((each) => each.segment.trim())
+    .filter((sentence) => sentence !== "");
+  const questions = sentences.filter((sentence) => ASKS.test(sentence));
+  const known = new Set(kept);
+  const late: string[] = [];
+  const terms = new Set<string>();
+  for (const sentence of (questions.length > 0 ? questions : sentences).reverse()) {
+    const own = scanTerms(sentence, maxTerms).terms;
+    if (own.every((term) => known.has(term))) continue;
+    if (late.length > 0 && new Set([...terms, ...own]).size > maxTerms) break;
+    for (const term of own) terms.add(term);
+    late.unshift(sentence);
   }
-  endRun();
-  return [...new Set(terms)].slice(0, MAX_TERMS);
+  return late.join("\n");
+}
+
+/** The start of `text` that holds its first `maxTerms` terms, with those terms. */
+function boundedStart(text: string, maxTerms: number): { text: string; terms: string[] } {
+  const { normalised, terms, cutoff } = scanTerms(text, maxTerms);
+  return { text: cutoff === null ? normalised : normalised.slice(0, cutoff), terms };
+}
+
+/** The terms alone, a line each, leaving out those that would pass the character limit. */
+function joinedTerms(terms: readonly string[]): string {
+  let joined = "";
+  for (const term of terms) {
+    const line = term.replaceAll(" ", "");
+    if (joined.length + line.length < MAX_BOUNDED_QUERY_CHARS) joined += `${line}\n`;
+  }
+  return joined.trimEnd();
+}
+
+/**
+ * Bounds a pasted search query by distinct term count rather than position, so repeated
+ * boilerplate collapses once and emojis stay whole (#4915). Past `maxTerms`, a question late in
+ * the request, or its end when it asks none, takes up to half of the terms; what stands between and
+ * isn't a question isn't searched for (#4936).
+ */
+export function boundClosestQuery(query: string, maxTerms = MAX_TERMS): string {
+  const { normalised, terms, cutoff } = scanTerms(query, maxTerms);
+  if (terms.length === 0) return normalised.length <= MAX_BOUNDED_QUERY_CHARS ? query : "";
+  if (cutoff === null) {
+    return query.length <= MAX_BOUNDED_QUERY_CHARS ? query : joinedTerms(terms);
+  }
+  const half = Math.floor(maxTerms / 2);
+  const late = askedLate(query, terms, half);
+  if (late === "") {
+    return cutoff <= MAX_BOUNDED_QUERY_CHARS ? normalised.slice(0, cutoff) : joinedTerms(terms);
+  }
+  const end = boundedStart(late, half);
+  const start = boundedStart(query, maxTerms - end.terms.length);
+  const bounded = `${start.text}\n${end.text}`;
+  return bounded.length <= MAX_BOUNDED_QUERY_CHARS
+    ? bounded
+    : joinedTerms([...new Set([...start.terms, ...end.terms])]);
+}
+
+/** Formats precomputed `keywordTerms` into an FTS5 OR query, or null when empty. */
+export function keywordQueryFromTerms(terms: readonly string[]): string | null {
+  if (terms.length === 0) return null;
+  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ");
 }
 
 /**
@@ -102,7 +200,5 @@ export function keywordTerms(query: string): string[] {
  * phrase, any of them. Null when nothing is left to search for.
  */
 export function keywordQuery(query: string): string | null {
-  const terms = keywordTerms(query);
-  if (terms.length === 0) return null;
-  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ");
+  return keywordQueryFromTerms(keywordTerms(query));
 }

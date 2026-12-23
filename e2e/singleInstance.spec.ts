@@ -108,7 +108,7 @@ test("a copy that was killed outright leaves the data folder free for the next s
   await next.app.close();
 });
 
-test("a Windows crash restart while an owned helper maps WAL shared memory says it couldn't start within its retry, and opens the saved text once the helper lets go (#2067)", async () => {
+test("a Windows crash restart opens saved text with one owner while an owned helper maps WAL shared memory (#2067)", async () => {
   test.skip(
     process.platform !== "win32" || !process.env.INCARNAMIND_PACKAGED_APP,
     "A genuine Windows packaged app is needed for the Windows file-mapping behavior.",
@@ -259,10 +259,18 @@ try {
     expect(mapper.exitCode).toBeNull();
     expect(mapper.signalCode).toBeNull();
     process.kill(mapped.pid, 0);
-    // The released runtime's SQLite can't reopen WAL shared memory another process maps (#2067).
+    // Electron 44.13.3 ships Node 24.24.0 / SQLite 3.54.1 with upstream 7c103a0b7d (#2067):
+    // opening WAL succeeds while another process maps the -shm file.
     const successor = startCopy(
       home,
-      [tag, "-r", join(__dirname, "errorBoxes.cjs"), "-r", join(__dirname, "startDuringQuit.cjs")],
+      [
+        tag,
+        "--remote-debugging-port=0",
+        "-r",
+        join(__dirname, "errorBoxes.cjs"),
+        "-r",
+        join(__dirname, "startDuringQuit.cjs"),
+      ],
       {
         INCARNAMIND_TEST_ERROR_BOXES: boxes,
         INCARNAMIND_TEST_INSTANCE_TRACE: instanceTrace,
@@ -273,68 +281,30 @@ try {
       successorError = String(error);
     });
     if (successorPid === undefined) throw new Error("The replacement app has no process id.");
-    await exited(successor);
-    expect(successorError).toBeUndefined();
-    expect(successor.signalCode).toBeNull();
-    const traced = (await readFile(instanceTrace, "utf8"))
-      .trim()
-      .split("\n")
-      .map((line): unknown => JSON.parse(line))
-      .filter(isRecord)
-      .filter((event) => event.pid === successorPid);
-    expect(
-      traced.filter(
-        (event) =>
-          event.event === "window-visibility" &&
-          typeof event.visibleWindows === "number" &&
-          event.visibleWindows > 0,
-      ),
-    ).toEqual([]);
-    const shown = (await readFile(boxes, "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    expect(shown).toEqual([
-      {
-        title: "IncarnaMind couldn’t start",
-        content: "Another program is using IncarnaMind’s data. Nothing is lost.",
-        buttons: ["Relaunch", "Quit"],
-        ready: true,
-      },
-    ]);
-    const walOpen = (await logOf(dataDir))
-      .split("\n")
-      .filter((line) => line.includes(" storage.walOpen."));
-    expect(walOpen.length).toBeGreaterThan(1);
-    for (const [index, line] of walOpen.slice(0, -1).entries())
-      expect(line).toMatch(
-        new RegExp(
-          `WARN +storage\\.walOpen\\.failed attempt=${index + 1} elapsedMs=\\d+ errcode=1546$`,
-        ),
-      );
-    expect(walOpen.at(-1)).toMatch(
-      new RegExp(`WARN +storage\\.walOpen\\.gaveUp attempts=${walOpen.length - 1} elapsedMs=\\d+$`),
-    );
-    const elapsed = walOpen.map((line) => Number(/ elapsedMs=(\d+)/.exec(line)?.[1]));
-    // Each try is stamped when it ends, and one native call can't be cut short: only the last
-    // try may end past the five-second window.
-    expect(elapsed.slice(0, -2).filter((ms) => !(ms <= 5_000))).toEqual([]);
-    expect(elapsed.at(-1)).toBeGreaterThanOrEqual(5_000);
-    expect(copiesWith(tag)).toEqual([]);
-    expect(
-      heldByAnotherCopy(dataDir, (what, error) => {
-        throw new Error(what, { cause: error });
-      }),
-    ).toBe(false);
-    expect(mapper.exitCode).toBeNull();
-    process.kill(mapped.pid, 0);
-
-    mapper.stdin.end("release\n");
-    await mapperClosed;
-    expect(mapper.exitCode).toBe(0);
-    const next = await launchApp(dataDir, { home });
-    try {
-      const core = await coreOf(next.window);
+    const requireSuccessorRunning = () => {
+      const status = {
+        pid: successorPid,
+        code: successor.exitCode,
+        signal: successor.signalCode,
+        spawnError: successorError ?? null,
+      };
+      if (status.code !== null || status.signal !== null || status.spawnError !== null)
+        throw new Error(`The replacement app ended before its window: ${JSON.stringify(status)}`);
+    };
+    const port = await devToolsPort(successor);
+    await expect
+      .poll(
+        async () => {
+          requireSuccessorRunning();
+          const windows = await windowsOf(port);
+          requireSuccessorRunning();
+          return windows;
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(1);
+    await inCopyWindow(port, async (window) => {
+      const core = await coreOf(window);
       expect(
         await core.evaluate(
           async (api, id) => (await api.listMinds()).find((mind) => mind.id === id),
@@ -350,10 +320,30 @@ try {
           }),
         noteId,
       );
-      await expect(next.window.getByTestId("mind-editor")).toHaveText(text);
-    } finally {
-      await next.app.close();
-    }
+      await expect(window.getByTestId("mind-editor")).toHaveText(text);
+    });
+    await expect
+      .poll(async () => {
+        const recorded: unknown[] = (await readFile(instanceTrace, "utf8"))
+          .split("\n")
+          .slice(0, -1)
+          .map((line) => JSON.parse(line));
+        return recorded
+          .filter(isRecord)
+          .filter((event) => event.pid === successorPid && event.event === "window-visibility")
+          .at(-1)?.visibleWindows;
+      })
+      .toBe(1);
+    expect(copiesWith(tag)).toEqual([successorPid]);
+    expect(
+      heldByAnotherCopy(dataDir, (what, error) => {
+        throw new Error(what, { cause: error });
+      }),
+    ).toBe(true);
+    expect(mapper.exitCode).toBeNull();
+    expect(mapper.signalCode).toBeNull();
+    process.kill(mapped.pid, 0);
+    expect(existsSync(boxes)).toBe(false);
   } finally {
     try {
       const path = test.info().outputPath("mapped-shm-restart.json");
@@ -772,7 +762,7 @@ test("starts while the app quits, crashes or quits twice each end with one windo
 test("five ordinary Windows crash starts keep one usable owner", async () => {
   test.skip(
     process.platform !== "win32",
-    "The mapped-SHM runtime defect is Windows-specific (#2067).",
+    "Ordinary Windows crash handover is tested on Windows (#2067).",
   );
   test.setTimeout(600_000);
   const trials: Record<string, unknown>[] = [];

@@ -12,6 +12,9 @@ export const messages = {
     "Copied. Paste it into {agent}. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.copiedPartialFix":
     "Copied the first {sent} of {total} sentences. Paste it into {agent}, then ask again for the rest once you have accepted its changes or kept those sentences as written.",
+  "agents.ask.copiedPartialCorrections":
+    "Copied the first {sent} of {total} sentences. Paste it into {agent}. “Copy corrections” gives you all of them.",
+  "agents.ask.corrections": "Ask {agent} for corrections",
   "agents.ask.deckEdit.currentText": "Current text: {text}",
   "agents.ask.deckEdit.deck": "Deck: {name} (documentId: {id})",
   "agents.ask.deckEdit.request": "Request: {instruction}",
@@ -22,6 +25,7 @@ export const messages = {
   "agents.ask.deckEdit.targetShape": "slide {slide}, shapeId {shapeId}",
   "agents.ask.deckEdit.targetSlide": "slide {slide}",
   "agents.ask.fixAll": "Ask {agent} to fix {count}",
+  "agents.ask.fixAll.items": "Ask {agent} to fix {count}",
   "agents.ask.fixAllCommand": "Ask your AI to fix every flagged sentence",
   "agents.ask.fixCommand": "Ask your AI to fix this sentence",
   // A check card's fix, as the User would type it in the Note's input (#3896).
@@ -44,6 +48,10 @@ export const messages = {
   "agents.ask.line.fixAll": "Fix the {count} sentences IncarnaMind flagged in {title}.",
   "agents.ask.line.fixFile": "Fix what IncarnaMind flagged in the file {title}.",
   "agents.ask.line.fixFileAll": "Fix the {count} things IncarnaMind flagged in the file {title}.",
+  "agents.ask.line.fixMyFile":
+    "Correct the sentence IncarnaMind flagged in my file {title}, and give it back to me here.",
+  "agents.ask.line.fixMyFileAll":
+    "Correct the {count} sentences IncarnaMind flagged in my file {title}, and give them back to me here.",
   "agents.ask.line.meeting":
     "First read the request I left in IncarnaMind for {title}, then prepare the meeting notes as requested.",
   "agents.ask.line.note": "About my note {title} in IncarnaMind:",
@@ -83,6 +91,8 @@ export const messages = {
   "agents.ask.opened": "Opened {agent} with your request typed. Send it there.",
   "agents.ask.openedDefaultTemplate":
     "Opened {agent} with your request typed. The chosen template couldn’t be used, so the notes will use the default shape.",
+  "agents.ask.openedPartialCorrections":
+    "Opened {agent} with the first {sent} of {total} sentences. Send it there. “Copy corrections” gives you all of them.",
   "agents.ask.openedPartialFix":
     "Opened {agent} with the first {sent} of {total} sentences. Send it there, then ask again for the rest once you have accepted its changes or kept those sentences as written.",
   "agents.ask.others": "Ask another AI",
@@ -107,9 +117,18 @@ export const messages = {
   "agents.ask.request.fixFile":
     "In IncarnaMind, the check of the file you handed over, {title} (version {version}, from {path}), says this {verdict}:\n\n{where}{sentence}{quote}\n\nFix it in the file from my Documents, change nothing else, and hand the file over again with hand_over_file.",
   "agents.ask.request.fixFile.item": "{n}. {where}This {verdict}: {sentence}{quote}",
+  "agents.ask.request.fixFile.notFound":
+    "It wasn’t found in my Documents: find it there, or tell me it isn’t there. Don’t make up a source.",
   "agents.ask.request.fixFile.where": "On {where}: ",
   "agents.ask.request.fixFileAll":
     "In IncarnaMind, the check of the file you handed over, {title} (version {version}, from {path}), says these {count} need a look:\n\n{sentences}\n\nFix each of them in the file from my Documents, change nothing else, and hand the file over again with hand_over_file.",
+  "agents.ask.request.fixFileAll.notFound":
+    "Not found in my Documents: {numbers}. For each of these, find it there, or tell me it isn’t there. Don’t make up a source.",
+  "agents.ask.request.fixMyFile":
+    "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says this sentence {verdict}:\n\n{where}{sentence}{quote}\n\nGive me that sentence corrected from my Documents, here in chat. Don’t change the file, and don’t write a new one: I put the sentence in it myself. If my Documents don’t say enough to correct it, tell me so.",
+  "agents.ask.request.fixMyFile.item": "{n}. {where}This sentence {verdict}: {sentence}{quote}",
+  "agents.ask.request.fixMyFileAll":
+    "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says these {count} sentences need a look:\n\n{sentences}\n\nGive me each of them corrected from my Documents, here in chat, under the same numbers. Don’t change the file, and don’t write a new one: I put the sentences in it myself. Where my Documents don’t say enough to correct one, tell me so.",
   "agents.ask.request.fixWordDeletedNote":
     "In IncarnaMind, the check of the Word file saved from my note {title} (version {version}) says this {verdict}:\n\n{where}{sentence}{quote}\n\nThat note has since been deleted. The file’s text is in the note mindId {mindId} (read_mind). Fix it from my Documents, change nothing else, and save it with save_as_word, the title {saveAs}, folderId {folderId} and the corrected markdown.",
   "agents.ask.request.fixWordDeletedNoteAll":
@@ -178,6 +197,7 @@ export const messages = {
   "agents.ask.selection.translateAny":
     "Translate them into the language my message names; if it names none, ask me which. {how}",
   "agents.ask.verdict.contradicted": "is contradicted by my Documents",
+  "agents.ask.verdict.doesnt-add-up": "has a total that isn’t what its rows add to",
   "agents.ask.verdict.not-found": "isn’t found in my Documents",
   "agents.ask.verdict.overstated": "is overstated",
   "agents.ask.verdict.partly-supported": "is only partly supported",

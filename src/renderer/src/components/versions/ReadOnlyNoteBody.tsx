@@ -1,20 +1,22 @@
-import "katex/dist/katex.min.css";
 import Collaboration from "@tiptap/extension-collaboration";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { useEffect, useState } from "react";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../../../core/api";
+import { figureRunsFor } from "../../../../shared/figureRuns";
 import { AnalysisTableView } from "../../editor/AnalysisTableView";
 import { CalculatedFigureView } from "../../editor/CalculatedFigureView";
 import { CitationView } from "../../editor/CitationView";
 import { checklistLabel } from "../../editor/checklistLabel";
 import { CitationGlue } from "../../editor/citationGlue";
 import { CitationNumbers } from "../../editor/citationNumbers";
+import { CopyCitations } from "../../editor/copyCitations";
 import { MissingNumberView, missingNumberWordsNow } from "../../editor/MissingNumberView";
 import { InReplyContext, MindIdContext } from "../../editor/mindContext";
 import { noteExtensions } from "../../editor/noteSchema";
 import { PictureView } from "../../editor/PictureView";
 import { useWritingProperties } from "../../mindStyles";
+import { useAppStore } from "../../store";
 
 const citationView = ReactNodeViewRenderer(CitationView, {
   as: "span",
@@ -56,6 +58,7 @@ function ReadOnlyNoteDoc({ mindId, doc, label }: { mindId: string; doc: Y.Doc; l
     {
       editable: false,
       shouldRerenderOnTransaction: false,
+      enableCoreExtensions: { clipboardTextSerializer: false },
       editorProps: {
         attributes: {
           "data-testid": "version-note-readonly",
@@ -81,6 +84,12 @@ function ReadOnlyNoteDoc({ mindId, doc, label }: { mindId: string; doc: Y.Doc; l
         }),
         CitationGlue,
         CitationNumbers,
+        CopyCitations.configure({
+          figureRuns: (selected) => figureRunsFor(doc, selected),
+          folderId: () =>
+            useAppStore.getState().minds.find((each) => each.id === mindId)?.folderId ?? null,
+          mindId: () => mindId,
+        }),
         Collaboration.configure({
           document: doc,
           field: MIND_CONTENT_FIELD,

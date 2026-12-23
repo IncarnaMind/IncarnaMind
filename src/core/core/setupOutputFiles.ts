@@ -14,7 +14,8 @@ import type { HandedFileAsked } from "../agents/ask";
 import { withTabFences } from "../agents/tabs";
 import { textTitleOf, wordItemOf } from "../agents/wordFiles";
 import { type ExportFile, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE } from "../api";
-import { createWallGate, withheldDocumentLabel } from "../checkRecord/wallGate";
+import { createWallGate } from "../checkRecord/wallGate";
+import { agentWallWording, withheldChipText } from "../checkRecord/wallWording";
 import { NotFoundError } from "../errors";
 import { createExports, ExportChangedError } from "../exports";
 import { createAgentWordFiles } from "../exports/agentWordFiles";
@@ -64,11 +65,12 @@ export function setupOutputFiles(ctx: Stage13) {
     log: adapters.log ?? silentLogger,
   });
   const exportLedger = createExportLedger({ outputs, folderOf: folderOfNote });
-  /** A Note as read_mind gives it to an agent, its Citations as `footnote` writes them. */
-  const agentMarkdown = (
+  /** A Note as read_mind gives it to an agent, optionally with top-level Block line ranges (#4854). */
+  const renderAgentMarkdown = (
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
-  ): string => {
+    withRanges: boolean,
+  ) => {
     const mind = checkTargets.mind(mindId) ?? minds.get(mindId);
     const { language } = settings.get();
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -81,8 +83,7 @@ export function setupOutputFiles(ctx: Stage13) {
               mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? ""),
             hasWall: true,
           }),
-          withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-          partsSeparator: t("export.parts.separator"),
+          ...agentWallWording(t),
         }
       : null;
     // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
@@ -98,7 +99,9 @@ export function setupOutputFiles(ctx: Stage13) {
           (wallWriting
             ? mind.autoTitle !== ""
               ? firstLineOf(fragment, {
-                  figureText: (element) => gatedFigureText(element, wallWriting),
+                  figureText: (element) => gatedFigureText(element, wallWriting, true),
+                  withheldDocumentChip: (element) =>
+                    withheldChipText(element, wallWriting.gate, wallWriting),
                 })
               : ""
             : mind.autoTitle);
@@ -108,8 +111,11 @@ export function setupOutputFiles(ctx: Stage13) {
           footnote,
           ...(wallWriting && {
             withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
+            withheldDocumentChip: (element) =>
+              withheldChipText(element, wallWriting.gate, wallWriting),
           }),
           trimBeforeCitation: true,
+          ...(withRanges && { blockIds: true }),
           ...(fragment.doc && wordFileOf(fragment.doc)
             ? { review: theirChangesReading(fragment.doc) }
             : {}),
@@ -117,7 +123,7 @@ export function setupOutputFiles(ctx: Stage13) {
         title: resolvedTitle,
       };
     });
-    const safeBlocks = wallWriting ? withholdWalledTextFigures(blocks, wallWriting) : blocks;
+    const safeBlocks = wallWriting ? withholdWalledTextFigures(blocks, wallWriting, true) : blocks;
     // Each tab starts as the agent writes one (#3414), and the title is in the first tab.
     const parts = withTabFences(safeBlocks, (n) =>
       translate(language, "noteTabs.defaultTitle", { n }),
@@ -129,7 +135,23 @@ export function setupOutputFiles(ctx: Stage13) {
     }
     return renderMarkdown(inTab ? "" : title, parts, exportLabels(language), {
       agent: true,
-    }).text;
+      ...(withRanges && { blockRanges: true }),
+    });
+  };
+  const agentMarkdown = (
+    mindId: string,
+    footnote: (attributes: Record<string, unknown>) => Footnote,
+  ): string => renderAgentMarkdown(mindId, footnote, false).text;
+  const agentMarkdownCopy = (
+    mindId: string,
+    footnote: (attributes: Record<string, unknown>) => Footnote,
+  ) => {
+    const rendered = renderAgentMarkdown(mindId, footnote, true);
+    return {
+      text: rendered.text,
+      blockRanges: rendered.blockRanges ?? new Map(),
+      headings: rendered.headings ?? [],
+    };
   };
   const agentWordFiles = createAgentWordFiles({
     mind: (mindId) => minds.get(mindId),
@@ -143,11 +165,25 @@ export function setupOutputFiles(ctx: Stage13) {
       })),
     wordOf: async (notes, mindId, options, at) => {
       const named = new Set<string>();
+      const dependencies = exportDependenciesOf(notes);
+      let keepMarks = () => {};
       const exported = await createExports({
-        ...exportDependenciesOf(notes),
+        ...dependencies,
+        // An agent reads this file, and is never given the User's name.
+        userName: () => null,
+        wordCitationTracker: (id, reserved) => {
+          const tracker = dependencies.wordCitationTracker?.(id, reserved);
+          if (!tracker) return null;
+          return {
+            ...tracker,
+            commit: () => {
+              keepMarks = tracker.commit;
+            },
+          };
+        },
         now: () => at,
       }).export(mindId, options, false, named);
-      return { exported, named: [...named] };
+      return { exported, named: [...named], keepMarks };
     },
     isDocument: (documentId) => liveDocument(documentId) !== undefined,
     wordChoices: () => optionsFor("docx", settings.get().user.exportOptions),
@@ -254,6 +290,7 @@ export function setupOutputFiles(ctx: Stage13) {
   };
   return {
     agentMarkdown,
+    agentMarkdownCopy,
     agentWordFiles,
     exportLedger,
     outputs,

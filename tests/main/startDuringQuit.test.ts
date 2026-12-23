@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   reopenAfterQuit,
   restartAfterFailedUpdate,
+  showHostLoadFailure,
   startAgainIfStalled,
 } from "../../src/main/startDuringQuit";
 
 describe("a failed update after the quit guard committed", () => {
   test.each(["problem", "relaunch", "closeCore"])(
     "%s failing still makes the fresh-start attempt and exits the old core",
-    (fails) => {
+    async (fails) => {
       const calls: string[] = [];
       const run = (name: string) => {
         calls.push(name);
@@ -19,16 +20,48 @@ describe("a failed update after the quit guard committed", () => {
         relaunch: () => run("relaunch"),
         exit: () => run("exit"),
       };
-      expect(() =>
-        restartAfterFailedUpdate(
-          app,
-          () => run("problem"),
-          () => run("closeCore"),
+      await expect(
+        Promise.resolve().then(() =>
+          restartAfterFailedUpdate(
+            app,
+            () => run("problem"),
+            () => run("closeCore"),
+          ),
         ),
-      ).toThrow(fails);
+      ).rejects.toThrow(fails);
       expect(calls).toEqual(["problem", "relaunch", "closeCore", "exit"]);
     },
   );
+
+  test("waits for an async closeCore to settle before exiting", async () => {
+    const calls: string[] = [];
+    let releaseClose: (() => void) | undefined;
+    const closePromise = new Promise<void>((resolve) => {
+      releaseClose = () => {
+        calls.push("closeCore:done");
+        resolve();
+      };
+    });
+    const app = {
+      relaunch: () => calls.push("relaunch"),
+      exit: () => calls.push("exit"),
+    };
+    const running = Promise.resolve().then(() =>
+      restartAfterFailedUpdate(
+        app,
+        () => calls.push("problem"),
+        () => {
+          calls.push("closeCore:start");
+          return closePromise;
+        },
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toEqual(["problem", "relaunch", "closeCore:start"]);
+    releaseClose?.();
+    await running;
+    expect(calls).toEqual(["problem", "relaunch", "closeCore:start", "closeCore:done", "exit"]);
+  });
 });
 
 const quitEvent = () => ({
@@ -189,5 +222,58 @@ describe("a copy that took Electron’s single-instance lock", () => {
     app.emit("before-quit", quitEvent());
     startCame();
     expect(app.relaunch).toHaveBeenCalledWith({ args: argv.slice(1) });
+  });
+});
+
+describe("when the deferred main host fails to load", () => {
+  test("hides windows, shows the startup dialog, relaunches on Relaunch, and quits with startFailed", async () => {
+    const calls: string[] = [];
+    const logged: unknown[] = [];
+    const showErrorBox = vi.fn();
+    await showHostLoadFailure(new Error("damaged coreHost"), {
+      hideWindows: () => calls.push("hideWindows"),
+      logger: { exception: (...entry: unknown[]) => logged.push(entry) },
+      language: () => "en",
+      loadStartupError: () => import("../../src/main/startupError"),
+      showMessageBox: async (options) => {
+        calls.push(`messageBox:${options.title}`);
+        return { response: 0 };
+      },
+      showErrorBox,
+      app: {
+        releaseSingleInstanceLock: () => calls.push("releaseLock"),
+        relaunch: () => calls.push("relaunch"),
+      },
+      quit: () => calls.push("quit"),
+    });
+    expect(showErrorBox).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      "hideWindows",
+      "messageBox:IncarnaMind couldn’t start",
+      "releaseLock",
+      "relaunch",
+      "quit",
+    ]);
+    expect(logged[0]).toEqual(["app.hostLoadFailed", expect.any(Error)]);
+  });
+
+  test("falls back to showErrorBox when startupError itself fails to load, then quits", async () => {
+    const calls: string[] = [];
+    const showErrorBox = vi.fn();
+    await showHostLoadFailure(new Error("cannot load bundle"), {
+      hideWindows: () => calls.push("hideWindows"),
+      logger: { exception: () => undefined },
+      language: () => "en",
+      loadStartupError: () => Promise.reject(new Error("startupError missing")),
+      showMessageBox: vi.fn(),
+      showErrorBox,
+      app: {
+        releaseSingleInstanceLock: () => calls.push("releaseLock"),
+        relaunch: () => calls.push("relaunch"),
+      },
+      quit: () => calls.push("quit"),
+    });
+    expect(showErrorBox).toHaveBeenCalledWith("IncarnaMind", "cannot load bundle");
+    expect(calls).toEqual(["hideWindows", "quit"]);
   });
 });

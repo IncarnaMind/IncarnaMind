@@ -33,12 +33,9 @@ import {
 import { useModal } from "../useModal";
 import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { SecretStorageNotice, TestResult } from "./ProviderForm";
-import { useProviderKey } from "./shared";
+import { OLLAMA_URL, useProviderKey } from "./shared";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
-
-/** Ollama's default local address, shown as the URL's placeholder. */
-const OLLAMA_URL = "http://127.0.0.1:11434";
 
 /** A server of the User's own: the only kinds whose address, and key, the form asks for. */
 export type ServerEmbeddingKind = Extract<EmbeddingProviderKind, "ollama" | "openai-compatible">;

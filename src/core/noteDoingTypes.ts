@@ -21,8 +21,8 @@ export type NoteDoing =
   | { kind: "thinking"; summary?: string }
   /** The paragraph a change or a new Note is at, as the AI writes it (#3677). */
   | { kind: "writing"; tool: AgentToolName; text: string }
-  /** Checking a Note's sentences, counting across hand-overs (#4057). */
-  | { kind: "checking"; done: number; total: number }
+  /** Checking a Note's sentences, counting across hand-overs (#4057); `joined`, in a Check already running. */
+  | { kind: "checking"; done: number; total: number; joined?: true }
   /** The write or check result is already on the Note while the AI finishes its closing line (#4213). */
   | { kind: "landed"; what: "written" | "checked" }
   | { kind: "compacting" }

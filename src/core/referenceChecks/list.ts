@@ -1,6 +1,7 @@
 /** The references a check looks up in a Mind's Blocks, as ../../shared/referenceEntries sends them. */
-import type * as Y from "yjs";
-import { perNote } from "../../shared/memo";
+import * as Y from "yjs";
+import { projectInlineText } from "../../shared/inlineText";
+import { perElement, perNote } from "../../shared/memo";
 import { mindCheckOf, skippedNow } from "../../shared/mindCheck";
 import {
   blockTextKeysOf,
@@ -11,10 +12,21 @@ import {
   standingBlocks,
 } from "../../shared/referenceEntries";
 import type { ListBlock, ListedReference } from "../../shared/referenceList";
+import { isRowSkipKey } from "../../shared/rowResults";
 import { INLINE_NODE } from "../../shared/sentences";
-import { textOf } from "../answers/checks/sentences";
+import { recutKeysOf, withRecuts } from "../../shared/skippedRecuts";
+import { inlinePieces } from "../answers/checks/inlinePieces";
+import { textOf } from "../answers/checks/readText";
 import { BLOCK_ID_ATTRIBUTE } from "../api";
 import { textBlocks } from "../proposals/write";
+
+/** Whether a Block opens an item of a numbered list. */
+const opensNumbered = (element: Y.XmlElement): boolean => {
+  const item = element.parent;
+  if (!(item instanceof Y.XmlElement) || item.nodeName !== "listItem") return false;
+  const list = item.parent;
+  return list instanceof Y.XmlElement && list.nodeName === "orderedList" && item.get(0) === element;
+};
 
 /** A Mind's Blocks as the reference list reads them. */
 export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
@@ -26,6 +38,7 @@ export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
             id,
             heading: element.nodeName === "heading",
             text: textOf(element).replaceAll(INLINE_NODE, " "),
+            ...(opensNumbered(element) && { numbered: true }),
           },
         ]
       : [];
@@ -39,18 +52,38 @@ export const referenceList = (blocks: Y.XmlFragment): ListedReference[] =>
 /** The Blocks of a Mind's reference list code reads as entries now (#4244). */
 export const proposalIn = perNote((blocks) => referenceProposalOf(listBlocksOf(blocks)));
 
+const recutKeysIn = perElement((element) =>
+  recutKeysOf(projectInlineText(inlinePieces(element)).text),
+);
+
+/** `skipped` with the lines of a Mind cut from those it holds (#5013). */
+export const withRecutsIn = (blocks: Y.XmlFragment, skipped: ReadonlySet<string>): Set<string> =>
+  withRecuts(
+    skipped,
+    textBlocks(blocks, { notes: true }).map(({ element }) => ({
+      blockId: element.getAttribute(BLOCK_ID_ATTRIBUTE) ?? "",
+      keys: () => recutKeysIn(element),
+    })),
+  );
+
 /**
  * What a Mind's last check left out, as it stands now (#4244): a line left out with its Block only
  * while code still reads that Block as a reference entry and it still says what the model named.
  */
 export const skippedIn = (blocks: Y.XmlFragment): Set<string> => {
   const skipped = (blocks.doc && mindCheckOf(blocks.doc)?.skipped) ?? [];
-  return skippedNow(skipped, () => standingBlocks(proposalIn(blocks), skipped));
+  if (skipped.length === 0) return new Set();
+  return withRecutsIn(
+    blocks,
+    skippedNow(skipped, () => standingBlocks(proposalIn(blocks), skipped)),
+  );
 };
 
 /**
  * `keys` with each reference Block's `blockTextKey` as it reads now (#4244): what a check that
- * rewrites its record keeps, so a Block left out that still says the same stays left out.
+ * rewrites its record keeps, so a Block left out that still says the same stays left out, as a table row does (#4956).
  */
-export const withBlockTextKeys = (blocks: Y.XmlFragment, keys: Iterable<string>): Set<string> =>
-  new Set([...keys, ...blockTextKeysOf(proposalIn(blocks))]);
+export const withBlockTextKeys = (blocks: Y.XmlFragment, keys: Iterable<string>): Set<string> => {
+  const rows = ((blocks.doc && mindCheckOf(blocks.doc)?.skipped) ?? []).filter(isRowSkipKey);
+  return new Set([...keys, ...rows, ...blockTextKeysOf(proposalIn(blocks))]);
+};

@@ -20,8 +20,8 @@ You need Node.js 24 or newer. Clone the repository, then run `npm install` and `
 
 [`AGENTS.md`](AGENTS.md) holds the rules for working on the code, for people and coding agents alike, and `docs/agents/` holds the detail: the issue tracker ([`issue-tracker.md`](docs/agents/issue-tracker.md)), the labels ([`triage-labels.md`](docs/agents/triage-labels.md)), the domain docs ([`domain.md`](docs/agents/domain.md)), the rules every UI change follows ([`interaction.md`](docs/agents/interaction.md)) and how to test so CI passes ([`testing.md`](docs/agents/testing.md)). In short:
 
-- Changing UI? Follow the [interaction rules](docs/agents/interaction.md): easy to use and easy to pick up is the bar. The pull request template has a checklist for it.
-- Use the words defined in [`CONTEXT.md`](CONTEXT.md) (a Passage, not a chunk; a Connector, not a plugin), and say so when a change goes against an ADR in [`docs/adr/`](docs/adr/).
+- Changing UI? Follow the [interaction rules](docs/agents/interaction.md): easy to use and easy to pick up is the bar.
+- Use the words defined in [`CONTEXT.md`](CONTEXT.md) (a Passage, not a chunk; a Linked folder, not a sync folder), and say so when a change goes against an ADR in [`docs/adr/`](docs/adr/).
 - Test through the core's public interface, as the UI uses it, and assert what a User would see. The core tests need no API keys and no network.
 - Keep `src/core` free of Electron imports; Biome enforces it.
 - Every interface string goes into both dictionaries in `src/shared/i18n/`, English and Simplified Chinese.

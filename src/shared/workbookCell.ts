@@ -4,6 +4,7 @@
  */
 import { BLOCK_ID_ATTRIBUTE, PROPOSAL_ATTRIBUTE } from "../core/api";
 import { readProposalAttribute, TEXT_BLOCKS } from "./proposals";
+import { INLINE_NODE } from "./sentences";
 import { workbookCellSpans } from "./workbookCellSpans";
 import type { WorkbookSentenceInput } from "./workbookTable";
 
@@ -14,6 +15,8 @@ export interface CellTree<Node> {
   attribute(node: Node, name: string): unknown;
   /** A text block's words as the check reads them, untrimmed. */
   words(node: Node): string;
+  /** Whether a text block with an inline node in its words holds one that says something they don't. */
+  holed(node: Node): boolean;
 }
 
 interface CellBlock {
@@ -30,7 +33,8 @@ export interface WorkbookCellLines {
   readonly blockId: string;
   /**
    * Every line of the cell: each paragraph after the first is a further line, as a line break is;
-   * an empty one, or one of spaces alone, adds nothing.
+   * an empty one, or one of spaces alone, adds nothing. A cell that holds what no words here say,
+   * such as a control nobody filled in, reads as an empty one, whatever it says beside it (#4978).
    */
   readonly text: string;
   /**
@@ -55,7 +59,8 @@ function addBlocks<Node>(nodes: readonly Node[], tree: CellTree<Node>, blocks: N
       continue;
     }
     if (TEXT_BLOCKS.has(tree.name(child))) blocks.push(child);
-    else addBlocks(tree.children(child), tree, blocks);
+    // A table in the cell has rows of its own (#4978).
+    else if (tree.name(child) !== "table") addBlocks(tree.children(child), tree, blocks);
   }
 }
 
@@ -121,6 +126,15 @@ class CellLines implements WorkbookCellLines {
   }
 }
 
+/** The words of each of a cell's text blocks; none of a cell with a hole in it. */
+function wordsRead<Node>(blocks: readonly Node[], tree: CellTree<Node>): string[] {
+  const words = blocks.map((each) => tree.words(each));
+  const holed = blocks.some(
+    (each, index) => words[index]?.includes(INLINE_NODE) && tree.holed(each),
+  );
+  return holed ? words.map(() => "") : words;
+}
+
 /**
  * The lines of a workbook table `cell` (#4021), with the Block id of the paragraph `addresses`, the
  * workbook's cells by Block id, gives an address.
@@ -132,13 +146,14 @@ export function workbookCellLines<Node>(
 ): WorkbookCellLines {
   const { only, blocks: nodes } = blocksOf(cell, tree);
   if (only !== undefined) {
-    const words = tree.words(only);
+    const words = wordsRead([only], tree)[0] ?? "";
     const text = words.trim();
     return new CellLines(idOf(tree.attribute(only, BLOCK_ID_ATTRIBUTE)), text, text, words);
   }
-  const blocks: CellBlock[] = nodes.map((each) => ({
+  const words = wordsRead(nodes, tree);
+  const blocks: CellBlock[] = nodes.map((each, index) => ({
     blockId: idOf(tree.attribute(each, BLOCK_ID_ATTRIBUTE)),
-    words: tree.words(each),
+    words: words[index] ?? "",
   }));
   const lines = blocks.filter((block) => block.words.trim() !== "");
   const text = lines

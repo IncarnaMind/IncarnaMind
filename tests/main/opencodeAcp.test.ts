@@ -531,6 +531,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
           server: "incarnamind_note",
           value: "read_mind",
           input: [{ name: "mindId", value: "m1" }],
+          ourTool: { tool: "read_mind" },
         },
         suggested: [],
       }),
@@ -658,7 +659,11 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect((await sent("session/resume")).map((each) => each.sessionId)).toEqual([sessionId]);
 
     await mode("resume-broken");
-    expect(await converse({ resume: true }).ended).toEqual({ kind: "failed", reason: "service" });
+    expect(await converse({ resume: true }).ended).toEqual({
+      kind: "failed",
+      reason: "service",
+      said: "database is locked",
+    });
 
     // Delete unsupported (-32601): keeps .opencode-sessions file so startup sweep retries it.
     await mode("delete-unsupported");
@@ -1015,13 +1020,17 @@ rl.on("line", (line) => {
     ).toEqual({ kind: "failed", reason: "isolation" });
 
     await mode("check-service-error");
-    expect(await runCheck()).toEqual({ kind: "failed", reason: "service" });
+    expect(await runCheck()).toEqual({
+      kind: "failed",
+      reason: "service",
+      said: "Upstream service overloaded",
+    });
 
     await mode("no-models");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "signed-out" });
   });
 
-  const sealedCheck = (trace?: RequestTraceChannel) =>
+  const sealedCheck = (trace?: RequestTraceChannel, progress?: (step: OwnAiProgress) => void) =>
     createOwnAi({
       command: null,
       codexCommand: null,
@@ -1035,7 +1044,20 @@ rl.on("line", (line) => {
       prompt: "Check it.",
       signal: new AbortController().signal,
       ...(trace && { trace }),
+      ...(progress && { progress }),
     });
+
+  // protects=a check's call of a Tool is told as it starts and as it ends, so a program that then sends nothing is said to be silent; fails_when=a call's end isn't told and the check waits on it for good (#5003)
+  it("tells a check's Tool call as it starts and as it ends", async () => {
+    const steps: OwnAiProgress[] = [];
+    await mode("check-called");
+    expect(await sealedCheck(undefined, (step) => steps.push(step))).toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+    const call = { kind: "tool", name: "report_check", id: "call_done_1" };
+    expect(steps.filter((step) => step.kind === "tool")).toEqual([call, { ...call, done: true }]);
+  });
 
   // protects=a call OpenCode refused by the bare name of one of the run's Tools ran nothing, so the check goes on and writes the slip down by name; any other name, or a third bare name in a row, still stops it, naming what it stopped for; fails_when=a model's slip it corrects ends the check, a stray call goes on, or a loop of slips runs to the run's limit (#4348)
   it("goes on past a call OpenCode refused by the bare name of one of the run's Tools, and stops at any other", async () => {
@@ -1196,15 +1218,15 @@ rl.on("line", (line) => {
 
   // protects=once a helper's call has ended and the request's own turn goes on, a limit that ends it (what it keeps, its time, the plan's limit), or an error that fails it, ends the request with its own problem, never with the words said before, such as that it waits on the helper, as the answer; one that said nothing and changed nothing, then fell silent with nothing open, stalled (#3955); fails_when=the request is shown as finished with those words and nothing it was to do, or a silent request that did nothing ends as anything but stalled
   it("ends at a limit or an error after a helper ended, never with the words said before", async () => {
-    for (const [limit, reason, options] of [
+    for (const [limit, reason, options, said] of [
       ["bytes", "too-much", { maxRunBytes: 100_000 }],
       ["silent", "stalled", { stallMs: 1_000 }],
       ["slow", "timeout", { runMs: 1_000 }],
       ["limit", "plan-limit", {}],
-      ["error", "service", {}],
+      ["error", "service", {}, "Internal server error"],
     ] as const) {
       await mode(`conv-helper-then-${limit}`);
-      expect(await converse(options).ended).toEqual({ kind: "failed", reason });
+      expect(await converse(options).ended).toEqual({ kind: "failed", reason, said });
     }
   }, 20_000);
 

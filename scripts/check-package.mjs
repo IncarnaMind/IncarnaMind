@@ -14,20 +14,23 @@
 //      auto-updater reads, offers arm64 files and nothing else.
 //   6. Each macOS app has the calendar helper (#190) and the call watcher (#208) beside app.asar,
 //      executable and for Apple silicon (lipo reads them on macOS), and no other app has them.
+//   7. Each app has notices/bundled.txt beside app.asar crediting every npm package bundled into
+//      out/ (out/bundled-packages.json, scripts/bundledNotices.mjs).
 // Usage: node scripts/check-package.mjs [dist-folder]   (default: dist)
 // Exit code 1 when a check fails.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
-import { listPackage } from "@electron/asar";
+import { extractFile, listPackage } from "@electron/asar";
 import { speechRuntimes } from "./afterPack.mjs";
+import { bundledNoticeProblems } from "./bundledNotices.mjs";
 import { noticeProblems } from "./pythonNotices.mjs";
 
 const ALLOWED_TOP_LEVEL = new Set(["out", "node_modules", "package.json"]);
 
-// Set from the fixed macOS arm64 build (app.asar 130.8 MB) plus about 20%. The asar holds
-// JavaScript and pure-JS dependencies; the native libraries are unpacked beside it.
-const MAX_ASAR_BYTES = 157_000_000;
+// Set from the macOS arm64 build (app.asar 71.9 MB, ~72.9 MB with a Sentry DSN) plus about 5 MB.
+// The asar holds JavaScript and pure-JS dependencies; the native libraries are unpacked beside it.
+const MAX_ASAR_BYTES = 77_000_000;
 // Each installer's limit: its size in 0.1.0-alpha.5, the 37.5 MB that ADR-0025's packages and
 // plot font added to the macOS dmg (229.9 to 267.4 MB, built locally from main and from #2346),
 // and about 5 MB, so a mistake of that size trips it. A PR's CI builds no installers; the release
@@ -164,6 +167,25 @@ for (const asar of asars) {
 	const rootNotice = join(dirname(asar), "notices", "NOTICE");
 	if (!existsSync(rootNotice) || !readFileSync(rootNotice).equals(readFileSync("NOTICE"))) {
 		failures.push(`${asar} is missing notices/NOTICE matching root NOTICE`);
+	}
+}
+
+for (const asar of asars) {
+	let bundledPackages;
+	try {
+		bundledPackages = JSON.parse(extractFile(asar, "out/bundled-packages.json").toString("utf8"));
+	} catch {
+		failures.push(`${asar} is missing out/bundled-packages.json`);
+		continue;
+	}
+	const bundledNoticePath = join(dirname(asar), "notices", "bundled.txt");
+	if (!existsSync(bundledNoticePath)) {
+		failures.push(`${asar} is missing notices/bundled.txt beside it`);
+		continue;
+	}
+	const bundledNotice = readFileSync(bundledNoticePath, "utf8");
+	for (const problem of bundledNoticeProblems(bundledNotice, bundledPackages)) {
+		failures.push(`${asar}: ${problem}`);
 	}
 }
 

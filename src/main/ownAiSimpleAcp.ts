@@ -147,7 +147,6 @@ export async function executeSimpleAcpCheck(
   path: string,
 ): RunResult {
   if (request.tools === "all") return { kind: "failed", reason: "unsupported" };
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(runtime.runMs)]);
   try {
     return await runnerFn({
       path,
@@ -162,7 +161,7 @@ export async function executeSimpleAcpCheck(
       ...(runtime.acpToolsSettleMs !== undefined && { toolsSettleMs: runtime.acpToolsSettleMs }),
       ...(request.progress && { progress: request.progress }),
       ...(request.started && { started: request.started }),
-      signal,
+      signal: request.signal,
       maxBytes: runtime.maxRunBytes,
       stallMs: runtime.stallMs,
       ...(runtime.acpStepMs !== undefined && { stepMs: runtime.acpStepMs }),
@@ -175,7 +174,6 @@ export async function executeSimpleAcpCheck(
   } catch (error) {
     if (request.signal.aborted) throw error;
     if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
-    if (signal.aborted) return { kind: "failed", reason: "timeout" };
     if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
     request.trace?.current()?.record("error", traceError(error));
     console.warn(

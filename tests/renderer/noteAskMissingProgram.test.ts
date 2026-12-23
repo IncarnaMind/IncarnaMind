@@ -123,6 +123,18 @@ async function flush(turns = 6) {
   }
 }
 
+/** Waits for what `check` expects: how long the app takes to come to it depends on the machine. */
+async function eventually(check: () => void, turns = 500) {
+  for (let left = turns; ; left--) {
+    try {
+      return check();
+    } catch (error) {
+      if (left === 0) throw error;
+      await flush(1);
+    }
+  }
+}
+
 const fakeEditor = {
   state: {
     selection: { empty: true, from: 1, to: 1, $from: { depth: 0 } },
@@ -153,7 +165,7 @@ async function makeRunner() {
     ["claude-code", true],
     ["codex", true],
   ]);
-  const runs: { client: OwnAiClient }[] = [];
+  const runs: { client: OwnAiClient; prompt: string }[] = [];
   const runner: OwnAiRunner = {
     installed: async (client) => installed.get(client) ?? false,
     preflightFresh: async (client) => freshByClient.get(client) ?? true,
@@ -166,7 +178,7 @@ async function makeRunner() {
     },
     purge: async () => true,
     async run(input) {
-      runs.push({ client: input.client });
+      runs.push({ client: input.client, prompt: input.prompt });
       input.started?.();
       return { kind: "finished", reply: `Reply from ${input.client}` };
     },
@@ -174,6 +186,7 @@ async function makeRunner() {
   return {
     runner,
     runs,
+    clientAsked: (words: string) => runs.find(({ prompt }) => prompt.includes(words))?.client,
     setInstalled(client: OwnAiClient, present: boolean) {
       installed.set(client, present);
       freshByClient.set(client, present);
@@ -410,7 +423,9 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
 
     expect(env.useNotices.getState().errors).toHaveLength(0);
     expect(env.allOpenedLinks()).toHaveLength(0);
-    expect(env.useNoteColumns.getState().draftByMind[env.note.id]).toBe("Ask after uninstall");
+    await eventually(() =>
+      expect(env.useNoteColumns.getState().draftByMind[env.note.id]).toBe("Ask after uninstall"),
+    );
     const enPill = env.host.querySelector('[data-testid="note-ask-pill"][data-state="failed"]');
     expect(enPill?.textContent).toContain(
       translate("en", "noteAsk.problem.missing", { agent: "Claude Code" }),
@@ -421,7 +436,9 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
       env.setColumnOpen(true);
     });
     await flush(6);
-    expect(env.host.querySelectorAll('[data-testid="note-column-not-sent"]')).toHaveLength(1);
+    await eventually(() =>
+      expect(env.host.querySelectorAll('[data-testid="note-column-not-sent"]')).toHaveLength(1),
+    );
 
     // Switch to ZH and send a second Ask -> box must STILL be mounted and show ZH missing pill
     await act(async () => {
@@ -438,12 +455,16 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
 
     expect(env.useNotices.getState().errors).toHaveLength(0);
     expect(env.allOpenedLinks()).toHaveLength(0);
-    expect(env.useNoteColumns.getState().draftByMind[env.note.id]).toBe("卸载后提问");
+    await eventually(() =>
+      expect(env.useNoteColumns.getState().draftByMind[env.note.id]).toBe("卸载后提问"),
+    );
     const zhPill = env.host.querySelector('[data-testid="note-ask-pill"][data-state="failed"]');
     expect(zhPill?.textContent).toContain(
       translate("zh-CN", "noteAsk.problem.missing", { agent: "Claude Code" }),
     );
-    expect(env.host.querySelectorAll('[data-testid="note-column-not-sent"]')).toHaveLength(2);
+    await eventually(() =>
+      expect(env.host.querySelectorAll('[data-testid="note-column-not-sent"]')).toHaveLength(2),
+    );
 
     // Check before reload -> missing without opening a link
     const checkBefore = await env.askToCheck(env.note.id);
@@ -492,13 +513,19 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     expect(env.run.runs).toHaveLength(0);
     expect(env.allOpenedLinks()).toHaveLength(0);
     expect(env.useNotices.getState().errors).toHaveLength(0);
-    expect(env.useNoteColumns.getState().draftByMind[env.note.id]).toBe("Ask chosen after remove");
+    await eventually(() =>
+      expect(env.useNoteColumns.getState().draftByMind[env.note.id]).toBe(
+        "Ask chosen after remove",
+      ),
+    );
     const pill = env.host.querySelector('[data-testid="note-ask-pill"][data-state="failed"]');
     expect(pill?.textContent).toContain(
       translate("en", "noteAsk.problem.missing", { agent: "Claude Code" }),
     );
-    expect(env.host.querySelector('[data-testid="note-ask-agent-only"]')?.textContent).toBe(
-      "Codex",
+    await eventually(() =>
+      expect(env.host.querySelector('[data-testid="note-ask-agent-only"]')?.textContent).toBe(
+        "Codex",
+      ),
     );
 
     // Switch to ZH: same pill translates cleanly
@@ -515,7 +542,9 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
       env.setColumnOpen(true);
     });
     await flush(6);
-    expect(env.host.querySelectorAll('[data-testid="note-column-not-sent"]')).toHaveLength(1);
+    await eventually(() =>
+      expect(env.host.querySelectorAll('[data-testid="note-column-not-sent"]')).toHaveLength(1),
+    );
 
     // Close panel before the second Send (TipTap ReplyView DOM selection isn't emulated in linkedom),
     // then verify Send 2 runs on Codex cleanly and clears the missing pill.
@@ -527,8 +556,7 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     await act(async () => {
       retryBtn.click();
     });
-    await flush(8);
-    expect(env.run.runs).toHaveLength(1);
+    await eventually(() => expect(env.run.runs).toHaveLength(1));
     expect(env.run.runs[0]?.client).toBe("codex");
     expect(env.host.querySelector('[data-testid="note-ask-pill"][data-state="failed"]')).toBeNull();
 
@@ -551,8 +579,7 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     await act(async () => {
       sendAfter.click();
     });
-    await flush(8);
-    expect(env.run.runs.at(-1)?.client).toBe("codex");
+    await eventually(() => expect(env.run.clientAsked("After reload ask")).toBe("codex"));
     const checkAfter = await env.askToCheck(env.note.id);
     expect(checkAfter).toBe(true);
     expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem).toBeUndefined();
@@ -578,8 +605,7 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     await act(async () => {
       sendBtn.click();
     });
-    await flush(8);
-    expect(env.run.runs).toHaveLength(1);
+    await eventually(() => expect(env.run.runs).toHaveLength(1));
     expect(env.run.runs[0]?.client).toBe("claude-code");
     expect(env.host.querySelector('[data-testid="note-ask-pill"][data-state="failed"]')).toBeNull();
     expect(await env.askToCheck(env.note.id)).toBe(true);
@@ -597,8 +623,7 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     await act(async () => {
       sendAfter.click();
     });
-    await flush(8);
-    expect(env.run.runs.at(-1)?.client).toBe("claude-code");
+    await eventually(() => expect(env.run.clientAsked("Ask after reload")).toBe("claude-code"));
     expect(await env.askToCheck(env.note.id)).toBe(true);
     expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem).toBeUndefined();
   });
@@ -627,7 +652,9 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
 
     expect(env.allOpenedLinks()).toHaveLength(0);
     expect(env.useNotices.getState().errors).toHaveLength(0);
-    expect(env.useNoteColumns.getState().draftByMind[env.note.id]).toBe("Check timetable");
+    await eventually(() =>
+      expect(env.useNoteColumns.getState().draftByMind[env.note.id]).toBe("Check timetable"),
+    );
     const enPill = env.host.querySelector('[data-testid="note-ask-pill"][data-state="failed"]');
     expect(enPill?.textContent).toContain(
       translate("en", "noteAsk.problem.unreachable", { agent: "Claude Code" }),
@@ -651,6 +678,9 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
       sendZh.click();
     });
     await flush(8);
+    await eventually(() =>
+      expect(env.useNoteColumns.getState().draftByMind[env.note.id]).toBe("检查时刻表"),
+    );
     const zhPill = env.host.querySelector('[data-testid="note-ask-pill"][data-state="failed"]');
     expect(zhPill?.textContent).toContain(
       translate("zh-CN", "noteAsk.problem.unreachable", { agent: "Claude Code" }),
@@ -664,7 +694,9 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
       env.setColumnOpen(true);
     });
     await flush(6);
-    expect(env.host.querySelectorAll('[data-testid="note-column-not-sent"]')).toHaveLength(2);
+    await eventually(() =>
+      expect(env.host.querySelectorAll('[data-testid="note-column-not-sent"]')).toHaveLength(2),
+    );
     const checkAfter = await env.askToCheck(env.note.id);
     expect(checkAfter).toBe(true);
     expect(env.useAgentAsked.getState().byKey[`mind:${env.note.id}`]?.problem?.problem).toBe(

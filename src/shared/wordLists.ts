@@ -1,3 +1,4 @@
+import type { CustomListNumbering } from "./customNumbering";
 import { markerNumber, type NumberingScheme, schemeOfMarkers } from "./numbering";
 
 export interface WordListPlace {
@@ -10,6 +11,8 @@ export interface WordListPlace {
   number: number;
   /** A numbered list's scheme, when it is written in one (#1419); absent, the default. */
   scheme?: NumberingScheme;
+  /** Word level definitions for lists no built-in scheme writes (#1037). */
+  custom?: CustomListNumbering;
   /** The level of its scheme it starts at, when that isn't its first level; absent, from 0. */
   startLevel?: number;
 }
@@ -63,10 +66,9 @@ export function groupWordLists<Node>(
       const parent = open[depth - 1];
       // The editor draws a numbered list in a numbered list a level on from it, any other from
       // its own start level.
+      const hasNumbering = list.scheme !== undefined || list.custom !== undefined;
       const startLevel =
-        list.ordered && list.scheme !== undefined && !parent?.ordered
-          ? (list.startLevel ?? list.level)
-          : 0;
+        list.ordered && hasNumbering && !parent?.ordered ? (list.startLevel ?? list.level) : 0;
       const created = build.list(list, startLevel);
       if (parent) build.nest(parent.list, created);
       else out.push(created);

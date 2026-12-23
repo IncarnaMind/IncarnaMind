@@ -126,7 +126,10 @@ export async function launchWithOwnAi(
 
 /** Per-check scenario overrides read by e2e/stress/checkDriverHelper.mjs from INCARNAMIND_STRESS_SCENARIO_DIR. */
 export interface OwnAiCheckConfig {
-  mode?: "normal" | "wait" | "signed-out" | "limit" | "error" | "stray-tool";
+  mode?: "normal" | "wait" | "signed-out" | "limit" | "error" | "stray-tool" | "org-plan-off";
+  /** Reaches the plan's limit after this many parts of the check, resetting at `resetsAt`. */
+  limitAfter?: number;
+  resetsAt?: string;
   holdFile?: string;
   stepFile?: string;
   readyFile?: string;
@@ -624,13 +627,15 @@ export async function seedCitedNoteFromOutside(
 export async function checkAndCiteInNote(
   window: Page,
   prompt = "Check this Note against my Documents.",
+  options?: { timeout?: number },
 ): Promise<void> {
-  await askNoteOwnAi(window, prompt, { forceConversation: true });
+  const timeout = options?.timeout ?? 30_000;
+  await askNoteOwnAi(window, prompt, { forceConversation: true, timeout });
   const card = await checkCard(window);
   const addAll = card.getByTestId("found-passages-add");
-  await expect(addAll).toBeVisible({ timeout: 30_000 });
+  await expect(addAll).toBeVisible({ timeout });
   await addAll.click();
-  await expect(card.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 15_000 });
+  await expect(card.getByTestId("health-notYetCited")).toHaveCount(0, { timeout });
   await window.keyboard.press("Escape");
   await expect(noteCheck(window)).toBeVisible();
 }
@@ -651,7 +656,7 @@ export async function ensureReplyOpen(window: Page): Promise<void> {
 export async function askNoteOwnAi(
   window: Page,
   prompt: string,
-  options?: { openReply?: boolean; forceConversation?: boolean },
+  options?: { openReply?: boolean; forceConversation?: boolean; timeout?: number },
 ): Promise<void> {
   const input = window
     .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]:visible')
@@ -696,7 +701,7 @@ export async function askNoteOwnAi(
         if (now.count <= before.count) return "pending";
         return now.outcome;
       },
-      { timeout: 30_000 },
+      { timeout: options?.timeout ?? 30_000 },
     )
     .toBe("landed");
   const stop = window.getByTestId("note-ask-stop");

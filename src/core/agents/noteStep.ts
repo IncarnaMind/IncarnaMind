@@ -6,7 +6,26 @@ import type {
   NoteAction,
   NoteAnswered,
   NoteWriteProblem,
+  OwnAiCheckProblem,
 } from "../api";
+
+export type NoteCheckStepProblem = OwnAiCheckProblem | "user" | "app-closed";
+
+/** Live and persisted status of a whole-Note `check_this_note` step (#4138). */
+export interface NoteCheckStep {
+  state: "checking" | "checked" | "stopped" | "failed" | "unavailable";
+  /** The program that ran the Check, set only when different from the conversation's program. */
+  checkedBy?: string;
+  /** This request found the Check already running and waits on it. */
+  joined?: true;
+  /** Some sentences have a result from this Check while others are left without one. */
+  partly?: true;
+  /** Why the Check stopped or failed. */
+  problem?: NoteCheckStepProblem;
+  /** Program name for problem messages taking `{agent}` when stopped or failed. */
+  agent?: string;
+  versions?: { found: string; lowest: string };
+}
 
 export type NoteActionLibrary =
   | { kind: "documents"; query?: string }
@@ -99,4 +118,6 @@ export type NoteStep =
       /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
       fileId?: string;
       fileVersion?: number;
+      /** Live and persisted state of a whole-Note `check_this_note` step (#4138). */
+      check?: NoteCheckStep;
     };

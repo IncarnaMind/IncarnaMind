@@ -1,8 +1,10 @@
 import type { ChatReadiness } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
+import { unreadPlacesParts } from "../../../shared/unreadWords";
 import type { CheckProblem } from "../checks";
 import { noModelSetUp } from "../noModelSetUp";
+import { notCheckedWords, outdatedWaiting } from "../notCheckedWords";
 import {
   type NoteState,
   type NoteStateMark,
@@ -70,6 +72,58 @@ export const nothingToCheckView = (t: Translate, title: string): CheckButtonView
   widest: t("checkButton.checking.uncounted"),
 });
 
+/** Resting Check button when `checkButtonOf` returns null (waiting changes, no claims, app record, or empty). */
+export function restingCheckButtonView(
+  {
+    waitingChanges,
+    checkedNoClaims,
+    justChecked,
+    appRecord,
+    meeting,
+  }: {
+    waitingChanges: number;
+    checkedNoClaims: boolean;
+    justChecked: boolean;
+    appRecord: boolean;
+    meeting: boolean;
+  },
+  t: Translate,
+): CheckButtonView {
+  if (waitingChanges > 0) {
+    return {
+      kind: "said",
+      words: t("mindCheck.command"),
+      count: null,
+      short: null,
+      title: t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting"),
+      tone: "neutral",
+      mark: "check",
+      fresh: false,
+      widest: t("checkButton.checking.uncounted"),
+    };
+  }
+  if (checkedNoClaims) {
+    return {
+      kind: "checked",
+      words: t("health.state.checked.noTime"),
+      count: null,
+      short: null,
+      title: t("checks.problem.no-claims"),
+      tone: "neutral",
+      mark: "notChecked",
+      fresh: justChecked,
+      widest: t("checkButton.checking.uncounted"),
+    };
+  }
+  if (appRecord) {
+    return { ...nothingToCheckView(t, ""), disabled: false };
+  }
+  return nothingToCheckView(
+    t,
+    t(meeting ? "checkButton.meetingEmpty" : "checkButton.nothingToCheck"),
+  );
+}
+
 export interface CheckButtonInput {
   /** The item's resting state; null when no sentence is checkable yet. */
   state: NoteState | null;
@@ -85,6 +139,8 @@ export interface CheckButtonInput {
   justChecked: boolean;
   /** The item's last whole check still speaks for it (`wholeCheckStands`). */
   wholeCheck: boolean;
+  /** Its last whole check ran to its end, whatever it left unreported. */
+  ranToEnd?: boolean;
 }
 
 /**
@@ -169,7 +225,10 @@ export function checkButtonOf(
       : null;
 
   // Never checked (first whole check not yet done): one-press primary Check, never showing a number.
-  if (state.notChecked > 0 && !input.wholeCheck) {
+  // A check that ended with sentences left unreported says what it found (#4956).
+  const foundSome = input.ranToEnd === true && state.kind === "needs-look";
+  const outdated = state.outdated ?? { all: 0, look: 0 };
+  if (state.notChecked > outdatedWaiting(state) && !input.wholeCheck && !foundSome) {
     return {
       ...base,
       kind: "check",
@@ -186,7 +245,8 @@ export function checkButtonOf(
   }
 
   // Some need a look: count always means what needs a look; mark matches the margin's worst finding.
-  if (state.kind === "needs-look" && look !== null) {
+  // Where each is out of date, it is asked again first.
+  if (state.kind === "needs-look" && look !== null && state.look > outdated.look) {
     return {
       ...base,
       kind: "look",
@@ -198,21 +258,17 @@ export function checkButtonOf(
     };
   }
 
-  // Out of date after an edit (previously checked, 0 need a look, new/edited sentences wait):
+  // Out of date after an edit (previously checked, 0 need a look, new/edited sentences wait), or
+  // after a change to a Document the results rest on:
   // one-press primary "Check again" brings the check up to date without lying "Checked".
   // Retryable failed checks from the run itself (e.g. no-evidence) are not edits and do not loop.
-  if (input.wholeCheck && state.notChecked > (state.unsettledFailed ?? 0)) {
+  if (outdated.all > 0 || (input.wholeCheck && state.notChecked > (state.unsettledFailed ?? 0))) {
     return {
       ...base,
       kind: "check",
       outdated: true,
       words: t("checkButton.checkAgain"),
-      title: [
-        t(state.notChecked === 1 ? "checks.row.notChecked.one" : "checks.row.notChecked", {
-          count: format(state.notChecked),
-        }),
-        ...leftParts({ ...state, notChecked: 0 }, t, language),
-      ].join(" · "),
+      title: [...(look === null ? [] : [look]), ...leftParts(state, t, language)].join(" · "),
       mark: "check",
     };
   }
@@ -221,7 +277,8 @@ export function checkButtonOf(
   if (
     state.kind === "checked" &&
     state.cantCheck + state.notRecalculated > 0 &&
-    state.checkable <= state.cantCheck + state.notRecalculated
+    state.checkable <= state.cantCheck + state.notRecalculated &&
+    state.unreadPlaces === undefined
   ) {
     return {
       ...base,
@@ -240,7 +297,9 @@ export function checkButtonOf(
     (input.wholeCheck && state.kind === "not-checked")
   ) {
     const unsettled =
-      state.kind !== "checked" || state.cantCheck + state.notRecalculated + state.notChecked > 0;
+      state.kind !== "checked" ||
+      state.unreadPlaces !== undefined ||
+      state.cantCheck + state.notRecalculated + state.notChecked > 0;
     const words = t("health.state.checked.noTime");
     return {
       ...base,
@@ -294,7 +353,7 @@ function leftParts(state: NoteState, t: Translate, language: Language): string[]
     count > 0 ? [t(count === 1 ? one : many, { count: format(count) })] : [];
   const unread = noteStateShowsUnread(state) ? noteStateUnreadWords(state, t, language) : null;
   return [
-    ...counted(state.notChecked, "checks.row.notChecked.one", "checks.row.notChecked"),
+    ...(state.notChecked > 0 ? [notCheckedWords(state, t, language)] : []),
     ...counted(state.cantCheck, "health.state.cantCheck.one", "health.state.cantCheck"),
     ...counted(
       state.notRecalculated,
@@ -302,6 +361,7 @@ function leftParts(state: NoteState, t: Translate, language: Language): string[]
       "health.state.notRecalculated",
     ),
     ...(unread === null ? [] : [unread]),
+    ...unreadPlacesParts(state, t, language),
   ];
 }
 

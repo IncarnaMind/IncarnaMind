@@ -24,14 +24,15 @@ async function mounted(
   open: () => Promise<void>,
   show: () => Promise<void>,
   showDocument: (documentId: string) => Promise<void> = () => Promise.resolve(),
+  calls: Record<string, unknown> = {},
 ) {
   const document = new DOMParser().parseFromString(
     "<html><head></head><body></body></html>",
     "text/html",
   );
   const bridge = new Proxy(
-    { on: () => () => undefined },
-    { get: (target, name) => (name === "on" ? target.on : vi.fn(async () => [])) },
+    { on: () => () => undefined, ...calls } as Record<string | symbol, unknown>,
+    { get: (target, name) => target[name] ?? vi.fn(async () => []) },
   );
   const window = Object.assign(document.defaultView, {
     incarnamind: bridge,
@@ -509,6 +510,61 @@ describe("the card of a file the User's AI saved or handed over", () => {
 
     await act(async () => card.setLanguage("zh-CN"));
     expect(card.why()).toBe("已从资料库删除。");
+    await card.unmount();
+  });
+
+  // protects=#5002: a file made inside a conversation, which is in our own folder, is still taken out from its card; fails_when=the card's menu offers to show a file that isn't there, or offers nothing
+  test("a handed-over file saves a copy, and is shown only where its AI still keeps it", async () => {
+    const copied = vi.fn(async () => {
+      throw new Error("The disk is full.");
+    });
+    const card = await mounted(
+      () => Promise.resolve(),
+      () => Promise.resolve(),
+      undefined,
+      {
+        saveHandedFileCopy: copied,
+        readHandedFile: async () => ({ onDisk: "now", replacedEdit: null }),
+      },
+    );
+    const { documentOf } = await import("../helpers/storeDocuments");
+    const { useHandedOnDisk } = await import("../../src/renderer/src/handedOnDisk");
+    const row = (id: string) =>
+      card.container.querySelector(`[data-testid="note-column-saved-${id}"]`);
+    await act(async () => {
+      card.useAppStore.setState({
+        documents: [
+          documentOf("doc-1", {
+            kind: "pptx",
+            contentHash: "now",
+            keptByApp: true,
+            handedBy: "Claude",
+          }),
+        ],
+      });
+      card.root.render(
+        createElement(card.SavedFileCard, {
+          handed: {
+            fileId: "f-1",
+            documentId: "doc-1",
+            mindId: null,
+            kind: "pptx",
+            title: "Harbour plan",
+            version: 2,
+            status: "checked",
+            why: null,
+          },
+        }),
+      );
+    });
+    await act(async () => useHandedOnDisk.setState({ byDocument: { "doc-1": null } }));
+    await card.openMenu();
+    // Read again as the menu opens, it is there after all.
+    await vi.waitFor(() => expect(row("show")).not.toBeNull());
+    await act(async () => useHandedOnDisk.setState({ byDocument: { "doc-1": null } }));
+    expect(row("show")).toBeNull();
+    await act(async () => (row("copy") as HTMLButtonElement | null)?.click());
+    expect(copied).toHaveBeenCalledExactlyOnceWith({ documentId: "doc-1", version: { number: 2 } });
     await card.unmount();
   });
 });

@@ -1,5 +1,5 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
-import { type JudgingRules, RULES_GIVEN, rulesText } from "./ownCheck";
+import { type CheckHolds, type JudgingRules, RULES_GIVEN, rulesText } from "./ownCheck";
 import { type ResultBound, resultFits } from "./resultBound";
 
 export type RulesWay = "call" | "afterAlone" | "handed";
@@ -150,8 +150,6 @@ export interface CheckRulesTracker {
   }): { result: T; rules: RulesDeliveryOutcome<JudgingRules> };
 }
 
-type CheckHolds = { framed: boolean; sheets: boolean; rows: boolean };
-
 /**
  * Builds the plain `howOf` and optional Passage-attached `givenHow` callbacks for a shared draw
  * so preloaded offers and their handed-on conversation pages share the same rules wiring (#4036).
@@ -246,6 +244,8 @@ export function createCheckRulesTracker(deps: {
       const covers =
         same &&
         (!need.framed || last.framed) &&
+        (!need.opening || last.opening) &&
+        (!need.sums || last.sums) &&
         (!need.sheets || last.sheets) &&
         (!need.notRead || last.notRead) &&
         (!need.rows || last.rows);
@@ -254,6 +254,8 @@ export function createCheckRulesTracker(deps: {
           ? {
               ...need,
               framed: need.framed || last.framed,
+              ...((need.opening || last.opening) && { opening: true }),
+              ...((need.sums || last.sums) && { sums: true }),
               sheets: need.sheets || last.sheets,
               notRead: need.notRead || last.notRead,
               rows: need.rows || last.rows,

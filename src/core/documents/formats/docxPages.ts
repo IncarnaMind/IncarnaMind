@@ -20,6 +20,7 @@ import type {
 import { HEADER_AND_FOOTER_DISTANCE, MARGIN, PAPER } from "../../pageDefaults";
 import type { WordPackage } from "./docxPackage";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
+import { closedControl } from "./wordControls";
 import { readStyleTable, type WordStyleTable } from "./wordStyleTable";
 import { child, elements, onOff, ordinalsOf, parseXml, textOf, walk, type XmlElement } from "./xml";
 
@@ -378,8 +379,8 @@ class Furniture {
 /**
  * Each section's `w:sectPr` in order, with the place of the atom that ends it in the Mind. Word
  * finds a break in any paragraph of the body's flow, inside a content control or custom XML too.
- * The Mind keeps a control as one atom and no atom for a break inside it, so such a break is
- * named by the outermost control that holds it.
+ * A control the Mind keeps as one atom (`closedControl`) has no atom for a break inside it, so such
+ * a break is named by the outermost such control that holds it.
  */
 function sectionsOf(
   document: XmlElement,
@@ -397,13 +398,12 @@ function sectionsOf(
         if (sectPr) found.push({ sectPr, breakPlace: placeOf(control ?? sectPr) });
       } else if (block.name === "w:customXml") visit(block, control);
       else if (block.name === "w:sdt")
-        visit(child(block, "w:sdtContent") ?? block, control ?? block);
+        visit(child(block, "w:sdtContent") ?? block, control ?? closedControl(block));
     }
   };
   visit(body, null);
   // The last section's properties are the body's own; a file with none has the defaults.
-  found.push({ sectPr: child(body, "w:sectPr"), breakPlace: null });
-  return found;
+  return [...found, { sectPr: child(body, "w:sectPr"), breakPlace: null }];
 }
 
 export async function readPageSetup(

@@ -98,3 +98,73 @@ export function delimiterRow(text: string): TableAlign[] | null {
           : null,
   );
 }
+
+const CELL_BREAK = /<br[ \t]*\/?>/gi;
+
+/** Escapes pipe separators and line breaks for one Markdown pipe-table cell (#3918). */
+export const escapeTableCell = (text: string): string =>
+  text.replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
+
+/**
+ * Unescapes table-cell `<br>` breaks and `\|` pipe escapes left-to-right before `rewriteText`
+ * (#3918): keeps `\\` pairs intact so downstream `emphasisOf`/`withoutEmphasisEscapes` turns
+ * `\\|` into a single literal `\|` without gaining a backslash, while turning `\|` into `|` even
+ * beside code spans or links where `emphasisOf` falls back to `withoutEmphasisEscapes`.
+ */
+export function unescapeTableCell(text: string): string {
+  const withBreaks = text.replace(CELL_BREAK, "\n");
+  let out = "";
+  for (let i = 0; i < withBreaks.length; i++) {
+    if (withBreaks[i] === "\\" && i + 1 < withBreaks.length) {
+      const next = withBreaks[i + 1];
+      if (next === "\\") {
+        out += "\\\\";
+        i++;
+        continue;
+      }
+      if (next === "|") {
+        out += "|";
+        i++;
+        continue;
+      }
+    }
+    out += withBreaks[i];
+  }
+  return out;
+}
+
+/** Reads a pipe table starting at `start` (head + delimiter + body rows) as raw cell ranges. */
+export function readTableBlock(
+  lines: readonly { start: number; text: string }[],
+  start: number,
+  isBlank: (text: string) => boolean,
+  interrupts: (text: string) => boolean,
+): {
+  align: TableAlign[];
+  head: CellRange[];
+  rows: (CellRange | undefined)[][];
+  next: number;
+} | null {
+  const line = lines[start];
+  const below = lines[start + 1];
+  if (!line || !below || !hasTablePipe(line.text)) return null;
+  const align = delimiterRow(below.text);
+  if (!align) return null;
+  const cellsOf = (row: { start: number; text: string }) =>
+    tableCellRanges(row.text).map(({ start: s, end: e }) => ({
+      start: row.start + s,
+      end: row.start + e,
+    }));
+  const head = cellsOf(line);
+  if (head.length !== align.length) return null;
+  const rows: (CellRange | undefined)[][] = [];
+  let index = start + 2;
+  while (index < lines.length) {
+    const row = lines[index] as { start: number; text: string };
+    if (isBlank(row.text) || !hasTablePipe(row.text) || interrupts(row.text)) break;
+    const cells = cellsOf(row);
+    rows.push(align.map((_, col) => cells[col]));
+    index++;
+  }
+  return { align, head, rows, next: index };
+}

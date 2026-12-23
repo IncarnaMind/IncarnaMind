@@ -143,6 +143,7 @@ function installDom(core: ReturnType<typeof startCore>) {
     },
     requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+    CSS: { escape: (value: string) => value },
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   restoreGlobals();
@@ -713,5 +714,274 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
     await host.waitForTurns(1);
     expect(host.run.runs).toHaveLength(1);
     expect(useNotices.getState().errors).toHaveLength(0);
+  });
+
+  // protects=#4862 items 2 & 9: preferredAgentFor prefers chosen before active and respects last used; asking with one AI, connecting a second, and pressing New conversation keeps the note on the first AI; fails_when=New conversation switches the note to the newly connected AI or preference order regresses
+  it("prefers chosen before active, respects last used, and keeps the first AI after connecting a second and pressing New conversation (#4862)", async () => {
+    const { preferredAgentFor, activeAgentFor } = await import(
+      "../../src/renderer/src/noteAskMissing"
+    );
+    const { selectConversation, startNewConversation, useNoteColumns } = await import(
+      "../../src/renderer/src/noteConversations"
+    );
+
+    const freshSecond = { id: "p-new", lastUsedAt: null };
+    const usedFirst = { id: "p-first", lastUsedAt: "2026-12-21T10:00:00.000Z" };
+    const usedThird = { id: "p-third", lastUsedAt: "2026-12-21T09:00:00.000Z" };
+
+    // 1. Chosen pairing wins over active pairing and over agents[0].
+    expect(
+      preferredAgentFor(
+        [freshSecond, usedFirst, usedThird],
+        "p-third",
+        { "p-first": "conv-1" },
+        { "p-first": true },
+      )?.id,
+    ).toBe("p-third");
+
+    // 2. Without a chosen pairing, an active pairing wins over a brand-new unused unseeded pairing at agents[0].
+    expect(
+      preferredAgentFor([freshSecond, usedFirst], "", { "p-first": "conv-1" }, { "p-first": true })
+        ?.id,
+    ).toBe("p-first");
+
+    // 3. When no chosen or unused-new override applies, last used (agents[0]) wins.
+    const usedSecond = { id: "p-new", lastUsedAt: "2026-12-21T11:00:00.000Z" };
+    expect(
+      preferredAgentFor([usedSecond, usedFirst], "", { "p-first": "conv-1" }, { "p-first": true })
+        ?.id,
+    ).toBe("p-new");
+
+    // 4. Ask with AI 1 -> connect AI 2 -> press New conversation: note still shows AI 1.
+    useNoteColumns.setState({
+      activeByPairing: {},
+      selectedPairingByMind: {},
+      seeded: {},
+    });
+    selectConversation("p-first", "conv-1", "mind-1");
+    expect(activeAgentFor([freshSecond, usedFirst], "mind-1", useNoteColumns.getState())?.id).toBe(
+      "p-first",
+    );
+    startNewConversation("p-first", "mind-1");
+    expect(useNoteColumns.getState().activeByPairing["p-first"]).toBeNull();
+    expect(activeAgentFor([freshSecond, usedFirst], "mind-1", useNoteColumns.getState())?.id).toBe(
+      "p-first",
+    );
+
+    // Also works when AI 1 was hydrated as active without a prior selectedPairingByMind entry.
+    useNoteColumns.setState({
+      activeByPairing: { "p-first": "conv-hydrated" },
+      selectedPairingByMind: {},
+      seeded: { "p-first": true },
+    });
+    startNewConversation("p-first", "mind-2");
+    expect(activeAgentFor([freshSecond, usedFirst], "mind-2", useNoteColumns.getState())?.id).toBe(
+      "p-first",
+    );
+  });
+
+  // protects=#4862: with a note pinned to AI A in this window and AI B running/queued in the foot (or in another note's running strip), pressing it selects AI B for that note so B's conversation opens instead of A's; fails_when=selectFootConversationIfNeeded or OtherNoteRunningLine calls selectConversation without mindId
+  it("opens AI B's conversation from a foot queued line or other-note running strip when the note is pinned to AI A (#4862)", async () => {
+    const env = await createEnv();
+    const host = await env.startHost();
+    const { activeAgentFor } = await import("../../src/renderer/src/noteAskMissing");
+    const { selectConversation, useNoteColumns } = await import(
+      "../../src/renderer/src/noteConversations"
+    );
+    const { selectFootConversationIfNeeded } = await import(
+      "../../src/renderer/src/components/noteAsk/noteAskStop"
+    );
+    const { OtherNoteRunningLine } = await import(
+      "../../src/renderer/src/components/noteAsk/OtherNoteRunningLine"
+    );
+    type NoteAsk = NonNullable<Parameters<typeof selectFootConversationIfNeeded>[0]>;
+
+    const agents = [
+      { id: "p-a", lastUsedAt: "2026-12-21T10:00:00.000Z" },
+      { id: "p-b", lastUsedAt: "2026-12-21T09:00:00.000Z" },
+    ];
+
+    // 1. Note mind-1 pinned to AI A in this window, queued line of AI B in the foot: pressing it opens B's conversation.
+    useNoteColumns.setState({
+      activeByPairing: {},
+      selectedPairingByMind: {},
+      seeded: {},
+    });
+    selectConversation("p-a", "conv-a", "mind-1");
+    expect(activeAgentFor(agents, "mind-1", useNoteColumns.getState())?.id).toBe("p-a");
+
+    const footAskB: NoteAsk = {
+      mindId: "mind-1",
+      conversationId: "conv-b",
+      turnId: "turn-b",
+      pairingId: "p-b",
+      agent: "Codex",
+      state: "working",
+      doing: null,
+      startedAt: "2026-12-21T10:00:00.000Z",
+      problem: null,
+      versions: null,
+      reply: "",
+      citations: [],
+      checkDoc: null,
+      changed: 0,
+      waiting: [],
+      made: [],
+      fresh: false,
+      quiet: false,
+      documentsFound: 0,
+      questions: [],
+      mode: null,
+      queued: ["Queued follow-up"],
+      held: [],
+      asked: { words: "Queued follow-up", quote: "", caret: "", selection: null },
+    };
+    selectFootConversationIfNeeded(footAskB, "conv-b", "p-a", "conv-a");
+    expect(activeAgentFor(agents, "mind-1", useNoteColumns.getState())?.id).toBe("p-b");
+    expect(useNoteColumns.getState().activeByPairing["p-b"]).toBe("conv-b");
+
+    // 2. OtherNoteRunningLine for AI B on mind-2 (pinned to AI A in this window): pressing opens B's conversation for mind-2.
+    selectConversation("p-a", "conv-a-2", "mind-2");
+    expect(activeAgentFor(agents, "mind-2", useNoteColumns.getState())?.id).toBe("p-a");
+    host.useAppStore.setState({
+      minds: [{ id: "mind-2", title: "Other note" }],
+    } as never);
+    if (!container) throw new Error("Missing test container");
+    root = createRoot(container);
+    const otherAskB: NoteAsk = {
+      ...footAskB,
+      mindId: "mind-2",
+      conversationId: "conv-b-2",
+      turnId: "turn-b-2",
+    };
+    await act(async () => {
+      root?.render(createElement(OtherNoteRunningLine, { ask: otherAskB }));
+    });
+    const openBtn = container.querySelector(
+      '[data-testid="note-ask-other-note-running-open"]',
+    ) as HTMLButtonElement;
+    expect(openBtn).not.toBeNull();
+    await act(async () => {
+      openBtn.click();
+    });
+    expect(activeAgentFor(agents, "mind-2", useNoteColumns.getState())?.id).toBe("p-b");
+    expect(useNoteColumns.getState().activeByPairing["p-b"]).toBe("conv-b-2");
+  });
+
+  // protects=#4887: after a restart, pressing New conversation in one note leaves every other note's AI unchanged, and New conversation (menu, + button, ⌘K) and Send each pin the note's own mindId; fails_when=other notes jump to a newly connected unused AI or New conversation / Send omit mindId
+  it("keeps other notes on the same AI after restart on New conversation, and pins mindId from menu, ⌘K, and Send (#4887)", async () => {
+    const env = await createEnv();
+    const host = await env.startHost();
+    const noteA = await host.core.createMind({ title: "Note A" });
+    const noteB = await host.core.createMind({ title: "Note B" });
+    await host.core.setOwnAiProgram("claude-code", true);
+    await host.core.setOwnAiProgram("codex", true);
+    const pairings = (await host.core.getAgents()).pairings;
+    const claudeId = pairings.find((p) => p.client === "claude-code")?.id ?? "";
+    const codexId = pairings.find((p) => p.client === "codex")?.id ?? "";
+
+    const { activeAgentFor } = await import("../../src/renderer/src/noteAskMissing");
+    const { startNewConversation, useNoteColumns } = await import(
+      "../../src/renderer/src/noteConversations"
+    );
+    const { ConversationMenu } = await import(
+      "../../src/renderer/src/components/noteAsk/ConversationMenu"
+    );
+    const { askYourAiCommands } = await import("../../src/renderer/src/commands/askYourAi");
+    const { noteHandle } = await import("../../src/renderer/src/commands/handles");
+
+    // 1. After restart: selectedPairingByMind is empty, p-first is seeded with a conversation,
+    //    p-new is an unused unseeded pairing at agents[0]. New conversation on noteA leaves noteB on p-first.
+    const restartAgents = [
+      { id: codexId, lastUsedAt: null },
+      { id: claudeId, lastUsedAt: "2026-12-21T10:00:00.000Z" },
+    ];
+    useNoteColumns.setState({
+      activeByPairing: { [claudeId]: "conv-before-restart" },
+      selectedPairingByMind: {},
+      seeded: { [claudeId]: true },
+    });
+    expect(activeAgentFor(restartAgents, noteA.id, useNoteColumns.getState())?.id).toBe(claudeId);
+    expect(activeAgentFor(restartAgents, noteB.id, useNoteColumns.getState())?.id).toBe(claudeId);
+
+    startNewConversation(claudeId, noteA.id);
+    expect(useNoteColumns.getState().activeByPairing[claudeId]).toBeNull();
+    expect(useNoteColumns.getState().selectedPairingByMind[noteA.id]).toBe(claudeId);
+    expect(activeAgentFor(restartAgents, noteA.id, useNoteColumns.getState())?.id).toBe(claudeId);
+    expect(activeAgentFor(restartAgents, noteB.id, useNoteColumns.getState())?.id).toBe(claudeId);
+
+    // 2. ConversationMenu (menu item and + button) passes mindId to startNewConversation.
+    useNoteColumns.setState({
+      activeByPairing: { [claudeId]: "conv-1" },
+      selectedPairingByMind: {},
+      seeded: { [claudeId]: true },
+    });
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(ConversationMenu, {
+          mindId: noteA.id,
+          pairingId: claudeId,
+          conversationId: "conv-1",
+          place: "upward",
+          canMove: true,
+          onHide: () => undefined,
+        }),
+      );
+    });
+    await act(async () => {
+      host.openMenu("conversation-menu");
+    });
+    await flush(2);
+    const menuNew = container.querySelector('[data-testid="conversation-new"]') as HTMLElement;
+    expect(menuNew).not.toBeNull();
+    await act(async () => {
+      menuNew.click();
+    });
+    expect(useNoteColumns.getState().selectedPairingByMind[noteA.id]).toBe(claudeId);
+
+    useNoteColumns.setState({ selectedPairingByMind: {} });
+    const plusBtn = container.querySelector(
+      '[data-testid="conversation-new-button"]',
+    ) as HTMLElement;
+    await act(async () => {
+      plusBtn.click();
+    });
+    expect(useNoteColumns.getState().selectedPairingByMind[noteA.id]).toBe(claudeId);
+
+    // 3. ⌘K command mind.newNoteConversation passes the active note's mindId.
+    await host.preloadAgentsToAsk(noteB.id);
+    useNoteColumns.setState({
+      activeByPairing: { [claudeId]: "conv-1" },
+      selectedPairingByMind: {},
+      seeded: { [claudeId]: true },
+    });
+    noteHandle.current = { mindId: noteB.id } as never;
+    const newCmd = askYourAiCommands.find((cmd) => cmd.id === "mind.newNoteConversation");
+    expect(newCmd).toBeDefined();
+    expect(newCmd?.when?.({} as never)).toBe(true);
+    newCmd?.run({} as never);
+    expect(useNoteColumns.getState().selectedPairingByMind[noteB.id]).toBe(claudeId);
+    noteHandle.current = null;
+
+    // 4. Send in NoteAskInput pins mindId to the pairing that ran.
+    await host.preloadAgentsToAsk(noteA.id);
+    useNoteColumns.setState({
+      activeByPairing: { [claudeId]: null },
+      selectedPairingByMind: {},
+      seeded: { [claudeId]: true },
+    });
+    await act(async () => {
+      root?.render(createElement(host.Harness, { mindId: noteA.id, noteTitle: "Note A" }));
+    });
+    await flush();
+    const sendBtn = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    await act(async () => {
+      sendBtn.click();
+    });
+    await host.waitForTurns(1);
+    await flush(2);
+    expect(useNoteColumns.getState().selectedPairingByMind[noteA.id]).toBe(claudeId);
   });
 });

@@ -32,7 +32,12 @@ import { gridOfTable, readChart, redrawnData } from "../../shared/charts";
 import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationAttributesOf } from "../../shared/citations";
 import { INERT_BRACKET, inertBrackets } from "../../shared/inertBrackets";
-import { hasTablePipe, type TableAlign } from "../../shared/markdownTables";
+import {
+  escapeTableCell,
+  hasTablePipe,
+  type TableAlign,
+  unescapeTableCell,
+} from "../../shared/markdownTables";
 import { hasMarkIn, markValueOf } from "../../shared/markKeys";
 import {
   cellsInColumnsOf,
@@ -91,8 +96,10 @@ import {
   unescapeOpening,
 } from "../edits/prompt";
 import { codeFence, PICTURE_IN_NOTE } from "../exports/markdown";
+import { shownWithUserName, type UserNameOptions, withUserName } from "../meetings/userName";
 import type { MindContent } from "../mindContent";
 import { createChanges, refusalOf, type WriteReport, type Wrote } from "../proposals/apply";
+import { selectionFormulas } from "../proposals/inlineFormula";
 import {
   CITING,
   type CitingNodes,
@@ -112,8 +119,10 @@ import {
   textBlocks,
   textBlocksOf,
 } from "../proposals/write";
+import { readRaised, verticalIn } from "../raisedDigits";
 import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
+import { visualUserNameReplacer, withNoteUserName } from "./conversationUserName";
 import * as meetingUsers from "./meetingNotesGuard";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
@@ -153,6 +162,7 @@ export interface NamedParagraph {
   /** "¶3"; the Note's title line, when it has one, is "¶0" (#3371). */
   name: string;
   blockId: string;
+  containerId?: string;
   /** Its text as the agent reads it: a kind's marker ("## ", "- "), each Citation as its token. */
   text: string;
   /** Why it can't be changed now: changes wait in it, or an Answer is being written there. */
@@ -300,7 +310,11 @@ const MARKER = /\[\^(\d+)\]|\[(\d+)\]|\[=(\d+)\]|\$|\n/g;
  * The markers a rewrite reads as, as Edit with AI's reading finds them in each paragraph and
  * each line's plain words: what would become a Citation or footnote, or read as a figure.
  */
-function markersRead(text: string, formulas: ReadonlySet<string> = new Set()): string[] {
+function markersRead(
+  text: string,
+  formulas: ReadonlySet<string> = new Set(),
+  ownDollars = false,
+): string[] {
   const said = readRemovals(text, true).text;
   const found = (part: string) => {
     const plain = emphasisOf(part)?.plain ?? withoutEmphasisEscapes(part);
@@ -319,6 +333,7 @@ function markersRead(text: string, formulas: ReadonlySet<string> = new Set()): s
           regex.lastIndex = exactClose + 1;
           continue;
         }
+        if (ownDollars) continue;
         const next = plain[at];
         if (next !== undefined && !/\s/.test(next)) {
           const mathClose = closingDollar(plain, at);
@@ -540,7 +555,7 @@ function heldWords(element: Y.XmlElement): string {
     if (!(node instanceof Y.XmlText)) continue;
     for (const run of node.toDelta() as { insert: unknown; attributes?: Attributes }[]) {
       if (typeof run.insert === "string" && !hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes))
-        text += run.insert;
+        text += readRaised(run.insert, verticalIn(run.attributes));
     }
   }
   return text.replace(/\s+/g, " ").trim();
@@ -820,7 +835,7 @@ export function namedNote(
       ...(added ? { yours: "added" as const } : taken && { yours: "removed" as const }),
       ...takesOf(table),
     });
-    places.push(topOf(table, tops));
+    places.push(tops.get(topElement(table)) ?? 0);
   };
   for (const { element, whole, busy } of namedBlocks(blocks)) {
     const inTable = whole === null ? enclosingTable(element) : null;
@@ -833,6 +848,9 @@ export function namedNote(
     const adding = addingProposal(element);
     const added = onceIn !== null && adding !== null && matchesOwnProposal(adding, own);
     if (adding !== null && !added) continue;
+    const topEl = topElement(element);
+    const cid = topEl !== element ? topEl.getAttribute(BLOCK_ID_ATTRIBUTE) : undefined;
+    const container = typeof cid === "string" && cid !== "" ? { containerId: cid } : undefined;
     if (whole !== null) {
       const waits = !added && pendingIn(element).length > 0;
       const taken = waits && onceIn !== null && onlyOwn(element, own);
@@ -840,6 +858,7 @@ export function namedNote(
       paragraphs.push({
         name: paragraphName(paragraphs.length - (titled ? 1 : 0)),
         blockId,
+        ...container,
         text: whole,
         held: busy ? "busy" : waits && !taken ? "waiting" : null,
         users: meetingUsers.wholeBlockUsers(element, options.users, added),
@@ -849,7 +868,7 @@ export function namedNote(
         ...(taken && { yours: "removed" as const }),
         ...takesOf(element),
       });
-      places.push(topOf(element, tops));
+      places.push(tops.get(topEl) ?? 0);
       continue;
     }
     let held: NamedParagraph["held"] = null;
@@ -888,6 +907,7 @@ export function namedNote(
     const namedParagraph: NamedParagraph = {
       name: title ? "¶0" : paragraphName(paragraphs.length - (titled ? 1 : 0)),
       blockId,
+      ...container,
       text,
       held,
       users: meetingUsers.blockUsersFor(element, options.users, added, title),
@@ -899,7 +919,7 @@ export function namedNote(
     byId.set(blockId, namedParagraph);
     const table = enclosingTable(element);
     if (table) tableFor.set(blockId, table);
-    places.push(topOf(element, tops));
+    places.push(tops.get(topElement(element)) ?? 0);
   }
   const status = (paragraph: NamedParagraph) => {
     if (paragraph.yours || paragraph.held === null) return null;
@@ -1292,40 +1312,6 @@ function enclosingTable(element: Y.XmlElement): Y.XmlElement | null {
   return found;
 }
 
-const CELL_BREAK = /<br[ \t]*\/?>/gi;
-
-/** Escapes pipe separators and line breaks for one Markdown pipe-table cell (#3918). */
-const escapeTableCell = (text: string): string =>
-  text.replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
-
-/**
- * Unescapes table-cell `<br>` breaks and `\|` pipe escapes left-to-right before `rewriteText`
- * (#3918): keeps `\\` pairs intact so downstream `emphasisOf`/`withoutEmphasisEscapes` turns
- * `\\|` into a single literal `\|` without gaining a backslash, while turning `\|` into `|` even
- * beside code spans or links where `emphasisOf` falls back to `withoutEmphasisEscapes`.
- */
-function unescapeTableCell(text: string): string {
-  const withBreaks = text.replace(CELL_BREAK, "\n");
-  let out = "";
-  for (let i = 0; i < withBreaks.length; i++) {
-    if (withBreaks[i] === "\\" && i + 1 < withBreaks.length) {
-      const next = withBreaks[i + 1];
-      if (next === "\\") {
-        out += "\\\\";
-        i++;
-        continue;
-      }
-      if (next === "|") {
-        out += "|";
-        i++;
-        continue;
-      }
-    }
-    out += withBreaks[i];
-  }
-  return out;
-}
-
 /**
  * A table rendered as Markdown pipe rows, each non-empty cell keeping its `¶N` paragraph name(s)
  * (#3918), and its rows and cells as the agent reads them (#3958).
@@ -1392,11 +1378,11 @@ function tableOf(element: Y.XmlElement): Y.XmlElement | null {
   return top.nodeName === "table" ? top : null;
 }
 
-/** The place among the Note's top-level Blocks of the one an element is in. */
-function topOf(element: Y.XmlElement, tops: ReadonlyMap<unknown, number>): number {
+/** The Note's top-level Block an element is in. */
+function topElement(element: Y.XmlElement): Y.XmlElement {
   let top: Y.XmlElement = element;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
-  return tops.get(top) ?? 0;
+  return top;
 }
 
 const NON_PROSE_BLOCKS: ReadonlySet<string> = new Set(["codeBlock", "blockMath", "horizontalRule"]);
@@ -1550,6 +1536,10 @@ export interface ProposeOptions {
   updateCitation?: UpdateCitationGuard;
   /** No write can cite (Documents read as files): the rewrite takes the stale Citation out (#4392). */
   cannotCite?: boolean;
+  /** Settings name (or `""` when cleared) to substitute for `USER_TOKEN` in this conversation (#4864). */
+  userName?: string | null;
+  /** Rules for `userName` substitution (exact-only outside Write notes, preserved Note tokens). */
+  userNameOptions?: UserNameOptions;
   /**
    * The requests of this run whose changes apply once it ends (`NamedOptions.ownPending`): a
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
@@ -1664,12 +1654,18 @@ function rewriteText(
       placed.push(`[${next}]`);
       return `[${next}]`;
     };
-    const words = (part: string, words: (piece: string) => string) => {
+    const plain = (piece: string) => {
+      const cleaned = keepRemovedTag(unescapeHandles(unescapeNames(piece)));
+      return shownWithUserName(cleaned, options.userName ?? null, false, {
+        ...options.userNameOptions,
+        format: "emphasis",
+      });
+    };
+    const words = (part: string, guardWords: (piece: string) => string) => {
       let out = "";
       let at = 0;
-      const plain = (piece: string) => words(keepRemovedTag(unescapeHandles(unescapeNames(piece))));
       for (const match of part.matchAll(HANDLE)) {
-        out += plain(part.slice(at, match.index));
+        out += guardWords(plain(part.slice(at, match.index)));
         const n = Number(match[2]);
         const own =
           match[1] === "note"
@@ -1680,7 +1676,7 @@ function rewriteText(
         out += own || inertBrackets(match[0]);
         at = match.index + match[0].length;
       }
-      return out + plain(part.slice(at));
+      return out + guardWords(plain(part.slice(at)));
     };
     // A table's cells name their sources in brackets ("[Tides, p. 3]"): there, every "[" is words.
     const text = withoutName(written)
@@ -1696,28 +1692,16 @@ function rewriteText(
   );
   refuseFigureShown(name, selection.figures, written);
   refuseFigureAsWords(name, figuresLeft(selection.figures, sentHandles), selection.text, written);
-  const formulas = new Set(
-    selection.segments.flatMap((segment) =>
-      segment.tokens.flatMap((token) =>
-        token.node?.name === "inlineMath" && typeof token.node.attributes.latex === "string"
-          ? [token.node.attributes.latex]
-          : [],
-      ),
-    ),
-  );
+  const { formulas, ownDollars } = selectionFormulas(selection.segments);
   let rewrite = attempt(inertBeforeNumbers);
-  if (!sameMarkers(markersRead(rewrite.text, formulas), rewrite.placed)) {
+  if (!sameMarkers(markersRead(rewrite.text, formulas, ownDollars), rewrite.placed)) {
     rewrite = attempt(inertBrackets);
   }
-  const read = markersRead(rewrite.text, formulas);
+  const read = markersRead(rewrite.text, formulas, ownDollars);
   if (!rewrite.placed.every((marker) => read.includes(marker))) {
     throw new ChangeRefused("agents.propose.formula", name);
   }
-  return {
-    text: rewrite.text,
-    fresh: rewrite.fresh,
-    kept: rewrite.kept,
-  };
+  return { text: rewrite.text, fresh: rewrite.fresh, kept: rewrite.kept };
 }
 
 /** `text` with each token as `marker` gives it and the words between as `words` gives them. */
@@ -1745,7 +1729,7 @@ function withTokens(
 export function newBlocks(
   written: string,
   name: string,
-  options: Pick<ProposeOptions, "cited" | "notFound" | "visuals">,
+  options: Pick<ProposeOptions, "cited" | "notFound" | "visuals" | "userName" | "userNameOptions">,
   before: NodeJSON | null = null,
   keeps?: Keeps,
 ): { nodes: NodeJSON[]; cited: Attributes[]; refused: VisualRefused[]; kept: Kept } {
@@ -1836,7 +1820,11 @@ export function newBlocks(
   const cited: Attributes[] = [];
   const madeFrom = new WeakMap<NodeJSON, Attributes>();
   const parsed = replaceMarkers(
-    markdownToBlocks(withPictures.text),
+    withUserName(
+      markdownToBlocks(withPictures.text),
+      options.userName ?? null,
+      options.userNameOptions,
+    ).nodes,
     HELD_TOKEN,
     (match, before) => {
       cameBack(match[1]);
@@ -1890,8 +1878,9 @@ export function newBlocks(
     const at = attributes ? cited.indexOf(attributes) : -1;
     if (at >= 0) cited.splice(at, 1);
   }
+  const replaceVisual = visualUserNameReplacer(options);
   const { nodes, refused } = options.visuals
-    ? placeVisuals(placed.blocks, pictures, options.visuals, before)
+    ? placeVisuals(placed.blocks, pictures, options.visuals, before, replaceVisual)
     : { nodes: placed.blocks, refused: [] };
   // A token the parse took into a formula or a link's address is neither a Citation nor words:
   // it never came back, or its held place is still there.
@@ -2549,12 +2538,13 @@ function writeChanges(
   blocks: Y.XmlFragment,
   note: NamedNote,
   changes: readonly NamedChange[],
-  options: ProposeOptions,
+  rawOptions: ProposeOptions,
   { tables, used }: Pick<ReturnType<typeof tableChangesIn>, "tables" | "used"> = {
     tables: [],
     used: new Map(),
   },
 ): Wrote<Written> {
+  const options = withNoteUserName(blocks, rawOptions);
   const elements = namedElements(blocks);
   // What a table holds is kept by handle once, wherever its changes send it (#3958).
   const tableKeeps = new Map<Y.XmlElement, Keeps>();

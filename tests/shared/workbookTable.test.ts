@@ -123,6 +123,12 @@ describe("workbookTable shared rules (#3920)", () => {
     expect(isWorkbookClaimCell(totalWithNote, 1, undefined, "Amount")).toBe(false);
     expect(isWorkbookClaimCell(totalWithNote, 2, undefined, "Sign-off")).toBe(true);
 
+    // A total's label is its row's label though nothing else in the row is an item.
+    const total = [textCell("All stations"), formulaCell("132,500")];
+    expect(isWorkbookClaimCell(total, 0, undefined, "Station")).toBe(false);
+    const saidOfTotal = [textCell("Costs rose after the second quarter"), formulaCell("132,500")];
+    expect(isWorkbookClaimCell(saidOfTotal, 0, undefined, "Finding")).toBe(true);
+
     const section = [textCell("Expenses:"), textCell("")];
     expect(isWorkbookClaimCell(section, 0, undefined, "Item")).toBe(false);
   });
@@ -394,6 +400,35 @@ describe("workbookTable shared rules (#3920)", () => {
     const afterSkipS1 = resolveWorkbookBasis(tables, undefined, new Set([s1?.skipKey ?? ""]));
     expect(afterSkipS1.isSkipped("b2", 0, "Clause 12 applies.")).toBe(true);
     expect(afterSkipS1.isSkipped("b2", 0, "Payment is due in 30 days.")).toBe(false);
+  });
+
+  test("a figure reads the same where its row moved, and not on another sheet (#4972)", () => {
+    const readsAsAt = (sheet: string, excelRow: number) => {
+      const figure = (blockId: string, column: string, text: string) => ({
+        ...textCell(text),
+        blockId,
+        cellRef: `${sheet}!${column}${excelRow}`,
+        sentences: [{ blockId, occurrence: 0, text }],
+      });
+      const rows = [
+        {
+          excelRow,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [figure("label", "A", "Heron"), figure("trips", "B", "200")],
+        },
+      ];
+      return resolveWorkbookBasis(
+        [{ caption: "", headings: ["Boat", "Trips"], rows }],
+        undefined,
+        new Set(),
+      )
+        .items.get(workbookItemKey("trips", 0, "200"))
+        ?.readsAs();
+    };
+    expect(readsAsAt("Plan", 2)).toBeDefined();
+    expect(readsAsAt("Plan", 3)).toBe(readsAsAt("Plan", 2));
+    expect(readsAsAt("Actual", 2)).not.toBe(readsAsAt("Plan", 2));
   });
 
   test("P0-1 DAG: skipping a lower multi-cell row never collapses earlier all-skipped rows or marks above it", () => {

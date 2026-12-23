@@ -8,6 +8,8 @@ export const messages = {
     "This also took out {count} paragraphs you didn’t name: {names}.",
   "agents.propose.bareAddAcceptedUnknown":
     "IncarnaMind can’t tell where your accepted change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.bareAddChanged":
+    "The note changed after your last change, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddDeclined":
     "Your last change on this note was declined, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddNoRecord":
@@ -85,7 +87,7 @@ export const messages = {
   "agents.propose.heldMostTextWithEarlier":
     "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
   "agents.propose.hint":
-    "Its notes and note changes appear at once. Changes to a deck wait until you confirm them. IncarnaMind reads only the files it names or hands over.",
+    "Its notes and note changes appear at once. Changes to a deck wait until you confirm them. IncarnaMind reads only the files it names or hands over, and a handed-over file again when you come back to it.",
   "agents.propose.label": "Let it write and edit notes in these Folders",
   "agents.propose.label.all": "Let it write and edit notes",
   // Why an outside agent's proposed changes couldn't be read (#352), for it to put right.

@@ -300,7 +300,9 @@ test("Remove key on the chosen service's row sends meetings back to this compute
   expect((await bridge(window)).route).toBe("local");
 
   const meetings = (await showSettingsPage(window, "meetings")).getByTestId("meetings-settings");
-  await expect(meetings.getByTestId("meetings-route-line")).toHaveText("Private and free");
+  await expect(meetings.getByTestId("meetings-route-line")).toHaveText(
+    "On this computer · Private and free",
+  );
 });
 
 test("Change key edits the key in place; in Local mode it keeps the key without checking it, says nothing was sent, and the picker sets nothing up", async () => {
@@ -389,15 +391,17 @@ test("a provider row whose key also transcribes says both uses, and ⌘K and a r
   const rows = settings.getByTestId("provider-row");
   const status = (name: string) =>
     rows.filter({ hasText: name }).getByTestId("provider-row-status");
-  // One row per company, saying what it does today: OpenAI answers, Soniox transcribes.
-  await expect(status("OpenAI")).toContainText("Your key · Used for Answers");
+  // One row per company, saying what it does today: OpenAI runs checks/edits/meetings, Soniox transcribes.
+  await expect(status("OpenAI")).toContainText("Your key · Used for checks, edits and meetings");
   await expect(status("OpenAI")).not.toContainText("transcription");
-  await expect(status("Anthropic")).toHaveText("Your key · Not used yet · can answer");
+  await expect(status("Anthropic")).toHaveText(
+    "Your key · Not used yet · can check, edit and help in calls",
+  );
   await expect(keyRow(settings, "soniox").getByTestId("transcription-key-status")).toHaveText(
     "Your key · Used for meeting transcription",
   );
   await setLanguage(window, "zh-CN");
-  await expect(status("OpenAI")).toContainText("你的密钥 · 用于回答");
+  await expect(status("OpenAI")).toContainText("你的密钥 · 用于核对、编辑和会议");
   await setLanguage(window, "en");
   await closeSettings(window);
 

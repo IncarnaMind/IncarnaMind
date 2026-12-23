@@ -1,20 +1,23 @@
 import type { Editor } from "@tiptap/core";
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
 import type * as Y from "yjs";
+import { isSearchable } from "../../../shared/documentStatus";
 import { hasSearchScope, mindSearchScope } from "../../../shared/searchScope";
-import { ClaimMarkIcon } from "../components/icons";
+import { useConnectedAgentsRead } from "../askYourAi";
 import { useLanguage, useT } from "../i18n";
 import { useMindScope } from "../keptScope";
+import { noModelSetUp } from "../noModelSetUp";
 import {
   useCheckReach,
   useFolderHoldsDocuments,
   useScopeDocumentCount,
   useScopeName,
 } from "../scopeDocuments";
-import { useAppStore } from "../store";
+import { allExamples, exampleMindIds, isExampleDocument, useAppStore } from "../store";
 import { Counted } from "./Counted";
 import { type CardStage, cardHeadWords } from "./checkCardStage";
 import { type ShownClaim, shownClaims } from "./claimChecks";
+import { CardHeadMark } from "./HealthCardBody";
 import type { CheckRow } from "./healthCounts";
 
 /**
@@ -54,13 +57,17 @@ export function CheckCardHead({
   const format = (value: number) => new Intl.NumberFormat(language).format(value);
   const { words, aside } = cardHeadWords(stage, t, language);
   const line = lineOf(stage, against, checkedBy, t, format);
+  const changed =
+    stage.kind === "partly-checked" && stage.edited > 0 && stage.edited < stage.sentences
+      ? t(stage.edited === 1 ? "checks.head.changed.one" : "checks.head.changed", {
+          count: format(stage.edited),
+        })
+      : null;
   return (
     <div ref={top} className="check-card-top" data-testid="check-card-top">
       <div className="check-card-head" data-testid="check-card-head" data-stage={stage.kind}>
         <span className="check-card-head-mark" aria-hidden="true">
-          {stage.kind === "not-checked" && <ClaimMarkIcon state="not-checked" />}
-          {stage.kind === "checking" && <span className="check-card-head-dot" />}
-          {stage.kind === "clean" && <ClaimMarkIcon state="supported" />}
+          <CardHeadMark stage={stage} />
         </span>
         <span className="check-card-head-words">{words}</span>
         {aside !== null && (
@@ -69,6 +76,11 @@ export function CheckCardHead({
           </span>
         )}
       </div>
+      {changed !== null && (
+        <p data-testid="check-card-changed" className="check-card-note">
+          {changed}
+        </p>
+      )}
       {stage.kind === "checking" && stage.total > 0 && (
         <div className="check-card-bar" aria-hidden="true">
           <span style={{ width: `${(Math.min(stage.done, stage.total) / stage.total) * 100}%` }} />
@@ -132,6 +144,17 @@ function lineOf(
       ),
     };
   }
+  if (stage.kind === "partly-checked" && stage.edited > 0 && stage.edited === stage.sentences) {
+    const changed = t(stage.edited === 1 ? "checks.head.changed.one" : "checks.head.changed", {
+      count: format(stage.edited),
+    });
+    return {
+      row: "toCheck",
+      count: stage.edited,
+      words: changed,
+      shown: <Counted text={changed} count={format(stage.edited)} />,
+    };
+  }
   if (stage.kind !== "clean") return null;
   const checked = checkedWords(stage.sentences, against.scope, checkedBy, t, format);
   return {
@@ -177,13 +200,24 @@ function useCheckedAgainst(
     everyDocument: shown,
   });
   const reach = useCheckReach(mindId, toCheck && !hasSearchScope(scope));
+  const agents = useConnectedAgentsRead(mindId);
+  // With no AI yet, the example's own files are no sources for the User's text: an AI isn't lent them.
+  const examples = useAppStore((state) => {
+    if (agents?.length !== 0 || !noModelSetUp(state.chatReadiness)) return 0;
+    if (exampleMindIds(state).includes(mindId)) return 0;
+    const made = allExamples(state);
+    return state.documents.filter(
+      (each) => isSearchable(each.status) && isExampleDocument(each, made),
+    ).length;
+  });
   return {
     scope: named
       ? named.more > 0
         ? t("steps.scope.more", { scope: named.name, count: named.more, total: named.more + 1 })
         : named.name
       : null,
-    documents,
+    documents:
+      documents === null || hasSearchScope(scope) ? documents : Math.max(0, documents - examples),
     reach,
   };
 }
@@ -194,7 +228,8 @@ function againstWords(
   format: (value: number) => string,
 ): string {
   const count = documents === null ? "" : format(documents);
-  if (scope === null && reach !== null && reach.documents > 0) {
+  if (scope === null && reach?.documents === 0) return t("checks.head.against.all.none");
+  if (scope === null && reach !== null) {
     const key =
       reach.documents === 1 ? "checks.head.against.reach.one" : "checks.head.against.reach";
     return t(key, { agent: reach.agent, count: format(reach.documents) });

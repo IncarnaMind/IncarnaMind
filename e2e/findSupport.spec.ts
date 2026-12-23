@@ -2,7 +2,15 @@ import { existsSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
-import type { CoreBridge, ReferencePatch } from "../src/core/api";
+import * as Y from "yjs";
+import {
+  type CoreBridge,
+  MIND_CONTENT_FIELD,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+  type ReferencePatch,
+} from "../src/core/api";
+import { recordProposalRequest, targetHash } from "../src/shared/proposals";
 import { buildPdf } from "../tests/helpers/pdf";
 import { paragraph, run, tracked, wordFile } from "../tests/helpers/word";
 import {
@@ -12,6 +20,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
+  frontMind,
   importWordFromMenu,
   interceptOpenDialog,
   launchApp,
@@ -228,8 +237,11 @@ test("Check against Documents on two sentences with no Citation: one is supporte
   await window.keyboard.type("Gulls");
   await expect(marks(window)).toHaveAttribute("data-check", "needs-recheck");
   // Its Citation's check stands for the supported sentence, which has no mark now; the edited one is to check too.
-  await expect((await checkCard(window)).getByTestId("check-card-line")).toContainText(
-    "2 sentences",
+  await expect((await checkCard(window)).getByTestId("check-card-changed")).toHaveText(
+    "1 sentence changed since its check",
+  );
+  await expect((await checkCard(window)).getByTestId("health-toCheck")).toContainText(
+    "2 not checked yet",
   );
   await screenshot(window, "check-recheck-en");
   // The check card opens down from the badge at the Note's top right, over the Note's first lines (#3677): it closes first.
@@ -487,8 +499,67 @@ test("A supported sentence's card names the Document as it is named now, after a
 const PENGUINS_A = "Penguins nest on a harbour cliffs.";
 const HARBOURS_A = "Harbours publish a times of high water every 6 months.";
 
-// The assistant's own changes apply at once (#1559): what waits is someone's tracked changes in a
-// Word file, here "the" to "a" in each sentence that has it.
+/** A Note with "the" changed to "a" in each sentence that has it, by an AI, waiting for the User. */
+async function mindWithWaitingChanges(window: Page, sentences: readonly string[]) {
+  const { line } = await mindWithSentences(window, sentences);
+  const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
+  const doc = new Y.Doc();
+  const firstLine = () => {
+    const block = doc.getXmlFragment(MIND_CONTENT_FIELD).get(0);
+    const text = block instanceof Y.XmlElement ? block.get(0) : null;
+    return text instanceof Y.XmlText ? text : null;
+  };
+  await expect
+    .poll(async () => {
+      const state = await window.evaluate(
+        async (id) =>
+          Array.from(
+            (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.openMind(id))
+              .state,
+          ),
+        mindId,
+      );
+      Y.applyUpdate(doc, Uint8Array.from(state));
+      return firstLine()?.toString();
+    })
+    .toBe(sentences.join(" "));
+  const text = firstLine();
+  if (!text) throw new Error("The Note's first line has no text.");
+  const before = Y.encodeStateVector(doc);
+  doc.transact(() => {
+    const words = text.toString();
+    const at = [...words.matchAll(/ the /g)].map(({ index }) => index + 1);
+    for (const from of at.reverse()) {
+      const change = {
+        id: `change-${from}`,
+        request: `request-${from}`,
+        target: targetHash("the"),
+      };
+      text.insert(from + "the".length, "a", { [PROPOSAL_INSERT_MARK]: change });
+      text.format(from, "the".length, { [PROPOSAL_DELETE_MARK]: change });
+      recordProposalRequest(doc, change.request, {
+        source: "outside-agent",
+        agent: "Research assistant",
+        pairingId: "research-assistant",
+        createdAt: "2026-12-22T00:00:00.000Z",
+      });
+    }
+  });
+  const update = Array.from(Y.encodeStateAsUpdate(doc, before));
+  doc.destroy();
+  await window.evaluate(
+    ({ id, bytes }) =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.applyMindUpdate(
+        id,
+        Uint8Array.from(bytes),
+      ),
+    { id: mindId, bytes: update },
+  );
+  await expect(line.locator("ins.proposal-insert")).toHaveText(["a", "a"]);
+  return { line };
+}
+
+/** The same changes tracked by someone in a Word file, opened as a Note. */
 async function mindWithTheirChanges(
   app: ElectronApplication,
   window: Page,
@@ -515,9 +586,27 @@ async function mindWithTheirChanges(
   return { line };
 }
 
-test("A check reads the text as it stands and guides the User to decide waiting changes first, with no Accept all and check, in English and Chinese", async () => {
+// protects=a check reads a Word file's tracked changes as if accepted, and asks for no decision on them first (#4978); fails_when=a sentence someone changed gets no result, or the card asks the User to decide the changes before checking
+test("A check reads someone's tracked changes in a Word file as accepted", async () => {
   const { app, window } = await launchWithTides();
   const { line } = await mindWithTheirChanges(app, window, [SUPPORTED, UNSUPPORTED, CONTRADICTED]);
+  await setWindowSize(app, window, 1440, 900);
+
+  await checkAll(window, line, "Spring tides", "6 months.", "check-against-documents");
+
+  await expect(marks(window)).toHaveCount(3, { timeout: 30_000 });
+  for (const result of ["supported", "unsupported", "contradicted"])
+    await expect(marks(window).and(window.locator(`[data-check="${result}"]`))).toHaveCount(1, {
+      timeout: 30_000,
+    });
+  await expect(window.getByTestId("checks-waiting")).toHaveCount(0);
+  await expect(line.locator("ins.proposal-insert")).toHaveText(["a", "a"]);
+  await screenshot(window, "check-their-changes-en");
+});
+
+test("A check reads the text as it stands and guides the User to decide waiting changes first, with no Accept all and check, in English and Chinese", async () => {
+  const { app, window } = await launchWithTides();
+  const { line } = await mindWithWaitingChanges(window, [SUPPORTED, UNSUPPORTED, CONTRADICTED]);
   await setWindowSize(app, window, 1440, 900);
 
   await checkAll(window, line, "Spring tides", "6 months.", "check-against-documents");
@@ -573,7 +662,7 @@ for (const [language, width] of [
   test(`Go to first change stays where it first showed while the counts fill in after the check (${language}, ${width}px)`, async () => {
     const { app, window } = await launchWithTides();
     if (language === "zh-CN") await setLanguage(window, language);
-    const { line } = await mindWithTheirChanges(app, window, [
+    const { line } = await mindWithWaitingChanges(window, [
       SUPPORTED,
       UNSUPPORTED,
       CONTRADICTED,
@@ -595,7 +684,7 @@ for (const [language, width] of [
 
 test("Check against Documents on sentences that all have changes waiting sends nothing and guides to the first change; deciding them in the Note lets the check run", async () => {
   const { app, window } = await launchWithTides();
-  const { line } = await mindWithTheirChanges(app, window, [UNSUPPORTED, CONTRADICTED]);
+  const { line } = await mindWithWaitingChanges(window, [UNSUPPORTED, CONTRADICTED]);
   await setWindowSize(app, window, 1440, 900);
 
   await checkAll(window, line, "Penguins", "6 months.", "check-against-documents");
@@ -626,7 +715,7 @@ test("Check against Documents on sentences that all have changes waiting sends n
 
 test("After the User accepts one change by hand and goes to another tab and back, Go to first change moves to the remaining waiting change", async () => {
   const { app, window } = await launchWithTides();
-  const { line } = await mindWithTheirChanges(app, window, [SUPPORTED, UNSUPPORTED, CONTRADICTED]);
+  const { line } = await mindWithWaitingChanges(window, [SUPPORTED, UNSUPPORTED, CONTRADICTED]);
   await setWindowSize(app, window, 1440, 900);
   await checkAll(window, line, "Spring tides", "6 months.", "check-against-documents");
   const waiting = window.getByTestId("checks-waiting");

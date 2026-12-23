@@ -68,7 +68,7 @@ interface Section {
 }
 
 /** A section's colour and condition, taken out of its brackets; what is left is its body. */
-function parseSection(code: string): Section {
+export function parseSection(code: string): Section {
   const section: Section = { body: "" };
   let body = "";
   for (let at = 0; at < code.length; at++) {
@@ -123,7 +123,7 @@ function meets(value: number, { op, value: limit }: Condition): boolean {
  * The section a number is shown with, and whether it shows its own minus
  * sign: not in the section for negative numbers, which shows it its own way.
  */
-function chooseSection(sections: readonly Section[], value: number): [Section, boolean] {
+export function chooseSection(sections: readonly Section[], value: number): [Section, boolean] {
   const [first, second, third] = sections.slice(0, 3) as [
     Section,
     Section | undefined,
@@ -502,6 +502,8 @@ function showNumber(value: number, tokens: readonly Token[], generalWidth: numbe
       token.kind === "general" ? generalDisplay(number, generalWidth) : (around([token])[0] ?? ""),
     );
   }
+  const patternStart =
+    firstDigit > 0 && tokens[firstDigit - 1]?.kind === "point" ? firstDigit - 1 : firstDigit;
   const slash = tokens.findIndex((token, index) => index > firstDigit && token.kind === "slash");
   const exponent = tokens.findIndex(
     (token, index) => index > firstDigit && token.kind === "exponent",
@@ -519,12 +521,12 @@ function showNumber(value: number, tokens: readonly Token[], generalWidth: numbe
       lastDigit++;
     }
   }
-  const before = around(tokens.slice(0, firstDigit));
+  const before = around(tokens.slice(0, patternStart));
   const after = tokens.slice(lastDigit + 1);
   if (slash >= 0) {
     const fraction = showFraction(
       number,
-      tokens.slice(firstDigit, slash),
+      tokens.slice(patternStart, slash),
       tokens.slice(slash + 1, lastDigit + 1),
     );
     return [...before, fraction, ...around(after)];
@@ -532,12 +534,12 @@ function showNumber(value: number, tokens: readonly Token[], generalWidth: numbe
   if (exponent >= 0) {
     const scientific = showScientific(
       number,
-      tokens.slice(firstDigit, exponent),
+      tokens.slice(patternStart, exponent),
       tokens.slice(exponent, lastDigit + 1),
     );
     return [...before, scientific, ...around(after)];
   }
-  const pattern = tokens.slice(firstDigit, lastDigit + 1);
+  const pattern = tokens.slice(patternStart, lastDigit + 1);
   const point = pattern.findIndex((token) => token.kind === "point");
   const integerTokens = point < 0 ? pattern : pattern.slice(0, point);
   const decimalTokens = point < 0 ? [] : pattern.slice(point + 1);
@@ -559,11 +561,9 @@ function showNumber(value: number, tokens: readonly Token[], generalWidth: numbe
   );
   const places = decimalTokens.filter((token) => token.kind === "digit").length;
   const [whole = "0", fraction = ""] = number.toFixed(places).split(".");
-  const integer = fillInteger(
-    whole,
-    integerTokens.filter((token) => token.kind !== "comma"),
-    grouped,
-  );
+  const intDigits = integerTokens.filter((token) => token.kind !== "comma");
+  const integer =
+    intDigits.length === 0 ? (whole === "0" ? "" : whole) : fillInteger(whole, intDigits, grouped);
   const decimals = point >= 0 ? `.${fillDecimals(fraction, decimalTokens)}` : "";
   return [...before, `${integer}${decimals}`, ...around(after)];
 }

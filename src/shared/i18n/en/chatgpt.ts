@@ -53,8 +53,8 @@ export const messages = {
 
   "chatgpt.title": "ChatGPT plan",
   "chatgpt.trouble": "Trouble signing in?",
-  "chatgpt.use": "Use for Questions",
-  "chatgpt.welcome.body": "Questions with ChatGPT models now use your ChatGPT plan.",
+  "chatgpt.use": "Use for checks, edits and meetings",
+  "chatgpt.welcome.body": "Checks, edits and meetings now use your ChatGPT plan.",
   "chatgpt.welcome.ok": "Got it",
   "chatgpt.welcome.title": "You’re using your ChatGPT plan",
 } as const satisfies Record<string, string>;

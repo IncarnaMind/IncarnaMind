@@ -357,9 +357,12 @@ export function FigureScheduleRowView({
                   !
                 </span>
                 <span>
-                  {t(note.axis === "row" ? "figures.foot.rows" : "figures.foot.columns", {
-                    value: note.sum,
-                  })}
+                  {t(
+                    note.axis === "row"
+                      ? "figures.foot.rowsNotTotal"
+                      : "figures.foot.columnsNotTotal",
+                    { value: note.sum, total: parent.reading.chars },
+                  )}
                 </span>
               </div>
               {note.omitted.length > 0 ? (

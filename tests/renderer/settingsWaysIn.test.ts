@@ -166,14 +166,17 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/noteAsk/ReplyCheckButton.tsx",
       // Empty-state "Connect your AI" beside Install Claude Code (#3638).
       "components/providers/ChatReadinessNotice.tsx",
-      // Empty-state "Connect your AI" on Checks (#3638).
-      "editor/CheckNotReady.tsx",
       // A sentence's own-AI check hit missing, unavailable, or beyond-reach Folders: Settings › AI (#4265).
       "editor/ClaimOwnAiStatus.tsx",
+      // A check card with no AI connected, a Note's or a file's: Connect your AI (#3638, #4956).
+      "editor/ConnectAiLine.tsx",
       // A refused key: the page then opens that provider's own page.
+      "fixFirst.ts",
       "keyRefusals.ts",
+      // An account without Claude Code, or a network that stops it: Use another app (#5055).
+      "useClaudeCodeFix.ts",
       // A file's, a Canvas's or a reply's Check with no connected AI reachable: Settings › AI (#4170).
-      "viewer/ItemCheckButton.tsx",
+      "viewer/useItemCardProblem.tsx",
     ]);
   });
 

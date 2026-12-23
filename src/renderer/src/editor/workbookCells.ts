@@ -3,16 +3,12 @@
  * the reader the core's check uses (`workbookCellLines`, #4021).
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import {
-  CALCULATED_FIGURE_NODE,
-  CITATION_NODE,
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_INSERT_MARK,
-} from "../../../core/api";
-import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
+import { CITATION_NODE, PROPOSAL_ATTRIBUTE, PROPOSAL_INSERT_MARK } from "../../../core/api";
+import { atomPiece } from "../../../shared/inlineText";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE } from "../../../shared/sentences";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
+import { changeOf } from "../../../shared/wordChanges";
 import {
   type CellTree,
   workbookCellBlockId,
@@ -28,25 +24,31 @@ import {
 } from "../../../shared/workbookTable";
 import type { ChangedTextBlock } from "./changedBlocks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
+import { saidRun } from "./saidWords";
 
 /** Words or a node a change adds: not the Mind's until it is accepted. */
-export const proposed = (node: ProseMirrorNode) =>
+const proposed = (node: ProseMirrorNode) =>
   readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert" ||
   node.marks.some((mark) => mark.type.name === PROPOSAL_INSERT_MARK);
 
+/** Words or a node that aren't the Mind's: added by a change that waits, or removed in a Word file (#4978). */
+const notRead = (node: ProseMirrorNode) => {
+  const change = changeOf(node);
+  return change === "removed" || (change === "waiting" && proposed(node));
+};
+
 /** A cell paragraph's projected text matching core `wordsOf` (Citations omitted, calculated figures expanded). */
-export function cellRawWords(paragraph: ProseMirrorNode): string {
+export function cellRawWords(
+  paragraph: ProseMirrorNode,
+  read = (run: ProseMirrorNode) => run.text ?? "",
+): string {
   let out = "";
   paragraph.forEach((child) => {
-    if (proposed(child)) return;
-    if (child.isText) out += child.text ?? "";
+    if (notRead(child)) return;
+    if (child.isText) out += read(child);
     else if (child.type.name === CITATION_NODE) return;
     else if (child.type.name === "hardBreak") out += "\n";
-    else if (child.type.name === CALCULATED_FIGURE_NODE) {
-      out += readCalculatedFigureEvidence(child.attrs)?.figure.shown ?? INLINE_NODE;
-    } else {
-      out += INLINE_NODE;
-    }
+    else out += atomPiece(child.type.name, child.attrs, { from: 0, to: 1 }).shown ?? INLINE_NODE;
   });
   return out;
 }
@@ -58,11 +60,26 @@ const cellTree: CellTree<ProseMirrorNode> = {
   children: (node) => node.content.content,
   name: (node) => node.type.name,
   attribute: (node, name) => node.attrs[name],
-  words: cellRawWords,
+  words: (paragraph) => cellRawWords(paragraph),
+  holed: (node) =>
+    node.children.some(
+      (child) =>
+        !child.isText &&
+        !notRead(child) &&
+        atomPiece(child.type.name, child.attrs, { from: 0, to: 1 }).hole === true,
+    ),
 };
 
 /** Every line of a table cell, as the check reads it (#4021). */
 export const cellText = (cell: ProseMirrorNode): string => workbookCellLines(cell, cellTree).text;
+
+const saidTree: CellTree<ProseMirrorNode> = {
+  ...cellTree,
+  words: (paragraph) => cellRawWords(paragraph, saidRun),
+};
+
+/** `cellText` as the page shows it, its raised digits raised (#5040). */
+export const saidCell = (cell: ProseMirrorNode): string => workbookCellLines(cell, saidTree).text;
 
 /** One cell of a row, with the Block id the workbook's record knows it by. */
 export interface RowCell extends WorkbookRowCell {
@@ -187,7 +204,7 @@ export function workbookTablesFromDoc(
   const tables: WorkbookTableInput[] = [];
   let previousNonTable = "";
   doc.forEach((child) => {
-    if (proposed(child)) return;
+    if (notRead(child)) return;
     if (child.type.name !== "table") {
       previousNonTable = child.isTextblock ? cellWords(child) : "";
       return;

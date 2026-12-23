@@ -36,7 +36,9 @@ export function createNoteRequestSizing(deps: {
   agentClient?(pairingId: string): string | null | undefined;
   agentName(pairingId: string): string;
   titleOf(mindId: string): string;
+  titleForAi?(mindId: string): string;
   language?(): string | null;
+  authorName?(): string | null;
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
   fixQuoteVerifiable?(mindId: string, sentence: AskedSentence): boolean;
   allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
@@ -66,7 +68,11 @@ export function createNoteRequestSizing(deps: {
       files && ctx?.conversationId
         ? (files.libraryDir(ctx.conversationId) ?? undefined)
         : undefined;
-    const filesOpts = files && libraryDir ? { libraryDir } : undefined;
+    const hasUserName = ctx?.isMeetingNotes === true && (deps.authorName?.()?.trim() ?? "") !== "";
+    const filesOpts = {
+      ...(files && libraryDir ? { libraryDir } : {}),
+      ...(hasUserName ? { hasUserName: true } : {}),
+    };
     const instructions = conversationInstructions(languageName, files, filesOpts);
     const meeting = withMeetingTemplate(
       deps.liveMeeting?.(targetMindId, ctx?.isMeetingNotes ?? false) ?? null,
@@ -75,7 +81,7 @@ export function createNoteRequestSizing(deps: {
     const checkAsItLands = deps.checksWritten?.() ?? false;
     const empty = deps.noteEmpty?.(targetMindId) ?? false;
     const sealed = isSealedCheckClient(client);
-    const noteTitle = deps.titleOf(targetMindId);
+    const noteTitle = (deps.titleForAi ?? deps.titleOf)(targetMindId);
     const s = resolvePromptScope(deps, pairing.id, targetMindId);
     const prompts = [
       conversationPrompt(

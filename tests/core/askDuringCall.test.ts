@@ -11,6 +11,7 @@ import type { ConversationAnswer, ConversationAskResult, Core } from "../../src/
 import { FAKE_LINES } from "../../src/core/transcription/fake";
 import { answerEnded, shownPassages } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
+import { heldClock } from "../helpers/heldClock";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
@@ -62,10 +63,12 @@ function listeningModel(calls: ModelCall[]) {
 
 async function setUp(model: MockLanguageModelV4) {
   const dataDir = await createTempDataFolder();
-  const { core, record } = await transcribingCore(dataDir, { model });
+  const clock = heldClock();
+  const { core, record } = await transcribingCore(dataDir, { model, paceTimers: clock.timers });
+  await core.reconcileDocuments();
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
   const meeting = await core.createMeeting();
-  return { core, record, meeting };
+  return { core, record, meeting, clock };
 }
 
 async function written(core: Core, result: ConversationAskResult): Promise<ConversationAnswer> {
@@ -84,10 +87,12 @@ const ask = async (core: Core, meetingId: string, text: string) =>
 describe("Asking during a call", { timeout: 60_000 }, () => {
   test("a Question from the meeting's Mind goes with the transcript up to now, and its Answer cites a line by time; the note is untouched", async () => {
     const calls: ModelCall[] = [];
-    const { core, record, meeting } = await setUp(listeningModel(calls));
+    const { core, record, meeting, clock } = await setUp(listeningModel(calls));
     await core.startMeeting({ meetingId: meeting.id });
     record(9 * SECOND, ["microphone"]);
     const early = await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+    // Line 0 creates and indexes the Document; lines 1–3 wait on the held clock's 20 s pace timer.
+    clock.advance(20_000);
     await vi.waitFor(
       async () => {
         const found = await core.searchPassages("eighteenth of November", { mode: "keyword" });

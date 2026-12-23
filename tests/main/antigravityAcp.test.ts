@@ -9,7 +9,13 @@ import {
   isCommandInstalled,
   isInstalled,
 } from "../../src/core/agents/clients";
-import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
+import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
+import {
+  type AgentLaunch,
+  ALL_SHARED_ID,
+  type NoteAnswer,
+  type NoteTurnEvent,
+} from "../../src/core/api";
 import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
 import {
   antigravityStatus,
@@ -24,6 +30,7 @@ import {
   classifyAntigravityError,
   runAntigravityConversation,
 } from "../../src/main/antigravityAcp";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { ANTIGRAVITY_SESSIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
@@ -36,8 +43,11 @@ import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { HOSTED_RUN_ENV, NOTE_SESSION_SERVER } from "../../src/shared/agentSocket";
 import { translate } from "../../src/shared/i18n";
-import { startAgentsCore } from "../helpers/agents";
-import { replyingModel } from "../helpers/models";
+import { agentsAdapter, buildAgentShim, startAgentsCore } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { replyingModel, scriptedModels } from "../helpers/models";
 import { RECORDS_BEFORE_ENDING, recordedBy } from "../helpers/standInRecords";
 
 const tempDirs: string[] = [];
@@ -780,7 +790,9 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
     for (const lang of ["en", "zh-CN"] as const) {
       expect(translate(lang, "consent.data.note-requests.antigravity")).toContain("~/.gemini");
       expect(translate(lang, "consent.data.own-ai-context.antigravity")).toContain("GEMINI.md");
-      expect(translate(lang, "agents.connect.background.antigravity")).toContain("Antigravity");
+      expect(translate(lang, "agents.connect.noteRun", { agent: "Antigravity" })).toContain(
+        "Antigravity",
+      );
       expect(translate(lang, "agents.programs.consent.antigravity")).toContain("Antigravity");
       expect(translate(lang, "ownAsk.mode.accept-edits", { agent: "Antigravity" })).toContain(
         "Antigravity",
@@ -2669,6 +2681,393 @@ describe("Antigravity warm ACP server pool (#4213)", () => {
       expect(sn.cwd).toBe(sn.processCwd);
     }
   }, 30_000);
+
+  // protects=recorded Antigravity 1.6.1 read_file ACP frames (tool_call in_progress + tool_call_update completed/failed with rawInput.path and no locations) and run_command frames flow through createOwnAi + core into accurate whole, partial, failed, unrecognised, and command reading coverage (#4883); fails_when=Antigravity ACP read_file outputs lose their first line or misreport whole/partial/unknown coverage
+  it("reports Document read coverage from recorded Antigravity 1.6.1 read_file and run_command ACP frames", async () => {
+    await buildAgentShim();
+    const dir = await makeTempDir("incarnamind-agy-readcov-");
+    const planFile = join(dir, "plan.json");
+    const cli = await writeFakeCli(
+      dir,
+      "fake-agy-readcov.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import { readFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("1.6.1"); process.exit(0); }
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let cwd = process.cwd();
+      let mcpChild = null;
+      const connectMcp = (servers) => {
+        const target = Array.isArray(servers) ? servers.find((s) => s && typeof s.command === "string") : null;
+        if (!target || mcpChild) return;
+        const env = { ...process.env };
+        for (const pair of Array.isArray(target.env) ? target.env : []) {
+          if (pair && typeof pair.name === "string" && typeof pair.value === "string") env[pair.name] = pair.value;
+        }
+        mcpChild = spawn(target.command, Array.isArray(target.args) ? target.args : [], { env, stdio: ["pipe", "pipe", "ignore"] });
+        let init = false;
+        createInterface({ input: mcpChild.stdout }).on("line", (line) => {
+          try {
+            const msg = JSON.parse(line);
+            if (!init && msg.id === 1 && msg.result) {
+              init = true;
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n");
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\\n");
+            }
+          } catch {}
+        });
+        mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "agy", version: "1.6.1" } } }) + "\\n");
+      };
+      process.on("exit", () => { try { mcpChild?.kill(); } catch {} });
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({
+            id: msg.id,
+            result: {
+              protocolVersion: 1,
+              agentInfo: { name: "Antigravity ACP Server", version: "1.6.1" },
+              agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {} } },
+            },
+          });
+        } else if (msg.method === "session/new") {
+          cwd = msg.params?.cwd ?? cwd;
+          connectMcp(msg.params?.mcpServers);
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "agy-readcov-1",
+              modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] },
+            },
+          });
+        } else if (msg.method === "session/set_mode") {
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+          const plan = JSON.parse(readFileSync(${JSON.stringify(planFile)}, "utf8"));
+          for (const step of plan.steps) {
+            if (step.kind === "read_file") {
+              const abs = join(cwd, step.relPath);
+              // Recorded agy 1.6.1 read_file frames: tool_call in_progress + tool_call_update completed/failed,
+              // rawInput.path holds the absolute path and no locations field is sent.
+              send({
+                method: "session/update",
+                params: {
+                  sessionId: "agy-readcov-1",
+                  update: {
+                    sessionUpdate: "tool_call",
+                    toolCallId: step.id,
+                    name: "read_file",
+                    kind: "read",
+                    status: "in_progress",
+                    title: "File " + step.relPath,
+                    rawInput: { path: abs },
+                  },
+                },
+              });
+              send({
+                method: "session/update",
+                params: {
+                  sessionId: "agy-readcov-1",
+                  update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: step.id,
+                    name: "read_file",
+                    kind: "read",
+                    status: step.status ?? "completed",
+                    title: "File " + step.relPath,
+                    rawInput: { path: abs },
+                    content: step.text !== undefined
+                      ? [{ type: "content", content: { type: "text", text: step.text } }]
+                      : [],
+                  },
+                },
+              });
+            } else if (step.kind === "run_command") {
+              send({
+                method: "session/update",
+                params: {
+                  sessionId: "agy-readcov-1",
+                  update: {
+                    sessionUpdate: "tool_call",
+                    toolCallId: step.id,
+                    name: "run_command",
+                    kind: "execute",
+                    status: "in_progress",
+                    title: step.command,
+                    rawInput: { CommandLine: step.command, WaitMsBeforeAsync: 5000 },
+                  },
+                },
+              });
+              send({
+                method: "session/update",
+                params: {
+                  sessionId: "agy-readcov-1",
+                  update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: step.id,
+                    name: "run_command",
+                    kind: "execute",
+                    status: "completed",
+                    title: step.command,
+                    rawInput: { CommandLine: step.command, WaitMsBeforeAsync: 5000 },
+                    content: [{ type: "content", content: { type: "text", text: step.output ?? "" } }],
+                  },
+                },
+              });
+            }
+          }
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "agy-readcov-1",
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } },
+            },
+          });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const dataDir = await createTempDataFolder();
+    const conversationsDir = join(dataDir, "conversations");
+    const ownAi = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: null,
+      antigravityCommand: cli,
+      conversations: conversationsDir,
+      acpScratchRoot: dataDir,
+    });
+    const store = createConversationFilesStore({
+      folderOf: (key) =>
+        ownAi.folder ? ownAi.folder(key) : Promise.resolve(join(conversationsDir, key)),
+      conversationsRoot: () => conversationsDir,
+      stateFile: join(dataDir, "conversation-files-dirs.json"),
+    });
+    const core = startCore(dataDir, {
+      agents: await agentsAdapter(dataDir),
+      createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
+      ownAi,
+      conversationFilesStore: store,
+    });
+    core.on("consent.requested", (req) => {
+      void core.respondToConsent(req.requestId, true);
+    });
+    const events: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => events.push(event));
+
+    const waitEnded = (turnId: string) =>
+      new Promise<NoteTurnEvent>((resolve, reject) => {
+        const done = () =>
+          events.find(
+            (e) =>
+              e.turnId === turnId &&
+              (e.state === "landed" || e.state === "failed" || e.state === "stopped"),
+          );
+        const already = done();
+        if (already) return resolve(already);
+        const timer = setTimeout(() => {
+          off();
+          reject(new Error(`Turn ${turnId} did not end`));
+        }, 20_000);
+        const off = core.on("agents.noteTurn", (e) => {
+          if (
+            e.turnId === turnId &&
+            (e.state === "landed" || e.state === "failed" || e.state === "stopped")
+          ) {
+            clearTimeout(timer);
+            off();
+            resolve(e);
+          }
+        });
+      });
+
+    try {
+      await core.setAgentsEnabled(true);
+      const { pairing } = await core.connectAgent({
+        name: "Antigravity",
+        client: "antigravity",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const sources = await createSourceFolder();
+      const longBody = Array.from({ length: 1198 }, (_, i) => `Row ${i + 1}: 12`).join("\n");
+      const wideBody = Array.from(
+        { length: 397 },
+        (_, i) => `Line ${String(i + 1).padStart(3, "0")}: ${"cargo-report-".repeat(9)}`,
+      ).join("\n");
+      const [alpha, beta] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Alpha.md", longBody),
+        await writeSourceFile(sources, "Beta.md", wideBody),
+      ]);
+      if (!alpha || !beta) throw new Error("Expected Alpha and Beta Documents");
+      const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      await core.assignDocumentGroup(alpha.id, folder.id);
+      await core.assignDocumentGroup(beta.id, folder.id);
+      const mind = await core.createMind({ title: "Harbour Note", folderId: folder.id });
+
+      const runTurn = async (steps: Record<string, unknown>[]) => {
+        await writeFile(planFile, JSON.stringify({ steps }));
+        const started = await core.askInNote({
+          mindId: mind.id,
+          pairingId: pairing.id,
+          conversationId: null,
+          words: "Read Documents.",
+        });
+        expect(started.kind).toBe("started");
+        if (started.kind !== "started") throw new Error("Expected started");
+        const ended = await waitEnded(started.turnId);
+        expect(ended.state).toBe("landed");
+        return ended;
+      };
+
+      // Seed one turn so we can read the exact laid-out line counts and byte size from disk.
+      const seed = await runTurn([]);
+      const convDir = join(conversationsDir, seed.conversationId);
+      const idx = await readFile(join(convDir, CONVERSATION_INDEX_REL), "utf8");
+      const rels = [...idx.matchAll(/^- (library\/[^\s|]+)/gm)].map((m) => m[1] ?? "");
+      const alphaRel = rels.find((r) => r.includes("Alpha")) ?? "";
+      const betaRel = rels.find((r) => r.includes("Beta")) ?? "";
+      const alphaText = await readFile(join(convDir, alphaRel), "utf8");
+      const betaText = await readFile(join(convDir, betaRel), "utf8");
+      const alphaLines = alphaText.endsWith("\n")
+        ? alphaText.split("\n").length - 1
+        : alphaText.split("\n").length;
+      const betaLines = betaText.endsWith("\n")
+        ? betaText.split("\n").length - 1
+        : betaText.split("\n").length;
+      const betaBytes = Buffer.byteLength(betaText, "utf8");
+      expect(alphaLines).toBeGreaterThanOrEqual(1199);
+      expect(betaBytes).toBeGreaterThan(46080);
+
+      // 1. Both files read whole via recorded 1.6.1 read_file frames -> 2 of 2 read.
+      const wholeEnd = await runTurn([
+        {
+          kind: "read_file",
+          id: "rf-idx",
+          relPath: CONVERSATION_INDEX_REL,
+          text: "Showing lines 1-16 of 16\nIncarnaMind Library index",
+        },
+        {
+          kind: "read_file",
+          id: "rf-a",
+          relPath: alphaRel,
+          text: `Showing lines 1-${alphaLines} of ${alphaLines}\n[Section 1]\nRow 1: 12`,
+        },
+        {
+          kind: "read_file",
+          id: "rf-b",
+          relPath: betaRel,
+          text: `Showing lines 1-${betaLines} of ${betaLines}\n[Section 1]\nLine 001`,
+        },
+      ]);
+      expect(wholeEnd.reading).toMatchObject({ kind: "scope", total: 2, read: 2, partial: 0 });
+
+      // 2. Partial by lines (1-800) + partial by bytes (0-46080) -> both partial; reading the rest completes both.
+      const partialEnd = await runTurn([
+        {
+          kind: "read_file",
+          id: "rf-a1",
+          relPath: alphaRel,
+          text: `Showing lines 1-800 of ${alphaLines}\n...`,
+        },
+        {
+          kind: "read_file",
+          id: "rf-b1",
+          relPath: betaRel,
+          text: `Partial read (lines 1-${betaLines} of ${betaLines}). Showing bytes 0-46080 of ${betaBytes} in this line range, truncated at 46080 bytes.\n...`,
+        },
+      ]);
+      expect(partialEnd.reading).toMatchObject({ kind: "scope", total: 2, read: 0, partial: 2 });
+
+      const completedPartsEnd = await runTurn([
+        {
+          kind: "read_file",
+          id: "rf-a2",
+          relPath: alphaRel,
+          text: `Showing lines 801-${alphaLines} of ${alphaLines}\n...`,
+        },
+        {
+          kind: "read_file",
+          id: "rf-a1",
+          relPath: alphaRel,
+          text: `Showing lines 1-800 of ${alphaLines}\n...`,
+        },
+        {
+          kind: "read_file",
+          id: "rf-b2",
+          relPath: betaRel,
+          text: `Partial read (lines 1-${betaLines} of ${betaLines}). Showing bytes 46080-${betaBytes} of ${betaBytes} in this line range.\n...`,
+        },
+        {
+          kind: "read_file",
+          id: "rf-b1",
+          relPath: betaRel,
+          text: `Partial read (lines 1-${betaLines} of ${betaLines}). Showing bytes 0-46080 of ${betaBytes} in this line range, truncated.\n...`,
+        },
+      ]);
+      expect(completedPartsEnd.reading).toMatchObject({
+        kind: "scope",
+        total: 2,
+        read: 2,
+        partial: 0,
+      });
+
+      // 3. Failed read counts for nothing; valid whole read on Alpha still counts.
+      const failEnd = await runTurn([
+        {
+          kind: "read_file",
+          id: "rf-ok",
+          relPath: alphaRel,
+          text: `Showing lines 1-${alphaLines} of ${alphaLines}\n...`,
+        },
+        {
+          kind: "read_file",
+          id: "rf-err",
+          relPath: betaRel,
+          status: "failed",
+          text: "Error reading file",
+        },
+      ]);
+      expect(failEnd.reading).toMatchObject({ kind: "scope", total: 2, read: 1, untouched: 1 });
+
+      // 4. Unrecognised first line -> unknown, never read.
+      const unrecEnd = await runTurn([
+        {
+          kind: "read_file",
+          id: "rf-bad",
+          relPath: alphaRel,
+          text: "Unknown format header\nbody",
+        },
+      ]);
+      expect(unrecEnd.reading?.kind).toBe("unknown");
+
+      // 5. Look by run_command (grep) -> unknown, matching other programs today.
+      const cmdEnd = await runTurn([
+        {
+          kind: "read_file",
+          id: "rf-a-cmd",
+          relPath: alphaRel,
+          text: `Showing lines 1-${alphaLines} of ${alphaLines}\n...`,
+        },
+        {
+          kind: "run_command",
+          id: "cmd-grep",
+          command: `grep -n cargo ${betaRel}`,
+          output: "1:cargo-report",
+        },
+      ]);
+      expect(cmdEnd.reading?.kind).toBe("unknown");
+    } finally {
+      await core.close();
+    }
+  }, 60_000);
 });
 
 describe("Real installed Antigravity CLI wire test (initialize only, no model call)", () => {

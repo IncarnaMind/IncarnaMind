@@ -11,6 +11,7 @@ import {
   writtenRecord,
 } from "./earlierNotes";
 import { type FillVersion, fillFingerprint, type Refill } from "./refill";
+import type { LabelledSentence } from "./speakerLabels";
 
 /**
  * One landed or held own-AI `meeting-notes` turn tracked against the meeting Note's Blocks so
@@ -31,6 +32,8 @@ export interface OwnAiTemplateEntry {
   written?: Record<string, string>;
   /** The AI's words in the Blocks it rewrote, before and after (`writtenRecord`). */
   words?: Record<string, RewriteWords>;
+  /** The sentences it wrote that name a Speaker by label, by Block id (#5036). */
+  labels?: Record<string, LabelledSentence[]>;
 }
 
 export type StoredMeetingFill = FillVersion & {
@@ -178,6 +181,8 @@ export function recordOwnAiTemplateTurn(
   draft.written = { ...Object.fromEntries(known), ...record.written };
   const words = { ...Object.fromEntries(kept(same?.words)), ...record.words };
   if (Object.keys(words).length > 0) draft.words = words;
+  const labels = { ...Object.fromEntries(kept(same?.labels)), ...record.labels };
+  if (Object.keys(labels).length > 0) draft.labels = labels;
   const acceptedNow = isEntryAcceptedInBlocks(draft, blocks, true);
   const state: OwnAiTemplateEntry["state"] =
     turn.changedCount > 0 ? (acceptedNow ? "applied" : "pending-apply") : "held";

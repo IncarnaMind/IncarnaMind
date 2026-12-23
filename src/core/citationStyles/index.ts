@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import { displayName, titleWithoutSite } from "../../shared/documentNames";
 import { missingDetails } from "../../shared/references";
+import { locationForDocument } from "../../shared/sectionLabels";
 import type {
   BibliographyEntry,
   CitationFormatRequest,
@@ -188,10 +189,17 @@ export function createCitationStyles(options: CitationStylesOptions) {
     const job: FormatJob = {
       items: [...references.values()].map((reference) => reference.item),
       citations: request.clusters.map((cluster, index) => ({
-        items: cluster.works.map((work) => ({
-          id: (references.get(keyOf(work)) as Reference).item.id,
-          ...locatorOf(work.location, style.language, raisedLocators),
-        })),
+        items: cluster.works.map((work) => {
+          const reference = references.get(keyOf(work)) as Reference;
+          return {
+            id: reference.item.id,
+            ...locatorOf(
+              locationForDocument(work.location, reference.name),
+              style.language,
+              raisedLocators,
+            ),
+          };
+        }),
         // Each cluster is one note, numbered through the Mind.
         noteIndex: index + 1,
       })),

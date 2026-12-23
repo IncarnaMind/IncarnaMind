@@ -16,6 +16,13 @@ export function ProblemMark({ className = "mr-1.5 inline align-[-2px]" }: { clas
   );
 }
 
+export const AttentionDot = () => (
+  <span
+    aria-hidden="true"
+    className="mr-2 inline-block size-1.5 rounded-full bg-attention align-[2px]"
+  />
+);
+
 /** The one action a problem offers. */
 export interface ProblemAction {
   label: string;
@@ -63,8 +70,10 @@ export function LineAction({
  */
 export function ProblemLine({
   children,
+  before,
   action,
   also,
+  other,
   details = [],
   disclosure,
   role = "alert",
@@ -73,22 +82,26 @@ export function ProblemLine({
   className = "",
 }: {
   children: ReactNode;
+  /** What has to be done first for the action to help, as signing in is before trying again. */
+  before?: ProblemAction | undefined;
   action?: ProblemAction | undefined;
   /** A second choice, after the first, where the problem has two ways out (local mode refusing a Question). */
   also?: ProblemAction | undefined;
+  /** Another way on with a menu of its own, between the action and `also` (#4995). */
+  other?: ReactNode;
   /** More parts of the line between its words and its actions, such as a run's estimate. */
   details?: readonly string[];
   /** Details the User opens: their toggle after the actions, their panel under the line. */
-  disclosure?: { toggle: ReactNode; panel: ReactNode } | undefined;
+  disclosure?: { toggle?: ReactNode; panel: ReactNode } | undefined;
   role?: "alert" | "status";
   testId?: string;
   /** More to read on hover, such as the provider's own words. */
   title?: string | undefined;
   className?: string;
 }) {
-  const buttons = [action, also]
-    .filter((each): each is ProblemAction => each !== undefined && each.label !== "")
-    .map((each) => <LineAction key={each.label} action={each} />);
+  const button = (each: ProblemAction | undefined) =>
+    each !== undefined && each.label !== "" && <LineAction key={each.label} action={each} />;
+  const buttons = [button(before), button(action), other, button(also)];
   return (
     <div
       role={role}

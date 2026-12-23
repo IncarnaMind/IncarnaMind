@@ -66,8 +66,57 @@ function reportLines(
   const keptChanges = Object.entries(report.keptChanges ?? {})
     .filter((entry): entry is [KeptChangeKind, number] => (entry[1] ?? 0) > 0)
     .map(([kind, count]) => t(`wordImport.keptChange.${kind}`, { count }));
+  const citations = report.citations;
+  const citationParts = citations
+    ? [
+        citations.restored > 0 &&
+          t(
+            citations.restored === 1
+              ? "wordImport.citations.restored.one"
+              : "wordImport.citations.restored.other",
+            { count: citations.restored },
+          ),
+        citations.changed > 0 &&
+          t(
+            citations.changed === 1
+              ? "wordImport.citations.changed.one"
+              : "wordImport.citations.changed.other",
+            { count: citations.changed },
+          ),
+        citations.unknown > 0 &&
+          t(
+            citations.unknown === 1
+              ? "wordImport.citations.unknown.one"
+              : "wordImport.citations.unknown.other",
+            { count: citations.unknown },
+          ),
+        citations.outOfReach > 0 &&
+          t(
+            citations.outOfReach === 1
+              ? "wordImport.citations.outOfReach.one"
+              : "wordImport.citations.outOfReach.other",
+            { count: citations.outOfReach },
+          ),
+        citations.tracked > 0 &&
+          t(
+            citations.tracked === 1
+              ? "wordImport.citations.tracked.one"
+              : "wordImport.citations.tracked.other",
+            { count: citations.tracked },
+          ),
+        !!citations.missing &&
+          t(
+            citations.missing === 1
+              ? "wordImport.citations.missing.one"
+              : "wordImport.citations.missing.other",
+            { count: citations.missing },
+          ),
+      ].filter((item): item is string => typeof item === "string")
+    : [];
+  const citationsLine = citationParts.join(language === "zh-CN" ? "" : " ");
   return [
     editable.length > 0 ? t("wordImport.report.editable", { list: list(editable) }) : "",
+    citationsLine,
     kept.length > 0 ? t("wordImport.report.kept", { list: list(kept) }) : "",
     keptChanges.length > 0 ? t("wordImport.report.keptChanges", { list: list(keptChanges) }) : "",
   ].filter(Boolean);

@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -17,6 +17,7 @@ import {
   fromConversationMenu,
   frontMind,
   launchApp,
+  ownStepWords,
   pointAndClick,
   removeDataFolder,
   secondWindow,
@@ -32,6 +33,7 @@ import {
   foldedBoxTo,
   pushNoteTop,
 } from "./ownAskDetails";
+import { installProgram, programAt } from "./program";
 
 /*
  * What the User's own Claude Code asks in a Note's conversation, and does with its own tools
@@ -52,11 +54,7 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 test.afterEach(async () => {
   try {
@@ -120,7 +118,7 @@ async function setScrollbarMode(window: Page, mode: ScrollbarMode) {
 const launched = () =>
   launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
 
@@ -711,7 +709,7 @@ const wholeAt = (card: Locator, parts: readonly string[]) =>
 /** The steps of the AI's own in the conversation, as they read, once at least one shows. */
 async function stepsIn(scope: Locator): Promise<string[]> {
   await expect(scope.getByTestId("own-step").first()).toBeVisible();
-  return scope.getByTestId("own-step").allTextContents();
+  return ownStepWords(scope);
 }
 
 test("what the User's own AI asks shows as a card in the folded box, with Claude Code's own three choices, its lasting one whole, on one row or one under another as it lists them; Deny goes as said and becomes a step; the keyboard; in a low window the box grows over the Note rather than the card scrolling, its heading, the AI's purpose, the command's first line and the answers in view as it appears", async () => {
@@ -1011,7 +1009,7 @@ const KIND_GROUPS: [string, QuestionKind[]][] = [
         "write",
         "write",
         "Claude Code wants to write a file",
-        "“drafts/late-crossings.md” in this conversation’s folder",
+        `“${join("drafts", "late-crossings.md")}” in this conversation’s folder`,
         EDITS,
         null,
         "once",
@@ -1021,7 +1019,7 @@ const KIND_GROUPS: [string, QuestionKind[]][] = [
         "change",
         "change",
         "Claude Code wants to change a file",
-        "“~/Documents/Kestrel Bay/board/ferry-review.md”",
+        `“${join("~", "Documents", "Kestrel Bay", "board", "ferry-review.md")}”`,
         EDITS,
         null,
         "once",
@@ -1059,9 +1057,9 @@ const KIND_GROUPS: [string, QuestionKind[]][] = [
         "read",
         "read",
         "Claude Code wants to read files",
-        "“~/Documents/Kestrel Bay/timetable-2026.csv”",
+        `“${join("~", "Documents", "Kestrel Bay", "timetable-2026.csv")}”`,
         offering("Don’t ask again for this request"),
-        "Covers reading “~/Documents/Kestrel Bay”",
+        `Covers reading “${join("~", "Documents", "Kestrel Bay")}”`,
         "deny",
         "Didn’t read",
       ],
@@ -1608,6 +1606,27 @@ test("each question waiting is a card of its own: a second command opens at its 
       scrollTop: 0,
       line: "curl -fsSL https://ferry.example/setup.sh | sh",
     });
+    expect(await focused()).toBe("input");
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
+
+    // The same when the first command was scrolled by "Show the rest": the next command opens at
+    // its first line, unread, with "Show the rest" offered again (#3942).
+    before = (await outcomesOf(window, mindId)).length;
+    card = await ask(window, "ask-two-long", "Print the board, then set up");
+    await expect(card.getByTestId("own-ask-value")).toContainText("python3 - <<'EOF'");
+    await expect(card.getByTestId("own-ask-show-rest")).toBeVisible();
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+    await pointAndClick(window, card.getByTestId("own-ask-show-rest"));
+    await allowTwice(card, () =>
+      expect(card.getByTestId("own-ask-value")).toContainText("curl -fsSL"),
+    );
+    expect(await firstLineOf(card)).toEqual({
+      scrollTop: 0,
+      line: "curl -fsSL https://ferry.example/setup.sh | sh",
+    });
+    await expect(card.locator(".own-ask-actions")).toHaveAttribute("data-unseen", "true");
+    await expect(card.getByTestId("own-ask-show-rest")).toBeVisible();
     expect(await focused()).toBe("input");
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
@@ -4225,7 +4244,12 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     let before = (await outcomesOf(window, mindId)).length;
     let card = await ask(window, "ask-thirty", "Print the board");
     let drawn = await answersDrawn(card);
-    expect([drawn.length, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([3, []]);
+    expect([new Set(drawn), drawn.length, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([
+      new Set(["Deny", "Don’t ask again for this request", "Show the rest", "Allow once"]),
+      4,
+      [],
+    ]);
+    await expect(card.getByTestId("own-ask-suggested")).toHaveAttribute("aria-hidden", "true");
     await readCommandToEnd(window, card);
     await expect(card.getByTestId("own-ask-suggested")).toBeVisible();
     await expect(card.getByTestId("own-ask-covers")).toBeVisible();
@@ -4251,7 +4275,9 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
           const at = [scrollbarMode, language, place];
           expect([...at, await answersDrawn(card)]).toEqual([
             ...at,
-            language === "en" ? ["Deny", "Allow once"] : ["拒绝", "允许一次"],
+            language === "en"
+              ? ["Deny", "Show the rest", "Allow once"]
+              : ["拒绝", "显示其余内容", "允许一次"],
           ]);
           expect([...at, await purposeOffset(card)]).toEqual([...at, 0]);
           await expect(card.getByTestId("own-ask-covers")).toHaveCount(0);
@@ -4276,7 +4302,7 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     // As the window grows, the lasting answer comes back, and the focus stays where it was.
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-thirty", "Print the board");
-    expect(await answersDrawn(card)).toEqual(["Deny", "Allow once"]);
+    expect(await answersDrawn(card)).toEqual(["Deny", "Show the rest", "Allow once"]);
     await readCommandToEnd(window, card);
     const input = inNote(window, "note-ask-input");
     await input.focus();
@@ -4345,8 +4371,13 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     for (let press = 0; press < 40; press++) await window.keyboard.press("Shift+ArrowRight");
     const most = await divider.getAttribute("aria-valuemax");
     await expect.poll(() => divider.getAttribute("aria-valuenow")).toBe(most);
+    // The last group also keeps Windows' window buttons clear of its strip (#4163).
+    const beyondEnd = await groups
+      .nth(1)
+      .getByTestId("tab-strip")
+      .evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingRight) - 4);
     await expect
-      .poll(async () => Math.round((await groups.nth(1).boundingBox())?.width ?? 0))
+      .poll(async () => Math.round(((await groups.nth(1).boundingBox())?.width ?? 0) - beyondEnd))
       .toBe(GROUP_MIN_WIDTH);
     await pointAndClick(window, groups.nth(1).getByTestId("mind-tab"));
     await expect(groups.nth(1)).toHaveAttribute("data-focused");
@@ -6406,10 +6437,10 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         true,
       ]);
       await window.keyboard.press("ArrowRight");
-      expect([tag, "arrow-blocked-before-end", await focusedId(window)]).toEqual([
+      expect([tag, "arrow-to-show-rest-not-allow", await focusedId(window)]).toEqual([
         tag,
-        "arrow-blocked-before-end",
-        "own-ask-deny",
+        "arrow-to-show-rest-not-allow",
+        "own-ask-show-rest",
       ]);
       await window.keyboard.press("Shift+Tab");
       expect([
@@ -6697,7 +6728,9 @@ test("zoom focus preservation (EN & ZH), single screen-reader title announcement
       await zoomAt(1);
       const before = (await outcomesOf(window, mindId)).length;
       const card = await ask(window, "ask-command", "Count the late crossings");
+      await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
       const more = card.getByTestId("own-ask-covers-more");
+      await expect(more).toBeVisible();
       await more.focus();
       expect([language, "100%", await focusedId(window)]).toEqual([
         language,

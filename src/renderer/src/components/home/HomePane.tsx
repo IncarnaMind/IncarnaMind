@@ -3,9 +3,11 @@ import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useExports } from "../../exports";
 import { useHomeView, useMindNoteStates, useOwnMinds } from "../../home";
 import { useMinuteClock } from "../../minuteClock";
+import { usePasteStartsNote } from "../../pasteStartsNote";
 import { rowsIn, useSelectionOrder } from "../../selection";
-import { useAppStore } from "../../store";
+import { allExamples, isOwnDocument, useAppStore } from "../../store";
 import { useHomeNextStep } from "../../useHomeNextStep";
+import { ActionProblemLine } from "../ActionProblemLine";
 import { CallOffersTip } from "./CallOffersTip";
 import { ComingUp } from "./ComingUp";
 import { FolderCards } from "./FolderCards";
@@ -27,13 +29,17 @@ export function HomePane() {
     minds.some((mind) => mind.id === result.mindId)
       ? { mindId: result.mindId, path: result.path, at: result.at }
       : null;
+  const hasDocuments = useAppStore((state) =>
+    state.documents.some((document) => isOwnDocument(document, allExamples(state))),
+  );
   const next = useHomeNextStep(minds, notes, exported, saved);
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(null);
-  // Nothing of their own yet: Home's next step is adding files, or asking about them (#3767).
-  const starting = next?.kind === "add" || next?.kind === "ask";
-  const empty = next?.kind === "add";
+  // Nothing of their own yet: Home's buttons and input take the lead (#3767).
+  const starting = !exported && minds.length === 0 && !next;
+  const empty = starting && !hasDocuments;
   const scroller = useRef<HTMLDivElement>(null);
+  usePasteStartsNote(scroller);
   const focusedOnOpen = useRef(false);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = useHomeView.getState().scrollTop;
@@ -67,18 +73,17 @@ export function HomePane() {
         <div
           className={`mx-auto w-full max-w-[760px] px-6 pb-24 @max-[760px]/home:px-4 ${empty ? "pt-[clamp(2rem,30vh-8rem,16rem)]" : "pt-10 @max-[760px]/home:pt-8"}`}
         >
-          <HomeHeader now={now} />
+          <HomeHeader now={now} welcome={minds.length === 0 && !hasDocuments} />
           <HomeAsk starting={starting} empty={empty} />
-          {/* Adding files is the buttons above, and asking is their input or its line, unless a
-              model in IncarnaMind is the way to ask (#3791). */}
-          {next && next.kind !== "add" && next.kind !== "ask" && (
-            <div className="mb-6 text-ui leading-5">
+          {next && (
+            <div className="mb-6">
               <HomeNextStep step={next} />
             </div>
           )}
           <MeetingOfferLine />
           <CallOffersTip />
           <ComingUp now={now} />
+          <ActionProblemLine place="home" className="mb-4" />
           <RecentMinds now={now} states={notes} />
           <FolderCards now={now} />
         </div>

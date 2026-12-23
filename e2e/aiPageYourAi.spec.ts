@@ -107,12 +107,7 @@ async function order(settings: Locator, ids: readonly string[]): Promise<string[
 const PARTS = ["ai-lede", "agents-connected", "ai-jobs", "your-providers", "ai-limits"] as const;
 
 /** The rows of What each job uses that need a model in IncarnaMind. */
-const MODEL_ROWS = [
-  "model-default-row-chatModel",
-  "model-default-row-quickTasksModel",
-  "model-default-row-imageModel",
-  "web-search-settings",
-] as const;
+const MODEL_ROWS = ["model-default-row-chatModel"] as const;
 
 async function setTheme(window: Page, theme: Theme) {
   await window.evaluate(
@@ -266,7 +261,7 @@ test("nothing set up: Your AI and the agents to connect, then only the jobs that
   await expect(settings.getByTestId("ai-document-search")).toBeVisible();
   await expect(settings.getByTestId("spending-cap-settings")).toHaveCount(0);
   await expect(settings.getByTestId("local-only-setting")).toContainText(
-    "Only local models answer, and your own AI is paused.",
+    "Only local models run, and your own AI is paused.",
   );
   await shot(window, "ai-nothing-en-1440");
 
@@ -390,7 +385,7 @@ test("Claude Code connected and a model: Your AI first, then every job, Accounts
   for (const row of MODEL_ROWS.slice(0, 2))
     await expect(settings.getByTestId(row), row).toBeVisible();
   await expect(settings.getByTestId("check-writes-settings")).toContainText(
-    "Check what the assistant and your own AI write",
+    "Check what your own AI writes",
   );
   await expect(settings.getByTestId("spending-cap-settings")).toBeVisible();
   await shot(window, "ai-claude-model-en-1440");

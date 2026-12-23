@@ -181,7 +181,7 @@ function applyLiveEvent(event: NoteDraftEvent): void {
     if (draft && event.revision <= draft.revision) return;
 
     const wasEmpty = map.size === 0;
-    let modeChanged = false;
+    let needsReset = false;
     if (!draft) {
       draft = {
         draftId: event.draftId,
@@ -196,10 +196,8 @@ function applyLiveEvent(event: NoteDraftEvent): void {
       };
       map.set(event.draftId, draft);
     } else {
-      if (draft.mode !== event.mode) {
-        draft.mode = event.mode;
-        modeChanged = true;
-      }
+      needsReset = draft.mode !== event.mode;
+      draft.mode = event.mode;
       draft.revision = event.revision;
     }
     const deltas: { index: number; anchor: NoteDraftAnchor; remove: boolean; textDelta: string }[] =
@@ -218,7 +216,10 @@ function applyLiveEvent(event: NoteDraftEvent): void {
       } else {
         part.anchor = incoming.anchor;
         part.remove = incoming.remove;
-        if (chunk !== "") part.text += chunk;
+        if (incoming.text !== undefined) {
+          part.text = incoming.text;
+          needsReset = true;
+        } else if (chunk !== "") part.text += chunk;
       }
       deltas.push({
         index: part.index,
@@ -227,11 +228,10 @@ function applyLiveEvent(event: NoteDraftEvent): void {
         textDelta: chunk,
       });
     }
-    if (modeChanged) {
-      notifyMind(event.mindId, { kind: "reset", draft });
-    } else {
-      notifyMind(event.mindId, { kind: "delta", draft, deltas });
-    }
+    notifyMind(
+      event.mindId,
+      needsReset ? { kind: "reset", draft } : { kind: "delta", draft, deltas },
+    );
     if (wasEmpty) notifyPresence(event.mindId);
     return;
   }

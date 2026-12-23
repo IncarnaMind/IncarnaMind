@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
@@ -27,6 +27,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  shotsFolder,
   slideSelect,
   tokenColor,
   writeNote,
@@ -37,6 +38,7 @@ import {
   installOwnAiDriverShim,
   writeOwnAiCheckConfig,
 } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 
 /*
  * The check on a Note is one button in the Note's row of controls (#3794): the word Check and the
@@ -44,11 +46,12 @@ import {
  * with no card first; while it runs, how far it has got, with Stop; then "2 need a look" in the
  * warning colour, which opens the card of results, or "Checked", quietly. Where the User's own AI
  * has just written into the Note, the same Check stands on the line above the input, beside Undo.
- * When the row runs out of room Export loses its word first and Check keeps its mark and number; it
- * never goes into the ⋯ menu. A check that can't run yet says why from the same button, with the
- * way to fix it. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) finds a sentence supported when
- * it shares three words with a line of a Document, and otherwise unsupported. Set
- * INCARNAMIND_SCREENSHOTS to a folder to also save full-window captures, light and dark.
+ * When the row runs out of room Version leaves it first, then Export; only then does Check give up
+ * its word, keeping its mark and number, and it never goes into the ⋯ menu. A check that can't run
+ * yet says why from the same button, with the way to fix it. The own-AI stand-in
+ * (e2e/stress/noteOwnAiDriver.mjs) finds a sentence supported when it shares three words with a line
+ * of a Document, and otherwise unsupported. Set INCARNAMIND_SCREENSHOTS to a folder to also save
+ * full-window captures, light and dark; Run named specs keeps them with its results.
  */
 
 const TIDES = buildPdf([
@@ -129,9 +132,9 @@ const SIZES = [
   [900, 900],
 ] as const;
 
-/** Saves the whole window, light and dark, when INCARNAMIND_SCREENSHOTS names a folder for it. */
+/** Saves the whole window, light and dark, where there is a folder for it (`shotsFolder`). */
 async function shot(window: Page, name: string) {
-  const folder = process.env.INCARNAMIND_SCREENSHOTS;
+  const folder = shotsFolder();
   if (!folder) return;
   await mkdir(folder, { recursive: true });
   // The pointer off the controls, so no hover is captured as their look.
@@ -323,6 +326,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(button.locator(".note-check-words")).toHaveText(words.check);
       await expect.poll(() => wordDrawn(button)).toBe(true);
       expect(await hittable(button)).toBe(true);
+      // Version gives way before Export, which stays in the row at the narrowest window (#4163).
+      expect(await hittable(frontStrip(window).getByTestId("export-mind"))).toBe(true);
       await shot(window, `tight-full-strip-${language}-900`);
 
       // A comment on the Note puts a control in its row that never leaves it; its author is named
@@ -538,21 +543,15 @@ async function connected(window: Page, home: string): Promise<string> {
 
 test.describe("with the User's own AI", () => {
   test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-  test.skip(
-    process.platform === "win32",
-    "The stand-in for Claude Code starts from a shell script.",
-  );
-
   let home: string;
   let bin: string;
   test.beforeEach(async () => {
     home = await realpath(await createDataFolder());
     bin = await realpath(await createDataFolder());
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+    await installProgram(
+      programAt(bin, "claude"),
+      join(__dirname, "fixtures", "fakeClaudeCode.mjs"),
     );
-    await chmod(join(bin, "claude"), 0o755);
   });
   test.afterEach(async () => {
     for (const folder of [home, bin]) await removeDataFolder(folder);
@@ -567,7 +566,7 @@ test.describe("with the User's own AI", () => {
       const nextRun = (mode: "summary" | "wait" | "check") => writeFile(join(bin, "mode"), mode);
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
       });
       try {
@@ -652,7 +651,7 @@ test.describe("with the User's own AI", () => {
       test.setTimeout(180_000);
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         examples: true,
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
       });
@@ -711,7 +710,7 @@ test.describe("with the User's own AI", () => {
           .filter((line) => line.startsWith("run")).length;
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         examples: true,
         holdReading: true,
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: mode },
@@ -803,7 +802,7 @@ test.describe("with the User's own AI", () => {
       const mode = join(bin, "mode");
       const { app, window } = await launchApp(dataDir, {
         home,
-        ownAi: join(bin, "claude"),
+        ownAi: programAt(bin, "claude"),
         extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: mode },
       });
       try {

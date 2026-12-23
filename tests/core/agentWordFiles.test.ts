@@ -29,7 +29,7 @@ import {
   startMeetingAgentsCore,
 } from "../helpers/agents";
 import { checkReply, type Plan } from "../helpers/checks";
-import { NO_MODEL_FILES, type TestAdapters, tickingClock } from "../helpers/core";
+import { NO_MODEL_FILES, queryDatabase, type TestAdapters, tickingClock } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -94,6 +94,10 @@ const handedCopies = (dataDir: string): string[] => {
   return existsSync(folder) ? readdirSync(folder) : [];
 };
 
+/** The Citations remembered for Word files saved so far (#109). */
+const rememberedMarks = (dataDir: string) =>
+  queryDatabase(dataDir, "SELECT bookmark FROM word_export_citations").length;
+
 const save = (agent: Agent, args: Record<string, unknown>) =>
   agent.callTool({ name: "save_as_word", arguments: args });
 
@@ -145,11 +149,24 @@ async function savedFile(saved: Saved) {
 }
 
 /** Every part but the file's dates: what the words, pictures and footnotes are written as. */
-const bodyParts = (files: Map<string, Buffer>) =>
+const bodyParts = (files: Map<string, Buffer>, stripCitationBookmarks = false) =>
   Object.fromEntries(
     [...files]
       .filter(([name]) => !name.startsWith("docProps/"))
-      .map(([name, bytes]) => [name, bytes.toString("base64")]),
+      .map(([name, bytes]) => {
+        if (!stripCitationBookmarks || !/^(word\/document|_rels\/|\[Content)/.test(name)) {
+          return [name, bytes.toString("base64")];
+        }
+        const stripped = bytes
+          .toString("utf8")
+          // The id a file with those bookmarks carries (#4949).
+          .replace(/<(?:Override|Relationship) [^>]*docProps\/custom\.xml[^>]*>/, "")
+          .replace(
+            /<w:bookmarkStart w:id="(\d+)" w:name="_im_[0-9a-f]{16}"\/>([\s\S]*?)<w:bookmarkEnd w:id="\1"\/>/g,
+            "$2",
+          );
+        return [name, Buffer.from(stripped, "utf8").toString("base64")];
+      }),
   );
 
 /** Export › Word's choices of the User's, without what an agent's file never holds. */
@@ -414,7 +431,7 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
       }),
     );
     const exported = unzip((await core.exportMind(mindId, await agentChoices(core))).data);
-    expect(bodyParts(file.files)).toEqual(bodyParts(exported));
+    expect(bodyParts(file.files)).toEqual(bodyParts(exported, true));
   });
 
   // protects=a Note with headings, a table, a picture, a chart and Citations, all of it the agent's to read, gives the body Export › Word writes, part for part (#3751); fails_when=a heading, a cell, the picture, the chart's drawing or a footnote differs from Export › Word's
@@ -668,6 +685,37 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     expect(readdirSync(output).sort()).toEqual(["Crossings memo.docx", "Harbour meeting.docx"]);
   });
 
+  // protects=the User's name from Settings stays out of the file an agent reads (#5036); fails_when=the agent's Word file names the User where the User's own export does
+  it("leaves the User's name out of a Transcript's footnote, which the User's own export gives", async () => {
+    const line = "We'll move the first North crossing to ten past seven.";
+    const { core, recordMeeting } = await startMeetingAgentsCore({
+      mine: [line],
+      theirs: ["The harbour can open the slipway earlier."],
+    });
+    await core.updateSettings({ user: { authorName: "Dana Whitfield" } });
+    const coast = await core.createLibraryGroup({ name: "Coast", description: "" });
+    const { mindId, transcriptId } = await recordMeeting(coast.id, "Harbour meeting");
+    await core.setOutputLocation(await createSourceFolder());
+    await core.setAgentsEnabled(true);
+    const agent = await connectLegacyAgent(
+      (await core.connectAgent({ name: "Claude Code", folderIds: [coast.id], propose: true }))
+        .launch,
+    );
+    const client = await connectToMind(core, mindId);
+    const cited = citation({ id: transcriptId, name: "Transcript" }, line);
+    const location = { kind: "time", from: 1000, to: 3000, speaker: "Me" };
+    writeMind(client, [
+      paragraphOf([text("The crossing moves"), { ...cited, attrs: { ...cited.attrs, location } }]),
+    ]);
+    await client.settled();
+
+    const theirs = partsOf(await savedFile(structured<Saved>(await save(agent, { mindId }))));
+    const mine = partsOf((await core.exportMind(mindId, { format: "docx" })).data);
+    expect(mine.footnotes.join()).toContain("Dana Whitfield · 0:01");
+    expect(theirs.footnotes.join()).toContain("0:01");
+    expect(theirs.all).not.toMatch(/Dana|Whitfield|\bMe ·/);
+  });
+
   // protects=Chinese content exports as Chinese Word text, its Citation a footnote naming the Chinese Document, part for part the file Export › Word writes of the same Markdown as a Note, and the interface's Chinese words reach the agent, for either mistake in what it gives (#3751); fails_when=Chinese text or a Chinese Document's name is garbled or lost, a part differs from Export › Word's, or one mistake is refused in words that fit only the other
   it("saves Chinese text as a Word file, with its Citation, and says in Chinese what to give", async () => {
     const { core, coast, writer } = await started([], { asItLands: false });
@@ -711,7 +759,7 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
       }),
     );
     const exported = unzip((await core.exportMind(mindId, await agentChoices(core))).data);
-    expect(bodyParts(file.files)).toEqual(bodyParts(exported));
+    expect(bodyParts(file.files)).toEqual(bodyParts(exported, true));
 
     const which = "只给其中一个：笔记的 mindId，或你的文字 markdown。";
     expect(refusal(await save(agent, { title: "港口简报" }))).toBe(which);
@@ -1331,12 +1379,54 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     await core.updateAgent(writer.pairing.id, { folderIds: [coast.id] });
     held.open();
     expect(refusal(await asked)).toBe(UNSHARED.en);
+    // Refused at once now, and still nothing of its Citations is remembered; a save kept is.
+    expect(refusal(await save(agent, { mindId: mind.id }))).toBe(UNSHARED.en);
+    expect(rememberedMarks(dataDir)).toBe(0);
     expect(readdirSync(output)).toEqual([]);
     expect((await core.listDocuments()).filter((each) => each.kind === "docx")).toEqual([]);
     expect((await core.listMinds()).map((each) => each.title)).not.toContain(
       translate("en", "verify.mindTitle", { name: "Office memo" }),
     );
     expect(handedCopies(dataDir)).toEqual([]);
+    await core.updateAgent(writer.pairing.id, { folderIds: [coast.id, moorings] });
+    expect(structured<Saved>(await save(agent, { mindId: mind.id })).saved).not.toBeNull();
+    expect(rememberedMarks(dataDir)).toBe(1);
+  });
+
+  // protects=an agent's Word file is saved when the database refuses the record of its Citations (#109); fails_when=a full disk or a locked database makes save_as_word fail or say so to the agent
+  it("saves a Note's Word file when the database refuses the record of its Citations", async () => {
+    const { core, coast, writer, dataDir } = await started([]);
+    const [ledger] = await addAndProcess(core, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "Ledger.md",
+        "# Ledger\n\nThe ledger shows 9,931 crowns.\n",
+      ),
+    ]);
+    if (!ledger) throw new Error("The ledger wasn't added.");
+    await core.assignDocumentGroup(ledger.id, coast.id);
+    await core.setOutputLocation(await createSourceFolder());
+    const mind = await core.createMind({ title: "Office memo", folderId: coast.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        content: [
+          text("The ledger shows 9,931 crowns"),
+          citation(ledger, "The ledger shows 9,931 crowns."),
+        ],
+      },
+    ]);
+    await client.settled();
+    queryDatabase(
+      dataDir,
+      `CREATE TRIGGER refuse_marks BEFORE INSERT ON word_export_citations
+       BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`,
+    );
+    const agent = await connectLegacyAgent(writer.launch);
+    const saved = structured<Saved>(await save(agent, { mindId: mind.id }));
+    expect(partsOf(await savedFile(saved)).footnotes).toEqual([expect.stringContaining("Ledger")]);
+    expect(rememberedMarks(dataDir)).toBe(0);
   });
 
   // protects=a file Citation whose quote isn't found in its Document no longer names that Document once the User stopped sharing it while the file's check ran (#4080); fails_when=save_as_word reports the unshared Document's name for the Citation it couldn't place
@@ -1673,7 +1763,7 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
 
     // The agent that gave the file's path gets the Word file, its footnote naming the file.
     const saved = structured<Saved>(await save(citer, { mindId }));
-    expect(partsOf(await savedFile(saved)).footnotes).toEqual(["Quay notes, § Quay notes"]);
+    expect(partsOf(await savedFile(saved)).footnotes).toEqual(["Quay notes"]);
   });
 
   // protects=a Note imported from someone's Word file is written into that file, as Export › Word writes it, so the agent's file keeps the file's styles, numbering, header, footer, contents list and cross-reference; and it holds nothing the agent was never given: no comment or the parts naming its people, no tracked change's author but a neutral one in the User's language, no name or words of the file's properties, variables or custom XML, no template or first-page picture, and a field that shows a property is written as what it shows, with no property kept; Export › Word by hand still writes the file's comments and people as it did (#3751); fails_when=the agent's file is a new file without the original's styles or numbering, or any of those names or words is in any of its parts, or Export › Word by hand loses a comment

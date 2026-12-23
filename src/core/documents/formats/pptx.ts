@@ -14,6 +14,7 @@
 import { type TextUnit, UnitBuilder } from "../../../shared/units";
 import { cellTable, headingRowsOf, isFigure, shiftedDigits } from "../tableCells";
 import { dataUrlOf, imageTypeOf } from "./images";
+import { chartText as readChartText } from "./officeChart";
 import {
   mainRootOf,
   OfficePackage,
@@ -98,8 +99,8 @@ export interface SlideOutline {
   tables: string[][][];
   /** Each chart's text: title, series and categories. */
   charts: string[];
-  /** Images, as parts of the package, with their alt text. */
-  images: { part: string; alt: string }[];
+  /** Images, as parts of the package, with their alt text and where each sits. */
+  images: { part: string; alt: string; place: SlidePlace | null }[];
   /** The speaker notes, as paragraphs. */
   notes: string[];
   /** Every box of the slide in the file's order (its z-order), each with where it sits. */
@@ -116,7 +117,7 @@ interface Collected {
   title: string | null;
   blocks: string[][];
   tables: DeckRow[][];
-  images: { part: string; alt: string }[];
+  images: { part: string; alt: string; place: Rect | null }[];
   charts: string[];
   /** Each box in the file's order: which of the lists above it is, and where it sits. */
   boxes: { kind: SlideBox["kind"]; at: number; place: Rect | null }[];
@@ -239,7 +240,8 @@ function collect(
         const blip = descendants(shape, "a:blip")[0];
         const rel = blip && rels.get(blip.attrs["r:embed"] ?? "");
         const alt = descendants(shape, "p:cNvPr")[0]?.attrs.descr ?? "";
-        if (rel?.type.endsWith(REL_IMAGE)) into.images.push({ part: rel.target, alt });
+        if (rel?.type.endsWith(REL_IMAGE))
+          into.images.push({ part: rel.target, alt, place: placeOf(shape, placing) });
         break;
       }
     }
@@ -249,22 +251,7 @@ function collect(
 /** A chart's title, series names, and categories with their values, from the chart's caches. */
 async function chartText(zip: ZipArchive, part: string): Promise<string> {
   const xml = await zip.readText(part);
-  if (!xml) return "";
-  const root = parseXml(xml);
-  const pieces: string[] = [];
-  for (const title of descendants(root, "c:title")) {
-    pieces.push(descendants(title, "a:t").map(textOf).join(""));
-  }
-  for (const series of descendants(root, "c:ser")) {
-    const name = descendants(child(series, "c:tx") ?? series, "c:v")[0];
-    if (name) pieces.push(textOf(name));
-    const categories = child(series, "c:cat");
-    const values = child(series, "c:val");
-    const labels = categories ? descendants(categories, "c:v").map(textOf) : [];
-    const numbers = values ? descendants(values, "c:v").map(textOf) : [];
-    pieces.push(labels.map((label, index) => `${label}: ${numbers[index] ?? ""}`).join(", "));
-  }
-  return pieces.filter(Boolean).join("\n");
+  return xml ? readChartText(xml) : "";
 }
 
 /** Alt text that is only a file name ("image1.png"), which some writers put there. */
@@ -421,7 +408,7 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
       blocks: collected.blocks,
       tables: collected.tables.map((rows) => rows.map((row) => row.cells)),
       charts: charts.filter(Boolean),
-      images: collected.images,
+      images: collected.images.map((image) => ({ ...image, place: shareOf(image.place) })),
       notes,
       boxes: collected.boxes.flatMap((box) => {
         const lines = linesOf(box.kind, box.at);

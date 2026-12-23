@@ -43,7 +43,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     hosted,
     hostedConsent,
     hostedNoteStatus,
-    hostedOwnTitleOf,
+    hostedTitles,
     isTickedOnlyOwnAi,
     library,
     lifetime,
@@ -116,6 +116,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
       events.emit("agents.noteTurn", turn);
       notesReady.turned(turn);
     },
+    stepsChanged: (steps) => events.emit("agents.noteTurnSteps", steps),
     drafted: (draft) => events.emit("agents.noteDraft", draft),
     moded: (conversationId, mindId) => events.emit("agents.noteMode", { conversationId, mindId }),
     modeled: (conversationId, mindId) =>
@@ -125,7 +126,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
         "agents.noteConversationsChanged",
         conversationId === undefined ? {} : { conversationId },
       ),
-    titleOf: hostedOwnTitleOf,
+    ...hostedTitles,
     noteEmpty: (mindId) =>
       minds.list().some((each) => each.id === mindId) &&
       content.peek(mindId, isEmptyNoteForFirstWrite),
@@ -142,9 +143,11 @@ export function setupOwnAiConversations(ctx: Stage34) {
     liveMeeting: meetingNotesContext.liveMeeting,
     meetingTemplate: meetingNotesContext.meetingTemplate,
     language: () => LANGUAGE_NAMES[settings.get().language],
+    authorName: () => settings.get().user.authorName,
     checksWritten: () => settings.get().user.checkAssistantWrites,
     checkThisNote: ownAiChecks.checkFromConversation,
     checkInProgress: ownAiChecks.checkInProgress,
+    toJudge: checks.toJudgeOutside,
     acquireShare: noteCheckShares.acquire,
     peekShare: noteCheckShares.peek,
     checkProgress: checks.progressOutside,
@@ -200,7 +203,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     acpNarrowChecks: createAcpNarrowChecks({
       runner: adapters.ownAi,
       db,
-      askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+      agents,
       consent,
       localOnly: () => embedding.localOnly(),
       isBusy: (mindId) =>
@@ -210,6 +213,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
       events,
       language: () => settings.get().language,
       everInstalled: everInstalledOwnAi,
+      unfinished: (mindId) => checks.toJudgeOutside(mindId) > 0,
     }),
   });
   const invalidateClientPreflight = (client?: string | null) => {
@@ -248,7 +252,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
       await Promise.all([
         disconnectOptions?.keepConversations
           ? ownAiConversations.stopPairing(pairingId)
-          : ownAiConversations.forgetPairing(pairingId),
+          : ctx.closingWork.track(ownAiConversations.forgetPairing(pairingId)),
         adapters.requestTraces?.removePairing(pairingId),
       ]);
     },
@@ -281,9 +285,13 @@ export function setupOwnAiConversations(ctx: Stage34) {
   bind({ clearMindsFiles: convFilesLifecycle.clearMinds });
   bind({ clearFilesOnLocalMode: convFilesLifecycle.onLocalMode });
   convFilesLifecycle.resumeLocalMode(embedding.localOnly());
-  ownAiConversations
-    .dropPurged()
-    .catch((error: unknown) => console.error("A Note's conversation couldn't be deleted:", error));
+  ctx.startupWork.track(
+    ownAiConversations
+      .dropPurged()
+      .catch((error: unknown) =>
+        console.error("A Note's conversation couldn't be deleted:", error),
+      ),
+  );
   return {
     claudeCodeInstall,
     convFilesLifecycle,

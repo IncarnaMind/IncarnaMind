@@ -18,7 +18,7 @@ import { expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { DATABASE_FILE, MIND_CONTENT_FIELD } from "../../src/core";
 import { createElement } from "../../src/core/answers/blocks";
-import { documentBlocks } from "../../src/core/answers/checks/verifyTables";
+import { documentBlocks } from "../../src/core/answers/checks/documentBlocks";
 import {
   checkFormulas,
   sheetCounts,
@@ -27,9 +27,11 @@ import {
 } from "../../src/core/answers/checks/verifyWorkbook";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { type Database, openDatabase, type SqlValue } from "../../src/core/storage";
+import { WorkbookEngine } from "../../src/core/workbooks/recalculate";
 import type { UnitLabel } from "../../src/shared/units";
 import { verificationOf } from "../../src/shared/verification";
 import { createTempDataFolder, startCore } from "../helpers/core";
+import { savedLongAgo } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { mostBetweenYields } from "../helpers/workBetweenYields";
 
@@ -85,6 +87,7 @@ const worst = (values: readonly number[]) => Math.max(...values);
 async function seedText30MB(dataDir: string, sourceDir: string) {
   const path = join(sourceDir, "large-report.txt");
   await writeFile(path, "Large report placeholder.\n");
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const contentHash = "scale-text-30mb-v1";
@@ -137,6 +140,7 @@ async function seedText30MB(dataDir: string, sourceDir: string) {
 async function seedWorkbook30MB(dataDir: string, sourceDir: string) {
   const path = join(sourceDir, "large-model.xlsx");
   await writeFile(path, "placeholder xlsx");
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const contentHash = "scale-xlsx-30mb-v1";
@@ -490,7 +494,8 @@ test("reads a 30 MB text Document (7,500 pages) and 30 MB workbook in bounded pa
       wbCountsMs.push(performance.now() - t0);
 
       const formulas: Awaited<ReturnType<typeof checkFormulas>>[] = [];
-      for (const s of model.sheets) formulas.push(await checkFormulas(model, s, null));
+      const engine = new WorkbookEngine(model);
+      for (const s of model.sheets) formulas.push(await checkFormulas(engine, s, null));
 
       t0 = performance.now();
       const tables = model.sheets.map((s, idx) => sheetTable(s, null, formulas[idx]?.worked));

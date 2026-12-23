@@ -163,6 +163,12 @@ export const messages = {
     "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
   "agents.check.offerTaken":
     "These sentences are being checked or have already been checked by another run: nothing needs reporting.",
+  "agents.check.onlyInvalid":
+    "only must be a non-empty list of sentence texts copied from the note.",
+  "agents.check.onlyNoMatch.one":
+    "No sentence in this note matched only: {texts}. No page was given and nothing changed.",
+  "agents.check.onlyNoMatch.other":
+    "No sentences in this note matched these entries in only: {texts}. No page was given and nothing changed.",
   "agents.check.quotedRemoved":
     "The Document at {files} was removed; {index} lists the files there now, so quote the one that holds these words instead.",
   "agents.check.readSheetPartsFirst":
@@ -179,7 +185,7 @@ export const messages = {
   "agents.check.redoUnreported.other":
     "Sentences {sentences} come first: your report gave them no result.",
   "agents.check.references":
-    "references lists paragraphs of the file’s reference list. In report_check, give references: the b of each that is an entry, a work the file cites rather than something it says, or part of one, or [] for none. Those are looked up as references; a sentence you are given is judged as usual, even one listed here.",
+    "references lists paragraphs of the file’s reference list. In report_check, give references: the b of each that holds nothing but an entry, which says who wrote a work, its title and where it appeared, or part of one, such as a line that belongs to the entry above it, or [] for none. One that says what happened or what someone found is a sentence of the file, not an entry, even when it starts with a name and a year. Those are looked up as references; a sentence you are given is judged as usual, even one listed here.",
   "agents.check.replyExplainInChinese":
     "Marked with an explanation in English, and the reply is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.replyExplainInEnglish":
@@ -197,6 +203,8 @@ export const messages = {
     "This report was shortened ({count} more items not listed): call check_mind_yourself for any remaining sentences.",
   "agents.check.reportNothingLeft":
     "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
+  "agents.check.reportPageFirst":
+    "Report these sentences with report_check first (its result gives the next page), or pass only if the User asked about particular sentences.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
   "agents.check.rowsNotAnswered":
     "Not read in rows: {rows}. Give each row one answer, “all” or a list of the figures it applies to; until then, each counts for every figure.",

@@ -6,18 +6,22 @@ export const messages = {
   "setupPage.agents.failed": "未能列出这台电脑上的智能体",
   "setupPage.ai.alsoInstalls": "同时从 Anthropic 下载 Claude Code，这样就能在这里提问",
   "setupPage.ai.another": "其他应用…",
+  "setupPage.ai.another.command": "需要用命令安装",
   "setupPage.ai.another.title": "其他应用",
+  "setupPage.ai.chatgpt.details":
+    "会在浏览器中打开 OpenAI 的下载页面。安装并登录后回到这里，就能看到它。",
+  "setupPage.ai.chatgpt.line": "适合 ChatGPT 用户。装好应用后回到这里。",
   "setupPage.ai.connect": "连接",
   "setupPage.ai.connected": "已连接",
   "setupPage.ai.connections.failed": "无法读取已连接的 AI 应用",
   "setupPage.ai.consent.many":
-    "{agents} 可以读取你的全部文档和笔记，各自读到的内容会发给对应的 AI 模型。",
+    "{agents} 可以读取你的全部文档和笔记。你提的问题和它们读取的内容会发给各自使用的 AI 模型。",
   "setupPage.ai.consent.many.write":
-    "{agents} 可以读取你的全部文档和笔记，也可以新建笔记和提出修改，各自读到的内容会发给对应的 AI 模型。",
+    "{agents} 可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它们读取的内容会发给各自使用的 AI 模型。",
   "setupPage.ai.consent.one":
-    "{agent} 可以读取你的全部文档和笔记，读到的内容会发给 {agent} 使用的 AI 模型。",
+    "{agent}可以读取你的全部文档和笔记。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
   "setupPage.ai.consent.one.write":
-    "{agent} 可以读取你的全部文档和笔记，也可以新建笔记和提出修改，读到的内容会发给 {agent} 使用的 AI 模型。",
+    "{agent}可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
   "setupPage.ai.details.metadata":
     "列出内容时会发送每个文件夹的名称、内部 ID 和层级位置，每个文档的名称、类型和内部 ID，每篇笔记的名称、内部 ID 和最后修改时间（会议笔记含开始时间），每个页面的标题、内部 ID、版本号、最后修改时间、HTML 及文件大小。",
   "setupPage.ai.details.reads.many":
@@ -26,14 +30,14 @@ export const messages = {
     "{agent} 可以读取你的每个文件夹（包括以后新建的文件夹和笔记），以及其中的会议、转写稿和页面。只在本文件夹内工作的文件夹不会自动共享；示例也只在你在其中提问或核对后才会被读取。",
   "setupPage.ai.details.technical": "技术细节",
   "setupPage.ai.details.where.many":
-    "IncarnaMind 可以在这台电脑上对表格、CSV 和统计数据运行代码，只把结果发给这些应用。每个应用读取的内容会发给对应服务的 AI 模型，适用该服务的条款，部分套餐可能用于训练。",
+    "IncarnaMind 可以在这台电脑上对表格、CSV 和统计数据运行代码，只把结果发给这些应用。你提的问题和每个应用读取的内容会发给对应服务的 AI 模型，适用该服务的条款，部分套餐可能用于训练。",
   "setupPage.ai.details.where.one":
-    "IncarnaMind 可以在这台电脑上对表格、CSV 和统计数据运行代码，只把结果发给 {agent}。{agent} 读取的内容会发给对应服务的 AI 模型，适用该服务的条款，部分套餐可能用于训练。",
+    "IncarnaMind 可以在这台电脑上对表格、CSV 和统计数据运行代码，只把结果发给{agent}。你提的问题和{agent}读取的内容会发给对应服务的 AI 模型，适用该服务的条款，部分套餐可能用于训练。",
   "setupPage.ai.install": "安装",
   "setupPage.ai.install.downloading": "正在从 Anthropic 下载…",
   "setupPage.ai.install.installing": "正在安装到你的用户文件夹…",
   "setupPage.ai.install.kept": "Claude Code 不会被卸载。",
-  "setupPage.ai.install.line": "从 Anthropic 下载到你的用户文件夹。",
+  "setupPage.ai.install.line": "适合 Claude 付费套餐。从 Anthropic 下载。",
   "setupPage.ai.install.notYet": "尚未登录",
   "setupPage.ai.install.sends": "下载时会把你的操作系统和架构发给 Anthropic。",
   "setupPage.ai.install.signIn": "在浏览器里完成登录",

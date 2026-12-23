@@ -1,4 +1,4 @@
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -23,6 +23,7 @@ import {
  * pattern is a copy's path), and a Document read side by side in the Note column (#4392), at
  * 1440 and 900 in English and Simplified Chinese.
  */
+import { installProgram, programAt } from "./program";
 
 const SCRIPTED_CLAUDE = `
 import { createInterface } from "node:readline";
@@ -96,11 +97,7 @@ test.beforeEach(async () => {
   bin = await realpath(await createDataFolder());
   const scriptPath = join(bin, "scriptedClaude.mjs");
   await writeFile(scriptPath, SCRIPTED_CLAUDE);
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), scriptPath);
 });
 
 test.afterEach(async () => {
@@ -115,19 +112,16 @@ async function outcomesOf(window: Page, mindId: string): Promise<string[]> {
 }
 
 async function ended(window: Page, mindId: string, before: number): Promise<void> {
-  const consent = window.getByTestId("consent-dialog");
   await expect
     .poll(
       async () => {
-        if (await consent.isVisible()) {
-          await pointAndClick(window, consent.getByTestId("consent-allow"));
-        }
         const outcomes = await outcomesOf(window, mindId);
         return outcomes.length > before && outcomes.at(-1) !== "working";
       },
       { timeout: 30_000 },
     )
     .toBe(true);
+  await expect(window.getByTestId("consent-dialog")).toBeHidden();
   const outcomes = await outcomesOf(window, mindId);
   expect(outcomes.at(-1)).toBe("landed");
 }
@@ -148,7 +142,7 @@ async function stepRows(window: Page): Promise<{ icon: string | null; text: stri
 test("shows listing, search, and Document read steps distinctly at 1440 and 900 in EN and zh-CN (#4392)", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
   });
   await acceptPlainTextKeys(window);
   try {

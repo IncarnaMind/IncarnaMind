@@ -229,7 +229,9 @@ for (const language of ["en", "zh-CN"] as const) {
       const mindGroup = window
         .getByTestId("tab-group")
         .filter({ has: window.getByTestId("mind-pane") });
-      await pointAndClick(window, mindGroup.getByTestId("version-chip"));
+      // At 900 wide the Version control can have left the strip for the ⋯ menu (#4163).
+      await pointAndClick(window, mindGroup.getByTestId("page-menu"));
+      await pointAndClick(window, window.getByTestId("page-versions"));
       const list = window.getByTestId("version-list-popover");
       await expect(list).toBeVisible();
       await pointAndClick(

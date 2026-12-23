@@ -6,6 +6,7 @@
  * commented on it, read fast from the parts as written, for the import
  * screen to say whose document it looks like.
  */
+import { INCARNAMIND } from "../../../shared/checkComments";
 import type { WordRefusalReason } from "../../api";
 import { ExtractionError } from "./errors";
 import { MAIN_DOCUMENT, relationshipOfType, relationshipsOf } from "./officePackage";
@@ -118,11 +119,13 @@ async function contentTypeOf(zip: ZipArchive, part: string): Promise<string | nu
 
 /** Who changed and commented on a document. */
 export interface WordReview {
-  /** In the order they first appear. */
+  /** In the order they first appear; IncarnaMind only for its tracked changes. */
   authors: string[];
   /** Tracked changes of every kind: text, paragraph marks, formatting, tables, moves. */
   changes: number;
   comments: number;
+  /** Those of `comments` by IncarnaMind, which a check's export writes. */
+  ownComments: number;
 }
 
 /**
@@ -147,8 +150,9 @@ const REVIEWED_TYPE = /\/(?:header|footer|footnotes|endnotes)$/;
 export async function reviewOf(pkg: WordPackage): Promise<WordReview> {
   const authors: string[] = [];
   const seen = new Set<string>();
-  const addAuthor = (attributes: string) => {
-    const author = decodeEntities(AUTHOR.exec(attributes)?.[1] ?? "").trim();
+  const authorIn = (attributes: string) =>
+    decodeEntities(AUTHOR.exec(attributes)?.[1] ?? "").trim();
+  const addAuthor = (author: string) => {
     if (author && !seen.has(author)) {
       seen.add(author);
       authors.push(author);
@@ -156,6 +160,7 @@ export async function reviewOf(pkg: WordPackage): Promise<WordReview> {
   };
   let changes = 0;
   let comments = 0;
+  let ownComments = 0;
   try {
     const rels = await relationshipsOf(pkg.zip, pkg.part);
     const parts = new Set([
@@ -177,17 +182,19 @@ export async function reviewOf(pkg: WordPackage): Promise<WordReview> {
       }
       for (const match of xml.matchAll(CHANGE_TAG)) {
         changes++;
-        addAuthor(match[1] ?? "");
+        addAuthor(authorIn(match[1] ?? ""));
       }
     }
     const commentsPart = relationshipOfType(rels, "/comments")?.target;
     const xml = commentsPart ? ((await pkg.zip.readText(commentsPart)) ?? "") : "";
     for (const match of xml.matchAll(COMMENT_TAG)) {
       comments++;
-      addAuthor(match[1] ?? "");
+      const author = authorIn(match[1] ?? "");
+      if (author === INCARNAMIND) ownComments++;
+      else addAuthor(author);
     }
   } catch (error) {
     throw refusalOf(error);
   }
-  return { authors, changes, comments };
+  return { authors, changes, comments, ownComments };
 }

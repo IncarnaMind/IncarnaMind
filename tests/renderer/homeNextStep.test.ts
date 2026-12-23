@@ -5,8 +5,12 @@ import {
   type HomeFile,
   type HomeNote,
 } from "../../src/renderer/src/homeNextStep";
+import { nextStepParts } from "../../src/renderer/src/homeNextStepWords";
+import { checkAgainWords } from "../../src/renderer/src/notCheckedWords";
 import { noteStateOf } from "../../src/renderer/src/noteState";
 import { translate } from "../../src/shared/i18n";
+import { en } from "../../src/shared/i18n/en";
+import { zhCN } from "../../src/shared/i18n/zh-CN";
 
 const health = (parts: Partial<NoteHealth> = {}): NoteHealth => ({
   found: [],
@@ -63,16 +67,39 @@ const note = (
   };
 };
 
-const initial = { hasDocuments: false, note: null, exported: false, saved: null };
+const initial = { note: null, exported: false, saved: null };
 const choose = (over: Partial<Parameters<typeof chooseHomeNextStep>[0]>) =>
   chooseHomeNextStep({ ...initial, ...over });
 
 describe("Home's next step", () => {
-  test("starts with files, then a question, once the User has their own", () => {
-    expect(choose({})).toEqual({ kind: "add" });
-    expect(choose({ hasDocuments: true })).toEqual({ kind: "ask" });
+  test("offers no step before the User has a note, a handed-over file, or a saved export", () => {
+    expect(choose({})).toBeNull();
     expect(choose({ exported: true })).toBeNull();
-    expect(choose({ exported: true, hasDocuments: true })).toBeNull();
+    expect("home.next.add" in en).toBe(false);
+    expect("home.next.ask" in en).toBe(false);
+    expect("home.next.add" in zhCN).toBe(false);
+    expect("home.next.ask" in zhCN).toBe(false);
+  });
+
+  test("wording starts with the action and distinguishes one from several sentences in both languages (#2163)", () => {
+    expect(translate("en", "home.next.check", { mind: "Tides" })).toBe("Check “Tides”");
+    expect(translate("zh-CN", "home.next.check", { mind: "潮汐" })).toBe("核对“潮汐”");
+    expect(translate("en", "home.next.look.one", { mind: "Tides" })).toBe(
+      "Look at 1 sentence in “Tides”",
+    );
+    expect(translate("en", "home.next.look", { mind: "Tides", count: "3" })).toBe(
+      "Look at 3 sentences in “Tides”",
+    );
+    expect(translate("zh-CN", "home.next.look.one", { mind: "潮汐" })).toBe(
+      "查看“潮汐”中需要留意的 1 处",
+    );
+    expect(translate("zh-CN", "home.next.look", { mind: "潮汐", count: "3" })).toBe(
+      "查看“潮汐”中需要留意的 3 处",
+    );
+    expect(translate("en", "home.next.export", { mind: "Tides" })).toBe("Export “Tides” to Word");
+    expect(translate("zh-CN", "home.next.export", { mind: "潮汐" })).toBe("将“潮汐”导出为 Word");
+    expect(translate("en", "home.next.exported")).toBe("Open the Word file");
+    expect(translate("zh-CN", "home.next.exported")).toBe("打开导出的 Word 文件");
   });
 
   test("counts the claims the badge counts, table cells and duplicates included", () => {
@@ -87,6 +114,21 @@ describe("Home's next step", () => {
     expect(
       choose({ note: note({ checkable: 3, toCheck: [1, 10, 24], tableCells: [24] }) }),
     ).toMatchObject({ kind: "check", count: 3 });
+  });
+
+  // protects=Home's number is what its press asks again (#5027); fails_when=a sentence too long to check is counted with those out of date
+  test("those out of date are counted without the sentences no check can settle", () => {
+    const step = choose({
+      note: note({
+        toCheck: [1, 2, 3],
+        recheck: [1, 2],
+        outdated: [1, 2],
+        failed: [3],
+        uncheckable: [3],
+        checkable: 3,
+      }),
+    });
+    expect(step).toMatchObject({ kind: "check", count: 2, again: true });
   });
 
   test("something that needs a look comes before anything not checked, and is named by its count", () => {
@@ -237,7 +279,6 @@ describe("A file the User's AI handed over (#4170)", () => {
   });
   const choose = (file: HomeFile, mine: HomeNote | null = note({ toCheck: [] })) =>
     chooseHomeNextStep({
-      hasDocuments: true,
       note: mine,
       file,
       exported: false,
@@ -251,8 +292,14 @@ describe("A file the User's AI handed over (#4170)", () => {
       kind: "look",
       count: 1,
     });
-    expect(translate("en", "home.next.checkFile", { mind: "Budget" })).toBe("Check “Budget”");
-    expect(translate("zh-CN", "home.next.checkFile", { mind: "预算" })).toBe("核对“预算”");
+    expect(translate("en", "home.next.check", { mind: "Budget" })).toBe("Check “Budget”");
+    expect(translate("zh-CN", "home.next.check", { mind: "预算" })).toBe("核对“预算”");
+  });
+
+  test("part of it checked and nothing found: Home offers Check for the lines that wait", () => {
+    const partly = { kind: "checked", total: 2, done: 1, partly: true } as const;
+    expect(choose(handed(partly))).toMatchObject({ kind: "check", count: 0 });
+    expect(choose(handed({ ...partly, look: 1 }))).toMatchObject({ kind: "look", count: 1 });
   });
 
   const aboutFile = (step: ReturnType<typeof choose>) => step !== null && "file" in step;
@@ -261,5 +308,29 @@ describe("A file the User's AI handed over (#4170)", () => {
     expect(aboutFile(choose(handed({ kind: "checking", total: 2, done: 1 })))).toBe(false);
     expect(aboutFile(choose(handed({ kind: "checked", total: 2, done: 2 })))).toBe(false);
     expect(aboutFile(choose(handed({}, "2026-10-20T09:00:00.000Z")))).toBe(false);
+  });
+
+  // protects=a workbook's results are of cells, so Home counts places (#5027); fails_when=it says sentences
+  test.each([
+    ["en", ["Check 3 places in “Budget” again", "Look at 1 place in “Budget”"]],
+    ["zh-CN", ["重新核对“Budget”中的 3 处", "查看“Budget”中需要留意的 1 处"]],
+  ] as const)("a workbook's step counts places (%s)", (language, words) => {
+    const said = (state: Partial<HomeFile["state"]>) => {
+      const step = choose({
+        ...handed({ kind: "checked", total: 4, done: 4, ...state }),
+        workbook: true,
+      });
+      if (!step) throw new Error("No step.");
+      const { before, name, after } = nextStepParts(
+        step,
+        (key, params) => translate(language, key, params),
+        language,
+      );
+      return `${before}${name}${after}`;
+    };
+    expect([said({ outdated: 3 }), said({ look: 1 })]).toEqual(words);
+    expect(
+      checkAgainWords(3, (key, params) => translate(language, key, params), language, true),
+    ).toBe(language === "en" ? "Check 3 again" : "重新核对 3 处");
   });
 });

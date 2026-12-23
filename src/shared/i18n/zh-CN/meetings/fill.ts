@@ -19,14 +19,13 @@ export const messages = {
   "meetings.fill.omitted": "{count} 项内容未能添加",
   "meetings.fill.omitted.one": "{count} 项内容未能添加",
   "meetings.fill.partial": "笔记未能全部补全",
-  "meetings.fill.problem.agentUnreached":
-    "{agent} 无权读取这篇笔记。可在“设置 › AI”中更改它能读取的内容",
+  "meetings.fill.problem.agentUnreached": "{agent} 无权读取这篇笔记",
   "meetings.fill.problem.alone": "{reason}。",
   "meetings.fill.problem.empty": "模型没有找到可补充的内容",
   "meetings.fill.problem.localMode":
     "已开启“所有内容都留在这台电脑上”，而这篇笔记用的模型不在这台电脑上",
   "meetings.fill.problem.model": "模型未能补全笔记",
-  "meetings.fill.problem.modelRemoved": "这篇笔记的模型已移除。在助手里选择其他模型，然后重试",
+  "meetings.fill.problem.modelRemoved": "这篇笔记的模型已移除。重试会改用 {model}",
   "meetings.fill.problem.noModel": "请先连接你的 AI",
   "meetings.fill.problem.noTranscript": "转写稿里没有内容",
   "meetings.fill.problem.notAllowed": "尚未允许将转写内容发送给 {service}",

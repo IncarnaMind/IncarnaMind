@@ -18,8 +18,10 @@ import {
   type WordLook,
   type WordParagraphLook,
 } from "../../src/core";
+import { sameButLook } from "../../src/core/checkpoints/apartFromLook";
 import { WORD_LOOK_VERSION } from "../../src/core/documents/formats/docxLook";
 import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
+import { wordLookCss } from "../../src/renderer/src/editor/wordLookCss";
 import { WORD_LOOK_TYPES } from "../../src/renderer/src/editor/wordSchema";
 import { pendingProposals } from "../../src/shared/proposals";
 import {
@@ -272,6 +274,58 @@ describe("a Mind imported from Word keeps its look", () => {
     expect(runsOf(1)).toEqual([{ shade: "FFF2CC" }]);
     expect(paragraphRun(1)).toBeUndefined();
   });
+
+  // protects=a 9 pt numbered list whose runs carry a white shade still sets the paragraph's size and line spacing from the file while keeping the run shade, and exports byte-equal when unchanged (#1037); fails_when=the shaded runs are skipped by mainRunLook so the paragraph gets no size/look and falls back to the app's 17px/28px.
+  test.each([
+    { lang: "en", text: "First shaded clause at nine point." },
+    { lang: "zh", text: "第一条 九磅白底编号条款。" },
+  ])(
+    "a 9 pt white-shaded numbered list keeps the file's size, line spacing and run shade (%s) (#1037)",
+    async ({ text }) => {
+      const styles =
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
+        '<w:style w:type="paragraph" w:styleId="TightList"><w:name w:val="Tight List"/><w:basedOn w:val="Normal"/>' +
+        '<w:pPr><w:spacing w:line="240" w:lineRule="exact" w:after="0"/></w:pPr></w:style>';
+      const numXml =
+        '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>' +
+        '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+      const shadedItem =
+        `<w:p><w:pPr><w:pStyle w:val="TightList"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>` +
+        `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:shd w:val="clear" w:fill="FFFFFF"/></w:rPr>` +
+        `<w:t>${text}</w:t></w:r></w:p>`;
+      const bytes = wordFile({ body: shadedItem, styles, numbering: numXml });
+      const { core, mindId, client, look } = await imported(bytes);
+      const blocks = readMind(client);
+      let itemParagraph: { lookKey: string | null; runKey: string | null } | null = null;
+      blocks.descendants((node) => {
+        if (node.type.name === "paragraph" && node.textContent === text) {
+          const firstText = node.firstChild;
+          const runMark = firstText?.marks.find((m) => m.type.name === WORD_RUN_MARK);
+          itemParagraph = {
+            lookKey: (node.attrs[WORD_LOOK_ATTRIBUTE] as string | null) ?? null,
+            runKey: typeof runMark?.attrs.k === "string" ? runMark.attrs.k : null,
+          };
+        }
+      });
+      const found = itemParagraph as { lookKey: string | null; runKey: string | null } | null;
+      if (!found) throw new Error("List item paragraph not found.");
+      const paraLook = found.lookKey ? look.paragraphs[found.lookKey] : null;
+      expect(paraLook?.line).toEqual({ rule: "exact", value: 12 });
+      const paraRun = paraLook?.run ? look.runs[paraLook.run] : null;
+      expect(paraRun).toMatchObject({ size: 9, font: "Arial" });
+      expect(paraRun?.shade).toBeUndefined();
+      const textRun = found.runKey ? look.runs[found.runKey] : null;
+      expect(textRun).toMatchObject({ size: 9, font: "Arial", shade: "FFFFFF" });
+
+      const css = wordLookCss(mindId, look);
+      expect(css).toContain("font-size: calc(var(--word-pt) * 9)");
+      expect(css).toContain("line-height: calc(var(--word-pt) * 12)");
+      expect(css).toContain("background-color: #FFFFFF");
+
+      const exported = await core.exportMind(mindId, { format: "docx" });
+      expect(unzip(exported.data)).toEqual(unzip(bytes));
+    },
+  );
 
   test("the theme's East Asian face is the one for the file's language, Simplified Chinese's when it says none", async () => {
     const eastAsiaOf = async (bytes: Buffer) => {
@@ -655,6 +709,128 @@ describe("a Mind imported before gets its look once", () => {
       ),
     );
     expect(Buffer.from(Y.encodeStateVector(third.doc))).toEqual(Buffer.from(state));
+  });
+
+  test("is no edit of the User's: the Note keeps when it was edited, on Home and in its versions", async () => {
+    const { dataDir, core, mindId, client } = await imported(contractFile());
+    withoutLook(client, dataDir, mindId);
+    await client.settled();
+    const edited = "2026-10-02T09:00:00.000Z";
+    core.close();
+    queryDatabase(dataDir, "UPDATE minds SET updated_at = ? WHERE id = ?", [edited, mindId]);
+
+    const { log, entries } = recordingLog();
+    const restarted = startCore(dataDir, { log });
+    await vi.waitFor(() =>
+      expect(entries).toContainEqual(expect.objectContaining({ event: "word.look.added" })),
+    );
+    expect((await restarted.listMinds()).map((mind) => mind.updatedAt)).toEqual([edited]);
+    expect((await restarted.listVersions({ kind: "mind", id: mindId })).versions[0]).toMatchObject({
+      current: true,
+      createdAt: edited,
+    });
+  });
+
+  describe("and the version saved last (#5003)", () => {
+    const at = "2026-10-02T09:00:00.000Z";
+    type Row = { data: Uint8Array; name: string; reason: string; created_at: string };
+    const savedRow = (dataDir: string, id: string) =>
+      queryDatabase<Row>(
+        dataDir,
+        "SELECT data, name, reason, created_at FROM mind_checkpoints WHERE id = ?",
+        [id],
+      )[0] as Row;
+    const docIn = (data: Uint8Array) => {
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, data);
+      return doc;
+    };
+
+    /** A Note without its look, named and saved, then closed: `meanwhile` runs after the save. */
+    async function savedWithoutLook(meanwhile?: (client: MindClient) => void) {
+      const { dataDir, core, mindId, client } = await imported(contractFile());
+      withoutLook(client, dataDir, mindId);
+      await client.settled();
+      const earlier = await core.saveCheckpoint(mindId, "accept");
+      findText(client.blocks, "Prices are fixed").insert(0, "Settled. ");
+      await client.settled();
+      const newest = await core.saveCheckpoint(mindId, "accept");
+      await core.renameCheckpoint(mindId, newest.id, "Signed");
+      if (meanwhile) {
+        client.doc.transact(() => meanwhile(client));
+        await client.settled();
+      }
+      core.close();
+      queryDatabase(dataDir, "UPDATE mind_checkpoints SET created_at = ? WHERE id = ?", [
+        at,
+        newest.id,
+      ]);
+      queryDatabase(
+        dataDir,
+        "UPDATE mind_checkpoints SET created_at = '2026-10-01T09:00:00.000Z' WHERE id = ?",
+        [earlier.id],
+      );
+      const kept = [earlier.id, newest.id].map((id) => savedRow(dataDir, id));
+      return { dataDir, mindId, earlier, newest, kept };
+    }
+
+    const started = async (dataDir: string) => {
+      const { log, entries } = recordingLog();
+      const core = startCore(dataDir, { log });
+      await vi.waitFor(() =>
+        expect(entries).toContainEqual(expect.objectContaining({ event: "word.look.done" })),
+      );
+      return { core, entries };
+    };
+
+    // protects=a version saved last that held the Note takes the look the update gives the Note, and stays the current one with its id, name, reason, time and words, the one before it untouched; fails_when=a version nobody wrote shows after the update, or any other version is written
+    test("stays the current one when it held the Note, with its name, time and words", async () => {
+      const { dataDir, mindId, earlier, newest, kept } = await savedWithoutLook();
+      const { core } = await started(dataDir);
+      const { versions } = await core.listVersions({ kind: "mind", id: mindId });
+      expect(versions.map(({ id, current, name }) => ({ id, current, name }))).toEqual([
+        { id: newest.id, current: true, name: "Signed" },
+        { id: earlier.id, current: false, name: null },
+      ]);
+      const row = savedRow(dataDir, newest.id);
+      expect(row).toMatchObject({ name: "Signed", reason: "accept", created_at: at });
+      const doc = docIn(row.data);
+      expect(wordLookOf(doc)?.version).toBe(WORD_LOOK_VERSION);
+      expect(sameButLook(docIn((kept[1] as Row).data), doc)).toBe(true);
+      expect(savedRow(dataDir, earlier.id)).toEqual(kept[0]);
+    });
+
+    test("is left as it is when the Note was edited after it", async () => {
+      const { dataDir, mindId, newest, kept } = await savedWithoutLook((client) =>
+        findText(client.blocks, "Prices are fixed").insert(0, "Since. "),
+      );
+      const { core } = await started(dataDir);
+      expect(savedRow(dataDir, newest.id)).toEqual(kept[1]);
+      const { versions } = await core.listVersions({ kind: "mind", id: mindId });
+      expect(versions[0]).toMatchObject({ id: "current", current: true });
+    });
+
+    test("and the Note are both left as they are when it can't be written, and both redrawn at the next start", async () => {
+      const { dataDir, mindId, newest, kept } = await savedWithoutLook();
+      queryDatabase(
+        dataDir,
+        `CREATE TRIGGER refuse BEFORE UPDATE OF data ON mind_checkpoints
+         BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+      );
+      const { core, entries } = await started(dataDir);
+      expect(entries).toContainEqual(expect.objectContaining({ event: "word.look.failed" }));
+      expect(savedRow(dataDir, newest.id)).toEqual(kept[1]);
+      expect(wordLookOf((await connectToMind(core, mindId)).doc)).toBeNull();
+      expect((await core.listVersions({ kind: "mind", id: mindId })).versions[0]?.id).toBe(
+        newest.id,
+      );
+      core.close();
+
+      queryDatabase(dataDir, "DROP TRIGGER refuse");
+      const again = await started(dataDir);
+      expect(wordLookOf((await connectToMind(again.core, mindId)).doc)).not.toBeNull();
+      expect(wordLookOf(docIn(savedRow(dataDir, newest.id).data))).not.toBeNull();
+    });
   });
 
   test("a look an earlier version read is cleared and read again; keys it named are gone, and a paragraph edited since has the look again", async () => {

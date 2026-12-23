@@ -14,6 +14,9 @@ export const messages = {
     "已复制，粘贴到{agent}中即可。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.copiedPartialFix":
     "已复制 {total} 句里的前 {sent} 句。粘贴到{agent}中发送，接受修订或保留原句后，再请求处理其余句子。",
+  "agents.ask.copiedPartialCorrections":
+    "已复制 {total} 句里的前 {sent} 句，粘贴到{agent}中即可。“复制更正”可以一次复制全部。",
+  "agents.ask.corrections": "请{agent}给出更正",
   "agents.ask.deckEdit.currentText": "当前文字：{text}",
   "agents.ask.deckEdit.deck": "演示文稿：{name}（documentId：{id}）",
   "agents.ask.deckEdit.request": "要求：{instruction}",
@@ -24,6 +27,7 @@ export const messages = {
   "agents.ask.deckEdit.targetShape": "第 {slide} 张幻灯片，shapeId {shapeId}",
   "agents.ask.deckEdit.targetSlide": "第 {slide} 张幻灯片",
   "agents.ask.fixAll": "交给{agent}修改这 {count} 句",
+  "agents.ask.fixAll.items": "交给{agent}修改这 {count} 处",
   "agents.ask.fixAllCommand": "让你的 AI 修改所有标出的句子",
   "agents.ask.fixCommand": "让你的 AI 修改这句话",
   "agents.ask.inNote.fix":
@@ -45,6 +49,10 @@ export const messages = {
   "agents.ask.line.fixAll": "把 IncarnaMind 在笔记{title}里标出来的 {count} 句改好。",
   "agents.ask.line.fixFile": "把 IncarnaMind 在文件{title}里标出来的地方改好。",
   "agents.ask.line.fixFileAll": "把 IncarnaMind 在文件{title}里标出来的 {count} 处改好。",
+  "agents.ask.line.fixMyFile":
+    "把 IncarnaMind 在我的文件{title}里标出来的那句改好，在这里告诉我改后的句子。",
+  "agents.ask.line.fixMyFileAll":
+    "把 IncarnaMind 在我的文件{title}里标出来的 {count} 句改好，在这里告诉我改后的句子。",
   "agents.ask.line.meeting": "先读取我留在 IncarnaMind 里的请求，再按要求整理会议笔记{title}。",
   "agents.ask.line.note": "关于我在 IncarnaMind 中的笔记{title}：",
   "agents.ask.line.question": "关于我在 IncarnaMind 中的笔记{title}：\n\n{question}",
@@ -77,6 +85,8 @@ export const messages = {
   "agents.ask.opened": "已打开{agent}，请求已填好，在那里发送即可。",
   "agents.ask.openedDefaultTemplate":
     "已打开{agent}，请求已填好。无法使用所选模板，笔记将按默认格式整理。",
+  "agents.ask.openedPartialCorrections":
+    "已打开{agent}，先填入 {total} 句里的前 {sent} 句，在那里发送即可。“复制更正”可以一次复制全部。",
   "agents.ask.openedPartialFix":
     "已打开{agent}，先填入 {total} 句里的前 {sent} 句。在那里发送，接受修订或保留原句后，再请求处理其余句子。",
   "agents.ask.others": "交给其他智能体",
@@ -99,9 +109,18 @@ export const messages = {
   "agents.ask.request.fixFile":
     "在 IncarnaMind 中，你提交的文件{title}（第 {version} 版，来自 {path}）经核对，这一处{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档在文件里改正，其他内容不要改动，然后用 hand_over_file 重新提交这个文件。",
   "agents.ask.request.fixFile.item": "{n}. {where}这一处{verdict}：{sentence}{quote}",
+  "agents.ask.request.fixFile.notFound":
+    "这一处在我的文档中没有找到：请在文档中找到依据，或者告诉我确实没有。不要编造来源。",
   "agents.ask.request.fixFile.where": "在{where}：",
   "agents.ask.request.fixFileAll":
     "在 IncarnaMind 中，你提交的文件{title}（第 {version} 版，来自 {path}）经核对，有 {count} 处需要留意：\n\n{sentences}\n\n请根据我的文档在文件里逐一改正，其他内容不要改动，然后用 hand_over_file 重新提交这个文件。",
+  "agents.ask.request.fixFileAll.notFound":
+    "在我的文档中没有找到的是第 {numbers} 处：请逐一在文档中找到依据，或者告诉我确实没有。不要编造来源。",
+  "agents.ask.request.fixMyFile":
+    "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，这句话{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档改正这句话，在对话里告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。如果我的文档不足以改正这句话，请直接告诉我。",
+  "agents.ask.request.fixMyFile.item": "{n}. {where}这句话{verdict}：{sentence}{quote}",
+  "agents.ask.request.fixMyFileAll":
+    "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，有 {count} 句需要留意：\n\n{sentences}\n\n请根据我的文档逐句改正，在对话里按同样的编号告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。哪一句我的文档不足以改正，请直接告诉我。",
   "agents.ask.request.fixWordDeletedNote":
     "在 IncarnaMind 中，从我的笔记{title}生成的 Word 文件（第 {version} 版）经核对，这一处{verdict}：\n\n{where}{sentence}{quote}\n\n这篇笔记已删除。文件的文字在笔记 mindId {mindId} 中（用 read_mind 读取）。请根据我的文档改正，其他内容不要改动，然后用 save_as_word、标题{saveAs}、folderId {folderId} 和改正后的 markdown 生成。",
   "agents.ask.request.fixWordDeletedNoteAll":
@@ -166,6 +185,7 @@ export const messages = {
   "agents.ask.selection.translateAny":
     "请把这段文字翻译为我在消息里说的语言；如果我没说，先问我翻译为哪种语言。{how}",
   "agents.ask.verdict.contradicted": "与我的文档矛盾",
+  "agents.ask.verdict.doesnt-add-up": "的合计与各行相加的结果对不上",
   "agents.ask.verdict.not-found": "在我的文档中找不到",
   "agents.ask.verdict.overstated": "有夸大",
   "agents.ask.verdict.partly-supported": "只有部分依据",

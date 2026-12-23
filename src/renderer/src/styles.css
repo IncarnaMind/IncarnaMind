@@ -1220,8 +1220,11 @@
   .tab-strip:where([data-fit="cut"]) .tab-show-all {
     display: flex;
   }
-  /* Tight: the shown tab keeps its least width, Check and ⋯ stay (#3765, #4189). */
-  .tab-strip[data-tight] :is(.tab-export, .version-chip) {
+  /* Short of room, Version leaves first and then Export, both in the ⋯ menu: the shown tab keeps
+     its least width, Check its word (#3765, #4163, #4189). "+" leaves last. */
+  .tab-strip[data-new-away] .tab-new,
+  .tab-strip[data-version-away] .version-chip,
+  .tab-strip[data-tight] .tab-export {
     display: none;
   }
   /* Short of the shown tab's icon and ✕, the Note's other controls give up their room, then the
@@ -2565,7 +2568,7 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 4px 12px;
+    gap: 4px 8px;
     padding: 2px 8px;
   }
   .check-card-sep {
@@ -2882,10 +2885,17 @@
       pointer-events: auto;
     }
   }
-  /* Shorter still, the line to tell everyone gives its room to the words said. */
+  /*
+   * Shorter still, the line to tell everyone gives its room to the words said, and those keep two
+   * lines, so the recording's buttons and its details stay in the sheet.
+   */
   @container meeting-sheet (height < 240px) {
     .meeting-sheet-consent {
       display: none;
+    }
+    .meeting-sheet > .meeting-sheet-body {
+      flex-basis: 0;
+      min-height: 48px;
     }
   }
   /* Write notes stands a clear step over the control: a button of its own, not a tip on it. */
@@ -3046,6 +3056,10 @@
     bottom: calc(anchor(--meeting-ask top, 100%) + 8px);
     z-index: 31;
   }
+  /* Both stand over the empty Note, on the same spot: what the meeting says goes first. */
+  .meeting-foot-row:has(.meeting-foot-card:not(:empty), .meeting-foot-tip) .note-ask-starters {
+    display: none;
+  }
   .meeting-foot-tip {
     display: flex;
     align-items: flex-start;
@@ -3103,7 +3117,7 @@
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-meta);
   }
-  /* Three lines of the words said at the least, however short the window. */
+  /* Three lines of the words said at the least. */
   .meeting-sheet-body {
     display: flex;
     flex: 1 1 auto;
@@ -3426,8 +3440,8 @@
     flex: 1 1 0;
     min-width: 4rem;
     min-height: 32px;
-    /* Eight lines, then it scrolls. */
-    max-height: 176px;
+    /* Eight lines, then it scrolls; two at the least in a short window, which leaves the page above it room. */
+    max-height: min(176px, max(56px, 100vh - 320px));
     padding: 6px 0;
     border: 0;
     outline: none;
@@ -3900,12 +3914,27 @@
     }
     &[data-fit-r1="note-icon"],
     &[data-fit-r1="scope-short"] {
+      /* Never past what the Note's icon (24px) and the gap leave of the row: then the name's end
+         gives way too, and its start stays. */
+      .note-ask-scope-chip {
+        max-width: calc(100% - 30px);
+      }
+      .note-ask-scope-name {
+        flex-shrink: 1000;
+        min-width: min(4em, 100%);
+      }
+      .note-ask-scope-tail {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
       &:not([data-fit-r1-trim]) .note-ask-scope-chip {
         flex: none;
       }
       &[data-fit-r1-trim="scope"] .note-ask-scope-chip:not([data-scope-fixed]) {
         flex: 0 1 auto;
-        min-width: var(--note-ask-scope-min, 0px);
+        min-width: min(var(--note-ask-scope-min, 0px), 100% - 30px);
       }
       &[data-fit-r1-trim="quote"] .note-ask-input-quote:not(.note-ask-scope-chip) {
         flex: 0 1 auto;
@@ -4102,7 +4131,7 @@
       font-family: var(--font-sans);
       font-size: inherit;
       line-height: inherit;
-      > * + * {
+      > :where(:not(:first-child)) {
         margin-top: 8px;
       }
       > :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
@@ -5426,10 +5455,11 @@
        (#3942); Deny stays visible and reachable at any time, and open Grants stay readable (#3988). */
     &[data-unseen] {
       & .own-ask-covers,
-      & .own-ask-option-warning,
+      & .own-ask-option-warning[aria-hidden="true"],
       &
         .approval-button:not(
           [data-testid="own-ask-deny"],
+          [data-testid="own-ask-show-rest"],
           [data-option-kind="reject_once"],
           [data-option-kind="reject_always"]
         ) {
@@ -5483,6 +5513,7 @@
     cursor: default;
   }
   .own-ask-answers {
+    position: relative;
     display: flex;
     flex-wrap: nowrap;
     min-width: 0;
@@ -5492,6 +5523,16 @@
       flex: none;
       padding-inline: 10px;
       white-space: nowrap;
+    }
+    & .approval-button[data-replaced-by-show-rest] {
+      position: absolute;
+      inset-block-start: 0;
+      inset-inline-end: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    & .approval-button[data-allow-slot] {
+      min-width: min(var(--own-ask-allow-slot, 0px), 100%);
     }
     & .approval-button--ghost {
       margin-left: 0;
@@ -5522,6 +5563,9 @@
         padding-block: 6px;
         white-space: normal;
         text-wrap: pretty;
+      }
+      & .approval-button[data-allow-slot] {
+        min-width: 0;
       }
     }
   }
@@ -5598,6 +5642,9 @@
       & .approval-button--primary,
       & .approval-button--ghost {
         padding-inline: 8px;
+      }
+      &:has([data-allow-slot]) .approval-button {
+        font-size: var(--text-small);
       }
     }
   }
@@ -6179,9 +6226,18 @@
     opacity: 0;
     user-select: none;
     pointer-events: none;
+    position: absolute;
   }
   .mind-editor [data-meeting-time]:hover::after {
     opacity: 1;
+  }
+  /* The editor breaks the line after a Citation that ends it: the time stays on that line. */
+  .mind-editor [data-meeting-time]:has(> br:last-child) {
+    position: relative;
+    &::after {
+      right: 0;
+      bottom: 0;
+    }
   }
   .mind-editor [data-meeting-time]:has(> br:only-child)::after {
     content: none;
@@ -6223,7 +6279,7 @@
       margin-block: 0;
       margin-top: var(--block-gap);
     }
-    > * + * {
+    > :where(:not(:first-child)) {
       --block-gap: 16px;
     }
     > * + :is(h1, h2, h3, h4, h5, h6) {
@@ -6343,7 +6399,7 @@
     :where(li > *) {
       margin: 0;
     }
-    :where(li > * + *) {
+    :where(li > :where(:not(:first-child))) {
       margin-top: 4px;
     }
     :where(li ul, li ol) {
@@ -6463,7 +6519,7 @@
       border-left: 2px solid var(--color-rule-strong);
       color: var(--color-ink-secondary);
     }
-    :where(blockquote > * + *) {
+    :where(blockquote > :where(:not(:first-child))) {
       margin-top: 16px;
     }
 
@@ -6630,7 +6686,7 @@
     :where(tr:last-child > :last-child) {
       border-bottom-right-radius: 7px;
     }
-    :where(th > * + *, td > * + *) {
+    :where(th > :where(:not(:first-child)), td > :where(:not(:first-child))) {
       margin-top: 8px;
     }
     /* Cells selected together (a drag across cells, or Shift and the arrows), as a sheet's are: see-through, not multiplied, which would darken light words in dark. */
@@ -6972,7 +7028,7 @@
     margin-block: 0;
     margin-top: var(--block-gap);
   }
-  :where(.mind-editor > .mind-streamed-draft) > * + * {
+  :where(.mind-editor > .mind-streamed-draft) > :where(:not(:first-child)) {
     --block-gap: 16px;
   }
   :where(.mind-editor > .mind-streamed-draft) > * + :is(h1, h2, h3, h4, h5, h6) {
@@ -7084,7 +7140,7 @@
       color: var(--color-ink);
     }
 
-    :where([data-node-view-content-react] > * + *) {
+    :where([data-node-view-content-react] > :where(:not(:first-child))) {
       margin-top: 12px;
     }
     :where([data-node-view-content-react] > * + :is(h1, h2, h3, h4, h5, h6)) {
@@ -8940,7 +8996,7 @@
     gap: 10px;
     box-sizing: border-box;
     width: 360px;
-    max-width: calc(100vw - 16px);
+    max-width: min(calc(100vw - 16px), var(--card-width, 100vw));
     max-height: min(calc(100vh - 16px), var(--card-room, 100vh));
     overflow-x: hidden;
     overflow-y: auto;
@@ -9289,6 +9345,52 @@
   .check-row:has(.file-check-place) {
     padding-block: 4px;
   }
+  /* Only what the check lists scrolls: the counts over it and the actions under it stay in view (#5040). */
+  .check-card:has(> .file-check-places) {
+    & > * {
+      flex: none;
+    }
+    & > .file-check-places {
+      flex: 0 1 auto;
+      min-height: calc-size(max-content, min(size, 120px));
+      margin-block: 4px 8px;
+      overflow-y: auto;
+    }
+  }
+  .file-check-places {
+    & .check-rows {
+      gap: 2px;
+    }
+    & .check-row {
+      align-items: start;
+      padding-block: 6px;
+    }
+    & .check-row-mark {
+      display: grid;
+      place-items: center;
+      height: var(--text-ui--line-height);
+    }
+  }
+  .file-check-words {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .file-check-heading {
+    margin: 0;
+    padding: 8px 8px 2px 32px;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+  }
+  .claim-card-at {
+    align-self: center;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+    font-variant-numeric: tabular-nums;
+  }
   /* The wash behind a sentence its check found unsupported or contradicted (#96). */
   .claim-wash--unsupported {
     background: var(--color-warning-wash);
@@ -9459,6 +9561,10 @@
     font-size: var(--text-small);
     line-height: 18px;
     color: var(--color-ink-meta);
+  }
+  /* The files a check couldn't read, at the size of the card's other notes. */
+  .claim-unread {
+    --text-ui: var(--text-small);
   }
   .claim-part-source {
     min-width: 0;
@@ -9883,10 +9989,24 @@
   .claim-card-end:empty {
     display: none;
   }
-  /* A card of IncarnaMind's own check opens its folded parts under its buttons, so it scrolls whole. */
-  .claim-card[data-parts] .claim-card-scroll {
+  /*
+   * A card of IncarnaMind's own check opens its folded parts under its buttons, and one too short
+   * for a few lines of its quote has no room to scroll them in: both scroll whole.
+   */
+  .claim-card:is([data-parts], [data-whole]) .claim-card-scroll {
     flex: none;
     overflow: visible;
+  }
+  /* Going through the results stays in reach while the card scrolls whole. */
+  .claim-card[data-whole] .claim-card-walk {
+    position: sticky;
+    z-index: 1;
+    bottom: -14px;
+    flex: none;
+    margin: 0 -16px;
+    padding: 8px 16px;
+    background: var(--color-sheet);
+    box-shadow: 0 -1px 0 var(--color-rule);
   }
   /* The verdict's mark in its square, as the margin draws it. */
   .claim-badge-mark {
@@ -9998,6 +10118,51 @@
     display: inline-flex;
     align-items: baseline;
     gap: 4px;
+  }
+  /* A quote and its source line act as one press target that opens the source (#4933). */
+  .claim-quote-target {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+
+    :is(.claim-quote-open, .claim-part-citation) {
+      cursor: pointer;
+    }
+    :is(.claim-quote-open, .claim-part-citation)::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+    .citation-card-unsure {
+      z-index: 2;
+    }
+    .claim-source-line {
+      & > .meta-part:has(> :is(.claim-source-who, .claim-source-name, .claim-source-place--text)) {
+        color: var(--color-accent);
+      }
+      .claim-source-who {
+        color: inherit;
+      }
+      & > .meta-part:has(> :is(button, a)),
+      .claim-card-cited {
+        position: relative;
+        z-index: 2;
+      }
+    }
+    [data-testid="claim-kept-inside"] {
+      position: relative;
+      z-index: 2;
+    }
+    &:has(:is(.claim-quote-open, .claim-part-citation):hover)
+      .claim-source-line
+      :is(.claim-source-who, .claim-source-name, .claim-source-place-text) {
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
   }
   .claim-card-none,
   .claim-card-signed {
@@ -10415,23 +10580,6 @@
 
     &::placeholder {
       color: var(--color-ink-placeholder);
-    }
-  }
-  .selection-edit-handoff {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-    outline: none;
-
-    &:hover,
-    &:focus-visible {
-      background: var(--color-hover);
-      color: var(--color-ink);
     }
   }
   .selection-problem {
@@ -11633,7 +11781,7 @@
     color: var(--color-ink-answer);
     cursor: text;
 
-    > * + * {
+    > :where(:not(:first-child)) {
       margin-top: 8px;
     }
     > * + :is(h1, h2, h3, h4, h5, h6) {
@@ -13055,7 +13203,7 @@
     line-height: 24px;
     color: var(--color-ink);
 
-    > .comparison-cell-content > * + * {
+    > .comparison-cell-content > :where(:not(:first-child)) {
       margin-top: 6px;
     }
     > .comparison-cell-content p {
@@ -13430,6 +13578,9 @@
   max-height: 50vh;
   overflow-y: auto;
   padding: 4px;
+  border-radius: 8px;
+  background: var(--color-sheet);
+  box-shadow: var(--shadow-popover);
   font-family: var(--font-sans);
 }
 

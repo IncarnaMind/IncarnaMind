@@ -4,14 +4,17 @@
  */
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { ensureLanguage } from "../../../shared/i18n";
 import { showAppearance } from "../appearance";
 import { core, files } from "../core";
 import { installErrorLog } from "../errorLog";
 import "../fonts.css";
+import { initialLanguage, prepareLanguage } from "../i18nLanguage";
 import { useMeetings } from "../meetings";
 import { installMotion, setMotionPreference } from "../motion";
 import { useAppStore } from "../store";
 import "../styles.css";
+import "../forcedColors.css";
 import { MeetingPanel } from "./MeetingPanel";
 import "./meetingPanel.css";
 
@@ -19,8 +22,13 @@ installErrorLog();
 installMotion();
 document.documentElement.dataset.titleBar = files.titleBar;
 
+await ensureLanguage(initialLanguage());
+
 const report = (error: unknown) => useAppStore.getState().reportError(error);
-core.getSettings().then((settings) => useAppStore.setState({ settings }), report);
+core.getSettings().then(async (settings) => {
+  await prepareLanguage(settings.language);
+  useAppStore.setState({ settings });
+}, report);
 core.getChatReadiness().then((chatReadiness) => useAppStore.setState({ chatReadiness }), report);
 void useMeetings.getState().load();
 useAppStore.subscribe((state, before) => {

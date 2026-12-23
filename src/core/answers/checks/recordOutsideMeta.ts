@@ -4,7 +4,7 @@ import { recordCheckUnread } from "../../../shared/unreadFiles";
 import { MIND_CHECK_UNREAD_FIELD, type SearchScope, type UnreadFile } from "../../api";
 import { markedSentences } from "./sentences";
 
-export type UnreadInScope = (scope: SearchScope | null) => UnreadFile[];
+export type UnreadInScope = (scope: SearchScope | null, mindId?: string | null) => UnreadFile[];
 
 export function recordUnreadForBlocks(
   blocks: Y.XmlFragment,

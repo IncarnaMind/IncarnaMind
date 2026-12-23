@@ -243,7 +243,7 @@ describe("a Word export of a Mind that cites a source again", () => {
   test("a Citation cited once leaves the document as it was: no bookmark, no field", async () => {
     const { document, footnotes } = await exportWith([1, 2]);
     expect(Object.keys(footnotes)).toEqual(["1", "2"]);
-    expect(document).not.toContain("bookmarkStart");
+    expect(document).not.toContain("_Ref");
     expect(document).not.toContain("fldChar");
   });
 
@@ -341,7 +341,7 @@ describe("the writer's notes", () => {
     const { data, footnotes: count } = renderDocx(blocks, {
       title: "",
       labels: exportLabels("en"),
-      language: "en-US",
+      chinese: false,
       paper: "a4",
       created: "2026-10-22T00:00:00Z",
       font: null,
@@ -767,7 +767,7 @@ describe("the writer's notes", () => {
         {
           title: "",
           labels: exportLabels("en"),
-          language: "en-US",
+          chinese: false,
           paper: "a4",
           created: "2026-10-22T00:00:00Z",
           font: null,
@@ -1041,7 +1041,7 @@ describe("one numbering series on the Note, Word, the PDF, Markdown and the Sour
       const word = renderDocx(written, {
         title: "",
         labels,
-        language: language === "zh-CN" ? "zh-CN" : "en-US",
+        chinese: language === "zh-CN",
         paper: "a4",
         created: "2026-11-03T00:00:00.000Z",
         font: null,

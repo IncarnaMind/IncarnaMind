@@ -79,7 +79,8 @@ export interface Core extends CoreApi, CoreEventSource {
    * Opens a live Document's file, where it is, in the default app for its
    * type, through the `shell` adapter; a web page opens live, at its
    * address, through the `browser` adapter. Throws NotFoundError as
-   * `openDocumentFile` does.
+   * `openDocumentFile` does. A file an agent handed over opens where the agent keeps it, as long
+   * as it holds what its Document does, never IncarnaMind's copy of it (#5002).
    */
   openDocumentInApp(documentId: string): Promise<void>;
   /**
@@ -192,6 +193,6 @@ export interface Core extends CoreApi, CoreEventSource {
   closingFiles(): Promise<void> | null;
   /** Marks the conversations whose files `closingFiles` left unfinished, for the next start to remove. */
   markFilesUnfinished(): Promise<void>;
-  /** Closes the database and drops all listeners. The core can't be used afterwards. Safe to call twice. */
-  close(): void;
+  /** Stops in-flight work, waits for it to settle, closes the database and drops all listeners. Safe to call twice. */
+  close(): Promise<void>;
 }

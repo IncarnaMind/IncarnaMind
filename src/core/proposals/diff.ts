@@ -6,15 +6,18 @@
  * document to compare, so it compares the words itself.
  */
 
-/** A number with its sign and unit, "£1.2m", "41.8%", "3.1×", "2017.05", "12:04". */
-const NUMBER = String.raw`\p{Sc}?\d+(?:[.,:/]\d+)*(?:\s?(?:%|‰|×|[kKmMbB]n?(?![\p{L}\p{N}])))?`;
+/** Digits with the marks inside them, full-width ones too: "18,460", "2017.05", "12:04", "１２６．４". */
+const DIGITS = String.raw`(?:\d+(?:[.,:/]\d+)*|[０-９]+(?:[．，：／][０-９]+)*)`;
+
+/** A number with its sign and unit, "£1.2m", "41.8%", "3.1×", "8.7％". */
+const NUMBER = String.raw`\p{Sc}?${DIGITS}(?:\s?(?:%|％|‰|×|[kKmMbB]n?(?![\p{L}\p{N}])))?`;
 
 /**
- * A number, date or range read as one word ("2017.05—2018.09", "pp. 3-5"), so
- * a change never cuts one: not inside a word ("Q3", "3rd").
+ * A number, date or range read as one word ("2017.05—2018.09", "2026-09-30", "pp. 3-5"), so a
+ * change never cuts one: not inside a word ("Q3", "3rd"), but beside a Chinese one ("船舶18,460艘").
  */
 const UNIT = new RegExp(
-  String.raw`(?<![\p{L}\p{N}_])${NUMBER}(?:\s?[—–~～-]\s?${NUMBER})?(?![\p{Script=Latin}\p{N}_])`,
+  String.raw`(?<![\p{Script=Latin}\p{N}_])${NUMBER}(?:\s?[—–~～-]\s?${NUMBER})*(?![\p{Script=Latin}\p{N}_])`,
   "gu",
 );
 

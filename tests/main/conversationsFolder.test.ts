@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DATABASE_FILE } from "../../src/core/core";
 import {
   appDataFolder,
+  canonicalFolder,
   conversationsFolder,
   createMover,
   FORMER_CONVERSATIONS,
@@ -572,5 +573,20 @@ describe("deleting a conversation while it moves (#3985)", () => {
       expect(existsSync(former)).toBe(true);
       expect(await readFile(outside, "utf8")).toBe("keep");
     }
+  });
+
+  // protects=canonicalFolder resolves symlinked conversation directories and missing leaf paths under symlinked parents into one canonical path shared across every AI program (#4253 item 4); fails_when=a symlinked folder or leaf child stays unresolved
+  it("resolves symlinked conversation folders and missing leaf children through canonicalFolder (#4253)", async () => {
+    if (!POSIX) return;
+    const realTarget = join(top, "real-conversations");
+    const linkRoot = join(top, "link-conversations");
+    await mkdir(realTarget, { recursive: true });
+    await symlink(realTarget, linkRoot);
+    const expectedRoot = await realpath(realTarget);
+
+    expect(await canonicalFolder(linkRoot)).toBe(expectedRoot);
+    expect(await canonicalFolder(join(linkRoot, "new-conv-id"))).toBe(
+      join(expectedRoot, "new-conv-id"),
+    );
   });
 });

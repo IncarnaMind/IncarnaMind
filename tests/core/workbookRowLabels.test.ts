@@ -25,7 +25,7 @@ const MOORINGS = "Moorings for 2026 cost 2200.";
 
 interface Given {
   task?: string;
-  sentences?: { n: number; text: string; cell?: string; row?: string }[];
+  sentences?: { n: number; text: string; cell?: string; row?: string; column?: string }[];
   checked?: { supported: number; needLook: number; notChecked: number; canBeCited: number };
 }
 
@@ -228,8 +228,7 @@ describe("A workbook's row label, no item of its check (#3506)", () => {
       ["Budget!B7", "9000", "营业额"],
       ["Budget!A8", "租金由董事会批准", null],
       ["Budget!B8", "1260", "租金由董事会批准"],
-      // Its row's only number is the workbook's own working, no item: the label stays one.
-      ["Budget!A9", "Total", null],
+      // "Total" labels a formula, worked out again and no item: a label is none beside it either.
       ["Budget!A10", "Figures are budgets.", null],
       ["Budget!B11", "£ thousands", "Units"],
       // Each sentence of a label is read as its own: "Rent." only labels the row, the other counts.
@@ -260,5 +259,33 @@ describe("A workbook's row label, no item of its check (#3506)", () => {
       translate("en", "agents.check.unknownSentence.one", { sentences: String(sent[0]) }),
     );
     expect((await note.read()).drawn).toHaveLength(6);
+  });
+});
+
+describe("A sheet with a title over its headings", () => {
+  test("its figures are given under their own headings, not under the title", async () => {
+    const note = await workbookNote((book) => {
+      book
+        .sheet("汇总")
+        .text("A1", "2026年第三季度经营汇总")
+        .text("C2", "单位：万元")
+        .text("A3", "项目")
+        .text("B3", "本期")
+        .text("C3", "上年同期")
+        .text("A4", "收入")
+        .number("B4", 48650)
+        .number("C4", 43210);
+      book.sheet("List").text("A1", "Harbour works").text("A2", "Rent paid in advance");
+    });
+    const items = ((await note.given()).sentences ?? []).flatMap(({ cell, row, column }) =>
+      cell ? [[cell, row ?? null, column ?? null]] : [],
+    );
+    expect(items).toEqual([
+      ["汇总!A1", null, null],
+      ["汇总!C2", null, null],
+      ["汇总!B4", "收入", "本期"],
+      ["汇总!C4", "收入", "上年同期"],
+      ["List!A2", null, "Harbour works"],
+    ]);
   });
 });

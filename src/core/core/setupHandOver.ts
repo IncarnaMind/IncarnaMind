@@ -6,10 +6,13 @@ import { createHandOver } from "../agentFiles/handOver";
 import { dropTakenBackCopies } from "../agentFiles/kept";
 import { createOwnChanges } from "../agents/ownChanges";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
+import { createKeptResults } from "../answers/checks/keptResults";
+import { isRead } from "../answers/checks/readAgain";
 import { keepsAView } from "../answers/checks/sentences";
 import { createKeptDecks } from "../decks/kept";
 import { createNodeDeckFiles } from "../decks/places";
 import { hashBytes } from "../documents/files";
+import { lastReadAt } from "../documents/lastRead";
 import { contentWithoutChecks } from "../mindText";
 import { inFlow } from "../timing/flows";
 import type { Stage27 } from "./setupMeetingOffers";
@@ -25,6 +28,7 @@ export function setupHandOver(ctx: Stage27) {
     dataDir,
     db,
     documents,
+    events,
     fileChecks,
     handedFiles,
     late,
@@ -45,6 +49,35 @@ export function setupHandOver(ctx: Stage27) {
   const { home } = adapters.paths;
   const agentChanges = createOwnChanges(content, () => crypto.randomUUID());
   // Files outside agents hand over (#3412), each version checked as "Check someone else's file".
+  let lastLanguage = settings.get().language;
+  const languageNow = () => {
+    if (!lifetime.signal.aborted) lastLanguage = settings.get().language;
+    return lastLanguage;
+  };
+  const log = adapters.log ?? silentLogger;
+  const keepResults = createKeptResults({
+    fileChecks,
+    checks,
+    document: (documentId) => documents.get(documentId),
+    lastReadAt: (documentId, contentHash) => lastReadAt(db, documentId, contentHash),
+    running: (targetId) =>
+      [
+        ...checks.runningChecks(),
+        ...late.ownAiChecks.runningChecks(),
+        ...(late.acpNarrowChecks?.runningWhole() ?? []),
+      ].some(({ mindId }) => mindId === targetId),
+    needLook: (targetId) =>
+      late
+        .handedMarks(targetId, null)
+        .needLook.filter(({ result }) => result !== "not-checked")
+        .map(({ checkId }) => checkId),
+    now,
+    log,
+  });
+  events.on("document.status", (document) => {
+    if (isRead(document) && fileChecks.find(document.id, document.contentHash))
+      void keepResults(document.id, document.contentHash);
+  });
   const handOver = createHandOver({
     store: handedFiles,
     dataDir,
@@ -143,7 +176,15 @@ export function setupHandOver(ctx: Stage27) {
     assign: (documentId, folderId) => void library.assign(documentId, folderId),
     existingCheck: (documentId, contentHash) =>
       fileChecks.find(documentId, contentHash)?.targetId ?? null,
-    makeCheck: (input) => inFlow("verify", () => checks.makeCheck(input)),
+    makeCheck: async (input) => {
+      // With nothing checked as it lands, the version waits on what still stands of the one before.
+      if (input.contentHash !== undefined && !settings.get().user.checkAssistantWrites) {
+        await keepResults(input.documentId, input.contentHash);
+      }
+      const made = await inFlow("verify", () => checks.makeCheck(input));
+      if (made.ok) fileChecks.used(made.targetId);
+      return made;
+    },
     checkUnasked: (mindId, options) => inFlow("verify", () => checks.checkUnasked(mindId, options)),
     mindTitle: (mindId) => (fileCheckIdOf(mindId) === null ? minds.get(mindId).title : ""),
     noteAt: (mindId) => {
@@ -163,24 +204,37 @@ export function setupHandOver(ctx: Stage27) {
       };
     },
     nameMind: (mindId, title) => minds.rename(mindId, title),
-    notesChanged: () => mindsChanged(),
-    marks: (mindId, reach) => {
-      const { needLook, ...marks } = late.handedMarks(mindId, reach);
-      return { ...marks, needLook: needLook.map(({ checkId: _, ...claim }) => claim) };
+    notesChanged: () => {
+      if (!lifetime.signal.aborted) mindsChanged();
     },
-    say: (key, params) => translate(settings.get().language, key, params),
-    language: () => settings.get().language,
+    marks: (mindId, reach) => {
+      const {
+        needLook,
+        supportedIds: _,
+        outdated: _outdated,
+        ...marks
+      } = late.handedMarks(mindId, reach);
+      return {
+        ...marks,
+        left: checks.toJudgeOutside(mindId, true) > 0,
+        needLook: needLook.map(({ checkId: __, ...claim }) => claim),
+      };
+    },
+    say: (key, params) => translate(languageNow(), key, params),
+    language: languageNow,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     checksWritten: () => settings.get().user.checkAssistantWrites,
-    log: adapters.log ?? silentLogger,
+    log,
   });
   const keptDecks = createKeptDecks({ db, dataDir, now });
   const documentLive = (documentId: string) =>
     db.get("SELECT 1 AS one FROM documents WHERE id = ? AND purged_at IS NULL", [documentId]) !==
     undefined;
-  keptDecks
-    .dropGone(documentLive, Date.now())
-    .catch((error: unknown) => console.error("The kept decks couldn't be tidied.", error));
+  ctx.startupWork.track(
+    keptDecks
+      .dropGone(documentLive, Date.now(), lifetime.signal)
+      .catch((error: unknown) => console.error("The kept decks couldn't be tidied.", error)),
+  );
   const deckFiles = {
     ...createNodeDeckFiles({
       detectDataless: adapters.linkedFolders?.detectDatalessFiles ?? platform === "darwin",
@@ -234,6 +288,7 @@ export function setupHandOver(ctx: Stage27) {
     handOver,
     home,
     isAppOwnDeckChange,
+    keepResults,
     keptDecks,
     recordAppDeckWrite,
   };

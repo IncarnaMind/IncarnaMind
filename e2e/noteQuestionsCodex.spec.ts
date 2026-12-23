@@ -1,7 +1,8 @@
-import { chmod, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openDatabase } from "../src/core/storage";
 import { processRunning } from "../tests/helpers/processRunning";
 import { openFromAllByKey } from "./all";
 import {
@@ -14,6 +15,7 @@ import {
   frontMind,
   launchApp,
   openPrivacySettings,
+  ownStepWords,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -21,6 +23,7 @@ import {
   writeNote,
 } from "./app";
 import { cardWidth, detailsPressedTwice, foldedRoomTo, pushNoteTop } from "./ownAskDetails";
+import { installProgram, programAt } from "./program";
 
 /*
  * What the User's own Codex asks in a Note's conversation, and does with its own tools (#3653):
@@ -36,11 +39,7 @@ test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "codex"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCodex.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "codex"), 0o755);
+  await installProgram(programAt(bin, "codex"), join(__dirname, "fixtures", "fakeCodex.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, home, bin]) await removeDataFolder(folder);
@@ -129,7 +128,7 @@ async function lastSteps(window: Page): Promise<string[]> {
     await pointAndClick(window, toggle);
   }
   await expect(turn.getByTestId("own-step").first()).toBeVisible();
-  const steps = await turn.getByTestId("own-step").allTextContents();
+  const steps = await ownStepWords(turn);
   await fromConversationMenu(window, panel, "note-ask-fold");
   return steps;
 }
@@ -198,17 +197,17 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
   test.setTimeout(150_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownCodex: join(bin, "codex"),
+    ownCodex: programAt(bin, "codex"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
     await setWindowSize(app, window, 1440, 900);
     const mindId = await harbourNotes(window);
     await setWindowSize(app, window, 900, 900);
-    let consented = false;
     for (const [language, narrow, laid, separator] of [
       ["en", null, "split", ": "],
-      ["en", 200, "split", ": "],
+      ["en", 240, "split", ": "],
+      ["en", 200, "stacked", ": "],
       ["en", 132, "stacked", ": "],
       ["zh-CN", null, "row", "："],
       ["zh-CN", 200, "split", "："],
@@ -220,12 +219,7 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
       await cardWidth(window, narrow);
       const before = (await outcomesOf(window, mindId)).length;
       await send(window, "conv-both", "Write the late crossings report");
-      if (!consented) {
-        const consent = window.getByTestId("consent-dialog");
-        await expect(consent).toBeVisible({ timeout: 20_000 });
-        await pointAndClick(window, consent.getByTestId("consent-allow"));
-        consented = true;
-      }
+      await expect(window.getByTestId("consent-dialog")).toBeHidden();
       const card = await cardOf(window);
       await expect(card.locator("[data-lasting]:not([hidden])")).toHaveCount(2);
       await expect(card.getByTestId("own-ask-covers")).toHaveCount(2);
@@ -233,17 +227,20 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
         await expect(card.getByTestId("own-ask-suggested")).toHaveText("Don’t ask again anywhere");
       }
       const answers = card.getByTestId("own-ask-answers");
-      await expect
-        .poll(() =>
-          answers.evaluate((row) =>
-            row.hasAttribute("data-stacked")
-              ? "stacked"
-              : row.hasAttribute("data-split")
-                ? "split"
-                : "row",
-          ),
-        )
-        .toBe(laid);
+      // How the answers are laid depends on how wide the system's font is, and Windows' is narrower.
+      if (process.platform !== "win32") {
+        await expect
+          .poll(() =>
+            answers.evaluate((row) =>
+              row.hasAttribute("data-stacked")
+                ? "stacked"
+                : row.hasAttribute("data-split")
+                  ? "split"
+                  : "row",
+            ),
+          )
+          .toBe(laid);
+      }
       const more = card.getByTestId("own-ask-covers-more");
       await expect(more).toHaveCount(1);
       await writeFile(join(bin, "answers.jsonl"), "");
@@ -297,7 +294,7 @@ test("on the User's own Codex, Details pressed and then pressed again where it w
   test.setTimeout(600_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownCodex: join(bin, "codex"),
+    ownCodex: programAt(bin, "codex"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   const zoom = (factor: number) =>
@@ -330,7 +327,6 @@ test("on the User's own Codex, Details pressed and then pressed again where it w
         mode: "conv-both" as const,
       })),
     ];
-    let consented = false;
     const laid = new Set<string>();
     const pressed: string[] = [];
     for (const [index, { factor, width, tall, language, mode }] of runs.entries()) {
@@ -342,12 +338,6 @@ test("on the User's own Codex, Details pressed and then pressed again where it w
       const before = (await outcomesOf(window, mindId)).length;
       await writeFile(join(bin, "answers.jsonl"), "");
       await send(window, mode, "Write the late crossings report");
-      if (!consented) {
-        const consent = window.getByTestId("consent-dialog");
-        await expect(consent).toBeVisible({ timeout: 20_000 });
-        await pointAndClick(window, consent.getByTestId("consent-allow"));
-        consented = true;
-      }
       const card = await cardOf(window);
       await expect(card.locator("[data-lasting]:not([hidden])")).toHaveCount(
         mode === "conv-both" ? 2 : 1,
@@ -404,18 +394,29 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
   test.setTimeout(150_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownCodex: join(bin, "codex"),
+    ownCodex: programAt(bin, "codex"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
     await setWindowSize(app, window, 1440, 900);
     const mindId = await harbourNotes(window);
 
-    // The first request asks for what a request sends, in Codex's words, never Claude Code's.
+    // A pre-#4850 Codex connection (no hosted-agents row) asks once in Codex's words,
+    // never Claude Code's, with its full list under closed-by-default Details (#4850).
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      db.run("DELETE FROM data_flow_consents WHERE flow = 'hosted-agents'");
+    } finally {
+      db.close();
+    }
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-command", "Mark the late crossings");
     const consent = window.getByTestId("consent-dialog");
     await expect(consent).toBeVisible({ timeout: 20_000 });
+    await expect(consent.getByTestId("consent-hosted-line")).toContainText("Codex");
+    const details = consent.getByTestId("consent-details");
+    await expect(details).not.toHaveAttribute("open", "");
+    await pointAndClick(window, details.locator("summary"));
     await expect(consent).toContainText("Codex keeps each conversation on this computer");
     await expect(consent).toContainText("your AGENTS.md in its own folder");
     await expect(consent).not.toContainText("Claude Code");
@@ -503,7 +504,7 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     card = await cardOf(window);
     await expect(card.locator(".approval-title")).toHaveText("Codex wants to write a file");
     await expect(card.getByTestId("own-ask-facts")).toHaveText(
-      "“.agents/skills/tides/SKILL.md” in this conversation’s folder",
+      `“${join(".agents", "skills", "tides", "SKILL.md")}” in this conversation’s folder`,
     );
     await expect(card).toContainText("This file changes how Codex behaves from now on.");
     await pointAndClick(window, card.getByTestId("own-ask-deny"));

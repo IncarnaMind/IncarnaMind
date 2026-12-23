@@ -111,7 +111,7 @@ const CLIENTS: AgentClient[] = [
     skillPath: "~/.agents/skills/incarnamind/SKILL.md",
     noteConversation: true,
     noteConversationReady: false,
-    installUrl: "https://learn.chatgpt.com/docs/",
+    installUrl: "https://chatgpt.com/download/",
   },
 ];
 
@@ -223,7 +223,7 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
     expect(missingRows[0]?.textContent).toContain("Not found on this computer.");
     expect(
       missingRows[0]?.querySelector('[data-testid="agent-program-install"]')?.getAttribute("href"),
-    ).toBe("https://learn.chatgpt.com/docs/");
+    ).toBe("https://chatgpt.com/download/");
 
     // Refresh button triggers re-scan.
     const refreshBtn = container.querySelector('[data-testid="agents-programs-refresh"]') as

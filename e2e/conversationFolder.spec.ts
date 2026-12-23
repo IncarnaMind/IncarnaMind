@@ -31,6 +31,7 @@ import {
   setWindowSize,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 /*
  * Where a Note's conversation on the User's own AI works (#3959): in the system's application-data
@@ -60,11 +61,7 @@ test.beforeEach(async () => {
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
   for (const { command, fake } of CLIENTS) {
-    await writeFile(
-      join(bin, command),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", fake)}" "$@"\n`,
-    );
-    await chmod(join(bin, command), 0o755);
+    await installProgram(programAt(bin, command), join(__dirname, "fixtures", fake));
   }
 });
 test.afterEach(async () => {
@@ -74,9 +71,9 @@ test.afterEach(async () => {
 const launched = (data: string, { command }: Client) =>
   launchApp(data, {
     home,
-    ...(command === "claude" && { ownAi: join(bin, command) }),
-    ...(command === "codex" && { ownCodex: join(bin, command) }),
-    ...(command === "opencode" && { ownOpenCode: join(bin, command) }),
+    ...(command === "claude" && { ownAi: programAt(bin, command) }),
+    ...(command === "codex" && { ownCodex: programAt(bin, command) }),
+    ...(command === "opencode" && { ownOpenCode: programAt(bin, command) }),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },
@@ -122,17 +119,14 @@ const turnsOf = (window: Page, mindId: string) =>
     }));
   }, mindId);
 
-/** Sends `words` at the Note's foot, allows the first request's consent, and waits for its end. */
+/** Sends `words` at the Note's foot and waits for its end (no consent dialog after connect, #4850). */
 async function asked(window: Page, mindId: string, send: () => Promise<unknown>) {
   const before = await turnsOf(window, mindId);
   await writeFile(join(bin, "mode"), "explain");
   await send();
-  const consent = window.getByTestId("consent-dialog");
   await expect
     .poll(
       async () => {
-        if (await consent.isVisible())
-          await pointAndClick(window, consent.getByTestId("consent-allow"));
         const turns = await turnsOf(window, mindId);
         return (
           JSON.stringify(turns) !== JSON.stringify(before) && turns.at(-1)?.outcome !== "working"
@@ -141,6 +135,7 @@ async function asked(window: Page, mindId: string, send: () => Promise<unknown>)
       { timeout: 30_000 },
     )
     .toBe(true);
+  await expect(window.getByTestId("consent-dialog")).toBeHidden();
   return (await turnsOf(window, mindId)).at(-1);
 }
 

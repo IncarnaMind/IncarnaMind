@@ -16,10 +16,11 @@
 
 import { deflateRawSync } from "node:zlib";
 import { footnoteSubjectKey } from "../../shared/citations";
+import { type CustomListNumbering, sameCustomNumbering } from "../../shared/customNumbering";
 import type { PrintedMarks } from "../../shared/exportMarks";
 import { FootnoteNumbering, sharedMarkOf } from "../../shared/footnoteNumbers";
 import type { TableAlign } from "../../shared/markdownTables";
-import { NUMBERING_SCHEMES, type NumberingScheme, wordLevel } from "../../shared/numbering";
+import type { NumberingScheme } from "../../shared/numbering";
 import type { CitedWork, MindComment, ParagraphFormat, StyledRun } from "../api";
 import { writeZip } from "../documents/formats/zip";
 import {
@@ -47,12 +48,46 @@ import {
 import * as tableXml from "../tableDimensions";
 import { type ChartSource, chartSourcesCaption } from "./chartCaption";
 import { changeKey, isBlank, markRun } from "./citations";
+import {
+  HANGING,
+  INDENT,
+  type List,
+  type ListKind,
+  listDefinition,
+  listInstance,
+  numberingPart,
+} from "./docxNumbering";
+import {
+  NEW_DOCUMENT_STYLE_IDS,
+  STYLE_DEFINITIONS,
+  type StyleBases,
+  type StyleDefinition,
+  type StyleRole,
+  stylesPart,
+} from "./docxStyles";
+
+export {
+  NEW_DOCUMENT_STYLE_IDS,
+  STYLE_DEFINITIONS,
+  type StyleBases,
+  type StyleDefinition,
+  type StyleRole,
+};
+
 import type { ExportLabels } from "./labels";
 import { latexToOmml, MATH_NAMESPACE } from "./math";
+
+export { INDENT, type List, type ListKind, listDefinition, listInstance };
+
 import { noteChecks } from "./noteChecks";
 import { changedElement, formatChanges } from "./paragraphFormat";
 import { type DecodedImage, decodeImage, PICTURE_TYPES } from "./pictureData";
 import { piecesOf } from "./pieces";
+import {
+  footnoteExpectedText,
+  type WordCitationMarkAllocator,
+  wrapCitationMark,
+} from "./wordCitationMarks";
 import {
   FOOTER_CONTENT_TYPE,
   FOOTER_RELATIONSHIP,
@@ -95,8 +130,8 @@ export interface DocxOptions {
   /** The Mind's comments (#328), written as Word comments with their threads and resolved state. */
   comments?: readonly MindComment[];
   labels: ExportLabels;
-  /** The language Word checks the text in, e.g. "en-US". */
-  language: string;
+  /** Whether the text or the interface is Chinese: Word then breaks and checks Chinese as Chinese. */
+  chinese: boolean;
   paper: "letter" | "a4";
   /** When the document was made, ISO 8601. */
   created: string;
@@ -108,6 +143,8 @@ export interface DocxOptions {
   lineSpacing: number | null;
   /** The page numbers and watermark the file carries (#1258); absent: page numbers and no watermark. */
   marks?: PrintedMarks;
+  /** Local bookmark allocator for Citation footnotes so re-importing restores Citations (#109). */
+  citationMarks?: WordCitationMarkAllocator;
 }
 
 /** The prefixes the writer writes, and their namespaces. */
@@ -156,10 +193,6 @@ const NUMBER_MARK = new RegExp(`${NUMBER_OPEN}(\\d+)${NUMBER_CLOSE}`, "g");
 const NOTE_MARK =
   /<w:r><w:rPr><w:rStyle w:val="[^"]*"\/><\/w:rPr><w:footnoteReference w:id="(\d+)"\/><\/w:r>/g;
 
-/** One level of a list, or of a quote, indents this much (half an inch). */
-export const INDENT = 720;
-/** A list item's number or bullet hangs this far left of its text. */
-const HANGING = 360;
 /** A to-do's box is at the text edge, its text 28px in; a nested to-do steps in 24px, as in the editor. */
 const TODO_TEXT = 420;
 const TODO_STEP = 360;
@@ -233,6 +266,7 @@ export function renderDocx(
     headings,
     [],
     noteChecks(blocks),
+    options.citationMarks,
   );
   const body = writer.body(blocks);
 
@@ -299,10 +333,10 @@ export function renderDocx(
       { name: "word/_rels/document.xml.rels", data: relationshipsXml(relationships) },
       {
         name: "word/styles.xml",
-        data: styles(options.language, comments.length > 0, options.font, options.lineSpacing),
+        data: stylesPart(options.chinese, comments.length > 0, options.font, options.lineSpacing),
       },
       { name: "word/settings.xml", data: settings(header !== null) },
-      { name: "word/numbering.xml", data: numbering(target.lists) },
+      { name: "word/numbering.xml", data: numberingPart(target.lists) },
       { name: "word/footnotes.xml", data: footnotesPart(writer.footnotes) },
       ...(header !== null ? [{ name: "word/header1.xml", data: header }] : []),
       ...(footer !== null ? [{ name: "word/footer1.xml", data: footer }] : []),
@@ -397,7 +431,13 @@ export interface DocxTarget {
    * A numbering instance for a list of bullets or in a scheme, its items at Word level `level`
    * and starting at `start`, drawn from `from` of its scheme: its numId.
    */
-  list(kind: ListKind, level: number, start: number, from?: number): number;
+  list(
+    kind: ListKind,
+    level: number,
+    start: number,
+    from?: number,
+    custom?: CustomListNumbering,
+  ): number;
   /**
    * Another numbering instance of `numId`'s definition, which Word counts on with it, its items at
    * `level` starting again at `start`: a nested list keeps its parent's numbers ("1.1.") and its
@@ -447,8 +487,20 @@ class NewDocxTarget implements DocxTarget {
     return { id, name };
   }
 
-  list(kind: ListKind, level: number, start: number, from?: number): number {
-    this.lists.push({ kind, level, start, ...(from !== undefined && from !== level && { from }) });
+  list(
+    kind: ListKind,
+    level: number,
+    start: number,
+    from?: number,
+    custom?: CustomListNumbering,
+  ): number {
+    this.lists.push({
+      kind,
+      level,
+      start,
+      ...(from !== undefined && from !== level && { from }),
+      ...(custom && { custom }),
+    });
     return this.lists.length;
   }
 
@@ -474,7 +526,7 @@ interface Context {
   /** The level the outermost list they are in starts at, so its nested lists sit under it. */
   listStart?: number;
   /** The numbered list they are in, whose nested numbered lists share its Word numbering. */
-  numbered?: { id: number; scheme: NumberingScheme };
+  numbered?: { id: number; scheme: NumberingScheme; custom?: CustomListNumbering };
   /** All their text is bold, e.g. in a table's header row. */
   bold: boolean;
   /** The width available, in twips. */
@@ -490,23 +542,6 @@ interface Context {
   note?: boolean;
   /** In a Block a change still waiting gives or takes away, whose Citations share no note. */
   pending?: boolean;
-}
-
-export type ListKind = "bullet" | NumberingScheme;
-
-export interface List {
-  kind: ListKind;
-  /** Where its items sit in Word's levels, from 0: how deep the list is. */
-  level: number;
-  start: number;
-  /**
-   * The level of its scheme its items draw from, when it isn't their Word level: a numbered list
-   * under a bullet starts its own numbering a level in, and draws the scheme's first format there
-   * (#1419).
-   */
-  from?: number;
-  /** The list whose definition it is an instance of, when it is nested in it. */
-  of?: number;
 }
 
 /** The context of a Block a change still waiting gives or takes away: its Citations share no note. */
@@ -525,7 +560,10 @@ export class DocxWriter {
   /** The Mind's footnotes as every surface numbers them (#2292): one for each source and place. */
   private readonly numbering = new FootnoteNumbering();
   /** Numbered: the note each number was written as, and whether a later Citation refers to it. */
-  private readonly numbered = new Map<number, { id: number; reused: boolean }>();
+  private readonly numbered = new Map<
+    number,
+    { id: number; reused: boolean; expectedText: string }
+  >();
   /** A citation style's notes: the style's own form for a repeat is a note of its own (`text`). */
   private readonly styledNotes = new Map<string, { id: number; text: string; reused: boolean }>();
   private footnoteTotal = 0;
@@ -554,6 +592,7 @@ export class DocxWriter {
     preparedContents: readonly ContentsEntry[] = [],
     /** The "Checked by" lines each note carries, by its key (see `noteChecks`). */
     private readonly checks: ReadonlyMap<string, readonly string[]> = new Map(),
+    private readonly citationMarks?: WordCitationMarkAllocator,
   ) {
     this.preparedContents = preparedContents;
     this.styles = target.styles;
@@ -563,6 +602,11 @@ export class DocxWriter {
         name: `_Toc${String(90000001 + at)}`,
       });
     });
+  }
+
+  /** Registers a bookmark for a heading Block written into a patched Word document. */
+  anchor(block: object, bookmark: { id: number; name: string }): void {
+    this.anchors.set(block, bookmark);
   }
 
   /** XML written for content that changes still waiting add or remove: their tracked changes. */
@@ -836,11 +880,25 @@ export class DocxWriter {
     const key = shared ? `style\n${item.of}` : null;
     const text =
       item.runs.map((each) => each.text).join("") + marker + (item.checked?.join("\n") ?? "");
+    const expectedText = footnoteExpectedText(
+      item.runs.map((each) => each.text).join(""),
+      item.unverified,
+      this.labels.unverified,
+      item.checked,
+    );
+    const wrap = (xml: string) =>
+      wrapCitationMark(
+        xml,
+        expectedText,
+        item.citations ?? [],
+        this.citationMarks,
+        this.target.ids,
+      );
     const first = key === null ? undefined : this.styledNotes.get(key);
     // A style's own form for a repeat ("Id.", a short note) differs from the first note's: it wins.
     if (first?.text === text) {
       first.reused = true;
-      return this.noteNumber(first.id);
+      return wrap(this.noteNumber(first.id));
     }
     const id = this.target.ids.take("footnote");
     this.footnotes.push(
@@ -852,7 +910,7 @@ export class DocxWriter {
     );
     this.numbering.footnote();
     if (key !== null && !first) this.styledNotes.set(key, { id, text, reused: false });
-    return footnoteReference(id, this.styles.footnote.reference);
+    return wrap(footnoteReference(id, this.styles.footnote.reference));
   }
 
   /**
@@ -866,21 +924,27 @@ export class DocxWriter {
   private list(block: Extract<Block, { kind: "list" }>, context: Context): string {
     if (block.checked) return this.todos(block, block.checked, context);
     const scheme = block.ordered ? (block.numbering?.scheme ?? "default") : null;
+    const custom = block.ordered ? block.numbering?.custom : undefined;
     // How far in its items sit, and the level of its scheme they draw: the same, except a numbered
     // list whose numbering starts again under an unnumbered list, which draws a level up from where it sits.
     const level = block.numbering?.level ?? null;
     const depth = Math.min(context.listDepth + (context.listStart ?? level ?? 0), 8);
     const from = Math.min(level ?? depth, 8);
-    const shared = scheme !== null && context.numbered?.scheme === scheme ? context.numbered : null;
+    const shared =
+      scheme !== null &&
+      context.numbered?.scheme === scheme &&
+      sameCustomNumbering(context.numbered.custom, custom)
+        ? context.numbered
+        : null;
     const id = shared
       ? this.target.restart(shared.id, shared.scheme, depth, block.start)
-      : this.target.list(scheme ?? "bullet", depth, block.start, from);
+      : this.target.list(scheme ?? "bullet", depth, block.start, from, custom);
     const numbering = { id, level: depth };
     const inside: Context = {
       ...context,
       listDepth: context.listDepth + 1,
       listStart: depth - context.listDepth,
-      numbered: scheme === null ? undefined : { id, scheme },
+      numbered: scheme === null ? undefined : { id, scheme, ...(custom && { custom }) },
     };
     const textIndent = context.indent + INDENT * (depth + 1);
     const numbered = (content: string) =>
@@ -1134,7 +1198,7 @@ export class DocxWriter {
             // In a run of Citations side by side, the first of a note's marks stands for all (#3654).
             const citationRun = markRun(context.pending === true);
             if (sharedMarkOf(content, index, citationRun) !== null) break;
-            const reference = this.footnote(
+            const { xml: noteXml, expectedText } = this.footnote(
               item.footnote,
               item.work,
               !item.inserted && !item.deleted && !context.pending,
@@ -1142,20 +1206,34 @@ export class DocxWriter {
             xml += this.noteApart(content[index - 1]);
             // The mark carries the failed checks of every Citation it stands for.
             const footnotes = [item.footnote];
+            const markCitations = item.citation ? [item.citation] : [];
             // Past this run's end too: a change's edge can fall between Citations that share it.
             for (let next = index + 1; next < content.length; next++) {
               const later = content[next];
               if (!later || isBlank(later)) continue;
               if (later.kind !== "citation") break;
-              if (sharedMarkOf(content, next, citationRun) === index)
+              if (sharedMarkOf(content, next, citationRun) === index) {
                 footnotes.push(later.footnote);
+                if (later.citation) markCitations.push(later.citation);
+              }
             }
+            const reference = wrapCitationMark(
+              noteXml,
+              expectedText,
+              markCitations,
+              this.citationMarks,
+              this.target.ids,
+            );
             xml += this.review ? this.review.failed(reference, footnotes) : reference;
           }
           break;
         case "footnote":
           if (!context.note)
-            xml += this.noteApart(content[index - 1]) + this.userFootnote(item.content);
+            xml +=
+              this.noteApart(content[index - 1]) +
+              (this.review?.before(item) ?? "") +
+              this.userFootnote(item.content) +
+              (this.review?.after(item) ?? "");
           break;
         case "image":
           // A picture's relationship belongs to the document part, not to a footnote.
@@ -1182,7 +1260,11 @@ export class DocxWriter {
       : "";
   }
 
-  private footnote(citation: Footnote, work: CitedWork, shared: boolean): string {
+  private footnote(
+    citation: Footnote,
+    work: CitedWork,
+    shared: boolean,
+  ): { xml: string; expectedText: string } {
     // A Citation a change still waiting adds or removes is a footnote of its own: never the one
     // others refer to, nor one that refers to another.
     const subject = {
@@ -1201,17 +1283,23 @@ export class DocxWriter {
     const written = first ? undefined : this.numbered.get(number);
     if (written) {
       written.reused = true;
-      return this.noteNumber(written.id);
+      return { xml: this.noteNumber(written.id), expectedText: written.expectedText };
     }
     // A note stands for every Citation of its source and place, so it says a person's check only
     // where all of them carry it (`noteChecks`); a change's Citation stands for itself alone.
     const lines = key === null ? (citation.checked ?? []) : (this.checks.get(key) ?? []);
+    const expectedText = footnoteExpectedText(
+      citation.source,
+      citation.unverified,
+      this.labels.unverified,
+      lines,
+    );
     const id = this.target.ids.take("footnote");
     this.footnotes.push(
       footnote(id, this.source(citation, " ") + checkedRuns(lines), this.styles.footnote),
     );
-    this.numbered.set(number, { id, reused: false });
-    return footnoteReference(id, this.styles.footnote.reference);
+    this.numbered.set(number, { id, reused: false, expectedText });
+    return { xml: footnoteReference(id, this.styles.footnote.reference), expectedText };
   }
 
   private noteNumber(id: number): string {
@@ -1469,250 +1557,6 @@ const settings = (watermark = false) =>
   '<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>' +
   '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>' +
   "</w:settings>";
-
-const BULLETS = ["•", "◦", "▪"];
-
-/**
- * A list definition (`w:abstractNum`) of bullets, or of numbers in a scheme, each level as it
- * draws: `shift` levels down the scheme's first format, for a list that starts its numbering
- * deeper than its scheme's first level.
- */
-export function listDefinition(id: number, kind: ListKind, shift = 0): string {
-  let levels = "";
-  for (let level = 0; level < 9; level++) {
-    const { format, text } =
-      kind === "bullet"
-        ? { format: "bullet", text: BULLETS[level % 3] ?? "•" }
-        : wordLevel(kind, Math.max(level - shift, 0), level);
-    levels += `<w:lvl w:ilvl="${level}"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="${escapeXml(text)}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${INDENT * (level + 1)}" w:hanging="${HANGING}"/></w:pPr></w:lvl>`;
-  }
-  // Outline's "1.1." is one numbering through its levels, not a list of lists.
-  const type = kind === "outline" ? "multilevel" : "hybridMultilevel";
-  return `<w:abstractNum w:abstractNumId="${id}"><w:multiLevelType w:val="${type}"/>${levels}</w:abstractNum>`;
-}
-
-/**
- * A list (`w:num`) of a definition: an ordered one starts at its own number,
- * rather than going on from the last list of the same definition.
- */
-export function listInstance(numId: number, definition: number, list: List): string {
-  return `<w:num w:numId="${numId}"><w:abstractNumId w:val="${definition}"/>${list.kind !== "bullet" ? `<w:lvlOverride w:ilvl="${list.level}"><w:startOverride w:val="${list.start}"/></w:lvlOverride>` : ""}</w:num>`;
-}
-
-function numbering(lists: readonly List[]): string {
-  const kinds: ListKind[] = ["bullet", ...NUMBERING_SCHEMES];
-  // LibreOffice treats instances of one definition as one list, so a list that starts deeper,
-  // which draws the levels above it ("1.1."), counts them on from the list before: it gets its own.
-  const definitions = kinds.map((kind, id) => listDefinition(id, kind));
-  const definitionOf: number[] = [];
-  const instances = lists.map((list, index) => {
-    const nested = list.of === undefined ? undefined : definitionOf[list.of - 1];
-    const own = nested === undefined && list.kind !== "bullet" && list.level > 0;
-    const definition = nested ?? (own ? definitions.length : kinds.indexOf(list.kind));
-    if (own)
-      definitions.push(
-        listDefinition(definition, list.kind, list.level - (list.from ?? list.level)),
-      );
-    definitionOf.push(definition);
-    return listInstance(index + 1, definition, list);
-  });
-  return `${XML_DECLARATION}<w:numbering xmlns:w="${NS.w}">${definitions.join("")}${instances.join("")}</w:numbering>`;
-}
-
-const CODE_FONT = '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>';
-
-/** A style the export writes in, by what it is for. */
-export type StyleRole =
-  | "title"
-  | `heading${1 | 2 | 3 | 4 | 5 | 6}`
-  | "quote"
-  | "question"
-  | "listParagraph"
-  | "code"
-  | "math"
-  | "caption"
-  | "footnoteText"
-  | "footnoteReference"
-  | "hyperlink"
-  | "codeChar"
-  | "tableGrid"
-  | "commentText"
-  | "commentReference";
-
-/** The ids of the styles a document's styles are based on, where it has them. */
-export interface StyleBases {
-  paragraph: string | null;
-  character: string | null;
-  table: string | null;
-}
-
-/** A style the export writes in: Word's name for it, its kind, and its definition under an id. */
-export interface StyleDefinition {
-  /** Word's own name for a built-in style ("heading 1", "footnote text"), or ours. */
-  name: string;
-  type: "paragraph" | "character" | "table";
-  xml(id: string, bases: StyleBases): string;
-}
-
-const basedOn = (id: string | null) => (id ? `<w:basedOn w:val="${escapeXml(id)}"/>` : "");
-
-function paragraphStyle(
-  name: string,
-  { pPr = "", rPr = "", next = false }: { pPr?: string; rPr?: string; next?: boolean },
-): StyleDefinition {
-  return {
-    name,
-    type: "paragraph",
-    xml: (id, bases) =>
-      `<w:style w:type="paragraph" w:styleId="${escapeXml(id)}"><w:name w:val="${name}"/>${basedOn(bases.paragraph)}${next && bases.paragraph ? `<w:next w:val="${escapeXml(bases.paragraph)}"/>` : ""}<w:qFormat/>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ""}${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}</w:style>`,
-  };
-}
-
-const border = (color: string) =>
-  `<w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="${color}"/></w:pBdr>`;
-
-const HEADING_SIZES = [32, 28, 26, 24, 22, 22];
-
-/** The export's styles, in the order a new document defines them. */
-export const STYLE_DEFINITIONS: Readonly<Record<StyleRole, StyleDefinition>> = {
-  title: paragraphStyle("Title", {
-    next: true,
-    pPr: '<w:spacing w:after="240"/>',
-    rPr: '<w:sz w:val="48"/><w:szCs w:val="48"/>',
-  }),
-  ...(Object.fromEntries(
-    HEADING_SIZES.map((size, index) => [
-      `heading${index + 1}`,
-      paragraphStyle(`heading ${index + 1}`, {
-        next: true,
-        pPr: `<w:keepNext/><w:keepLines/><w:spacing w:before="${index === 0 ? 360 : 240}" w:after="80"/><w:outlineLvl w:val="${index}"/>`,
-        rPr: `<w:b/>${index >= 3 ? "<w:i/>" : ""}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>`,
-      }),
-    ]),
-  ) as Record<`heading${1 | 2 | 3 | 4 | 5 | 6}`, StyleDefinition>),
-  quote: paragraphStyle("Quote", {
-    pPr: `${border("D1D5DB")}<w:ind w:left="${INDENT}"/>`,
-    rPr: '<w:i/><w:color w:val="4B5563"/>',
-  }),
-  question: paragraphStyle("Question", {
-    next: true,
-    pPr: border("0EA5E9"),
-    rPr: '<w:color w:val="374151"/>',
-  }),
-  listParagraph: paragraphStyle("List Paragraph", {
-    pPr: `<w:ind w:left="${INDENT}"/><w:contextualSpacing/>`,
-  }),
-  code: paragraphStyle("Code", {
-    pPr: '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/>',
-    rPr: `${CODE_FONT}<w:sz w:val="20"/><w:szCs w:val="20"/>`,
-  }),
-  math: paragraphStyle("Math", { pPr: '<w:jc w:val="center"/>' }),
-  // Word's own "caption" style, so its captions list picks a chart's up.
-  caption: paragraphStyle("caption", {
-    pPr: '<w:spacing w:after="160"/>',
-    rPr: '<w:i/><w:color w:val="4A4F57"/><w:sz w:val="18"/><w:szCs w:val="18"/>',
-  }),
-  footnoteText: {
-    name: "footnote text",
-    type: "paragraph",
-    xml: (id, bases) =>
-      `<w:style w:type="paragraph" w:styleId="${escapeXml(id)}"><w:name w:val="footnote text"/>${basedOn(bases.paragraph)}<w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>`,
-  },
-  footnoteReference: {
-    name: "footnote reference",
-    type: "character",
-    xml: (id, bases) =>
-      `<w:style w:type="character" w:styleId="${escapeXml(id)}"><w:name w:val="footnote reference"/>${basedOn(bases.character)}<w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>`,
-  },
-  hyperlink: {
-    name: "Hyperlink",
-    type: "character",
-    xml: (id, bases) =>
-      `<w:style w:type="character" w:styleId="${escapeXml(id)}"><w:name w:val="Hyperlink"/>${basedOn(bases.character)}<w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>`,
-  },
-  codeChar: {
-    name: "Inline Code",
-    type: "character",
-    xml: (id, bases) =>
-      `<w:style w:type="character" w:styleId="${escapeXml(id)}"><w:name w:val="Inline Code"/>${basedOn(bases.character)}<w:rPr>${CODE_FONT}<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/></w:rPr></w:style>`,
-  },
-  commentText: {
-    name: "annotation text",
-    type: "paragraph",
-    xml: (id, bases) =>
-      `<w:style w:type="paragraph" w:styleId="${escapeXml(id)}"><w:name w:val="annotation text"/>${basedOn(bases.paragraph)}<w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:pPr><w:spacing w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>`,
-  },
-  commentReference: {
-    name: "annotation reference",
-    type: "character",
-    xml: (id, bases) =>
-      `<w:style w:type="character" w:styleId="${escapeXml(id)}"><w:name w:val="annotation reference"/>${basedOn(bases.character)}<w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/><w:rPr><w:sz w:val="16"/><w:szCs w:val="16"/></w:rPr></w:style>`,
-  },
-  tableGrid: {
-    name: "Table Grid",
-    type: "table",
-    xml: (id, bases) =>
-      `<w:style w:type="table" w:styleId="${escapeXml(id)}"><w:name w:val="Table Grid"/>${basedOn(bases.table)}<w:uiPriority w:val="39"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/></w:tblBorders></w:tblPr></w:style>`,
-  },
-};
-
-/** A new document's ids for the styles, which `NEW_DOCUMENT_STYLES` writes in. */
-export const NEW_DOCUMENT_STYLE_IDS: Readonly<Record<StyleRole, string>> = {
-  title: "Title",
-  heading1: "Heading1",
-  heading2: "Heading2",
-  heading3: "Heading3",
-  heading4: "Heading4",
-  heading5: "Heading5",
-  heading6: "Heading6",
-  quote: "Quote",
-  question: "Question",
-  listParagraph: "ListParagraph",
-  code: "Code",
-  math: "Math",
-  caption: "Caption",
-  footnoteText: "FootnoteText",
-  footnoteReference: "FootnoteReference",
-  hyperlink: "Hyperlink",
-  codeChar: "CodeChar",
-  tableGrid: "TableGrid",
-  commentText: "CommentText",
-  commentReference: "CommentReference",
-};
-
-/** The styles only a document with comments needs. */
-const COMMENT_ROLES: ReadonlySet<StyleRole> = new Set(["commentText", "commentReference"]);
-
-const DEFAULT_BODY_FONT = "Calibri";
-
-function styles(
-  language: string,
-  comments: boolean,
-  font: string | null,
-  lineSpacing: number | null,
-): string {
-  const family = escapeXml(font ?? DEFAULT_BODY_FONT);
-  const bases: StyleBases = {
-    paragraph: "Normal",
-    character: "DefaultParagraphFont",
-    table: "TableNormal",
-  };
-  const defined = (Object.keys(STYLE_DEFINITIONS) as StyleRole[])
-    .filter((role) => comments || !COMMENT_ROLES.has(role))
-    .map((role) => STYLE_DEFINITIONS[role].xml(NEW_DOCUMENT_STYLE_IDS[role], bases))
-    .join("");
-  return (
-    `${XML_DECLARATION}<w:styles xmlns:w="${NS.w}">` +
-    `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:cs="${family}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="${language}"/></w:rPr></w:rPrDefault>` +
-    `<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="${lineSpacing === null ? 259 : Math.round(lineSpacing * 240)}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
-    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' +
-    '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/><w:unhideWhenUsed/></w:style>' +
-    '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>' +
-    '<w:style w:type="numbering" w:default="1" w:styleId="NoList"><w:name w:val="No List"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/></w:style>' +
-    defined +
-    "</w:styles>"
-  );
-}
 
 const checkedRuns = (lines: readonly string[] | undefined): string =>
   (lines ?? []).map((line) => `<w:r><w:br/></w:r>${run(line)}`).join("");

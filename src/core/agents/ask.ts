@@ -15,12 +15,11 @@
  * open and the Search scope, as the in-app assistant is given them. The line names the Document in
  * front; the rest waits in the request. Only what the asked agent can read now is named or kept.
  */
-import { citedLocation } from "../../shared/citations";
-import type { MessageKey, MessageParams } from "../../shared/i18n/types";
+import type { MessageKey } from "../../shared/i18n/types";
 import { parseLocation } from "../../shared/locations";
 import { mindName, quotedName, quoteOf as shortQuote } from "../../shared/naming";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
-import type { Logger } from "../adapters";
+import { agentCitedLocation } from "../../shared/sectionLabels";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import {
   type AgentAsk,
@@ -38,12 +37,12 @@ import {
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { parseSearchScope } from "../scope";
 import { buildDeckEditRequest } from "./askDeckEdit";
+import { type AskLinkOptions, openedInApp, refuseNotInstalled } from "./askLink";
+import { type Say, verdictOf, type WhereOf, whereWords, withNotFound } from "./askWhere";
 import { frontLinkFor, promptLinkFor } from "./clients";
 import type { RequestFixQuote, RequestNamed } from "./requests";
 
-type Say = (key: MessageKey, params?: MessageParams) => string;
-
-export interface AgentAskOptions {
+export interface AgentAskOptions extends AskLinkOptions {
   /** The agents the User can ask about this Note now (`createAgents().askable`). */
   askable(mindId: string | null, documentId?: string): AgentPairing[];
   /** Of these Folders and Documents, those the pairing can read asked in `mindId` now (`createAgents().reads`). */
@@ -68,17 +67,13 @@ export interface AgentAskOptions {
   ): AgentRequest;
   /** The User asked this agent to check the Note (`createAgents().askedToCheck`, #3622). */
   askedToCheck(pairingId: string, mindId: string): void;
-  /**
-   * The file an outside agent handed over that the Note checks (#3412), with where in it the check
-   * a fix names is; null for a Note that checks none.
-   */
+  /** Where in the file a check's results are, by id: "slide 4". */
+  whereIn(mindId: string): WhereOf;
+  /** The file an outside agent handed over that the Note checks (#3412); null for a Note that checks none. */
   handedFile(mindId: string): HandedFileAsked | null;
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
-  /** Opens a link in the agent's app; null where this copy of IncarnaMind can't. */
-  openLink: ((url: string) => Promise<void>) | null;
   say: Say;
-  log: Logger;
 }
 
 interface Ids {
@@ -121,8 +116,6 @@ export interface HandedFileAsked {
     | { kind: "note"; mindId: string; own: boolean; folderId: string | null }
     | { kind: "deletedNote"; folderId: string; title: string }
     | { kind: "text"; folderId: string };
-  /** Where in the file the claim a check result is on stands ("slide 4"); null when unknown. */
-  whereOf(checkId: string | null): string | null;
 }
 
 /** A request to the User's AI: the line they send, and what waits for the agent (null: nothing). */
@@ -133,8 +126,6 @@ export interface AgentRequestText {
   named?: RequestNamed;
   sentences: AgentRequest["sentences"];
 }
-
-const verdictOf = (asked: AskedSentence, say: Say) => say(`agents.ask.verdict.${asked.verdict}`);
 
 /** What the Documents say instead, for a sentence its check found a quote against (#3383). */
 const quoteOf = (asked: AskedSentence, say: Say) =>
@@ -185,6 +176,7 @@ export function agentRequest(
   meeting?: { transcriptId: string; propose: boolean; writeup?: string | null },
   file?: HandedFileAsked | null,
   looking: Looking = NOTHING_IN_SIGHT,
+  whereOf: WhereOf = () => null,
 ): AgentRequestText {
   if (ask.kind === "question" && note === null) {
     return questionRequest(null, ask.text, looking, say);
@@ -193,8 +185,9 @@ export function agentRequest(
   const title = quotedName(note.title);
   const named = { title, mindId: note.mindId };
   if (file && (ask.kind === "fix" || ask.kind === "note" || ask.kind === "question")) {
-    return fileRequest(file, note.mindId, ask, say);
+    return withNotFound(fileRequest(file, note.mindId, ask, whereOf, say), ask, say);
   }
+  const ofFile = fileCheckIdOf(note.mindId) !== null;
   switch (ask.kind) {
     case "meeting":
       if (!meeting) throw new NotFoundError({ key: "error.agent.meetingUnavailable" });
@@ -216,14 +209,12 @@ export function agentRequest(
       };
     case "question":
       return questionRequest(note, ask.text, looking, say);
-    case "check": {
-      const file = fileCheckIdOf(note.mindId) !== null;
+    case "check":
       return {
-        line: say(file ? "agents.ask.line.checkFile" : "agents.ask.line.check", { title }),
-        request: say(file ? "agents.ask.request.checkFile" : "agents.ask.request.check", named),
+        line: say(ofFile ? "agents.ask.line.checkFile" : "agents.ask.line.check", { title }),
+        request: say(ofFile ? "agents.ask.request.checkFile" : "agents.ask.request.check", named),
         sentences: [],
       };
-    }
     case "note":
       return {
         line: say("agents.ask.line.note", { title }),
@@ -235,30 +226,34 @@ export function agentRequest(
         sentence: each.sentence,
         checkId: each.checkId ?? null,
       }));
+      // A file is the User's own: the agent gives its sentences back and leaves it alone (#4956).
+      const words = ofFile ? "fixMyFile" : "fix";
       const [only] = ask.sentences;
       if (only && ask.sentences.length === 1) {
         const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
-          say("agents.ask.request.fix", {
+          say(`agents.ask.request.${words}`, {
             ...named,
+            where: ofFile ? whereWords(whereOf, only, say) : "",
             sentence: quotedName(only.sentence),
             verdict: verdictOf(only, say),
             quote: quoteSlot(only, 0),
           }),
         );
         return {
-          line: say("agents.ask.line.fix", { title }),
+          line: say(`agents.ask.line.${words}`, { title }),
           ...rendered,
           sentences,
         };
       }
       const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
-        say("agents.ask.request.fixAll", {
+        say(`agents.ask.request.${words}All`, {
           ...named,
           count: ask.sentences.length,
           sentences: ask.sentences
             .map((each, at) =>
-              say("agents.ask.request.fixAll.item", {
+              say(`agents.ask.request.${ofFile ? "fixMyFile" : "fixAll"}.item`, {
                 n: at + 1,
+                where: ofFile ? whereWords(whereOf, each, say) : "",
                 sentence: quotedName(each.sentence),
                 verdict: verdictOf(each, say),
                 quote: quoteSlot(each, at),
@@ -268,7 +263,7 @@ export function agentRequest(
         }),
       );
       return {
-        line: say("agents.ask.line.fixAll", { title, count: ask.sentences.length }),
+        line: say(`agents.ask.line.${words}All`, { title, count: ask.sentences.length }),
         ...rendered,
         sentences,
       };
@@ -390,6 +385,7 @@ function fileRequest(
   file: HandedFileAsked,
   checkedIn: string,
   ask: Extract<AgentAsk, { kind: "fix" | "note" | "question" }>,
+  whereOf: WhereOf,
   say: Say,
 ): AgentRequestText {
   const title = quotedName(file.title);
@@ -420,16 +416,12 @@ function fileRequest(
     sentence: each.sentence,
     checkId: each.checkId ?? null,
   }));
-  const whereOf = (asked: AskedSentence) => {
-    const where = file.whereOf(asked.checkId ?? null);
-    return where ? say("agents.ask.request.fixFile.where", { where }) : "";
-  };
   const [only] = ask.sentences;
   if (only && ask.sentences.length === 1) {
     const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
       say(words.fix, {
         ...named,
-        where: whereOf(only),
+        where: whereWords(whereOf, only, say),
         sentence: quotedName(only.sentence),
         verdict: verdictOf(only, say),
         quote: quoteSlot(only, 0),
@@ -449,7 +441,7 @@ function fileRequest(
         .map((each, at) =>
           say("agents.ask.request.fixFile.item", {
             n: at + 1,
-            where: whereOf(each),
+            where: whereWords(whereOf, each, say),
             sentence: quotedName(each.sentence),
             verdict: verdictOf(each, say),
             quote: quoteSlot(each, at),
@@ -714,7 +706,7 @@ export function createAgentAsk(options: AgentAskOptions) {
     if (ask.documentId !== undefined) {
       const name = options.nameOf("document", ask.documentId);
       if (name === null) throw new NotFoundError({ key: "error.agent.cantAskDocument" });
-      const where = citedLocation(
+      const where = agentCitedLocation(
         {
           location: ask.location ?? null,
           pageFrom: ask.pageFrom ?? null,
@@ -838,7 +830,10 @@ export function createAgentAsk(options: AgentAskOptions) {
                   : undefined,
                 note ? options.handedFile(note.mindId) : null,
                 looking,
+                note && gatedAsk.kind === "fix" ? options.whereIn(note.mindId) : undefined,
               );
+      const link = openChat ? null : promptLinkFor(pairing.client, line);
+      await refuseNotInstalled(options, pairing, link);
       // Kept before the link opens: the User can send the line the moment the agent's app shows it.
       if (request !== null || named !== undefined) {
         options.keepRequest({
@@ -858,19 +853,7 @@ export function createAgentAsk(options: AgentAskOptions) {
       const fallback = templateFallback ? { templateFallback: true as const } : {};
       // For the chat the User has open: copied, never typed into a new chat (#3588).
       if (openChat) return { kind: "copy", text: line, ...fallback };
-      const link = promptLinkFor(pairing.client, line);
-      if (link && options.openLink) {
-        try {
-          await options.openLink(link);
-          return { kind: "opened", ...fallback };
-        } catch (error) {
-          // No app on this computer took the link, as before the agent's first session: copied.
-          options.log.warn("agents.askLinkUnopened", {
-            client: pairing.client ?? "other",
-            error: error instanceof Error ? error.name : "unknown",
-          });
-        }
-      }
+      if (await openedInApp(options, pairing, link)) return { kind: "opened", ...fallback };
       return { kind: "copy", text: line, ...fallback };
     },
     /** See `CoreApi.frontAgent`. */

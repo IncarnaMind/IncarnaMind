@@ -1,30 +1,43 @@
-import type { ExportMindOptions, ExportPreferences, SentenceChecksExported } from "../../core/api";
+import type {
+  ExportMindOptions,
+  ExportPreferences,
+  LeftFigures,
+  SentenceChecksExported,
+  UnnamedSources,
+} from "../../core/api";
+import type { Language } from "../../core/language";
 import { optionsFor } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
+import { listOf, unitsOf } from "../../shared/i18n/join";
 import type { Translate } from "../../shared/locations";
 
-/** Targets whose last export came from a checked Word file's ⋯ menu (#4170). */
-const checkedWordTargets = new Set<string>();
+/** A Word file with choices of its own: a checked file with its check comments (#4170), or a clean copy. */
+export type WordVariant = "checked" | "clean";
 
-/** Records whether `mindId`'s active export is a checked Word file export from the result card menu. */
-export function markCheckedWordExport(mindId: string, on: boolean): void {
-  if (on) checkedWordTargets.add(mindId);
-  else checkedWordTargets.delete(mindId);
+const variants = new Map<string, WordVariant>();
+
+/** Records what `mindId`'s active export is; null for one with the User's own choices. */
+export function markWordVariant(mindId: string, variant: WordVariant | null): void {
+  if (variant) variants.set(mindId, variant);
+  else variants.delete(mindId);
 }
 
-/** Whether `mindId` is a file check or its last export came from the checked Word file's ⋯ menu. */
-export const isCheckedWordExport = (mindId?: string): boolean =>
-  mindId !== undefined && (mindId.startsWith("file:") || checkedWordTargets.has(mindId));
+export const wordVariantOf = (mindId?: string): WordVariant | null =>
+  mindId === undefined
+    ? null
+    : mindId.startsWith("file:")
+      ? "checked"
+      : (variants.get(mindId) ?? null);
 
-/** Export options for `mindId` in `chosen`, using check comments for a checked Word file (#4170). */
+/** Export options for `mindId` in `chosen`: a variant's own, or the User's choices. */
 export const exportOptionsFor = (
   mindId: string,
   chosen: ExportMindOptions["format"],
   preferences: ExportPreferences,
-  checkedWord = false,
+  variant: WordVariant | null = null,
 ): ExportMindOptions =>
   chosen === "docx"
-    ? wordOptionsFor(mindId, preferences, checkedWord)
+    ? wordOptionsFor(mindId, preferences, variant)
     : optionsFor(chosen, preferences);
 
 /** Whether exporting `mindId` in `chosen` should update the User's saved default export format. */
@@ -32,19 +45,23 @@ export const savesExportFormat = (
   mindId: string,
   chosen: ExportMindOptions["format"],
   savedFormat: ExportPreferences["format"],
-  checkedWord: boolean,
+  variant: WordVariant | null,
 ): boolean =>
-  !checkedWord && !mindId.startsWith("file:") && chosen !== savedFormat && chosen !== "share-page";
+  variant === null &&
+  !mindId.startsWith("file:") &&
+  chosen !== savedFormat &&
+  chosen !== "share-page";
 
-/** Word export options for a Note, or for a checked Word file (a file check or an earlier Note) with comments (#4170). */
+/** Word export options for a Note, its clean copy, or a checked Word file (a file check or an earlier Note) with comments (#4170). */
 export function wordOptionsFor(
   mindId: string,
   preferences: ExportPreferences,
-  checkedWord = false,
+  variant: WordVariant | null = null,
 ): ExportMindOptions {
-  if (checkedWord || mindId.startsWith("file:")) {
+  if (variant === "checked" || mindId.startsWith("file:")) {
     return { format: "docx", commentFailedChecks: true, checkComments: true };
   }
+  if (variant === "clean") return { ...optionsFor("docx", preferences), cleanCopy: true };
   const mine =
     preferences.docx.myCommentsFile === mindId ? preferences.docx.includeMyComments : undefined;
   return {
@@ -86,6 +103,10 @@ function listed(
 const needsLook = (checks: SentenceChecksExported) =>
   RESULTS.some(([, field]) => checks[field] > 0);
 
+/** Whether a Word file holds check comments, or was written without the ones it would. */
+export const hasCheckComments = (checks: SentenceChecksExported): boolean =>
+  checks.commented ? checks.comments > 0 : needsLook(checks);
+
 /**
  * The Saved line's part on check comments, before Change: how many a Word file holds, or, for
  * someone else's Word file written without them while a claim needs a look, that they are off
@@ -125,6 +146,73 @@ export function myCommentsPart(count: number, shown: boolean, t: Translate): str
 export function fileCommentsPart(count: number, t: Translate): string | null {
   if (count === 0) return null;
   return count === 1 ? t("export.fileComments.one") : t("export.fileComments.other", { count });
+}
+
+/** The Saved line's part on the sources the file doesn't name, with the Folders they are kept inside. */
+export function unnamedSourcesPart(
+  sources: UnnamedSources | undefined,
+  t: Translate,
+  language: Language,
+): string | null {
+  if (!sources) return null;
+  const folders =
+    sources.folders.length === 0
+      ? t("export.unnamedSources.someFolder")
+      : unitsOf(
+          sources.folders.map((folder) => t("export.unnamedSources.folder", { folder })),
+          language,
+        );
+  return sources.count === 1
+    ? t("export.unnamedSources.one", { folders })
+    : t("export.unnamedSources.other", { count: sources.count, folders });
+}
+
+/** In the order a reader comes to them. */
+const LEFT_IN = [
+  "notes",
+  "header",
+  "footer",
+  "textBox",
+  "control",
+  "table",
+  "chart",
+  "diagram",
+  "description",
+  "footnote",
+  "endnote",
+  "title",
+] as const satisfies readonly LeftFigures["places"][number][];
+
+/** How many figures, and how many places, the line names one by one. */
+const NAMED = 3;
+
+/** "4.2 million is still in the page header and a text box. Change it in Word." */
+export function leftFiguresLine(
+  { figures, places }: LeftFigures,
+  t: Translate,
+  language: Language,
+  app: "Word" | "PowerPoint" = "Word",
+): string {
+  const named = LEFT_IN.filter((each) => places.includes(each)).map((each) =>
+    t(`export.leftFigures.${each}`),
+  );
+  const where = listOf(
+    named.length > NAMED ? [...named.slice(0, NAMED - 1), t("export.leftFigures.places")] : named,
+    language,
+  );
+  if (figures.length > NAMED)
+    return t("export.leftFigures.count", { count: figures.length, places: where, app });
+  return t(figures.length === 1 ? "export.leftFigures.one" : "export.leftFigures.other", {
+    figures: listOf(figures, language),
+    places: where,
+    app,
+  });
+}
+
+/** The Saved line's part on the comments from an earlier check a Word file was written without. */
+export function earlierCommentsPart(count: number | undefined, t: Translate): string | null {
+  if (!count) return null;
+  return count === 1 ? t("export.earlierComments.one") : t("export.earlierComments", { count });
 }
 
 /**
@@ -169,6 +257,36 @@ export function unmarkedChecks(checks: SentenceChecksExported, t: Translate): st
     list &&
     t(list.last === 1 ? "export.unmarked.one" : "export.unmarked.other", { list: list.text })
   );
+}
+
+/**
+ * The changes a clean copy still shows as tracked, by whose they are: the User hasn't decided on
+ * them, and a copy never decides for them. Null for none.
+ */
+export function stillTracked(count: number, by: readonly string[], t: Translate): string | null {
+  if (count === 0) return null;
+  const [first, ...others] = by.filter((name) => name !== "");
+  const [second] = others;
+  if (first === undefined) {
+    return count === 1
+      ? t("export.clean.tracked.unnamed.one")
+      : t("export.clean.tracked.unnamed", { count });
+  }
+  const person =
+    second === undefined
+      ? first
+      : others.length === 1
+        ? t("export.clean.two", { first, second })
+        : t("export.clean.more", { first, count: others.length, total: others.length + 1 });
+  return count === 1
+    ? t("export.clean.tracked.one", { person })
+    : t("export.clean.tracked", { count, person });
+}
+
+/** The suggested changes a clean copy was written without: the User hasn't accepted them. */
+export function suggestedLeftOut(count: number, t: Translate): string | null {
+  if (count === 0) return null;
+  return count === 1 ? t("export.clean.suggested.one") : t("export.clean.suggested", { count });
 }
 
 /** The changes waiting that went into a Word file as tracked changes; null when none did. */

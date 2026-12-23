@@ -71,6 +71,12 @@ const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
 const END_OF_DIRECTORY = 0x06054b50;
 
+/** What of a Word file's parts is new with every export. */
+const RANDOM_NAMES: Readonly<Record<string, RegExp>> = {
+  "word/document.xml": /(?<=\b_im_)[0-9a-f]{16}\b/g,
+  "docProps/custom.xml": /(?<=<vt:lpwstr>)[0-9a-f]{32}(?=<)/g,
+};
+
 /**
  * A fingerprint of a ZIP archive as its writer made it: the SHA-256 of all its
  * bytes but the compressed ones, which depend on the build of zlib. Node's own
@@ -128,14 +134,31 @@ export function zipFingerprint(data: Uint8Array): string {
       throw new Error(`${name.toString("utf8")} isn't deflated as this Node deflates it.`);
     }
 
+    // Random `_im_<16 hex>` Citation bookmark names (#109) and the file's id made from them (#4949)
+    // keep the same byte length; normalize after verifying the real entry's CRC and deflation so
+    // golden fingerprints stay deterministic.
+    let hashedContent = content;
+    let normalizedCrc: number | null = null;
+    const naming = RANDOM_NAMES[name.toString("utf8")];
+    if (naming) {
+      const xml = content.toString("utf8");
+      const normalized = xml.replace(naming, (each) => each.replace(/[0-9a-f]/g, "0"));
+      if (normalized !== xml) {
+        hashedContent = Buffer.from(normalized, "utf8");
+        normalizedCrc = crc32(hashedContent) >>> 0;
+      }
+    }
+
     const header = Buffer.from(bytes.subarray(local, local + localLength));
-    header.writeUInt32LE(content.length, 18);
-    hash.update(header).update(content);
+    header.writeUInt32LE(hashedContent.length, 18);
+    if (normalizedCrc !== null) header.writeUInt32LE(normalizedCrc, 14);
+    hash.update(header).update(hashedContent);
     const record = Buffer.from(bytes.subarray(central, central + centralLength));
-    record.writeUInt32LE(content.length, 20);
+    record.writeUInt32LE(hashedContent.length, 20);
     record.writeUInt32LE(canonical, 42);
+    if (normalizedCrc !== null) record.writeUInt32LE(normalizedCrc, 16);
     centrals.push(record);
-    canonical += localLength + content.length;
+    canonical += localLength + hashedContent.length;
     local += localLength + compressed.length;
     central += centralLength;
   }

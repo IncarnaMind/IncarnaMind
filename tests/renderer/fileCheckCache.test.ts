@@ -9,7 +9,7 @@ import {
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
 } from "../../src/core/api";
-import { writeVerification } from "../../src/shared/verification";
+import { type FormulaLeftOut, writeVerification } from "../../src/shared/verification";
 import { mountViewerDom } from "../helpers/viewerDom";
 
 vi.hoisted(() => {
@@ -24,6 +24,7 @@ function buildWorkbookCheckDoc(
   value: string,
   markCell: boolean,
   valBlockId = "c-val",
+  leftOut: readonly FormulaLeftOut[] = [],
 ): CheckDoc {
   const doc = new Y.Doc();
   try {
@@ -129,6 +130,7 @@ function buildWorkbookCheckDoc(
         typedBlocks: [valBlockId],
         cells: { [valBlockId]: "Sheet1!B2" },
         differs: [],
+        ...(leftOut.length > 0 && { leftOut }),
       },
     });
     return {
@@ -167,6 +169,8 @@ describe("evaluateFileCheck structure cache (#4232)", () => {
 
     expect(marked.marks).toHaveLength(1);
     expect(marked.marks[0]?.state).toBe("supported");
+    // Its cell has a result of its own, so the list gives the cell and not its row.
+    expect(marked.marks[0]?.row).toBeUndefined();
     expect(marked.cellNames).toBe(unmarked.cellNames);
     expect(marked.references).toBe(unmarked.references);
     expect(marked.cellNames["c-val"]).toBe("Vessels · Amount");
@@ -187,5 +191,23 @@ describe("evaluateFileCheck structure cache (#4232)", () => {
     );
     expect(edited.cellNames).not.toBe(marked.cellNames);
     expect(edited.marks[0]?.text).toBe("999");
+  });
+
+  test("a sum that leaves a figure out needs a look, though every typed-in figure is supported (#4972)", async () => {
+    const { evaluateFileCheck } = await import("../../src/renderer/src/fileCheck");
+    const context = { documents: [], keptCitationTexts: [], folderId: null };
+    const leavesOut = {
+      blockId: "c-total",
+      cell: "Sheet1!B9",
+      quote: "All\t500",
+      figures: [{ heading: "Ferries", shown: "20" }],
+      more: 0,
+    };
+    const { evaluation } = evaluateFileCheck(
+      buildWorkbookCheckDoc("file:fc-left-out", "500", true, "c-val", [leavesOut]),
+      context,
+    );
+    expect(evaluation.health.lookClaims).toHaveLength(0);
+    expect(evaluation.state).toMatchObject({ kind: "needs-look", look: 1 });
   });
 });

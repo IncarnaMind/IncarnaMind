@@ -133,10 +133,11 @@ const passageOut = z.object({
 const checkFrame = z.object({
   id: z.number(),
   heading: z.string().optional().describe("Enclosing Note heading(s) above these sentences."),
-  above: z
+  opening: z
     .string()
     .optional()
-    .describe("Opening or lead-in lines from the Note framing these sentences."),
+    .describe("Opening lines from the Note's top or outer sections above these sentences."),
+  above: z.string().optional().describe("Lead-in lines framing a list or table."),
   table: z.string().optional().describe("Non-heading caption of the table."),
   headers: z.string().optional().describe("Table column header row."),
   rowLine: z.string().optional().describe("Full table row containing the cell."),
@@ -158,6 +159,18 @@ const checkSentence = z.object({
     .string()
     .optional()
     .describe("The cell's own row with its column headings and values."),
+  sums: z
+    .array(
+      z.object({
+        id: z.number(),
+        column: z.string().optional(),
+        total: z.string(),
+        rows: z.array(z.string()),
+        addsTo: z.string(),
+      }),
+    )
+    .optional()
+    .describe("Totals it states, the rows above each and what those add to."),
   passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
   cited: z
     .array(z.string())
@@ -185,14 +198,19 @@ const heldCall = z.object({
 /** More than fits in one result (#3941): how many, and the call that gives the rest. */
 const left = z.string().optional();
 
-/** A Note's results, counted as its page counts them. */
-const checkCounts = z.object({
-  supported: z.number(),
-  needLook: z.number(),
-  notChecked: z.number(),
-  canBeCited: z.number(),
-  ownViews: z.number(),
-});
+/** A Note's results, counted as its page counts them, omitting empty rows (#4138). */
+const checkCounts = z
+  .object({
+    supported: z.number().optional().describe("Supported by the Passage it cites; omitted when 0."),
+    canBeCited: z
+      .number()
+      .optional()
+      .describe("Supported by a Passage, with no Citation yet; omitted when 0."),
+    needLook: z.number().optional().describe("Need a look; omitted when 0."),
+    notChecked: z.number().optional().describe("Not checked yet; omitted when 0."),
+    ownViews: z.number().optional().describe("Writer's own views; omitted when 0."),
+  })
+  .describe("Non-zero counts only; an omitted row is empty.");
 
 const claimResult = z.enum([
   "supported",
@@ -201,6 +219,7 @@ const claimResult = z.enum([
   "overstated",
   "partly-supported",
   "units-may-differ",
+  "doesnt-add-up",
   "contradicted",
   "not-found",
   "not-checked",
@@ -877,7 +896,7 @@ export function createAgentServer(
               "If running, wait by calling check_this_note again. If unavailable, check in the conversation. For any other status, report the final result.",
             ),
           progress: z.object({ done: z.number(), total: z.number() }).optional(),
-          counts: checkCounts.omit({ canBeCited: true }).optional(),
+          counts: checkCounts.optional(),
           toLook: lookSentences.optional(),
           toLookMore: z.number().optional(),
           message: z.string().optional(),
@@ -903,6 +922,12 @@ export function createAgentServer(
           .describe("Re-judge every sentence when asked to check again."),
         sheetsFrom: z.number().int().min(0).optional().describe("Next workbook sheetsNext offset."),
         task: z.string().optional().describe("Task id."),
+        only: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "Texts of the sentences, when the User asks to check only some. Just answer a question about a fact: it needs no check.",
+          ),
       }),
       outputSchema: z.object({
         mindId: z.string(),

@@ -169,7 +169,6 @@ describe("Accounts and keys: what each row is used for (#2835)", () => {
   const none = {
     providers,
     chatModel: null,
-    roles: null,
     checkDecision: null,
     transcriptionRoute: null,
     services: [],
@@ -177,25 +176,15 @@ describe("Accounts and keys: what each row is used for (#2835)", () => {
     rerank: null,
   };
 
-  test("one row per company, whatever it is used for: OpenAI's key answers, transcribes and searches", () => {
+  test("one row per company, whatever it is used for: OpenAI's key runs checks/edits/meetings, transcribes and searches", () => {
     const uses = accountUses({
       ...none,
       chatModel: { providerId: openai.id, modelId: "gpt-6-luna" },
-      roles: {
-        quickTasks: { providerId: openai.id, modelId: "gpt-6-luna" },
-        images: null,
-        callHelp: null,
-      },
       transcriptionRoute: "openai",
       services: [service("openai", "provider", openai.id)],
       embedding: embeddingOf("openai"),
     });
-    expect(uses.get(`provider:${openai.id}`)).toEqual([
-      "answers",
-      "quick",
-      "transcription",
-      "search",
-    ]);
+    expect(uses.get(`provider:${openai.id}`)).toEqual(["answers", "transcription", "search"]);
     expect(uses.has("search:openai")).toBe(false);
   });
 

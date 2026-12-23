@@ -5,17 +5,21 @@ import { isKnownKind } from "../../mindAccess";
 import { citationOf } from "../citationAttributes";
 import { citeTag } from "../citations";
 import { fittedNamedPage, namedNumbersIn, resolveReadBoundary } from "../namedNotePlaces";
+import { createNoteFreshnessWatch, createPreloadNoteState } from "../preloadNoteState";
 import { namedNote, settledOf } from "../proposals";
 import { AgentRefusedError, text, whole } from "../refusals";
+import { recordToolDisclosure } from "../toolDisclosure";
 import type { AccessStage4 } from "./base";
 import type { createCallFormat } from "./callFormat";
 import type { createCheckTargets } from "./checkTargets";
 import type { createCitationCore } from "./citationCore";
+import { SUMMARY_CHARS } from "./constants";
 import type { AgentAccess } from "./interface";
 import type { createNotePaging } from "./notePaging";
 import type { createNoteTold } from "./noteTold";
-import type { AgentProposeInput } from "./noteTypes";
+import type { AdmittedPairing, AgentProposeInput } from "./noteTypes";
 import type { createAccessScope } from "./scope";
+import { clip } from "./text";
 
 export function createNoteReadWrite(
   base: AccessStage4,
@@ -25,15 +29,126 @@ export function createNoteReadWrite(
   notePagingMod: ReturnType<typeof createNotePaging>,
   noteToldMod: ReturnType<typeof createNoteTold>,
   checkTargetsMod: ReturnType<typeof createCheckTargets>,
-): Pick<AgentAccess, "readMind" | "landReplyWriting"> & ThisType<AgentAccess> {
-  const { call, conversationFiles, deps, internalProposeInputs, t } = base;
+): Pick<
+  AgentAccess,
+  | "readMind"
+  | "landReplyWriting"
+  | "preloadNoteText"
+  | "deliverPreloadedNote"
+  | "settlePreloadedNote"
+> &
+  ThisType<AgentAccess> {
+  const {
+    call,
+    conversationFiles,
+    deps,
+    grant,
+    internalProposeInputs,
+    markSessionUnknown,
+    noteSessionRead,
+    pairingId,
+    t,
+  } = base;
   const { clipLabel, label } = callFormatMod;
   const { scopeOf } = scopeMod;
   const { mint } = citationCoreMod;
-  const { fittedPage, keptLine, namedPagingHost, namingOf, versionKey, wrote } = notePagingMod;
-  const { namedWords, reachesIn, told } = noteToldMod;
+  const { fittedPage, keptLine, namedPagingHost, namingOf, peekKeptLine, versionKey, wrote } =
+    notePagingMod;
+  const { namedWords, reachesIn, told, toldGiven } = noteToldMod;
   const { checkTargetInScope, libraryVersionOf } = checkTargetsMod;
+
+  const renderNamedNote = (pairing: AdmittedPairing, mindId: string, consumeKept = true) => {
+    const mind = checkTargetInScope(pairing, mindId);
+    const inScope = new Set(scopeOf(pairing, undefined));
+    const live = deps.liveDocuments();
+    const cited: string[] = [];
+    const own = wrote(pairing, mind.id);
+    const naming = namingOf(own, mind.id);
+    const { note, settled, doc } = deps.mindBlocks(mind.id, (blocks) => ({
+      note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
+      settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
+      doc: blocks.doc,
+    }));
+    const kept = consumeKept ? keptLine(mind.id) : peekKeptLine(mind.id);
+    return {
+      mind,
+      inScope,
+      live,
+      own,
+      cited,
+      note,
+      settled,
+      doc,
+      kept,
+      title: mind.title || mind.autoTitle || t("mind.untitled"),
+    };
+  };
+
+  const freshness = createNoteFreshnessWatch();
+  const preloadedNote = createPreloadNoteState({
+    pairingId,
+    clipSummary: (title) => clip(title, SUMMARY_CHARS),
+    canReadMind: () => !grant || grant.tools.includes("read_mind"),
+    pipeTableAt: namedPagingHost.pipeTableAt,
+    renderNamed: (mindId) => {
+      const pairing = deps.admit(pairingId);
+      const rendered = renderNamedNote(pairing, mindId, false);
+      freshness.track(
+        rendered.mind.id,
+        rendered.doc,
+        freshness.metaKey(
+          rendered.mind.id,
+          rendered.title,
+          rendered.own,
+          rendered.kept.kept,
+          rendered.inScope,
+          rendered.live,
+        ),
+      );
+      return {
+        mindId: rendered.mind.id,
+        title: rendered.title,
+        note: rendered.note,
+        settled: rendered.settled,
+        cited: rendered.cited,
+        ...rendered.kept,
+      };
+    },
+    isFresh: (mindId) =>
+      freshness.isFresh(
+        mindId,
+        () => {
+          const pairing = deps.admit(pairingId);
+          const mind = checkTargetInScope(pairing, mindId);
+          return freshness.metaKey(
+            mind.id,
+            mind.title || mind.autoTitle || t("mind.untitled"),
+            wrote(pairing, mind.id),
+            peekKeptLine(mind.id).kept,
+            new Set(scopeOf(pairing, undefined)),
+            deps.liveDocuments(),
+          );
+        },
+        () => deps.mindBlocks(mindId, (blocks) => blocks.doc),
+      ),
+    recordTold: (mindId, note, settled, readNumbers) =>
+      toldGiven(versionKey(deps.admit(pairingId), mindId), note, settled, readNumbers),
+    consumeKept: (mindId) =>
+      deps.typedInRemoved?.(mindId) ? () => deps.restoreTypedInRemoved?.(mindId) : null,
+    recordDisclosure: (documentIds) =>
+      recordToolDisclosure(
+        "read_mind",
+        { documentIds },
+        { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
+      ),
+    recordActivity: deps.record,
+    reportError: deps.reportError,
+  });
+
   return {
+    preloadNoteText: (mindId, focus) => preloadedNote.prepare(mindId, focus),
+    deliverPreloadedNote: (record, turnId) => preloadedNote.deliver(record, turnId),
+    settlePreloadedNote: (succeeded, turnId) => preloadedNote.settle(succeeded, turnId),
     readMind(input) {
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
       const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];
@@ -51,51 +166,44 @@ export function createNoteReadWrite(
         if (input?.from !== undefined && input?.offset !== undefined && offset > 0) {
           throw new AgentRefusedError("invalid", t("agents.mind.fromOrOffset"));
         }
-        const mind = checkTargetInScope(pairing, id);
-        const inScope = new Set(scopeOf(pairing, undefined));
-        const live = deps.liveDocuments();
-        const cited: string[] = [];
-        const own = wrote(pairing, mind.id);
-        // Read in a later chat, its words alone don't say that none of them is checked (#3432).
-        const left =
-          offset === 0 && input?.from === undefined && own && isKnownKind(mind.kind)
-            ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
-            : null;
-        const unchecked = left?.ok ? left.value.sentences.length : 0;
-        const next =
-          unchecked === 0
-            ? null
-            : t(unchecked === 1 ? "agents.read.unchecked.one" : "agents.read.unchecked", {
-                count: unchecked,
-              });
         if (input?.named === true) {
-          const naming = namingOf(own, mind.id);
-          const { note, settled } = deps.mindBlocks(mind.id, (blocks) => ({
-            note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
-            settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
-          }));
+          const rendered = renderNamedNote(pairing, id, false);
+          const { mind, inScope, own, cited, note, settled, kept } = rendered;
+          // Read in a later chat, its words alone don't say that none of them is checked (#3432).
+          const left =
+            offset === 0 && input?.from === undefined && own && isKnownKind(mind.kind)
+              ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
+              : null;
+          const unchecked = left?.ok ? left.value.sentences.length : 0;
+          const next =
+            unchecked === 0
+              ? null
+              : t(unchecked === 1 ? "agents.read.unchecked.one" : "agents.read.unchecked", {
+                  count: unchecked,
+                });
           const from = resolveReadBoundary(note, input.from, "from", t);
           const to = resolveReadBoundary(note, input.to, "to", t);
           const folder = deps.folders().find((each) => each.id === mind.folderId);
+          const page = fittedNamedPage(
+            namedPagingHost,
+            {
+              mindId: mind.id,
+              title: clipLabel(rendered.title),
+              folder: clipLabel(folder?.name ?? ""),
+              version: note.version,
+              next,
+            },
+            note,
+            {
+              offset,
+              hasOffset: input?.offset !== undefined,
+              from,
+              to,
+            },
+          );
           const result = {
-            ...fittedNamedPage(
-              namedPagingHost,
-              {
-                mindId: mind.id,
-                title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
-                folder: clipLabel(folder?.name ?? ""),
-                version: note.version,
-                next,
-              },
-              note,
-              {
-                offset,
-                hasOffset: input?.offset !== undefined,
-                from,
-                to,
-              },
-            ),
-            ...keptLine(mind.id),
+            ...page,
+            ...(kept.kept !== undefined ? keptLine(mind.id) : {}),
           };
           const wholeRead =
             from === undefined && to === undefined && offset === 0 && result.nextOffset === null;
@@ -109,6 +217,22 @@ export function createNoteReadWrite(
             documentIds: cited,
           };
         }
+        const mind = checkTargetInScope(pairing, id);
+        const inScope = new Set(scopeOf(pairing, undefined));
+        const live = deps.liveDocuments();
+        const cited: string[] = [];
+        const own = wrote(pairing, mind.id);
+        const left =
+          offset === 0 && input?.from === undefined && own && isKnownKind(mind.kind)
+            ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
+            : null;
+        const unchecked = left?.ok ? left.value.sentences.length : 0;
+        const next =
+          unchecked === 0
+            ? null
+            : t(unchecked === 1 ? "agents.read.unchecked.one" : "agents.read.unchecked", {
+                count: unchecked,
+              });
         const markdown = deps.mindMarkdown(mind.id, (attributes) => {
           const citation = withShownName(citationOf(attributes), live);
           // A Document deleted and added again is its Citations' source, as Export › Word names it.

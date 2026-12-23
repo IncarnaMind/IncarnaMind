@@ -18,7 +18,7 @@ import {
 import { createBackgroundQueue } from "../backgroundQueue";
 import { type CitedPages, createCitedPages } from "../citedPages";
 import { createDocuments } from "../documents";
-import { statIdentity } from "../documents/files";
+import { type OnlineOnlyCheck, statIdentity } from "../documents/files";
 import { READING_SPEED } from "../documents/readingSpeed";
 import { fsWatchFolder } from "../documents/watcher";
 import { createWebPages } from "../documents/web";
@@ -58,6 +58,10 @@ export function setupDocuments(ctx: Stage3) {
   // Background work (the watch's checks, saving cited pages): one job at a time, giving way to
   // Answers.
   const background = createBackgroundQueue({ reportError: (error) => console.error(error) });
+  const onlineOnly: OnlineOnlyCheck = {
+    detectDataless: adapters.linkedFolders?.detectDatalessFiles ?? platform === "darwin",
+    isCloudPlaceholder: adapters.linkedFolders?.isCloudPlaceholder,
+  };
   let documents: ReturnType<typeof createDocuments>;
   let citedPages: CitedPages;
   let annotations: ReturnType<typeof createAnnotations>;
@@ -95,6 +99,7 @@ export function setupDocuments(ctx: Stage3) {
         for (const document of moved) late.fileInBoundFolder(document.id);
         events.emit("documents.moved", moved);
       },
+      emitVaultsChanged: (notes) => events.emit("documents.moved", notes),
       emitRemoved: (ids) => {
         events.emit("documents.removed", ids);
         batches.changed(ids);
@@ -125,6 +130,7 @@ export function setupDocuments(ctx: Stage3) {
         ),
       // There is something to search now: the built-in reranking model downloads, if it reranks.
       onReady: () => late.prepareRerank(),
+      onRebuildProgress: () => late.rebuildMayHaveProgressed(),
       // Citations live in Minds, anywhere: in Answers, or copied into Notes; and in
       // conversations. Features other than Citations retain what they need too.
       citedUnits: (documentIds) => {
@@ -147,11 +153,12 @@ export function setupDocuments(ctx: Stage3) {
         },
       }),
       linkedFolders: {
+        ...onlineOnly,
         watch:
-          adapters.linkedFolders?.watch ?? fsWatchFolder(adapters.linkedFolders?.settleMs ?? 300),
+          adapters.linkedFolders?.watch ??
+          fsWatchFolder(adapters.linkedFolders?.settleMs ?? 300, { onlineOnly }),
         stat: adapters.linkedFolders?.stat ?? statIdentity,
         retryMs: adapters.linkedFolders?.retryMs ?? 30_000,
-        detectDataless: adapters.linkedFolders?.detectDatalessFiles ?? platform === "darwin",
       },
     });
     citedPages = createCitedPages({
@@ -250,7 +257,7 @@ export function setupDocuments(ctx: Stage3) {
     reportError: (error) => console.error("A web page's picture or look couldn't be kept:", error),
     ...adapters.webPages,
   });
-  webPages.dropPurged().catch((error: unknown) => console.error(error));
+  ctx.startupWork.track(webPages.dropPurged().catch((error: unknown) => console.error(error)));
   // A Citation was made, in an Answer (in a Mind or a conversation) or with a suggestion the
   // User accepted: its page is saved in the background.
   events.on("answer.finished", (finished) => citedPages.citationsMade(finished.citations));

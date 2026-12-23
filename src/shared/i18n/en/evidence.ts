@@ -18,6 +18,8 @@ export const messages = {
   "evidence.excluded.ownNote": "Also in “{name}”, your own snapshot of this note: not counted",
   "evidence.excluded.sameText":
     "Also in “{name}”, which holds nearly all of the checked document’s text: not counted",
+  "evidence.excluded.sharedText":
+    "Also in “{name}”, which you checked and which shares much of this text: not counted",
   "evidence.leaveOut": "Don’t count as evidence",
   "evidence.leaveOutMany": "Don’t count {count} Documents as evidence",
   "evidence.leftOut": "“{name}” no longer counts as evidence",

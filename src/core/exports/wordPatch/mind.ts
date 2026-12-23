@@ -10,11 +10,14 @@ import * as Y from "yjs";
 import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
 import { withoutInertBrackets } from "../../../shared/inertBrackets";
 import { markValueOf } from "../../../shared/markKeys";
-import { isNumberingScheme, itemLevel, type NumberingScheme } from "../../../shared/numbering";
 import { readTextColor, readTextFont, readTextSize } from "../../../shared/paragraphFormat";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { readWordAtom } from "../../../shared/wordFiles";
 import { marksOfRun } from "../../answers/blocks";
+import { type ListPlace, listPlaceOf } from "./lists";
+
+export type { ListPlace };
+
 import {
   ANSWER_BLOCK,
   COMMENT_MARK,
@@ -219,29 +222,6 @@ export function mindJson(
   return node;
 }
 
-/** A list a counterpart is an item of: the Mind's list node, whether it is numbered, and how deep. */
-export interface ListPlace {
-  list: NodeJSON;
-  ordered: boolean;
-  depth: number;
-  /**
-   * The level of its scheme its items draw: the level the outermost numbered list it is in starts
-   * at, one more for each numbered list between. It is its depth, unless its numbering starts
-   * again under an unnumbered list (#1419).
-   */
-  level: number;
-  /** A numbered list's scheme, and the outermost numbered list it is in, whose numbering it shares. */
-  numbered: { scheme: NumberingScheme; outer: NodeJSON } | null;
-  /** How many lists it is in, 0 for an outermost one. */
-  nesting: number;
-  /**
-   * The level its outermost list says it starts at, 0 included, or null when it says none: a
-   * Note imported before lists kept their level (#1419) has none, though its file's list may
-   * start deeper.
-   */
-  startLevel: number | null;
-}
-
 /** What a counterpart is, as the export writes it. */
 export type CounterpartKind = "paragraph" | "table" | "kept" | "other";
 
@@ -305,28 +285,7 @@ function collect(
       pending: { ...within.pending, ...nodePendings(node, within.review) },
     };
     if (LISTS.has(node.type)) {
-      const ordered = node.type === "orderedList";
-      const raw = node.attrs?.startLevel;
-      const named = raw === null || raw === undefined || raw === "" ? Number.NaN : Number(raw);
-      const startLevel = itemLevel(0, named || 0);
-      // Where its items sit in the file, which an outermost list that starts deeper does at its level.
-      const depth = list ? Math.min(list.depth + 1, 8) : startLevel;
-      const outer = ordered && list?.numbered ? list.numbered : null;
-      const scheme = node.attrs?.numbering;
-      const place: ListPlace = {
-        list: node,
-        ordered,
-        depth,
-        // The scheme's level its items draw: on in the numbered list it is nested in, else at its start.
-        level: ordered && list?.numbered ? Math.min(list.level + 1, 8) : startLevel,
-        numbered:
-          outer ??
-          (ordered
-            ? { scheme: isNumberingScheme(scheme) ? scheme : "default", outer: node }
-            : null),
-        nesting: list ? list.nesting + 1 : 0,
-        startLevel: list ? list.startLevel : Number.isInteger(named) ? startLevel : null,
-      };
+      const place = listPlaceOf(node, list);
       for (const item of node.content ?? []) {
         const itemWithin: Within = {
           ...inner,
@@ -368,7 +327,7 @@ function collect(
       into.push({
         node,
         kind,
-        key: kind === "other" ? null : key,
+        key: kind === "other" && node.type !== "blockMath" ? null : key,
         list,
         inListText: inListText && node.type === "paragraph",
         pending: inner.pending,

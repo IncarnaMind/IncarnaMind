@@ -1,4 +1,4 @@
-import { chmod, readFile, realpath, writeFile } from "node:fs/promises";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
@@ -39,6 +39,7 @@ import {
   toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 /*
  * The Note's conversation in its two places (#3677): upward inside the input's box at the Note's
@@ -57,11 +58,7 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
@@ -70,7 +67,7 @@ test.afterEach(async () => {
 const nextRun = (mode: string) => writeFile(join(bin, "mode"), mode);
 /** A Claude Code put in place of the one before, as an update or a downgrade does. */
 const replaceClaude = async () => {
-  const command = join(bin, "claude");
+  const command = programAt(bin, "claude");
   await writeFile(command, await readFile(command, "utf8"));
 };
 /** Each start of the stand-in so far: "--version", "auth status", "run", "run --model haiku". */
@@ -157,7 +154,7 @@ const P3 = "The harbour plan adds a second ramp in 2027.";
 test("the Note's conversation opens upward in its input's box and moves to the window's column at the left and back, keeping a run and the words typed; the Check button stands with the Note's own controls", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -321,7 +318,7 @@ test("the Note's conversation opens upward in its input's box and moves to the w
 test("the model in the box comes with the first request's run, and the one chosen is the one the next request runs on", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -406,7 +403,7 @@ test("the model in the box comes with the first request's run, and the one chose
 test("a Chinese IME composition open as the conversation moves ends in its new place, its letters never left behind", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -466,7 +463,7 @@ test("a Chinese IME composition open as the conversation moves ends in its new p
 const launched = () =>
   launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
 
@@ -646,7 +643,7 @@ test("a request that can't start says why where the User typed, whole, with the 
     await ended(window, mindId, before);
     const last = secondColumn.getByTestId("note-column-turn").last();
     await expect(last.getByTestId("note-ask-problem")).toContainText(
-      "Claude Code may only read. Let it propose changes?",
+      "Claude Code may only read. Let it write and edit notes?",
     );
     await expect(last.getByTestId("note-ask-allow")).toHaveText("Allow");
     before = (await outcomesOf(window, mindId)).length;

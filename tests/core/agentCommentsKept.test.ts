@@ -158,7 +158,7 @@ describe("comments on words the person's AI rewrites (#328)", () => {
     const applied = { price: "32 pounds a night", walk: WALK_AGAIN };
     expect(commentedWords(client)).toEqual(applied);
 
-    const result = await core.exportMind(mind.id, { format: "docx" });
+    const result = await core.exportMind(mind.id, { format: "docx", includeMyComments: true });
     // Nothing it couldn't keep: no comment left out as on text deleted.
     expect(result.word).toBeNull();
     expect(result.myComments).toBe(2);

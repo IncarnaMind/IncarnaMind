@@ -1,4 +1,11 @@
-import { type CSSProperties, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { CheckMarkIcon, ClaimMarkIcon, NotYetCitedIcon, StopLineIcon } from "../components/icons";
 import { useT } from "../i18n";
 import type { NoteStateMark } from "../noteState";
@@ -55,6 +62,35 @@ function useHeldWidth(room: RefObject<HTMLElement | null>, held: boolean): numbe
   return width;
 }
 
+/** A run's end draws its words in a few steps; the last of them is what is said. */
+const SAID_AFTER_MS = 500;
+
+/** What a run ended in, once, for a screen reader: the button's own words change in silence. */
+function CheckEnded({ view }: { view: CheckButtonView }) {
+  const running = view.kind === "checking";
+  const { words, title } = view;
+  const result = title.startsWith(words) ? title : `${words} · ${title}`;
+  const waiting = useRef(false);
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    if (running) {
+      waiting.current = true;
+      setSaid("");
+    }
+    if (running || !waiting.current) return;
+    const timer = window.setTimeout(() => {
+      waiting.current = false;
+      setSaid(result);
+    }, SAID_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [running, result]);
+  return (
+    <span role="status" data-testid="note-check-said" className="sr-only">
+      {said}
+    </span>
+  );
+}
+
 /**
  * The Note's Check (#3794): the word Check and the sentences not checked yet, dark while they
  * wait, which checks in one press; while it runs, how far it has got, with Stop; then what the
@@ -62,6 +98,7 @@ function useHeldWidth(room: RefObject<HTMLElement | null>, held: boolean): numbe
  * drawn by nothing, for the row's fit to count before a run begins (#3765).
  */
 export function CheckButton({
+  of,
   view,
   open,
   onPress,
@@ -69,6 +106,8 @@ export function CheckButton({
   place,
   pill,
 }: {
+  /** What it checks, where one button goes on to another file: only its own run's end is said. */
+  of?: string;
   view: CheckButtonView;
   open: boolean;
   onPress(from: HTMLElement): void;
@@ -80,7 +119,7 @@ export function CheckButton({
   const t = useT();
   const room = useRef<HTMLSpanElement>(null);
   const held = useHeldWidth(room, view.fresh);
-  const opensCard = view.kind !== "check" && !view.disabled;
+  const opensCard = view.kind !== "check" && view.kind !== "unavailable" && !view.disabled;
   return (
     <span
       ref={room}
@@ -114,6 +153,7 @@ export function CheckButton({
           </span>
         )}
       </button>
+      <CheckEnded key={of} view={view} />
       {onStop && (
         <button
           type="button"

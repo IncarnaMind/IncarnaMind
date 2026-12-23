@@ -1,7 +1,9 @@
 import type { PartVerdictWord } from "../../../shared/claimReason";
 import type { OutsideCheck } from "../../answers/checks/mindCheck";
-import type { ReferenceAsked } from "../../answers/checks/referenceEntries";
+import type { ReferenceAsked, ReferenceQuestions } from "../../answers/checks/referenceEntries";
+import type { SumGap } from "../../answers/checks/tableTotals";
 import type { ClaimChange } from "../../api";
+import type { CheckRecord } from "../../checkRecord";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
 import type { RulesDeliveryOutcome } from "../checkRulesPaging";
 import type { JudgingRules } from "../ownCheck";
@@ -9,6 +11,9 @@ import type { ReportCiteInput } from "../reportCheckInputs";
 import type { ChangedCite } from "../reportMovedFiles";
 import type { SheetFramingInput, SheetFramingPlan } from "../sheetParts";
 import type { AgentPassage } from "./readTypes";
+
+export type AgentCheckRecord = Pick<CheckRecord, "models" | "sentences"> &
+  Partial<Pick<CheckRecord, "notChecked" | "unlisted">>;
 
 export interface AgentCheckMindInput {
   /** A Note the agent wrote with `create_mind`. */
@@ -22,6 +27,8 @@ export interface AgentCheckYourselfInput extends AgentCheckMindInput {
   sheetsFrom?: number;
   /** Optional task id when reading remaining sheet parts with `sheetsFrom` (#3974). */
   task?: string;
+  /** Sentence texts copied from the Note when the User asked about specific sentences (#4036). */
+  only?: string[];
 }
 
 /** One part of a multi-part checked claim, strictly inside the agent's reach. */
@@ -44,6 +51,7 @@ export interface AgentCheckedClaim {
     | "overstated"
     | "partly-supported"
     | "units-may-differ"
+    | "doesnt-add-up"
     | "contradicted"
     | "not-found"
     | "not-checked"
@@ -66,18 +74,18 @@ export interface AgentCheckedClaim {
   parts?: AgentCheckedClaimPart[];
 }
 
-/** How many of a Note's sentences its page counts in each result. */
+/** How many of a Note's sentences its page counts in each non-empty result row (#4138). */
 export interface AgentCheckCounts {
-  /** How many sentences the Note's page counts as supported. */
-  supported: number;
-  /** How many need a look: unsupported, contradicted, or a quote not found. */
-  needLook: number;
-  /** How many weren't checked: no verdict, or one the User's wider check made on Documents this agent can't read. */
-  notChecked: number;
-  /** How many are supported by a Passage no Citation of theirs holds yet: the page's "can be cited". */
-  canBeCited: number;
-  /** How many sentences the check found to be the writer's own view (#3322): none needs a look. */
-  ownViews: number;
+  /** Supported by the Passage it cites; omitted when 0. */
+  supported?: number;
+  /** Need a look: unsupported, contradicted, or a quote not found; omitted when 0. */
+  needLook?: number;
+  /** Weren't checked: no verdict, or one on Documents this agent can't read; omitted when 0. */
+  notChecked?: number;
+  /** Supported by a Passage, with no Citation yet: the page's "can be cited"; omitted when 0. */
+  canBeCited?: number;
+  /** Writer's own views (#3322): none needs a look; omitted when 0. */
+  ownViews?: number;
 }
 
 /** A Note's results, counted as its page counts them. */
@@ -102,10 +110,11 @@ export interface AgentMindCheck extends AgentCheckedNote {
   message?: string;
 }
 
-/** Deduplicated structural frame shared by sentences in a check response (#3973). */
+/** Deduplicated structural frame shared by sentences in a check response (#3973, #4873). */
 export interface AgentCheckFrame {
   id: number;
   heading?: string;
+  opening?: string;
   above?: string;
   table?: string;
   headers?: string;
@@ -122,6 +131,7 @@ export interface AgentCheckSentence {
   row?: string;
   column?: string;
   rowText?: string;
+  sums?: SumGap[];
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
   passages?: string[];
   /** The [cite:…] of each quote it cites, as `report_check` takes it. */
@@ -186,6 +196,10 @@ export interface AgentReportInput {
     replaced?: ReportCiteInput[];
     /** The change that makes the sentence state what its quotes say (#3715). */
     change?: ClaimChange;
+    /** True when the sentence cannot be read without its frame's `opening` lines (#4873). */
+    opening?: boolean;
+    /** Of its `sums`, the ones whose total should be the plain sum of their rows (#2994). */
+    doesntAddUp?: number[];
   }[];
   /**
    * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on
@@ -258,15 +272,11 @@ export interface CheckEnd {
   toLookMore?: number;
 }
 
-interface NoteCheckSummary extends Omit<CheckEnd, "counts"> {
-  counts: Omit<AgentCheckCounts, "canBeCited">;
-}
-
 export type AgentThisNoteCheck =
   | { status: "running"; progress?: { done: number; total: number } }
   | { status: "unavailable"; message: string }
-  | ({ status: "checked" } & NoteCheckSummary)
-  | ({ status: "failed" | "stopped"; message: string } & Partial<NoteCheckSummary>);
+  | ({ status: "checked" } & CheckEnd)
+  | ({ status: "failed" | "stopped"; message: string } & Partial<CheckEnd>);
 
 /** Sentences drawn from a shared check, with the workbook sheets this connection is still to be given (#3974). */
 export interface DrawnTask {
@@ -390,6 +400,8 @@ export interface DirectCheck {
   began: number;
   /** When each of its tasks was last given, in `CheckRuns.order`. */
   givenAt: Map<string, number>;
+  /** Reference-list Blocks asked about on this check's pages (#4244). */
+  references?: ReferenceQuestions;
   /**
    * The checks of this Note by this AI that came before it, the latest first, so a report of one
    * heard late is still known as its own (#3948); past `DIRECT_CHECKS_BEFORE`, its report is

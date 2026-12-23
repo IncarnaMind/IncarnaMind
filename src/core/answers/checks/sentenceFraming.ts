@@ -1,0 +1,164 @@
+import type * as Y from "yjs";
+import type { JudgedWith } from "../../api";
+import {
+  type SectionsRead,
+  type SentenceFrame,
+  sectionsRead,
+  sentenceContext,
+  type TableLayout,
+} from "./figureOccurrences";
+import type { LineContext } from "./lineContext";
+
+/** Two-part framing digests of one sentence (`frame` + optional `opening`, plus legacy `framing`, #4873). */
+export interface SentenceFramingParts {
+  readonly legacy: string;
+  readonly frame: string;
+  readonly opening: string;
+  readonly scopes: readonly string[];
+}
+
+interface FramingRead {
+  layouts: Map<Y.XmlElement, TableLayout>;
+  sections: SectionsRead;
+  digests: Map<string, string>;
+}
+
+/** Builds the cached two-part framing reader for one Note (#3986, #4873). */
+export function createFramingPartsReader(
+  title: string,
+  titlePart: string,
+  fingerprint: (input: { claim: string; context: string }) => string,
+): (element: Y.XmlElement) => SentenceFramingParts {
+  const read: FramingRead = { layouts: new Map(), sections: sectionsRead(), digests: new Map() };
+  const known = new Map<Y.XmlElement, SentenceFramingParts>();
+  const digest = (claim: string, context: string): string => {
+    const key = `${claim}\u0000${context}`;
+    let hit = read.digests.get(key);
+    if (hit === undefined) {
+      hit = fingerprint({ claim, context });
+      read.digests.set(key, hit);
+    }
+    return hit;
+  };
+  return (element) => {
+    let parts = known.get(element);
+    if (parts !== undefined) return parts;
+    const {
+      frame = {},
+      openingScopes = [],
+      mergedAbove = "",
+      row = "",
+      column = "",
+    } = sentenceContext(element, read.layouts, true, title, read.sections);
+    const legacyCtx = JSON.stringify([
+      titlePart,
+      frame.heading ?? "",
+      mergedAbove,
+      frame.table ?? "",
+      frame.headers ?? "",
+      frame.rowLine ?? "",
+      row,
+      column,
+    ]).normalize("NFC");
+    const frameCtx = JSON.stringify([
+      titlePart,
+      frame.heading ?? "",
+      frame.above ?? "",
+      frame.table ?? "",
+      frame.headers ?? "",
+      frame.rowLine ?? "",
+      row,
+      column,
+    ]).normalize("NFC");
+    parts = {
+      legacy: digest("framing:v1", legacyCtx),
+      frame: digest("framing:v2", frameCtx),
+      opening: digest("opening:v1", (frame.opening ?? "").normalize("NFC")),
+      scopes: openingScopes,
+    };
+    known.set(element, parts);
+    return parts;
+  };
+}
+
+/** Computes only the framing kinds recorded on `recorded` (`framing`, `frame`, `opening`) for `element`. */
+export function framingNowFor(
+  recorded: JudgedWith | undefined,
+  element: Y.XmlElement,
+  reader: (element: Y.XmlElement) => SentenceFramingParts,
+): JudgedWith {
+  if (
+    !recorded ||
+    (recorded.framing === undefined &&
+      recorded.frame === undefined &&
+      recorded.opening === undefined)
+  ) {
+    return {};
+  }
+  const parts = reader(element);
+  return {
+    ...(recorded.framing !== undefined && { framing: parts.legacy }),
+    ...(recorded.frame !== undefined && { frame: parts.frame }),
+    ...(recorded.opening !== undefined && { opening: parts.opening }),
+  };
+}
+
+export const frameKeyOf = (frame: SentenceFrame | undefined): string =>
+  frame
+    ? JSON.stringify([
+        frame.heading ?? "",
+        frame.opening ?? "",
+        frame.above ?? "",
+        frame.table ?? "",
+        frame.headers ?? "",
+        frame.rowLine ?? "",
+      ])
+    : "";
+
+export const contextKeyOf = (ctx: LineContext): string => {
+  const structural = ctx.frame
+    ? JSON.stringify([
+        ctx.frame.heading ?? "",
+        ctx.frame.above ?? "",
+        ctx.frame.table ?? "",
+        ctx.frame.headers ?? "",
+        ctx.frame.rowLine ?? "",
+      ])
+    : "";
+  const opening = ctx.frame?.opening ?? "";
+  const hasStructural =
+    structural !== "" ||
+    ctx.cell !== undefined ||
+    ctx.row !== undefined ||
+    ctx.column !== undefined ||
+    ctx.sums?.gaps !== undefined;
+  if (!hasStructural && opening === "") return "";
+  const structuralKey = hasStructural
+    ? JSON.stringify([
+        structural,
+        ctx.cell ?? "",
+        ctx.row ?? "",
+        ctx.column ?? "",
+        ...(ctx.sums?.gaps ?? []),
+      ])
+    : "";
+  return JSON.stringify([structuralKey, opening]);
+};
+
+export function splitContextKey(key: string): { structural: string; opening: string } {
+  if (key === "") return { structural: "", opening: "" };
+  try {
+    const parsed: unknown = JSON.parse(key);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === "string" &&
+      typeof parsed[1] === "string"
+    ) {
+      return { structural: parsed[0], opening: parsed[1] };
+    }
+  } catch {
+    // Legacy single-string key.
+  }
+  return { structural: key, opening: "" };
+}

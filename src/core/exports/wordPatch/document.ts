@@ -58,20 +58,23 @@ import {
   startOf,
 } from "../packagePatch/text";
 import { changedElement, formatChanges } from "../paragraphFormat";
+import type { Authorship, Piece } from "../passages";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
-import {
-  type Authorship,
-  type Piece,
-  type Review,
-  type Tracking,
-  trackBlocks,
-} from "../wordReview";
+import { type Review, type Tracking, trackBlocks } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
-import { type Counterpart, counterpartsOf, type ListPlace } from "./mind";
+import { placeAfter, withoutEmptyControls } from "./controls";
+import { type ListPlace, sameList, sameNumbering } from "./lists";
+import { baseBlockMathTokens, MathCatalog } from "./math";
+import { type Counterpart, counterpartsOf } from "./mind";
+import { bookmarkParagraph } from "./toc";
+
+export { bookmarkParagraph };
+
 import {
   alignTokens,
   asCharacters,
   baseTokens,
+  failedOn,
   keptKindOf,
   lineBreak,
   type ParagraphContext,
@@ -183,75 +186,6 @@ const CELL_ORDER = [
 
 const isTable = (element: XmlElement | null | undefined) => element?.name === "w:tbl";
 
-/** The next `<w:pPr>` opening tag, not a `<w:pPrChange>` inside one. */
-function nextParagraphProperties(xml: string, from: number): number {
-  let at = from;
-  while (at < xml.length) {
-    const found = xml.indexOf("<w:pPr", at);
-    if (found === -1) return -1;
-    const next = xml[found + 6];
-    if (
-      next === ">" ||
-      next === "/" ||
-      next === " " ||
-      next === "\n" ||
-      next === "\t" ||
-      next === "\r"
-    )
-      return found;
-    at = found + 6;
-  }
-  return -1;
-}
-
-/** Whether the tag starting at `at` closes itself, as an empty element can. */
-function closesItself(xml: string, at: number): boolean {
-  const end = xml.indexOf(">", at);
-  return end !== -1 && xml[end - 1] === "/";
-}
-
-/**
- * Writes a bookmark into a paragraph after its properties, so Word's schema
- * order holds even when a tracked formatting change nests another `pPr`
- * inside them. A bookmark taken for the paragraph's only content, before
- * its properties, is invalid and breaks the file.
- */
-export function bookmarkParagraph(xml: string, bookmark: { id: number; name: string }): string {
-  const open = xml.indexOf(">") + 1;
-  const close = xml.lastIndexOf("</w:p>");
-  if (open <= 0 || close === -1) return xml;
-  let insertAt = open;
-  const exact = xml.startsWith("<w:pPr", open) && /[\s>/]/.test(xml[open + 6] ?? "");
-  if (exact && closesItself(xml, open)) {
-    insertAt = xml.indexOf(">", open) + 1;
-  } else if (exact) {
-    const tagEnd = xml.indexOf(">", open) + 1;
-    let depth = 1;
-    let at = tagEnd;
-    while (at < xml.length) {
-      const nextOpen = nextParagraphProperties(xml, at);
-      const nextClose = xml.indexOf("</w:pPr>", at);
-      if (nextClose === -1) break;
-      if (nextOpen !== -1 && nextOpen < nextClose) {
-        if (closesItself(xml, nextOpen)) {
-          at = xml.indexOf(">", nextOpen) + 1;
-          continue;
-        }
-        depth++;
-        at = nextOpen + 6;
-      } else {
-        at = nextClose + 8;
-        depth--;
-        if (depth === 0) {
-          insertAt = at;
-          break;
-        }
-      }
-    }
-  }
-  return `${xml.slice(0, insertAt)}<w:bookmarkStart w:id="${bookmark.id}" w:name="${bookmark.name}"/>${xml.slice(insertAt, close)}<w:bookmarkEnd w:id="${bookmark.id}"/>${xml.slice(close)}`;
-}
-
 export class DocumentPatch {
   private readonly text: string;
   private readonly parents: Map<XmlElement, XmlElement>;
@@ -275,6 +209,7 @@ export class DocumentPatch {
   private readonly forced = new Set<XmlElement>();
   /** New paragraphs' characters that Enter carried out of an imported paragraph (`carry`). */
   private readonly carried = new Map<Counterpart, (Token | null)[]>();
+  private readonly math: MathCatalog;
 
   constructor(private readonly input: DocumentPatchInput) {
     const { base } = input;
@@ -331,6 +266,7 @@ export class DocumentPatch {
       for (let at: XmlElement | undefined = element; at; at = this.parents.get(at))
         this.forced.add(at);
     }
+    this.math = new MathCatalog(this.text, this.parents, base, this.based, this.order);
     const { writer, styles } = input;
     this.context = {
       text: this.text,
@@ -347,6 +283,7 @@ export class DocumentPatch {
       ids: input.ids,
       review: input.review,
       removedHere: (source) => !input.plan.writtenElsewhere(source),
+      mathOrigin: (latex) => this.math.inlineOrigin(latex),
       lookCurrent: input.lookCurrent,
     };
   }
@@ -357,12 +294,13 @@ export class DocumentPatch {
     if (!based || counterpart.kind !== "paragraph") return;
     const tokens = this.input.tokensOf(counterpart.node);
     const sentence =
-      this.input.review.choices.commentFailedChecks && tokens.some((token) => token.sentence);
+      this.input.review.choices.commentFailedChecks &&
+      tokens.some((token) => failedOn(token).length > 0);
     // A comment made here needs the paragraph written again, to hold its range (#328).
     const comment = tokens.some((token) =>
       token.marks.comments.some((id) => this.input.review.renewsComment(id)),
     );
-    if (!sentence && !comment) return;
+    if (!sentence && !comment && !this.input.bookmarkOf(counterpart.node)) return;
     for (let at: XmlElement | undefined = based.element; at; at = this.parents.get(at))
       this.forced.add(at);
   }
@@ -461,7 +399,7 @@ export class DocumentPatch {
    */
   private *pieces(counterparts: readonly Counterpart[]): Generator<Piece> {
     for (const counterpart of counterparts) {
-      if (counterpart.pending.inserted) continue;
+      if (counterpart.pending.inserted && !isWordChange(counterpart.pending.inserted)) continue;
       const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
       if (counterpart.kind === "paragraph") {
         // A new comment makes an unchanged paragraph be written again, for its range (#328):
@@ -490,7 +428,7 @@ export class DocumentPatch {
           yield {
             key: token,
             authorship,
-            sentence: token.sentence,
+            sentences: failedOn(token),
             ...(token.marks.comments.length > 0 && { comments: [...token.marks.comments] }),
           };
         }
@@ -503,7 +441,10 @@ export class DocumentPatch {
           for (const cell of row.content ?? [])
             yield* this.pieces(this.currentOf(cell.content ?? []));
         }
-      } else if (counterpart.kind === "kept") {
+      } else if (
+        counterpart.kind === "kept" ||
+        (based && !this.input.edited(counterpart.node) && !this.forced.has(based.element))
+      ) {
         yield { key: counterpart.node, authorship: "own" };
       } else {
         yield* piecesOf(this.input.blocksOf(counterpart.node));
@@ -549,11 +490,14 @@ export class DocumentPatch {
     const tokens = this.input.tokensOf(counterpart.node).flatMap((token): Token[] => {
       const { node } = token;
       if (token.kind !== "atom" || !token.source || !node) return [token];
-      if (plan.writes(token.source, node, keptKindOf(node))) return [token];
+      if (plan.writes(token.source, node, keptKindOf(node))) {
+        const mathKey = this.math.keyForAtom(token.source);
+        return [mathKey !== undefined ? { ...token, key: mathKey } : token];
+      }
       if (token.inline) {
         // A note kept as is is a new footnote with only its text, so it is said, as a copy is.
         if (node.type === WORD_ATOM_NODE) plan.copied(node);
-        return [special(token.inline)];
+        return [{ ...special(token.inline), ...(token.noted && { noted: token.noted }) }];
       }
       if (!plan.isForeign(node) && !plan.written(token.source)) return [];
       plan.copied(node);
@@ -686,7 +630,7 @@ export class DocumentPatch {
             this.referenceAround(spec.current, index),
           ),
         );
-        if (inElement(based.element)) anchor = endOf(based.element);
+        if (inElement(based.element)) anchor = placeAfter(based.element, element, this.parents);
       } else {
         const xml = this.counterpartXml(counterpart, scope, () =>
           this.referenceAround(spec.current, index),
@@ -721,7 +665,7 @@ export class DocumentPatch {
         splices.push(appendInside(this.text, cell, "<w:p/>"));
       }
     }
-    return splices;
+    return withoutEmptyControls(element, splices, this.input);
   }
 
   /**
@@ -810,7 +754,25 @@ export class DocumentPatch {
         ),
       );
     }
-    return [];
+    if (
+      !this.input.edited(counterpart.node) &&
+      !this.forced.has(element) &&
+      !hasPending(counterpart)
+    )
+      return [];
+    const xml =
+      counterpart.node.type === "blockMath" && this.input.edited(counterpart.node)
+        ? this.math.writeBlock(
+            counterpart,
+            based,
+            scopeOf(element, this.parents),
+            true,
+            this.input.review,
+            this.input.ids,
+            (chunk, sc) => this.newXml(chunk, sc),
+          )
+        : this.untrackedXml(counterpart, scopeOf(element, this.parents), references);
+    return replace(this.tracked(xml, counterpart, false));
   }
 
   /** A counterpart's XML, written where it wasn't before. */
@@ -851,6 +813,25 @@ export class DocumentPatch {
         return moved(based.element);
       if (atom.source) this.input.plan.copied(counterpart.node);
       return this.newXml(this.input.writer.render(textBlocks(counterpart.node)), scope);
+    }
+    if (based && !this.input.edited(counterpart.node) && !this.forced.has(based.element))
+      return moved(based.element);
+    if (counterpart.node.type === "blockMath") {
+      if (based) {
+        return this.math.writeBlock(
+          counterpart,
+          based,
+          scope,
+          false,
+          this.input.review,
+          this.input.ids,
+          (chunk, sc) => this.newXml(chunk, sc),
+        );
+      }
+      const latex =
+        typeof counterpart.node.attrs?.latex === "string" ? counterpart.node.attrs.latex : "";
+      const duplicated = this.math.blockDuplicate(latex, scope);
+      if (duplicated !== null) return duplicated;
     }
     // What changes still waiting do to it as a whole is the counterpart's, tracked once.
     const blocks = this.input
@@ -961,6 +942,7 @@ export class DocumentPatch {
 
   /** A paragraph's text as imported, with someone's changes to it in the file. */
   private baseTokensOf(based: Based): Token[] {
+    if (based.counterpart.node.type === "blockMath") return baseBlockMathTokens(based);
     return withWordChanges(
       baseTokens(based.counterpart.node.content ?? [], this.input.base.origins, this.baseReading),
       based.counterpart.pending,
@@ -1102,6 +1084,13 @@ export class DocumentPatch {
     if (known !== undefined) return known;
     const own = this.imported(list);
     if (own) {
+      if (list.numbered && !this.input.target.hasLevel(own.numId, own.level)) {
+        const nested = list.numbered.outer !== list.list;
+        const start = this.input.firstNumberOf(list.list, nested);
+        const numId = this.input.target.restart(own.numId, list.numbered.scheme, own.level, start);
+        this.lists.set(list.list, numId);
+        return numId;
+      }
       this.lists.set(list.list, own.numId);
       return own.numId;
     }
@@ -1123,6 +1112,7 @@ export class DocumentPatch {
       list.depth,
       start,
       list.level,
+      list.numbered?.custom,
     );
     this.lists.set(list.list, numId);
     if (outerNode) this.lists.set(outerNode, numId);
@@ -1149,7 +1139,12 @@ export class DocumentPatch {
   private imported(place: ListPlace): { numId: number; level: number } | null {
     for (const item of this.listItems.get(place.list) ?? []) {
       const based = item.key ? this.based.get(item.key) : undefined;
-      if (!based?.counterpart.list || based.counterpart.list.ordered !== place.ordered) continue;
+      if (
+        !based?.counterpart.list ||
+        based.counterpart.list.ordered !== place.ordered ||
+        !sameNumbering(place, based.counterpart.list)
+      )
+        continue;
       const numId = this.input.listOf(based.element)?.numId;
       if (numId !== undefined)
         return { numId: Number(numId), level: this.importedLevel(based, place) ?? place.depth };
@@ -1662,14 +1657,6 @@ function resolvedMark(pPr: string, was: Pendings, now: Pendings): string {
  * level. A list that names no start level, as in a Note imported before lists kept theirs, starts
  * where the file's does.
  */
-const sameList = (now: ListPlace | null, was: ListPlace | null): boolean =>
-  (now === null && was === null) ||
-  (now !== null &&
-    was !== null &&
-    now.ordered === was.ordered &&
-    now.nesting === was.nesting &&
-    (now.startLevel === null || now.startLevel === (was.startLevel ?? 0)));
-
 const isHeaderRow = (row: NodeJSON) =>
   (row.content ?? []).length > 0 &&
   (row.content ?? []).every((cell) => cell.type === "tableHeader");

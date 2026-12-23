@@ -1,3 +1,4 @@
+import { writeAppRecordLines } from "../../shared/appRecordLines";
 import { readableQuoteText } from "../../shared/readableQuote";
 import { createAiUseStatement } from "../aiUseStatement";
 import { recheckCitation, sharedQuoteLooks } from "../answers/citations";
@@ -100,7 +101,11 @@ export function setupCheckHelpers(ctx: Stage11) {
     keptCitationTexts: () => documents.keptCitationTexts(),
     language: () => settings.get().language,
     createMind: makeMind,
-    write: (mindId, blocks) => content.edit(mindId, (note) => void insertBlocks(note, blocks)),
+    write: (mindId, blocks) =>
+      content.edit(mindId, (note) => {
+        insertBlocks(note, blocks);
+        if (note.doc) writeAppRecordLines(note.doc, note);
+      }),
     now,
   });
   const announcedOwnWalls = new Map<string, string>();

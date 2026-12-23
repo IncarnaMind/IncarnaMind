@@ -35,6 +35,9 @@ import {
   type Translate,
 } from "./locations";
 import { findQuote } from "./quoteMatch";
+import { locationForDocument, resolveTimeLocation } from "./sectionLabels";
+
+export { citationReference } from "./sectionLabels";
 
 const CITATION_CHECKS: readonly CitationCheck[] = [
   "checking",
@@ -151,7 +154,7 @@ export function citedTextKept(
 
 /** What a Citation needs of a live Document: whether it is there, its name, and a web page's address. */
 export type LiveDocument = Pick<Document, "id" | "contentHash"> &
-  Partial<Pick<Document, "name" | "title" | "speakers" | "web" | "notCited">>;
+  Partial<Pick<Document, "readAlike" | "name" | "title" | "speakers" | "web" | "notCited">>;
 
 /** A list of Documents by ID, and by content: one of each content's copies, the same each time. */
 interface DocumentIndex {
@@ -291,7 +294,8 @@ export function citationState(
     live !== undefined &&
     typeof attributes.contentHash === "string" &&
     attributes.contentHash !== "" &&
-    live.contentHash !== attributes.contentHash;
+    live.contentHash !== attributes.contentHash &&
+    (location?.kind === "properties" || !live.readAlike?.includes(attributes.contentHash));
   if (check === "checking") {
     return { check, reason: null, documentId: live?.id ?? own, changedAfterCited: false };
   }
@@ -633,8 +637,11 @@ export function citedLocation(
   attributes: Partial<CitationAttributes>,
   t: Translate,
   documents: readonly LiveDocument[] | null = null,
+  omitDocumentName = false,
 ): string | null {
-  const location = citationLocation(attributes);
+  const location = omitDocumentName
+    ? locationForDocument(citationLocation(attributes), shownDocumentName(attributes, documents))
+    : citationLocation(attributes);
   return location
     ? formatLocation(location, t, {
         speakers: citedSpeakers(attributes, documents),
@@ -695,13 +702,8 @@ export function citationSource(
     const where = formatLocation(location, t, { language });
     return { name: where, where, text: where };
   }
-  const sameName = (sheet: string) =>
-    sheet.toLowerCase() === name.toLowerCase().replace(/\.[^.]+$/, "") ||
-    sheet.toLowerCase() === name.toLowerCase();
-  const shown =
-    location.kind === "rows" && location.sheet !== null && sameName(location.sheet)
-      ? { ...location, sheet: null }
-      : location;
+  const shown = locationForDocument(location, name);
+  if (!shown) return { name, where: null, text: name };
   const where = formatLocation(shown, t, {
     speakers: citedSpeakers(attributes, documents),
     ...(typeof attributes.quote === "string" && { quote: attributes.quote }),
@@ -762,19 +764,14 @@ export function citationSubject(
   return {
     documentId: attributes.documentId ?? null,
     contentHash: attributes.contentHash ?? null,
-    location: citationLocation(attributes),
+    location: resolveTimeLocation(
+      citationLocation(attributes),
+      citedSpeakers(attributes, documents),
+      attributes.quote,
+    ),
     unverified: state.check !== "found",
     link: citedAddress(state.documentId, documents),
   };
-}
-
-/** A Citation as plain text, e.g. "[Attention Is All You Need, p. 3]", for copying as text. */
-export function citationReference(attributes: Partial<CitationAttributes>): string {
-  const location = citationLocation(attributes);
-  if (location?.kind === "screen") return `[${englishPrintedLocation(location)}]`;
-  const name = attributes.documentName;
-  if (!name) return "";
-  return location ? `[${name}, ${englishPrintedLocation(location)}]` : `[${name}]`;
 }
 
 /** How a Citation's place reads in a sentence, and the parameters its message takes. */
@@ -782,7 +779,7 @@ function placeOf(
   attributes: Partial<CitationAttributes>,
   t: Translate,
 ): { where: "document" | "transcript" | "in" | "on"; params: Record<string, string> } {
-  const location = citationLocation(attributes);
+  const location = locationForDocument(citationLocation(attributes), attributes.documentName ?? "");
   if (location === null) {
     return { where: "document", params: { document: attributes.documentName ?? "" } };
   }

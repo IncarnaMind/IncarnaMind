@@ -155,13 +155,14 @@ describe("Word export of a checked Word file with results as comments", () => {
       },
       {
         author: "IncarnaMind",
-        comment: "Unsupported by your Documents.",
+        comment:
+          "Unsupported by the Documents checked (“The harbour wall was raised in 1984.”, Tides, p. 2)",
         on: DIFFERS,
         marked: true,
       },
       {
         author: "IncarnaMind",
-        comment: "Not found: I didn’t find this in “All Documents”.",
+        comment: "Not found in “All Documents”.",
         on: NOT_FOUND,
         marked: true,
       },
@@ -201,8 +202,8 @@ describe("Word export of a checked Word file with results as comments", () => {
       .get("word/comments.xml")
       ?.toString("utf8");
     expect(savedXml).toContain("Contradicted: Tides says");
-    expect(savedXml).toContain("Unsupported by your Documents.");
-    expect(savedXml).toContain("Not found: I didn’t find this in “All Documents”.");
+    expect(savedXml).toContain("Unsupported by the Documents checked (“The harbour wall");
+    expect(savedXml).toContain("Not found in “All Documents”.");
   });
 
   test("in Simplified Chinese the Word comments follow the check's Chinese wording", async () => {
@@ -215,7 +216,7 @@ describe("Word export of a checked Word file with results as comments", () => {
       comments.filter((each) => each.author === "IncarnaMind").map((each) => each.comment),
     ).toEqual([
       "与文档矛盾：Tides 写的是港口每年公布一次高潮时间，不是每周（“Harbours publish the times of high water every year.”，Tides，第 1 页）",
-      "无依据。",
+      "无依据（“The harbour wall was raised in 1984.”，Tides，第 2 页）",
       "未找到：未在“全部文档”中找到。",
     ]);
     expect(result.sentenceChecks.comments).toBe(3);
@@ -253,7 +254,7 @@ describe("Word export of a checked Word file with results as comments", () => {
       }
       const review = await reviewOf(await openWordPackage(result.data));
       expect(review.comments).toBe(written.length);
-      expect(review.authors).toContain("IncarnaMind");
+      expect(review.ownComments).toBeGreaterThan(0);
     },
   );
 
@@ -280,7 +281,8 @@ describe("Word export of a checked Word file with results as comments", () => {
     expect(comments).toEqual([
       {
         author: "IncarnaMind",
-        comment: "Unsupported by your Documents.",
+        comment:
+          "Unsupported by the Documents checked (“The harbour wall was raised in 1984.”, Tides, p. 2)",
         on: "1990The harbour wall was raised",
         marked: true,
       },

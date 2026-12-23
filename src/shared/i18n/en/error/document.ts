@@ -1,6 +1,8 @@
 export const messages = {
   "error.document.fileCantOpen": "The Document’s file can’t be opened.",
   "error.document.fileGone": "The Document’s file isn’t there to read.",
+  "error.document.fileHeld":
+    "Another app is using “{name}”. Close it there or wait a moment, then try again.",
   "error.document.fileMissing": "The Document’s file is missing.",
   "error.document.fileUnavailable": "The Document’s file can’t be reached right now.",
   "error.document.gone": "That Document no longer exists.",
@@ -13,7 +15,9 @@ export const messages = {
   "error.document.notFailed": "Only a Document that failed to process can be retried.",
   "error.document.notFound": "There is no such Document.",
   "error.document.notLocked": "This PDF isn’t locked: it opens without a password.",
+  "error.document.notNewVersion": "That file can’t be the new version of this Document.",
   "error.document.notPdf": "Only a PDF is opened with a password.",
+  "error.document.olderGone": "The older file isn’t there any more, so the new version stays.",
   "error.document.passwordMissing": "Type the PDF’s password to open it.",
   "error.document.readHiddenSheets": "readHiddenSheets must be true or false.",
 } as const satisfies Record<string, string>;

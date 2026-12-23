@@ -53,6 +53,8 @@ export interface ConversationFilesGatherDeps {
   documents(): readonly ConversationFileSourceDoc[];
   liveTranscripts?(): readonly LiveMeetingTranscript[];
   minds(): readonly Mind[];
+  /** An untitled Note's name without what a Folder keeps inside (#4936). */
+  gatedAutoTitle?(mind: Mind): string;
   readNoteText(mindId: string, inScopeDocumentIds: ReadonlySet<string>): string;
   /** A Document's Units a part at a time, for its copy (#4392). */
   readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
@@ -238,12 +240,13 @@ export async function gatherConversationFiles(
       continue;
     }
     const text = deps.readNoteText(mind.id, reach.documentIds);
+    const autoTitle = deps.gatedAutoTitle?.(mind) ?? mind.autoTitle;
     noteTexts.set(mind.id, text);
     notes.push({
       id: mind.id,
-      title: mind.title || mind.autoTitle || "Untitled",
+      title: mind.title || autoTitle || "Untitled",
       folderId: mind.folderId,
-      contentKey: `note:${targetHash(`${mind.title}\n${mind.autoTitle}`)}:${text.length}:${targetHash(text)}`,
+      contentKey: `note:${targetHash(`${mind.title}\n${autoTitle}`)}:${text.length}:${targetHash(text)}`,
       size: 0,
     });
   }

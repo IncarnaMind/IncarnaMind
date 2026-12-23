@@ -2,7 +2,6 @@ export const messages = {
   "palette.empty": "No matches in names or text",
   "palette.empty.actions": "No actions match",
   "palette.group.actions": "Actions",
-  "palette.group.ask": "Assistant",
   "palette.group.canvases": "Canvases",
   "palette.group.conversationText": "In your conversations",
   "palette.group.conversations": "Conversations",

@@ -1,3 +1,5 @@
+import type { ChatModelChoice } from "./accounts";
+
 /**
  * The built-in embedding model, which Document search uses on this computer.
  * Its files are downloaded once into the data folder (about 135 MB). The
@@ -112,6 +114,42 @@ export type TestEmbeddingConnectionInput = SaveEmbeddingProviderInput;
 /** A job with a key of its own from before keys were one per company (#2835). */
 export type OlderKeyJob = "embeddings" | "rerank";
 
+/** One live Note's own model pick, as read from its settings document (#4902). */
+export interface NoteModelPick {
+  mindId: string;
+  model: ChatModelChoice;
+}
+
+/** Notes that still have the same own model pick on a saved service (#4902). */
+export interface NoteModelPickGroup {
+  model: ChatModelChoice;
+  /** The model's display name from the catalog, else its id. */
+  name: string;
+  /** How many live Notes still have this pick. */
+  count: number;
+  /** Whether this model runs on this computer (sends to no cloud service). */
+  local: boolean;
+}
+
+/**
+ * Live Notes that still have an own model pick from an earlier version (#4902): on a saved
+ * service, and different from the model in Settings.
+ */
+export interface NoteModelPicks {
+  /** Total live Notes counted across all groups. */
+  total: number;
+  /** Grouped by model, largest group first. */
+  groups: NoteModelPickGroup[];
+  /** Whether any counted Note uses a model on this computer. */
+  hasLocal: boolean;
+  /** How many counted Notes use a model on this computer. */
+  localCount: number;
+  /** Whether the Settings model is a cloud service. */
+  settingsIsCloud: boolean;
+  /** Each counted Note and the pick it held when read, to pass to `forgetNoteModelPicks`. */
+  notes: NoteModelPick[];
+}
+
 export interface EmbeddingRebuild {
   /**
    * "provider-changed": the User turned embeddings on, or chose another embedding model.
@@ -121,8 +159,17 @@ export interface EmbeddingRebuild {
   reason: "provider-changed" | "local-mode" | "key-removed";
   /** Documents with Passages to search. */
   total: number;
-  /** Of those, the ones whose Passages are all embedded with the current model. */
+  /** Of those, the ones whose Passages are all embedded with the target model. */
   done: number;
+  /**
+   * The model still answering searches while the new one builds (#2879). Absent on first turn-on,
+   * or when the previous model can no longer be used (Local mode, removed key, permission taken back).
+   */
+  previous?: EmbeddingProvider | null;
+  /** Names this switch, for `cancelEmbeddingSwitch`. */
+  switchId?: string;
+  /** Whether the User can go back to `previous` without re-embedding existing Documents. */
+  canRevert?: boolean;
 }
 
 /**

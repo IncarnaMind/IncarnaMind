@@ -74,9 +74,10 @@ vi.mock("../../src/renderer/src/core", () => ({
 }));
 vi.mock("../../src/renderer/src/layoutSlice", () => ({ currentMindIdOf: () => null }));
 vi.mock("../../src/renderer/src/store", () => ({
-  useAppStore: {
-    getState: () => ({ openMind: actions.openMind, openSettings: actions.openSettings }),
-  },
+  useAppStore: Object.assign(
+    (select: (state: { settings: null }) => unknown) => select({ settings: null }),
+    { getState: () => ({ openMind: actions.openMind, openSettings: actions.openSettings }) },
+  ),
 }));
 vi.mock("../../src/renderer/src/undo", () => ({
   useUndo: { getState: () => ({ push: actions.push }) },
@@ -112,6 +113,7 @@ vi.mock("../../src/renderer/src/askYourAi", () => ({
 }));
 vi.mock("../../src/renderer/src/ownAiPanel", () => ({
   useNoAiForNote: () => actions.noAi.current,
+  useNoteReadSinceStop: () => false,
 }));
 
 let root: Root | null = null;
@@ -747,6 +749,33 @@ describe("The Transcript line of a stopped Meeting whose transcription stopped (
     expect(lineText()).toBe(deleted);
   });
 });
+
+// protects=a Transcript the system wouldn't save says why in plain words (#4983); fails_when=the line shows a code, or the path of a file in the data folder
+test.each([
+  ["en", "The transcript couldn’t be saved: the folder is read-only · Save it"],
+  ["zh-CN", "无法保存转写稿：这个文件夹是只读的 · 保存"],
+] as const)(
+  "a Transcript that couldn't be saved says why in plain words (%s)",
+  async (language, said) => {
+    actions.language.current = language;
+    const base = meetingOf(fillOf({ state: "waiting" }));
+    const meeting: Meeting = {
+      ...base,
+      transcript: base.transcript && {
+        ...base.transcript,
+        state: "failed",
+        problem: {
+          kind: "save",
+          message: "EPERM: operation not permitted, rename '/data/a.vtt.part' -> '/data/a.vtt'",
+        },
+      },
+    };
+    await act(async () => root?.render(createElement(TranscriptLines, { meeting })));
+    expect(container.querySelector('[data-testid="meeting-transcript-line"]')?.textContent).toBe(
+      said,
+    );
+  },
+);
 
 describe("Transcript entry points", () => {
   test.each(["en", "zh-CN"] as const)(

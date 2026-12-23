@@ -129,14 +129,30 @@ export interface JudgingRules {
   notRead: boolean;
   /** The page's `sheets` list rows without figures, which a report says what they apply to. */
   rows: boolean;
+  /** The page's `frames` hold a Note's opening lines, which a report says a sentence rests on (#4873). */
+  opening?: boolean;
+  /** Totals of the page come with what the rows above them add to (#2994). */
+  sums?: boolean;
   /** Conversation runs with Documents mirrored in `library/` and no `search` / `read_passages` / `cite` Tools (#4392). */
   conversationFiles?: boolean;
   /** Mirrored Library subfolder name when different from `library` (#4392). */
   libraryDir?: string;
 }
 
+export type CheckHolds = Pick<JudgingRules, "framed" | "opening" | "sums" | "sheets" | "rows">;
+
+/** What a page's frames and totals hold, for the rules it needs. */
+export const frameHolds = (page: { framed?: boolean; opening?: boolean; sums?: boolean }) => ({
+  framed: page.framed === true,
+  ...(page.opening && { opening: true }),
+  ...(page.sums && { sums: true }),
+});
+
 const SHEETS_LINE =
   "When `sheets` are included, they hold the workbook's sheets (titles, unit lines, cover or notes sheets, section headings and notes) as context for the numbered items to judge: an item with `cell` is one cell of its sheet (with `row` and `column` when present; when a numeric cell carries `grouped`, that is the same figure with thousands commas — copy `change.replace` from `text`) — read its row and sheet in `sheets` to tell its units (applying a sheet's own unit line first, or a whole-workbook unit line on a cover or notes sheet when that sheet has none), whether the cell states a factual claim against the Documents or only labels its row or notes the file itself (`nothing to check`), whether its row sits in a Sources or assumptions section, and whether a plain numeric cell displays an approximate Document outlook (never mark a plain numeric cell overstated solely for displaying \"about 5%\" as 5.0%); judge only the numbered items.";
+
+const SUMS_LINE =
+  "An item with `sums` states a table's total, so it is never `nothing to check`. Each entry gives that `total`, the `rows` above it that IncarnaMind added and what they add to (`addsTo`), which is not what the total says; `column` is the column's heading. First judge the item against the Documents as any other. Then, apart from its verdict, put an entry's `id` in the item's `doesntAddUp` only when you are sure the total is meant to be the plain sum of exactly those rows, so the file's own arithmetic is wrong. Leave it out when the total is or may be an average, a rate, a price, a balance, a latest or highest value, or a count that leaves out repeats (such as unique customers); when a row is or may be part of another row (a country under its region, an \"of which\" or memo line), a heading's year, a subtotal, a figure to take away, in another currency or unit, or not a part of the total; when the total may cover rows this table does not show; when rounding could explain the difference; or when you have any doubt. A total wrongly said not to add up is worse than one nothing is said about.";
 
 // A run's report can name sheets outside the run in any check, so that half is always given.
 const wholeLine = (notRead: boolean) =>
@@ -151,6 +167,8 @@ export const howToJudge = (
     sheets?: boolean;
     notRead?: boolean;
     rows?: boolean;
+    opening?: boolean;
+    sums?: boolean;
     conversationFiles?: boolean;
     libraryDir?: string;
   } = {},
@@ -192,6 +210,12 @@ export const howToJudge = (
           "When `frames` is included, an item's `frame` points to its entry in `frames` (the Note's enclosing headings, opening or lead-in lines, table caption, header row, or full row; table cells may also carry `row` and `column` — context from the Note, never a source): judge `text` in that context.",
         ]
       : []),
+    ...(framed && holds.opening
+      ? [
+          "When an item's frame has `opening`, those are the lines that open the Note or an outer section. Add `opening: true` to that item's result only if it cannot be read without them, because they supply its unit, scale, currency, period, or what its figures cover; leave it out when they are only an introduction or background.",
+        ]
+      : []),
+    ...(holds.sums ? [SUMS_LINE] : []),
     "",
     ...claimScope,
     "",
@@ -207,7 +231,7 @@ export const howToJudge = (
           "A sentence you wrote from a file IncarnaMind doesn't hold, citing it by its path, is judged against that file as it is now: read it again, and `cite` the quote that decides it with the file's `path`.",
         ]),
     reportEach(holds.rows === true) +
-      `\`n\`, \`verdict\`, \`cites\` (its ${citeArg} Citations), the \`run\` or \`working\` it rests on, \`explanation\` (one plain sentence in the note's language — omit on supported unless a newer dated Document replaced an older one, in which case say it was replaced), \`replaced\` (on supported only, each ${citeArg} Citation from an older dated Document that a newer one replaced; put it here, not in \`cites\`), and, for a sentence that needs a look, \`otherwise\` (each of its Citations whose quote says otherwise, a contradicting one too) and \`change\` (the sentence's own words to \`replace\`, and the words to put \`with\` them, so it states what its quotes say of its own subject — always give \`change\` when contradicted and the quote states the right figure, date, name or party for that same subject, copying the full wording from the quote however long; give none where the quotes are about another period, item or subject, do not state it, or disagree with nothing telling which Document is right).` +
+      `\`n\`, \`verdict\`, \`cites\` (its ${citeArg} Citations), the \`run\` or \`working\` it rests on, \`explanation\` (one plain sentence in the note's language — omit on supported unless a newer dated Document replaced an older one, in which case say it was replaced), \`replaced\` (on supported only, each ${citeArg} Citation from an older dated Document that a newer one replaced; put it here, not in \`cites\`)${holds.opening ? ", `opening: true` (as asked above, when it applies)" : ""}${holds.sums ? ", `doesntAddUp` (as asked above, when it applies)" : ""}, and, for a sentence that needs a look, \`otherwise\` (each of its Citations whose quote says otherwise, a contradicting one too) and \`change\` (the sentence's own words to \`replace\`, and the words to put \`with\` them, so it states what its quotes say of its own subject — always give \`change\` when contradicted and the quote states the right figure, date, name or party for that same subject, copying the full wording from the quote however long; give none where the quotes are about another period, item or subject, do not state it, or disagree with nothing telling which Document is right).` +
       nextSentences(given, files),
   ].join("\n");
 };
@@ -217,6 +241,8 @@ export const rulesText = (rules: JudgingRules): string =>
     sheets: rules.sheets,
     notRead: rules.notRead,
     rows: rules.rows,
+    ...(rules.opening && { opening: true }),
+    ...(rules.sums && { sums: true }),
     ...(rules.conversationFiles && { conversationFiles: true }),
     ...(rules.libraryDir && { libraryDir: rules.libraryDir }),
   });

@@ -12,6 +12,7 @@ import type {
   NoteRequestPurpose,
   NoteTurnEvent,
   NoteTurnLimit,
+  NoteTurnStepsEvent,
   RecordAiUseInput,
   SearchScope,
 } from "../../api";
@@ -113,7 +114,10 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   draftTarget?(
     pairingId: string,
     mindId: string,
-    front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
+    front: Pick<
+      ConversationRun["front"],
+      "mindId" | "conversationId" | "selection" | "reviseProposal"
+    >,
     version?: string,
     versionlessInsert?: boolean,
   ): DraftTargetResolver | null;
@@ -159,6 +163,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   turned(event: NoteTurnEvent): void;
+  /** Steps-only update when a background Check settles after a turn ended (#4138). */
+  stepsChanged?(event: NoteTurnStepsEvent): void;
   /** Live streamed Note draft updates pushed to windows (#4046). */
   drafted?(event: NoteDraftEvent): void;
   /** The mode the input shows for a conversation may have changed: every window reads it again. */
@@ -168,6 +174,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   /** The list or titles of own-AI conversations changed: every window refreshes History. */
   changed?(conversationId?: string): void;
   titleOf(mindId: string): string;
+  /** The Note's name as its AI may read it, without what a Folder keeps inside (#4936). */
+  titleForAi?(mindId: string): string;
   /** Whether the Note holds no body content and no waiting changes, for a direct first write (#4033). */
   noteEmpty?(mindId: string): boolean;
   /** Builds a per-call lookup of live Note titles so History and turns never scan all Notes per row. */
@@ -187,10 +195,14 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   ): Promise<NonNullable<OwnAiLiveMeeting["template"]> | null>;
   /** The interface's language, by its English name, for the lines the User reads. */
   language?(): string;
+  /** The User's name from Settings › General, used locally for meeting-notes placeholders (#4864). */
+  authorName?(): string | null;
   /** Whether Settings › AI checks what the AI writes as it lands. */
   checksWritten?(): boolean;
   checkThisNote?(mindId: string): OwnAiNoteCheck;
   checkInProgress?(mindId: string): OwnAiNoteCheck | undefined;
+  /** Sentences in `mindId` still needing judgement (changed or never judged; #4138). */
+  toJudge?(mindId: string): number;
   /** Acquires the Note's active shared check so the Check control and conversations never overlap (#4057). */
   acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
   /** Read-only peek of any active CheckShare on `mindId`, without acquiring a lease (#4213). */

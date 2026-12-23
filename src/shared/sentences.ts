@@ -8,11 +8,18 @@
 
 import { recordCiteSpans } from "../core/recordCites/parser";
 import { citedCases } from "./caseCitations";
+import {
+  NAME_REACH,
+  ONLY_IN_BRACKETS,
+  SOURCE_NUMBER,
+  segmentsOf,
+  startsAName,
+  stopGoesOn,
+} from "./sentenceStops";
+import { onOneLine, wrapsAsSpaces } from "./wrappedLines";
 
 /** An inline node in a paragraph's text. */
 export const INLINE_NODE = "￼";
-
-const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 
 /** Where a sentence is in its paragraph's text, without the spaces around it. */
 export interface SentenceSpan {
@@ -20,22 +27,25 @@ export interface SentenceSpan {
   to: number;
 }
 
+/** A footnote's number after a sentence's full stop: "…visits.¹ The service…". */
+const NOTE_NUMBER = /(?<=[.!?。！？]["'”’)）」』]?)[¹²³⁰⁴-⁹]+/gu;
+
 const isSpace = (char: string | undefined) => char !== undefined && /\s/u.test(char);
 
-/** Holds a letter or a digit: a stray mark or a lone Citation isn't a sentence. */
-const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text);
-
-/** A title or an abbreviation the segmenter takes for a sentence's end: "Mr. Smith", "Fig. 2". */
-const ABBREVIATION = /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp)\.$/iu;
-
 /**
- * A page reference the segmenter ends a sentence at: "at p. 4" is one
- * sentence, but "the plan was p." followed by "4" would not be.
+ * Holds a letter or a digit: a stray mark or a lone Citation isn't a sentence. A browser's PDF
+ * writes some Chinese characters as radicals, which are Han but not letters.
  */
-const PAGE_REFERENCE = /(?:^|\s)(?:p|pp)\.$/iu;
+export const hasWords = (text: string) => /[\p{L}\p{N}\p{Script=Han}]/u.test(text);
 
-/** A company's abbreviation ends a sentence when a court decision's citation follows it: "…bought from Acme Co. Smith v. Jones, …". */
-const COMPANY_ABBREVIATION = /(?:^|\s)(?:inc|ltd|co|corp)\.$/iu;
+/** The number or letter typed before a heading or a list's line ("1. Summary", "2.1. 全年", "II. Use"): it says nothing to check. */
+const LINE_NUMBER = /^(?:\d{1,3}(?:\.\d{1,3})*|[A-Za-z]|[IVXivx]+)[.．]$/u;
+
+/** Whether the words from `from` to `to` only number the line they start, with more of it to come. */
+export const numbersItsLine = (text: string, from: number, to: number) =>
+  LINE_NUMBER.test(text.slice(from, to)) &&
+  text.slice(text.lastIndexOf("\n", from) + 1, from).trim() === "" &&
+  hasWords(text.slice(to).split("\n", 1)[0] ?? "");
 
 /** The words a brief puts before its cites: "See also Smith Dep. 45:3–12." */
 const CITATION_SIGNAL =
@@ -233,13 +243,31 @@ function enclosedQuotations(text: string): Enclosed[] {
  * space follows ends it, as “…six weeks.” 我们同意… does (#3009). An English
  * sentence that quotes two sentences, in quotation marks or brackets, is one
  * sentence too: a stop inside a closed quotation ends nothing, and the one
- * that is its last character ends it when a space comes next (#3019).
+ * that is its last character ends it when a space comes next (#3019). A line
+ * wrapped by hand goes on in the next (#5021). A source named in brackets after
+ * the stop, "(City News)", belongs to the sentence before it (#5028).
  */
-export function sentenceSpans(text: string, figures: readonly number[] = []): SentenceSpan[] {
+export const sentenceSpans = (written: string, figures: readonly number[] = []): SentenceSpan[] =>
+  spansOf(wrapsAsSpaces(written), figures, false);
+
+/** `sentenceSpans` of a Document's own text, a PDF's say, whose line breaks its reader has judged. */
+export const sentenceSpansByLine = (written: string): SentenceSpan[] => spansOf(written, [], false);
+
+/** `sentenceSpans` as checks cut before #5013, #5021 and #5028: where the results they left are. */
+export const earlierSentenceSpans = (
+  written: string,
+  figures: readonly number[] = [],
+): SentenceSpan[] => spansOf(written, figures, true);
+
+function spansOf(written: string, figures: readonly number[], earlier: boolean): SentenceSpan[] {
+  // Read as a Citation's marker is: it belongs to the sentence it follows.
+  const asMarker = (mark: string) => INLINE_NODE.repeat(mark.length);
+  const noted = written.replace(NOTE_NUMBER, asMarker);
+  const text = earlier ? noted : noted.replace(SOURCE_NUMBER, asMarker);
   if (figures.length > 0) {
     const characters = text.split("");
     for (const at of figures) if (characters[at] === INLINE_NODE) characters[at] = "0";
-    return sentenceSpans(characters.join(""));
+    return spansOf(characters.join(""), [], earlier);
   }
   const decisions = citedCases(text);
   const records = recordCiteSpans(text);
@@ -267,9 +295,9 @@ export function sentenceSpans(text: string, figures: readonly number[] = []): Se
     return !enclosed.lastStopEndsSentence || hasWords(text.slice(stop, enclosed.to));
   };
   let englishStop: number | null = null;
-  for (const { segment, index } of segmenter.segment(text)) {
-    let from = index;
-    let to = index + segment.length;
+  for (const { from: start, to: end } of segmentsOf(text, earlier)) {
+    let from = start;
+    let to = end;
     const previous = spans.at(-1);
     while (from < to && (text[from] === INLINE_NODE || isSpace(text[from]))) {
       if (text[from] === INLINE_NODE && previous) previous.to = from + 1;
@@ -277,19 +305,25 @@ export function sentenceSpans(text: string, figures: readonly number[] = []): Se
     }
     while (to > from && isSpace(text[to - 1])) to--;
     const before = previous && text.slice(previous.from, previous.to);
-    const startsDecision = decisionStarts.has(from);
     const joined =
       before !== undefined &&
-      ((ABBREVIATION.test(before) && !(startsDecision && COMPANY_ABBREVIATION.test(before))) ||
-        (PAGE_REFERENCE.test(before) && /^\d/u.test(text.slice(from, to))) ||
+      (stopGoesOn(before, text.slice(from, from + NAME_REACH), {
+        nextLine: text.slice(previous?.to, from).includes("\n"),
+        startsDecision: decisionStarts.has(from),
+        earlier,
+      }) ||
         (englishStop !== null && goesOnPast(englishStop)));
+    if (numbersItsLine(text, from, to) && (earlier || !startsAName(text, from))) {
+      englishStop = null;
+      continue;
+    }
     if (previous && joined && from < to) previous.to = to;
     else if (previous && overlapsCitation(previous.to, from)) {
       previous.to = to;
     } else if (from < to && hasWords(text.slice(from, to))) spans.push({ from, to });
     else if (previous && from < to) previous.to = to;
-    const stop = ENGLISH_STOP_AT_END.exec(segment);
-    englishStop = stop ? index + stop.index : null;
+    const stop = ENGLISH_STOP_AT_END.exec(text.slice(start, end));
+    englishStop = stop ? start + stop.index : null;
   }
   const kept: SentenceSpan[] = [];
   let recordAt = 0;
@@ -309,7 +343,12 @@ export function sentenceSpans(text: string, figures: readonly number[] = []): Se
     }
     recordAt = after ?? scan;
     const previous = kept.at(-1);
-    if (previous && onlyRecordCites(text, span.from, span.to, inside)) previous.to = span.to;
+    const namesASource =
+      !earlier &&
+      ONLY_IN_BRACKETS.test(text.slice(span.from, span.to)) &&
+      !text.slice(previous?.to, span.from).includes("\n");
+    if (previous && (namesASource || onlyRecordCites(text, span.from, span.to, inside)))
+      previous.to = span.to;
     else kept.push(span);
   }
   return kept;
@@ -335,24 +374,9 @@ export function onlyNamesItsTable(text: string): boolean {
 export const comparableSentence = (text: string): string =>
   text.replaceAll(INLINE_NODE, "").replace(/\s+/gu, " ").trim();
 
-/** The longest sentence Cite… starts with: a paragraph without a full stop gives its last words. */
-const LONGEST_START = 400;
-
-/**
- * The sentence being written (#281): the last of the text before the caret,
- * which may not have its full stop yet; empty when nothing is written. Inline
- * nodes are left out, as the words around them are what is searched.
- */
-export function lastSentence(text: string): string {
-  const spans = sentenceSpans(text);
-  const last = spans.at(-1);
-  if (!last) return "";
-  const sentence = text.slice(last.from, last.to).replaceAll(INLINE_NODE, "").trim();
-  if (sentence.length <= LONGEST_START) return sentence;
-  const tail = sentence.slice(-LONGEST_START);
-  const word = tail.search(/\s/u);
-  return word === -1 ? tail : tail.slice(word + 1).trim();
-}
+/** The words of the sentence at `span` of a paragraph's text, on one line. */
+export const wordsAt = (text: string, { from, to }: SentenceSpan): string =>
+  onOneLine(text.slice(from, to));
 
 /**
  * A sentence as a check's own "edited" comparison reads it. Tidy's changes alone — a space
@@ -367,15 +391,21 @@ export const comparableCheckSentence = (text: string): string =>
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’.,-]*/gu;
 
+/** How many words a sentence has, and how many characters of Chinese, Japanese or Korean. */
+export function wordsIn(text: string): { words: number; cjk: number } {
+  const plain = comparableSentence(text);
+  return {
+    words: plain.replace(CJK, " ").match(WORD)?.length ?? 0,
+    cjk: plain.match(CJK)?.length ?? 0,
+  };
+}
+
 /**
  * Whether a sentence makes a claim worth a Citation, for note health: at
  * least three words, or four characters of Chinese, Japanese or Korean. A
  * word or two ("Thanks!", "Next steps") claims nothing.
  */
 export function isClaim(text: string): boolean {
-  const plain = comparableSentence(text);
-  const cjk = plain.match(CJK)?.length ?? 0;
-  if (cjk >= 4) return true;
-  const words = plain.replace(CJK, " ").match(WORD)?.length ?? 0;
-  return words + cjk >= 3;
+  const { words, cjk } = wordsIn(text);
+  return cjk >= 4 || words + cjk >= 3;
 }

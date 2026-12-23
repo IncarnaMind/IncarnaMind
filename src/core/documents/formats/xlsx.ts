@@ -24,7 +24,13 @@ import { putWorkedValues } from "../../workbooks/worked";
 import { ExtractionError } from "./errors";
 import { type Cell, gridUnits, MAX_CELLS, MAX_ROWS, type Sheet, type Workbook } from "./grid";
 import { displayNumber, displayText } from "./numberDisplay";
-import { builtInFormat, formatNumber, generalNumber, isDateFormat } from "./numbers";
+import {
+  builtInFormat,
+  formatNumber,
+  generalNumber,
+  isDateFormat,
+  isoDateToSerial,
+} from "./numbers";
 import { mainRootOf, OfficePackage, partOfType, relationshipOfType } from "./officePackage";
 import {
   cellIndex,
@@ -35,12 +41,7 @@ import {
   type TextRun,
   widthToPixels,
 } from "./sheetLayout";
-import {
-  type ImageBudget,
-  MAX_WORKBOOK_IMAGE_BYTES,
-  readDrawings,
-  readNotes,
-} from "./xlsxDrawings";
+import { type ImageBudget, MAX_WORKBOOK_IMAGE_BYTES, readSheetExtras } from "./xlsxDrawings";
 import {
   brokenPart,
   cutRows,
@@ -168,8 +169,9 @@ export async function readWorkbook(
   }
   const struck = struckStyles(styles);
   let looks: WorkbookStyles | undefined;
+  let themeXml: string | undefined;
   if (layout) {
-    const themeXml = themePart && zip.has(themePart) ? await zip.readText(themePart) : undefined;
+    themeXml = themePart && zip.has(themePart) ? await zip.readText(themePart) : undefined;
     looks = readStyles(styles, themeXml ? parseXml(themeXml) : undefined);
   }
 
@@ -191,6 +193,7 @@ export async function readWorkbook(
 
   const sheets: Sheet[] = [];
   const parts: string[] = [];
+  const chartSheetFlags: boolean[] = [];
   const drawingIds: (string | undefined)[] = [];
   const hiddenSheets: string[] = [];
   const rowsCut: { sheet: string; from: number }[] = [];
@@ -211,7 +214,10 @@ export async function readWorkbook(
   let visibleTruncated = false;
   let hiddenPass = false;
   for (const [index, entry] of ordered.entries()) {
-    const part = rels.get(entry.attrs["r:id"] ?? "")?.target;
+    const rel = rels.get(entry.attrs["r:id"] ?? "");
+    const part = rel?.target;
+    const isChartSheet =
+      rel?.type.endsWith("/chartsheet") === true || (part?.includes("chartsheets/") ?? false);
     const name = entry.attrs.name ?? `Sheet${(positions.get(entry) ?? 0) + 1}`;
     const hidden = isHiddenSheet(entry);
     if (!readHidden && hidden) {
@@ -253,6 +259,7 @@ export async function readWorkbook(
     if (look) sheet.layout = look;
     sheets.push(sheet);
     parts.push(part);
+    chartSheetFlags.push(isChartSheet);
     drawingIds.push(undefined);
     if (truncated) {
       sheetsNotRead.push(name);
@@ -264,7 +271,10 @@ export async function readWorkbook(
     const hiddenRows: number[] = [];
     const partlyStruck = new Map<number, number[]>();
     const struckColumns = new Map<number, number[]>();
-    const stream = watchedChunks(zip.textChunks(part, MAX_STREAMED_BYTES));
+    const stream = watchedChunks(
+      zip.textChunks(part, MAX_STREAMED_BYTES),
+      isChartSheet ? "chartsheet" : "worksheet",
+    );
     let stopped = false;
     try {
       for await (const element of streamElements(
@@ -399,12 +409,18 @@ export async function readWorkbook(
   const budget: ImageBudget = { left: MAX_WORKBOOK_IMAGE_BYTES };
   for (const [index, sheet] of sheets.entries()) {
     if (sheet.layout)
-      await readSheetExtras(pkg, parts[index] as string, drawingIds[index], sheet.layout, budget);
+      await readSheetExtras(
+        pkg,
+        parts[index] as string,
+        drawingIds[index],
+        sheet.layout,
+        budget,
+        chartSheetFlags[index] === true,
+        MAX_LAYOUT_COLUMNS,
+      );
   }
-  return {
-    ...read,
-    layout: { styles: looks.cells, defaultFont: looks.defaultFont, activeSheet },
-  };
+  const sheetLayout = { styles: looks.cells, defaultFont: looks.defaultFont, activeSheet };
+  return { ...read, layout: themeXml ? { ...sheetLayout, themeXml } : sheetLayout };
 }
 
 /** A `<col>` element: widths for the indexed sheet, and hidden columns and styles for the look. */
@@ -493,7 +509,11 @@ function lookOfCell(
   const format = style?.numberFormat;
   if (cell.number !== undefined) {
     const width = look.columns.get(column)?.width ?? look.defaultColumnWidth;
-    const shown = displayNumber(cell.number, format?.code, {
+    const code =
+      cell.type === "d" && (!format?.code || /^general$/i.test(format.code.trim()))
+        ? "yyyy-mm-dd"
+        : format?.code;
+    const shown = displayNumber(cell.number, code, {
       date1904: options.date1904,
       ...(format?.builtIn !== undefined ? { builtIn: format.builtIn } : {}),
       ...(options.shortDate ? { shortDate: options.shortDate } : {}),
@@ -515,36 +535,6 @@ function lookOfCell(
           ? stringRuns(child(c, "is") ?? c, styles)
           : undefined;
     if (runs) look.runs.set(at, runs);
-  }
-}
-
-/** A sheet's pictures, charts and notes, through its relationships. */
-async function readSheetExtras(
-  pkg: OfficePackage,
-  part: string,
-  drawingId: string | undefined,
-  look: SheetLayout,
-  budget: ImageBudget,
-): Promise<void> {
-  const rels = await pkg.internalRelationships(part);
-  const drawing = drawingId ? rels.get(drawingId) : undefined;
-  if (drawing) {
-    look.drawings = await readDrawings(pkg, drawing.target, budget);
-    for (const each of look.drawings) {
-      const end = each.to ?? each.from;
-      look.extent.rows = Math.max(look.extent.rows, end.row);
-      look.extent.columns = Math.min(
-        MAX_LAYOUT_COLUMNS,
-        Math.max(look.extent.columns, end.column + 1),
-      );
-    }
-  }
-  for (const rel of rels.values()) {
-    if (!rel.type.endsWith("/comments")) continue;
-    for (const [ref, text] of await readNotes(pkg.zip, rel.target)) {
-      const cell = parseCellRef(ref);
-      if (cell) look.notes.set(cellIndex(cell.row, cell.column), text);
-    }
   }
 }
 
@@ -597,7 +587,14 @@ function readCell(
       if (!isDate && value.trim() !== generalNumber(parsed)) stored = parsed;
     }
     numeric = numeric || /^\d{4}-\d\d-\d\d/.test(value);
-  } else value = raw; // str (a formula's text), e (an error), d (an ISO date)
+  } else if (type === "d") {
+    value = raw;
+    const serial = isoDateToSerial(raw, date1904);
+    if (serial !== null) {
+      number = serial;
+      date = true;
+    }
+  } else value = raw; // str (a formula's text), e (an error)
   value = value.trim();
   if (value === "") return null;
   return {

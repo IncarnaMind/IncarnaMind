@@ -243,7 +243,7 @@ describe("IncarnaMind's comments", () => {
     expect(comments).toContain("Quote not found in Tides, p. 1: “Neap tides are the highest.”");
     const [, second] = commented.document.match(/<w:p>[\s\S]*?<\/w:p>/g) ?? [];
     expect(second).toMatch(
-      /<w:commentRangeStart w:id="(\d+)"\/><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:footnoteReference w:id="2"\/><\/w:r><w:commentRangeEnd w:id="\1"\/>/,
+      /<w:commentRangeStart w:id="(\d+)"\/><w:bookmarkStart w:id="(\d+)" w:name="_im_[0-9a-f]{16}"\/><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:footnoteReference w:id="2"\/><\/w:r><w:bookmarkEnd w:id="\2"\/><w:commentRangeEnd w:id="\1"\/>/,
     );
     expect(plain.files.has("word/comments.xml")).toBe(false);
   });
@@ -477,7 +477,7 @@ describe("sentences whose check isn't good", () => {
     expect(commentsOn(exported)).toEqual([
       { comment: `Contradicted: ${says}`, on: "Halden held cash of £192.9m." },
       {
-        comment: "Not found: I didn’t find this in “All Documents”.",
+        comment: "Not found in “All Documents”.",
         on: "Margins widened in 2026.",
       },
       {
@@ -622,7 +622,7 @@ describe("sentences whose check isn't good", () => {
     const exported = await word(core, id, { commentFailedChecks: true });
 
     const comment = commentsOn(exported)[0]?.comment ?? "";
-    expect(comment).toContain("Not found: I didn’t find this in “All Documents”.");
+    expect(comment).toContain("Not found in “All Documents”.");
     expect(comment).toContain("Smith Dep. 45:3–12: Supported");
     expect(exported.checks).toEqual({
       contradicted: 0,
@@ -708,7 +708,7 @@ describe("sentences whose check isn't good", () => {
     expect(commentsOn(exported)).toEqual([
       {
         comment:
-          "Unsupported: your Documents say something different (“Spring tides happen at new moon.”, Tides, p. 1)",
+          "Unsupported: the Documents checked say something different (“Spring tides happen at new moon.”, Tides, p. 1)",
         on: "Spring tides happen at half moon.",
       },
     ]);

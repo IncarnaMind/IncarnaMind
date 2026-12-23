@@ -1,7 +1,9 @@
 import { fingerprintOfBlocks } from "../../shared/mindState";
+import { confirmCheckQuote } from "../answers/checks/confirmQuote";
 import { judgedNow } from "../answers/checks/standing";
 import { InvalidInputError, isRecord } from "../errors";
 import { inFlow } from "../timing/flows";
+import { setupFileNotes } from "./setupFileNotes";
 import type { Stage36 } from "./setupFinalWiring";
 import type { Core } from "./types";
 
@@ -23,8 +25,13 @@ export function apiChecks(
   | "chooseRecordCiteSource"
   | "checkItem"
   | "stopItemCheck"
+  | "listItemCheckers"
   | "checkStates"
   | "readCheckDoc"
+  | "fixedSince"
+  | "confirmCheckQuote"
+  | "pictureNotRead"
+  | "editFileAsNote"
   | "planContradictionCheck"
   | "checkContradictions"
   | "planMindCheck"
@@ -70,6 +77,7 @@ export function apiChecks(
     editAsks,
     edits,
     figureScheduleChangeFor,
+    fileChecks,
     handedFiles,
     jev,
     jevChanged,
@@ -81,6 +89,7 @@ export function apiChecks(
     userLibraryVersion,
     withWholeTableRelease,
   } = ctx;
+  const fileNotes = setupFileNotes(ctx);
   return {
     suggestNext: (request) => inFlow("suggestion", () => suggestions.suggest(request)),
     cancelSuggestion: async (requestId) => suggestions.cancel(requestId),
@@ -105,8 +114,13 @@ export function apiChecks(
       inFlow("check-claim", () => checks.chooseRecordCiteSource(input)),
     checkItem: (input) => inFlow("verify", () => checkItems.checkItem(input)),
     stopItemCheck: async (item) => checkItems.stopItemCheck(item),
+    listItemCheckers: (item) => checkItems.itemCheckers(item),
     checkStates: async (items) => checkItems.checkStates(items),
     readCheckDoc: async (item) => checkItems.readCheckDoc(item),
+    fixedSince: async (item) => checkItems.fixedSince(item),
+    confirmCheckQuote: async (input) => confirmCheckQuote(fileChecks.content, input),
+    pictureNotRead: (input) => checks.pictureNotRead(input),
+    editFileAsNote: (item) => fileNotes.edit(item),
     planContradictionCheck: (mindId) => checks.planContradictionCheck(mindId),
     checkContradictions: (input) =>
       inFlow("contradictions", () =>

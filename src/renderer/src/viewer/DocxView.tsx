@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Document } from "../../../core/api";
 import { type DocxResult, extractDocx } from "../../../core/documents/formats/docx";
+import { quoteAsDrawn, quotesAsDrawn } from "../../../shared/numberedQuotes";
 import { highlightsOf, useAnnotations, useDocumentAnnotations } from "../annotations";
+import { EarlierCommentsLine } from "../components/EarlierCommentsLine";
 import { ExportResultLine } from "../components/ExportResultLine";
 import { ProblemMark } from "../components/ProblemLine";
 import { useFileCheck } from "../fileCheck";
@@ -11,14 +13,8 @@ import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
 import { markAnnotationsInDom, unmarkAnnotationsInDom } from "./annotationMarks";
 import { useCitedArea, useCitedAreaFailure } from "./citedArea";
 import { renderWord } from "./docxDraw";
-import {
-  type DocxComment,
-  fixSymbols,
-  NOTE_GAP,
-  NOTE_WIDTH,
-  placeComments,
-  takeComments,
-} from "./docxPages";
+import { readEarlierCheck, useDocxNotes } from "./docxEarlierNotes";
+import { type DocxComment, fixSymbols, NOTE_GAP, NOTE_WIDTH, takeComments } from "./docxPages";
 import {
   markQuote,
   quoteNodesIn,
@@ -31,6 +27,7 @@ import { FileStates } from "./FileStates";
 import "./officeFonts.css";
 import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/OutlinePanel";
 import { citedPlaceGone } from "./citedPlace";
+import { markInNotes } from "./markInNotes";
 import { mapOfficeFontNames } from "./officeFontNames";
 import { CitationMark, quoteMarkOf, quoteTone } from "./quoteMark";
 import { isCurrentQuote, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./quoteSteps";
@@ -59,6 +56,8 @@ const NOTE_MARK_GAP = 4;
 interface Loaded {
   bytes: Uint8Array;
   docx: DocxResult;
+  /** The `w:id`s of the comments an earlier check's export left in it. */
+  earlierCheck: ReadonlySet<string>;
 }
 
 /**
@@ -76,6 +75,7 @@ function fitZoom(outer: HTMLElement | null, body: HTMLElement, notes: boolean): 
 const read = async (bytes: Uint8Array): Promise<Loaded> => ({
   bytes,
   docx: await extractDocx(bytes),
+  earlierCheck: await readEarlierCheck(bytes),
 });
 
 /**
@@ -142,6 +142,14 @@ function DocxPages({
   const [place, setPlace] = useState<MarkPlace | null>(null);
   const mark = useMemo(() => quoteMarkOf(target.citation), [target.citation]);
   const comments = useRef<DocxComment[]>([]);
+  const { take: takeNotes, earlier } = useDocxNotes({
+    notes: comments,
+    className: CLASS_NAME,
+    earlierIds: loaded.earlierCheck,
+    host,
+    drawn: rendered === "yes",
+    zoom,
+  });
   const t = useT();
   const fileCheck = useFileCheck(document.id, useVersionContentHash());
   const { docx } = loaded;
@@ -203,10 +211,7 @@ function DocxPages({
         for (const page of body.querySelectorAll<HTMLElement>(`section.${CLASS_NAME}`)) {
           page.dataset.areaUnit = "";
         }
-        comments.current = takeComments(body, CLASS_NAME, (author) =>
-          t("viewer.docx.comment", { author }),
-        );
-        body.classList.toggle("docx-view--notes", comments.current.length > 0);
+        takeNotes(takeComments(body, CLASS_NAME, (author) => t("viewer.docx.comment", { author })));
         // Fitted before anything is placed or scrolled to.
         setZoom(fitZoom(scroller.current, body, comments.current.length > 0));
         setRendered("yes");
@@ -228,12 +233,10 @@ function DocxPages({
     };
   }, [loaded.bytes]);
 
-  // The comments' notes, beside the pages, placed again as the pages zoom.
   useLayoutEffect(() => {
-    const wrapper = host.current?.querySelector<HTMLElement>(`.${CLASS_NAME}-wrapper`);
-    if (!wrapper || rendered !== "yes" || comments.current.length === 0) return;
-    placeComments(wrapper, comments.current, zoom);
-  }, [rendered, zoom]);
+    if (!host.current || rendered !== "yes") return;
+    setZoom(fitZoom(scroller.current, host.current, earlier.open || comments.current.length > 0));
+  }, [earlier.open, rendered]);
 
   /**
    * The heading elements docx-preview drew, in order: those with text, as the outline lists them,
@@ -319,13 +322,7 @@ function DocxPages({
       .map((unit) => `section.${CLASS_NAME} > ${unit.label?.notes ? "ol" : "article"}`)
       .join(",");
     const found = markEachQuote(target, (quote) => {
-      const inNotes = (list: readonly DocxComment[]) => {
-        for (const comment of list) {
-          const marked = markQuote(textNodes(comment.note), quote);
-          if (marked) return marked;
-        }
-        return null;
-      };
+      const words = quoteAsDrawn(docx.units, quote);
       const anchoredInSection = section
         ? comments.current.filter(
             (comment) =>
@@ -334,8 +331,9 @@ function DocxPages({
         : [];
       const find = () =>
         target.pageFrom === undefined
-          ? (markQuote(textNodes(body), quote) ?? inNotes(comments.current))
-          : (markQuote(quoteNodesIn(body, section, place), quote) ?? inNotes(anchoredInSection));
+          ? (markQuote(textNodes(body), words) ?? markInNotes(comments.current, quote))
+          : (markQuote(quoteNodesIn(body, section, place), words) ??
+            markInNotes(anchoredInSection, quote));
       return find() ?? withoutFootnoteNumbers(body, find);
     });
     setDrawn([...body.querySelectorAll<HTMLElement>("[data-quote-highlight]")]);
@@ -384,11 +382,12 @@ function DocxPages({
     const body = host.current;
     if (!body || rendered !== "yes") return;
     unmarkAnnotationsInDom(body);
-    markAnnotationsInDom(body, highlightsOf(stored), (annotation) =>
+    const highlights = quotesAsDrawn(docx.units, highlightsOf(stored));
+    markAnnotationsInDom(body, highlights, (annotation) =>
       translateNow(annotation.note === null ? "annotations.addNote" : "annotations.menu.editNote"),
     );
     return () => unmarkAnnotationsInDom(body);
-  }, [rendered, stored]);
+  }, [docx, rendered, stored]);
 
   // The Citation's mark: in the page's right margin, level with the quote's first line; for a
   // quote in a comment's note, in the margin between the page's text and the note (#76).
@@ -472,6 +471,7 @@ function DocxPages({
         find={find}
       />
       <QuoteStepsLine stepper={stepper} />
+      {rendered === "yes" && <EarlierCommentsLine {...earlier} className="shrink-0 px-4 py-2" />}
       <div className="relative flex min-h-0 flex-1">
         {find.bar}
         {fileCheck && <ExportResultLine mindId={fileCheck.checkDoc.targetId} />}
@@ -499,12 +499,7 @@ function DocxPages({
               annotations={stored ?? []}
             />
             {rendered === "yes" && (
-              <FileCheckMarks
-                documentId={document.id}
-                root={host}
-                layer={content}
-                drawn={`${zoom}`}
-              />
+              <FileCheckMarks document={document} root={host} layer={content} drawn={`${zoom}`} />
             )}
             {mark && place && (
               <CitationMark

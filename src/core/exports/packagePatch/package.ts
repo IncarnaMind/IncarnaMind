@@ -18,7 +18,7 @@ import {
   type ZipWriteEntry,
 } from "../../documents/formats/zip";
 import { escapeXml } from "../wordml";
-import { appendInside, applySplices } from "./text";
+import { appendInside, applySplices, endOf, startOf } from "./text";
 
 /** A part that couldn't be written into: the save stops and names it. */
 export class PackagePartError extends Error {
@@ -251,6 +251,7 @@ export interface PartRelationship {
 export class PartRelationships {
   private readonly ids = new Set<string>();
   private readonly added: string[] = [];
+  private readonly removed = new Set<string>();
   private next = 1;
 
   private constructor(
@@ -304,15 +305,31 @@ export class PartRelationships {
     return id;
   }
 
-  /** Writes what was added into the relationships part, or makes one. */
+  /** Takes a stored relationship out; the part it names is the caller's to remove. */
+  remove(id: string): void {
+    this.removed.add(id);
+    const at = this.entries.findIndex((each) => each.id === id);
+    if (at >= 0) this.entries.splice(at, 1);
+  }
+
+  /** Writes what was added or taken out into the relationships part, or makes one. */
   flush(): void {
-    if (this.added.length === 0) return;
+    if (this.added.length === 0 && this.removed.size === 0) return;
     const name = relationshipsPartOf(this.owner);
     const added = this.added.join("");
     this.added.length = 0;
     const { part } = this;
     if (part) {
-      this.pkg.set(name, applySplices(part.text, [appendInside(part.text, part.root, added)]));
+      const gone = descendants(part.root, "Relationship").filter((each) =>
+        this.removed.has(each.attrs.Id ?? ""),
+      );
+      this.pkg.set(
+        name,
+        applySplices(part.text, [
+          ...gone.map((each) => ({ from: startOf(each), to: endOf(each), text: "" })),
+          ...(added ? [appendInside(part.text, part.root, added)] : []),
+        ]),
+      );
     } else {
       this.pkg.add(
         name,

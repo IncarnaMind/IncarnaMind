@@ -139,6 +139,7 @@ async function exportOf(
     formatCitations: () => Promise.reject(new Error("Numbered needs no formatting.")),
     withPictures: async (written) => written,
     review,
+    bodiesOpen: true,
   });
 }
 
@@ -473,6 +474,12 @@ export async function checkExport(bytes: Uint8Array): Promise<ExportCheck> {
 
     // Only the parts the edit needs are written.
     const allowed = new Set([pkg.part, "[Content_Types].xml"]);
+    // The picture of page one shows what was there before the edit, so it goes.
+    const picture =
+      /metadata\/thumbnail"[^>]*Target="\/?([^"]+)"|Target="\/?([^"]+)"[^>]*metadata\/thumbnail"/.exec(
+        new TextDecoder().decode(original.get("_rels/.rels")),
+      );
+    if (picture) allowed.add("_rels/.rels");
     for (const name of exported.keys()) {
       if (/^word\/(footnotes\d*|styles)\.xml$|^word\/_rels\//.test(name)) allowed.add(name);
     }
@@ -482,7 +489,9 @@ export async function checkExport(bytes: Uint8Array): Promise<ExportCheck> {
     const unexpected = touched.filter((name) => !allowed.has(name));
     if (unexpected.length > 0)
       return { ok: false, detail: `also wrote ${unexpected.join(", ")}`, exported: result.data };
-    const missing = [...original.keys()].filter((name) => !exported.has(name));
+    const missing = [...original.keys()].filter(
+      (name) => !exported.has(name) && name !== (picture?.[1] ?? picture?.[2]),
+    );
     if (missing.length > 0)
       return { ok: false, detail: `left out ${missing.join(", ")}`, exported: result.data };
 

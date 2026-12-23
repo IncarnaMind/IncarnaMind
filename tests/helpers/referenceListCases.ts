@@ -516,3 +516,67 @@ export const SENTENCE_CASES: readonly ListCase[] = [
     [0, 1],
   ],
 ];
+
+/** Sentences a paragraph of their own between two entries holds, some ending as an entry does: none is part of one. */
+export const BETWEEN = [
+  RECOMMENDATION,
+  "Recommendation: upgrade shore power at Berth 1 next year.",
+  "We recommend upgrading shore power at Berth 1 next year.",
+  "this result supports upgrading shore power at Berth 1 next year.",
+  "Dredging at Berth 2 finished in June.",
+  "Sea levels at Berth 1 rose 4 cm in 2025.",
+  "The new quay opened on May 5, 2025.",
+  "Smith, J. later reported that 511 vessels called at Berth 1 in 2025.",
+  "Yes.",
+  "Revenue.",
+  "Conclusion",
+  "ท่าเรือรับเรือ 511 ลำในปี 2025.",
+  "부산항은 2025년에 511척의 선박을 받았다.",
+  "Our figures are on pp. 45-62.",
+  "Calls at Berth 1 rose by a third, 2023-2025.",
+  "See also doi:10.1000/xyz123.",
+  "See https://example.org/plan.",
+  "Thanks to Maritime Press and Springer.",
+  "Rotterdam, Hamburg and Antwerp.",
+  "No.",
+] as const;
+export const ZH_BETWEEN = [
+  ZH_RECOMMENDATION,
+  "我们认为青港明年应当升级岸电设备。",
+  "张三报告称 2025 年有 511 艘船停靠一号泊位。",
+  "二号泊位的疏浚已于五月完成.",
+  "是。",
+  "收入。",
+  "结论",
+  "这些数字由海洋出版社, 2020.",
+  "一号泊位接待了 511 艘船, 2023-2025.",
+  "建议见 https://example.org/plan",
+] as const;
+
+/** What an entry broken over two paragraphs goes on into: the first, then the second. */
+export const WRAPPED: readonly (readonly [first: string, rest: string])[] = [
+  ["Aldridge, A. (2001). Coastal sediment record.", "Journal of Maritime Studies, 14(2), 45-62."],
+  ["Aldridge, A. (2001). Coastal sediment record.", "journal of maritime studies, 14(2), 45-62."],
+  ["Aldridge, A. (2001). Coastal sediment record.", "Maritime Press."],
+  ["Aldridge, A. (2001). Coastal sediment record.", "Ocean Science. doi:10.5555/winter.2021"],
+  ["Aldridge, A. (2001). Coastal sediment record.", "https://doi.org/10.5555/jms.2001.1"],
+  ["Aldridge, A. (2001). Coastal sediment record.", "The Harbour Times, May 5, 2001."],
+  ["Aldridge, A. (2001). Coastal sediment record. In: Maritime Studies. Berlin:", "Springer."],
+  ["Aldridge, A. (2001). Coastal sediment record. In: Journal of Maritime", "Springer,"],
+  ["Aldridge, A. and Bhatia, B.", "(2001). Coastal sediment record. Maritime Press."],
+  [
+    "Szegedy, C. and Wojna, Z.",
+    "Rethinking the inception architecture. CoRR, abs/1512.00567, 2015.",
+  ],
+  ["Vaswani, A. et al. (2017). Attention is all", "you need. Advances in NeurIPS, 30, 5998-6008."],
+  [
+    "Zhu M, Chen W. Fast widget counting. In Proceedings of the",
+    "51st Annual Meeting of the Widget Society, pages 434–443, August 2013.",
+  ],
+  [
+    "Ellis, R. (2014). Widget memory. Neural Netw., 61, 85–117. doi:10.1016/j.neunet.",
+    "2014.09.003",
+  ],
+  ["张三, 李四. 海岸小部件的分布研究[J].", "海洋科学, 2019, 12(3): 1-10."],
+  ["王五. 小部件与潮汐[M]. 北京:", "海洋出版社, 2020."],
+];

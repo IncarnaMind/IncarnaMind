@@ -12,6 +12,7 @@ import type {
   UnsupportedReason,
 } from "../core/api";
 import type { Language } from "../core/language";
+import { doesntAddUp } from "./checkedSums";
 import {
   absenceBesideFact,
   type ClaimCheckShown,
@@ -30,6 +31,7 @@ import { budgetStopOf } from "./readBudget";
 import { signWordOf } from "./signWord";
 import { readingText, twoReadingsOf } from "./twoReadings";
 import { unreadFiguresOf } from "./unreadFigures";
+import { unsupportedKindText } from "./unsupportedKind";
 import { unsureWordReason } from "./unsureWords";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
@@ -111,7 +113,11 @@ export function sentenceReasonText(
     : reasonText(t, language, shown.reason, check.detail, params);
 }
 
-export type HeadVerdictWord = "overstated" | "partly-supported" | "units-may-differ";
+export type HeadVerdictWord =
+  | "overstated"
+  | "partly-supported"
+  | "units-may-differ"
+  | "doesnt-add-up";
 
 /**
  * The specific head verdict word for an unsupported sentence, taken strictly from
@@ -127,6 +133,7 @@ export function headUnsupportedWord(
   if (key === "claim.state.overstated") return "overstated";
   if (key === "claim.state.partly-supported") return "partly-supported";
   if (key === "claim.state.unitsMayDiffer") return "units-may-differ";
+  if (key === "claim.state.doesntAddUp") return "doesnt-add-up";
   return null;
 }
 
@@ -143,6 +150,7 @@ export function claimHeadStateKey(
     check,
   ),
 ): MessageKey {
+  if (markState === "unsupported" && doesntAddUp(check)) return "claim.state.doesntAddUp";
   const named = shown.state === "unsupported" ? namedReason(check.unsupported) : null;
   if (named && markState === shown.state) return `claim.state.${named}`;
   return markState !== shown.state
@@ -254,17 +262,6 @@ export function partVerdictWord(part: ClaimCheckPart): PartVerdictWord {
  * stored mark BEFORE walls hide them so a walled own-view sentence never falsely claims the
  * Documents hold nothing on it.
  */
-function unsupportedKindText(t: Translate, u: UnsupportedReason | null | undefined): string | null {
-  if (!u) return null;
-  if (u.kind === "forecast-certainty") return t("claim.forecast");
-  if (u.kind === "unbacked-cause") return t("claim.unbackedCause");
-  if (u.kind === "units" && u.units)
-    return t(
-      u.units === "another" ? "claim.unsupported.unitsDiffer" : "claim.unsupported.unitsNotGiven",
-    );
-  return u.kind === "sign" ? t("claim.unsupported.signDiffers") : null;
-}
-
 export function unsupportedReasonText(
   t: Translate,
   language: Language,

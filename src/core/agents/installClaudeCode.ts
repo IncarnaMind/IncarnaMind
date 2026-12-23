@@ -1,4 +1,4 @@
-import type { ClaudeCodeInstaller, Logger } from "../adapters";
+import type { Logger } from "../adapters";
 import type {
   AgentClient,
   ClaudeCodeInstallAvailability,
@@ -6,6 +6,7 @@ import type {
   ExternalService,
 } from "../api";
 import type { Consent } from "../consent";
+import type { ClaudeCodeInstaller } from "./claudeCodeInstaller";
 
 const INSTALLER_SERVICE: ExternalService = {
   id: "anthropic-claude-code-installer",
@@ -144,23 +145,13 @@ export function createClaudeCodeInstallController(options: ClaudeCodeInstallCont
   return {
     async availability(): Promise<ClaudeCodeInstallAvailability> {
       const clients = await options.clients();
-      if (!installer) {
-        return {
-          supported: false,
-          installed: false,
-          cliAgentPresent: clients.some((c) => CLI_CLIENT_IDS.has(c.id) && c.installed),
-          directory: "~/.local/bin",
-        };
-      }
-      const binary = await installer.findBinary();
-      const installed = binary !== null;
-      const cliAgentPresent =
-        installed || clients.some((c) => CLI_CLIENT_IDS.has(c.id) && c.installed);
+      const installed = installer ? (await installer.findBinary()) !== null : false;
       return {
-        supported: true,
+        supported: installer !== undefined,
         installed,
-        cliAgentPresent,
-        directory: installer.installDirectoryDisplay,
+        updatable: installed && (await installer?.updatable?.()) === true,
+        cliAgentPresent: installed || clients.some((c) => CLI_CLIENT_IDS.has(c.id) && c.installed),
+        directory: installer?.installDirectoryDisplay ?? "~/.local/bin",
       };
     },
 
@@ -168,7 +159,8 @@ export function createClaudeCodeInstallController(options: ClaudeCodeInstallCont
       return state;
     },
 
-    async install(): Promise<ClaudeCodeInstallState> {
+    /** `update`: over the copy already here, where Anthropic's installer put it there. */
+    async install({ update = false }: { update?: boolean } = {}): Promise<ClaudeCodeInstallState> {
       if (!installer) {
         return setState({ kind: "failed", reason: "unsupported" });
       }
@@ -190,11 +182,12 @@ export function createClaudeCodeInstallController(options: ClaudeCodeInstallCont
       };
 
       const existing = await installer.findBinary();
+      const updates = existing !== null && update && (await installer.updatable?.()) === true;
       if (activeInstall !== entry || signal.aborted || token !== generation) {
         release();
         return state;
       }
-      if (existing !== null) {
+      if (existing !== null && !updates) {
         finishInstall();
         try {
           return await handOffAfterInstalled(installer, token, signal);
@@ -232,6 +225,7 @@ export function createClaudeCodeInstallController(options: ClaudeCodeInstallCont
         try {
           const result = await installer.install({
             signal,
+            ...(updates && { update: true }),
             onStage: (stage) => {
               if (activeInstall === entry && !signal.aborted && token === generation) {
                 setState({ kind: "installing", stage, directory });

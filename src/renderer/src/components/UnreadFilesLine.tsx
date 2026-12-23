@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { UnreadFile } from "../../../core/api";
-import { UNREAD_REASON_KEYS, unreadPartsText } from "../../../shared/unreadFiles";
+import { unreadPartsText } from "../../../shared/unreadFiles";
+import { unreadReasonText } from "../../../shared/unreadReasons";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { actionParts, MetaLine } from "./MetaLine";
@@ -17,13 +18,15 @@ export function UnreadFilesLine({
   files,
   testId = "unread-files",
   className = "",
+  startsOpen = false,
 }: {
   files: readonly UnreadFile[];
   testId?: string;
   className?: string;
+  startsOpen?: boolean;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startsOpen);
   const listId = useId();
   if (files.length === 0) return null;
   return (
@@ -53,8 +56,9 @@ export function UnreadFilesLine({
  * A file that couldn't be read, and why. A Document's name opens it (#485). A
  * scan some of whose pages weren't read can be read again: text recognition
  * runs by itself, so "Read with OCR" is the Document's Retry, which reads
- * those pages. A locked PDF offers Unlock…, which opens it where its password
- * is asked for (#763).
+ * those pages. A damaged file that is still on disk offers Retry directly. A
+ * locked PDF offers Unlock…, which opens it where its password is asked for
+ * (#763).
  */
 function UnreadFileRow({ file }: { file: UnreadFile }) {
   const t = useT();
@@ -115,7 +119,7 @@ function UnreadFileRow({ file }: { file: UnreadFile }) {
                   ? unreadPartsText(file.parts, t, { linked: file.linked })
                   : lockedPdf
                     ? t("unread.reason.passwordPdf")
-                    : t(UNREAD_REASON_KEYS[file.reason], { extension: file.extension ?? "" }),
+                    : unreadReasonText(file, t),
             })}
           </>,
           ...actionParts([
@@ -133,6 +137,15 @@ function UnreadFileRow({ file }: { file: UnreadFile }) {
                 action={{
                   label: t("unread.ocr"),
                   testId: "unread-file-ocr",
+                  onClick: () => void retryDocument(documentId),
+                }}
+              />
+            ),
+            file.reason === "damaged" && retryable && documentId !== null && (
+              <LineAction
+                action={{
+                  label: t("documents.retryAction"),
+                  testId: "unread-file-retry",
                   onClick: () => void retryDocument(documentId),
                 }}
               />

@@ -98,6 +98,7 @@ import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { oversizedResultLogger } from "./mcpResults";
+import { createOneOffUses } from "./oneOffUses";
 import { createPassageCiteRegistry } from "./passageCites";
 import { prepareCheckTaskOn, prepareMeetingTranscriptOn } from "./preloadMeetingTranscript";
 import { createAgentRequests, type KeptRequest } from "./requests";
@@ -116,7 +117,7 @@ export { type AgentAccess, AgentRefusedError } from "./access";
 export { agentSocketPath, isSocketPathUsable, MAX_SOCKET_PATH_BYTES } from "./socket";
 
 /** What the "agents" flow sends to a paired agent. */
-export const AGENT_FLOW_SENDS: readonly DataKind[] = ["scoped-passages", "scoped-minds", "answers"];
+export const AGENT_FLOW_SENDS: readonly DataKind[] = ["scoped-passages", "scoped-minds"];
 
 /**
  * What the "hosted-agents" flow sends when IncarnaMind starts the User's own command-line AI for a
@@ -139,17 +140,6 @@ export const HOSTED_FLOW_SENDS: readonly DataKind[] = [
 
 /** The agents IncarnaMind can start in the background, by the client their pairing was set up for. */
 export const HOSTED_CLIENTS: readonly string[] = NOTE_CONVERSATION_CLIENTS;
-
-/** Agents whose connect sheet agrees to running them in the background at connect time. */
-const HOSTED_ON_CONNECT: readonly string[] = ["claude-code", "codex"];
-
-/**
- * What connecting each of them agrees to, by the line its connect sheet shows: Codex's names the
- * check alone, so a request typed at a Note's foot still asks (#3639).
- */
-const HOSTED_UNNAMED: Readonly<Record<string, readonly DataKind[]>> = {
-  codex: ["note-requests", "selection", "own-ai-context"],
-};
 
 /** The device setting that turns connecting agents on. */
 const ENABLED_KEY = "agentsEnabled";
@@ -657,17 +647,24 @@ export function createAgents(options: AgentsOptions) {
 
   /**
    * The User confirmed what the agent may read and where that goes before this is called, and, for
-   * an agent IncarnaMind can start for a check, that it may (the connect sheet says so).
+   * an agent that can hold a Note's conversation, that IncarnaMind may run it on this computer.
    */
-  const chooseFlows = (pairing: { id: string; name: string }, client: string | null) => {
+  const chooseFlows = (
+    pairing: { id: string; name: string },
+    client: string | null,
+    keepUntickedForNotes = false,
+  ) => {
     const service = serviceOf(pairing);
-    const alreadyHosted = options.consent.status("hosted-agents", service) === "accepted";
+    const includeHosted =
+      HOSTED_CLIENTS.includes(client ?? "") &&
+      !(
+        keepUntickedForNotes &&
+        tickedOnly.has(pairing.id) &&
+        options.consent.takenBack("hosted-agents", service)
+      );
     return options.consent.choose(
-      HOSTED_ON_CONNECT.includes(client ?? "") || alreadyHosted
-        ? ["agents", "hosted-agents"]
-        : ["agents"],
+      includeHosted ? ["agents", "hosted-agents"] : ["agents"],
       service,
-      alreadyHosted ? [] : HOSTED_UNNAMED[client ?? ""],
     );
   };
 
@@ -704,8 +701,10 @@ export function createAgents(options: AgentsOptions) {
   const refusal = (problem: "off" | "unpaired" | "local-mode" | "consent") =>
     new AgentRefusedError(problem, say(`agents.problem.${problem}`));
 
+  const oneOffUses = createOneOffUses();
   /** Notes that a pairing called, at most once a minute. */
   const touch = (pairingId: string) => {
+    if (oneOffUses.holds(pairingId)) return;
     const now = options.clock();
     if (now - (lastWritten.get(pairingId) ?? Number.NEGATIVE_INFINITY) < LAST_USED_EVERY_MS) return;
     lastWritten.set(pairingId, now);
@@ -767,7 +766,7 @@ export function createAgents(options: AgentsOptions) {
 
   /** Keeps a call for the activity list, and lets the list's oldest go. */
   const record = (activity: Omit<AgentActivity, "id" | "at" | "request">, requestId?: string) => {
-    if (!findPairing(activity.pairingId)) return;
+    if (closed || !findPairing(activity.pairingId)) return;
     const at = options.now();
     const id = randomUUID();
     db.transaction(() => {
@@ -1536,7 +1535,7 @@ export function createAgents(options: AgentsOptions) {
       const token = stored ?? (await renewToken(pairing.id));
       const reach = { folderIds: pairing.folderIds, propose: pairing.propose };
       writeReach(pairing.id, folderIds, propose);
-      const consents = chooseFlows(pairing, pairing.client);
+      const consents = chooseFlows(pairing, pairing.client, true);
       changed();
       const before: ConnectedBefore = { ...reach, renewed: stored === null, consents };
       return { pairing: requirePairing(pairing.id), launch: launchFor(token), before };
@@ -1545,8 +1544,8 @@ export function createAgents(options: AgentsOptions) {
     /**
      * Takes back what `connectAgain` changed on a connection that stays: what it reads and writes,
      * and each decision on its data flows as it stood before the press, or, for a flow with none,
-     * the press's taken back (`consent.putBack`). A renewed token stays new: the one before it
-     * works nowhere.
+     * deletes the row the press wrote if it is still live (`consent.putBack`), leaving any revoked
+     * row or newer agreement untouched. A renewed token stays new: the one before it works nowhere.
      */
     putBack(pairingId: string, before: ConnectedBefore): AgentPairing {
       const pairing = requirePairing(pairingId);
@@ -1742,6 +1741,7 @@ export function createAgents(options: AgentsOptions) {
 
     /** The User asked this agent to check the Note: its marks land there while the ask stands (#3622). */
     askedToCheck: askedChecks.asked,
+    oneOffUses,
 
     /**
      * A check the User pressed, for IncarnaMind to start this agent with (ADR-0032): its server's
@@ -1889,7 +1889,10 @@ export function createAgents(options: AgentsOptions) {
     draftTarget(
       pairingId: string,
       mindId: string,
-      front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
+      front: Pick<
+        ConversationRun["front"],
+        "mindId" | "conversationId" | "selection" | "reviseProposal"
+      >,
       version?: string,
       versionlessInsert?: boolean,
     ) {

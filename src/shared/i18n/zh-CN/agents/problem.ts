@@ -37,7 +37,7 @@ export const messages = {
     "IncarnaMind 未运行此请求。它来自 IncarnaMind 正在运行的对话或核对，只能使用该对话或核对已有的 IncarnaMind 工具。请使用那些工具。如果是你自己打开这个程序的，请关闭它，等对话或核对结束后再重新打开。",
   "agents.problem.invalid": "IncarnaMind 无法读取这个请求。",
   "agents.problem.local-mode":
-    "智能体已暂停：已开启“所有内容都留在这台电脑上”。要继续，请在“设置 → 隐私”中关闭。",
+    "智能体已暂停：已开启“所有内容都留在这台电脑上”。要继续，请在“设置 → AI”中关闭。",
   "agents.problem.no-folders": "这个智能体还不能读取任何文档。在“设置 → AI”中为它选择文件夹。",
   "agents.problem.no-python":
     "这台电脑无法为 IncarnaMind 运行代码，因此不能使用 run_analysis。段落中有数字的，用 calculate 推算；只能靠代码推算的数字，判为 not found。",
@@ -51,8 +51,7 @@ export const messages = {
     "读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
   "agents.problem.reachChanged":
     "等待期间，这个智能体能读取的内容有了变化，因此没有返回任何内容。请再调用一次。",
-  "agents.problem.read-only":
-    "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
+  "agents.problem.read-only": "这个智能体只能读取。要让它新建和修改笔记，在“设置 → AI”中允许。",
   "agents.problem.repeated": "这份核对结果因同一原因两次未能通过，核对已停止，不要再次发送。",
   "agents.problem.requestNoteDeleted":
     "这条请求涉及的内容已在 IncarnaMind 中删除，没有可继续处理的内容。请告诉用户；用户恢复后，可以再问一次。",

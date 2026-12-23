@@ -146,7 +146,10 @@ export function tryCachedStripFit(
   };
 }
 
-/** Measures and applies the full strip fit (tight/compact/squeezed/cut steps) and returns a cacheable snapshot. */
+/** The steps a strip short of room takes, in order, each leaving the ones before it on (styles.css). */
+const STEPS = ["checkUnheld", "versionAway", "tight", "checkCompact"] as const;
+
+/** Measures and applies the full strip fit (its steps, squeezed, cut) and returns a cacheable snapshot. */
 export function fitStripLayout(
   element: HTMLElement,
   spare: HTMLElement,
@@ -159,6 +162,11 @@ export function fitStripLayout(
 ): FitOutcome {
   const controlsEmpty = controlsEl !== null && controlsEl.childElementCount === 0;
   const lead = shown === 0 ? START_GAP : 0;
+  const least = SHOWN_LEAST_PX + END_GAP + lead;
+  const controls = band.querySelector<HTMLElement>('[data-testid="note-controls"]');
+  const ghost = controls?.querySelector<HTMLElement>(".note-check-ghost");
+  const check = controls?.querySelector<HTMLElement>(".note-head-badge:has(.note-check)");
+  const checkHeld = Boolean(controls?.querySelector(".note-check:is([data-running], [data-held])"));
   const roomNow = () =>
     element.offsetWidth + spare.offsetWidth - Math.max(0, band.scrollWidth - band.clientWidth);
   const fitMeasured = (
@@ -168,72 +176,68 @@ export function fitStripLayout(
     room: number,
   ) =>
     fitStrip({ tabs: measured, room, endGap: END_GAP, fade: FADE_PX, scrollLeft, shown: target });
-
-  const fitOnce = (taken: number) => {
+  const hidingIn = (result: ReturnType<typeof fitStrip>) =>
+    result.run === null ? 0 : tabs.length - (result.last - result.first + 1);
+  const wholeTabs = () => {
     element.style.removeProperty("--tab-run");
     element.style.removeProperty("--tab-run-gap");
-    delete element.dataset.squeezed;
     element.style.removeProperty("--tab-room");
-    delete band.dataset.tight;
-    delete band.dataset.checkCompact;
-    delete band.dataset.checkUnheld;
-    const controls = band.querySelector<HTMLElement>('[data-testid="note-controls"]');
+    delete element.dataset.squeezed;
     controls?.style.removeProperty("--note-controls-room");
-    const ghost = controls?.querySelector<HTMLElement>(".note-check-ghost");
-    let reserveSet = false;
-    const holdRunningRoom = () => {
-      if (ghost) {
-        controls?.style.setProperty("--note-check-reserve", `${ghost.offsetWidth}px`);
-        reserveSet = true;
-      } else {
-        controls?.style.removeProperty("--note-check-reserve");
-        reserveSet = false;
-      }
-    };
-    const least = SHOWN_LEAST_PX + END_GAP + lead;
-    let lastRoom = 0;
-    const cramped = () => {
-      lastRoom = roomNow();
-      return shown >= 0 && lastRoom - taken < least;
-    };
-    const short = () => {
-      holdRunningRoom();
-      band.removeAttribute("data-fit");
-      return cramped();
-    };
-    let tight = short();
-    if (tight && controls?.querySelector(".note-check[data-held]:not([data-running])")) {
-      band.dataset.checkUnheld = "";
-      tight = short();
+  };
+
+  wholeTabs();
+  band.removeAttribute("data-fit");
+  for (const step of STEPS) delete band.dataset[step];
+  delete band.dataset.newAway;
+  let reservedRoom = 0;
+  // Asked with the ⌄ a hidden tab needs, and with the Check as wide as a run makes it, so a press
+  // finds Version and Export where they stay (#3765, #4163).
+  const cramped = (asRunning = true) => {
+    if (ghost && asRunning)
+      controls?.style.setProperty("--note-check-reserve", `${ghost.offsetWidth}px`);
+    else controls?.style.removeProperty("--note-check-reserve");
+    reservedRoom = roomNow();
+    if (shown < 0) return false;
+    if (reservedRoom < least) return true;
+    if (reservedRoom - SHOW_ALL_PX >= least) return false;
+    return hidingIn(fitMeasured(measureStripTabs(element, tabs), was, bring, reservedRoom)) > 0;
+  };
+  const takes = (step: (typeof STEPS)[number]) => {
+    if (step === "checkUnheld")
+      return Boolean(controls?.querySelector(".note-check[data-held]:not([data-running])"));
+    return step !== "checkCompact" || Boolean(check);
+  };
+  let short = cramped();
+  let stepped = false;
+  for (const step of STEPS) {
+    if (!short) break;
+    if (!takes(step)) continue;
+    // Only a Check without room for the word it shows now gives it up.
+    if (step === "checkCompact" && !checkHeld && !cramped(false)) {
+      short = false;
+      break;
     }
-    const check = controls?.querySelector<HTMLElement>(".note-head-badge:has(.note-check)");
-    if (tight && check) {
-      delete band.dataset.checkUnheld;
-      band.dataset.checkCompact = "";
-      holdRunningRoom();
-      tight = cramped();
-    }
-    const checkHeld = Boolean(
-      controls?.querySelector(".note-check:is([data-running], [data-held])"),
+    band.dataset[step] = "";
+    stepped = true;
+    short = cramped();
+  }
+  if (!short && !checkHeld) controls?.style.removeProperty("--note-check-reserve");
+
+  const checkRoom = () => {
+    if (!check) return 0;
+    const style = getComputedStyle(check);
+    return Math.ceil(
+      check.getBoundingClientRect().width +
+        Number.parseFloat(style.marginLeft) +
+        Number.parseFloat(style.marginRight),
     );
-    let reserveRemoved = false;
-    if (tight) band.dataset.tight = "";
-    else if (!checkHeld && reserveSet) {
-      controls?.style.removeProperty("--note-check-reserve");
-      reserveRemoved = true;
-    }
-    const checkRoom = () => {
-      if (!check) return 0;
-      const style = getComputedStyle(check);
-      return Math.ceil(
-        check.getBoundingClientRect().width +
-          Number.parseFloat(style.marginLeft) +
-          Number.parseFloat(style.marginRight),
-      );
-    };
-    const free = (tight || reserveRemoved ? roomNow() : lastRoom) - taken;
+  };
+  const fitWith = (taken: number) => {
+    wholeTabs();
+    const free = roomNow() - taken;
     let room = free;
-    if (tight) {
+    if (short) {
       const shownTab = tabs[shown];
       const floor = shownTab ? chromeOf(shownTab) + END_GAP + lead : 0;
       const whole = controls ? controls.scrollWidth : 0;
@@ -258,33 +262,23 @@ export function fitStripLayout(
       }
     }
     const result = fitMeasured(measured, was, bring, room);
-    if (!tight && !("checkCompact" in band.dataset && checkHeld)) {
-      controls?.style.removeProperty("--note-check-reserve");
-    }
-    const hiding = result.run === null ? 0 : tabs.length - (result.last - result.first + 1);
-    return { result, hiding, tight, squeezed, free, reserved: lastRoom - taken, least, measured };
+    return { result, hiding: hidingIn(result), squeezed, free, taken, measured };
   };
 
-  let outcome = fitOnce(0);
-  let finalRoom = outcome.free;
-  let finalReserved = outcome.reserved;
-  if (outcome.hiding > 0) {
-    const nextRoom = outcome.free - SHOW_ALL_PX;
-    const nextReserved = outcome.reserved - SHOW_ALL_PX;
-    const canReuse = !outcome.tight && !outcome.squeezed && nextReserved >= outcome.least;
-    const alone =
-      canReuse && shown >= 0 ? fitMeasured(outcome.measured, 0, shown, nextRoom - END_GAP) : null;
-    if (canReuse && !(alone?.squeezed && alone.first === shown && alone.last === shown)) {
-      const result = fitMeasured(outcome.measured, was, bring, nextRoom);
-      const hiding = result.run === null ? 0 : tabs.length - (result.last - result.first + 1);
-      outcome = { ...outcome, result, hiding };
-      finalRoom = nextRoom;
-      finalReserved = nextReserved;
-    } else {
-      outcome = fitOnce(SHOW_ALL_PX);
-      finalRoom = outcome.free;
-      finalReserved = outcome.reserved;
-    }
+  const fitted = () => {
+    const whole = fitWith(0);
+    return whole.hiding > 0 ? fitWith(SHOW_ALL_PX) : whole;
+  };
+  let outcome = fitted();
+  const controlsRoom = Number.parseFloat(
+    controls?.style.getPropertyValue("--note-controls-room") ?? "",
+  );
+  if (check && controlsRoom < checkRoom()) {
+    band.dataset.newAway = "";
+    outcome = fitted();
+  }
+  if (!short && !("checkCompact" in band.dataset)) {
+    controls?.style.removeProperty("--note-check-reserve");
   }
   const { result, hiding } = outcome;
   if (result.run !== null) applyRun(element, result.run, result.gap);
@@ -294,13 +288,13 @@ export function fitStripLayout(
   if (hiding > 0) band.dataset.fit = "cut";
   else band.removeAttribute("data-fit");
   const cache =
-    !outcome.tight && !outcome.squeezed && !controlsEmpty
+    !stepped && !outcome.squeezed && !controlsEmpty
       ? {
           bandWidth: band.clientWidth,
           controlsWidth: controlsEl?.offsetWidth ?? 0,
           ghostWidth: ghostWidthOf(controlsEl),
-          room: finalRoom,
-          reservedRoom: finalReserved,
+          room: outcome.free,
+          reservedRoom: reservedRoom - outcome.taken,
           run: result.run,
           gap: result.gap,
           hiding,

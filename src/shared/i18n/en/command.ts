@@ -10,7 +10,7 @@ export const messages = {
   "command.citation.nextQuote": "Next quote of this Citation",
   "command.citation.open": "Open cited page",
   "command.citation.previousQuote": "Previous quote of this Citation",
-  "command.composer.focus": "Ask a Question",
+  "command.composer.focus": "Ask your AI",
   "command.edit.removeKept": "Remove what the edit left out",
   "command.edit.undoApplied": "Undo the AI edit",
   "command.group.close": "Close Group",

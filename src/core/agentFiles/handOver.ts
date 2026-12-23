@@ -30,11 +30,10 @@ import {
   unreadWords,
 } from "./handOverUnread";
 import type { AgentFiles, StoredHandedFile, StoredHandedVersion } from "./index";
+import { createVersionRead } from "./versionRead";
 
 /** The data folder's folder of handed-over files. */
 export const HANDED_FOLDER = "Handed files";
-/** How long a new version's text may take to be read before its check gives up on it. */
-const READ_WAIT_MS = 120_000;
 /** How often a check waits for a verify run the User started, and for how many times. */
 const BUSY_WAIT_MS = 3_000;
 const BUSY_TRIES = 100;
@@ -51,6 +50,8 @@ export interface HandedMarks {
   formulas: HandedCheck["formulas"];
   /** The claims a check is checking now. */
   checking: number;
+  /** Whether lines of this version are left to check. */
+  left: boolean;
   /** The results that no longer stand for the reader, by id: a check makes them again. */
   stale: string[];
   /** The claims that hold a result of any kind, the writer's own views too. */
@@ -223,8 +224,8 @@ interface Made {
     /** Adopted an existing or shared check, so takeBack must not discard it (#4392). */
     adopted?: true;
   } | null;
-  /** An earlier unread version resumed once its bytes became current again (#4392). */
-  resumedUnread: { versionId: string; unread: string; changed: boolean } | null;
+  /** A version that stays: an unread one resumed (#4392), or one read again from disk (#5002). */
+  resumedUnread: { versionId: string; unread: string | null; changed: boolean } | null;
   /** The item's title before this version gave it its own. */
   title: string | null;
 }
@@ -332,11 +333,6 @@ export function handedCopyAt(
   return last?.documentId ?? null;
 }
 
-/** Whether the Document's read failed, and since `was`, as it stood before the new version. */
-const failedSince = (was: Document, now: Document, read: boolean): boolean =>
-  now.status === "failed" &&
-  (read || was.status !== "failed" || JSON.stringify(was.failure) !== JSON.stringify(now.failure));
-
 /** The copy's file name: the item's title, kept to what every file system takes. */
 function fileNameOf(title: string, kind: HandedFile["kind"]): string {
   const plain = [...title]
@@ -362,15 +358,27 @@ export function createHandOver(deps: HandOverDeps) {
   /** User-facing unread reason for a version whose card copy differs from what the AI reads (#3653). */
   const cardUnreads = new Map<string, string>();
   const unreadTracker = createUnreadTracker(deps);
+  const versionRead = createVersionRead(deps);
   // The turn starts with the start, called now: it reads the tables before the core can close, and
-  // every hand-over and hand edit waits for it.
-  let queue: Promise<unknown> = start().catch((error: unknown) =>
-    deps.log.error("handedFile.startUp.failed", {
-      message: error instanceof Error ? error.message : String(error),
-    }),
-  );
+  // every hand-over and hand edit waits for it. Only a cut-short take-back touches the database
+  // after yielding; ordinary start-up cleanup finishes on disk only and doesn't hold db.close().
+  let dbTurns = 0;
+  let startPending = true;
+  const finishDbTurn = () => {
+    dbTurns -= 1;
+  };
+  let queue: Promise<unknown> = start()
+    .catch((error: unknown) =>
+      deps.log.error("handedFile.startUp.failed", {
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    )
+    .finally(() => {
+      startPending = false;
+    });
   const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
-    const next = queue.then(run);
+    dbTurns += 1;
+    const next = queue.then(run).finally(finishDbTurn);
     queue = next.catch(() => undefined);
     return next;
   };
@@ -399,33 +407,6 @@ export function createHandOver(deps: HandOverDeps) {
     }
     stillThere(file);
     return written;
-  }
-
-  /**
-   * Waits until the Document holds `contentHash`, its text read: true, or why it couldn't be. A
-   * read that failed after the hand-over is this version's, and ends the wait at once.
-   */
-  async function versionRead(
-    documentId: string,
-    contentHash: string,
-    was: Document,
-  ): Promise<true | string> {
-    const until = Date.parse(deps.now()) + READ_WAIT_MS;
-    let read = false;
-    for (;;) {
-      const document = deps.document(documentId);
-      if (document.contentHash === contentHash) return true;
-      if (document.status === "queued" || document.status === "extracting") read = true;
-      if (failedSince(was, document, read)) {
-        return deps.say(
-          document.failure?.reason === "password-protected"
-            ? "agents.handOver.unread.password-protected"
-            : "agents.handOver.unread.unreadable",
-        );
-      }
-      if (Date.parse(deps.now()) > until) return deps.say("agents.handOver.unread.unreadable");
-      await deps.sleep(250);
-    }
   }
 
   async function checkRun(mindId: string, options: UnaskedOptions): Promise<UnaskedCheck> {
@@ -468,7 +449,7 @@ export function createHandOver(deps: HandOverDeps) {
         const version = store.ofMind(mindId)?.version;
         if (version) {
           store.setChecked(version.id, deps.now());
-          deps.notesChanged();
+          if (!deps.signal.aborted) deps.notesChanged();
         }
       }
     });
@@ -731,7 +712,7 @@ export function createHandOver(deps: HandOverDeps) {
         deps.discard({ documentIds: [], mindIds: [], copies: made.copies }),
       );
     }
-    deps.notesChanged();
+    if (!deps.signal.aborted) deps.notesChanged();
   }
 
   /**
@@ -760,9 +741,10 @@ export function createHandOver(deps: HandOverDeps) {
       return Promise.reject(error);
     }
     if (cut.length === 0) return deps.startUp([]);
-    return finishTakeBacks(cut).then((keep) =>
-      deps.signal.aborted ? undefined : deps.startUp(keep),
-    );
+    dbTurns += 1;
+    return finishTakeBacks(cut)
+      .then((keep) => (deps.signal.aborted ? undefined : deps.startUp(keep)))
+      .finally(finishDbTurn);
   }
 
   /**
@@ -1186,7 +1168,7 @@ export function createHandOver(deps: HandOverDeps) {
       deps.nameMind(before.mindId, as);
       takes.checked.renamed = { mindId: before.mindId, title: named, as };
     }
-    deps.notesChanged();
+    if (!deps.signal.aborted) deps.notesChanged();
 
     // A line the version before had too, checked with the same context, keeps that result while it
     // still stands (#3412): only what changed, or what its Documents changed under, is checked again.
@@ -1232,8 +1214,11 @@ export function createHandOver(deps: HandOverDeps) {
     const newest = known ? store.versions(known.id).at(-1) : undefined;
     if (known && newest && newest.contentHash === contentHash) {
       if (newest.mindId !== null) return doneOf(known, newest);
-      if (newest.unread !== null) {
-        if (!unreadTracker.canResume(liveDocumentOf(known), newest, contentHash)) {
+      if (newest.unread !== null || (newest.fromDisk && liveDocumentOf(known) !== null)) {
+        if (
+          newest.unread !== null &&
+          !unreadTracker.canResume(liveDocumentOf(known), newest, contentHash)
+        ) {
           return doneOf(known, newest);
         }
         const takes: Made = {
@@ -1371,6 +1356,17 @@ export function createHandOver(deps: HandOverDeps) {
           if (signal && onAbort) signal.removeEventListener("abort", onAbort);
         }
       }
+      if (deps.signal.aborted || signal?.aborted) {
+        return {
+          status: "not-checked",
+          why: null,
+          cardWhy: null,
+          supported: 0,
+          needLook: 0,
+          claims: [],
+          formulas: null,
+        };
+      }
       const marks = deps.marks(mindId, reach);
       const formulas = marks.formulas;
       if ((run && run.outcome === null) || marks.checking > 0) {
@@ -1385,10 +1381,9 @@ export function createHandOver(deps: HandOverDeps) {
         };
       }
       if (!run && !asItLands && found?.version.checkedAt == null && marks.judged === 0) {
-        const waits = deps.say("agents.handOver.notChecked.waits");
         return {
           status: "not-checked",
-          why: waits,
+          why: deps.say("agents.handOver.notChecked.waits"),
           cardWhy: null,
           supported: 0,
           needLook: 0,
@@ -1413,8 +1408,8 @@ export function createHandOver(deps: HandOverDeps) {
       }
       const stopped = stop ? deps.say(`agents.check.stopped.${stop.reason}`) : null;
       return {
-        status: "checked",
-        why: stopped,
+        status: marks.left && !stop ? "not-checked" : "checked",
+        why: marks.left && !stop ? deps.say("agents.handOver.notChecked.left") : stopped,
         cardWhy: stopped,
         supported: marks.supported,
         needLook: marks.needLook.length,
@@ -1422,6 +1417,12 @@ export function createHandOver(deps: HandOverDeps) {
         formulas,
       };
     },
+
+    /** Settles once any in-flight database-using hand-over or take-back turn has finished (#1741). */
+    closing: (): Promise<void> | null => (dbTurns === 0 ? null : queue.then(() => undefined)),
+
+    /** Settles once the start-up disk cleanup has finished (#1741). */
+    settling: (): Promise<void> | null => (startPending ? queue.then(() => undefined) : null),
 
     /** The item a check's Note is of, its version, and every version, for the window. */
     ofMind: store.ofMind,

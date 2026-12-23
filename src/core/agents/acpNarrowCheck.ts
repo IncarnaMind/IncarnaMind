@@ -27,7 +27,7 @@ import type { Database } from "../storage";
 import { AGENT_CLIENT_DEFINITIONS } from "./clientDefinitions";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import { createConversationNoteChecks, isCheckRequest } from "./conversationNoteCheck";
-import { serviceOf } from "./index";
+import { type Agents, serviceOf } from "./index";
 import type { OwnAiConversations } from "./ownAiConversations";
 import { toCheckProblem } from "./ownCheckProblems";
 
@@ -37,7 +37,7 @@ const NARROW_ACP_REQUEST =
 export interface AcpNarrowChecksOptions {
   runner: OwnAiRunner | undefined;
   db: Database;
-  askable(mindId: string): AgentPairing[];
+  agents: Pick<Agents, "askable" | "oneOffUses">;
   consent: Consent;
   localOnly(): boolean;
   isBusy(mindId: string): boolean;
@@ -49,6 +49,8 @@ export interface AcpNarrowChecksOptions {
   language(): Language;
   /** Programs seen installed on this computer before. */
   everInstalled: ReadonlySet<string>;
+  /** Whether sentences of the Note still wait for a result. */
+  unfinished(mindId: string): boolean;
 }
 
 export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
@@ -57,21 +59,23 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
 
   /** The User's programs that check only in a Note's conversation, as they come for this Note. */
   const conversationCandidates = (mindId: string) =>
-    options.askable(mindId).flatMap((pairing) => {
+    options.agents.askable(mindId, undefined, { hosted: true }).flatMap((pairing) => {
       const client = pairing.client;
       if (!client || !isNoteConversationClient(client) || isSealedCheckClient(client)) return [];
       if (!options.consent.allows("hosted-agents", serviceOf(pairing))) return [];
       return [{ pairing, client: client as OwnAiClient }];
     });
 
+  const installedCandidates = async (mindId: string) => {
+    const installed: AgentPairing[] = [];
+    for (const each of conversationCandidates(mindId)) {
+      if (await options.runner?.installed(each.client)) installed.push(each.pairing);
+    }
+    return installed;
+  };
+
   const whole = createConversationNoteChecks({
-    async candidates(mindId) {
-      const installed: AgentPairing[] = [];
-      for (const each of conversationCandidates(mindId)) {
-        if (await options.runner?.installed(each.client)) installed.push(each.pairing);
-      }
-      return installed;
-    },
+    candidates: installedCandidates,
     ask: (input) => conversations.ask(input),
     words: () => translate(options.language(), "checks.inConversation.request"),
     turnNow: (conversationId) => conversations.now(conversationId),
@@ -81,7 +85,12 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
     onTurn: (listener) => events.on("agents.noteTurn", listener),
     onConversationsChanged: (listener) => events.on("agents.noteConversationsChanged", listener),
     started: (event) => events.emit("agents.ownCheckStarted", event),
-    ended: (end) => events.emit("agents.ownCheck", end),
+    ended: (end) => {
+      options.agents.oneOffUses.ended(end.mindId);
+      events.emit("agents.ownCheck", end);
+    },
+    quiet: (event) => events.emit("agents.ownCheckQuiet", event),
+    unfinished: options.unfinished,
     now: () => new Date().toISOString(),
   });
 
@@ -121,7 +130,9 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
     ): Promise<OwnAiCheckStart | null> {
       const missingBefore = before.kind === "problem" && before.problem === "missing";
       if (before.kind !== "link" && !missingBefore) return null;
-      const started = await whole.check(mindId, pairingId, again, allDocuments);
+      const started = await options.agents.oneOffUses.press(mindId, pairingId, () =>
+        whole.check(mindId, pairingId, again, allDocuments),
+      );
       if (started !== null || missingBefore) return started;
       const missing = conversationCandidates(mindId).find(
         (each) => pairingId === undefined || each.pairing.id === pairingId,
@@ -131,8 +142,10 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
     /** A request asked in a Note's conversation: one marked as a Check is the Note's Check. */
     ask: (input: NoteRequestInput) =>
       isCheckRequest(input) ? whole.ask(input) : conversations.ask(input),
+    checkers: installedCandidates,
     stopWhole: (mindId: string): void => whole.stop(mindId),
     runningWhole: () => whole.running(),
+    wholeInProgress: whole.inProgress,
 
     /**
      * For a file, which no conversation checks: the User's program that checks only in a Note's

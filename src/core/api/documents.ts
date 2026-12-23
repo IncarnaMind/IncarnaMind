@@ -144,13 +144,20 @@ export interface OwnFile {
  * - "same-text": its text holds nearly all of the text of the document being
  *   checked or an earlier version of it, whatever its format (#2216). Never
  *   evidence for that check.
+ * - "shared-text": the User checked it too, and it holds at least a third of the text of the
+ *   document being checked and is no more than four times as long: an earlier draft, or a report on
+ *   the same template. Counting it lets it count.
  */
-export type EvidenceExclusion =
-  | "own-file"
-  | "own-workings"
-  | "own-note"
-  | "checked-document"
-  | "same-text";
+export const evidenceExclusions = [
+  "own-file",
+  "own-workings",
+  "own-note",
+  "checked-document",
+  "same-text",
+  "shared-text",
+] as const;
+
+export type EvidenceExclusion = (typeof evidenceExclusions)[number];
 
 /** The document a check verifies (#97, #110): it, its earlier versions and their copies are never its evidence. */
 export interface CheckedDocument {
@@ -317,3 +324,17 @@ export interface DocumentVersionText {
   /** Its Units, `page` from 1, as `DocumentText.pages`. */
   pages: DocumentText["pages"];
 }
+
+/** One Obsidian wikilink or embed (`[[target#subpath]]` / `![[target]]`) to resolve in a vault (#576). */
+export interface VaultLinkRequest {
+  target: string;
+  subpath?: string;
+  embed?: boolean;
+}
+
+/** How one Obsidian wikilink or embed resolved inside the Document's vault (#576). */
+export type ResolvedVaultLink =
+  | { kind: "document"; documentId: string; heading?: string; page?: number }
+  /** `picture` is what `openDocumentImage` opens it by. */
+  | { kind: "image"; picture: string }
+  | { kind: "unresolved" };

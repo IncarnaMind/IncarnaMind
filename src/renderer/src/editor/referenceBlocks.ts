@@ -3,6 +3,7 @@
  * rules the core reads it by, so a line its check left out with its Block counts alike in both.
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { FOOTNOTE_NODE } from "../../../core/api";
 import { skippedNow } from "../../../shared/mindCheck";
 import {
   type ReferenceProposal,
@@ -10,15 +11,26 @@ import {
   standingBlocks,
 } from "../../../shared/referenceEntries";
 import type { ListBlock } from "../../../shared/referenceList";
+import { type RecutKeys, recutKeysOf, withRecuts } from "../../../shared/skippedRecuts";
+import { claimPlaces } from "./claimChecks";
 
 /** A Note's text Blocks, as a reference list is read from them. */
 export function listBlocksOf(root: ProseMirrorNode): ListBlock[] {
   const blocks: ListBlock[] = [];
+  const numbered = new Set<ProseMirrorNode | null>();
   root.descendants((node) => {
+    if (node.type.name === "orderedList") {
+      for (const item of node.children) numbered.add(item.firstChild);
+    }
     if (!node.isTextblock) return true;
     const id: unknown = node.attrs.id;
     if (typeof id === "string") {
-      blocks.push({ id, heading: node.type.name === "heading", text: node.textContent });
+      blocks.push({
+        id,
+        heading: node.type.name === "heading",
+        text: node.textContent,
+        ...(numbered.has(node) && { numbered: true }),
+      });
     }
     return false;
   });
@@ -36,8 +48,33 @@ export function proposalIn(doc: ProseMirrorNode): ReferenceProposal | null {
   return read;
 }
 
+const recuts = new WeakMap<ProseMirrorNode, readonly RecutKeys[]>();
+
+function recutKeysIn(node: ProseMirrorNode): readonly RecutKeys[] {
+  const keys = recuts.get(node) ?? recutKeysOf(claimPlaces(node, 0).text);
+  recuts.set(node, keys);
+  return keys;
+}
+
+/** Each of a Note's Blocks with what of it is cut differently since #5013. */
+export function recutKeysOn(
+  doc: ProseMirrorNode,
+): { blockId: string; keys: () => readonly RecutKeys[] }[] {
+  const found: { blockId: string; keys: () => readonly RecutKeys[] }[] = [];
+  doc.descendants((node) => {
+    if (node.isTextblock || node.type.name === FOOTNOTE_NODE)
+      found.push({ blockId: String(node.attrs.id ?? ""), keys: () => recutKeysIn(node) });
+    return true;
+  });
+  return found;
+}
+
 /** What a Note's last check left out, as the Note stands now: see `skippedNow`. */
 export const skippedOn = (doc: ProseMirrorNode, skipped: Iterable<string>): Set<string> => {
   const keys = [...skipped];
-  return skippedNow(keys, () => standingBlocks(proposalIn(doc), keys));
+  if (keys.length === 0) return new Set();
+  return withRecuts(
+    skippedNow(keys, () => standingBlocks(proposalIn(doc), keys)),
+    recutKeysOn(doc),
+  );
 };

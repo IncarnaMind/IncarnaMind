@@ -112,15 +112,21 @@ export function setupReferences(ctx: Stage16) {
     log: adapters.log ?? silentLogger,
     canConvert: async () =>
       adapters.officeConverter ? await adapters.officeConverter.available() : false,
+    mayRead: (mindId, documentId) =>
+      ctx.mayRecheckFrom({ mindId, conversationId: null }, documentId),
+    readsAll: (mindId) => !ctx.hasWallOutside(mindId),
+    recheckCitation: (input) => ctx.recheckIn(input),
   });
   bind({ wordImports });
   wordImports.resume();
-  wordImports.dropPurged().catch((error: unknown) => console.error(error));
-  wordImports
-    .addLooks()
-    .catch((error: unknown) =>
-      (adapters.log ?? silentLogger).error("word.look.failed", wordErrorFields(error)),
-    );
+  ctx.startupWork.track(wordImports.dropPurged().catch((error: unknown) => console.error(error)));
+  ctx.startupWork.track(
+    wordImports
+      .addLooks()
+      .catch((error: unknown) =>
+        (adapters.log ?? silentLogger).error("word.look.failed", wordErrorFields(error)),
+      ),
+  );
   const recentlyDeleted = createRecentlyDeleted({
     db,
     now,

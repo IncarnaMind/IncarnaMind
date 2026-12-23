@@ -1,9 +1,27 @@
 export const messages = {
-  "wordImport.addOriginal": "Also add the original to the Library, so Answers can cite it",
+  "wordImport.addOriginal":
+    "Also add the original to the Library, so checks and your AI can cite it",
   "wordImport.addToLibrary": "Add to Library",
   "wordImport.asDocument": "Add as a Document instead",
   "wordImport.cancel": "Cancel",
   "wordImport.chooseAnother": "Choose another file…",
+  "wordImport.citations.changed.one": "1 stays as a footnote: its text was changed in Word.",
+  "wordImport.citations.changed.other":
+    "{count} stay as footnotes: their text was changed in Word.",
+  "wordImport.citations.missing.one": "1 Citation is no longer in the file.",
+  "wordImport.citations.missing.other": "{count} Citations are no longer in the file.",
+  "wordImport.citations.outOfReach.one":
+    "1 stays as a footnote: this note can’t use the Document it cites.",
+  "wordImport.citations.outOfReach.other":
+    "{count} stay as footnotes: this note can’t use the Documents they cite.",
+  "wordImport.citations.restored.one": "1 Citation came back.",
+  "wordImport.citations.restored.other": "{count} Citations came back.",
+  "wordImport.citations.tracked.one": "1 stays as it is: it is inside a tracked change.",
+  "wordImport.citations.tracked.other":
+    "{count} stay as they are: they are inside tracked changes.",
+  "wordImport.citations.unknown.one": "1 stays as a footnote: this computer has no record of it.",
+  "wordImport.citations.unknown.other":
+    "{count} stay as footnotes: this computer has no record of them.",
   "wordImport.command": "Import a Word file…",
   "wordImport.convert": "Convert with LibreOffice",
   "wordImport.convertFailed":
@@ -31,7 +49,8 @@ export const messages = {
   "wordImport.keptChange.paragraphMark": "paragraph marks ({count})",
   "wordImport.keptChange.row": "table rows ({count})",
   "wordImport.newerDraft": "A newer draft of “{name}”? Keep both as versions",
-  "wordImport.notAdded": "“{name}” couldn’t be added to the Library, so Answers can’t cite it.",
+  "wordImport.notAdded":
+    "“{name}” couldn’t be added to the Library, so checks and your AI can’t cite it.",
   "wordImport.openOriginal": "Open the original",
   "wordImport.others": "It has changes or comments by {names}.",
   "wordImport.othersMore": "{count} more",
@@ -56,7 +75,8 @@ export const messages = {
   "wordImport.report.kept": "Kept as is: {list}.",
   "wordImport.report.keptChanges": "Changes kept as they are, to accept or reject in Word: {list}.",
   "wordImport.someoneElse": "Someone else’s",
-  "wordImport.someoneElse.note": "The assistant then asks before writing or sending anything.",
+  "wordImport.someoneElse.note":
+    "Marks these words as someone else’s rather than your own writing.",
   "wordImport.title": "Import a Word file",
   "wordImport.whose": "Whose document is this?",
 } as const satisfies Record<string, string>;

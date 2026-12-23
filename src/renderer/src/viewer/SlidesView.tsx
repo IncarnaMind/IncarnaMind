@@ -22,9 +22,8 @@ import {
   type SlideDrawing,
 } from "../../../core/documents/formats/pptxDrawing";
 import { withoutArea } from "../../../shared/locations";
-import { findQuoteInPieces, type TextRange } from "../../../shared/quoteMatch";
+import type { TextRange } from "../../../shared/quoteMatch";
 import { useViewerHandle, ViewerTabContext } from "../commands/handles";
-import { ChatLineIcon } from "../components/icons";
 import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/OutlinePanel";
 import { core } from "../core";
 import { useT } from "../i18n";
@@ -41,18 +40,9 @@ import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { sha256Hex } from "./documentBytes";
 import { FileStates } from "./FileStates";
-import { HighlightedText } from "./highlightedText";
-import {
-  CitationMark,
-  marginRoom,
-  markTopFor,
-  type QuoteMark,
-  quoteMarkOf,
-  quoteTone,
-} from "./quoteMark";
+import { quoteMarkOf, quoteTone } from "./quoteMark";
 import {
   CURRENT_QUOTE,
-  type QuoteRange,
   QuoteStepContext,
   QuoteStepsLine,
   quotesIn,
@@ -67,11 +57,20 @@ import {
   type SelectedDeckShape,
 } from "./slides/DeckAskBox";
 import { DeckLines } from "./slides/DeckLines";
-import { clearDeckReceipt, useDeckProposals } from "./slides/DeckProposalBar";
+import { useDeckProposals } from "./slides/DeckProposalBar";
 import { type DeckEditing, useDeckEditing } from "./slides/deckEditing";
-import { findInDrawing, pictureParts, rangesByKey } from "./slides/pieces";
-import { SlideCanvas } from "./slides/SlideCanvas";
-import { SlideEditor } from "./slides/SlideEditor";
+import { clearDeckReceipt } from "./slides/deckReceipts";
+import { findInDrawing, notesKey, pictureParts, rangesByKey } from "./slides/pieces";
+import { type Found, MARK_GAP, SlideFrame } from "./slides/SlideFrame";
+import { findInOutline, SlideSheet } from "./slides/SlideSheet";
+import {
+  checkedWords,
+  useAskedSlide,
+  useCardClearOfTyping,
+  useCardSlide,
+  useDeckCheck,
+} from "./slides/slideCheck";
+import type { SlideCheckPlace } from "./slides/slidePlaces";
 import { useDocumentFile, useVersionContentHash } from "./useDocumentFile";
 import { useDomFind } from "./useDomFind";
 import { ViewerHeader } from "./ViewerHeader";
@@ -127,9 +126,10 @@ const read = async (bytes: Uint8Array): Promise<Loaded> => {
 const PADDING = 24;
 const NARROW_PADDING = 16;
 const MARK_GUTTER = 104;
+/** An outline sheet's own padding on the left, wide and narrow (viewer.css). */
+const SHEET_PADDING = 48;
+const NARROW_SHEET_PADDING = 24;
 const NARROW_MARK_GUTTER = 48;
-/** The gap between a slide's edge and the mark. */
-const MARK_GAP = 8;
 
 /**
  * A PowerPoint deck (ADR-0011), drawn slide by slide as PowerPoint lays it
@@ -177,7 +177,12 @@ export function SlidesView({ document, target }: { document: Document; target: V
   // A change that waits keeps its line, and its Save a copy, once the deck can't be edited any more:
   // its file gone or out of reach, or written by another app as a version that is never edited.
   const waitingLine = editing.waiting ? (
-    <DeckLines editing={editing} waitingOnly fileGone={document.fileStatus === "missing"} />
+    <DeckLines
+      document={document}
+      editing={editing}
+      waitingOnly
+      fileGone={document.fileStatus === "missing"}
+    />
   ) : null;
   return (
     <FileStates
@@ -204,24 +209,11 @@ export function SlidesView({ document, target }: { document: Document; target: V
   );
 }
 
-/** Where the quote was found: in a drawn slide's text, an outline sheet's, a slide's notes, or nowhere (a slide-level mark). */
-type Found =
-  | {
-      slide: number;
-      where: "slide" | "outline" | "notes";
-      ranges: Map<string, QuoteRange[]>;
-      /** A drawn slide's quotes in its speaker notes, beside those on the slide (one chip's). */
-      notes: Map<string, QuoteRange[]>;
-    }
-  | { slide: number; where: "none" };
-
 const isFailed = (slide: SlideDrawing | FailedSlide): slide is FailedSlide => "failed" in slide;
 
 /** The title an outline shows for a slide: its title, or else its first line of text. */
 const outlineTitle = (slide: SlideOutline) =>
   slide.title ?? slide.blocks[0]?.[0] ?? slide.tables[0]?.[0]?.[0] ?? "";
-
-const notesKey = (index: number) => `notes${index}`;
 
 function findInNotes(slide: SlideOutline, quote: string): Map<string, TextRange[]> | null {
   return rangesByKey(
@@ -434,6 +426,18 @@ function Slides({
     [drawing],
   );
 
+  const drawingOf = useCallback(
+    (number: number) => {
+      const slide = drawn.get(number);
+      return slide && !isFailed(slide) ? slide : null;
+    },
+    [drawn],
+  );
+  const deckCheck = useDeckCheck(document, shownLoaded.hash, slides, drawingOf);
+  const [typingOn, setTypingOn] = useState<number | null>(null);
+  useCardClearOfTyping(deckCheck.check, typingOn !== null);
+  useCardSlide(deckCheck.check, setCurrent);
+
   const highlight = useMemo((): Found | null => {
     const quotes = quotesOf({ quote: target.quote, quotes: target.quotes });
     if (quotes.length === 0) return null;
@@ -583,6 +587,46 @@ function Slides({
   }, [citedFrom, citedTo]);
   useCitedArea(viewWidth > 0 && citedPictures.every((part) => images.has(part)), citedArea);
 
+  /** Where the User is in the deck: the slide at the top, and how much of it is above. */
+  const place = useRef<{ slide: number; above: number } | null>(null);
+  /** The scroll position the viewer itself went to, whose slide is already known. */
+  const wentTo = useRef<number | null>(null);
+  const keepPlace = useCallback(() => {
+    const container = scroller.current;
+    if (!container) return;
+    const slide = nearestSlide();
+    const rect = slideElements.current.get(slide)?.getBoundingClientRect();
+    if (!rect || rect.height === 0) return;
+    const above = (container.getBoundingClientRect().top - rect.top) / rect.height;
+    place.current = { slide, above };
+  }, [nearestSlide]);
+  const scrollTo = useCallback(
+    (top: number, slide: number | null) => {
+      const container = scroller.current;
+      if (!container) return;
+      container.scrollTop = Math.max(0, top);
+      wentTo.current = container.scrollTop;
+      if (slide !== null) setCurrent(slide);
+      keepPlace();
+    },
+    [keepPlace],
+  );
+  // The slides take the viewer's new width, and the User stays at the words they were reading.
+  const drawnWidth = useRef(viewWidth);
+  useLayoutEffect(() => {
+    if (drawnWidth.current === viewWidth) return;
+    const first = drawnWidth.current === 0;
+    drawnWidth.current = viewWidth;
+    const container = scroller.current;
+    const at = place.current;
+    const element = at && slideElements.current.get(at.slide);
+    if (first || !container || !element) return;
+    const rect = element.getBoundingClientRect();
+    container.scrollTop +=
+      rect.top - container.getBoundingClientRect().top + at.above * rect.height;
+    wentTo.current = container.scrollTop;
+  }, [viewWidth]);
+
   // Each open request goes to its quote, else to its slide, else the top.
   useLayoutEffect(() => {
     const container = scroller.current;
@@ -593,28 +637,25 @@ function Slides({
     const slide = slideElements.current.get(highlight?.slide ?? target.pageFrom ?? 0);
     const anchor = first ?? slide;
     if (!anchor) {
-      container.scrollTop = 0;
+      scrollTo(0, null);
       return;
     }
     const top =
       anchor.getBoundingClientRect().top -
       container.getBoundingClientRect().top +
       container.scrollTop;
-    container.scrollTop = Math.max(0, top - (first ? container.clientHeight / 3 : padding));
-    setCurrent(highlight?.slide ?? target.pageFrom ?? null);
-  }, [highlight, target.request, target.pageFrom, viewWidth, padding]);
+    scrollTo(
+      top - (first ? container.clientHeight / 3 : padding),
+      highlight?.slide ?? target.pageFrom ?? null,
+    );
+  }, [highlight, target.request, target.pageFrom, viewWidth, padding, scrollTo]);
 
   const onScroll = () => {
     const container = scroller.current;
-    if (!container) return;
-    const top = container.getBoundingClientRect().top + 48;
-    let number: number | null = null;
-    for (const [slide, element] of slideElements.current) {
-      if (element.getBoundingClientRect().top <= top && (number === null || slide > number)) {
-        number = slide;
-      }
-    }
-    setCurrent(number ?? slides[0]?.number ?? null);
+    if (!container || container.scrollTop === wentTo.current) return;
+    wentTo.current = null;
+    keepPlace();
+    setCurrent(nearestSlide());
   };
 
   const outline: OutlineEntry[] = slides.map((slide) => ({
@@ -629,15 +670,38 @@ function Slides({
       const container = scroller.current;
       const element = slideElements.current.get(number);
       if (!container || !element) return;
-      container.scrollTop =
+      scrollTo(
         element.getBoundingClientRect().top -
-        container.getBoundingClientRect().top +
-        container.scrollTop -
-        padding;
-      setCurrent(number);
+          container.getBoundingClientRect().top +
+          container.scrollTop -
+          padding,
+        number,
+      );
     },
-    [padding],
+    [padding, scrollTo],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asked again once the notes the result is in are drawn open
+  const showResult = useCallback(
+    (checkId: string, { slide, where }: SlideCheckPlace) => {
+      const container = scroller.current;
+      const element = slideElements.current.get(slide);
+      if (!container || !element) return false;
+      const notes = element.querySelector<HTMLDetailsElement>("details");
+      if (where === "notes" && notes && !notes.open) {
+        setNotesToggled((before) => new Map(before).set(slide, true));
+        return false;
+      }
+      goTo(slide);
+      const words = element.querySelector(checkedWords(checkId))?.getBoundingClientRect();
+      const view = container.getBoundingClientRect();
+      if (words && words.bottom > view.top + (view.height * 2) / 3) {
+        scrollTo(container.scrollTop + words.top - view.top - view.height / 3, slide);
+      }
+      return true;
+    },
+    [goTo, scrollTo, viewWidth, notesToggled],
+  );
+  useAskedSlide(deckCheck.check, showResult);
   const scrolledProposalId = useRef<string | null>(null);
   useEffect(() => {
     if (!activeProposal || firstProposedSlide === null || viewWidth === 0) return;
@@ -665,7 +729,7 @@ function Slides({
         find={find}
       />
       <QuoteStepsLine stepper={stepper} />
-      {editing ? <DeckLines editing={editing} /> : waitingLine}
+      {editing ? <DeckLines document={document} editing={editing} /> : waitingLine}
       {refusal && (
         <p className="viewer-deck-refusal" data-testid="viewer-deck-refusal" data-quote-skip="">
           {t(
@@ -675,6 +739,7 @@ function Slides({
           )}
         </p>
       )}
+      {deckCheck.holder}
       <QuoteStepContext.Provider value={step}>
         <div className="flex min-h-0 flex-1">
           {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
@@ -705,6 +770,9 @@ function Slides({
                         mark={found ? mark : null}
                         width={drawing ? drawing.width * scale : undefined}
                         setElement={setElement(slide.number)}
+                        check={deckCheck.check}
+                        checkEdge={4 - (narrow ? NARROW_SHEET_PADDING : SHEET_PADDING)}
+                        typing={typingOn !== null}
                       />
                     );
                   }
@@ -737,6 +805,14 @@ function Slides({
                       {...(!noAi && !readOnly && { onAsk: () => void askSlide(slide.number) })}
                       setElement={setElement(slide.number)}
                       editing={showingProposed ? null : editing}
+                      check={deckCheck.check}
+                      checkEdge={4 - padding}
+                      typing={typingOn !== null}
+                      onTyping={(typing) =>
+                        setTypingOn((on) =>
+                          typing ? slide.number : on === slide.number ? null : on,
+                        )
+                      }
                       proposedShapeIds={proposedBySlide.get(slide.number) ?? null}
                       selectedElsewhere={
                         selectedShape !== null && selectedShape.slide !== slide.number
@@ -788,370 +864,5 @@ function Slides({
         </div>
       </QuoteStepContext.Provider>
     </>
-  );
-}
-
-/** A drawn slide: its number, the slide scaled to the column, and its notes folded under it. */
-function SlideFrame({
-  outline,
-  slide,
-  width,
-  height,
-  scale,
-  images,
-  found,
-  mark,
-  markRoom,
-  notesOpen,
-  notesChanged,
-  onNotesToggle,
-  onAsk,
-  setElement,
-  editing,
-  proposedShapeIds,
-  selectedElsewhere,
-  clearSelectionTick,
-  onSelectShape,
-}: {
-  outline: SlideOutline;
-  slide: SlideDrawing;
-  width: number;
-  height: number;
-  scale: number;
-  images: ReadonlyMap<string, string | null>;
-  found: Found | null;
-  mark: QuoteMark | null;
-  markRoom: number;
-  notesOpen: boolean;
-  notesChanged: boolean;
-  onNotesToggle(open: boolean): void;
-  onAsk?: () => void;
-  setElement(element: HTMLElement | null): void;
-  editing: DeckEditing | null;
-  proposedShapeIds: ReadonlySet<string> | null;
-  selectedElsewhere?: boolean;
-  clearSelectionTick?: number;
-  onSelectShape?: (selection: SelectedDeckShape | null) => void;
-}) {
-  const t = useT();
-  const frame = useRef<HTMLElement | null>(null);
-  const sheet = useRef<HTMLDivElement>(null);
-  const step = useContext(QuoteStepContext);
-  const [markTop, setMarkTop] = useState<number | null>(null);
-  const slideRanges = found?.where === "slide" ? found.ranges : null;
-  const notesRanges =
-    found?.where === "notes" ? found.ranges : found?.where === "slide" ? found.notes : null;
-
-  // The mark sits in the gutter, level with the quote's first line, or the slide's top.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: placed again as the slide scales or its notes open
-  useLayoutEffect(() => {
-    const element = frame.current;
-    if (!element || !mark || !found) {
-      setMarkTop(null);
-      return;
-    }
-    const place = () => {
-      const first = element.querySelector(CURRENT_QUOTE);
-      const top = sheet.current ? sheet.current.offsetTop + 8 : 0;
-      setMarkTop(first ? markTopFor(first, element) : top);
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [mark, found, scale, notesOpen, step]);
-
-  return (
-    <article
-      ref={(element) => {
-        frame.current = element;
-        setElement(element);
-      }}
-      data-testid="viewer-slide"
-      data-slide={slide.number}
-      data-area-unit={slide.number}
-      data-quote-found={found ? found.where : undefined}
-      aria-label={t("viewer.slide.label", { number: slide.number })}
-      className={`viewer-deck-slide ${outline.hidden ? "viewer-deck-slide--hidden" : ""}`}
-      style={{ width: width * scale }}
-    >
-      <p data-quote-skip="" className="viewer-slide-number">
-        {t("viewer.slide.label", { number: slide.number })}
-        {outline.hidden && <span> · {t("viewer.slide.hidden")}</span>}
-      </p>
-      <div
-        ref={sheet}
-        className="viewer-deck-sheet"
-        style={{ width: width * scale, height: height * scale }}
-      >
-        <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0", width, height }}>
-          {editing ? (
-            <SlideEditor
-              slide={slide}
-              width={width}
-              height={height}
-              images={images}
-              ranges={slideRanges}
-              scale={scale}
-              onEdit={editing.edit}
-              onOverflow={editing.setOverflow}
-              onOpenPicture={openDocumentPicture}
-              onSelectShape={onSelectShape}
-              selectedElsewhere={selectedElsewhere}
-              clearSelectionTick={clearSelectionTick}
-              proposedShapeIds={proposedShapeIds}
-            />
-          ) : (
-            <SlideCanvas
-              slide={slide}
-              width={width}
-              height={height}
-              images={images}
-              ranges={slideRanges}
-              proposedShapeIds={proposedShapeIds}
-            />
-          )}
-        </div>
-        {onAsk && (
-          <button
-            type="button"
-            data-testid="viewer-slide-ask"
-            data-quote-skip=""
-            onClick={onAsk}
-            className="viewer-slide-ask"
-          >
-            <ChatLineIcon />
-            {t("viewer.slide.ask")}
-          </button>
-        )}
-      </div>
-      {outline.notes.length > 0 && (
-        <details
-          data-testid="viewer-slide-notes"
-          className={`viewer-deck-notes ${notesChanged ? "viewer-deck-notes--proposed" : ""}`}
-          open={notesOpen}
-          onToggle={(event) => {
-            const open = event.currentTarget.open;
-            if (open !== notesOpen) onNotesToggle(open);
-          }}
-        >
-          <summary data-quote-skip="">{t("viewer.slide.notes")}</summary>
-          <div className="viewer-deck-notes-body">
-            {outline.notes.map((line, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: notes never reorder
-              <p key={index}>
-                <HighlightedText text={line} ranges={notesRanges?.get(notesKey(index))} />
-              </p>
-            ))}
-          </div>
-        </details>
-      )}
-      {mark && markTop !== null && (
-        <CitationMark
-          mark={mark}
-          room={markRoom}
-          style={{ top: markTop, left: `calc(100% + ${MARK_GAP}px)` }}
-        />
-      )}
-    </article>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* The outline: a slide that couldn't be drawn, or a deck              */
-
-/** One string an outline sheet shows, with an id the highlight finds it by. */
-interface Shown {
-  id: string;
-  text: string;
-}
-
-/** What an outline sheet shows, in order: the strings a quote is looked for in. */
-function shownStrings(slide: SlideOutline): Shown[] {
-  const shown: Shown[] = [];
-  if (slide.title) shown.push({ id: "title", text: slide.title });
-  for (const [block, lines] of slide.blocks.entries()) {
-    for (const [line, text] of lines.entries()) shown.push({ id: `block${block}.${line}`, text });
-  }
-  for (const [table, rows] of slide.tables.entries()) {
-    for (const [row, cells] of rows.entries()) {
-      for (const [cell, text] of cells.entries()) {
-        shown.push({ id: `table${table}.${row}.${cell}`, text });
-      }
-    }
-  }
-  for (const [index, chart] of slide.charts.entries()) {
-    for (const [line, text] of chart.split("\n").entries()) {
-      shown.push({ id: `chart${index}.${line}`, text });
-    }
-  }
-  for (const [line, text] of slide.notes.entries()) shown.push({ id: `notes${line}`, text });
-  return shown;
-}
-
-/**
- * Where a quote is in an outline sheet: its highlighted parts, by the id of
- * the string they are in. A chart's figures are matched as the check matches
- * a slide's, however their thousands are written when the quote isn't found as it is.
- */
-function findInOutline(slide: SlideOutline, quote: string): Map<string, TextRange[]> | null {
-  const shown = shownStrings(slide).filter((each) => each.text);
-  const found = findQuoteInPieces(
-    shown.map((each) => ({ text: each.text, breakAfter: true })),
-    quote,
-    { numbers: "if-needed" },
-  );
-  if (!found) return null;
-  const byId = new Map<string, TextRange[]>();
-  for (const part of found) {
-    const id = (shown[part.piece] as Shown).id;
-    byId.set(id, [...(byId.get(id) ?? []), { start: part.start, end: part.end }]);
-  }
-  return byId;
-}
-
-/** A slide as an outline sheet: its number, title, text, tables, charts' figures, images and notes. */
-function SlideSheet({
-  slide,
-  images,
-  ranges,
-  mark,
-  width,
-  setElement,
-}: {
-  slide: SlideOutline;
-  images: ReadonlyMap<string, string | null>;
-  ranges: Map<string, TextRange[]> | null;
-  mark: QuoteMark | null;
-  /** In a drawn deck, the width of its slides. */
-  width: number | undefined;
-  setElement(element: HTMLElement | null): void;
-}) {
-  const t = useT();
-  const column = useRef<HTMLDivElement>(null);
-  const step = useContext(QuoteStepContext);
-  const [markTop, setMarkTop] = useState<number | null>(null);
-  const [markRoom, setMarkRoom] = useState(0);
-  const text = (id: string, value: string) => (
-    <HighlightedText text={value} ranges={ranges?.get(id)} />
-  );
-
-  // The mark sits beside the quote's first line, wherever the slide wraps it, or at its top.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: placed again when the highlight moves
-  useLayoutEffect(() => {
-    const element = column.current;
-    if (!element || !mark) {
-      setMarkTop(null);
-      return;
-    }
-    const place = () => {
-      const first = element.querySelector(CURRENT_QUOTE);
-      setMarkTop(first ? markTopFor(first, element) : 0);
-      setMarkRoom(marginRoom(element));
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [mark, ranges, step]);
-
-  return (
-    <article
-      ref={setElement}
-      data-testid="viewer-slide"
-      data-slide={slide.number}
-      data-outline=""
-      aria-label={t("viewer.slide.label", { number: slide.number })}
-      className={`viewer-page viewer-slide ${slide.hidden ? "viewer-slide--hidden" : ""}`}
-      style={width !== undefined ? { width, maxWidth: "none" } : undefined}
-    >
-      <div ref={column} className="relative">
-        <p data-quote-skip="" className="viewer-slide-number">
-          {t("viewer.slide.label", { number: slide.number })}
-          {slide.hidden && <span> · {t("viewer.slide.hidden")}</span>}
-        </p>
-        {slide.title && <h2 className="viewer-slide-title">{text("title", slide.title)}</h2>}
-        <div className="viewer-slide-body">
-          {slide.blocks.map((lines, block) =>
-            lines.length > 1 ? (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a slide's blocks never reorder
-              <ul key={block}>
-                {lines.map((line, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: neither do their lines
-                  <li key={index}>{text(`block${block}.${index}`, line)}</li>
-                ))}
-              </ul>
-            ) : (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a slide's blocks never reorder
-              <p key={block}>{text(`block${block}.0`, lines[0] ?? "")}</p>
-            ),
-          )}
-          {slide.tables.map((rows, table) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a slide's tables never reorder
-            <table key={table} className="viewer-slide-table">
-              <tbody>
-                {rows.map((cells, row) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: nor their rows
-                  <tr key={row} className={row === 0 ? "viewer-slide-row--head" : undefined}>
-                    {cells.map((cell, index) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: nor their cells
-                      <td key={index} className="viewer-slide-cell">
-                        {text(`table${table}.${row}.${index}`, cell)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ))}
-          {slide.charts.map((chart, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a slide's charts never reorder
-            <figure key={index} className="viewer-slide-chart">
-              <figcaption>{t("viewer.slide.chart")}</figcaption>
-              {chart.split("\n").map((line, at) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: nor their lines
-                <p key={at}>{text(`chart${index}.${at}`, line)}</p>
-              ))}
-            </figure>
-          ))}
-          {slide.images.map((image) => {
-            const url = images.get(image.part);
-            return url ? (
-              <button
-                key={image.part}
-                type="button"
-                data-picture-button=""
-                aria-label={image.alt || undefined}
-                className="my-1 inline-block max-w-full cursor-zoom-in border-0 bg-transparent p-0"
-              >
-                <img
-                  src={url}
-                  alt={image.alt}
-                  className="viewer-slide-image"
-                  data-picture-viewer=""
-                  draggable={false}
-                />
-              </button>
-            ) : null;
-          })}
-        </div>
-        {slide.notes.length > 0 && (
-          <section data-testid="viewer-slide-notes" className="viewer-slide-notes">
-            <h3 data-quote-skip="">{t("viewer.slide.notes")}</h3>
-            {slide.notes.map((line, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: notes never reorder
-              <p key={index}>{text(`notes${index}`, line)}</p>
-            ))}
-          </section>
-        )}
-        {mark && markTop !== null && (
-          <CitationMark
-            mark={mark}
-            room={markRoom}
-            style={{ top: markTop, left: "calc(100% + 12px)" }}
-          />
-        )}
-      </div>
-    </article>
   );
 }

@@ -1,4 +1,4 @@
-import type { NoteDraftAnchor } from "../api";
+import type { NoteDraftAnchor, NoteDraftPart, NoteDraftSnapshot } from "../api";
 import {
   type AskedChange,
   createChangePlacer,
@@ -10,7 +10,102 @@ import { InvalidNoteWrite } from "./noteWriteRefusal";
 import { resolveVersionedChanges, type ValidNoteVersion } from "./noteWriteVersion";
 import type { NamedChange } from "./proposals";
 import { AgentRefusedError } from "./refusals";
-import type { DraftTargetResolver } from "./streamedDraftTypes";
+import type { ActiveDraft, DraftTargetResolver, StoredPart } from "./streamedDraftTypes";
+
+/** Whether `anchor` is drawn over or beside a Block the User changed after the draft read it. */
+export const overUserEdit = (
+  draft: Pick<ActiveDraft, "changedBlocks" | "removedBlocks">,
+  anchor: NoteDraftAnchor,
+): boolean =>
+  "blockId" in anchor &&
+  (draft.removedBlocks.has(anchor.blockId) ||
+    (anchor.kind === "replace" && draft.changedBlocks.has(anchor.blockId)));
+
+export type ShownDraftUpdate = { kind: "delta"; delta: string } | { kind: "replace"; text: string };
+
+/**
+ * Advances `part.shownText` from its accumulated raw `part.text` through `showText` and returns
+ * the suffix to append, a full replacement when earlier text changed (such as spacing or a
+ * mid-stream Settings name change, #4893), or `undefined` when nothing new is ready yet (#4864).
+ */
+export function advanceShownDraftPart(
+  part: StoredPart,
+  addedDelta?: string,
+  showText?: (raw: string) => string,
+): ShownDraftUpdate | undefined {
+  if (!showText) {
+    if (addedDelta !== undefined) {
+      if (addedDelta === "") return undefined;
+      part.shownText += addedDelta;
+      return { kind: "delta", delta: addedDelta };
+    }
+    if (part.text === part.shownText) return undefined;
+    const delta = part.text.slice(part.shownText.length);
+    part.shownText = part.text;
+    return { kind: "delta", delta };
+  }
+  const next = showText(part.text);
+  if (next === part.shownText) return undefined;
+  if (next.startsWith(part.shownText)) {
+    const delta = next.slice(part.shownText.length);
+    part.shownText = next;
+    return { kind: "delta", delta };
+  }
+  part.shownText = next;
+  return { kind: "replace", text: next };
+}
+
+/** Builds a `NoteDraftPart` payload from a `StoredPart` and its `ShownDraftUpdate`. */
+export const draftPartFromUpdate = (
+  part: StoredPart,
+  update: ShownDraftUpdate | undefined,
+): NoteDraftPart => ({
+  index: part.index,
+  anchor: part.anchor,
+  remove: part.remove,
+  ...(update?.kind === "delta" && update.delta ? { textDelta: update.delta } : {}),
+  ...(update?.kind === "replace" ? { text: update.text } : {}),
+});
+
+/** Re-checks parts not in `touched` when `showText` is active (e.g. mid-stream Settings name change). */
+export function untouchedDraftUpdates(
+  parts: Iterable<StoredPart>,
+  touched: ReadonlySet<number>,
+  showText: ((raw: string) => string) | undefined,
+): NoteDraftPart[] {
+  if (!showText) return [];
+  const out: NoteDraftPart[] = [];
+  for (const part of parts) {
+    if (touched.has(part.index)) continue;
+    const update = advanceShownDraftPart(part, "", showText);
+    if (update !== undefined) out.push(draftPartFromUpdate(part, update));
+  }
+  return out;
+}
+
+export function snapshotDrafts(drafts: Iterable<ActiveDraft>): NoteDraftSnapshot[] {
+  const out: NoteDraftSnapshot[] = [];
+  for (const draft of drafts) {
+    if (!draft.emitted || draft.parts.size === 0) continue;
+    const parts = [...draft.parts.values()]
+      .sort((a, b) => a.index - b.index)
+      .map(({ index, anchor, remove, shownText }) => ({
+        index,
+        anchor,
+        remove,
+        text: shownText,
+      }));
+    out.push({
+      draftId: draft.draftId,
+      conversationId: draft.conversationId,
+      mindId: draft.mindId,
+      mode: draft.mode,
+      revision: draft.revision,
+      parts,
+    });
+  }
+  return out;
+}
 
 const NOOP_SAY: Say = () => "";
 

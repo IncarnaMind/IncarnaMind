@@ -34,6 +34,24 @@ export const allItem = (window: Page, name: string | RegExp, exact = true): Loca
         .getByText(name, { exact: typeof name === "string" && exact }),
     });
 
+/**
+ * Makes a Folder from `row` with a name the core refuses as too long (through Move to… › New
+ * folder): making one has no problem line of its own, so the refusal is a notice in the corner.
+ */
+export async function createFolderTooLong(
+  window: Page,
+  row: Locator,
+  length = 101,
+  letter = "x",
+): Promise<void> {
+  await row.getByTestId("all-open").focus();
+  await window.keyboard.press("Shift+ControlOrMeta+m");
+  const picker = window.getByTestId("move-to-picker");
+  await expect(picker).toBeVisible();
+  await picker.getByTestId("move-to-search").fill(letter.repeat(length));
+  await window.keyboard.press("Enter");
+}
+
 /** Every item All shows now (only those drawn: a long list draws what is in sight). */
 export const allItems = (window: Page): Locator =>
   allPage(window).locator('[data-testid="all-card"], [data-testid="all-row"]');

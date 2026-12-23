@@ -8,6 +8,8 @@ export const messages = {
   "agents.propose.alsoTookOut.other": "这次修改还删除了 {count} 个你没有指明的段落：{names}。",
   "agents.propose.bareAddAcceptedUnknown":
     "IncarnaMind 无法确定已接受的上一处修改结束的位置：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddChanged":
+    "你上次修改之后这篇笔记已有变动，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddDeclined":
     "你在这篇笔记上的上一处修改已被用户拒绝，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddNoRecord":
@@ -80,7 +82,7 @@ export const messages = {
   "agents.propose.heldMostTextWithEarlier":
     "它和你在本次请求中先前的修改一起在笔记里等用户确认：这些修改合起来会改写用户自己写的大部分内容，由用户选择应用或放弃。",
   "agents.propose.hint":
-    "它新建的笔记和对笔记的修改都会立即出现。对演示文稿的修改要等你确认。IncarnaMind 只读取它指明或提交的文件。",
+    "它新建的笔记和对笔记的修改都会立即出现。对演示文稿的修改要等你确认。IncarnaMind 只读取它指明或提交的文件；你回到提交的文件时，会再读一次那个文件。",
   "agents.propose.label": "允许它在这些文件夹中新建和修改笔记",
   "agents.propose.label.all": "允许它新建和修改笔记",
   "agents.propose.list":

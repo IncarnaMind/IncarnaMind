@@ -317,4 +317,25 @@ describe("a line the page ended itself", () => {
     );
     expect(joinCjkLineWraps(text, kept)).toBe("7\n\n7月");
   });
+
+  test("a line set farther from the next than its other lines are ends there, where nothing measures it (#3702)", () => {
+    const at = (text: string, baseline: number) => ({
+      text,
+      size: 10,
+      left: 72,
+      right: 72 + 10 * text.length,
+      baseline,
+    });
+    const read = (gap: number) => {
+      const { text, kept } = joinPrintedLines([
+        at("鼎湖山站 广东", 700),
+        at("所 14", 686),
+        at("封丘站 河南", 686 - gap),
+        at("所 30", 672 - gap),
+      ]);
+      return joinCjkLineWraps(text, kept);
+    };
+    expect(read(22)).toBe("鼎湖山站 广东所 14\n封丘站 河南所 30");
+    expect(read(14)).not.toContain("14\n封丘站");
+  });
 });

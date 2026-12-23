@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { CommandId } from "../../shared/commands";
 import { translate } from "../../shared/i18n";
+import type { BroughtIn } from "./addedDraft";
 import { describeError } from "./errors";
 import type { Words, WordsInLine } from "./lineNames";
 
@@ -10,7 +11,7 @@ import type { Words, WordsInLine } from "./lineNames";
  * the undo line ("Moved “Shortlist” to Finance · Undo", see `UndoLine`) and as
  * ⌘Z / Ctrl+Z outside text, which ⇧⌘Z / Ctrl+Shift+Z (or Ctrl+Y) does again.
  */
-export interface Undoable {
+export interface Undoable extends BroughtIn {
   /**
    * What happened, said plainly, in the words of the interface language when it is shown, so a
    * switch of language reaches a line already showing. A long name in it is cut in the middle.
@@ -38,7 +39,6 @@ export interface Undoable {
   shownAt?: string;
   /** Does it again once taken back. Without it, taking it back ends what can be redone. */
   redo?(): Promise<void>;
-  addedDocuments?: ReadonlySet<string>;
   also?: { label: Words; testId: string; run(): void };
 }
 
@@ -525,13 +525,17 @@ const NOT_TEXT = new Set([
 
 /**
  * Says a change is being made now, before it starts, so a long one shows at once; the line goes
- * when `done` is called, unless something else has said since.
+ * when `done` is called, unless something else has said since. A line it covered comes back while
+ * its change still stands: one shown before the core answers says what it did (#231).
  */
 export function showWorking(said: Words): () => void {
+  const covered = useUndo.getState().line;
   const shown = ++lines;
   useUndo.setState({ line: { id: shown, note: said, busy: true } });
   return () => {
-    if (useUndo.getState().line?.id === shown) useUndo.setState({ line: null });
+    const { line, done } = useUndo.getState();
+    const stands = done.some((change) => change === covered?.change);
+    if (line?.id === shown) useUndo.setState({ line: stands ? covered : null });
   };
 }
 
@@ -540,15 +544,12 @@ export function showWorking(said: Words): () => void {
  * where what it did shows next, until it is done.
  */
 export async function sayWhileSlow<T>(said: Words, work: () => Promise<T>): Promise<T> {
-  let shown: number | null = null;
+  let end = () => {};
   const timer = setTimeout(() => {
-    shown = ++lines;
-    useUndo.setState({ line: { id: shown, note: said, busy: true } });
+    end = showWorking(said);
   }, SLOW_CHANGE_MS);
-  try {
-    return await work();
-  } finally {
+  return work().finally(() => {
     clearTimeout(timer);
-    if (shown !== null && useUndo.getState().line?.id === shown) useUndo.setState({ line: null });
-  }
+    end();
+  });
 }

@@ -143,18 +143,18 @@ describe("exporting a Mind to PDF", () => {
     ).toEqual(["1", "2", "1"]);
   });
 
-  test("Word and Markdown are as they were: a fingerprint of the bilingual fixture's", async () => {
+  test("Word and Markdown fingerprints of the bilingual fixture (Markdown shares one number per source and place, #1381)", async () => {
     const { core, mind, client, tides, chinese } = await setUp();
     writeBilingual(client, tides, chinese);
     await client.settled();
 
     const markdown = (await core.exportMind(mind.id, { format: "markdown" })).data;
     expect(createHash("sha256").update(markdown).digest("hex")).toBe(
-      "742f3922386f489bb3bf316db04081492724af4a4755ece4b4b40a7740189cf5",
+      "bcdb4acc9476d71c315ea3c97150718ce3fd17f0b2b99bb3a7367635a4633c50",
     );
     const docx = (await core.exportMind(mind.id, { format: "docx" })).data;
     expect(zipFingerprint(docx)).toBe(
-      "8821f01c0bc69d524575f0850a8b4ced0401af56d52005a73f81380c8f6cf3f3",
+      "7471483531608c273cf32cfe49d8abfc4a3695c42d60d010348153750f3b147d",
     );
   });
 

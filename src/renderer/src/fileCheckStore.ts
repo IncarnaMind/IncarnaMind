@@ -5,20 +5,12 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
-import type {
-  CheckDoc,
-  CheckDocChanged,
-  CheckedItemVersion,
-  CheckItem,
-  OwnAiCheckEnd,
-} from "../../core/api";
+import type { CheckDoc, CheckDocChanged, CheckedItemVersion, CheckItem } from "../../core/api";
 import { core } from "./core";
+import { AT_ONCE, paceAfter, paused, type ReadingPace, untilNextReading } from "./readingPace";
 import { useAppStore } from "./store";
 
 export type CheckedItem = Extract<CheckItem, { kind: "file" | "canvas" }>;
-
-/** How long a burst of changes to a check document waits before it is read again. */
-export const READ_AGAIN_MS = 150;
 
 /** Maximum wait for a check document's final read (#4374). */
 export const FINAL_READ_TIMEOUT_MS = 10_000;
@@ -34,6 +26,9 @@ interface Entry {
   targetId: string | null;
   inFlight: Promise<CheckDoc | null> | null;
   timer?: ReturnType<typeof setTimeout>;
+  pace: ReadingPace;
+  /** Its last read was of a check that ended: what lands after it isn't a run's, and doesn't wait. */
+  final: boolean;
 }
 
 const useCheckDocStore = create<{
@@ -43,7 +38,6 @@ const useCheckDocStore = create<{
 }>(() => ({ docs: {}, targets: {}, unreadable: {} }));
 
 const entries = new Map<string, Entry>();
-const settledListeners = new Set<(end: OwnAiCheckEnd) => void>();
 let offChanged: (() => void) | null = null;
 
 /** Whether a change was to the item's check: any version of a file's when no hash is given. */
@@ -124,6 +118,7 @@ function putTarget(keys: readonly string[], targetId: string): void {
 function readEntry(entry: Entry, final = false, isCurrent = () => true): Promise<CheckDoc | null> {
   clearTimeout(entry.timer);
   entry.timer = undefined;
+  entry.final = final;
   const seq = ++entry.seq;
   const pending = core
     .readCheckDoc(entry.item)
@@ -148,24 +143,49 @@ function readEntry(entry: Entry, final = false, isCurrent = () => true): Promise
   return pending;
 }
 
+function readSoon(entry: Entry): void {
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => {
+    // A slow one still on its way sets the pause only once the window has read it.
+    if (entry.pace.slow && (entry.inFlight || paused(entry.pace))) readSoon(entry);
+    else void readEntry(entry);
+  }, untilNextReading(entry.pace));
+}
+
 function onChanged(changed: CheckDocChanged): void {
   const targetKeys: string[] = [];
   for (const entry of entries.values()) {
     if (!changedFor(entry.item, changed.of)) continue;
     entry.targetId = changed.targetId;
     targetKeys.push(entry.key);
-    clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => {
-      void readEntry(entry);
-    }, READ_AGAIN_MS);
+    readSoon(entry);
   }
   if (targetKeys.length > 0) putTarget(targetKeys, changed.targetId);
+}
+
+/**
+ * Told how long the window took to read `doc`: while its check runs, a large file's next reading
+ * waits, or the window would do nothing else until the check ends (#4972).
+ */
+export function checkDocTook(doc: CheckDoc, ms: number): void {
+  const { docs } = useCheckDocStore.getState();
+  for (const entry of entries.values()) {
+    if (docs[entry.key] === doc) entry.pace = entry.final ? AT_ONCE : paceAfter(ms);
+  }
+}
+
+/** Reads now what waits for a slow reading's pause: the User did something that shows it. */
+export function readWaitingCheckDoc(item: CheckedItem): void {
+  for (const entry of entries.values()) {
+    if (entry.timer && entry.pace.slow && matchesItem(item, entry.item)) void readEntry(entry);
+  }
 }
 
 function retain(key: string, item: CheckedItem): () => void {
   let entry = entries.get(key);
   if (entry) {
     entry.refs += 1;
+    readWaitingCheckDoc(item);
   } else {
     entry = {
       key,
@@ -174,6 +194,8 @@ function retain(key: string, item: CheckedItem): () => void {
       seq: 0,
       targetId: useCheckDocStore.getState().targets[key] ?? null,
       inFlight: null,
+      pace: AT_ONCE,
+      final: false,
     };
     entries.set(key, entry);
     if (!offChanged) offChanged = core.on("checkDoc.changed", onChanged);
@@ -199,10 +221,10 @@ function retain(key: string, item: CheckedItem): () => void {
 }
 
 /** Subscribes to a file or Canvas version's check document; null while loading or never checked. */
-export function useCheckDoc(item: CheckedItem): CheckDoc | null {
-  const key = checkedItemKey(item);
-  useEffect(() => retain(key, JSON.parse(key) as CheckedItem), [key]);
-  return useCheckDocStore((state) => state.docs[key] ?? null);
+export function useCheckDoc(item: CheckedItem | null): CheckDoc | null {
+  const key = item && checkedItemKey(item);
+  useEffect(() => (key === null ? undefined : retain(key, JSON.parse(key) as CheckedItem)), [key]);
+  return useCheckDocStore((state) => (key === null ? null : (state.docs[key] ?? null)));
 }
 
 export function useCheckDocUnreadable(item: CheckedItem): boolean {
@@ -313,16 +335,4 @@ export function afterCheckDocRefresh(
     }
     settle();
   })();
-}
-
-/** Subscribes to own-AI check endings after the final check document and working badge have settled. */
-export function onOwnCheckSettled(listener: (end: OwnAiCheckEnd) => void): () => void {
-  settledListeners.add(listener);
-  return () => {
-    settledListeners.delete(listener);
-  };
-}
-
-export function notifyOwnCheckSettled(end: OwnAiCheckEnd): void {
-  for (const listener of settledListeners) listener(end);
 }

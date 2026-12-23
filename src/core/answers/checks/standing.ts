@@ -4,7 +4,6 @@
  * Carrying a result to a file's next version, the counts an outside agent is told, a record of the
  * Note's checks and Check this Note's choice of what to check again all read results through it.
  */
-import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import {
   type ClaimCheckShown,
@@ -12,16 +11,18 @@ import {
   judgedOtherwise,
   type NoteFooting,
 } from "../../../shared/claimChecks";
+import { askedWith } from "../../../shared/raisedWords";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
 import { workbookCellLines } from "../../../shared/workbookCell";
 import {
   importedSheetPages,
   liveWorkbookSheets,
   type ResolvedWorkbookBasis,
-  resolveWorkbookBasis,
+  type WorkbookBases,
   type WorkbookCellInput,
   type WorkbookRowInput,
   type WorkbookTableInput,
+  workbookBases,
   workbookCellRowNumber,
   workbookFramingSheets,
   workbookItemKey,
@@ -37,13 +38,15 @@ import {
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { skippedIn } from "../../referenceChecks/list";
+import { askedIn } from "./checkingMark";
+import { WORDS } from "./earlierCuts";
+import { framesAbove } from "./figureOccurrences";
+import { rowGivenWith } from "./fileTableFrame";
 import {
-  framesAbove,
-  type SectionsRead,
-  sectionsRead,
-  sentenceContext,
-  type TableLayout,
-} from "./figureOccurrences";
+  createFramingPartsReader,
+  framingNowFor,
+  type SentenceFramingParts,
+} from "./sentenceFraming";
 import {
   checkText,
   claimTextOf,
@@ -57,7 +60,13 @@ import {
   wordsOf,
   workbookCellsOfCheck,
 } from "./sentences";
-import { cachedPerVerification } from "./standingCache";
+import {
+  cachedPerNoteByFlag,
+  cachedPerVerification,
+  createWorkbookBasisCache,
+} from "./standingCache";
+import { fingerprintOf } from "./standingDigest";
+import { sumNowReader } from "./tableTotals";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
 import { cellBlockIdOf, cellTree } from "./workbookCellTree";
 
@@ -162,21 +171,37 @@ export const workbookTablesFromBlocks = cachedPerVerification(
   },
 );
 
+/** Every sentence in `blocks`, memoized across check-only transactions by `headings` (#4094). */
+export const cachedEverySentence = cachedPerNoteByFlag((blocks, headings) =>
+  everySentence(blocks, headings ? { headings: true } : undefined),
+);
+
+/** Pre-computed per-cell workbook bases for `(blocks, verification)`, memoized across check-only transactions (#4094). */
+export const workbookBasesFromBlocks = cachedPerVerification(
+  (blocks: Y.XmlFragment, verification: Verification): WorkbookBases =>
+    workbookBases(
+      workbookTablesFromBlocks(blocks, verification),
+      verification.sheets,
+      importedSheetPages(verification.pages),
+    ),
+);
+
+/** Shared skip-keyed basis resolver cache for `(blocks, verification)` (#4094). */
+export const workbookBasisCacheFromBlocks = cachedPerVerification(
+  (blocks: Y.XmlFragment, verification: Verification) =>
+    createWorkbookBasisCache(() => workbookBasesFromBlocks(blocks, verification)),
+);
+
 /**
  * Resolves the unified per-cell workbook basis and active skips for `blocks` using the shared
- * file-alone single-pass resolver (#3920).
+ * file-alone single-pass resolver (#3920), reusing the Note's cached bases across check-only updates (#4094).
  */
 export function resolveWorkbookBasisFromBlocks(
   blocks: Y.XmlFragment,
   verification: Verification,
   skipped?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  return resolveWorkbookBasis(
-    workbookTablesFromBlocks(blocks, verification),
-    verification.sheets,
-    skipped ?? skippedIn(blocks),
-    importedSheetPages(verification.pages),
-  );
+  return workbookBasisCacheFromBlocks(blocks, verification).resolve(skipped ?? skippedIn(blocks));
 }
 
 type ReadonlySheets = Readonly<Record<string, string>>;
@@ -377,10 +402,6 @@ export function standsOn(
   };
 }
 
-/** The fingerprint of what a result stands on (`standsOn`, `ClaimCheckBasis.judgedWith`). */
-export const fingerprintOf = ({ claim, context }: { claim: string; context: string }): string =>
-  createHash("sha256").update(`${claim}\n\n${context}`).digest("base64url").slice(0, 22);
-
 /**
  * Whether the Note's title, as the sidebar and its tab name it, frames its sentences (#3986). Not
  * yet: renaming a Note asks for no new check of them, while a "# Title" heading in its text frames
@@ -392,62 +413,17 @@ export const TITLE_FRAMES = false;
 /** What of a Note's title frames its sentences: the whole of it once `TITLE_FRAMES` says so. */
 export const framingTitle = (title: string) => (TITLE_FRAMES ? title.trim() : "");
 
-/** What one reading of a Note keeps while it works out its sentences' framings. */
-interface FramingRead {
-  layouts: Map<Y.XmlElement, TableLayout>;
-  sections: SectionsRead;
-  digests: Map<string, string>;
-}
+/** Two-part framing reader for one Note as it is now (#4873). */
+export const framingPartsReader = (
+  title: string,
+): ((element: Y.XmlElement) => SentenceFramingParts) =>
+  createFramingPartsReader("", framingTitle(title), fingerprintOf);
 
-/**
- * What frames a sentence of `element` in its Note beyond its own words (`sentenceContext`), as a
- * result records it (`JudgedWith.framing`, #3986): the headings it is under, the lines that lead
- * into it, a table's caption, header row, its row and its column. A sentence nothing frames has
- * one too, so a heading put above it later reads otherwise.
- */
-function framingOf(element: Y.XmlElement, read: FramingRead, title: string): string {
-  const {
-    frame = {},
-    row = "",
-    column = "",
-  } = sentenceContext(element, read.layouts, true, "", read.sections);
-  const context = JSON.stringify([
-    framingTitle(title),
-    frame.heading ?? "",
-    frame.above ?? "",
-    frame.table ?? "",
-    frame.headers ?? "",
-    frame.rowLine ?? "",
-    row,
-    column,
-  ]).normalize("NFC");
-  let digest = read.digests.get(context);
-  if (digest === undefined) {
-    digest = fingerprintOf({ claim: "framing:v1", context });
-    read.digests.set(context, digest);
-  }
-  return digest;
-}
-
-/**
- * `framingOf` for the sentences of one Note as it is now. The figure schedule reads every
- * sentence's at each change (#3986): what stands above a list is read once for its items.
- */
+/** Legacy combined framing reader (`framing:v1`), kept for frozen in-app checks (#3986, #4873). */
 export function framingReader(title: string): (element: Y.XmlElement) => string {
-  const read: FramingRead = { layouts: new Map(), sections: sectionsRead(), digests: new Map() };
-  const known = new Map<Y.XmlElement, string>();
-  return (element) => {
-    let framing = known.get(element);
-    if (framing === undefined) {
-      framing = framingOf(element, read, title);
-      known.set(element, framing);
-    }
-    return framing;
-  };
+  const parts = framingPartsReader(title);
+  return (element) => parts(element).legacy;
 }
-
-/** A letter or digit: a line with none states nothing to sort. */
-const WORDS = /[\p{L}\p{N}]/u;
 
 /**
  * The lines a file's check sorts into claims, in the Note's order, each with the claim it is judged
@@ -463,7 +439,7 @@ export function fileCheckLines(
   if (!doc) return [];
   const workbook = workbookCellsOf(verification);
   const perCell = isPerCellWorkbook(verification);
-  return (sentences ?? everySentence(blocks, { headings: true })).flatMap((sentence) => {
+  return (sentences ?? cachedEverySentence(blocks, true)).flatMap((sentence) => {
     const knownBy = perCell ? cellBlockIdOf(sentence.element, workbook?.cells) : sentence.blockId;
     if (!isVerifiedBlock(doc, verification, knownBy)) return [];
     const row = tableClaim(sentence, workbook, tableCache);
@@ -502,7 +478,7 @@ export function judgedWithOf(
  * figure whose result kept the framing rows that apply to it, by those rows (#3986); else by the
  * file.
  */
-function fileNow(
+export function fileNow(
   sentence: SelectedSentence,
   recorded: JudgedWith,
   verification: Verification | null,
@@ -527,7 +503,12 @@ function fileNow(
     };
   }
   return recorded.file !== undefined
-    ? { file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache) }
+    ? {
+        file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+        ...(recorded.table !== undefined && {
+          table: rowGivenWith(sentence.element, tableCache).table ?? "none",
+        }),
+      }
     : {};
 }
 
@@ -569,8 +550,9 @@ function* judgedEach(
 ): Generator<{ id: string; recorded: JudgedWith; now: JudgedWith }> {
   const marks = markedSentences(blocks).filter(({ check }) => check.judgedWith !== undefined);
   if (marks.length === 0) return;
-  const framing = framingReader(title);
+  const framing = framingPartsReader(title);
   let fileOf: ((mark: (typeof marks)[number], recorded: JudgedWith) => JudgedWith) | undefined;
+  const sumNowFor = sumNowReader(verificationIn(blocks));
   const fileReader = () => {
     const verification = verificationIn(blocks);
     const skipped = skippedOverride ?? skippedIn(blocks);
@@ -580,7 +562,7 @@ function* judgedEach(
         ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
         : undefined;
     const sentencesByElement = new Map<Y.XmlElement, SelectedSentence[]>();
-    for (const sentence of everySentence(blocks, { headings: true })) {
+    for (const sentence of cachedEverySentence(blocks, true)) {
       const list = sentencesByElement.get(sentence.element);
       if (list) list.push(sentence);
       else sentencesByElement.set(sentence.element, [sentence]);
@@ -603,7 +585,8 @@ function* judgedEach(
       fileOf ??= fileReader();
       Object.assign(now, fileOf(mark, check.judgedWith));
     }
-    if (check.judgedWith.framing !== undefined) now.framing = framing(mark.element);
+    Object.assign(now, framingNowFor(check.judgedWith, mark.element, framing));
+    Object.assign(now, sumNowFor(check.judgedWith, mark.element));
     if (Object.keys(now).length > 0) {
       seen.add(check.id);
       yield { id: check.id, recorded: check.judgedWith, now };
@@ -627,6 +610,7 @@ export interface Reader {
 /** A stored result's place, as `checkedSentences` gives one. */
 interface MarkedPlace {
   sentence: string;
+  said: string;
   citations: SelectedSentence["citations"];
   noteText?: string;
   place?: RecordCitePlace;
@@ -642,7 +626,13 @@ export function readingOf(
   skippedOverride?: ReadonlySet<string>,
   resolved?: ResolvedWorkbookBasis,
 ) {
-  const { figureContexts } = figuresNow(blocks);
+  // Only what holds figures is compared with them, and a workbook has one in every cell.
+  let contexts: ReadonlyMap<string, string> | undefined;
+  const figureContextsFor = (check: ClaimCheckAttributes) => {
+    if (!check.figures?.length) return null;
+    contexts ??= figuresNow(blocks).figureContexts;
+    return contexts;
+  };
   const note = recordCiteNote(blocks);
   const verification = verificationIn(blocks);
   const skipped = skippedOverride ?? skippedIn(blocks);
@@ -660,13 +650,13 @@ export function readingOf(
     return resolvedBasis;
   };
   let judged: Map<string, JudgedWith> | undefined;
-  const framing = framingReader(reader.title);
+  const framing = framingPartsReader(reader.title);
+  const sumNowFor = sumNowReader(verification);
   const now = {
     footing: reader.footing ?? NO_FOOTING,
     versions: reader.versions,
     folderId: reader.folderId,
     scope: reader.scope,
-    figureContexts,
     reach: reader.reach,
   };
   return {
@@ -674,21 +664,24 @@ export function readingOf(
     ofSentence: (sentence: SelectedSentence, check: ClaimCheckAttributes): ClaimCheckShown =>
       claimCheckShown(check, {
         ...now,
-        text: sentence.text,
+        figureContexts: figureContextsFor(check),
+        ...askedIn(sentence),
         citations: sentence.citations,
         note: note({ blockId: sentence.blockId, from: sentence.from }),
         noteText: () => noteTextOf(sentence),
         judgedWith: () => ({
           ...(check.judgedWith &&
             fileNow(sentence, check.judgedWith, verification, skipped, basis(), tableCache)),
-          ...(check.judgedWith?.framing !== undefined && { framing: framing(sentence.element) }),
+          ...framingNowFor(check.judgedWith, sentence.element, framing),
+          ...sumNowFor(check.judgedWith, sentence.element),
         }),
       }),
     /** A result at its mark, read with the sentences its mark is in. */
     ofMarked: (marked: MarkedPlace, check: ClaimCheckAttributes): ClaimCheckShown =>
       claimCheckShown(check, {
         ...now,
-        text: marked.sentence,
+        figureContexts: figureContextsFor(check),
+        ...askedWith(marked.sentence, marked.said),
         citations: marked.citations,
         note: note(marked.place),
         ...noteTextOfMarked(marked),

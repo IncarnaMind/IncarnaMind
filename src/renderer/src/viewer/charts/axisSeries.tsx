@@ -1,0 +1,379 @@
+/**
+ * Series-layer rendering for `axisChart` (#2079, #4908): draws areas, columns/bars, and lines
+ * in painter's order, measuring each series against its own value axis (primary or secondary) and
+ * placing points on either categorical bands or a proportional `<c:dateAx>` time axis.
+ */
+import { cloneElement, type ReactElement } from "react";
+import type { ChartData, ChartSeries } from "../../../../core/documents/formats/officeChart";
+import type { AxisTicks } from "./chartScale";
+import type { DateAxisLayout } from "./dateAxis";
+
+export type PlotSeriesKind = "column" | "bar" | "line" | "area";
+
+export interface AxisSeriesEntry {
+  series: ChartSeries;
+  seriesIndex: number;
+  kind: PlotSeriesKind;
+  grouping: ChartData["grouping"];
+  axis: "primary" | "secondary";
+  dataLabels: boolean;
+}
+
+export interface ValueAxisGeometry {
+  scale: AxisTicks;
+  baseline: number;
+  zero: number;
+  valuePos(value: number): number;
+  inScaleRange(value: number): boolean;
+}
+
+export interface SeriesPlotStyle {
+  labelSize: number;
+  labelColour: string;
+  label(value: number, series: ChartSeries, at: number): string;
+}
+
+export interface PlotBox {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export function effectiveSeriesKind(chart: ChartData, series: ChartSeries): PlotSeriesKind {
+  if (series.kind) return series.kind;
+  return chart.kind === "bar" || chart.kind === "line" || chart.kind === "area"
+    ? chart.kind
+    : "column";
+}
+
+export function effectiveSeriesGrouping(
+  chart: ChartData,
+  series: ChartSeries,
+): ChartData["grouping"] {
+  return series.grouping ?? chart.grouping;
+}
+
+const isStacked = (entry: AxisSeriesEntry): boolean =>
+  entry.grouping === "stacked" || entry.grouping === "percentStacked";
+
+/** Which stack a series stands in: shares of a whole and plain amounts never share one. */
+export const stackOf = (entry: AxisSeriesEntry): string =>
+  `${entry.kind}:${entry.axis}:${entry.grouping}`;
+
+/** Computes per-category stack totals for each `(kind, axis, percentStacked)` group. */
+export function buildPercentTotals(
+  entries: readonly AxisSeriesEntry[],
+  count: number,
+): Map<string, number[]> {
+  const totals = new Map<string, number[]>();
+  for (const entry of entries) {
+    if (entry.grouping !== "percentStacked") continue;
+    const key = stackOf(entry);
+    const arr = totals.get(key) ?? Array.from({ length: count }, () => 0);
+    for (let at = 0; at < count; at++) {
+      arr[at] = (arr[at] ?? 0) + Math.abs(entry.series.values[at] ?? 0);
+    }
+    totals.set(key, arr);
+  }
+  return totals;
+}
+
+export function seriesValueAt(
+  entry: AxisSeriesEntry,
+  at: number,
+  blanks: ChartData["dispBlanksAs"],
+  percentTotals: ReadonlyMap<string, number[]>,
+): number | null {
+  const raw = entry.series.values[at] ?? null;
+  if (raw === null) return blanks === "zero" || blanks === undefined ? 0 : null;
+  if (entry.grouping === "percentStacked") {
+    const total = percentTotals.get(stackOf(entry))?.[at] ?? 0;
+    return total ? raw / total : 0;
+  }
+  return raw;
+}
+
+function orderedIndicesFor(
+  series: ChartSeries,
+  count: number,
+  dateLayout: DateAxisLayout | null,
+  defaultDates: readonly (number | null)[] | undefined,
+): number[] {
+  if (!dateLayout) return Array.from({ length: count }, (_, i) => i);
+  if (!series.dates) return dateLayout.orderedIndices;
+  return series.dates
+    .map((d, index) => ({ d: d ?? defaultDates?.[index] ?? null, index }))
+    .filter(
+      (item): item is { d: number; index: number } => item.d !== null && Number.isFinite(item.d),
+    )
+    .sort((a, b) => a.d - b.d || a.index - b.index)
+    .map((item) => item.index);
+}
+
+/** Draws all series layers (areas -> columns/bars -> lines) and returns clipped marks + data labels. */
+export function plotAxisSeries(input: {
+  chart: ChartData;
+  entries: readonly AxisSeriesEntry[];
+  count: number;
+  horizontal: boolean;
+  plot: PlotBox;
+  bandSize: number;
+  bandStart(at: number): number;
+  dateLayout: DateAxisLayout | null;
+  primaryAxis: ValueAxisGeometry;
+  secondaryAxis: ValueAxisGeometry | null;
+  percentTotals: ReadonlyMap<string, number[]>;
+  style: SeriesPlotStyle;
+}): { plotted: ReactElement[]; markers: ReactElement[]; dataLabels: ReactElement[] } {
+  const {
+    chart,
+    entries,
+    count,
+    horizontal,
+    plot,
+    bandSize,
+    bandStart,
+    dateLayout,
+    primaryAxis,
+    secondaryAxis,
+    percentTotals,
+    style,
+  } = input;
+  const blanks = chart.dispBlanksAs;
+  const axisFor = (entry: AxisSeriesEntry): ValueAxisGeometry =>
+    entry.axis === "secondary" && secondaryAxis ? secondaryAxis : primaryAxis;
+
+  const plotted: ReactElement[] = [];
+  const pushPlot = (node: ReactElement) =>
+    plotted.push(cloneElement(node, { key: plotted.length }));
+  // Kept apart from the clipped plot: a point on the highest gridline shows its whole marker.
+  const markers: ReactElement[] = [];
+  const dataLabels: ReactElement[] = [];
+  const pushLabel = (node: ReactElement) =>
+    dataLabels.push(cloneElement(node, { key: dataLabels.length }));
+
+  const pointCenter = (series: ChartSeries, at: number): number | null => {
+    if (!dateLayout) return bandStart(at) + bandSize / 2;
+    const serial = series.dates?.[at] ?? chart.dateAxis?.dates[at] ?? null;
+    if (serial === null || !Number.isFinite(serial)) return null;
+    return dateLayout.posForDate(serial);
+  };
+
+  type PlottedPoint = [x: number, y: number, at: number, level: number];
+  /** A line's or an area's points in order, stacked on the series before it, split where a blank leaves a gap. */
+  const segmentsOf = (entry: AxisSeriesEntry, stacks: Map<string, number[]>): PlottedPoint[][] => {
+    const geom = axisFor(entry);
+    const stacked = isStacked(entry);
+    const running = stacked
+      ? (stacks.get(stackOf(entry)) ?? Array.from({ length: count }, () => 0))
+      : null;
+    if (running) stacks.set(stackOf(entry), running);
+    const segments: PlottedPoint[][] = [];
+    let current: PlottedPoint[] = [];
+    for (const at of orderedIndicesFor(entry.series, count, dateLayout, chart.dateAxis?.dates)) {
+      const center = pointCenter(entry.series, at);
+      if (center === null) continue;
+      const raw = seriesValueAt(entry, at, blanks, percentTotals);
+      if (raw === null && !stacked) {
+        if (blanks === "gap" && current.length > 0) {
+          segments.push(current);
+          current = [];
+        }
+        continue;
+      }
+      const value = raw ?? 0;
+      const level = running ? (running[at] ?? 0) + value : value;
+      if (running) running[at] = level;
+      current.push([center, geom.valuePos(level), at, level]);
+    }
+    if (current.length > 0) segments.push(current);
+    return segments;
+  };
+  const pushPointLabels = (entry: AxisSeriesEntry, points: readonly PlottedPoint[]) => {
+    if (!entry.dataLabels) return;
+    for (const [x, y, at, level] of points) {
+      if (!axisFor(entry).inScaleRange(level)) continue;
+      pushLabel(
+        <text
+          x={x}
+          y={y - 8}
+          textAnchor="middle"
+          fontSize={style.labelSize}
+          fill={style.labelColour}
+        >
+          {style.label(entry.series.values[at] ?? 0, entry.series, at)}
+        </text>,
+      );
+    }
+  };
+
+  // Layer 1: Areas
+  const areaEntries = entries.filter((e) => e.kind === "area");
+  const areaStacks = new Map<string, number[]>();
+  for (const entry of areaEntries) {
+    const { series } = entry;
+    const geom = axisFor(entry);
+    for (const points of segmentsOf(entry, areaStacks)) {
+      const line = points.map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x} ${y}`).join(" ");
+      const first = points[0];
+      const last = points[points.length - 1];
+      if (first && last) {
+        pushPlot(
+          <path
+            d={`${line} L${last[0]} ${geom.zero} L${first[0]} ${geom.zero} Z`}
+            fill={series.colour}
+            fillOpacity={0.85}
+            data-series-kind="area"
+            data-axis={entry.axis}
+          />,
+        );
+      }
+      pushPointLabels(entry, points);
+    }
+  }
+
+  // Layer 2: Columns / Bars
+  const barEntries = entries.filter((e) => e.kind === "column" || e.kind === "bar");
+  if (barEntries.length > 0) {
+    const allStacked = barEntries.every(isStacked);
+    // Beside clustered columns a whole stack takes the place of one column (#4925).
+    const slots = [
+      ...new Set(barEntries.map((entry) => (isStacked(entry) ? stackOf(entry) : entry))),
+    ];
+    const barCount = slots.length;
+    const barSize = dateLayout
+      ? dateLayout.barWidthFor(barCount, allStacked)
+      : allStacked
+        ? bandSize / 2.5
+        : bandSize / (barCount + 1.5);
+    const stacks = new Map<string, { positive: number; negative: number }[]>();
+    for (const entry of barEntries) {
+      const { series } = entry;
+      const geom = axisFor(entry);
+      const stacked = isStacked(entry);
+      const stackKey = stackOf(entry);
+      const colSlot = slots.indexOf(stacked ? stackKey : entry);
+      const stackArr = stacked
+        ? (stacks.get(stackKey) ??
+          Array.from({ length: count }, () => ({ positive: 0, negative: 0 })))
+        : null;
+      if (stackArr) stacks.set(stackKey, stackArr);
+
+      for (let at = 0; at < count; at++) {
+        const center = pointCenter(series, at);
+        if (center === null) continue;
+        const raw = seriesValueAt(entry, at, blanks, percentTotals);
+        if (raw === null && !stacked) continue;
+        const value = raw ?? 0;
+        let from = geom.baseline;
+        let to = value;
+        if (stackArr) {
+          const stack = stackArr[at] as { positive: number; negative: number };
+          from = value >= 0 ? stack.positive : stack.negative;
+          to = from + value;
+          if (value >= 0) stack.positive = to;
+          else stack.negative = to;
+        }
+        const along = allStacked
+          ? center - barSize / 2
+          : center -
+            (barSize * barCount) / 2 +
+            (horizontal ? barCount - 1 - colSlot : colSlot) * barSize;
+        const a = geom.valuePos(from);
+        const b = geom.valuePos(to);
+        const fill = series.pointColours[at] ?? series.colour;
+        const pLo = horizontal
+          ? Math.max(plot.left, Math.min(a, b))
+          : Math.max(plot.top, Math.min(a, b));
+        const pHi = horizontal
+          ? Math.min(plot.right, Math.max(a, b))
+          : Math.min(plot.bottom, Math.max(a, b));
+        const rect = horizontal
+          ? { x: pLo, y: along, width: pHi - pLo, height: barSize }
+          : { x: along, y: pLo, width: barSize, height: pHi - pLo };
+        if (pHi > pLo) {
+          pushPlot(
+            <rect {...rect} fill={fill} data-series-kind={entry.kind} data-axis={entry.axis} />,
+          );
+        }
+        if (entry.dataLabels && series.values[at] !== null && geom.inScaleRange(to)) {
+          pushLabel(
+            horizontal ? (
+              <text
+                x={pHi + 4}
+                y={along + barSize / 2 + style.labelSize / 3}
+                fontSize={style.labelSize}
+                fill={style.labelColour}
+              >
+                {style.label(series.values[at] ?? 0, series, at)}
+              </text>
+            ) : (
+              <text
+                x={along + barSize / 2}
+                y={pLo - 4}
+                textAnchor="middle"
+                fontSize={style.labelSize}
+                fill={style.labelColour}
+              >
+                {style.label(series.values[at] ?? 0, series, at)}
+              </text>
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  // Layer 3: Lines (drawn on top of areas and columns so combo lines stay visible)
+  const lineEntries = entries.filter((e) => e.kind === "line");
+  const lineStacks = new Map<string, number[]>();
+  for (const entry of lineEntries) {
+    const { series } = entry;
+    for (const points of segmentsOf(entry, lineStacks)) {
+      const line = points.map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x} ${y}`).join(" ");
+      if (points.length > 1) {
+        pushPlot(
+          <path
+            d={line}
+            fill="none"
+            stroke={series.colour}
+            strokeWidth={3}
+            strokeLinejoin="round"
+            data-series-kind="line"
+            data-axis={entry.axis}
+          />,
+        );
+      }
+      const stepWidth = dateLayout ? dateLayout.stepPx : bandSize;
+      const drawDots =
+        series.markers !== false &&
+        (stepWidth >= 10 || points.length === 1 || (dateLayout !== null && points.length <= 12));
+      if (drawDots) {
+        for (const [x, y] of points) {
+          if (
+            x >= plot.left - 0.5 &&
+            x <= plot.right + 0.5 &&
+            y >= plot.top - 0.5 &&
+            y <= plot.bottom + 0.5
+          ) {
+            markers.push(
+              <circle
+                key={markers.length}
+                cx={x}
+                cy={y}
+                r={3.5}
+                fill={series.colour}
+                data-series-kind="line"
+                data-axis={entry.axis}
+              />,
+            );
+          }
+        }
+      }
+      pushPointLabels(entry, points);
+    }
+  }
+
+  return { plotted, markers, dataLabels };
+}

@@ -329,7 +329,7 @@ export function writtenLike(like: Figure, value: number, decimals: number): stri
         ? `(${text})`
         : `${/^[-−]/.exec(like.chars)?.[0] ?? "−"}${text}`;
   if (!digits) return signed(number);
-  const around = like.chars.replace(/^[(\-−+]|[)]$/g, "");
+  const around = like.chars.replace(/^[(（\-−+]|[)）]$/g, "");
   return signed(around.replace(digits[0], number));
 }
 

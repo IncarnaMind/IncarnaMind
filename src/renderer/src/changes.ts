@@ -4,7 +4,13 @@
  * a rename by the other name, a delete by `restore`. Each says what happened in the words of the undo
  * line, and what it was, for the Edit menu.
  */
-import type { ExpiredAudio, RestoreRef, RestoreResult } from "../../core/api";
+import type {
+  Document,
+  ExpiredAudio,
+  NewVersionMade,
+  RestoreRef,
+  RestoreResult,
+} from "../../core/api";
 import { useAllView } from "./allView";
 import { core } from "./core";
 import { languageNow } from "./i18n";
@@ -139,13 +145,45 @@ export function documentsAdded(
   };
 }
 
+/**
+ * A checked file that took the file just added as its new version (#5011): undone by putting both
+ * files back, done again by taking it once more. Its line offers the check of what changed.
+ */
+export function newVersionMade(
+  before: string,
+  made: NewVersionMade,
+  { make, check }: { make: () => Promise<unknown>; check: (document: Document) => void },
+): Undoable {
+  const { document, addedId } = made;
+  return {
+    said: (t) =>
+      document.name === before
+        ? t("undo.newVersion", { name: before })
+        : t("undo.newVersion.renamed", { name: before, document: document.name }),
+    name: (t) => t("undo.newVersionOf", { name: before }),
+    ...(made.checked && {
+      also: {
+        label: (t) => t("checks.file.checkNew"),
+        testId: "check-new-version",
+        run: () => check(document),
+      },
+    }),
+    undo: () => core.takeBackNewVersion({ documentId: document.id, addedId, before: made.before }),
+    redo: async () => {
+      await make();
+    },
+  };
+}
+
 /** A folder linked: undone by unlinking it, which touches nothing on disk, done again by linking it again. */
 export function folderLinked(
   shown: () => string,
   unlink: () => Promise<unknown>,
   link: () => Promise<unknown>,
+  linkedFolderId: () => string,
 ): Undoable {
   return {
+    linkedFolderId,
     said: (t) => t("undo.folderLinked", { name: shown() }),
     name: (t) => t("undo.name.linkFolder", { name: shown() }),
     takenBack: () => (t) => t("undo.folderUnlinked", { name: shown() }),

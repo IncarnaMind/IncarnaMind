@@ -1,4 +1,4 @@
-import { chmod, readFile, realpath, writeFile } from "node:fs/promises";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -14,6 +14,7 @@ import {
   setWindowSize,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 /*
  * ACP conversation mode picker and external MCP permission cards on the User's own Qwen Code
@@ -23,8 +24,6 @@ import {
  * whole input rather than a local file write. Uses the stand-in Qwen CLI (no real model, no keys).
  */
 
-test.skip(process.platform === "win32", "POSIX shell fixture");
-
 let dataDir: string;
 let home: string;
 let bin: string;
@@ -33,11 +32,7 @@ test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "qwen"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeQwen.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "qwen"), 0o755);
+  await installProgram(programAt(bin, "qwen"), join(__dirname, "fixtures", "fakeQwen.mjs"));
 });
 
 test.afterEach(async () => {
@@ -114,7 +109,7 @@ test("ACP mode picker (Qwen Code): direct copy, On its own answers shell ask wit
   const { app, window } = await launchApp(dataDir, {
     home,
     extraEnv: {
-      INCARNAMIND_TEST_OWN_QWEN: join(bin, "qwen"),
+      INCARNAMIND_TEST_OWN_QWEN: programAt(bin, "qwen"),
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },
   });
@@ -122,13 +117,11 @@ test("ACP mode picker (Qwen Code): direct copy, On its own answers shell ask wit
     await setWindowSize(app, window, 1440, 900);
     const mindId = await setupQwenNote(window);
 
-    // 1. First request grants consent and reports Qwen's starting mode ("Asks first").
+    // 1. First request sends with no consent dialog (#4850) and reports Qwen's starting mode ("Asks first").
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "reply", "Say hello");
-    const consent = window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(window, consent.getByTestId("consent-allow"));
     await ended(window, mindId, before);
+    await expect(window.getByTestId("consent-dialog")).toBeHidden();
 
     const pill = group(window).getByTestId("note-ask-mode-choice");
     await expect(pill).toBeVisible({ timeout: 15_000 });
@@ -239,7 +232,7 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
   const { app, window } = await launchApp(dataDir, {
     home,
     extraEnv: {
-      INCARNAMIND_TEST_OWN_QWEN: join(bin, "qwen"),
+      INCARNAMIND_TEST_OWN_QWEN: programAt(bin, "qwen"),
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
       INCARNAMIND_TEST_QWEN_INIT_MODE: "auto",
     },
@@ -248,13 +241,11 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
     await setWindowSize(app, window, 1440, 900);
     const mindId = await setupQwenNote(window);
 
-    // 1. First request starts in Qwen's real default ("auto" classifier) with no pick made.
+    // 1. First request starts in Qwen's real default ("auto" classifier) with no pick made and no consent dialog (#4850).
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "reply", "Say hello");
-    const consent = window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(window, consent.getByTestId("consent-allow"));
     await ended(window, mindId, before);
+    await expect(window.getByTestId("consent-dialog")).toBeHidden();
 
     // Pill shows Qwen's own mode name ("Auto"), NEVER "On its own".
     const pill = group(window).getByTestId("note-ask-mode-choice");
@@ -326,12 +317,8 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
 
 test("ACP mode picker (program with no modes): On its own answers asks with 0 cards, switching back raises a card, and question asks show in both", async () => {
   test.setTimeout(120_000);
-  const customBin = join(bin, "mytool");
-  await writeFile(
-    customBin,
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCustomAcp.mjs")}" "$@"\n`,
-  );
-  await chmod(customBin, 0o755);
+  const customBin = programAt(bin, "mytool");
+  await installProgram(customBin, join(__dirname, "fixtures", "fakeCustomAcp.mjs"));
 
   const readCustomAnswers = async () =>
     (await readFile(join(bin, "custom-answers.jsonl"), "utf8"))

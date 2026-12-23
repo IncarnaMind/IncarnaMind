@@ -71,13 +71,10 @@ export function apiSettingsPrivacy(
       layouts.change(windowId, checkTargets.tabOf(parseLayoutChange(change))),
     setNotesInUse: async (windowId, mindIds) => leftEmptyNotes.setInUse(windowId, mindIds),
     updateSettings: async (patch) => {
-      // Each chat model chosen (default, quick tasks, images) must be on a saved provider.
       const user = isRecord(patch) && isRecord(patch.user) ? patch.user : {};
       const chatModel = user.chatModel;
-      for (const choice of [chatModel, user.quickTasksModel, user.imageModel]) {
-        if (isChatModelChoice(choice) && !chat.exists(choice.providerId)) {
-          throw new InvalidInputError("That chat provider doesn't exist.");
-        }
+      if (isChatModelChoice(chatModel) && !chat.exists(chatModel.providerId)) {
+        throw new InvalidInputError("That chat provider doesn't exist.");
       }
       let change = patch;
       // Suggestions turned on: the User allows what they send first. Declined, they stay as they were.

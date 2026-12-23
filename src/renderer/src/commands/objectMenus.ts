@@ -61,6 +61,7 @@ registerMenu("document", [
   "document.citeAs",
   "document.openExternally",
   "document.showInFolder",
+  "document.saveCopy",
   "file.copyPath",
   "document.openLivePage",
   "document.copyAddress",

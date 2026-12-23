@@ -23,6 +23,7 @@ import {
   wordFileOf,
   wordFingerprint,
   wordImportProgressOf,
+  wordOriginOf,
   wordReportOf,
   wordSourceOf,
 } from "../../src/shared/wordFiles";
@@ -283,7 +284,7 @@ describe("a Word file becomes a Mind", () => {
           ),
           paragraph(textBox(["At a glance", "Route: a partner"])),
           paragraph(
-            `${run("Energy ")}<m:oMath><m:r><m:t>E=mc</m:t></m:r></m:oMath>${run(" holds.")}<w:r><w:footnoteReference w:id="1"/></w:r>`,
+            `${run("Energy ")}<m:oMath><m:r><m:t>E=mc</m:t></m:r></m:oMath>${run(" and ")}<m:oMath><m:borderBox><m:borderBoxPr><m:strikeH m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox></m:oMath>${run(" holds.")}<w:r><w:footnoteReference w:id="1"/></w:r>`,
           ),
           '<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Contents</w:t></w:r></w:p><w:p><w:r><w:t>1 Summary</w:t></w:r></w:p></w:sdtContent></w:sdt>',
           '<w:altChunk r:id="rIdChunk"/>',
@@ -323,7 +324,7 @@ describe("a Word file becomes a Mind", () => {
         source: "mc:AlternateContent#0",
         info: { display: true },
       },
-      { kind: "equation", label: "E=mc", text: "", source: "m:oMath#0" },
+      { kind: "equation", label: "x", text: "", source: "m:oMath#1" },
       {
         kind: "control",
         label: "",
@@ -365,7 +366,7 @@ describe("a Word file becomes a Mind", () => {
       "Party: Fenwick Studios7",
       "At a glance",
       "Route: a partner",
-      "Energy E=mc holds.",
+      "Energy $E=mc$ and x holds.",
       "Einstein, 1905.",
       "1 Summary",
       "Page 1",
@@ -798,6 +799,30 @@ describe("a long document", () => {
         "SELECT completed_at FROM word_packages",
       )[0]?.completed_at,
     ).not.toBeNull();
+  });
+
+  // protects=a Word file's Note is made with its file and whose it is, or not at all: someone else's file can't become a Note that says it is the User's own (#4949); fails_when=a full disk leaves a Note without its file and origin, which goes on at the next start as the User's
+  test("an import whose first write is refused leaves no Note behind", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const path = await saveFile(dataDir, "Terms.docx", longDocument(2));
+    queryDatabase(
+      dataDir,
+      `CREATE TRIGGER refuse_content BEFORE INSERT ON mind_updates
+       BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`,
+    );
+    await expect(core.importWordFile({ path, origin: "someone-else" })).rejects.toThrow(
+      "database or disk is full",
+    );
+    queryDatabase(dataDir, "DROP TRIGGER refuse_content");
+    expect(await core.listMinds()).toEqual([]);
+    expect(queryDatabase(dataDir, "SELECT 1 FROM word_packages")).toEqual([]);
+
+    const result = await core.importWordFile({ path, origin: "someone-else" });
+    if (!result.ok) throw new Error(result.refusal);
+    const client = await connectToMind(core, result.mind.id);
+    await importDone(client);
+    expect(wordOriginOf(client.doc)).toBe("someone-else");
   });
 
   test("an import a quit cut short goes on from where it was at the next start", async () => {

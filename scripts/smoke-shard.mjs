@@ -5,6 +5,8 @@
 //     prints specs=…, count=… and shards=[1,…] for $GITHUB_OUTPUT
 //   SMOKE_SPECS="e2e/a.spec.ts …" node scripts/smoke-shard.mjs <current> <total>
 //     prints the specs of one shard
+//   node scripts/smoke-shard.mjs batches <total>                  every spec, for windows-sweep.yml
+//     prints batches=[{"number":1,"specs":"e2e/a.spec.ts …"},…] for $GITHUB_OUTPUT
 //
 // A pull request runs the specs it adds or changes and nothing else, even when it changes what
 // every spec runs on (a helper, the config, the dependencies): the nightly run and a release run
@@ -88,6 +90,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(`specs=${specs.join(" ")}`);
     console.log(`count=${count}`);
     console.log(`shards=${JSON.stringify(Array.from({ length: count }, (_, index) => index + 1))}`);
+  } else if (command === "batches") {
+    const total = Number(rest[0]);
+    const batches = Array.from({ length: total }, (_, index) => ({
+      number: index + 1,
+      specs: shard(allSpecs(), index + 1, total).join(" "),
+    }));
+    console.log(`batches=${JSON.stringify(batches)}`);
   } else {
     const [current, total] = [command, ...rest].map(Number);
     const specs = (process.env.SMOKE_SPECS ?? "").split(/\s+/).filter(Boolean);

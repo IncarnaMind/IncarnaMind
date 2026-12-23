@@ -8,9 +8,10 @@ import type {
   WindowLayout,
 } from "../../core/api";
 import { revealExistingTab } from "../../shared/layoutReveal";
-import { isViewerBesideNote, predictViewerBesideNote } from "../../shared/sidebarFold";
-import { core, files } from "./core";
+import { isSourceBeside, predictSourceBeside } from "../../shared/sidebarFold";
+import { core } from "./core";
 import { groupsMergedAt } from "./groupWidths";
+import { mergedWhenFolded } from "./stripEnds";
 
 /*
  * The window's tabs and groups, as the core keeps them (see src/core/layout.ts):
@@ -24,27 +25,23 @@ export const WINDOW_ID =
 
 /**
  * The card's width as last measured, which the groups share (null until it is), with how many
- * groups the window has and what the first one's strip keeps before its tabs.
+ * groups the window has, what the first one's strip keeps before its tabs and what the last one's
+ * keeps after its ⋯.
  */
-export const useCardWidth = create<{ width: number | null; groups: number; lead: number }>()(
-  () => ({ width: null, groups: 1, lead: 0 }),
-);
-
-/**
- * What the first group's strip keeps before its tabs (`.tab-strip > .sidebar-toggle` in
- * styles.css): the sidebar's 28px button with its 8px and 6px, and on macOS, where the button
- * stands in the sidebar while it shows, the traffic lights' 76px beside it while it is hidden.
- */
-export const firstGroupLead = (sidebarHidden: boolean): number =>
-  files.titleBar !== "inset" ? 42 : sidebarHidden ? 76 + 34 : 0;
+export const useCardWidth = create<{
+  width: number | null;
+  groups: number;
+  lead: number;
+  trail: number;
+}>()(() => ({ width: null, groups: 1, lead: 0, trail: 0 }));
 
 /**
  * Whether there is no room for groups side by side right now: the window is
  * narrow, or the card is (`groupsMergedAt`).
  */
 export const groupsMerged = () => {
-  const { width, groups, lead } = useCardWidth.getState();
-  return groupsMergedAt(window.innerWidth, width, groups, lead);
+  const { width, groups, lead, trail } = useCardWidth.getState();
+  return groupsMergedAt(window.innerWidth, width, groups, lead, trail);
 };
 
 /** A line about the tabs, shown in the sidebar foot's one slot. */
@@ -52,19 +49,17 @@ export type TabNotice =
   | { kind: "maxGroups" }
   | { kind: "noGroup"; group: number; shortcut: string }
   | { kind: "pinned"; item: TabItem }
-  | { kind: "merged" }
-  /** A side dock chosen in a narrow window: it stays at the bottom until the window is wider. */
-  | { kind: "assistantNarrow" };
+  | { kind: "merged" };
 
 export interface LayoutSlice {
   /** Null until loaded. */
   layout: WindowLayout | null;
   /**
-   * Optimistic `viewerBesideNote` (D76) applied in the same frame as an open/close click before
+   * Optimistic `sourceBeside` (D76) applied in the same frame as an open/close click before
    * `core.changeLayout` resolves. Kept if the background save fails; cleared once a later layout
    * confirms or after a restart.
    */
-  optimisticViewerBesideNote: boolean | null;
+  optimisticSourceBeside: boolean | null;
   /** The tab whose name is being typed in it, if any. */
   renamingTabId: string | null;
   /** Reads the window's layout from the core, as it was left. */
@@ -143,24 +138,26 @@ export function createLayoutSlice(
   };
   return {
     layout: null,
-    optimisticViewerBesideNote: null,
+    optimisticSourceBeside: null,
     renamingTabId: null,
     async loadLayout() {
       const keep = keepPlacingsSince();
       const seenChange = layoutChanges;
       const layout = keep(await core.getLayout(WINDOW_ID));
       confirmed = layout;
-      if (layoutChanges === seenChange) set({ layout, optimisticViewerBesideNote: null });
+      if (layoutChanges === seenChange) set({ layout, optimisticSourceBeside: null });
     },
     async changeLayout(change, options) {
       const keep = keepPlacingsSince();
       const previous = get().layout;
       const immediate = previous ? revealExistingTab(previous, change) : null;
-      const merged = groupsMerged();
-      const currentBeside = previous ? isViewerBesideNote(previous, merged) : false;
-      const predicted = previous ? predictViewerBesideNote(previous, change, merged) : null;
+      const merged = previous
+        ? mergedWhenFolded(window.innerWidth, previous.groups.length, useCardWidth.getState().trail)
+        : false;
+      const currentBeside = previous ? isSourceBeside(previous, merged) : false;
+      const predicted = previous ? predictSourceBeside(previous, change, merged) : null;
       const foldsNow =
-        predicted !== null && predicted !== (get().optimisticViewerBesideNote ?? currentBeside);
+        predicted !== null && predicted !== (get().optimisticSourceBeside ?? currentBeside);
       const changeId = ++layoutChanges;
       const documentOpenId =
         change.type === "open" && change.item.kind === "document" ? change.item.documentId : null;
@@ -174,7 +171,7 @@ export function createLayoutSlice(
         if (foldsNow) foldShownFor = changeId;
         set({
           ...(immediate && { layout: immediate }),
-          ...(foldsNow && { optimisticViewerBesideNote: predicted }),
+          ...(foldsNow && { optimisticSourceBeside: predicted }),
         });
       }
       try {
@@ -186,7 +183,7 @@ export function createLayoutSlice(
           layoutShownFor = changeId;
           set({
             layout,
-            ...(changeId >= foldShownFor && { optimisticViewerBesideNote: null }),
+            ...(changeId >= foldShownFor && { optimisticSourceBeside: null }),
           });
         }
         return layout;
@@ -278,7 +275,7 @@ export function followLayout(set: Set, report: (error: unknown) => void): void {
         layoutChanges === seenChange &&
         latestDocumentOpen.size === 0
       )
-        set({ layout, optimisticViewerBesideNote: null });
+        set({ layout, optimisticSourceBeside: null });
     }, report);
   });
 }

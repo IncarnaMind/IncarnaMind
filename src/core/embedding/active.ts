@@ -1,470 +1,306 @@
 /**
- * The embedding model document search uses on this device (ADR-0005): none
- * by default, since embeddings are off and search finds Passages by their
- * words, reranked (ADR-0009, 2026-10-10). The User can turn them on with the
- * built-in model, or a provider (OpenAI, Google, an OpenAI-compatible server,
- * or Ollama), through the AI SDK's `embed` and `embedMany`. While they are
- * off, nothing is downloaded, loaded or sent, and Documents are ready once
- * their keyword index is.
+ * The embedding model document search uses on this device (ADR-0005, #2879): none by default,
+ * since embeddings are off and search finds Passages by their words, reranked (ADR-0009).
  *
- * An install from before embeddings could be off has no stored on/off: it
- * keeps them on only if the User had chosen a provider other than the
- * built-in model, which only an explicit choice stored. The built-in model,
- * the old default, goes off; the vectors it made stay stored, unused, and
- * are used again if the User turns it back on.
+ * When switching from one enabled model to another, two roles run side by side until the new
+ * index is complete: `inUse` answers queries from `activeSlot`, while `building` embeds Passages
+ * into `otherSlot(activeSlot)`. Once complete, one pointer flip promotes `building` to `inUse`
+ * and schedules the old slot to drain in small batches.
  *
- * Documents see one `SearchEmbedder` whatever the provider. Its `id` names
- * the model, and is recorded with every vector (documents.embedding_model,
- * with their size in documents.embedding_dimensions), so search never
- * compares vectors from different models. Switching model tells Documents to
- * embed everything again (see ../documents/embedding).
- *
- * A cloud provider's requests are the "embeddings" data flow: every
- * Document's text and every search query. Nothing is sent before the User
- * accepts it; declining leaves Documents waiting, and search finds Passages
- * by their words alone. Local mode ("keep everything on this computer")
- * switches a cloud provider back to the built-in model.
- *
- * The provider's settings and key are per device, like the vectors they make:
- * the settings as device values, the key in the keychain, never in SQLite.
+ * Local mode and declined consent never send a query to a refused cloud service, even during a
+ * switch; Settings › Privacy names both services while both are used.
  */
-import { embed, embedMany } from "ai";
-import { normaliseText } from "../../shared/text";
-import type {
-  EmbeddingConnectionTestResult,
-  EmbeddingProvider,
-  EmbeddingRebuild,
-  ExternalService,
-  ProviderError,
-} from "../api";
+import { randomUUID } from "node:crypto";
+import type { EmbeddingProvider, EmbeddingRebuild, ExternalService, ProviderError } from "../api";
 import type { Consent } from "../consent";
-import {
-  ConsentDeclinedError,
-  ConsentNeededError,
-  EmbeddingModelNotReadyError,
-  InvalidInputError,
-} from "../errors";
-import { storedApiKey } from "../providers/apiKey";
+import { type EmbeddingSlot, otherSlot } from "../documents/embeddingSlots";
+import { InvalidInputError } from "../errors";
 import {
   type ApiEmbeddingChoice,
-  type ApiEmbeddingModel,
   type ApiEmbeddingProviderKind,
   type EmbeddingModelFactory,
-  embeddingKeyRequired,
   embeddingModelKey,
-  embeddingProviderName,
-  embeddingProviderOptions,
-  embeddingServiceFor,
   type HostedEmbeddingKind,
   isHostedKind,
   type ParsedEmbeddingInput,
   parseEmbeddingInput,
-  parseStoredChoice,
   shortError,
 } from "../providers/embeddings";
-import { classifyProviderError } from "../providers/providerErrors";
 import type { Secrets } from "../secrets";
 import { createSendGate } from "../sendGate";
 import type { SettingsStore } from "../settings";
 import type { EmbeddingModel } from "./index";
+import { createApiProvider, createBuiltInProvider } from "./providerSlot";
+import { createReplacementCheck, modelAnswers } from "./replacementCheck";
+import { createSlotKeys } from "./slotKeys";
+import { createStoredState } from "./storedState";
+import {
+  resolveEmbeddingApiKey,
+  resolveNonOffEmbeddingInput,
+  testEmbeddingProviderInput,
+} from "./testConnection";
+import {
+  createOrderQueue,
+  describeStoredProvider,
+  EMBEDDINGS_FLOW_SENDS,
+  type EmbeddingSwitchEvent,
+  EmbeddingUnavailableError,
+  notifyListeners,
+  OFF_EMBEDDING_PROVIDER,
+  type ProviderModel,
+  type SearchEmbedder,
+  type StoredBuilding,
+  type StoredProvider,
+  sameStoredProvider,
+  serviceOfStored,
+} from "./types";
 
-/** The data the "embeddings" flow sends to a cloud provider. */
-const EMBEDDINGS_FLOW_SENDS = ["document-text", "queries"] as const;
-
-/** Device values: only this module changes them. */
-const ENABLED_VALUE = "embeddingsOn";
-const PROVIDER_VALUE = "embeddingProvider";
-const LOCAL_ONLY_VALUE = "localOnly";
-const REBUILD_VALUE = "embeddingRebuild";
-const KEY_NAME = "embedding-provider:api-key";
-
-/** Passages per API request: progress is stored as each batch comes back. */
-const API_BATCH_SIZE = 32;
-const BATCH_TIMEOUT_MS = 120_000;
-const QUERY_TIMEOUT_MS = 20_000;
-const TEST_TIMEOUT_MS = 30_000;
-/** Tries after the first, for rate limits and lost connections (the AI SDK backs off between them). */
-const RETRIES = 2;
-
-/** The text a connection test embeds: nothing of the User's. */
-const TEST_TEXT = "IncarnaMind is checking that it can reach this embedding model.";
-
-/**
- * Thrown by `embedPassages` when the model can't be used now (the built-in
- * model couldn't start again, or the provider failed): Documents wait for it
- * rather than fail.
- */
-export class EmbeddingUnavailableError extends Error {
-  override name = "EmbeddingUnavailableError";
-}
-
-/** The embedding model as Documents use it, whatever the provider. */
-export interface SearchEmbedder {
-  /**
-   * Whether embeddings are on. While they are off (the default), nothing is
-   * embedded: Documents are ready once their keyword index is, and search
-   * doesn't embed queries. The rest is the model the User would turn on.
-   */
-  enabled(): boolean;
-  /** The model vectors come from: recorded with them. Changes when the User switches. */
-  readonly id: string;
-  /** How many Passages one `embedPassages` call takes. */
-  readonly batchSize: number;
-  /** Whether Documents can be embedded now: the built-in model is downloaded, or the provider has no error. */
-  isReady(): boolean;
-  /** Starts what makes it ready, if anything does by itself (the built-in model's download). */
-  ensure(): void;
-  /** Resolves true once it can embed; false if it can't (see `notReadyError`). */
-  load(): Promise<boolean>;
-  /**
-   * The vectors of a Document's Passages, in order: its name, then each
-   * Passage, normalised. L2-normalised. Throws `EmbeddingUnavailableError`
-   * when the model can't be used now; another error fails this Document.
-   */
-  embedPassages(documentName: string, texts: readonly string[]): Promise<Float32Array[]>;
-  /**
-   * A search query's vector. L2-normalised. `background`: a search no one is
-   * waiting on (writing suggestions), which waits rather than asks.
-   */
-  embedQuery(query: string, background?: boolean): Promise<Float32Array>;
-  /** What a vector search throws while the model can't be used. */
-  notReadyError(): Error;
-  /** Calls `listener` each time the model becomes ready: downloaded, or recovered from an error. */
-  onReady(listener: () => void): void;
-  /** Calls `listener` after the User switched to another model. */
-  onSwitch(listener: () => void): void;
-}
-
-/** One provider's model, behind the `SearchEmbedder`. */
-interface ProviderModel {
-  readonly id: string;
-  readonly batchSize: number;
-  isReady(): boolean;
-  ensure(): void;
-  load(): Promise<boolean>;
-  embedPassages(documentName: string, texts: readonly string[]): Promise<Float32Array[]>;
-  embedQuery(query: string, background?: boolean): Promise<Float32Array>;
-  notReadyError(): Error;
-  /** No longer in use: stop its requests, free its memory. */
-  release(): void;
-}
-
-/** What is stored for an API provider. */
-interface StoredProvider extends ApiEmbeddingChoice {
-  /** Learned from the model's first vector. */
-  dimensions: number | null;
-}
-
-function parseStored(value: unknown): StoredProvider | null {
-  const choice = parseStoredChoice(value);
-  if (!choice) return null;
-  const dimensions = (value as { dimensions?: unknown }).dimensions;
-  return {
-    ...choice,
-    dimensions:
-      typeof dimensions === "number" && Number.isInteger(dimensions) && dimensions > 0
-        ? dimensions
-        : null,
-  };
-}
-
-const isRebuildReason = (value: unknown): value is EmbeddingRebuild["reason"] =>
-  value === "provider-changed" || value === "local-mode" || value === "key-removed";
-
-/** L2-normalised, as float32s. Throws for an empty or all-zero vector. */
-function normalised(vector: readonly number[]): Float32Array {
-  let norm = 0;
-  for (const value of vector) norm += value * value;
-  norm = Math.sqrt(norm);
-  if (!(norm > 0)) throw new Error("The embedding model returned an empty vector.");
-  return Float32Array.from(vector, (value) => value / norm);
-}
-
-/**
- * The built-in model, one Passage at a time (ADR-0009). `wanted`: it is still the model in use,
- * and the core isn't closing.
- */
-function builtInProvider(model: EmbeddingModel, wanted: () => boolean): ProviderModel {
-  /**
-   * The process running the model may have stopped: start it again and try once more, unless it
-   * was stopped because it isn't wanted any more (#2930).
-   */
-  const withRestart = async (embedOne: () => Promise<Float32Array>) => {
-    try {
-      return await embedOne();
-    } catch {
-      if (!wanted()) throw new EmbeddingUnavailableError("Stopped.");
-      if (!(await model.load())) {
-        throw new EmbeddingUnavailableError("The built-in embedding model couldn't start again.");
-      }
-      return embedOne();
-    }
-  };
-  return {
-    id: model.id,
-    batchSize: 1,
-    isReady: () => model.isReady(),
-    ensure: () => model.ensure(),
-    load: () => model.load(),
-    async embedPassages(documentName, texts) {
-      const vectors: Float32Array[] = [];
-      for (const text of texts) {
-        vectors.push(await withRestart(() => model.embedPassage(documentName, text)));
-      }
-      return vectors;
-    },
-    embedQuery: (query) => withRestart(() => model.embedQuery(query)),
-    notReadyError: () => new EmbeddingModelNotReadyError(model.status()),
-    release: () => model.unload(),
-  };
-}
+export { type EmbeddingSwitchEvent, EmbeddingUnavailableError, type SearchEmbedder };
 
 export function createActiveEmbedding(options: {
-  /** The built-in model: the default, and what local mode goes back to. */
   builtIn: EmbeddingModel;
   settings: SettingsStore;
   secrets: Secrets;
   consent: Consent;
   createModel: EmbeddingModelFactory;
-  /** Aborts requests when the core closes. */
   signal: AbortSignal;
-  /** The provider's error, or its dimensions, changed: the core reports the settings again. */
   onChange(): void;
-  /**
-   * The key of the User's account with the company behind a hosted kind (their OpenAI or Google
-   * chat provider's), used when no key of the embedding's own is kept: one key per company.
-   */
+  onDataFlowsChange?(): void;
   accountKey?(kind: HostedEmbeddingKind): Promise<string | null>;
 }) {
-  const { builtIn, settings, secrets, consent, createModel, signal } = options;
+  const { builtIn, consent, createModel, signal } = options;
   const readyListeners = new Set<() => void>();
-  const switchListeners = new Set<() => void>();
-  /** Why the current provider can't embed now; null for the built-in model, which reports its own state. */
+  const switchListeners = new Set<(kind?: EmbeddingSwitchEvent) => void>();
   let error: ProviderError | null = null;
 
-  const stored = () => parseStored(settings.readDeviceValue(PROVIDER_VALUE));
-  /** A key kept for the embedding model itself: one typed in its own form before keys were per company. */
-  const ownKey = async () => storedApiKey(await secrets.tryGet(KEY_NAME));
+  const stored = createStoredState(options.settings);
+  const { enabled, localOnly } = stored;
+  const slotKeys = createSlotKeys(options.secrets);
+  const replacement = createReplacementCheck();
   const accountKeyOf = async (kind: ApiEmbeddingProviderKind): Promise<string | null> =>
     isHostedKind(kind) && options.accountKey ? options.accountKey(kind) : null;
-  const localOnly = () => settings.readDeviceValue(LOCAL_ONLY_VALUE) === true;
   const gate = createSendGate(consent, localOnly);
-  // No choice stored, on a new install or one from before embeddings could be off: on only
-  // for a provider the User chose (see above), and stored, so it holds from now on.
-  if (typeof settings.readDeviceValue(ENABLED_VALUE) !== "boolean") {
-    settings.writeDeviceValue(ENABLED_VALUE, stored() !== null);
-  }
-  const enabled = () => settings.readDeviceValue(ENABLED_VALUE) === true;
 
-  const notify = (listeners: ReadonlySet<() => void>) => {
-    for (const listener of listeners) {
-      try {
-        listener();
-      } catch (failure) {
-        console.error(failure);
-      }
-    }
+  let activeSlot: EmbeddingSlot = stored.activeSlot();
+  let inUseStored = stored.inUse();
+  let buildingRecord: StoredBuilding | null = stored.building();
+  const buildSlot = () => otherSlot(activeSlot);
+  /** A slot's own key; none while it is shut, since it may then be another provider's. */
+  const keyOf = async (slot: EmbeddingSlot) => (slotKeys.isShut(slot) ? null : slotKeys.own(slot));
+  const ownKey = () => keyOf(activeSlot);
+  const buildingOwnKey = () => keyOf(buildSlot());
+  const inOrder = createOrderQueue();
+  if (inUseStored === null) inOrder(() => slotKeys.remove(activeSlot)).catch(console.error);
+  if (!buildingRecord?.provider) inOrder(() => slotKeys.remove(buildSlot())).catch(console.error);
+
+  const notifyReady = () => notifyListeners(readyListeners, undefined);
+  const notifySwitch = (kind: EmbeddingSwitchEvent) => notifyListeners(switchListeners, kind);
+  const announceAll = () => {
+    options.onChange();
+    options.onDataFlowsChange?.();
   };
 
   const setError = (next: ProviderError | null) => {
     const recovered = error !== null && next === null;
+    if (next !== null) replacement.forget();
     error = next && shortError(next);
     options.onChange();
-    if (recovered) notify(readyListeners);
+    if (recovered) notifyReady();
   };
 
-  /** The model behind an API provider, for as long as it is the current one. */
-  function apiProvider({ kind, baseUrl, modelId }: ApiEmbeddingChoice): ProviderModel {
-    const choice: ApiEmbeddingChoice = { kind, baseUrl, modelId };
+  function makeApiProvider(choice: ApiEmbeddingChoice, slot: EmbeddingSlot): ProviderModel {
     const id = embeddingModelKey(choice);
-    const service = embeddingServiceFor(choice.kind, choice.baseUrl);
-    /** Aborted when the User switches away: requests still running stop. */
-    const inUse = new AbortController();
-    const abortSignal = (timeoutMs: number) =>
-      AbortSignal.any([inUse.signal, signal, AbortSignal.timeout(timeoutMs)]);
-
-    const gated = (model: ApiEmbeddingModel) =>
-      service ? gate.embeddingModel(model, "embeddings", service) : model;
-
-    /** The key, if the provider takes one; throws (setting the error) when a required one is missing. */
-    const key = async (): Promise<string | null> => {
-      const apiKey = (await ownKey()) ?? (await accountKeyOf(choice.kind));
-      if (!apiKey && embeddingKeyRequired(choice.kind)) {
-        throw new EmbeddingUnavailableError(
-          `No API key for ${embeddingProviderName(choice)} can be read on this device.`,
-        );
-      }
-      return apiKey;
-    };
-
-    /** Checks each vector's size against the model's, learning it from the first. */
-    const checked = (vectors: readonly (readonly number[])[]): Float32Array[] => {
-      const result = vectors.map(normalised);
-      const size = result[0]?.length;
-      if (size === undefined) return result;
-      if (result.some((vector) => vector.length !== size)) {
-        throw new Error("The embedding model returned vectors of different sizes.");
-      }
-      const current = stored();
-      if (current && embeddingModelKey(current) === id) {
-        if (current.dimensions === null) {
-          settings.writeDeviceValue(PROVIDER_VALUE, { ...current, dimensions: size });
+    const provider: ProviderModel = createApiProvider({
+      choice,
+      consent,
+      gate,
+      createModel,
+      signal,
+      localOnly,
+      isPrimary: () => (building ?? inUse) === provider,
+      isOutgoingQueryRole: () => building !== null && inUse === provider,
+      isDisabled: () =>
+        slotKeys.isShut(slot) ||
+        (building !== null && inUse === provider && buildingRecord?.inUseUnusable === true),
+      readOwnKey: () => slotKeys.own(slot),
+      accountKey: accountKeyOf,
+      readDimensions: () => {
+        if (building === provider) return buildingRecord?.provider?.dimensions ?? null;
+        return inUseStored?.dimensions ?? null;
+      },
+      writeDimensions: (size) => {
+        if (
+          building === provider &&
+          buildingRecord?.provider &&
+          embeddingModelKey(buildingRecord.provider) === id
+        ) {
+          buildingRecord = {
+            ...buildingRecord,
+            provider: { ...buildingRecord.provider, dimensions: size },
+          };
+          if (!slotKeys.isShut(slot)) stored.saveBuilding(buildingRecord);
           options.onChange();
-        } else if (current.dimensions !== size) {
-          throw new Error(
-            `The model now returns vectors of ${size} numbers instead of ${current.dimensions}, which can't be compared with those it made before. Choose another model, or the built-in one.`,
-          );
-        }
-      }
-      return result;
-    };
-
-    /** Runs a request; a failure becomes the provider's error, and `EmbeddingUnavailableError`. */
-    const request = async <T>(
-      send: (apiKey: string | null) => Promise<T>,
-      background: boolean,
-    ): Promise<T> => {
-      try {
-        const apiKey = await key();
-        if (service) await consent.ensure("embeddings", service, undefined, { background });
-        const result = await send(apiKey);
-        if (current === provider && error !== null) setError(null);
-        return result;
-      } catch (failure) {
-        // Switched away, or the core closed: the caller notices and drops the result.
-        if (inUse.signal.aborted || signal.aborted) throw new EmbeddingUnavailableError("Stopped.");
-        // Documents wait without the provider reading as failed: the User hasn't allowed it yet.
-        if (failure instanceof ConsentNeededError) {
-          throw new EmbeddingUnavailableError(failure.message);
-        }
-        const classified =
-          failure instanceof EmbeddingUnavailableError
-            ? { kind: "auth" as const, message: failure.message }
-            : classifyProviderError(failure);
-        if (current === provider) setError(classified);
-        throw new EmbeddingUnavailableError(classified.message);
-      }
-    };
-
-    const provider: ProviderModel = {
-      id,
-      batchSize: API_BATCH_SIZE,
-      isReady: () => error === null,
-      ensure: () => {},
-      async load() {
-        if (service && consent.status("embeddings", service) === "declined") {
-          if (error?.kind !== "consent-declined") {
-            setError({
-              kind: "consent-declined",
-              message: new ConsentDeclinedError({
-                id: "embeddings",
-                service,
-                sends: [...EMBEDDINGS_FLOW_SENDS],
-              }).message,
-            });
-          }
-          return false;
-        }
-        try {
-          await key();
-          return true;
-        } catch (failure) {
-          const message = (failure as Error).message;
-          if (error?.message !== message) setError({ kind: "auth", message });
-          return false;
+        } else if (inUse === provider && inUseStored && embeddingModelKey(inUseStored) === id) {
+          inUseStored = { ...inUseStored, dimensions: size };
+          stored.saveInUse(inUseStored);
+          options.onChange();
         }
       },
-      embedPassages: (documentName, texts) =>
-        request(async (apiKey) => {
-          const { embeddings } = await embedMany({
-            model: gated(createModel({ ...choice, apiKey })),
-            values: texts.map((text) => `${normaliseText(documentName)}\n${normaliseText(text)}`),
-            maxRetries: RETRIES,
-            maxParallelCalls: 2,
-            abortSignal: abortSignal(BATCH_TIMEOUT_MS),
-            providerOptions: embeddingProviderOptions(choice.kind, "document"),
-          });
-          if (embeddings.length !== texts.length) {
-            throw new Error(
-              `The embedding model returned ${embeddings.length} vectors for ${texts.length} Passages.`,
-            );
-          }
-          return checked(embeddings);
-        }, true),
-      embedQuery: (query, background = false) =>
-        request(async (apiKey) => {
-          const { embedding } = await embed({
-            model: gated(createModel({ ...choice, apiKey })),
-            value: normaliseText(query),
-            maxRetries: 1,
-            abortSignal: abortSignal(QUERY_TIMEOUT_MS),
-            providerOptions: embeddingProviderOptions(choice.kind, "query"),
-          });
-          return checked([embedding])[0] as Float32Array;
-        }, background),
-      notReadyError: () => new EmbeddingModelNotReadyError(null, error),
-      release: () => inUse.abort(),
-    };
+      getError: () => error,
+      setError,
+    });
     return provider;
   }
 
-  const builtInModel = builtInProvider(
+  const builtInModel = createBuiltInProvider(
     builtIn,
-    () => !signal.aborted && enabled() && current === builtInModel,
+    () => !signal.aborted && enabled() && (inUse === builtInModel || building === builtInModel),
   );
-  const initial = stored();
-  let current: ProviderModel = initial ? apiProvider(initial) : builtInModel;
-  // The built-in model's download finishing makes it ready, if it is the one in use.
+  let inUse: ProviderModel = inUseStored ? makeApiProvider(inUseStored, activeSlot) : builtInModel;
+  let building: ProviderModel | null = buildingRecord
+    ? buildingRecord.provider
+      ? makeApiProvider(buildingRecord.provider, buildSlot())
+      : builtInModel
+    : null;
+
   builtIn.onReady(() => {
-    if (enabled() && current === builtInModel) notify(readyListeners);
+    if (enabled() && (building ?? inUse) === builtInModel) notifyReady();
   });
 
-  /** Makes `next` the model in use, and tells Documents to embed again with it. */
-  function switchTo(next: ProviderModel, reason: EmbeddingRebuild["reason"]): void {
-    const previous = current;
-    current = next;
+  const primaryModel = () => building ?? inUse;
+  /** The replacement as a whole can be used, whether or not it could embed every Document. */
+  const replacementWorks = () =>
+    replacement.answered() &&
+    (building === builtInModel
+      ? builtIn.isReady()
+      : error === null && !slotKeys.isShut(buildSlot()));
+  const askReplacement = async (model: ProviderModel): Promise<boolean> => {
+    if (model === builtInModel) {
+      if (builtIn.status().state === "not-downloaded") builtIn.ensure();
+      return builtIn.load();
+    }
+    return error === null && modelAnswers(model, (next) => building === model && setError(next));
+  };
+  /** Whether a provider's service may still be sent what search needs. */
+  const isAllowed = (provider: StoredProvider | null) => {
+    const service = serviceOfStored(provider);
+    return (
+      service === null || (!localOnly() && consent.status("embeddings", service) === "accepted")
+    );
+  };
+  const inUseUsableForQueries = () => {
+    if (!enabled()) return false;
+    if (buildingRecord?.inUseUnusable) return false;
+    const service = serviceOfStored(inUseStored);
+    if (service && localOnly()) return false;
+    return true;
+  };
+
+  /** Whether the model in use may answer searches, and is still allowed to. */
+  const inUseAllowed = () => inUseUsableForQueries() && isAllowed(inUseStored);
+
+  function beginSwitch(
+    targetStored: StoredProvider | null,
+    reason: EmbeddingRebuild["reason"],
+    inUseUnusable: boolean,
+  ): void {
+    const nextRecord: StoredBuilding = {
+      id: randomUUID(),
+      provider: targetStored,
+      reason,
+      ...(inUseUnusable ? { inUseUnusable: true } : {}),
+    };
+    stored.switchStarted(nextRecord);
+    const nextBuilding = targetStored ? makeApiProvider(targetStored, buildSlot()) : builtInModel;
+    const prevBuilding = building;
+    building = nextBuilding;
+    buildingRecord = nextRecord;
     error = null;
-    if (previous !== next) previous.release();
-    settings.writeDeviceValue(REBUILD_VALUE, { reason });
-    notify(switchListeners);
-    options.onChange();
+    replacement.forget();
+    if (prevBuilding && prevBuilding !== inUse && prevBuilding !== nextBuilding) {
+      prevBuilding.release();
+    }
+    notifySwitch("start-switch");
+    announceAll();
   }
 
-  /**
-   * Turns embeddings off: the model in use stops (its requests, or the
-   * built-in model's process), any rebuild ends, and Documents being
-   * embedded, or waiting for the model, are ready as they are.
-   */
+  async function cancelSwitch(): Promise<void> {
+    const prevBuilding = building;
+    const abandonedSlot = buildSlot();
+    stored.switchEnded(abandonedSlot);
+    building = null;
+    buildingRecord = null;
+    error = null;
+    if (prevBuilding && prevBuilding !== inUse) prevBuilding.release();
+    notifySwitch("cancel-switch");
+    announceAll();
+    await slotKeys.remove(abandonedSlot);
+  }
+
   function turnOff(): void {
-    settings.writeDeviceValue(ENABLED_VALUE, false);
-    settings.writeDeviceValue(PROVIDER_VALUE, null);
-    settings.writeDeviceValue(REBUILD_VALUE, null);
-    const previous = current;
-    current = builtInModel;
+    const prevInUse = inUse;
+    const prevBuilding = building;
+    stored.turnedOff(building !== null ? buildSlot() : null);
+    inUse = builtInModel;
+    inUseStored = null;
+    building = null;
+    buildingRecord = null;
     error = null;
-    previous.release();
-    notify(switchListeners);
-    options.onChange();
+    prevInUse.release();
+    if (prevBuilding && prevBuilding !== prevInUse) prevBuilding.release();
+    notifySwitch("reset");
+    announceAll();
   }
 
-  /**
-   * The key a test or save uses: the one given, else one kept for the same server, which stays
-   * the embedding's own; else the User's account with that company, read again at each use.
-   */
-  async function keyFor(
-    parsed: Extract<ParsedEmbeddingInput, { choice: ApiEmbeddingChoice }>,
-  ): Promise<{ apiKey: string; own: boolean } | null> {
-    if (parsed.apiKey !== undefined) return { apiKey: parsed.apiKey, own: true };
-    const saved = stored();
-    const sameServer =
-      saved !== null &&
-      saved.kind === parsed.choice.kind &&
-      saved.baseUrl === parsed.choice.baseUrl;
-    const own = sameServer ? await ownKey() : null;
-    if (own) return { apiKey: own, own: true };
-    const account = await accountKeyOf(parsed.choice.kind);
-    return account ? { apiKey: account, own: false } : null;
+  async function completeSwitch(
+    isFinished: () => boolean,
+    nothingToSearch: () => boolean,
+  ): Promise<boolean> {
+    const expected = building;
+    const id = buildingRecord?.id;
+    if (!expected || !id || signal.aborted) return false;
+    const mayTakeOver = () =>
+      isAllowed(buildingRecord?.provider ?? null) && (nothingToSearch() || replacementWorks());
+    if (!mayTakeOver()) {
+      replacement.ask(() => askReplacement(expected), notifyReady);
+      return false;
+    }
+    return inOrder(async () => {
+      if (
+        !buildingRecord ||
+        building !== expected ||
+        buildingRecord.id !== id ||
+        signal.aborted ||
+        !mayTakeOver() ||
+        !isFinished()
+      ) {
+        return false;
+      }
+      const targetStored = buildingRecord.provider;
+      const oldInUse = inUse;
+      const oldSlot = activeSlot;
+      stored.flipped(buildSlot(), targetStored);
+      activeSlot = buildSlot();
+      inUse = expected;
+      inUseStored = targetStored;
+      building = null;
+      buildingRecord = null;
+      if (oldInUse !== expected) oldInUse.release();
+      notifySwitch("reset");
+      announceAll();
+      await slotKeys.remove(oldSlot);
+      return true;
+    });
   }
+
+  const keyFor = (parsed: Extract<ParsedEmbeddingInput, { choice: ApiEmbeddingChoice }>) =>
+    resolveEmbeddingApiKey(parsed, {
+      buildingProvider: buildingRecord?.provider ?? null,
+      inUseProvider: inUseStored,
+      buildingOwnKey,
+      ownKey,
+      accountKey: accountKeyOf,
+    });
 
   function refuseCloudInLocalMode(service: ExternalService | null): void {
     if (service && localOnly()) {
@@ -474,22 +310,48 @@ export function createActiveEmbedding(options: {
 
   const model: SearchEmbedder = {
     enabled,
+    isLocal: () => serviceOfStored(inUseStored) === null,
     get id() {
-      return current.id;
+      return inUse.id;
     },
+    get activeSlot() {
+      return activeSlot;
+    },
+    get buildId() {
+      return primaryModel().id;
+    },
+    get buildSlot() {
+      return building !== null ? buildSlot() : activeSlot;
+    },
+    isSwitching: () => building !== null,
     get batchSize() {
-      return current.batchSize;
+      return primaryModel().batchSize;
     },
-    isReady: () => current.isReady(),
-    ensure: () => current.ensure(),
-    load: () => current.load(),
-    embedPassages: (documentName, texts) => current.embedPassages(documentName, texts),
-    embedQuery: (query, background) => current.embedQuery(query, background),
-    notReadyError: () => current.notReadyError(),
-    onReady(listener) {
+    isReady: () => primaryModel().isReady(),
+    ensure: () => primaryModel().ensure(),
+    load: () => primaryModel().load(),
+    loadForQuery: async () => (inUseUsableForQueries() ? inUse.load() : false),
+    embedPassages: async (documentName, texts) => {
+      const model = primaryModel();
+      const passed = replacement.started();
+      const vectors = await model.embedPassages(documentName, texts);
+      if (model === building) passed();
+      return vectors;
+    },
+    embedQuery: async (query, background) => {
+      if (!inUseUsableForQueries()) throw new EmbeddingUnavailableError("Unavailable.");
+      return inUse.embedQuery(query, background);
+    },
+    notReadyError: () => inUse.notReadyError(),
+    completeSwitch,
+    drainSlot: stored.drainSlot,
+    clearDrainSlot: stored.clearDrainSlot,
+    fullScanOwed: stored.fullScanOwed,
+    fullScanDone: stored.fullScanDone,
+    onReady: (listener) => {
       readyListeners.add(listener);
     },
-    onSwitch(listener) {
+    onSwitch: (listener) => {
       switchListeners.add(listener);
     },
   };
@@ -498,236 +360,257 @@ export function createActiveEmbedding(options: {
     id: "embeddings",
     sends: EMBEDDINGS_FLOW_SENDS,
     async services() {
-      const provider = stored();
-      const service = provider && embeddingServiceFor(provider.kind, provider.baseUrl);
-      return service ? [service] : [];
+      if (!enabled()) return [];
+      const found: ExternalService[] = [];
+      const add = (service: ExternalService | null) => {
+        if (service && !found.some((each) => each.id === service.id)) found.push(service);
+      };
+      if (inUseUsableForQueries()) add(serviceOfStored(inUseStored));
+      if (buildingRecord) add(serviceOfStored(buildingRecord.provider));
+      return found;
     },
   });
+
+  const canRevert = () => building !== null && inUseAllowed();
+
+  /** Keys go after the switch is stored, so stopping in between leaves no provider without a way on. */
+  const retireToBuiltIn = async (
+    reason: EmbeddingRebuild["reason"],
+    inUseAffected: boolean,
+    buildingAffected: boolean,
+    canCancelToInUse: boolean,
+  ): Promise<boolean> => {
+    const unusable = buildingRecord?.inUseUnusable === true || inUseAffected;
+    const switches = buildingRecord === null || buildingAffected;
+    if (inUseAffected) inUse.release();
+    if (buildingAffected && canCancelToInUse && !unusable) {
+      await cancelSwitch();
+      return true;
+    }
+    if (buildingRecord !== null && !buildingAffected) {
+      buildingRecord = { ...buildingRecord, inUseUnusable: true };
+      stored.saveBuilding(buildingRecord);
+      announceAll();
+    } else {
+      beginSwitch(null, reason, buildingRecord === null || unusable);
+    }
+    if (inUseAffected) await slotKeys.remove(activeSlot);
+    if (switches) await slotKeys.remove(buildSlot());
+    return switches;
+  };
 
   return {
     model,
 
-    /** The provider in use, as the public interface describes it: "off" while embeddings are. */
+    isSwitching: () => building !== null,
+
+    completeSwitch,
+
+    canRevert,
+
     async provider(): Promise<EmbeddingProvider> {
-      if (!enabled()) {
-        return {
-          kind: "off",
-          baseUrl: null,
-          modelId: "",
-          hasApiKey: false,
-          dimensions: null,
-          service: null,
-        };
-      }
-      const provider = stored();
-      if (!provider) {
-        return {
-          kind: "built-in",
-          baseUrl: null,
-          modelId: builtIn.status().name,
-          hasApiKey: false,
-          dimensions: builtIn.dimensions,
-          service: null,
-        };
-      }
-      return {
-        kind: provider.kind,
-        baseUrl: provider.baseUrl,
-        modelId: provider.modelId,
-        hasApiKey: (await ownKey()) !== null || (await accountKeyOf(provider.kind)) !== null,
-        dimensions: provider.dimensions,
-        service: embeddingServiceFor(provider.kind, provider.baseUrl),
-      };
+      if (!enabled()) return OFF_EMBEDDING_PROVIDER;
+      const chosen = buildingRecord ? buildingRecord.provider : inUseStored;
+      const readKey = buildingRecord ? buildingOwnKey : ownKey;
+      return describeStoredProvider(
+        chosen,
+        builtIn,
+        async (kind) => (await readKey()) !== null || (await accountKeyOf(kind)) !== null,
+      );
     },
 
-    /** Why the provider can't embed now, if it can't. */
+    switchId: () => buildingRecord?.id ?? null,
+
+    async previousProvider(): Promise<EmbeddingProvider | null> {
+      if (!canRevert()) return null;
+      return describeStoredProvider(
+        inUseStored,
+        builtIn,
+        async (kind) => (await ownKey()) !== null || (await accountKeyOf(kind)) !== null,
+      );
+    },
+
     error: () => error,
 
     localOnly,
 
-    /** Why Documents are being embedded again, while a rebuild is under way. */
-    rebuildReason(): EmbeddingRebuild["reason"] | null {
-      const value = settings.readDeviceValue(REBUILD_VALUE);
-      const reason =
-        value && typeof value === "object" ? (value as { reason?: unknown }).reason : null;
-      return isRebuildReason(reason) ? reason : null;
-    },
+    rebuildReason: () => buildingRecord?.reason ?? stored.rebuildReason(),
 
-    /** Every Document is embedded with the current model. */
     endRebuild(): void {
-      if (settings.readDeviceValue(REBUILD_VALUE) !== null) {
-        settings.writeDeviceValue(REBUILD_VALUE, null);
-      }
+      if (building === null) stored.endRebuild();
     },
 
     /**
-     * Switches to the provider in `input` (choosing a cloud one allows the
-     * embeddings flow to it, ADR-0022), or turns embeddings off ("off", which
-     * deletes any key). Turning them on, or a different model, makes Documents
-     * without its vectors embed; the same model only takes the new key, and
-     * tries again after an error.
+     * Keeps the model in use instead of the one switch `switchId` names. It allows no service and
+     * writes no provider or key; once that switch is over, or the model in use may no longer be
+     * used, it does nothing.
      */
-    async save(input: unknown): Promise<void> {
-      const parsed = parseEmbeddingInput(input);
-      const wasOn = enabled();
-      if (parsed.kind === "off") {
-        await secrets.delete(KEY_NAME);
-        if (wasOn) turnOff();
-        return;
-      }
-      if (parsed.kind === "built-in") {
-        const wasApi = stored() !== null;
-        settings.writeDeviceValue(ENABLED_VALUE, true);
-        settings.writeDeviceValue(PROVIDER_VALUE, null);
-        await secrets.delete(KEY_NAME);
-        if (wasApi || !wasOn) switchTo(builtInModel, "provider-changed");
-        return;
-      }
-      const { choice } = parsed;
-      const service = embeddingServiceFor(choice.kind, choice.baseUrl);
-      refuseCloudInLocalMode(service);
-      const key = await keyFor(parsed);
-      if (!key && embeddingKeyRequired(choice.kind)) {
-        throw new InvalidInputError({
-          key: "error.provider.keyMissing",
-          values: { provider: embeddingProviderName(choice) },
-        });
-      }
-      const saved = stored();
-      const sameModel =
-        wasOn && saved !== null && embeddingModelKey(saved) === embeddingModelKey(choice);
-      if (key?.own) await secrets.set(KEY_NAME, key.apiKey);
-      else await secrets.delete(KEY_NAME);
-      settings.writeDeviceValue(PROVIDER_VALUE, {
-        ...choice,
-        dimensions: sameModel ? saved.dimensions : null,
-      } satisfies StoredProvider);
-      settings.writeDeviceValue(ENABLED_VALUE, true);
-      // Choosing it, where the dialog says what goes, allows it (ADR-0022).
-      if (service) consent.choose(["embeddings"], service);
-      if (sameModel) {
-        // A new key: try again whatever failed before.
-        if (error !== null) setError(null);
-        else options.onChange();
-        return;
-      }
-      switchTo(apiProvider(choice), "provider-changed");
+    cancel(switchId: unknown): Promise<void> {
+      return inOrder(async () => {
+        if (buildingRecord?.id === switchId && canRevert()) await cancelSwitch();
+      });
     },
 
-    /** Embeds a fixed text with the given settings: it sends nothing of the User's, so it needs no consent. */
-    async test(input: unknown): Promise<EmbeddingConnectionTestResult> {
+    save(input: unknown): Promise<void> {
       const parsed = parseEmbeddingInput(input);
-      if (parsed.kind === "off") {
-        throw new InvalidInputError("Embeddings are off: there is no model to test.");
-      }
-      if (parsed.kind === "built-in") {
-        if (!(await builtIn.load())) {
-          const status = builtIn.status();
-          return {
-            ok: false,
-            error: {
-              kind: "model",
-              message: status.error?.message ?? "The built-in model isn't downloaded yet.",
+      return inOrder(async () => {
+        const wasOn = enabled();
+        if (parsed.kind === "off") {
+          if (wasOn) turnOff();
+          await slotKeys.remove(0);
+          await slotKeys.remove(1);
+          return;
+        }
+        const { targetStored, key, service, explicitApiKey } = await resolveNonOffEmbeddingInput(
+          parsed,
+          { refuseCloudInLocalMode, keyFor },
+        );
+        const newOwnKey = key?.own ? key.apiKey : null;
+        const allowService = () => {
+          if (service) consent.choose(["embeddings"], service);
+        };
+        const updateOwnKey = async (slot: EmbeddingSlot) => {
+          await slotKeys.put(slot, newOwnKey);
+          allowService();
+        };
+        if (!wasOn) {
+          return slotKeys.replace(activeSlot, newOwnKey, {
+            release: () => {},
+            assign: () => {
+              allowService();
+              stored.turnedOn(targetStored);
+              inUseStored = targetStored;
+              const prev = inUse;
+              inUse = targetStored ? makeApiProvider(targetStored, activeSlot) : builtInModel;
+              error = null;
+              if (prev !== inUse) prev.release();
+              notifySwitch("reset");
+              announceAll();
             },
-          };
+            restore: () => {},
+          });
         }
-        try {
-          return { ok: true, dimensions: (await builtIn.embedQuery(TEST_TEXT)).length };
-        } catch (failure) {
-          return { ok: false, error: classifyProviderError(failure) };
+        const refreshError = () => (error !== null ? setError(null) : options.onChange());
+        if (building === null && sameStoredProvider(targetStored, inUseStored)) {
+          if (targetStored) await updateOwnKey(activeSlot);
+          return refreshError();
         }
-      }
-      const { choice } = parsed;
-      const service = embeddingServiceFor(choice.kind, choice.baseUrl);
-      refuseCloudInLocalMode(service);
-      const key = await keyFor(parsed);
-      if (!key && embeddingKeyRequired(choice.kind)) {
-        throw new InvalidInputError({
-          key: "error.provider.keyMissing",
-          values: { provider: embeddingProviderName(choice) },
+        if (
+          building !== null &&
+          sameStoredProvider(targetStored, buildingRecord?.provider ?? null)
+        ) {
+          if (targetStored) await updateOwnKey(buildSlot());
+          replacement.forget();
+          return refreshError();
+        }
+        if (
+          building !== null &&
+          sameStoredProvider(targetStored, inUseStored) &&
+          !buildingRecord?.inUseUnusable
+        ) {
+          if (explicitApiKey !== undefined) await slotKeys.put(activeSlot, explicitApiKey);
+          allowService();
+          return cancelSwitch();
+        }
+        const inUseUnusable = buildingRecord?.inUseUnusable === true;
+        const { reason } = buildingRecord ?? { reason: "provider-changed" };
+        await slotKeys.replace(buildSlot(), newOwnKey, {
+          release() {
+            if (!buildingRecord) return;
+            // Without a model in use to go back to, a restart builds the built-in one, which has no key.
+            if (inUseUnusable) {
+              stored.switchStarted({ id: randomUUID(), provider: null, reason, inUseUnusable });
+            } else stored.switchEnded(buildSlot());
+          },
+          assign() {
+            allowService();
+            beginSwitch(targetStored, "provider-changed", inUseUnusable);
+          },
+          restore() {
+            if (buildingRecord) stored.switchStarted(buildingRecord);
+          },
         });
-      }
-      try {
-        const { embedding } = await embed({
-          model: createModel({ ...choice, apiKey: key?.apiKey ?? null }),
-          value: TEST_TEXT,
-          maxRetries: 0,
-          abortSignal: AbortSignal.any([signal, AbortSignal.timeout(TEST_TIMEOUT_MS)]),
-          providerOptions: embeddingProviderOptions(choice.kind, "query"),
-        });
-        return { ok: true, dimensions: normalised(embedding).length };
-      } catch (failure) {
-        return { ok: false, error: classifyProviderError(failure) };
-      }
+      });
     },
 
-    /** Tries the provider again: Documents waiting for it carry on. Nothing while embeddings are off. */
+    test: (input: unknown) =>
+      testEmbeddingProviderInput(input, {
+        builtIn,
+        createModel,
+        signal,
+        refuseCloudInLocalMode,
+        // In turn, so a save never puts another provider's key in the slot in between.
+        keyFor: (parsed) => inOrder(() => keyFor(parsed)),
+      }),
+
     retry(): void {
       if (!enabled()) return;
-      if (current === builtInModel) {
+      replacement.forget();
+      if (primaryModel() === builtInModel) {
         builtIn.retry();
         return;
       }
       error = null;
       options.onChange();
-      notify(readyListeners);
+      notifyReady();
     },
 
-    /**
-     * Turns local mode on or off. On, a cloud provider goes back to the
-     * built-in model (its key is deleted) and Documents embed again. Returns
-     * whether the provider changed.
-     */
-    async setLocalOnly(enabled: unknown): Promise<boolean> {
-      if (typeof enabled !== "boolean") {
-        throw new InvalidInputError("“Keep everything on this computer” takes true or false.");
+    setLocalOnly(nextLocal: unknown): Promise<boolean> {
+      if (typeof nextLocal !== "boolean") {
+        return Promise.reject(
+          new InvalidInputError("“Keep everything on this computer” takes true or false."),
+        );
       }
-      settings.writeDeviceValue(LOCAL_ONLY_VALUE, enabled);
-      const provider = stored();
-      if (!enabled || !provider || !embeddingServiceFor(provider.kind, provider.baseUrl)) {
-        options.onChange();
-        return false;
-      }
-      settings.writeDeviceValue(PROVIDER_VALUE, null);
-      await secrets.delete(KEY_NAME);
-      switchTo(builtInModel, "local-mode");
-      return true;
+      return inOrder(async () => {
+        stored.setLocalOnly(nextLocal);
+        if (!nextLocal || !enabled()) {
+          options.onChange();
+          return false;
+        }
+        const inUseCloud = serviceOfStored(inUseStored) !== null;
+        const buildingCloud =
+          building !== null && serviceOfStored(buildingRecord?.provider ?? null) !== null;
+        if (!inUseCloud && !buildingCloud) {
+          options.onChange();
+          return false;
+        }
+        return retireToBuiltIn("local-mode", inUseCloud, buildingCloud, !inUseCloud);
+      });
     },
 
-    /**
-     * The User's last key with a company went: a model of that company's own API that has no key
-     * of its own goes back to the built-in model, so a key added later doesn't start sending on
-     * the old choice. Returns whether it went back.
-     */
-    async accountGone(kind: string): Promise<boolean> {
-      const provider = stored();
-      if (!enabled() || !provider || provider.kind !== kind || provider.baseUrl !== null) {
-        return false;
-      }
-      if ((await ownKey()) !== null || (await accountKeyOf(provider.kind)) !== null) return false;
-      settings.writeDeviceValue(PROVIDER_VALUE, null);
-      switchTo(builtInModel, "key-removed");
-      return true;
+    accountGone(kind: string): Promise<boolean> {
+      return inOrder(async () => {
+        if (!enabled()) return false;
+        const depends = async (c: StoredProvider | null, readOwn: () => Promise<string | null>) =>
+          c !== null &&
+          c.kind === kind &&
+          c.baseUrl === null &&
+          (await readOwn()) === null &&
+          (await accountKeyOf(c.kind)) === null;
+        const inUseGone = await depends(inUseStored, ownKey);
+        const buildingGone =
+          building !== null && (await depends(buildingRecord?.provider ?? null, buildingOwnKey));
+        if (!inUseGone && !buildingGone) return false;
+        return retireToBuiltIn("key-removed", inUseGone, buildingGone, inUseStored === null);
+      });
     },
 
-    /**
-     * A key typed for the embedding model before keys were one per company (#2835): "same" when
-     * it is the account's key too, "other" when it differs, null when there is none or no account.
-     */
     async olderKey(): Promise<"same" | "other" | null> {
-      const provider = stored();
-      const own = await ownKey();
-      if (!provider || own === null) return null;
-      const account = await accountKeyOf(provider.kind);
+      const chosen = buildingRecord ? buildingRecord.provider : inUseStored;
+      const own = buildingRecord ? await buildingOwnKey() : await ownKey();
+      if (!chosen || own === null) return null;
+      const account = await accountKeyOf(chosen.kind);
       if (account === null) return null;
       return account === own ? "same" : "other";
     },
 
-    /** Forgets the older key of the embedding's own: the account's key is used from now on. */
-    async forgetOlderKey(): Promise<void> {
-      await secrets.delete(KEY_NAME);
-      if (error !== null) setError(null);
-      options.onChange();
+    forgetOlderKey(): Promise<void> {
+      return inOrder(async () => {
+        await slotKeys.remove(buildingRecord ? buildSlot() : activeSlot);
+        replacement.forget();
+        if (error !== null) setError(null);
+        options.onChange();
+      });
     },
   };
 }

@@ -3,7 +3,10 @@ import { act, type ComponentType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { NoteAction, NoteQuestion } from "../../src/core/api";
-import { ANSWERS_WAIT_MS } from "../../src/renderer/src/components/noteAsk/answersWait";
+import {
+  ALLOW_REVEAL_WAIT_MS,
+  ANSWERS_WAIT_MS,
+} from "../../src/renderer/src/components/noteAsk/answersWait";
 import {
   bodyTextLines,
   floorPx,
@@ -669,11 +672,11 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
       });
       expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
 
-      // 2. Mark command as read via painted animation frames, then clear the 400 ms wait.
+      // 2. Mark command as read via painted animation frames, then clear the 500 ms reveal wait.
       await flushRaf();
       await flushRaf();
       await act(async () => {
-        vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+        vi.advanceTimersByTime(ALLOW_REVEAL_WAIT_MS);
       });
       expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
       expect(cardEl.hasAttribute("data-answers-wait")).toBe(false);
@@ -975,5 +978,203 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
     const shortPlan = planBodyLayout(body, 111, false, null, sentence, linesAtShort);
     expect(tallPlan.bodyMax).toBe(111);
     expect(shortPlan.bodyMax).toBe(111);
+  });
+
+  // protects=once tight room drops lasting controls and hands focus from Details to Deny, restoring room never yanks focus back off Deny onto Details (#1741, #3942); fails_when=OwnAsk keeps refocus pointing at Details after handing focus to Deny and steals focus back when Details remounts
+  test("keeps focus on Deny after tight room drops Details and room returns (#1741)", async () => {
+    const QuestionCard = (
+      await import("../../src/renderer/src/components/noteAsk/OwnAsk" as string)
+    ).QuestionCard as ComponentType<{
+      question: NoteQuestion;
+      agent: string;
+      mindId: string;
+      conversationId: string;
+    }>;
+
+    // linkedom does not implement focus()/activeElement tracking natively; wire a minimal tracker.
+    let activeEl: Element | null = document.body;
+    const origActive = Object.getOwnPropertyDescriptor(document, "activeElement");
+    const origFocus = window.HTMLElement.prototype.focus;
+    const origMatches = window.Element.prototype.matches;
+    const origScrollIntoView = window.Element.prototype.scrollIntoView;
+    window.Element.prototype.matches = function (this: Element, selector: string) {
+      if (selector === ":focus-visible") return false;
+      return origMatches.call(this, selector);
+    } as typeof origMatches;
+    Object.defineProperty(document, "activeElement", {
+      get: () => (activeEl?.isConnected ? activeEl : document.body),
+      configurable: true,
+    });
+    window.HTMLElement.prototype.focus = function (this: HTMLElement) {
+      const prev = activeEl;
+      if (prev === this) return;
+      activeEl = this;
+      if (prev && prev !== document.body) {
+        prev.dispatchEvent(new window.Event("blur", { bubbles: false }));
+        prev.dispatchEvent(new window.Event("focusout", { bubbles: true }));
+      }
+      this.dispatchEvent(new window.Event("focus", { bubbles: false }));
+      this.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+    };
+
+    try {
+      vi.spyOn(document, "createRange").mockImplementation(
+        () =>
+          ({
+            setStart() {},
+            setEnd() {},
+            getClientRects: () =>
+              [
+                { top: 100, bottom: 120, left: 0, right: 200, width: 200, height: 20 },
+              ] as unknown as DOMRectList,
+          }) as unknown as Range,
+      );
+      let scrolledIntoView: Element[] = [];
+      let scrollByCalls = 0;
+      window.Element.prototype.scrollIntoView = function (this: Element) {
+        scrolledIntoView.push(this);
+      };
+      container = document.createElement("div");
+      container.className = "own-ask-scroller";
+      container.scrollBy = () => {
+        scrollByCalls += 1;
+      };
+      document.body.append(container);
+      let roomTop = 40;
+      const roomBottom = 600;
+      container.getBoundingClientRect = () =>
+        ({
+          top: roomTop,
+          bottom: roomBottom,
+          left: 0,
+          right: 400,
+          width: 400,
+          height: roomBottom - roomTop,
+        }) as DOMRect;
+      Object.defineProperty(container, "clientHeight", {
+        get: () => roomBottom - roomTop,
+        configurable: true,
+      });
+
+      const action: NoteAction = {
+        kind: "command",
+        value: "python3 late_crossings.py --crossing 07:40 delays-2026.csv > late.md",
+        description: "Count the late 07:40 crossings and write them to late.md",
+        folder: "/workspace/harbour",
+      };
+      root = createRoot(container);
+      await act(() =>
+        root?.render(
+          createElement(QuestionCard, {
+            question: {
+              id: "ask-refocus-deny",
+              action,
+              answers: ["deny", "request", "suggested", "once"],
+              suggested: [
+                {
+                  kind: "rules",
+                  kept: "conversation",
+                  rules: [{ kind: "commands", start: "python3 late_crossings.py" }],
+                },
+                { kind: "mode", kept: "request", mode: "acceptEdits" },
+                { kind: "folders", kept: "request", folders: [""] },
+              ],
+              forRequest: [
+                { kind: "mode", kept: "request", mode: "acceptEdits" },
+                { kind: "folders", kept: "request", folders: [""] },
+              ],
+            },
+            agent: "Claude Code",
+            mindId: "mind",
+            conversationId: "conv-1",
+          }),
+        ),
+      );
+
+      const cardEl = container.querySelector<HTMLElement>('[data-testid="own-ask-card"]');
+      const bodyEl = container.querySelector<HTMLElement>(".own-ask-body");
+      const shownEl = container.querySelector<HTMLElement>(".own-ask-shown");
+      const actionsEl = container.querySelector<HTMLElement>(".own-ask-actions");
+      if (!cardEl || !bodyEl || !shownEl || !actionsEl) {
+        throw new Error("Command card elements missing");
+      }
+      Object.defineProperty(cardEl, "offsetHeight", { get: () => 220, configurable: true });
+      Object.defineProperty(cardEl, "clientHeight", { get: () => 218, configurable: true });
+      Object.defineProperty(bodyEl, "scrollHeight", { get: () => 140, configurable: true });
+      Object.defineProperty(bodyEl, "clientHeight", { get: () => 140, configurable: true });
+      Object.defineProperty(shownEl, "scrollHeight", { get: () => 60, configurable: true });
+      Object.defineProperty(shownEl, "clientHeight", { get: () => 60, configurable: true });
+      const rectOf = (h: number) =>
+        ({
+          top: roomBottom - h,
+          bottom: roomBottom,
+          left: 0,
+          right: 400,
+          width: 400,
+          height: h,
+        }) as DOMRect;
+      cardEl.getBoundingClientRect = () => rectOf(220);
+      bodyEl.getBoundingClientRect = () => rectOf(140);
+      actionsEl.getBoundingClientRect = () =>
+        ({
+          top: roomBottom - 80,
+          bottom: roomBottom,
+          left: 0,
+          right: 400,
+          width: 400,
+          height: 80,
+        }) as DOMRect;
+
+      const triggerResize = async () => {
+        await act(async () => {
+          for (const entry of resizeObservers) {
+            entry.callback([], {} as ResizeObserver);
+          }
+        });
+      };
+
+      await triggerResize();
+      const more = container.querySelector<HTMLButtonElement>(
+        '[data-testid="own-ask-covers-more"]',
+      );
+      const deny = container.querySelector<HTMLButtonElement>('[data-testid="own-ask-deny"]');
+      expect(more).not.toBeNull();
+      expect(deny).not.toBeNull();
+
+      await act(async () => {
+        more?.focus();
+      });
+      expect(document.activeElement).toBe(more);
+
+      // Shrink room so lasting controls (and Details) drop; focus hands off to Deny and brings it into view.
+      scrolledIntoView = [];
+      scrollByCalls = 0;
+      roomTop = 440;
+      await triggerResize();
+      expect(container.querySelector('[data-testid="own-ask-covers-more"]')).toBeNull();
+      expect(document.activeElement).toBe(deny);
+      expect(deny ? scrolledIntoView.includes(deny) : false).toBe(true);
+
+      // A further fit/layout pass while Deny holds focus keeps Deny in view instead of scrolling the card back to its top.
+      scrolledIntoView = [];
+      scrollByCalls = 0;
+      roomTop = 430;
+      await triggerResize();
+      expect(document.activeElement).toBe(deny);
+      expect(scrollByCalls).toBe(0);
+      expect(deny ? scrolledIntoView.includes(deny) : false).toBe(true);
+
+      // Restore room so Details remounts: focus must stay on Deny, not jump back to Details.
+      roomTop = 40;
+      await triggerResize();
+      expect(container.querySelector('[data-testid="own-ask-covers-more"]')).not.toBeNull();
+      expect(document.activeElement).toBe(deny);
+    } finally {
+      window.Element.prototype.scrollIntoView = origScrollIntoView;
+      window.Element.prototype.matches = origMatches;
+      window.HTMLElement.prototype.focus = origFocus;
+      if (origActive) Object.defineProperty(document, "activeElement", origActive);
+      else delete (document as { activeElement?: Element | null }).activeElement;
+    }
   });
 });

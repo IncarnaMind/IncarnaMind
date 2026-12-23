@@ -13,6 +13,9 @@
  * - The document being checked, its earlier versions, and copies of either:
  *   any Document with one of its content fingerprints, at any path, and any
  *   that holds nearly all of the text of one of them (./textCopies). Always.
+ * - A file the User checked before that holds at least a third of that text: an earlier draft would
+ *   say again what the new one got wrong. Unless the User counts it, as it may be a source too,
+ *   such as last quarter's report on the same template.
  *
  * Transcripts and saved web pages are sources and count. A file an outside agent handed over is
  * no source at all while it is Not cited (./sources): no search looks at it, an Answer's neither,
@@ -31,8 +34,10 @@ import type {
 } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
 import type { Database } from "../storage";
+import type { CheckedFiles } from "./checkedFiles";
 import { createEvidenceSnapshotCache } from "./evidenceCache";
 import { PASSAGE_PARAMETERS } from "./passages";
+import type { SearchedDocuments } from "./savedAgain";
 import type { WindowedPassage } from "./search";
 import type { EvidenceSearchToolOptions, Reranker, SearchToolParameters } from "./searchTool";
 import type { TextCopies, TextVersion } from "./textCopies";
@@ -83,6 +88,9 @@ export interface EvidenceSearch {
 export interface EvidenceDependencies {
   db: Database;
   textCopies: Pick<TextCopies, "holding" | "importedRead" | "rememberImported">;
+  checkedFiles: Pick<CheckedFiles, "sharing">;
+  /** Settles once the files saved again are read, or waited for long enough (./savedAgain). */
+  documentsCurrent(stop?: AbortSignal, within?: SearchedDocuments): Promise<void>;
   /** Settles once every Document's text is fingerprinted (`fillTextFingerprints`). */
   textFingerprinted(): Promise<void>;
   /**
@@ -252,8 +260,8 @@ export function createEvidence(deps: EvidenceDependencies) {
 
   return {
     /**
-     * Settles once `scope` can tell every copy of a checked file by its text. A check waits for
-     * it before taking its scope: Documents without a fingerprint (those an older version
+     * Settles once the files saved again are read (./savedAgain), and `scope` can tell every copy
+     * of a checked file by its text. A check waits for it before taking its scope: Documents without a fingerprint (those an older version
      * stored, one restored since) are fingerprinted one a turn, not all at once on this thread,
      * and the file a checked Note was imported from is read on a worker when no Document holds
      * its text (#2216). It also settles when `stop` aborts, so a stopped check ends at once;
@@ -261,9 +269,13 @@ export function createEvidence(deps: EvidenceDependencies) {
      * fingerprints' wait settles, which it never does after the core closes, so nothing here
      * reads the closed database.
      */
-    ready(stop?: AbortSignal, checked?: () => CheckedDocument): Promise<void> {
-      const filled = deps
-        .textFingerprinted()
+    ready(
+      stop?: AbortSignal,
+      checked?: () => CheckedDocument,
+      within?: SearchedDocuments,
+    ): Promise<void> {
+      const filled = Promise.resolve(deps.documentsCurrent(stop, within))
+        .then(() => deps.textFingerprinted())
         .then(() => Promise.all(checked ? importedReads(checked()) : []))
         .then(() => {});
       if (!stop) return filled;
@@ -290,11 +302,15 @@ export function createEvidence(deps: EvidenceDependencies) {
      * evidence, for the Mind being checked and the document being checked,
      * if any. The Mind is always left out of its own evidence (#335), so no
      * caller can forget it.
+     *
+     * `cited` are the Documents a watched sentence cites, left out with their copies: the watch
+     * looks for others that say otherwise.
      */
     scope(
       mindId: string | null,
       documentIds: readonly string[] | null,
       checked: CheckedDocument = {},
+      cited: readonly string[] = [],
     ): EvidenceScope {
       const excluded = new Map<string, EvidenceExclusion>();
       const snap = snapshot();
@@ -333,8 +349,8 @@ export function createEvidence(deps: EvidenceDependencies) {
         }
       }
 
-      const fingerprints = fingerprintsOf(checked);
-      const checkedIds = checked.documentIds ?? [];
+      const checkedIds = [...(checked.documentIds ?? []), ...cited];
+      const fingerprints = fingerprintsOf({ ...checked, documentIds: checkedIds });
       if (fingerprints.length > 0 || checkedIds.length > 0) {
         const scoped = among === null ? "" : `AND ${inList("d.id")}`;
         const scopeParams = among === null ? [] : [JSON.stringify(among)];
@@ -353,6 +369,12 @@ export function createEvidence(deps: EvidenceDependencies) {
           checked.contentHashes,
         );
         for (const id of sameText) excluded.set(id, "same-text");
+        const sharing = deps.checkedFiles.sharing(
+          () => checkedTexts(fingerprintsOf(checked), checked.documentIds ?? []),
+          (id) => inScope(id) && !excluded.has(id) && !snap.counted.has(id),
+          checked.contentHashes,
+        );
+        for (const id of sharing) excluded.set(id, "shared-text");
       }
 
       if (excluded.size === 0) {

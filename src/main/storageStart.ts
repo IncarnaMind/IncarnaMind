@@ -1,7 +1,7 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { DATABASE_FILE } from "../core";
 import type { Logger } from "../core/adapters";
+import { DATABASE_FILE } from "../core/core/types";
 import { heldByAnotherProcess, migrations } from "../core/storage";
 import type { MigrationMessage } from "./migrationWorker";
 import startMigrationWorker from "./migrationWorker?nodeWorker";
@@ -17,8 +17,7 @@ export interface MigrationThread {
 
 /**
  * The database is held by another process, and the worker already waited out SQLite's busy
- * timeout, or on Windows its retries for a mapped `-shm` (#2067): the start says so now rather
- * than waiting the same time again in the core.
+ * timeout: the start says so now rather than waiting the same time again in the core.
  */
 export class DatabaseHeldError extends Error {
   constructor(cause: Error) {
@@ -56,11 +55,7 @@ export function migrateOffThread(
     // of the event loop keeps that to a few writes of the instance file rather than one each.
     let reporting = false;
     const worker = start({ name: "incarnamind-migrations", workerData: { file } });
-    worker.on("message", (message) => {
-      if (message.kind === "log") {
-        log[message.level](message.event, message.fields);
-        return;
-      }
+    worker.on("message", () => {
       applied += 1;
       if (reporting) return;
       reporting = true;

@@ -17,6 +17,7 @@ import {
 } from "../../src/core/agents/access";
 import {
   CONVERSATION_ONE_TURN_MAX_SENTENCES,
+  CONVERSATION_WORKBOOK_PAGE_SENTENCES,
   conversationCheckPageCap,
   DEFAULT_CHECK_FIRST_DRAW,
   ONE_TURN_NOTE_MAX_SENTENCES,
@@ -280,6 +281,8 @@ async function setupConversationNote(
       return {
         supported: view.health.supported,
         notChecked: view.health.unexamined.length + view.health.unchecked.length,
+        stateNotChecked: view.state?.notChecked ?? 0,
+        wholeCheck: view.wholeCheck,
         cantCheck: view.state?.cantCheck ?? 0,
         marks: view.marks,
       };
@@ -362,9 +365,9 @@ describe("Note-conversation small first draw (#4036)", () => {
       activeConvFiles = convFiles;
     });
 
-    // Case 1: 200-sentence Note -> page 1 holds 3, page 2 holds 90, first marks land right when page 1 is reported, and every sentence ends marked.
-    // protects=Case 1 of #4036 (200-sentence Note conversation Check); fails_when=page 1 exceeds 3, page 2 stops short of 90, or marks wait until page 2
-    it("Case 1: hands 3 on page 1, 90 on page 2, lands page 1 marks immediately, and finishes all 200 sentences", async () => {
+    // Case 1: 200-sentence Note -> page 1 holds 3, later pages hold 10, first marks land right when page 1 is reported, and every sentence ends marked.
+    // protects=Case 1 of #4036 (200-sentence Note conversation Check); fails_when=page 1 exceeds 3, later pages exceed 10, or marks wait until page 2
+    it("Case 1: hands 3 on page 1, 10 on later pages, lands page 1 marks immediately, and finishes all 200 sentences", async () => {
       const page1Reported = gate();
       const resumePage2 = gate();
       const pageSizes: number[] = [];
@@ -415,7 +418,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         const end = await ctx.ended(1, 60_000);
         expect(run.failure()).toBeNull();
         expect(end?.state).toBe("landed");
-        expect(pageSizes).toEqual([3, 90, 90, 17]);
+        expect(pageSizes).toEqual([3, ...Array(19).fill(10), 7]);
 
         const final = await ctx.counts();
         expect(final.supported).toBe(200);
@@ -1072,7 +1075,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         const end = await ctx.ended(1);
         expect(run.failure()).toBeNull();
         expect(end?.state).toBe("landed");
-        expect(pageSizes).toEqual([3, 17]);
+        expect(pageSizes).toEqual([3, 10, 7]);
 
         const final = await ctx.counts();
         expect(final.supported).toBe(20);
@@ -1082,23 +1085,28 @@ describe("Note-conversation small first draw (#4036)", () => {
       }
     }, 60_000);
 
-    // Ruling 1 & 2: a question turn about sentence 40 of a 40-sentence Note gets up to 90 (so sentence 40 is on page 1) and lands only 1 mark.
-    // protects=non-check question turns keep main's 90-sentence page cap so asking about sentence 40 finds it on page 1 without marking unrelated sentences (#4036); fails_when=question turn gets capped at 3
-    it("hands up to 90 on a question turn about sentence 40 of a 40-sentence Note and lands one mark", async () => {
+    // Ruling 2: a question turn about sentence 40 of a 40-sentence Note passes `only` with sentence 40's text, reaches it at once, and lands only 1 mark.
+    // protects=question turn about sentence 40 uses only to reach sentence 40 on page 1 without marking unrelated sentences (#4036); fails_when=sentence 40 is not returned alone or unrelated sentences are marked
+    it("hands just sentence 40 on a question turn with only and lands one mark", async () => {
       let page1Count = 0;
       let foundForty = false;
+      let handedAfter: number | undefined;
 
       const run = makeRunner(async (agent, request) => {
         const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
         const cites = new Map<string, CiteValue>();
         const first = structured<DrawnTaskResult>(
-          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId, only: [sentenceEn(40)] },
+          }),
         );
         page1Count = first.sentences.length;
         const target = first.sentences.find((s) => s.text === sentenceEn(40));
         foundForty = target !== undefined;
         if (target) {
-          await reportSupported(agent, mindId, first.task, [target], cites);
+          const reported = await reportSupported(agent, mindId, first.task, [target], cites);
+          handedAfter = reported.sentences?.length;
         }
         return { kind: "finished", reply: "Yes, crossing 40 carried 10,040 passengers." };
       });
@@ -1113,11 +1121,13 @@ describe("Note-conversation small first draw (#4036)", () => {
         const end = await ctx.ended(1);
         expect(run.failure()).toBeNull();
         expect(end?.state).toBe("landed");
-        expect(page1Count).toBe(40);
+        expect(page1Count).toBe(1);
         expect(foundForty).toBe(true);
+        expect(handedAfter).toBeUndefined();
         const final = await ctx.counts();
         expect(final.supported).toBe(1);
-        expect(final.notChecked).toBe(39);
+        expect(final.stateNotChecked).toBe(39);
+        expect(final.wholeCheck).toBe(false);
       } finally {
         ctx.cleanup();
       }
@@ -1257,7 +1267,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
         expect((await ctx.ended(2, 60_000))?.state).toBe("landed");
         expect(run.failure()).toBeNull();
-        expect(turn2Pages).toEqual([3, 90, 24]);
+        expect(turn2Pages).toEqual([3, ...Array(11).fill(10), 4]);
         const final = await ctx.counts();
         expect(final.supported).toBe(120);
         expect(final.notChecked).toBe(0);
@@ -1316,7 +1326,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
         expect((await ctx.ended(2))?.state).toBe("landed");
         expect(run.failure()).toBeNull();
-        expect(turn2Pages).toEqual([3, 14]);
+        expect(turn2Pages).toEqual([3, 10, 4]);
         const final = await ctx.counts();
         expect(final.supported).toBe(20);
         expect(final.notChecked).toBe(0);
@@ -1352,7 +1362,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         if (convTurn === 1) {
           expect(first.sentences).toHaveLength(3);
           const after1 = await reportSupported(agent, mindId, first.task, first.sentences, cites);
-          expect(after1.sentences).toHaveLength(90);
+          expect(after1.sentences).toHaveLength(10);
           await reportSupported(agent, mindId, after1.task ?? "", after1.sentences ?? [], cites);
           after93.reached();
           await new Promise<void>((resolve) => {
@@ -1387,7 +1397,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         await after93.at;
         await ctx.core.stopInNote(convOf(start));
         expect((await ctx.ended(1, 60_000))?.state).toBe("stopped");
-        expect((await ctx.counts()).supported).toBe(93);
+        expect((await ctx.counts()).supported).toBe(13);
 
         const beforeButton = ctx.checkEnds.length;
         const btn = await ctx.core.checkWithOwnAi(ctx.mindId);
@@ -1407,7 +1417,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
         expect((await ctx.ended(2, 60_000))?.state).toBe("landed");
         expect(run.failure()).toBeNull();
-        expect(turn2Pages).toEqual([3, 17]);
+        expect(turn2Pages).toEqual([3, 10, 7]);
         const final = await ctx.counts();
         expect(final.supported).toBe(220);
         expect(final.notChecked).toBe(0);
@@ -1460,8 +1470,8 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
         expect((await ctx.ended(1, 60_000))?.state).toBe("landed");
         expect(turn1Page1).toBe(3);
-        expect(turn1Page2).toBe(90);
-        expect((await ctx.counts()).supported).toBe(93);
+        expect(turn1Page2).toBe(10);
+        expect((await ctx.counts()).supported).toBe(13);
 
         await ctx.core.askInNote({
           mindId: ctx.mindId,
@@ -1471,7 +1481,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
         expect((await ctx.ended(2, 60_000))?.state).toBe("landed");
         expect(run.failure()).toBeNull();
-        expect(turn2Pages).toEqual([3, 90, 14]);
+        expect(turn2Pages).toEqual([3, ...Array(18).fill(10), 4]);
         const final = await ctx.counts();
         expect(final.supported).toBe(200);
         expect(final.notChecked).toBe(0);
@@ -1524,8 +1534,8 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
         expect((await ctx.ended(1, 60_000))?.state).toBe("landed");
         expect(turn1Page1).toBe(3);
-        expect(turn1Page2).toBe(90);
-        expect((await ctx.counts()).supported).toBe(93);
+        expect(turn1Page2).toBe(10);
+        expect((await ctx.counts()).supported).toBe(13);
 
         await ctx.core.askInNote({
           mindId: ctx.mindId,
@@ -1534,7 +1544,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
         expect((await ctx.ended(2, 60_000))?.state).toBe("landed");
         expect(run.failure()).toBeNull();
-        expect(turn2Pages).toEqual([90, 17]);
+        expect(turn2Pages).toEqual([3, ...Array(18).fill(10), 4]);
         const final = await ctx.counts();
         expect(final.supported).toBe(200);
         expect(final.notChecked).toBe(0);
@@ -1566,9 +1576,12 @@ describe("Note-conversation small first draw (#4036)", () => {
           return { kind: "finished", reply: "Checked first 3." };
         }
         if (turn === 2) {
-          // Question turn after partial Check: page 1 holds all 37 remaining sentences including sentence 40.
+          // Question turn after partial Check: `only` reaches sentence 40 alone without marking the rest.
           const drawn = structured<DrawnTaskResult>(
-            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId, only: [sentenceEn(40)] },
+            }),
           );
           partialQuestionCount = drawn.sentences.length;
           const forty = drawn.sentences.find((s) => s.text === sentenceEn(40));
@@ -1590,9 +1603,12 @@ describe("Note-conversation small first draw (#4036)", () => {
           }
           return { kind: "finished", reply: "Finished full Check." };
         }
-        // Question turn after finished Check (using again: true to re-inspect sentence 40 among all 40).
+        // Question turn after finished Check: `only` re-checks sentence 40 alone regardless of prior mark.
         const drawn = structured<DrawnTaskResult>(
-          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again: true } }),
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId, only: [sentenceEn(40)] },
+          }),
         );
         finishedQuestionCount = drawn.sentences.length;
         const forty = drawn.sentences.find((s) => s.text === sentenceEn(40));
@@ -1618,7 +1634,7 @@ describe("Note-conversation small first draw (#4036)", () => {
           words: "Is the passenger figure for crossing 40 right?",
         });
         expect((await ctx.ended(2))?.state).toBe("landed");
-        expect(partialQuestionCount).toBe(37);
+        expect(partialQuestionCount).toBe(1);
         expect(partialFoundForty).toBe(true);
         expect((await ctx.counts()).supported).toBe(4);
 
@@ -1638,7 +1654,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         });
         expect((await ctx.ended(4))?.state).toBe("landed");
         expect(run.failure()).toBeNull();
-        expect(finishedQuestionCount).toBe(40);
+        expect(finishedQuestionCount).toBe(1);
         expect(finishedFoundForty).toBe(true);
         expect((await ctx.counts()).supported).toBe(40);
       } finally {
@@ -1692,9 +1708,9 @@ describe("Note-conversation small first draw (#4036)", () => {
         const end = await ctx.ended(1, 60_000);
         expect(run.failure()).toBeNull();
         expect(end?.state).toBe("landed");
-        expect(heldNumbers).toHaveLength(90);
+        expect(heldNumbers).toHaveLength(10);
         expect(heldNumbers[0]).toBe(4);
-        expect(heldNumbers.at(-1)).toBe(93);
+        expect(heldNumbers.at(-1)).toBe(13);
         expect(recoveredNumbers).toEqual(heldNumbers);
         expect(recoveredTexts).toEqual(heldTexts);
         const final = await ctx.counts();
@@ -1923,7 +1939,10 @@ describe("Note-conversation small first draw (#4036)", () => {
     // protects=a plain fallback on one handed conversation Check page does not disable Passages on subsequent pages (#4036); fails_when=page 3 arrives without Passages after page 2 fell back to plain
     it("tries Passages again on page 3 after page 2 falls back to plain when Passages do not fit", async () => {
       const page1Lines = Array.from({ length: 3 }, (_, i) => sentenceEn(i + 1));
-      const page2Lines = Array.from({ length: 90 }, (_, i) => sentenceEn(i + 4));
+      const page2Lines = Array.from(
+        { length: 10 },
+        (_, i) => `Maritime corridor ${i + 1} moved ${20_000 + i} containers in 2025.`,
+      );
       const page3Lines = [
         "Solar roof inverters delivered 420 megawatt-hours during September.",
         "Geothermal loop pumps operated 6,840 hours across the northern plant.",
@@ -1958,7 +1977,7 @@ describe("Note-conversation small first draw (#4036)", () => {
           task = next.task ?? "";
           sentences = next.sentences ?? [];
         }
-        return { kind: "finished", reply: "Checked all 95 sentences." };
+        return { kind: "finished", reply: "Checked all 15 sentences." };
       });
 
       const ctx = await setupConversationNote(run.adapter, {
@@ -1967,15 +1986,26 @@ describe("Note-conversation small first draw (#4036)", () => {
       });
       try {
         const sources = await createSourceFolder();
-        const [solarDoc] = await addAndProcess(ctx.core, [
-          await writeSourceFile(
-            sources,
-            "Solar-Plant.md",
-            `# Solar Plant\n\n${page3Lines.join("\n\n")}\n`,
+        // Give each page-2 sentence its own large distinct Document so 10 sentences + Passages
+        // exceed 32,000 bytes and fall back to plain, while page 3's 2 sentences carry Passages.
+        const corridorFiles = await Promise.all(
+          page2Lines.map((line, i) =>
+            writeSourceFile(
+              sources,
+              `Corridor-${i + 1}.md`,
+              `# Corridor ${i + 1}\n\n${line} ${`Registry note ${i + 1} records audited berth volumes. `.repeat(60)}\n`,
+            ),
           ),
-        ]);
+        );
+        const solarFile = await writeSourceFile(
+          sources,
+          "Solar-Plant.md",
+          `# Solar Plant\n\n${page3Lines.join("\n\n")}\n`,
+        );
+        const addedDocs = await addAndProcess(ctx.core, [...corridorFiles, solarFile]);
+        const solarDoc = addedDocs.at(-1);
         if (!solarDoc) throw new Error("Missing solarDoc");
-        await ctx.core.assignDocumentGroup(solarDoc.id, ctx.folderId);
+        for (const doc of addedDocs) await ctx.core.assignDocumentGroup(doc.id, ctx.folderId);
 
         await ctx.core.askInNote({
           mindId: ctx.mindId,
@@ -1986,7 +2016,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         const end = await ctx.ended(1, 90_000);
         expect(run.failure()).toBeNull();
         expect(end?.state).toBe("landed");
-        expect(seenPages.map((p) => p.sentences)).toEqual([3, 90, 2]);
+        expect(seenPages.map((p) => p.sentences)).toEqual([3, 10, 2]);
         expect(seenPages[0]?.passages ?? 0).toBeGreaterThan(0);
         expect(seenPages[1]?.passages).toBeUndefined();
         expect(seenPages[1]?.how).not.toContain("from this task's `passages`");
@@ -1994,7 +2024,7 @@ describe("Note-conversation small first draw (#4036)", () => {
         expect(seenPages[2]?.how).toContain("from this task's `passages`");
         expect(page3Passages.some((p) => p.documentId === solarDoc.id)).toBe(true);
         const final = await ctx.counts();
-        expect(final.supported).toBe(95);
+        expect(final.supported).toBe(15);
         expect(final.notChecked).toBe(0);
       } finally {
         ctx.cleanup();
@@ -2441,7 +2471,7 @@ describe("Note-conversation small first draw (#4036)", () => {
       expect(case95.seenCells).toHaveLength(99);
       const nonEmpty95 = case95.pages.filter((p) => p.cells.length > 0);
       expect(nonEmpty95[0]?.cells.length).toBeGreaterThan(3);
-      expect(nonEmpty95[0]?.cells.length).toBeLessThanOrEqual(CONVERSATION_CHECK_PAGE_SENTENCES);
+      expect(nonEmpty95[0]?.cells.length).toBeLessThanOrEqual(CONVERSATION_WORKBOOK_PAGE_SENTENCES);
       expect(nonEmpty95.reduce((sum, p) => sum + p.cells.length, 0)).toBe(99);
 
       // Case 5d: two long rows in a line (50 + 50 + 50) stay whole across pages, zero split rows.

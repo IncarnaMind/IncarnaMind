@@ -59,6 +59,8 @@ export interface TurnRunRecord {
 export interface SentMeta {
   /** The Note it was asked from, when not the run's own. */
   mindId?: string;
+  caret?: string;
+  caretBlockId?: string;
   scope?: SearchScope;
   fixAsk?: true;
   fix?: NoteFixRequest;
@@ -82,8 +84,6 @@ export interface Live {
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
   unsent(): boolean;
-  /** Updates a settled reply's cached `checkDoc` while the conversation's run is still live. */
-  checkDocSaved(turnId: string, bytes: Uint8Array): void;
   /** Finalized steps, active duration, and reading coverage for the active turn if the run throws. */
   runRecord(): TurnRunRecord | undefined;
   /** Landed Note changes for the active turn, carried when `converse()` throws unexpectedly. */
@@ -146,6 +146,7 @@ export interface PreflightStart {
   turnRequest: string;
   quote: string;
   caret: string;
+  caretBlockId?: string;
   selection: SelectedInBlock[] | null;
   scope: SearchScope | undefined;
   fixAsk: boolean;
@@ -167,6 +168,7 @@ export interface ConverseTurn {
   request: string;
   quote: string;
   caret: string;
+  caretBlockId?: string;
   selection: SelectedInBlock[] | null;
   model: string | undefined;
   scope?: SearchScope;

@@ -668,7 +668,7 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   const tick = dialog.getByTestId("word-import-add-original");
   await expect(tick).toBeChecked();
   await expect(tick.locator("xpath=..")).toHaveText(
-    "Also add the original to the Library, so Answers can cite it",
+    "Also add the original to the Library, so checks and your AI can cite it",
   );
   await expect(dialog.getByTestId("word-import-new-version")).toHaveCount(0);
   await screenshot(dialog, "word-import-original");
@@ -701,7 +701,7 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   const chip = window.getByTestId("mind-editor").getByTestId("citation-chip").last();
   await expect(chip).toHaveAttribute(
     "aria-label",
-    "Citation 1: Supply agreement, § Clause 9 Limitation of liability. Quote found in § Clause 9 Limitation of liability",
+    "Citation 1: Supply agreement, Clause 9 Limitation of liability. Quote found in Clause 9 Limitation of liability",
   );
   await pointAndClick(window, chip);
   const card = window.getByTestId("citation-card");
@@ -715,7 +715,7 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
     "total liability is capped",
   );
   await expect(viewer.getByTestId("viewer-quote-mark-label")).toHaveText(
-    "§ Clause 9 Limitation of liability",
+    "Clause 9 Limitation of liability",
   );
   await motionSettled(window);
   await screenshot(window, "word-original-cited");
@@ -767,7 +767,7 @@ test("an original the Library can't take is said at the top of the page, and Add
 
   const problem = window.getByTestId("mind-word-not-added");
   await expect(problem).toHaveText(
-    "“Supply agreement.docx” couldn’t be added to the Library, so Answers can’t cite it. · Add to Library",
+    "“Supply agreement.docx” couldn’t be added to the Library, so checks and your AI can’t cite it. · Add to Library",
   );
   await motionSettled(window);
   await screenshot(window.getByTestId("mind-pane"), "word-original-not-added");
@@ -932,6 +932,11 @@ test("the User's own comments in someone else's Word file are off in Export opti
   ).toHaveCount(1);
 
   // Export options: in someone else's file they are off, behind "Include my comments", and on once asked.
+  // Their file has no clean copy to offer: it goes back with its changes showing (#5017).
+  await pointAndClick(window, window.getByTestId("export-mind"));
+  await expect(window.getByTestId("export-as-docx")).toBeVisible();
+  await expect(window.getByTestId("export-as-clean")).toHaveCount(0);
+  await window.keyboard.press("Escape");
   await openExportOptions(window);
   const sheet = window.getByTestId("export-dialog");
   const include = sheet.getByTestId("export-include-my-comments");

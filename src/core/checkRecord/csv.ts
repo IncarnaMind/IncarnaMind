@@ -1,5 +1,4 @@
 import type { MessageKey } from "../../shared/i18n";
-import { unreadRecordLines } from "../../shared/unreadFiles";
 import { CSV_BYTE_ORDER_MARK, csvRow as row } from "../csv";
 import type { Language } from "../language";
 import type { CheckRecord } from "./index";
@@ -11,13 +10,14 @@ import {
   partCheckerOf,
   personCheck,
   recordCiteResultLabel,
-  resultKey,
+  resultText,
   shownSays,
   type Translator,
   translatorFor,
 } from "./labels";
 import type { RecordCiteItem, RecordDocument, RecordItem, SentencePartItem } from "./read";
 import { type RecordCiteTranslator, recordCiteTranslatorFor } from "./strings";
+import { unreadRows } from "./unread";
 
 const COLUMNS: readonly MessageKey[] = [
   "checkRecord.column.kind",
@@ -41,7 +41,7 @@ const COLUMNS: readonly MessageKey[] = [
 function counts(items: readonly RecordItem[], t: Translator): string {
   const byResult = new Map<string, number>();
   for (const item of items) {
-    const label = t(resultKey(item));
+    const label = resultText(item, t);
     byResult.set(label, (byResult.get(label) ?? 0) + 1);
   }
   return [...byResult].map(([label, number]) => `${label} ${number}`).join("; ");
@@ -73,13 +73,16 @@ function checkerCells(item: RecordItem, t: Translator): (string | null)[] {
   ];
 }
 
+const versionsOf = ({ sha256, sha256Now }: RecordDocument, t: Translator) =>
+  sha256Now ? `${sha256}; ${t("checkRecord.readsTheSame")} ${sha256Now}` : sha256;
+
 function evidenceCells(evidence: RecordDocument | null, t: Translator): (string | number | null)[] {
   if (!evidence) return [null, null, null, null, null, null];
   return [
     evidence.name,
     evidence.deleted ? t("checkRecord.documentDeleted") : evidence.file,
     evidence.size,
-    evidence.sha256,
+    versionsOf(evidence, t),
     evidence.location,
     evidence.quote,
   ];
@@ -143,7 +146,7 @@ function itemRows(
   t: Translator,
 ): (string | number | null)[][] {
   const kind = t(KIND_LABELS[item.kind]);
-  const result = t(resultKey(item));
+  const result = resultText(item, t);
   const origin = item.origin ? t(ORIGIN_LABELS[item.origin]) : null;
   const rows: (string | number | null)[][] = [
     [
@@ -152,7 +155,8 @@ function itemRows(
       result,
       origin,
       ...evidenceCells(item.evidence, t),
-      shownSays(item),
+      [item.kind === "sentence" ? item.gap : null, shownSays(item)].filter(Boolean).join("\n") ||
+        null,
       ...checkerCells(item, t),
       item.kind === "citation" ? personCheck(item.signOff, (at) => at, t) : null,
       sentenceNumber,
@@ -210,7 +214,7 @@ function recordCiteRow(
     evidence?.name ?? null,
     evidence?.deleted ? t("checkRecord.documentDeleted") : (evidence?.file ?? null),
     evidence?.size ?? null,
-    evidence?.sha256 ?? null,
+    evidence ? versionsOf(evidence, t) : null,
     evidence?.location ?? null,
     evidence?.quote ?? null,
     item.covered,
@@ -244,14 +248,7 @@ export function renderCsv(record: CheckRecord): string {
       t(record.localMode ? "checkRecord.summary.on" : "checkRecord.summary.off"),
     ],
     [t("checkRecord.summary.models"), record.models.join("; ") || none],
-    ...(record.unread.length + (record.unreadUnnamed ?? 0) === 0
-      ? []
-      : [
-          [
-            t("unread.heading"),
-            unreadRecordLines(record.unread, t, record.unreadUnnamed ?? 0).join("; "),
-          ],
-        ]),
+    ...unreadRows(record, t).map(([label, values]) => [label, values.join("; ")]),
     [t("checkRecord.summary.sentences"), counts(record.sentences, t) || none],
     [t("checkRecord.summary.citations"), counts(record.citations, t) || none],
     ...(record.recordCites.length === 0

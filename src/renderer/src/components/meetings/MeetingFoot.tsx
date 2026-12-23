@@ -4,13 +4,15 @@ import type { Meeting } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { useConnectedAgentsRead, useNoteAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { shortcutLabel } from "../../commands/keymap";
+import { core } from "../../core";
 import { useT } from "../../i18n";
 import { currentTabOf } from "../../layoutSlice";
-import { setTemplateProblem, useTemplateProblem } from "../../meetingNotesAsked";
+import { setTemplateProblem, useNotesAgentId, useTemplateProblem } from "../../meetingNotesAsked";
 import { foldSheet, setSheet, useSheet, useSheetOpen } from "../../meetingSheet";
 import { isLive, isWaitingForPermission, useMeetingOf, useMeetings } from "../../meetings";
 import { focusTaken, showMeetingNoteView, useMeetingViewFocus } from "../../meetingViews";
 import { isGoing, useActiveConversation } from "../../ownAiInNote";
+import { useNoteReadSinceStop } from "../../ownAiPanel";
 import { useRequests } from "../../requests";
 import { useAppStore, type ViewerTarget } from "../../store";
 import { openTranscriptBeside } from "../../transcripts";
@@ -43,6 +45,7 @@ import { TipPopover } from "../TipPopover";
 import { TranscriptLines } from "../TranscriptLines";
 import { useTabPlace } from "../tabs/tabItems";
 import { buttonStyle } from "../ui";
+import { useFocusKept } from "../useFocusKept";
 import { useTip } from "../useTip";
 import { CaptureLine } from "./CaptureLine";
 import { LevelBars, levelName } from "./LevelBars";
@@ -106,7 +109,10 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const t = useT();
   const tabId = useTabPlace()?.tabId ?? "";
   const open = useSheetOpen(tabId, mindId);
-  const refocus = useSheet((state) => state.refocus[tabId] ?? 0);
+  const stack = useRef<HTMLDivElement>(null);
+  const [handed, setHanded] = useState(0);
+  const refocus = useSheet((state) => state.refocus[tabId] ?? 0) + handed;
+  useFocusKept(stack, () => setHanded((count) => count + 1));
   const live = isLive(meeting);
   const paused = meeting.status === "paused";
   const waiting = isWaitingForPermission(meeting);
@@ -115,7 +121,8 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const micProblem = live ? MICROPHONE_PROBLEMS[meeting.sources.microphone] : undefined;
   const micWaiting = live && meeting.sources.microphone === "late";
   useAudioQuestionInSheet(meeting, tabId, open);
-  const writable = !live && meeting.fill?.state === "own-ai";
+  const readNow = useNoteReadSinceStop(meeting);
+  const writable = !live && (meeting.fill?.state === "own-ai" || readNow);
   const notesAsked = useNotesAsked(meeting, writable);
   const { ask: activeAsk } = useActiveConversation(mindId);
   const conversationBusy = isGoing(activeAsk);
@@ -154,16 +161,23 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   }, [meeting.id, templateProblem, templateFillProblemActive]);
   const skills = useAppStore((state) => state.skills);
   const openAiSettings = useAppStore((state) => state.openSettings);
-  const notesAgentId = meeting.fill?.agentId ?? null;
+  const notesAgentId = useNotesAgentId(meeting);
+  const [starting, setStarting] = useState(false);
   const writeNotes = () => {
-    if (conversationBusy) return;
+    if (conversationBusy || starting) return;
     setSheet(tabId, mindId, false);
-    writeMeetingNotes(meeting, meetingWriteNotesRequest(meeting, skills, t), notesAgentId)
+    setStarting(true);
+    const routed = readNow ? core.fillMeetingNotes(meeting.id) : Promise.resolve();
+    routed
+      .finally(() => setStarting(false))
+      .then(() =>
+        writeMeetingNotes(meeting, meetingWriteNotesRequest(meeting, skills, t), notesAgentId),
+      )
       .then((went) => setUnsent(!went))
       .catch(useAppStore.getState().reportError);
   };
   return (
-    <div data-beside-conversation="" className="meeting-foot-stack">
+    <div ref={stack} data-beside-conversation="" className="meeting-foot-stack">
       <div className="meeting-foot-over">
         {live && !open && (
           <div className="meeting-foot-card">
@@ -281,7 +295,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
         <button
           type="button"
           data-testid="meeting-write-notes"
-          disabled={conversationBusy}
+          disabled={conversationBusy || starting}
           onClick={writeNotes}
           className={buttonStyle("primary")}
         >
@@ -468,6 +482,7 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
     meeting === undefined ? undefined : state.resumeProblems[meeting.id],
   );
   const sheet = useRef<HTMLElement>(null);
+  useFocusKept(sheet, () => sheet.current?.focus());
   const [added, setAdded] = useState<MessageKey | null>(null);
   const [review, setReview] = useState<SpeakerReviewOpener | null>(null);
   const [sheetActions, setSheetActions] = useState<SheetTranscriptActions | null>(null);

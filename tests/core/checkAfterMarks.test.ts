@@ -39,7 +39,11 @@ import { extractXlsx } from "../../src/core/documents/formats/xlsx";
 import { createVersionRetention, retainedVersionProblem } from "../../src/core/documents/retention";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
-import { cardStageOf, rowShownAt } from "../../src/renderer/src/editor/checkCardStage";
+import {
+  cardHeadWords,
+  cardStageOf,
+  rowShownAt,
+} from "../../src/renderer/src/editor/checkCardStage";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noteStateOf } from "../../src/renderer/src/noteState";
@@ -1706,7 +1710,17 @@ describe("Check integrity after marks (#3961)", () => {
       health,
       problem: false,
     });
-    expect(stage).toEqual({ kind: "not-checked", sentences: 1, inRow: true });
+    expect(stage).toEqual({
+      kind: "partly-checked",
+      at: health.checkedAt,
+      edited: 0,
+      sentences: 1,
+    });
+    if (stage === null) throw new Error("No stage.");
+    expect(cardHeadWords(stage, (key) => translate("en", key), "en").words).toBe("Partly checked");
+    expect(cardHeadWords(stage, (key) => translate("zh-CN", key), "zh-CN").words).toBe(
+      "部分已核对",
+    );
     expect(rowShownAt(stage, "toCheck")).toBe(true);
   });
 

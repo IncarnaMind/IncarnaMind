@@ -51,13 +51,13 @@ describe("the reference list takes only the room a page's sentences leave (#4244
   // protects=a sentence that fills most of a page still goes, with as many entries as fit beside it, and the rest are asked on later pages: the check lands as it does with no list; fails_when=the page waits for ever, the check fails or marks nothing, or an entry is neither asked nor checked
   test("on the Check, a sentence that fills most of a page goes with what entries fit", async () => {
     const paragraphs = [FILLS, ...BERTHS, "# References", ...ENTRIES];
-    const run = await checkFile(paragraphs);
+    const run = await checkFile(paragraphs, reader, { program: "codex" });
     expect(run.end).toMatchObject({ outcome: "landed", problem: null });
     expect(run.drawn).toContain(FILLS);
     expect([...run.asked].sort()).toEqual([...ENTRIES].sort());
     expect(run.checked).toEqual([FILLS, ...BERTHS]);
     expect(run.leftOut).toBe(ENTRIES.length);
-    const alone = await checkFile([FILLS, ...BERTHS, "# References"]);
+    const alone = await checkFile([FILLS, ...BERTHS, "# References"], reader, { program: "codex" });
     expect(run.runs).toBe(alone.runs);
   }, 120_000);
 
@@ -88,12 +88,14 @@ describe("the reference list takes only the room a page's sentences leave (#4244
   // protects=a draw of sentences too long for any page claims no entry, so the list is asked on the next page that goes out; fails_when=the entries are held by the draw that never went out and are neither asked nor checked
   test("on the Check, sentences too long for a page leave the list to the next page", async () => {
     const paragraphs = [...TOO_LONG, ...PROSE, "# References", ...LIST];
-    const run = await checkFile(paragraphs);
+    const run = await checkFile(paragraphs, reader, { program: "codex" });
     expect(run.end).toMatchObject({ outcome: "landed" });
     expect(run.asked).toEqual(LIST);
     expect(run.checked).toEqual(PROSE);
     expect(run.leftOut).toBe(3);
-    const alone = await checkFile([...TOO_LONG, ...PROSE, "# References"]);
+    const alone = await checkFile([...TOO_LONG, ...PROSE, "# References"], reader, {
+      program: "codex",
+    });
     expect(run.runs).toBe(alone.runs);
   }, 120_000);
 

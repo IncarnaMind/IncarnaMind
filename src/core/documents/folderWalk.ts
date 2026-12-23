@@ -1,0 +1,170 @@
+import type { Stats } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
+import { slots } from "../runs/stop";
+import {
+  errorCodeOf,
+  type FoundFile,
+  iCloudStubTarget,
+  isDataless,
+  isGone,
+  isInside,
+  isOnlineOnly,
+  kindOf,
+  type OnlineOnlyCheck,
+  relativePath,
+  UNREAD_FORMATS,
+} from "./files";
+
+/** Whether `folder` is an Obsidian vault: it holds a folder named .obsidian, never a link to one. */
+const isVault = (folder: string): Promise<boolean> =>
+  lstat(join(folder, ".obsidian")).then(
+    (info) => info.isDirectory(),
+    () => false,
+  );
+
+/** The nearest vault at or above `start` in the folder `root`, as `FoundFile.vaultRoot`. */
+export async function vaultRootAbove(root: string, start: string): Promise<string | null> {
+  for (let folder = start; isInside(root, folder); folder = dirname(folder)) {
+    if (await isVault(folder)) return relativePath(root, folder);
+    if (folder === root) break;
+  }
+  return null;
+}
+
+export interface WalkOptions {
+  /** The Linked folder `start` is in: ignore rules apply to paths relative to it. */
+  root: string;
+  ignore: (relative: string) => boolean;
+  /** Absolute paths to leave out whole, never walked into (#3566). */
+  skip?: (path: string) => boolean;
+  onlineOnly: OnlineOnlyCheck;
+}
+
+/** What `walk` found: supported files, files of formats not read, and the folders it went through. */
+export interface WalkResult {
+  files: FoundFile[];
+  /** Files in a format IncarnaMind doesn't read (`UNREAD_FORMATS`): their absolute paths. */
+  unsupported: string[];
+  /** Absolute paths of the folders walked, `start` included if it is one. */
+  folders: string[];
+  /** Subfolders whose `readdir` failed for a reason other than being gone (e.g. `EACCES`) (#4407). */
+  unreadableDirs: { path: string; code: string }[];
+}
+
+const nothingFound = (): WalkResult => ({
+  files: [],
+  unsupported: [],
+  folders: [],
+  unreadableDirs: [],
+});
+
+/**
+ * One by one, each file would wait for its own turn behind the reading of Documents: counting a
+ * folder took as long as reading what was queued (#1741). The limit is for the whole walk, so a
+ * wide tree doesn't fill the queue that reading a file waits in too.
+ */
+const LOOKS_AT_ONCE = 64;
+
+/**
+ * Lists the supported files at `start` and, if it is a folder, below it, at
+ * any depth, from their metadata. Ignored names and symbolic links (which
+ * could loop) are skipped; a folder that can't be listed is recorded in
+ * `unreadableDirs` so callers never mark its Documents missing.
+ * Rejects only if `start` itself can't be checked, or if `start` is `options.root` and can't be listed.
+ */
+export async function walk(start: string, options: WalkOptions): Promise<WalkResult> {
+  const looks = slots(LOOKS_AT_ONCE);
+  const consider = async (
+    path: string,
+    vaultRoot: string | null,
+    result: WalkResult,
+    stats?: Stats,
+  ): Promise<void> => {
+    if (options.skip?.(path)) return;
+    const name = basename(path);
+    const stubTarget = iCloudStubTarget(name);
+    if (stubTarget) {
+      const target = join(dirname(path), stubTarget);
+      if (options.skip?.(target)) return;
+      const kind = kindOf(target);
+      if (!kind || options.ignore(relativePath(options.root, target))) return;
+      const info = stats ?? (await looks.run(() => lstat(path)));
+      if (!info.isFile()) return;
+      result.files.push({
+        path: target,
+        kind,
+        size: 0,
+        mtimeMs: info.mtimeMs,
+        onlineOnly: true,
+        ...(kind === "markdown" && { vaultRoot }),
+      });
+      return;
+    }
+    if (options.ignore(relativePath(options.root, path))) return;
+    const info = stats ?? (await looks.run(() => lstat(path)));
+    if (info.isDirectory()) {
+      result.folders.push(path);
+      let entries: string[];
+      try {
+        entries = await looks.run(() => readdir(path));
+      } catch (error) {
+        if (path === options.root) throw error;
+        if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
+        return;
+      }
+      const vaultHere =
+        entries.includes(".obsidian") && (await looks.run(() => isVault(path)))
+          ? relativePath(options.root, path)
+          : vaultRoot;
+      for (let from = 0; from < entries.length; from += LOOKS_AT_ONCE) {
+        const batch = entries.slice(from, from + LOOKS_AT_ONCE).map(async (entry) => {
+          const found = nothingFound();
+          try {
+            await consider(join(path, entry), vaultHere, found);
+          } catch {
+            // gone meanwhile, or can't be read: left out
+          }
+          return found;
+        });
+        for (const found of await Promise.all(batch)) {
+          for (const file of found.files) result.files.push(file);
+          for (const each of found.unsupported) result.unsupported.push(each);
+          for (const each of found.folders) result.folders.push(each);
+          for (const each of found.unreadableDirs) result.unreadableDirs.push(each);
+        }
+      }
+      return;
+    }
+    if (!info.isFile()) return;
+    const kind = kindOf(path);
+    if (!kind) {
+      if (UNREAD_FORMATS.has(extname(path).toLowerCase())) result.unsupported.push(path);
+      return;
+    }
+    const file: FoundFile = {
+      path,
+      kind,
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      onlineOnly: false,
+      ...(kind === "markdown" && { vaultRoot }),
+    };
+    result.files.push(file);
+    if (isDataless(info)) dataless.push([file, info]);
+  };
+  const dataless: [FoundFile, Stats][] = [];
+  const result = nothingFound();
+  const stats = await lstat(start);
+  const vaultRoot = await vaultRootAbove(
+    options.root,
+    stats.isDirectory() ? start : dirname(start),
+  );
+  await consider(start, vaultRoot, result, stats);
+  await Promise.all(
+    dataless.map(async ([file, info]) => {
+      file.onlineOnly = await isOnlineOnly(options.onlineOnly, file.path, info);
+    }),
+  );
+  return result;
+}

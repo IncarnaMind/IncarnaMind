@@ -600,7 +600,7 @@ describe("a check run on the User's own Claude Code", () => {
     const [start, whole] = bare("report_check", "b1");
     useClaude({ run: `${session([init(), start, whole])}; setInterval(() => undefined, 1000);` });
     await expect(
-      createOwnAi({ stallMs: 500, runMs: 8_000 }).run({
+      createOwnAi({ stallMs: 500 }).run({
         client: "claude-code",
         server: SERVER,
         tools: TOOLS,
@@ -609,6 +609,27 @@ describe("a check run on the User's own Claude Code", () => {
         signal: new AbortController().signal,
       }),
     ).resolves.toEqual({ kind: "failed", reason: "stalled" });
+  });
+
+  // protects=a check's run still at work goes on past the limit of a conversation's request: the check's own clock ends it, once none of its runs finds anything new (#4232); fails_when=a run of a long check is cut off fifteen minutes after it began, however well it goes
+  it("leaves a check's run to the check's own clock", async () => {
+    useClaude({
+      run: session(
+        [init()],
+        false,
+        `setTimeout(() => console.log(${JSON.stringify(JSON.stringify(done))}), 1_500);`,
+      ),
+    });
+    await expect(
+      createOwnAi({ runMs: 500 }).run({
+        client: "claude-code",
+        server: SERVER,
+        tools: TOOLS,
+        instructions: INSTRUCTIONS,
+        prompt: "Check my note “Tides” in IncarnaMind (mindId: m1).",
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({ kind: "finished", reply: "Checked." });
   });
 
   // protects=every stop for a tool a sealed run may not have or call writes the tool's or server's name, never a call's input, into the run's own record and the log, so one stop is enough to know what it was (#4348); fails_when=a stop says only that it was a tool of its own
@@ -691,8 +712,38 @@ describe("a check run on the User's own Claude Code", () => {
     await expect(run()).resolves.toEqual({ kind: "failed", reason });
     // Not retried: on the assistant message, as a signed-out `claude -p` gives it.
     useClaude({ run: session([init(), reply(category), failed]) });
-    await expect(run()).resolves.toEqual({ kind: "failed", reason });
+    // Its own words go along only where IncarnaMind has none (#4995).
+    const said = reason === "other" && { said: "Usage limit reached" };
+    await expect(run()).resolves.toEqual({ kind: "failed", reason, ...said });
   });
+
+  // protects=plans the organization switched off are told from Claude Code's own code for it, on its assistant message or on its result alone, as 2.1.348 writes them (#4995); fails_when=the User reads only that it stopped, or is told to sign in again
+  it.each(["its message and its result", "its result alone"])(
+    "tells plans the organization switched off by their code: %s",
+    async (told) => {
+      const text =
+        "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access";
+      const refused = {
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        terminal_reason: "api_error",
+        api_error_status: 403,
+        api_error_code: "oauth_not_allowed_for_organization",
+        api_error_type: "permission_error",
+        result: text,
+      };
+      const message = {
+        type: "assistant",
+        error: "oauth_org_not_allowed",
+        message: { content: [{ type: "text", text }] },
+      };
+      useClaude({
+        run: session(told.includes("message") ? [init(), message, refused] : [init(), refused]),
+      });
+      await expect(run()).resolves.toEqual({ kind: "failed", reason: "org-plan-off" });
+    },
+  );
 
   // protects=a retry the run recovered from says nothing about a later failure of another kind; fails_when=a limit that passed is told for a run that failed for another reason
   it("tells a later failure by its own category, not an earlier retry's", async () => {
@@ -702,9 +753,9 @@ describe("a check run on the User's own Claude Code", () => {
       message: { content: [{ type: "text", text: "On it." }] },
     };
     useClaude({ run: session([init(), retry, recovered, failed]) });
-    await expect(run()).resolves.toEqual({ kind: "failed", reason: "other" });
+    await expect(run()).resolves.toMatchObject({ kind: "failed", reason: "other" });
     useClaude({ run: session([init(), retry, recovered, reply("server_error"), failed]) });
-    await expect(run()).resolves.toEqual({ kind: "failed", reason: "other" });
+    await expect(run()).resolves.toMatchObject({ kind: "failed", reason: "other" });
   });
 
   // protects=a structured Claude Code rate_limit_event with status rejected classifies as plan-limit while status allowed does not (#4278); fails_when=rejected rate_limit_event degrades to other or allowed rate_limit_event triggers plan-limit
@@ -971,13 +1022,14 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
         mcpServers: { incarnamind: { type: "stdio", ...SERVER, alwaysLoad: true } },
       });
       expect(args.join(" ")).not.toContain(SERVER.env.INCARNAMIND_AGENT_TOKEN);
-      expect(options.cwd).toBe(join(conversations, KEY));
+      const realConversations = await realpath(conversations);
+      expect(options.cwd).toBe(join(realConversations, KEY));
 
       await ask(conversations, true);
       const [, again, againOptions] = launch.mock.calls.at(-1) ?? [];
       expect(again).toEqual(expect.arrayContaining(["--resume", SESSION]));
       expect(again).not.toContain("--session-id");
-      expect(againOptions.cwd).toBe(join(conversations, KEY));
+      expect(againOptions.cwd).toBe(join(realConversations, KEY));
     } finally {
       await rm(conversations, { recursive: true, force: true });
     }
@@ -1044,7 +1096,10 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
       reason: "too-long",
     });
     useClaude({ run: session([init(), refused, worded]) });
-    await expect(ask(conversations, true)).resolves.toEqual({ kind: "failed", reason: "other" });
+    await expect(ask(conversations, true)).resolves.toMatchObject({
+      kind: "failed",
+      reason: "other",
+    });
   });
 
   /** A data folder holding a conversation as IncarnaMind kept them before #3959: its folders. */

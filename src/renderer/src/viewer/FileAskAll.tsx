@@ -1,45 +1,106 @@
 import { EditorContent } from "@tiptap/react";
+import type { ReactNode } from "react";
 import { useReadAgentsToAsk } from "../askYourAi";
+import { buttonStyle } from "../components/ui";
+import { copyText } from "../copied";
+import { core } from "../core";
 import { AskAgentAllButton, useAskAll } from "../editor/AskAgentAll";
 import { MindIdContext } from "../editor/mindContext";
 import type { FileCheckView } from "../fileCheck";
+import { useHandedFile } from "../handedFiles";
+import { useT } from "../i18n";
+import { differsOf } from "../noteState";
+import { useAppStore } from "../store";
 import { type CheckPlace, useCheckEditor } from "./checkEditor";
+import { needsLook } from "./fileClaims";
 
 /**
- * "Ask {agent} to fix N" in a file's or a Canvas's check card (#3419, #4170): every sentence of it
- * that needs a look goes to the User's own AI in one request, as a Note's card sends its own.
+ * What a file's or a Canvas's check card offers for the lines that need a look: "Copy corrections",
+ * for whoever changes the file (#4992), and the one request to the User's own AI (#3419, #4170). The
+ * main button is Copy for a PDF, which nobody writes in, and Ask for the rest.
  */
 export function FileAskAll({
   file,
   place,
+  neutralCount = false,
+  last = null,
   onAsked,
 }: {
   file: FileCheckView;
   place: CheckPlace;
+  neutralCount?: boolean;
+  /** The card's other action, after these. */
+  last?: ReactNode;
   onAsked(): void;
 }) {
-  const { editor, targetId } = useCheckEditor(file, place, true);
+  const t = useT();
+  const { item } = place;
+  const { editor, doc, targetId } = useCheckEditor(file, place, true);
   const mindId = targetId ?? file.checkDoc.targetId;
   useReadAgentsToAsk(mindId);
   // A file's claim cards are read only, so even one sentence is asked about from here.
   const ask = useAskAll(editor, mindId, false, 1);
+  const isPdf = useAppStore(
+    (state) =>
+      item.kind === "file" &&
+      state.documents.find((each) => each.id === item.documentId)?.kind === "pdf",
+  );
+  const copies =
+    item.kind === "file" && (file.marks.some(needsLook) || differsOf(file.verification) > 0);
+  const copyLeads = copies && (isPdf || !ask);
+  const copy = copies && (
+    <button
+      key="copy"
+      type="button"
+      data-testid="file-check-copy-corrections"
+      className={buttonStyle(copyLeads ? "primary" : "secondary", "sm")}
+      onClick={() =>
+        void core
+          .fileCorrections(mindId)
+          .then(copyText)
+          .catch((error: unknown) => useAppStore.getState().reportError(error))
+      }
+    >
+      {t("corrections.copy")}
+    </button>
+  );
   return (
     <MindIdContext.Provider value={mindId}>
       <div hidden>
         <EditorContent editor={editor} />
       </div>
-      {ask && (
+      {(ask || copy || last) && (
         <div className="check-card-actions">
-          <AskAgentAllButton
-            editor={editor}
-            mindId={mindId}
-            ask={ask}
-            primary
-            disabled={false}
-            onAsked={onAsked}
-          />
+          {copyLeads && copy}
+          {ask && doc && (
+            <AskFileButton
+              editor={editor}
+              doc={doc}
+              mindId={mindId}
+              ask={ask}
+              ofFile={item.kind === "file"}
+              primary={!copyLeads}
+              neutralCount={neutralCount}
+              onAsked={onAsked}
+            />
+          )}
+          {!copyLeads && copy}
+          {last}
         </div>
       )}
     </MindIdContext.Provider>
   );
+}
+
+/** A file an agent handed over is changed by it, so its request keeps the words of a fix (#3412). */
+function AskFileButton({
+  doc,
+  ofFile,
+  ...button
+}: Omit<Parameters<typeof AskAgentAllButton>[0], "corrections" | "disabled"> & {
+  doc: Parameters<typeof useHandedFile>[1];
+  ofFile: boolean;
+}) {
+  const handed = useHandedFile(button.mindId, doc) !== null;
+  return <AskAgentAllButton {...button} disabled={false} corrections={ofFile && !handed} />;
 }

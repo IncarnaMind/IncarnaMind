@@ -12,6 +12,11 @@ import type { RecordDocument } from "./read";
 
 const fileNameOf = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
 
+const readsTheSame = (live: CheckRecordDocument | undefined, sha256: string | null) =>
+  live && sha256 !== null && live.readAlike?.includes(sha256)
+    ? { sha256Now: live.contentHash }
+    : {};
+
 export function documentOf(
   attributes: Partial<CitationAttributes>,
   sources: {
@@ -37,6 +42,7 @@ export function documentOf(
     deleted: live === undefined,
     size: live && sha256 !== null && live.contentHash === sha256 ? live.size : null,
     sha256,
+    ...readsTheSame(live, sha256),
     location: citedLocation(attributes, t, documents),
     quote: readQuote(attributes),
   };
@@ -66,6 +72,7 @@ export function recordCiteDocumentOf(
     deleted: cite.documentId !== undefined && live === undefined,
     size: live && sha256 !== null && live.contentHash === sha256 ? live.size : null,
     sha256,
+    ...readsTheSame(live, sha256),
     location: citedLocation(cite, t, documents),
     quote: cite.passage ?? null,
   };

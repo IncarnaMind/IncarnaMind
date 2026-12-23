@@ -4,21 +4,21 @@
  * and environment, server attachment, version floor, error classification, permission/tool mapping,
  * and optional child-session updates) beside this module.
  */
-import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import {
-  type OwnAiAsk,
-  type OwnAiEnd,
-  type OwnAiFailure,
-  type OwnAiModel,
-  type OwnAiProgress,
-  type OwnAiPrompt,
-  resolveOwnAiPrompt,
+import type {
+  OwnAiAsk,
+  OwnAiDeliverPrompt,
+  OwnAiEnd,
+  OwnAiFailure,
+  OwnAiModel,
+  OwnAiProgress,
+  OwnAiPrompt,
 } from "../core/adapters";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { resolveOwnAiPrompt } from "../core/ownAiPrompt";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   type AcpBackgroundSupport,
@@ -53,8 +53,8 @@ import {
   UnreadableLineError,
   wholeTree,
 } from "./agentCommand";
+import { canonicalFolder } from "./conversationsFolder";
 import { keptBytes, told } from "./keptBytes";
-import { extractOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
@@ -65,6 +65,7 @@ import {
   opencodeDbOf,
   type Places,
 } from "./ownPlaces";
+import { acpFailedWith } from "./programSaid";
 import { traceProgram } from "./requestProgramTrace";
 import { acpStrayCall, bareNames, StrayRunError, shown } from "./sealedRunCalls";
 import { onHardStop } from "./stopGrace";
@@ -149,7 +150,7 @@ export interface AcpConversationRun {
   instructions: string;
   prompt: string;
   trace?: import("../core/agents/requestTrace").RequestTraceChannel;
-  deliverPrompt?: () => string;
+  deliverPrompt?: OwnAiDeliverPrompt | (() => string);
   /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
   buildPrompt?(): string;
   /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
@@ -375,9 +376,11 @@ export interface AcpWarmServerHandle {
  */
 export async function runAcpConversation<TRun extends AcpConversationRun>(
   program: AcpProgram<TRun>,
-  run: TRun,
+  input: TRun,
   warm?: AcpWarmServerHandle,
 ): Promise<OwnAiEnd> {
+  const realCwd = await canonicalFolder(input.cwd);
+  const run = realCwd === input.cwd ? input : { ...input, cwd: realCwd };
   const { agent, asks, serverName } = program;
   const recording = traceProgram("acp", run.trace);
   recording?.instructions(run.instructions);
@@ -424,7 +427,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
   try {
     const places: Places = {
-      folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
+      folders: [input.cwd, realCwd],
       home: environment.HOME || "",
       codexHome: codexHomeOf(environment),
       opencodeConfig: opencodeConfigOf(environment),
@@ -693,14 +696,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               : message.error;
           if (error !== undefined || stopReason === "cancelled") {
             const failedReason = error !== undefined ? failureOf(error) : "other";
-            const failedLimit =
-              failedReason === "plan-limit" ? extractOwnAiLimit([error]) : undefined;
             const end: OwnAiEnd =
               error !== undefined
                 ? {
                     kind: "failed",
-                    reason: failedReason,
-                    ...(failedLimit && { limit: failedLimit }),
+                    ...acpFailedWith(failedReason, error),
                     ...(handOnQueued && { handOnQueued: true }),
                   }
                 : denied
@@ -958,7 +958,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const rawPromptText = () =>
-      run.deliverPrompt ? run.deliverPrompt() : run.buildPrompt ? run.buildPrompt() : run.prompt;
+      run.deliverPrompt
+        ? resolveOwnAiPrompt(run.deliverPrompt, run.prompt, agent)
+        : (run.buildPrompt?.() ?? run.prompt);
 
     const finishSetupAndPrompt = (
       openedId: string,
@@ -1087,7 +1089,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           return { kind: "failed", reason: "lost-conversation" };
         }
         console.warn(`${agent} couldn't open a session.`);
-        return { kind: "failed", reason: failureOf(message.error) };
+        return { kind: "failed", ...acpFailedWith(failureOf(message.error), message.error) };
       }
       const result = object(message.result);
       const id = text(result.sessionId) || run.session || "";
@@ -2126,18 +2128,18 @@ export async function runAcpSealedCheck(
         going.delete(callId);
         toldStart.delete(callId);
         toldInput.delete(callId);
+        progress?.({ kind: "tool", name: directTool, id: callId, done: true });
         return undefined;
       }
       going.set(callId, performance.now());
       const rawInput = object(merged.rawInput);
-      const hasInput = Object.keys(rawInput).length > 0;
       if (!toldStart.has(callId)) {
         toldStart.add(callId);
-        progress?.({ kind: "tool", name: directTool });
+        progress?.({ kind: "tool", name: directTool, id: callId });
       }
-      if (hasInput && !toldInput.has(callId)) {
+      if (Object.keys(rawInput).length > 0 && !toldInput.has(callId)) {
         toldInput.add(callId);
-        progress?.({ kind: "tool", name: directTool, input: rawInput });
+        progress?.({ kind: "tool", name: directTool, id: callId, input: rawInput });
       }
       return undefined;
     };
@@ -2174,7 +2176,7 @@ export async function runAcpSealedCheck(
             turning = false;
             const result: OwnAiEnd =
               message.error !== undefined
-                ? { kind: "failed", reason: failureOf(message.error) }
+                ? { kind: "failed", ...acpFailedWith(failureOf(message.error), message.error) }
                 : text(object(message.result).stopReason) === "cancelled"
                   ? { kind: "failed", reason: "other" }
                   : { kind: "finished", reply };
@@ -2238,7 +2240,10 @@ export async function runAcpSealedCheck(
                     `${agent} couldn't open a check session:`,
                     text(object(opened.error).message),
                   );
-                  return { kind: "failed", reason: failureOf(opened.error) };
+                  return {
+                    kind: "failed",
+                    ...acpFailedWith(failureOf(opened.error), opened.error),
+                  };
                 }
                 const openedResult = object(opened.result);
                 const id = text(openedResult.sessionId);

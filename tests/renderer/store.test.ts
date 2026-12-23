@@ -583,6 +583,7 @@ describe("changes the User can take back", () => {
           async () => {
             log.push("link");
           },
+          () => "deals",
         ),
       );
       await useUndo.getState().undo();
@@ -741,6 +742,7 @@ describe("changes the User can take back", () => {
   test("an Undo the core refuses takes the rows out again", async () => {
     await useAppStore.getState().deleteDocuments(["a", "b"]);
     method("restore").mockRejectedValue(new Error("The folder was unlinked."));
+    method("listDocuments").mockResolvedValue([doc("c")]);
     await useUndo.getState().undo();
     expect(ids()).toEqual(["c"]);
     expect(useUndo.getState().line?.problem?.step).toBe("undo");
@@ -802,6 +804,7 @@ describe("changes the User can take back", () => {
     expect(problem?.fix?.label(words)).toBe("Restore Research");
     expect(method("restoreAssignment")).not.toHaveBeenCalled();
     method("getLibrary").mockResolvedValue(snapshot([]));
+    method("restoreAssignment").mockResolvedValue(filed);
     await problem?.fix?.run();
     expect(method("restore")).toHaveBeenCalledWith([{ kind: "folder", id: "g" }]);
     expect(method("restoreAssignment")).toHaveBeenCalledWith(
@@ -2513,6 +2516,28 @@ describe("who's who in a Transcript (#138)", () => {
       speakers: dana,
     });
     expect(shownNow()).toEqual(dana);
+  });
+
+  // protects=a name the notes couldn't take is kept for the Transcript to say, by a choice, an Undo or Try again alike, and goes once they take it; the Document itself never holds it (#5036); fails_when=the Transcript says nothing, or goes on saying it once the notes have the name
+  test("a name the notes couldn't take is said until they take it", async () => {
+    const { saveSpeakers, useNotesUnnamed } = await import(
+      "../../src/renderer/src/speakersInNotes"
+    );
+    const answer = (notesUnnamed?: true) =>
+      method("setTranscriptSpeakers").mockResolvedValue({
+        ...transcript,
+        speakers: dana,
+        ...(notesUnnamed && { notesUnnamed }),
+      });
+    answer(true);
+    await useAppStore
+      .getState()
+      .setTranscriptSpeakers("t", dana, (t) => t("transcript.speaker.change"));
+    expect(useNotesUnnamed.getState()).toEqual({ t: true });
+    expect(useAppStore.getState().documents[0]).toEqual({ ...transcript, speakers: dana });
+    answer();
+    await saveSpeakers({ documentId: "t", speakers: dana });
+    expect(useNotesUnnamed.getState()).toEqual({});
   });
 
   // protects=a split and who speaks its rest are one step: one Undo sets the line back whole, Redo makes both again, and the Edit menu names it "Split the line"; a choice once something else was done is a step of its own; fails_when=the rest's Speaker is a second step, Undo leaves the split, Redo loses the Speaker, or a late choice amends an older step; no_claim=the menu that asks, which the window spec covers.

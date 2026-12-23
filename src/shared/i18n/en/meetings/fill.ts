@@ -17,15 +17,13 @@ export const messages = {
   "meetings.fill.omitted": "{count} items couldn’t be added",
   "meetings.fill.omitted.one": "{count} item couldn’t be added",
   "meetings.fill.partial": "Note partly filled in",
-  "meetings.fill.problem.agentUnreached":
-    "{agent} wasn’t given this note. Change what it reads in Settings › AI",
+  "meetings.fill.problem.agentUnreached": "{agent} wasn’t given this note",
   "meetings.fill.problem.alone": "{reason}.",
   "meetings.fill.problem.empty": "the model found nothing to add",
   "meetings.fill.problem.localMode":
     "“Keep everything on this computer” is on, and this note’s model isn’t on this computer",
   "meetings.fill.problem.model": "the model couldn’t fill in the notes",
-  "meetings.fill.problem.modelRemoved":
-    "this note’s model was removed. Choose another in the assistant, then Try again",
+  "meetings.fill.problem.modelRemoved": "this note’s model was removed. Try again uses {model}",
   "meetings.fill.problem.noModel": "connect your AI first",
   "meetings.fill.problem.noTranscript": "the transcript has no lines",
   "meetings.fill.problem.notAllowed": "sending the transcript to {service} isn’t allowed yet",

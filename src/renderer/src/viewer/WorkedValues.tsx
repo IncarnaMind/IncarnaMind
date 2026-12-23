@@ -11,6 +11,10 @@ import { useVersionContentHash } from "./useDocumentFile";
 export interface SheetWorked {
   /** Each value as its cell shows it, by `cellIndex`. */
   cells: ReadonlyMap<number, string>;
+  /** Exact numbers for worked numeric cells (non-dates), by `cellIndex`. */
+  numbers: ReadonlyMap<number, number>;
+  /** Formula cells the file saved no result for that couldn't be worked out, by `cellIndex`. */
+  notWorkedCells: ReadonlySet<number>;
   /** The formulas the file saved no result for that couldn't be worked out. */
   notWorked: number;
   /** How many of the values read a hidden sheet, and which. */
@@ -60,13 +64,22 @@ const NONE: ReadonlyMap<string, SheetWorked> = new Map();
 type Page = Awaited<ReturnType<typeof core.readDocumentText>>["pages"][number];
 
 function bySheet(pages: readonly Page[]): Map<string, SheetWorked> {
-  type Building = { cells: Map<number, string>; notWorked: number; hidden: number; from: string[] };
+  type Building = {
+    cells: Map<number, string>;
+    numbers: Map<number, number>;
+    notWorkedCells: Set<number>;
+    notWorked: number;
+    hidden: number;
+    from: string[];
+  };
   const sheets = new Map<string, Building>();
   for (const { label } of pages) {
-    if (!label?.worked && !label?.notWorked) continue;
+    if (!label?.worked && !label?.workedNumbers && !label?.notWorked) continue;
     const name = label.sheet ?? "";
     const sheet: Building = sheets.get(name) ?? {
       cells: new Map(),
+      numbers: new Map(),
+      notWorkedCells: new Set(),
       notWorked: 0,
       hidden: 0,
       from: [],
@@ -75,6 +88,14 @@ function bySheet(pages: readonly Page[]): Map<string, SheetWorked> {
     for (const [ref, shown] of Object.entries(label.worked ?? {})) {
       const at = parseCellRef(ref);
       if (at) sheet.cells.set(cellIndex(at.row, at.column), shown);
+    }
+    for (const [ref, num] of Object.entries(label.workedNumbers ?? {})) {
+      const at = parseCellRef(ref);
+      if (at) sheet.numbers.set(cellIndex(at.row, at.column), num);
+    }
+    for (const ref of label.notWorked ?? []) {
+      const at = parseCellRef(ref);
+      if (at) sheet.notWorkedCells.add(cellIndex(at.row, at.column));
     }
     sheet.notWorked += label.notWorked?.length ?? 0;
     for (const names of Object.values(label.workedFrom ?? {})) {

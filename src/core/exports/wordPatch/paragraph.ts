@@ -20,16 +20,8 @@
  */
 import type { NodeJSON } from "../../../shared/blockJson";
 import { readClaimCheck } from "../../../shared/claimChecks";
-import { readWordAtom } from "../../../shared/wordFiles";
-import {
-  CLAIM_CHECK_MARK,
-  FOOTNOTE_NODE,
-  GENERATED_MARK,
-  IMAGE_NODE,
-  PAGE_BREAK_NODE,
-  WORD_ATOM_NODE,
-  type WordAtomKind,
-} from "../../api";
+import { madeForFootnote } from "../../../shared/footnoteChecks";
+import { CLAIM_CHECK_MARK, FOOTNOTE_NODE, GENERATED_MARK } from "../../api";
 import type { Places } from "../../documents/formats/docxImport";
 import { elements, type XmlElement } from "../../documents/formats/xml";
 import {
@@ -41,7 +33,7 @@ import {
   type ReviewReading,
   samePendings,
 } from "../../mindText";
-import { diffSteps, splitWords } from "../../proposals/diff";
+import { diffSteps } from "../../proposals/diff";
 import {
   closeTag,
   endOf,
@@ -54,6 +46,7 @@ import {
 } from "../packagePatch/text";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
 import { changeClose, changeTag, type Review, type Tracking, trackInline } from "../wordReview";
+import { isCollapsedCitation, keptKindOf, sourceOf } from "./citationRoundTrip";
 import {
   marksOf,
   NO_MARKS,
@@ -64,6 +57,9 @@ import {
   withFileFormat,
 } from "./mind";
 import { marksOfRun, Properties, runPropertiesFor, withoutFormatChange } from "./properties";
+import { diffTokens } from "./tokenDiff";
+
+export { keptKindOf, sourceOf };
 
 /** One thing in a paragraph's text: a character, a line break, something kept as is, or new. */
 export interface Token {
@@ -85,7 +81,23 @@ export interface Token {
   /** It is AI text. */
   ai: boolean;
   sentence?: FailedSentence;
+  /** A footnote's sentences whose check isn't good. */
+  noted?: FailedSentence[];
 }
+
+/** The sentences whose comments go on it. */
+export const failedOn = ({ sentence, noted = [] }: Token): FailedSentence[] =>
+  sentence ? [sentence, ...noted] : noted;
+
+const checkIn = (
+  node: NodeJSON,
+  checks: ReadonlyMap<string, FailedSentence> | undefined,
+  inFootnote = false,
+): FailedSentence | undefined => {
+  const mark = node.marks?.find(({ type }) => type === CLAIM_CHECK_MARK);
+  if (inFootnote && !madeForFootnote(mark?.attrs)) return undefined;
+  return mark && checks?.get(readClaimCheck(mark.attrs)?.id ?? "");
+};
 
 const BREAK = "\u0001break";
 let specials = 0;
@@ -173,33 +185,20 @@ export function baseTokens(
       );
     } else if (node.type === "hardBreak")
       tokens.push({ ...lineBreak(run), pending: nodePendings(node, reading) });
-    else {
+    else if (node.type === "inlineMath" && run) {
+      const latex = typeof node.attrs?.latex === "string" ? node.attrs.latex : "";
+      tokens.push({
+        ...special({ kind: "math", latex }),
+        key: `\u0001math:${latex}`,
+        run,
+        pending: nodePendings(node, reading),
+      });
+    } else {
       const source = sourceOf(node);
       if (source) tokens.push(atom(source));
     }
   }
   return tokens;
-}
-
-/** Nodes the document had that keep their XML in a `source`, as atoms do. */
-const SOURCED: ReadonlySet<string> = new Set([IMAGE_NODE, FOOTNOTE_NODE, PAGE_BREAK_NODE]);
-
-/** Where a node kept from the document came from: an atom's, an imported picture's, note's or page break's. */
-export function sourceOf(node: NodeJSON): string | null {
-  if (node.type === WORD_ATOM_NODE) return readWordAtom(node.attrs ?? {}).source;
-  if (SOURCED.has(node.type)) {
-    const source = node.attrs?.source;
-    return typeof source === "string" && source !== "" ? source : null;
-  }
-  return null;
-}
-
-/** What a node with a source is, as what is kept as is is written once (`AtomPlan`). */
-export function keptKindOf(node: NodeJSON): WordAtomKind {
-  if (node.type === IMAGE_NODE) return "picture";
-  if (node.type === PAGE_BREAK_NODE) return "pageBreak";
-  if (node.type === FOOTNOTE_NODE) return node.attrs?.endnote === true ? "endnote" : "footnote";
-  return readWordAtom(node.attrs ?? {}).kind;
 }
 
 /**
@@ -237,10 +236,7 @@ export function currentTokens(
         node,
         textPendings(node, reading),
       );
-      const checkId = readClaimCheck(
-        node.marks?.find((mark) => mark.type === CLAIM_CHECK_MARK)?.attrs,
-      )?.id;
-      const sentence = checkId === undefined ? undefined : checks?.get(checkId);
+      const sentence = checkIn(node, checks);
       if (sentence) for (const token of made) token.sentence = sentence;
       tokens.push(...made);
     } else if (node.type === "hardBreak") {
@@ -252,17 +248,31 @@ export function currentTokens(
         ),
       );
     } else {
+      if (isCollapsedCitation(node)) continue;
       const pending = nodePendings(node, reading);
       const source = sourceOf(node);
+      const first = tokens.length;
       if (source) {
         // A copy of a note, a page break or a picture, or one from another file, is written new.
         const inline = specialOf(node)[0] ?? null;
         tokens.push(...marked([{ ...atom(source), inline, node }], node, pending));
       } else {
         const inlines = specialOf(node);
-        if (inlines.length > 0) tokens.push(...inlines.map(special));
-        else tokens.push(...marked(textTokens(textOf(node), NO_MARKS, null), node, pending));
+        if (inlines.length > 0) {
+          tokens.push(
+            ...inlines.map((inline) =>
+              inline.kind === "math"
+                ? { ...special(inline), key: `\u0001math:${inline.latex}` }
+                : special(inline),
+            ),
+          );
+        } else tokens.push(...marked(textTokens(textOf(node), NO_MARKS, null), node, pending));
       }
+      const mark = tokens[first];
+      if (mark && node.type === FOOTNOTE_NODE)
+        mark.noted = [
+          ...new Set((node.content ?? []).flatMap((each) => checkIn(each, checks, true) ?? [])),
+        ];
     }
   }
   return tokens;
@@ -492,6 +502,8 @@ export interface ParagraphContext {
   review: Review;
   /** Whether an atom the User removed from its paragraph is written there, as removed: it isn't written elsewhere. */
   removedHere(source: string): boolean;
+  /** Original `<m:oMath>` for an unedited moved, merged, copied or duplicated inline equation. */
+  mathOrigin?(latex: string): XmlElement | null;
   /** As `DocumentPatchInput.lookCurrent`: if not, text keeps the file's colour, font, size and raise where the Mind has none. */
   lookCurrent: boolean;
 }
@@ -617,6 +629,7 @@ export function writeParagraph(
   const homeOf = new Array<Piece | null>(current.length).fill(null);
   /** Each character's formatting: its own run's; typed text takes the run of what it replaces, else of the character before it. */
   const formatRun = new Array<XmlElement | null>(current.length).fill(null);
+  const carriedMath = new Array<XmlElement | null>(current.length).fill(null);
   let lastPiece: Piece | null = null;
   let previousRun: XmlElement | null = null;
   let replacing: XmlElement | null = null;
@@ -630,6 +643,8 @@ export function writeParagraph(
       if (isText(current[y])) {
         formatRun[y] = input.carried?.[y]?.run ?? replacing ?? previousRun;
         previousRun = formatRun[y] ?? previousRun;
+      } else if (current[y]?.inline?.kind === "math" && input.carried?.[y]?.run) {
+        carriedMath[y] = input.carried[y]?.run ?? null;
       }
       continue;
     }
@@ -644,7 +659,7 @@ export function writeParagraph(
         piece &&
         (!samePendings(was.pending, now.pending) ||
           (isText(was) && !sameAsFile(was.marks, now.marks)) ||
-          (now.sentence !== undefined && review.choices.commentFailedChecks))
+          (failedOn(now).length > 0 && review.choices.commentFailedChecks))
       )
         piece.dirty = true;
       if (isText(was)) {
@@ -713,7 +728,7 @@ export function writeParagraph(
    * in there. A special's are the native writer's.
    */
   const pendingOf = (token: Token, kept: boolean): Tracking[] => {
-    if (token.kind === "special") return [];
+    if (token.kind === "special" && !token.run) return [];
     const { inserted, deleted } = token.pending;
     const writes = (pending: Pending | undefined): pending is Pending =>
       pending !== undefined && !(kept && isWordChange(pending));
@@ -765,10 +780,11 @@ export function writeParagraph(
       const was = baseList[from] as Token;
       const reformatted = isText(was) && !sameFormat(was.marks, token.marks);
       const kept = wordChangesOf(was.pending) === wordChangesOf(token.pending);
+      const resolved = token.kind === "special" && was.run ? { ...token, run: was.run } : token;
       writer.add(
-        token,
+        resolved,
         formatRun[index] ?? null,
-        pendingOf(token, kept),
+        pendingOf(resolved, kept),
         reformatted ? userInsert : null,
         kept ? "kept" : "own",
       );
@@ -776,10 +792,15 @@ export function writeParagraph(
       // Text that is still part of someone's insertion is theirs, wherever the comparison puts it.
       const own =
         each.step === "insert" && userInsert && !token.pending.inserted ? [userInsert] : [];
+      const origin =
+        token.inline?.kind === "math" && !token.run
+          ? (carriedMath[index] ?? context.mathOrigin?.(token.inline.latex) ?? null)
+          : null;
+      const resolved = origin ? { ...token, run: origin } : token;
       writer.add(
-        token,
+        resolved,
         formatRun[index] ?? null,
-        [...own, ...pendingOf(token, false)],
+        [...own, ...pendingOf(resolved, false)],
         null,
         "borrowed",
       );
@@ -798,54 +819,6 @@ export function writeParagraph(
 
   const open = element ? openTag(text, element) : "<w:p>";
   return { xml: `${open}${input.pPr}${out}</w:p>`, lost };
-}
-
-/**
- * The steps from one paragraph's tokens to another's, comparing text by words
- * (`splitWords`), so a word replaced is replaced whole rather than kept letter
- * by letter where the two happen to share some.
- */
-function diffTokens(a: readonly Token[], b: readonly Token[]): ReturnType<typeof diffSteps> {
-  const wordsOf = (tokens: readonly Token[]) => {
-    const words: { key: string; length: number }[] = [];
-    for (let index = 0; index < tokens.length; ) {
-      const token = tokens[index] as Token;
-      if (token.kind !== "char") {
-        words.push({ key: token.key, length: 1 });
-        index++;
-        continue;
-      }
-      let end = index;
-      let text = "";
-      for (; tokens[end]?.kind === "char"; end++) text += (tokens[end] as Token).char;
-      for (const word of splitWords(text))
-        words.push({ key: word, length: Array.from(word).length });
-      index = end;
-    }
-    return words;
-  };
-  const left = wordsOf(a);
-  const right = wordsOf(b);
-  const steps: ReturnType<typeof diffSteps> = [];
-  let x = 0;
-  let y = 0;
-  for (const step of diffSteps(
-    left.map((word) => word.key),
-    right.map((word) => word.key),
-  )) {
-    if (step === "equal") {
-      for (let at = 0; at < (left[x] as { length: number }).length; at++) steps.push("equal");
-      x++;
-      y++;
-    } else if (step === "delete") {
-      for (let at = 0; at < (left[x] as { length: number }).length; at++) steps.push("delete");
-      x++;
-    } else {
-      for (let at = 0; at < (right[y] as { length: number }).length; at++) steps.push("insert");
-      y++;
-    }
-  }
-  return steps;
 }
 
 /**
@@ -1006,7 +979,21 @@ class RunWriter {
     if (token.kind === "char" || token.kind === "break")
       this.addText(token, formatRun, changes, formatBy, use);
     else if (token.kind === "atom" && token.source) this.addAtom(token.source, changes);
-    else if (token.inline) {
+    else if (token.inline?.kind === "math" && token.run) {
+      const math = token.run;
+      const { text, parents } = this.context;
+      const around = this.wrappersOf(math).filter(
+        (each) => use === "kept" || !CHANGES.has(each.name),
+      );
+      this.enter(around.map((each) => this.wrapper(each)));
+      this.endRun();
+      const own = sliceOf(text, math);
+      let xml = this.inside(math)
+        ? own
+        : rescoped(own, scopeOf(parents.get(math) ?? math, parents), this.scope);
+      for (const tracking of [...changes].reverse()) xml = trackInline(xml, tracking, ids);
+      this.out += xml;
+    } else if (token.inline) {
       this.enter([]);
       this.endRun();
       let xml = this.context.special(token.inline);

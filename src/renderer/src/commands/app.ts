@@ -18,6 +18,7 @@ import { forgetNewMindKeys, holdNewMindKeys } from "../newMindKeys";
 import { useHeldOutlines, useNoteOutlines } from "../noteOutline";
 import { useReferenceImport } from "../referenceImport";
 import { useAppStore } from "../store";
+import { offersSuggestions, switchSuggestions } from "../suggestionSwitch";
 import { useWordImport } from "../wordImport";
 import { addDocumentCommands } from "./addDocuments";
 import { appearanceCommands } from "./appearance";
@@ -418,11 +419,8 @@ const appCommands: readonly Command[] = [
     keywords: ["suggestions.settings.switch"],
     group: "main",
     reversible: true,
-    when: () => useAppStore.getState().settings !== null,
-    run: () => {
-      const on = useAppStore.getState().settings?.user.suggestWhileWriting ?? false;
-      return useAppStore.getState().updateSettings({ user: { suggestWhileWriting: !on } });
-    },
+    when: offersSuggestions,
+    run: switchSuggestions,
   },
   ...blockCommands,
   {

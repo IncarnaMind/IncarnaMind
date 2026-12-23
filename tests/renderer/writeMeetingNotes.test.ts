@@ -45,6 +45,7 @@ const ask = vi.hoisted(() => vi.fn<typeof askInNote>());
 const askByPairing = vi.hoisted(() => vi.fn<typeof askAgent>());
 const link = vi.hoisted(() => vi.fn<typeof askFirstAgent>());
 const listAgentsToAsk = vi.hoisted(() => vi.fn<() => Promise<AgentPairing[]>>());
+const listNoteAgents = vi.hoisted(() => vi.fn<() => Promise<AgentPairing[]>>());
 const followMeetingFillUndo = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const fillMeetingNotes = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const check = vi.hoisted(() => vi.fn<typeof checkFromAssistant>());
@@ -54,11 +55,14 @@ const reportError = vi.hoisted(() => vi.fn());
 const noneNotice = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const storeState = vi.hoisted(() => ({
   skills: [] as Skill[],
-  settings: { language: "en" as "en" | "zh-CN" },
+  settings: {
+    language: "en" as "en" | "zh-CN",
+    device: { meetingNotesAgentId: null as string | null },
+  },
   layout: null as WindowLayout | null,
 }));
 vi.mock("../../src/renderer/src/core", () => ({
-  core: { listAgentsToAsk, followMeetingFillUndo, fillMeetingNotes },
+  core: { listAgentsToAsk, listNoteAgents, followMeetingFillUndo, fillMeetingNotes },
 }));
 vi.mock("../../src/renderer/src/meetingFillSteps", () => ({
   letGoOfUndoneFill: () => false,
@@ -166,7 +170,14 @@ beforeEach(() => {
   applied.mockResolvedValue(undefined);
   link.mockResolvedValue("asked");
   askByPairing.mockResolvedValue(true);
-  listAgentsToAsk.mockResolvedValue([]);
+  listNoteAgents.mockReset();
+  listNoteAgents.mockResolvedValue([]);
+  listAgentsToAsk.mockReset();
+  listAgentsToAsk.mockResolvedValue([
+    { id: "agent-1" },
+    { id: "codex-1" },
+    { id: "chosen" },
+  ] as unknown as AgentPairing[]);
 });
 
 describe("Write notes", () => {
@@ -453,17 +464,17 @@ describe("Write notes", () => {
     expect(followMeetingFillUndo).not.toHaveBeenCalled();
   });
 
-  // protects=a press for its chosen AI that no AI can take, with no AI to ask at all, shows the notice that says why, as the Note's foot does; with another AI connected, the card over the control says it instead (#4319); fails_when=the press ends in silence, or names the AI as gone while it is only paused
+  // protects=a press for a chosen AI that can't read the Note asks nobody (#5036) and, with no AI to ask at all, shows the notice that says why, as the Note's foot does; with another AI connected, the card over the control says it instead (#4319); fails_when=the Note's own AI is asked, the press ends in silence, or it names the AI as gone while it is only paused
   test.each([
     ["no AI to ask at all", [], 1],
     ["another AI connected", [{ id: "other" }], 0],
-  ] as const)("“link” for a chosen AI that can't take it, %s", async (_why, connected, notices) => {
-    ask.mockResolvedValue("link");
+  ] as const)("a chosen AI that can't read the Note, %s", async (_why, connected, notices) => {
     listAgentsToAsk.mockImplementation(async (mindId?: string | null) =>
       mindId === null ? ([...connected] as unknown as AgentPairing[]) : [],
     );
     expect(await writeMeetingNotes(meeting, WORDS, "chosen")).toBe(false);
     expect(noneNotice).toHaveBeenCalledTimes(notices);
+    expect(ask).not.toHaveBeenCalled();
     expect(askByPairing).not.toHaveBeenCalled();
     expect(link).not.toHaveBeenCalled();
   });
@@ -506,7 +517,7 @@ describe("Write notes", () => {
       meetingTemplate: true,
     } as unknown as Skill;
     storeState.skills = [teamSkill];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", device: { meetingNotesAgentId: null } };
     setPendingTemplate(meeting.id, teamSkill.id);
 
     let currentMeetings: Meeting[] = [
@@ -569,79 +580,85 @@ describe("Write notes", () => {
     );
   });
 
-  // protects=a persisted writeupTemplateId on a meeting that failed fill with no AI is still used on Try again after a restart (#4319); fails_when=restarting before connecting an AI drops the chosen template on Try again
-  test("retryMeetingNotes falls back to persisted writeupTemplateId when in-memory pending map is empty", async () => {
-    const teamSkill = {
-      id: "skill-team",
-      name: "meeting-team",
-      enabled: true,
-      meetingTemplate: true,
-    } as unknown as Skill;
-    storeState.skills = [teamSkill];
-    storeState.settings = { language: "en" };
-    setPendingTemplate(meeting.id, undefined);
+  // protects=a persisted writeupTemplateId on a meeting that failed fill with no AI is still used on Try again after a restart (#4319), and the request is the AI's chosen for meeting notes, not the one the notes waited for (#5036); fails_when=restarting before connecting an AI drops the chosen template on Try again, or another AI gets the request
+  test.each([
+    [null, "agent-1"],
+    ["chosen", "chosen"],
+  ])(
+    "retryMeetingNotes keeps the persisted template, with %s chosen in Settings",
+    async (meetingNotesAgentId, asked) => {
+      const teamSkill = {
+        id: "skill-team",
+        name: "meeting-team",
+        enabled: true,
+        meetingTemplate: true,
+      } as unknown as Skill;
+      storeState.skills = [teamSkill];
+      storeState.settings = { language: "en", device: { meetingNotesAgentId } };
+      setPendingTemplate(meeting.id, undefined);
 
-    let currentMeetings: Meeting[] = [
-      {
-        ...meeting,
-        kind: "meeting",
-        status: "stopped",
-        writeupTemplateId: teamSkill.id,
-        fill: { state: "off", mode: null, local: false, problem: { kind: "no-model" } },
-      } as unknown as Meeting,
-    ];
-    const listeners = new Set<() => void>();
-    ask.mockImplementationOnce(async () => {
-      told("turn-reloaded", "landed", 2);
-      return "started";
-    });
-    fillMeetingNotes.mockImplementationOnce(async () => {
-      currentMeetings = [
+      let currentMeetings: Meeting[] = [
         {
           ...meeting,
           kind: "meeting",
           status: "stopped",
           writeupTemplateId: teamSkill.id,
-          fill: {
-            state: "own-ai",
-            agentId: "agent-1",
-            mode: null,
-            local: false,
-            problem: null,
-          },
+          fill: { state: "off", mode: null, local: false, problem: { kind: "no-model" } },
         } as unknown as Meeting,
       ];
-      for (const listener of [...listeners]) listener();
-    });
+      const listeners = new Set<() => void>();
+      ask.mockImplementationOnce(async () => {
+        told("turn-reloaded", "landed", 2);
+        return "started";
+      });
+      fillMeetingNotes.mockImplementationOnce(async () => {
+        currentMeetings = [
+          {
+            ...meeting,
+            kind: "meeting",
+            status: "stopped",
+            writeupTemplateId: teamSkill.id,
+            fill: {
+              state: "own-ai",
+              agentId: "agent-1",
+              mode: null,
+              local: false,
+              problem: null,
+            },
+          } as unknown as Meeting,
+        ];
+        for (const listener of [...listeners]) listener();
+      });
 
-    await retryMeetingNotes(
-      meeting.id,
-      () => currentMeetings,
-      (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-    );
-
-    await vi.waitFor(() =>
-      expect(ask).toHaveBeenCalledWith(
-        meeting.mindId,
-        {
-          words: "Write the notes from the call using the “Team sync” template",
-          quote: "",
-          selection: null,
-          caret: "",
-          composed: {
-            kind: "meeting-notes",
-            memo: false,
-            templateTitle: "Team sync",
-            language: "en",
-          },
+      await retryMeetingNotes(
+        meeting.id,
+        () => currentMeetings,
+        (listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
         },
-        { pairingId: "agent-1", purpose: { kind: "meeting-notes", templateId: teamSkill.id } },
-      ),
-    );
-  });
+      );
+
+      await vi.waitFor(() =>
+        expect(ask).toHaveBeenCalledWith(
+          meeting.mindId,
+          {
+            words: "Write the notes from the call using the “Team sync” template",
+            quote: "",
+            selection: null,
+            caret: "",
+            composed: {
+              kind: "meeting-notes",
+              memo: false,
+              templateTitle: "Team sync",
+              language: "en",
+            },
+          },
+          { pairingId: asked, purpose: { kind: "meeting-notes", templateId: teamSkill.id } },
+        ),
+      );
+    },
+  );
 
   // protects=concurrent Try again clicks dispatch writeMeetingNotes only once (#4319); fails_when=two rapid Try again presses start two handoffs for one template choice
   test("retryMeetingNotes supersedes an in-flight retry when pressed twice quickly", async () => {
@@ -652,7 +669,7 @@ describe("Write notes", () => {
       meetingTemplate: true,
     } as unknown as Skill;
     storeState.skills = [teamSkill];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", device: { meetingNotesAgentId: null } };
     setPendingTemplate(meeting.id, teamSkill.id);
 
     let currentMeetings: Meeting[] = [
@@ -706,7 +723,7 @@ describe("Write notes", () => {
       meetingTemplate: true,
     } as unknown as Skill;
     storeState.skills = [firstSkill];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", device: { meetingNotesAgentId: null } };
     setPendingTemplate(meeting.id, firstSkill.id);
 
     let currentMeetings: Meeting[] = [

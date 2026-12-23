@@ -1,9 +1,7 @@
-import type { AskedCheckEnd, OwnAiCheckEnd, OwnAiCheckProblem } from "../../core/api";
+import type { AskedCheckEnd, OwnAiCheckEnd } from "../../core/api";
+import type { OwnCheckFailure } from "./ownCheckWords";
 
-export interface CheckEndProblem {
-  problem: OwnAiCheckProblem;
-  versions?: { found: string; lowest: string };
-  count?: number;
+export interface CheckEndProblem extends OwnCheckFailure {
   marked?: true;
 }
 
@@ -14,6 +12,8 @@ export function ownCheckEndProblem(end: OwnAiCheckEnd): CheckEndProblem | null {
       problem: end.problem ?? "failed",
       ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
       ...(end.marked && { marked: true as const }),
+      ...(end.limit && { limit: end.limit }),
+      ...(end.said !== undefined && { said: end.said }),
     };
   }
   if (end.outcome === "stopped" && end.problem !== null) {

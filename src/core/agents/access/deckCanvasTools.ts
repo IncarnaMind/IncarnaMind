@@ -100,6 +100,13 @@ export function createAccessDeckCanvasTools(
     reached: (pairing) => reachedFolders(deps, pairing),
     placeToWriteIn,
     again: () => deps.admit(pairingId),
+    userName: () =>
+      grant?.kind === "conversation"
+        ? {
+            name: grant.front.userName?.() ?? null,
+            options: !grant.front.meetingNotes ? { exactOnly: true } : undefined,
+          }
+        : { name: null },
     cited: async (pairing, html) => {
       const { citedTokens } = await import("../../canvases/markers");
       const inScope = new Set(scopeOf(pairing, undefined));

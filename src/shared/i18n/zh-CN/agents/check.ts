@@ -154,6 +154,11 @@ export const messages = {
   "agents.check.offLatestPage.one":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
   "agents.check.offerTaken": "这些句子正在由其他运行核对或已核对完成，无需再交回结果。",
+  "agents.check.onlyInvalid": "only 必须是从笔记中复制的非空句子文本列表。",
+  "agents.check.onlyNoMatch.one":
+    "这篇笔记里没有句子匹配 only 中的：{texts}。未给出页面，也未改动任何内容。",
+  "agents.check.onlyNoMatch.other":
+    "这篇笔记里没有句子匹配 only 中的这些内容：{texts}。未给出页面，也未改动任何内容。",
   "agents.check.quotedRemoved":
     "{files} 对应的文档已删除；{index} 列出了现在的文件，请改从含有这段原文的文件中引用。",
   "agents.check.readSheetPartsFirst":
@@ -167,7 +172,7 @@ export const messages = {
   "agents.check.redoUnreported.one": "第 {sentences} 句排在最前：你交回的结果里没有这一句。",
   "agents.check.redoUnreported.other": "第 {sentences} 句排在最前：你交回的结果里没有这些句子。",
   "agents.check.references":
-    "references 列出了文件参考文献中的段落。在 report_check 中给出 references：其中每一条是参考文献条目（文件引用的作品，而不是文件自己的陈述）或其一部分的 b，一条都不是时给 []。这些会作为参考文献查询；交给你的句子照常判断，即使它也列在这里。",
+    "references 列出了文件参考文献中的段落。在 report_check 中给出 references：只含参考文献条目（写明一部作品的作者、题名和出处）或其一部分（例如属于上一条目的一行）的段落的 b，一条都没有时给 []。讲述发生了什么或某人发现了什么的段落是文件自己的句子，不是条目，即使它以人名和年份开头。这些会作为参考文献查询；交给你的句子照常判断，即使它也列在这里。",
   "agents.check.replyExplainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这条回复是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.replyExplainInEnglish":
@@ -184,6 +189,8 @@ export const messages = {
     "该报告已缩短（还有 {count} 项未列出）：请调用 check_mind_yourself 获取剩余句子。",
   "agents.check.reportNothingLeft":
     "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
+  "agents.check.reportPageFirst":
+    "请先用 report_check 交回这些句子的核对结果（返回结果会给出下一页）；如果用户只问了特定句子，请传入 only。",
   "agents.check.results": "请提供 results：每个句子一条结果，最多 {max} 条。",
   "agents.check.rowsNotAnswered":
     "无法读取 rows 中的：{rows}。每一行只给一个答案：“all”或它适用的数字列表；在此之前，这些行对每个数字都生效。",

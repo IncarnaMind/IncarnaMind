@@ -17,7 +17,6 @@ import type * as Y from "yjs";
 import type {
   AgentPairing,
   CitationAttributes,
-  ClaimCalculation,
   ClaimChange,
   ClaimCheckPart,
   ClaimPartSpan,
@@ -33,6 +32,7 @@ import {
   checkedScope,
   checkedWith,
   coveredPart,
+  partFoundNothing,
   SENTENCES_CHECKED_AT_MOST,
   saysNotFound,
   supportedByOwnNotesOnly,
@@ -41,7 +41,6 @@ import {
 import { isOwnView, restsOnPassage } from "../../../shared/claimParts";
 import { hasKnownDomain } from "../../../shared/claimRows";
 import { quotedSourceText } from "../../../shared/figureSchedule";
-import { formulaText } from "../../../shared/formula";
 import type { MessageKey } from "../../../shared/i18n";
 import {
   citationLocation,
@@ -74,7 +73,6 @@ import {
 } from "../checks";
 import { useChecksWaitForConsent } from "../checksConsent";
 import { requestCitationPicker } from "../citationPick";
-import { CountItLine } from "../components/CountItLine";
 import {
   CalculatorLineIcon,
   CheckedByMeIcon,
@@ -100,6 +98,7 @@ import { useObjectMenu } from "../components/ObjectMenu";
 import { LineAction } from "../components/ProblemLine";
 import { applyCorrection, correctionsFor, type PartCorrection } from "../correctionFixes";
 import { reasonText, sentenceReasonText } from "../cost";
+import { offersCut, offersCutSentence } from "../cutPart";
 import { useEdits } from "../editWithAi";
 import { openFigureSchedule } from "../figures";
 import { useFindSources } from "../findSources";
@@ -115,7 +114,7 @@ import { openCited } from "../openCited";
 import { useBackgroundAgent, useNoteAgentName } from "../ownAiInNote";
 import { acceptChange, changeToMake } from "../ownChange";
 import { useQuotedWordsOnPage } from "../quotedWordsOnPage";
-import { useNotReadLine, useScopeName } from "../scopeDocuments";
+import { documentsNotSearched, useScopeName } from "../scopeDocuments";
 import { useAppStore } from "../store";
 import {
   applyDocumentWording,
@@ -134,7 +133,6 @@ import {
   offersUseFigure,
   searchedLess,
   sentenceOf,
-  uncoveredOf,
 } from "../unsupportedFixes";
 import { recordUsage } from "../usage";
 import {
@@ -151,6 +149,7 @@ import { FoldedQuotes, QuoteGroupView, setQuotesFolded, useQuotesFolded } from "
 import { CheckWorkingView } from "./CheckWorkingView";
 import { ChooseCitationAction } from "./ChooseCitationAction";
 import { CardButtons, CardMenu } from "./ClaimCardActions";
+import { ClaimLeftUnread, ClaimNotSearched } from "./ClaimLeftUnread";
 import { ClaimOutline } from "./ClaimOutline";
 import { ClaimOwnAiStatus, useClaimCardBox, useOwnCheckRunningLine } from "./ClaimOwnAiStatus";
 import {
@@ -168,13 +167,15 @@ import {
   partReason,
   partTone,
   partVerdictText,
-  QuoteSource,
   showsEveryQuote,
 } from "./ClaimPartRows";
 import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
-import { confirmScanQuote, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
+import { matchesPage, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
 import { ClaimSentence } from "./ClaimSentence";
+import { ClaimSums } from "./ClaimSums";
+import { Working } from "./ClaimWorking";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
+import { CountableLeftOutLine } from "./CountableLeftOutLine";
 import { type CardAction, splitActions } from "./cardActions";
 import {
   cameBack,
@@ -192,7 +193,6 @@ import { useReadableQuote } from "./citationScan";
 import { badgeCorner, claimCardPlace } from "./claimCardPlace";
 import { claimCardProblem } from "./claimCardProblem";
 import {
-  claimByKey,
   claimNow,
   claimPartRows,
   firstReadingShown,
@@ -203,7 +203,17 @@ import {
   waitingParts,
 } from "./claimChecks";
 import { sentenceMarks } from "./claimSentenceMarks";
+import {
+  BesideButtons,
+  FileCardContext,
+  fileCardActions,
+  fileCardChange,
+  NEXT_RESULT,
+  type PlacesBeside,
+} from "./fileCardContext";
+import { openFootnote } from "./footnoteSchema";
 import { LibrarySource } from "./LibrarySource";
+import { decideAndGoOn, useLooksBeside } from "./lookWalk";
 import {
   ConversationIdContext,
   InReplyContext,
@@ -211,17 +221,21 @@ import {
   SignOffsContext,
   useCitedOrigin,
 } from "./mindContext";
+import { NothingFoundLine } from "./NothingFoundLine";
 import { checkOpinion, opinionChecks } from "./opinionChecks";
 import { Popover } from "./Popover";
 import { PropertySource } from "./PropertySource";
 import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
-import { isQuietFocus } from "./quietFocus";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
+import { focusQuietly, isQuietFocus } from "./quietFocus";
 import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
 import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
+import { checkedRowWords, rowAt } from "./rowResults";
 import { signOffWords } from "./SignOff";
+import { saidOf } from "./saidWords";
 import {
   citationSignOff,
   currentSigner,
@@ -232,6 +246,8 @@ import {
   usePersonId,
 } from "./signOffActions";
 import { CitationChip, OpenCitation, UnsupportedCited } from "./UnsupportedCited";
+import { walkingAt } from "./walking";
+import { holdsWordValue } from "./wordValues";
 
 /** How long a pointer rests on a mark before its card shows, and how long it may leave before it goes. */
 const SHOW_MS = 120;
@@ -285,24 +301,6 @@ export function acceptKeyed(
  * Asks the assistant to look for the sentence on the web (#128), which a model
  * that can search does. The card says so first when web search is off (`ClaimCard`).
  */
-/**
- * The table row the Note's text at `at` is in, its cells as the agent is told them:
- * "Fuel | 4,215 | 3,900"; null outside a table.
- */
-function rowAt(editor: Editor, at: number): string | null {
-  const place = editor.state.doc.resolve(Math.min(at, editor.state.doc.content.size));
-  for (let depth = place.depth; depth > 0; depth--) {
-    const row = place.node(depth);
-    if (row.type.name !== "tableRow") continue;
-    const cells: string[] = [];
-    row.forEach((cell) => {
-      cells.push(cell.textContent.trim());
-    });
-    return cells.join(" | ");
-  }
-  return null;
-}
-
 /** Lazily allocated interaction state for a mark once the pointer or keyboard touches it (#3943). */
 export interface MarkInteraction {
   askers: Set<string>;
@@ -542,7 +540,9 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
     !readOnly && (state === "supported" || awaiting)
       ? citationDecision(editor.state, claim, onPage)
       : NO_DECISION;
-  const added = useAddedDocuments((store) => store.byMind[mindId]?.[claim.check.id]?.length ?? 0);
+  const added = useAddedDocuments(
+    (store) => store.byMind[mindId]?.[claim.check.id]?.added.length ?? 0,
+  );
   const heading = t(checkStateKey(editor, claim));
   const editing = useEdits((store) => store.pending[mindId] !== undefined);
   const noModel = useNoModel();
@@ -568,19 +568,24 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
     [noteAgent, noteAgentName, agents],
   );
   const requests = useAgentRequests(mindId);
-  const asked = askedAbout(
-    requests,
-    agents,
-    claim.check.id,
-    comparableSentence(claim.sentence.text),
-  );
+  const asked = askedAbout(requests, agents, claim.check.id, comparableSentence(saidOf(claim)));
+
+  const onFile = useContext(FileCardContext) !== null;
+  const note = { editor, mindId, place };
+  const beside = useLooksBeside(note, claim);
 
   // The ⋯ is first in Tab order, on the verdict's line where it is drawn; the focus starts on the
   // card's first action after it (#2869).
   const takeFirstAction = useCallback(() => {
-    focusFirstAction(cardRef.current, button, FOCUS_LATER);
+    const walked = walkingAt(place, markKey)?.focus;
+    const next = cardRef.current?.querySelector<HTMLElement>(`[data-testid="${NEXT_RESULT}"]`);
+    // Never on a deciding control: a second Enter would take a change nobody has read (#5040).
+    if (next && (onFile || walked === "next")) next.focus();
+    else if (walked === "card" || walked === "next")
+      cardRef.current?.closest<HTMLElement>("[popover]")?.focus();
+    else focusFirstAction(cardRef.current, button, FOCUS_LATER);
     setClaimFocus(place, null);
-  }, [place, button, cardRef]);
+  }, [place, button, cardRef, markKey, onFile]);
   useEffect(() => {
     if (requestedFocus) interaction.openedByKeyboard = true;
   }, [requestedFocus, interaction]);
@@ -614,12 +619,20 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
    * ⌘Z would reach the window's undo instead (#1620).
    */
   const done = (inNote = false) => {
+    const backToMark = onFile && interaction.openedByKeyboard;
     dismiss();
     const inTheNote = () => {
-      if (!editor.isDestroyed && !groupsMerged()) editor.view.focus();
+      if (groupsMerged()) return;
+      if (backToMark) focusQuietly(button);
+      else if (!editor.isDestroyed) editor.view.focus();
     };
     if (inNote) requestAnimationFrame(inTheNote);
     else inTheNote();
+  };
+
+  /** What settles the sentence: the card of the next place opens where one goes through them. */
+  const decided = (decide: () => void, inNote = false) => {
+    if (!decideAndGoOn(note, currentClaim(), decide, dismiss)) done(inNote);
   };
 
   const shiftedPart = <T extends { citation: NumberedCitation }>(part: T): T => {
@@ -642,16 +655,20 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
           follows={() => badgeCorner(button)}
           onDismiss={(how) => {
             if (interaction.sourcePickerOpen) return;
-            if (how === "escape" && interaction.openedByKeyboard) returnToNote();
+            const back = how === "escape" && interaction.openedByKeyboard;
+            if (back && !onFile) returnToNote();
             dismiss();
+            // A file's words are in an editor nobody sees: the keyboard goes back to the mark.
+            if (back && onFile) focusQuietly(button);
           }}
           initialFocus={initialFocus}
           aria-label={t("claim.card.label", {
             state: heading,
-            sentence: comparableSentence(claim.sentence.text),
+            sentence: comparableSentence(saidOf(claim)),
           })}
           data-testid="claim-card"
           data-check={state}
+          tabIndex={-1}
           onPointerEnter={() => {
             if (pointerMayAsk()) hold("card", true);
           }}
@@ -707,6 +724,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             cited={live.cited}
             fixes={!readOnly && !fileOnly && offersFixes(editor, claim)}
             notFound={!readOnly && offersNotFound(editor, claim)}
+            cutsSentence={!readOnly && offersCutSentence(editor, claim)}
             keep={!readOnly && offersKeepAsView(editor, claim)}
             corrections={corrections}
             editor={editor}
@@ -761,10 +779,11 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             onCheckAgain={(allDocuments) => {
               void checkAgain(editor, mindId, doc, currentClaim(), allDocuments, place);
             }}
-            onUseWording={(part) => {
-              applyDocumentWording(editor, currentClaim(), part);
-              done(true);
-            }}
+            onUseWording={
+              holdsWordValue(editor.state.doc, claim.sentence)
+                ? undefined
+                : (part) => decided(() => applyDocumentWording(editor, currentClaim(), part), true)
+            }
             onCheckPart={(span) => {
               const now = currentClaim();
               const opinion = opinionChecks(editor, doc).find(
@@ -784,6 +803,12 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
                 done(true);
                 return;
               }
+              if (now.footnote) {
+                const id: unknown = editor.state.doc.nodeAt(now.footnote.from)?.attrs.id;
+                if (typeof id === "string") openFootnote(editor, id);
+                done();
+                return;
+              }
               // No model to rewrite it: the sentence is selected for the User's own words.
               editor
                 .chain()
@@ -801,43 +826,24 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               void searchWebWithOwnAi(mindId, sentence).catch(useAppStore.getState().reportError);
               done();
             }}
-            onTurnOnWebSearch={() => {
-              useAppStore.getState().openSettings("ai", "web-search");
-              done();
-            }}
-            onRemove={() => {
-              removeClaimMark(editor, currentClaim());
-              done();
-            }}
-            onMatchesPage={(quote) =>
-              confirmScanQuote(editor, claimByKey(editor.state, markKey), quote)
-            }
+            onRemove={() => decided(() => removeClaimMark(editor, currentClaim()))}
+            onMatchesPage={matchesPage(editor, mindId, markKey, readOnly)}
             onCut={() => {
               void cutUnsupported(editor, mindId, doc, currentClaim());
               done();
             }}
-            onCutSentence={() => {
-              cutSentence(editor, currentClaim());
-              done();
-            }}
-            onKeep={() => {
-              keepAsView(editor, currentClaim());
-              done();
-            }}
-            onCorrect={(span) => {
-              applyCorrection(editor, mindId, doc, currentClaim(), span);
-              done(true);
-            }}
+            onCutSentence={() => decided(() => cutSentence(editor, currentClaim()))}
+            onKeep={() => decided(() => keepAsView(editor, currentClaim()))}
+            onCorrect={(span) =>
+              decided(() => applyCorrection(editor, mindId, doc, currentClaim(), span), true)
+            }
             change={ownChange}
-            onAccept={() => {
-              acceptChange(editor, mindId, doc, currentClaim(), !noModel);
-              done(true);
-            }}
+            beside={beside}
+            onAccept={() =>
+              decided(() => acceptChange(editor, mindId, doc, currentClaim(), !noModel), true)
+            }
             use={!readOnly && !fileOnly && offersUseFigure(editor, claim)}
-            onUse={() => {
-              applyFigure(editor, mindId, doc, currentClaim());
-              done(true);
-            }}
+            onUse={() => decided(() => applyFigure(editor, mindId, doc, currentClaim()), true)}
             ask={readOnly || askVerdictOf(editor, claim) === null || fixingBy ? [] : askable}
             askFirst={noModel || fileOnly}
             fileOnly={fileOnly}
@@ -1397,109 +1403,6 @@ function sameMarginMarkProps(a: MarginClaimMarkProps, b: MarginClaimMarkProps): 
   );
 }
 
-/**
- * A figure the check worked out (#707): how ("£1,234m ÷ £942m = 1.31x"),
- * what the sentence says when they differ, and each input's Citation, which
- * opens its Document at the quote. "Calculated", never "verified" (ADR-0021).
- */
-function Working({ calculation, onOpen }: { calculation: ClaimCalculation; onOpen(): void }) {
-  const t = useT();
-  const documents = useAppStore((store) => store.documents);
-  const { figure } = calculation;
-  const byName = new Map(figure.inputs.map((input) => [input.name.toLowerCase(), input]));
-  const { workbook } = figure;
-  const changes = (workbook?.changes ?? []).flatMap((change) => {
-    const input = byName.get(change.input.toLowerCase());
-    return input ? [{ change, input }] : [];
-  });
-  const working = workbook
-    ? `${workbook.cell.sheet}!${workbook.cell.ref} = ${workbook.cell.formula}`
-    : formulaText(figure.formula, (name) => byName.get(name.toLowerCase())?.number.chars ?? null);
-  return (
-    <div data-testid="claim-working" className="claim-card-working">
-      <p className="citation-card-note">{t("claim.calculated.title")}</p>
-      <p data-testid="claim-figure" className="claim-card-figure">
-        {working} = {figure.shown}
-      </p>
-      {changes.map(({ change, input }) =>
-        input.cell ? (
-          <p key={change.input} className="claim-card-says">
-            {t("figures.workbook.change", {
-              input: input.label,
-              cell: `${input.cell.sheet ?? ""}!${input.cell.ref}`,
-              from: input.number.chars,
-              to: change.shown,
-            })}
-          </p>
-        ) : null,
-      )}
-      {!calculation.agrees && (
-        <p data-testid="claim-stated" className="claim-card-says">
-          {t(
-            calculation.relation
-              ? `claim.calculated.stated.${calculation.relation}`
-              : "claim.calculated.stated",
-            { stated: calculation.stated },
-          )}
-        </p>
-      )}
-      <ul aria-label={t("claim.calculated.inputs")} className="claim-card-inputs">
-        {figure.inputs.map((input) => (
-          <li key={input.name}>
-            <WorkingInput input={input} documents={documents} onOpen={onOpen} />
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function WorkingInput({
-  input,
-  documents,
-  onOpen,
-}: {
-  input: ClaimCalculation["figure"]["inputs"][number];
-  documents: ReturnType<typeof useAppStore.getState>["documents"];
-  onOpen(): void;
-}) {
-  const origin = useCitedOrigin();
-  const t = useT();
-  const quote = useReadableQuote(input.citation);
-  const location = citationLocation(input.citation);
-  const where = location
-    ? formatLocation(location, t, {
-        speakers: citedSpeakers(input.citation, documents),
-        quote: input.citation.quote,
-      })
-    : null;
-  const source = [
-    shownDocumentName(input.citation, documents),
-    where,
-    input.number.value < 0 ? t("claim.calculated.negative") : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <button
-      type="button"
-      data-testid="claim-input"
-      className="claim-card-input"
-      title={quote}
-      onClick={() => {
-        void openCited(input.citation, { origin, check: "found", withQuote: true, label: where });
-        onOpen();
-      }}
-    >
-      <span className="claim-card-input-figure">
-        {input.label ? `${input.label}: ` : ""}
-        {input.number.chars}
-      </span>
-      <span className="claim-card-input-source">{source}</span>
-    </button>
-  );
-}
-
 /** The rows that fold open with Show, faded in, and out again with Hide (DESIGN.md › Motion). */
 function FoldedRows({ children }: { children: ReactNode }) {
   const list = useRef<HTMLOListElement>(null);
@@ -1545,6 +1448,7 @@ export function ClaimCard({
   cited,
   fixes,
   notFound,
+  cutsSentence,
   keep,
   corrections,
   editor,
@@ -1562,7 +1466,6 @@ export function ClaimCard({
   onFix,
   onFindSources,
   onSearchWeb,
-  onTurnOnWebSearch,
   onRemove,
   onMatchesPage,
   onCut,
@@ -1570,6 +1473,7 @@ export function ClaimCard({
   onKeep,
   onCorrect,
   change = null,
+  beside = null,
   onAccept,
   use,
   onUse,
@@ -1593,6 +1497,7 @@ export function ClaimCard({
   cited: readonly NumberedCitation[];
   fixes: boolean;
   notFound: boolean;
+  cutsSentence: boolean;
   keep: boolean;
   /** Each contradicted part's correction from the Documents, as `correctionsFor` finds them. */
   corrections: readonly PartCorrection[];
@@ -1605,23 +1510,24 @@ export function ClaimCard({
   partCitations: PartCitations;
   onCheckAgain(allDocuments?: boolean): void;
   onCheckPart(span: ClaimPartSpan): void;
-  onUseWording(part: ClaimCheckPart): void;
+  onUseWording?: ((part: ClaimCheckPart) => void) | undefined;
   onOpen(): void;
   /** Whether Fix the sentence can have the model rewrite it to what its check's quote says (#3383). */
   fixable: boolean;
   onFix(): void;
   onFindSources(): void;
   onSearchWeb(): void;
-  onTurnOnWebSearch(): void;
   onRemove(): void;
   /** Matches the page on `quote`, a scan's quote the mark's kept verdict waits on (#4346). */
-  onMatchesPage(quote: CitationAttributes): void;
+  onMatchesPage: ((quote: CitationAttributes) => void) | null;
   onCut(): void;
   onCutSentence(): void;
   onKeep(): void;
   onCorrect(span: ClaimPartSpan | null): void;
   /** The change the User's own AI gave with the check, where it can be made now (#3715). */
   change?: ClaimChange | null;
+  /** The places needing a look before and after it, on a Note; a file's come with its actions. */
+  beside?: PlacesBeside | null;
   /** Makes it. */
   onAccept(): void;
   use: boolean;
@@ -1661,14 +1567,19 @@ export function ClaimCard({
   const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(check);
   // A checked file's table row is checked whole, on its first cell (#3412): the card says the whole
   // row, its figures with it, not the first cell alone (#3493).
-  const row = verified !== null ? rowAt(editor, claim.sentence.from) : null;
-  const sentence = comparableSentence(row || claim.sentence.text);
+  const row =
+    verified !== null ? rowAt(editor, claim.sentence.from) : checkedRowWords(editor, claim);
+  const sentence = comparableSentence(row || saidOf(claim));
   const decided = state === "supported" || state === "contradicted";
   const calculation = decided ? check.calculation : null;
   // A figure that agrees can sit beside a Passage that contradicts the rest of the sentence.
   const fromPassage = !calculation || (state === "contradicted" && calculation.agrees);
   // An unsupported sentence keeps the nearest line when it says something different (#770).
   const differs = state === "unsupported" && check.evidence !== null;
+  const editsFootnote =
+    editor.isEditable &&
+    claim.footnote !== undefined &&
+    (state === "contradicted" || state === "unsupported");
   // The writer's own view gives what the Documents hold on it as its part's row (#3322).
   const ownView = state === "own-view";
   const partRows = ownView && check.parts?.length ? check.parts : claimPartRows(check);
@@ -1734,6 +1645,7 @@ export function ClaimCard({
     resting || property || library || scanCantCheck === "no-text" ? null : evidence;
   const quote = useReadableQuote(citedQuote);
   const documents = useAppStore((store) => store.documents);
+  const openTitle = useOpenQuoteTitle(documents);
   const where =
     location && evidence
       ? formatLocation(location, t, {
@@ -1755,12 +1667,6 @@ export function ClaimCard({
     where !== null;
   const looked = useScopeName(checkedScope(check.scope));
   const lookedIn = looked?.name ?? t("composer.scope.all");
-  const notReadLine = useNotReadLine(check.scope);
-  const notReadNote = notReadLine && (
-    <p key="notRead" data-testid="claim-not-read" className="citation-card-note">
-      {notReadLine}
-    </p>
-  );
   // A carried check that read only its sentence's Citations names their Documents, never the
   // scope its Answer's Question searched (#2809).
   const citedNames = check.citedOnly
@@ -1786,7 +1692,7 @@ export function ClaimCard({
   const findSourcesOffered = offersFindSources(editor, claim);
   const objectMenu = useObjectMenu({ kind: "check", id: check.id });
   const checkedIn = decided || awaiting || ownView || state === "unsupported";
-  const cuttable = fixes && uncoveredOf(claim) !== null;
+  const cuttable = fixes && offersCut(editor, claim);
   const pastCap = shown.state === "not-checked" && shown.reason === "too-many";
   // Review… is the Check, which asks the User to allow what checks send now (#2525); allowed
   // since, the sentence is only not checked.
@@ -1953,8 +1859,12 @@ export function ClaimCard({
   const sentenceShown =
     partsShown && !(rows.length === 1 && onlyRow && coversSentence(check.text, onlyRow.part.span));
   const folded = useQuotesFolded();
-  const changeShown = change && !checking ? changeView(claim.sentence.text, change) : null;
-  const accept = changeShown ? onAccept : null;
+  const fileCard = useContext(FileCardContext);
+  const filePlace = fileCard?.placeOf(check.id) ?? null;
+  const fileChange = fileCard && fileCardChange(fileCard, claim);
+  const given = change ?? fileChange;
+  const changeShown = given && !checking ? changeView(saidOf(claim), given) : null;
+  const accept = change && changeShown ? onAccept : null;
 
   // One "Checked by me" for every Citation of the sentence the card shows (#2869).
   const signable = [
@@ -1998,7 +1908,12 @@ export function ClaimCard({
           const how = scanOpenOptions(scanCantCheck, origin, where);
           void openCited(
             { ...evidence, documentId: evidence.documentId },
-            { ...how, check: evidenceCheck(claim, evidence, how.check), inReply: !canEdit },
+            {
+              ...how,
+              check: evidenceCheck(claim, evidence, how.check),
+              inReply: !canEdit,
+              line: fileCard?.lineOf(check.id),
+            },
           );
           onOpen();
         }
@@ -2109,13 +2024,13 @@ export function ClaimCard({
         },
       },
       canEdit &&
-        (fixable || differs) &&
+        (fixable || differs || editsFootnote) &&
         !fileOnly && {
           key: "fix",
           testId: "claim-fix",
-          icon: ImproveIcon,
-          label: t("claim.fixSentence"),
-          primary: fixable && !searchFirst,
+          icon: claim.footnote ? PencilLineIcon : ImproveIcon,
+          label: t(claim.footnote ? "claim.editFootnote" : "claim.fixSentence"),
+          primary: (fixable || editsFootnote) && !searchFirst,
           disabled: fixable && noteRunning,
           onClick: onFix,
         },
@@ -2142,7 +2057,7 @@ export function ClaimCard({
           render: () => <ChooseCitationAction mindId={mindId} claim={claim} onChosen={onOpen} />,
         },
       canEdit &&
-        notFound &&
+        cutsSentence &&
         verified === null && {
           key: "cut-sentence",
           testId: "claim-cut-sentence",
@@ -2178,7 +2093,7 @@ export function ClaimCard({
           label: t("claim.removeMark"),
           onClick: onRemove,
         },
-      canEdit &&
+      onMatchesPage &&
         toConfirm && {
           key: "matches-page",
           testId: "claim-matches-page",
@@ -2217,6 +2132,7 @@ export function ClaimCard({
           onClick: () => onCheckAgain(),
         },
       ...(canEdit && !askFirst ? asks : []),
+      ...(fileCard ? fileCardActions(fileCard, check.id, t) : []),
     ] as (CardAction | false | null | undefined | "" | 0)[]
   ).filter((action): action is CardAction => Boolean(action));
   // A fix that belongs to one part sits with that part when the card has another fix (#2869); a
@@ -2280,7 +2196,12 @@ export function ClaimCard({
           : t("claim.checkedIn", { scope: lookedIn })}
       </p>
     ),
-    checkedIn && !nothingFound && !check.citedOnly && notReadNote,
+    checkedIn &&
+      !nothingFound &&
+      !check.citedOnly &&
+      documentsNotSearched(check.scope).length > 0 && (
+        <ClaimNotSearched key="notRead" check={check} />
+      ),
     wholeRead && (
       <p key="read" data-testid="claim-read-documents" className="citation-card-note">
         {t("claim.readDocuments", { documents: wholeRead })}
@@ -2475,7 +2396,9 @@ export function ClaimCard({
         onOpen={openEvidence}
       />
     ) : (
-      <>
+      <QuoteTarget
+        opens={Boolean(citedQuote?.quote && openEvidence && evidence && !property && !library)}
+      >
         {citedQuote?.quote && (
           <figure className="citation-card-quote">
             <figcaption className="sr-only">{t("citation.quote")}</figcaption>
@@ -2484,7 +2407,7 @@ export function ClaimCard({
                 type="button"
                 data-testid="claim-open-quote"
                 className="claim-quote-open"
-                title={t(`citation.open.${openKind(location)}`)}
+                title={openTitle(evidence, location)}
                 onClick={openEvidence}
               >
                 <span data-testid="claim-quote" className="citation-card-wash">
@@ -2523,6 +2446,7 @@ export function ClaimCard({
             documents={documents}
             testId="claim-source"
             lineTestId="claim-where"
+            openPage={openEvidence}
             extras={[
               resting && openEvidence && (
                 <QuoteLink key="open" testId="claim-open-place" onClick={openEvidence}>
@@ -2557,7 +2481,7 @@ export function ClaimCard({
             )}
           </QuoteSource>
         )}
-      </>
+      </QuoteTarget>
     );
   const quoteGroupsShown = foldedLine ? (
     <FoldedQuotes groups={named} mark={mark} onShow={() => setQuotesFolded(false)} />
@@ -2590,26 +2514,12 @@ export function ClaimCard({
     })
   );
   const noneLine = nothingFound && !partsShown && (
-    <MetaLine
-      data-testid="claim-nothing"
-      className="claim-card-none"
-      parts={[
-        pickRead
-          ? t(
-              pickRead.pages === pickRead.of
-                ? "claim.readAll.notFound"
-                : pickRead.of === 1
-                  ? "claim.readSome.notFound.one"
-                  : "claim.readSome.notFound",
-              { scope: lookedIn, pages: pickRead.pages, of: pickRead.of },
-            )
-          : looked && looked.more > 0
-            ? t("claim.noPassage.more", {
-                scope: lookedIn,
-                count: looked.more,
-                total: looked.more + 1,
-              })
-            : t("claim.noPassage", { scope: lookedIn }),
+    <NothingFoundLine
+      mindId={mindId}
+      check={check}
+      looked={looked}
+      read={pickRead ?? null}
+      searchAll={
         searchOnLine && (
           <QuoteLink
             key="all"
@@ -2619,8 +2529,8 @@ export function ClaimCard({
           >
             {t("claim.searchAll")}
           </QuoteLink>
-        ),
-      ]}
+        )
+      }
     />
   );
   const signedLine = signedAll && signs[0] && (
@@ -2661,16 +2571,36 @@ export function ClaimCard({
         </p>
       );
     }
+    if (left.reason === "shared-text" && state !== "unsupported") return null;
     return (
-      left.reason === "own-file" &&
+      (left.reason === "own-file" || left.reason === "shared-text") &&
       document && (
-        <CountItLine key={left.documentId} document={document} testId="claim-left-out">
-          {t("evidence.excluded.ownFile", { name })}
-        </CountItLine>
+        <CountableLeftOutLine
+          key={left.documentId}
+          document={document}
+          name={name}
+          reason={left.reason}
+          checking={checking}
+          onCheckAgain={canEdit ? () => onCheckAgain() : undefined}
+        />
       )
     );
   });
 
+  const actionRow = (buttons.length > 0 || chooseCitation) && (
+    <div className="citation-card-actions">
+      <CardButtons buttons={buttons} />
+      {chooseCitation}
+    </div>
+  );
+  // A file's card has Previous and Next in its one row of buttons, a Note's in a row of their own.
+  const walkRow = fileCard
+    ? actionRow
+    : beside && (
+        <div className="citation-card-actions">
+          <BesideButtons beside={beside} />
+        </div>
+      );
   return (
     <div
       ref={rootRef}
@@ -2683,8 +2613,13 @@ export function ClaimCard({
       <div className="claim-card-top">
         {badge}
         {cardMenu}
-        {/* A checked file's row is outlined by its first cell alone: the card says the whole row. */}
-        {(sentenceShown || row) && (
+        {filePlace && (
+          <p data-testid="claim-place" className="file-check-place">
+            {filePlace}
+          </p>
+        )}
+        {/* A checked file's row is outlined by its first cell alone, a footnote's sentence by its number: the card says the whole. */}
+        {(sentenceShown || row || claim.footnote) && (
           <ClaimSentence sentence={sentence} marks={partsShown ? marks : []} />
         )}
         {problem && (
@@ -2773,6 +2708,7 @@ export function ClaimCard({
         )}
       </div>
       <div className="claim-card-scroll" ref={scrollRef} data-scrolls={scrolls || undefined}>
+        {!stale && <ClaimSums check={check} />}
         {partsShown ? (
           <>
             {/* A screen reader hears every part, its verdict and why, in the sentence's order. */}
@@ -2842,6 +2778,9 @@ export function ClaimCard({
                 <MoreQuotes more={fineMore} />
               </p>
             )}
+            {!ownView && openRows.some((row) => partFoundNothing(row.part)) && (
+              <ClaimLeftUnread doc={doc} check={check} />
+            )}
           </>
         ) : (
           <>
@@ -2855,7 +2794,7 @@ export function ClaimCard({
             <ReplacedQuotes quotes={replaced.quotes} onOpen={onOpen} />
             {noneLine}
             {/* Not found is where an unread Document may hold the answer, so it shows here (#4292). */}
-            {noneLine && notReadNote}
+            {noneLine && <ClaimLeftUnread doc={doc} check={check} />}
             {soleRow?.part.citedCaseUnchecked && soleRow.part.verdict === "unsupported" && (
               <p className="citation-card-note" data-testid="claim-part-court-decision">
                 {t("claim.courtDecision.body")}
@@ -2977,12 +2916,10 @@ export function ClaimCard({
             {asked}
           </p>
         )}
-        {(buttons.length > 0 || chooseCitation) && (
-          <div className="citation-card-actions">
-            <CardButtons buttons={buttons} />
-            {chooseCitation}
-          </div>
-        )}
+        {!fileCard && actionRow}
+      </div>
+      {walkRow && <div className="claim-card-walk">{walkRow}</div>}
+      <div className="claim-card-end">
         {foldRows.length > 0 && (
           <div className="claim-card-foot" data-folded>
             {/* The line keeps its place as Show opens the rows under it, so its control keeps the focus. */}

@@ -2,12 +2,26 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import {
+  accountedCommandIds,
+  loadCommands,
+  renderKeyboardShortcuts,
+} from "../../scripts/keyboardShortcuts";
 import type { Language } from "../../src/core/language";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-type PageId = "check" | "data";
+type PageId = "check" | "data" | "quickStart" | "connectAi" | "troubleshooting" | "shortcuts";
+
+const PAGE_FILES: Readonly<Record<PageId, string>> = {
+  check: "how-the-check-works",
+  data: "where-your-data-goes",
+  quickStart: "quick-start",
+  connectAi: "connect-your-ai",
+  troubleshooting: "troubleshooting",
+  shortcuts: "keyboard-shortcuts",
+};
 
 const PAGES: Readonly<Record<PageId, Readonly<Record<Language, string>>>> = {
   check: {
@@ -17,6 +31,22 @@ const PAGES: Readonly<Record<PageId, Readonly<Record<Language, string>>>> = {
   data: {
     en: read("docs/where-your-data-goes.md"),
     "zh-CN": read("docs/where-your-data-goes.zh-CN.md"),
+  },
+  quickStart: {
+    en: read("docs/quick-start.md"),
+    "zh-CN": read("docs/quick-start.zh-CN.md"),
+  },
+  connectAi: {
+    en: read("docs/connect-your-ai.md"),
+    "zh-CN": read("docs/connect-your-ai.zh-CN.md"),
+  },
+  troubleshooting: {
+    en: read("docs/troubleshooting.md"),
+    "zh-CN": read("docs/troubleshooting.zh-CN.md"),
+  },
+  shortcuts: {
+    en: read("docs/keyboard-shortcuts.md"),
+    "zh-CN": read("docs/keyboard-shortcuts.zh-CN.md"),
   },
 };
 
@@ -52,15 +82,15 @@ const QUOTES: readonly DocQuote[] = [
   { page: "check", key: "citation.badge.checkPage" },
   { page: "check", key: "citation.quotedName" },
   { page: "check", key: "citation.meaning" },
-  {
-    page: "check",
-    key: "evidence.excluded.sameText",
-    params: { en: { name: "Services Agreement.pdf" }, "zh-CN": { name: "技术服务合同.pdf" } },
-  },
   { page: "check", key: "aiStatement.citations.notFound" },
+  { page: "check", key: "ai.jobs.checks" },
   { page: "check", key: "editor.ai.checkAgainstDocuments" },
   { page: "check", key: "mindCheck.command" },
   { page: "check", key: "claim.state.supported" },
+  { page: "check", key: "claim.state.workedOut" },
+  { page: "check", key: "claim.state.own-view" },
+  { page: "check", key: "claim.opinion" },
+  { page: "check", key: "claim.checkAnyway" },
   { page: "check", key: "claim.working.show" },
   { page: "check", key: "claim.state.overstated" },
   { page: "check", key: "claim.state.partly-supported" },
@@ -74,55 +104,153 @@ const QUOTES: readonly DocQuote[] = [
     key: "claim.unsupported.notFound",
     params: { en: { scope: "Leases" }, "zh-CN": { scope: "Leases" } },
   },
-  { page: "check", key: "claim.reason.refused" },
-  { page: "check", key: "claim.reason.malformed" },
-  { page: "check", key: "claim.reason.no-evidence" },
-  {
-    page: "check",
-    key: "claim.reason.timed-out",
-    params: { en: { detail: "180" }, "zh-CN": { detail: "180" } },
-  },
-  { page: "check", key: "claim.reason.rate-limit" },
   { page: "check", key: "claim.state.recordCite" },
-  { page: "check", key: "claim.reason.consent-revoked" },
-  { page: "check", key: "claim.reason.local-mode" },
-  { page: "check", key: "claim.recheck.edited" },
   { page: "check", key: "claim.checkAgain" },
   { page: "check", key: "claim.limit" },
   { page: "check", key: "checks.smallModel" },
   { page: "check", key: "claim.courtDecision.body" },
   { page: "check", key: "health.unexamined.one" },
-  {
-    page: "check",
-    key: "figures.table.recalculated.sum.other",
-    params: {
-      en: { heading: "Amount", count: "40", key: "Region" },
-      "zh-CN": { heading: "Amount", count: "40", key: "Region" },
-    },
-  },
-  {
-    page: "check",
-    key: "figures.table.notRecalculated",
-    params: { en: { heading: "Share" }, "zh-CN": { heading: "Share" } },
-  },
   { page: "check", key: "claim.why.differsFromAnalysis" },
-  { page: "check", key: "claim.reason.analysis" },
-  { page: "check", key: "health.state.notRecalculated.one" },
   { page: "data", key: "embeddingProviders.localOnly.label" },
   { page: "data", key: "meetings.words.title" },
   { page: "data", key: "ai.jobs.checks" },
+  { page: "data", key: "ai.jobs.checkWrites" },
+  { page: "quickStart", key: "setupPage.work.title" },
+  { page: "quickStart", key: "setupPage.continue" },
+  { page: "quickStart", key: "setupPage.skip" },
+  { page: "quickStart", key: "setupPage.ai.title" },
+  { page: "quickStart", key: "setupPage.ai.connect" },
+  { page: "quickStart", key: "setupPage.ai.install" },
+  { page: "quickStart", key: "setupPage.ai.another" },
+  { page: "quickStart", key: "providers.setup.later" },
+  { page: "quickStart", key: "agents.install.connectYourAi" },
+  { page: "quickStart", key: "agents.connect.getApp" },
+  { page: "quickStart", key: "settings.title" },
+  { page: "quickStart", key: "settings.pages.ai" },
+  { page: "quickStart", key: "home.title" },
+  { page: "quickStart", key: "sidebar.all" },
+  { page: "quickStart", key: "sidebar.plus" },
+  { page: "quickStart", key: "sidebar.plus.addDocuments" },
+  { page: "quickStart", key: "sidebar.plus.linkFolder" },
+  { page: "quickStart", key: "sidebar.newMind" },
+  { page: "quickStart", key: "noteAsk.placeholder" },
+  { page: "quickStart", key: "noteAsk.starter.documents.summary" },
+  { page: "quickStart", key: "noteAsk.send" },
+  { page: "quickStart", key: "mindCheck.command" },
+  { page: "quickStart", key: "citation.open.page" },
+  { page: "quickStart", key: "citation.open.document" },
+  { page: "quickStart", key: "claim.addAsCitation" },
+  { page: "connectAi", key: "settings.title" },
+  { page: "connectAi", key: "settings.pages.ai" },
+  { page: "connectAi", key: "setupPage.ai.title" },
+  { page: "connectAi", key: "setupPage.ai.connect" },
+  { page: "connectAi", key: "agents.programs.foundTitle" },
+  { page: "connectAi", key: "agents.programs.refresh" },
+  { page: "connectAi", key: "agents.customAcp.title" },
+  { page: "connectAi", key: "agents.connect.allow" },
+  { page: "connectAi", key: "agents.share.all" },
+  { page: "connectAi", key: "agents.share.folders" },
+  { page: "connectAi", key: "folder.keepInside" },
+  { page: "connectAi", key: "agents.pairing.folders" },
+  { page: "connectAi", key: "agents.pairing.disconnect" },
+  { page: "connectAi", key: "agents.done.undo" },
+  { page: "connectAi", key: "agents.pairing.activity" },
+  { page: "connectAi", key: "agents.pairing.repair" },
+  { page: "connectAi", key: "agents.settings.disconnectAll" },
+  { page: "connectAi", key: "noteAsk.placeholder" },
+  { page: "connectAi", key: "noteAsk.modelNone" },
+  { page: "connectAi", key: "embeddingProviders.localOnly.label" },
+  { page: "troubleshooting", key: "meetings.line.microphoneDenied" },
+  { page: "troubleshooting", key: "meetings.line.systemDenied" },
+  { page: "troubleshooting", key: "meetings.line.openSettings.mac" },
+  { page: "troubleshooting", key: "meetings.line.openSettings.other" },
+  { page: "troubleshooting", key: "meetings.guide.where.microphone" },
+  { page: "troubleshooting", key: "meetings.guide.where.system" },
+  { page: "troubleshooting", key: "meetings.guide.done.system" },
+  { page: "troubleshooting", key: "meetings.guide.restart" },
+  { page: "troubleshooting", key: "providers.secrets.plainText.title" },
+  { page: "troubleshooting", key: "providers.secrets.plainText.body" },
+  { page: "troubleshooting", key: "providers.secrets.plainText.accept" },
+  { page: "troubleshooting", key: "providers.secrets.unavailable" },
+  { page: "troubleshooting", key: "sidebar.all" },
+  { page: "troubleshooting", key: "unread.count.one" },
+  { page: "troubleshooting", key: "unread.show" },
+  { page: "troubleshooting", key: "agents.install.signIn.signedIn" },
+  { page: "troubleshooting", key: "skipped.count.one" },
+  { page: "troubleshooting", key: "skipped.convert" },
+  { page: "troubleshooting", key: "skipped.next.pages" },
+  {
+    page: "troubleshooting",
+    key: "documents.status.failed",
+    params: {
+      en: { reason: translate("en", "documents.failure.unreadable") },
+      "zh-CN": { reason: translate("zh-CN", "documents.failure.unreadable") },
+    },
+  },
+  { page: "troubleshooting", key: "documents.pagesUnread.all" },
+  { page: "troubleshooting", key: "unread.reason.passwordPdf" },
+  { page: "troubleshooting", key: "documents.unlockAction" },
+  { page: "troubleshooting", key: "unread.reason.password" },
+  {
+    page: "troubleshooting",
+    key: "unread.reason.olderOffice",
+    params: { en: { extension: ".docx" }, "zh-CN": { extension: ".docx" } },
+  },
+  {
+    page: "troubleshooting",
+    key: "unread.reason.format",
+    params: { en: { extension: ".pages" }, "zh-CN": { extension: ".pages" } },
+  },
+  { page: "troubleshooting", key: "unread.reason.scan" },
+  { page: "troubleshooting", key: "unread.ocr" },
+  { page: "troubleshooting", key: "unread.reason.damaged" },
+  { page: "troubleshooting", key: "documents.retryAction" },
+  {
+    page: "troubleshooting",
+    key: "noteAsk.paused.unavailable.one",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  {
+    page: "troubleshooting",
+    key: "noteAsk.problem.missing",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  { page: "troubleshooting", key: "agents.programs.notFoundDetail" },
+  { page: "troubleshooting", key: "agents.programs.notFoundTitle" },
+  { page: "troubleshooting", key: "settings.title" },
+  { page: "troubleshooting", key: "settings.pages.ai" },
+  { page: "troubleshooting", key: "agents.programs.installLink" },
+  { page: "troubleshooting", key: "agents.programs.refresh" },
+  { page: "troubleshooting", key: "agents.customAcp.title" },
+  { page: "troubleshooting", key: "agents.customAcp.use" },
+  {
+    page: "troubleshooting",
+    key: "noteAsk.problem.signed-out",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  {
+    page: "troubleshooting",
+    key: "noteAsk.problem.signed-out.custom",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  { page: "troubleshooting", key: "noteAsk.signIn" },
+  { page: "troubleshooting", key: "noteAsk.tryAgain" },
+  { page: "shortcuts", key: "command.palette.open" },
+  { page: "shortcuts", key: "settings.title" },
+  { page: "shortcuts", key: "settings.pages.meetings" },
 ];
 
 const rendered = (quote: DocQuote, language: Language): string =>
   translate(language, quote.key, quote.params?.[language]);
 
+const FENCED_CODE = /```[\s\S]*?```/g;
 const BACKTICKED = /`([^`\n]+)`/g;
 
 function backticked(text: string): string[] {
-  return [...text.matchAll(BACKTICKED)].map((match) => match[1] as string);
+  return [...text.replace(FENCED_CODE, "").matchAll(BACKTICKED)].map((match) => match[1] as string);
 }
 
-describe("docs pages 3 and 4 quote the interface", () => {
+describe("help docs quote the interface", () => {
   test.each(QUOTES)("$page quotes $key in English and Chinese", (quote) => {
     for (const language of ["en", "zh-CN"] as const) {
       expect(
@@ -134,10 +262,9 @@ describe("docs pages 3 and 4 quote the interface", () => {
 
   test("the Chinese pages follow the guide's spacing and never say 您", () => {
     for (const page of Object.keys(PAGES) as PageId[]) {
-      expect(PAGES[page]["zh-CN"]).not.toContain("您");
-      expect(PAGES[page]["zh-CN"]).not.toMatch(
-        /[\p{Script=Han}][A-Za-z0-9]|[A-Za-z0-9][\p{Script=Han}]/u,
-      );
+      const stripped = PAGES[page]["zh-CN"].replace(FENCED_CODE, "");
+      expect(stripped).not.toContain("您");
+      expect(stripped).not.toMatch(/[\p{Script=Han}][A-Za-z0-9]|[A-Za-z0-9][\p{Script=Han}]/u);
     }
   });
 
@@ -161,11 +288,67 @@ describe("docs pages 3 and 4 quote the interface", () => {
     }
   });
 
+  test("a release and Troubleshooting say the same about the first opening", () => {
+    const release = read(".github/release-intro.md");
+    for (const steps of [
+      "open it once and click **Done**, then open **System Settings › Privacy & Security** and click **Open Anyway**. Confirm the second warning too.",
+      "click **More info**, then **Run anyway**.",
+    ]) {
+      expect(release).toContain(steps);
+      expect(PAGES.troubleshooting.en).toContain(steps);
+      expect(read("README.md")).toContain(steps);
+    }
+    for (const steps of [
+      "先打开一次并点击**完成**，然后前往**系统设置 › 隐私与安全性**，点击**仍要打开**。再次出现提示时同样确认打开。",
+      "点击**更多信息**，再点击**仍要运行**。",
+    ]) {
+      expect(release).toContain(steps);
+      expect(PAGES.troubleshooting["zh-CN"]).toContain(steps);
+      expect(read("README.zh-CN.md")).toContain(steps);
+    }
+  });
+
   test("each page links to its other language", () => {
-    expect(PAGES.check.en).toContain("[简体中文](how-the-check-works.zh-CN.md)");
-    expect(PAGES.check["zh-CN"]).toContain("[English](how-the-check-works.md)");
-    expect(PAGES.data.en).toContain("[简体中文](where-your-data-goes.zh-CN.md)");
-    expect(PAGES.data["zh-CN"]).toContain("[English](where-your-data-goes.md)");
+    for (const [page, stem] of Object.entries(PAGE_FILES) as [PageId, string][]) {
+      expect(PAGES[page].en).toContain(`[简体中文](${stem}.zh-CN.md)`);
+      expect(PAGES[page]["zh-CN"]).toContain(`[English](${stem}.md)`);
+    }
+  });
+
+  test.each(["check", "quickStart", "connectAi", "troubleshooting", "shortcuts"] as const)(
+    "the %s page stays under 800 words",
+    (page) => {
+      const words = PAGES[page].en.trim().split(/\s+/).length;
+      expect(words, `${page} has ${words} words`).toBeLessThan(800);
+    },
+  );
+});
+
+describe("keyboard shortcuts pages stay in sync with the command list", () => {
+  test("docs/keyboard-shortcuts.md and .zh-CN.md match scripts/keyboardShortcuts.ts", async () => {
+    const all = await loadCommands();
+    expect(
+      PAGES.shortcuts.en,
+      "docs/keyboard-shortcuts.md is out of date; run `npm run docs:shortcuts`",
+    ).toBe(renderKeyboardShortcuts("en", all));
+    expect(
+      PAGES.shortcuts["zh-CN"],
+      "docs/keyboard-shortcuts.zh-CN.md is out of date; run `npm run docs:shortcuts`",
+    ).toBe(renderKeyboardShortcuts("zh-CN", all));
+  });
+
+  test("every registered command with a shortcut is accounted for, with no stale entries", async () => {
+    const all = await loadCommands();
+    const withKeys = new Set(
+      all
+        .filter((command) => command.shortcut !== undefined || command.rowKeys !== undefined)
+        .map((command) => command.id),
+    );
+    const accounted = accountedCommandIds();
+    const missing = [...withKeys].filter((id) => !accounted.has(id));
+    const stale = [...accounted].filter((id) => !withKeys.has(id));
+    expect(missing, "new command shortcuts missing from scripts/keyboardShortcuts.ts").toEqual([]);
+    expect(stale, "stale command ids in scripts/keyboardShortcuts.ts").toEqual([]);
   });
 });
 

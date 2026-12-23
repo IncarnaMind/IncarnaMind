@@ -30,7 +30,12 @@
  * the XML parser's refusal of a DOCTYPE apply (./zip, ./xml).
  */
 import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
-import { type NumberingScheme, schemeOfWordLevels } from "../../../shared/numbering";
+import {
+  CUSTOM_NUMBERING_ATTRIBUTE,
+  type CustomListLevel,
+  type CustomListNumbering,
+} from "../../../shared/customNumbering";
+import type { NumberingScheme } from "../../../shared/numbering";
 import { NODE_CHARACTER, targetHash } from "../../../shared/proposals";
 import { MAX_NOTE_START, readWordAtom } from "../../../shared/wordFiles";
 import { groupWordLists } from "../../../shared/wordLists";
@@ -67,9 +72,18 @@ import {
 } from "../../api";
 import { emuToPixels } from "../../pageDefaults";
 import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
-import { headingLevelOf, paragraphHeadingLevel, textIn } from "./docx";
+import { textIn } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
+import { holdsUnfilled, isUnfilled, rowsOf } from "./docxControls";
+import {
+  type ImportListInfo,
+  ImportListTracker,
+  type ImportNumbering,
+  type ImportStyles,
+  readImportNumbering,
+  readImportStyles,
+} from "./docxImportNumbering";
 import { LookReader, type ParagraphLookContext, type TableLookContext } from "./docxLook";
 import {
   NS_STRICT,
@@ -79,9 +93,13 @@ import {
   WordRefusedError,
   type WordReview,
 } from "./docxPackage";
+import { paragraphHeadingLevel } from "./docxStyles";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
-import { readStyleTable, type WordStyleTable } from "./wordStyleTable";
+import { ommlToLatex, standaloneOmml } from "./omml";
+import { equationFormSignature } from "./ommlNormalise";
+import { type KeptWhole, opensControl } from "./wordControls";
+import { readStyleTable } from "./wordStyleTable";
 import {
   child,
   descendants,
@@ -97,6 +115,8 @@ import {
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 /** The most picture bytes one import puts into a Mind; the rest are kept as is. */
 const MAX_IMAGES_BYTES = 64 * 1024 * 1024;
+/** A table and one inside it open; Word files can nest them thousands deep. */
+const OPEN_TABLE_DEPTH = 2;
 
 /** A Word document read as a Mind's Blocks. */
 export interface WordStructure {
@@ -263,12 +283,15 @@ export function kindAt(file: PlaceFile, source: string, kind: WordAtomKind): boo
   }
 }
 
+/** `closed`: the content controls and tables to keep as one Block each, as the Note read for has them (`keptWholeIn`). */
 export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
+  closed: KeptWhole = new Set(),
 ): Promise<WordDocument> {
   try {
     const reader = await Reader.open(pkg, review);
+    reader.keptWhole = closed;
     return reader.readDocument();
   } catch (error) {
     throw refusalOf(error);
@@ -282,107 +305,10 @@ export const decodePart = (bytes: Uint8Array): string =>
 // ---------------------------------------------------------------------------
 // Parts the document refers to
 
-interface ParagraphStyle {
-  level: number | null;
-  numId: string | null;
-  ilvl: number | null;
-}
-
-interface Styles {
-  table: WordStyleTable;
-  paragraph: Map<string, ParagraphStyle>;
-  /** The style of a paragraph that names none. */
-  defaultId: string | null;
-}
+type Styles = ImportStyles;
 
 function readStyles(xml: string | undefined): Styles {
-  const table = readStyleTable(xml ? parseXml(xml) : undefined);
-  const paragraph = new Map<string, ParagraphStyle>();
-  for (const style of table.styles) {
-    if (style.type !== "paragraph") continue;
-    const numPr = child(child(style.element, "w:pPr") ?? style.element, "w:numPr");
-    const ilvl = numPr && child(numPr, "w:ilvl")?.attrs["w:val"];
-    paragraph.set(style.id, {
-      level: headingLevelOf(style.element),
-      numId: (numPr && child(numPr, "w:numId")?.attrs["w:val"]) ?? null,
-      ilvl: ilvl === undefined || ilvl === null ? null : Number(ilvl),
-    });
-  }
-  return { table, paragraph, defaultId: table.defaultOf("paragraph") };
-}
-
-const styleChain = (styles: Styles, id: string | null): ParagraphStyle[] =>
-  styles.table.chain("paragraph", id).flatMap((style) => styles.paragraph.get(style.id) ?? []);
-
-interface ListLevel {
-  format: string;
-  start: number;
-  /** Its number's text, "%1." or "(%2)": the scheme it is written in (#1419). */
-  text: string;
-}
-
-interface Numbering {
-  /** abstractNumId → level → its format and start. */
-  abstracts: Map<string, Map<number, ListLevel>>;
-  /** numId → its abstract numbering and its overrides by level. */
-  nums: Map<string, { abstract: string; overrides: Map<number, Partial<ListLevel>> }>;
-}
-
-function readLevel(lvl: XmlElement): Partial<ListLevel> {
-  const format = child(lvl, "w:numFmt")?.attrs["w:val"];
-  const start = child(lvl, "w:start")?.attrs["w:val"];
-  const text = child(lvl, "w:lvlText")?.attrs["w:val"];
-  return {
-    ...(format !== undefined && { format }),
-    ...(text !== undefined && { text }),
-    ...(start !== undefined && Number.isFinite(Number(start)) && { start: Number(start) }),
-  };
-}
-
-function readNumbering(xml: string | undefined, styles: Styles): Numbering {
-  const abstracts = new Map<string, Map<number, ListLevel>>();
-  const nums: Numbering["nums"] = new Map();
-  const styleLinks = new Map<string, string>();
-  for (const element of xml ? elements(parseXml(xml)) : []) {
-    if (element.name === "w:abstractNum") {
-      const id = element.attrs["w:abstractNumId"];
-      if (id === undefined) continue;
-      const levels = new Map<number, ListLevel>();
-      for (const lvl of elements(element).filter((each) => each.name === "w:lvl")) {
-        const level = readLevel(lvl);
-        levels.set(Number(lvl.attrs["w:ilvl"] ?? 0), {
-          format: level.format ?? "decimal",
-          start: level.start ?? 1,
-          text: level.text ?? "",
-        });
-      }
-      abstracts.set(id, levels);
-      const link = child(element, "w:numStyleLink")?.attrs["w:val"];
-      if (link) styleLinks.set(id, link);
-    } else if (element.name === "w:num") {
-      const id = element.attrs["w:numId"];
-      const abstract = child(element, "w:abstractNumId")?.attrs["w:val"];
-      if (id === undefined || abstract === undefined) continue;
-      const overrides = new Map<number, Partial<ListLevel>>();
-      for (const override of elements(element).filter((each) => each.name === "w:lvlOverride")) {
-        const lvl = child(override, "w:lvl");
-        const start = child(override, "w:startOverride")?.attrs["w:val"];
-        overrides.set(Number(override.attrs["w:ilvl"] ?? 0), {
-          ...(lvl ? readLevel(lvl) : {}),
-          ...(start !== undefined && Number.isFinite(Number(start)) && { start: Number(start) }),
-        });
-      }
-      nums.set(id, { abstract, overrides });
-    }
-  }
-  // A numbering that only links to a style's: its levels are the style's numbering's.
-  for (const [abstract, styleId] of styleLinks) {
-    const numId = styleChain(styles, styleId).find((style) => style.numId)?.numId;
-    const linked = numId ? nums.get(numId)?.abstract : undefined;
-    const levels = linked ? abstracts.get(linked) : undefined;
-    if (levels && (abstracts.get(abstract)?.size ?? 0) === 0) abstracts.set(abstract, levels);
-  }
-  return { abstracts, nums };
+  return readImportStyles(readStyleTable(xml ? parseXml(xml) : undefined));
 }
 
 /** The text of a part, or of an element in it: its paragraphs, a line each; a table row's cells by tabs. */
@@ -596,13 +522,7 @@ interface OpenField {
   separated: boolean;
 }
 
-interface ListInfo {
-  abstract: string;
-  numId: string;
-  level: number;
-  ordered: boolean;
-  number: number;
-}
+type ListInfo = ImportListInfo;
 
 /** A Block mapped from the document, with its list numbering if it is a list's item. */
 interface Item {
@@ -760,9 +680,14 @@ class Reader {
   /** Each element name's elements, in document order: a place's element is at its number. */
   private readonly byName = new Map<string, XmlElement[]>();
   readonly origins = new Map<NodeJSON, XmlElement>();
+  keptWhole: KeptWhole = new Set();
+  /** How many tables what is being read is in. */
+  private tablesAround = 0;
   private readonly merged = new Map<NodeJSON, XmlElement[]>();
   /** The run whose content is being read. */
   private currentRun: XmlElement | null = null;
+  /** The runs of table cells' controls that nobody filled in. */
+  private readonly promptRuns = new Set<XmlElement>();
   private readonly duplicateParaIds = new Set<string>();
   private readonly sources = new Map<string, Omit<WordSource, "f">>();
   private readonly report: WordImportReport;
@@ -778,9 +703,7 @@ class Reader {
   /** The content of the paragraph read last, which takes marks no paragraph follows. */
   private lastContent: NodeJSON[] | null = null;
   private readonly noteNumbers = { footnote: 0, endnote: 0 };
-  /** abstractNumId → the number each level has reached; numIds seen, for their start overrides. */
-  private readonly counters = new Map<string, number[]>();
-  private readonly numIdsSeen = new Set<string>();
+  private readonly listTracker: ImportListTracker;
   /** Someone's changes read as Proposals, by request (#108). */
   private readonly changes = new Map<string, WordChangeRequest>();
   /**
@@ -801,7 +724,7 @@ class Reader {
     private readonly document: XmlElement,
     private readonly rels: Map<string, Relationship>,
     private readonly styles: Styles,
-    private readonly numbering: Numbering,
+    numbering: ImportNumbering,
     /** Each comment's own id, by the file's `w:id` (#328): the mark on its words names it. */
     private readonly commentIds: Map<string, string>,
     /** Its comments, with their threads and resolved state (#328). */
@@ -828,6 +751,7 @@ class Reader {
       comments: review.comments,
       sections: 0,
     };
+    this.listTracker = new ImportListTracker(numbering, styles);
     this.numberElements(document);
   }
 
@@ -851,7 +775,10 @@ class Reader {
     const stylesXml = await read("/styles");
     const numberingXml = await read("/numbering");
     const styles = readStyles(stylesXml);
-    const numbering = readNumbering(numberingXml, styles);
+    const numbering = readImportNumbering(
+      numberingXml ? parseXml(numberingXml) : undefined,
+      styles,
+    );
     const themeXml = await read("/theme");
     const settingsXml = await read("/settings");
     const lookReader = () =>
@@ -1256,26 +1183,13 @@ class Reader {
   private blocks(container: XmlElement, into: NodeJSON[], inCell: boolean): void {
     const items: Item[] = [];
     this.collect(container, items, inCell);
-    into.push(...groupLists(items, (numId, used, own) => this.schemeOf(numId, used, own)));
-  }
-
-  private schemeOf(
-    numId: string,
-    used: readonly number[],
-    own: readonly number[],
-  ): { scheme: NumberingScheme; startLevel: number } | null {
-    const num = this.numbering.nums.get(numId);
-    const base = num ? this.numbering.abstracts.get(num.abstract) : undefined;
-    const levels = new Map<number, { format: string; text: string }>();
-    for (let level = 0; level <= Math.max(...used); level++) {
-      const override = num?.overrides.get(level);
-      const own = base?.get(level);
-      levels.set(level, {
-        format: override?.format ?? own?.format ?? "decimal",
-        text: override?.text ?? own?.text ?? "",
-      });
-    }
-    return schemeOfWordLevels(levels, used, own);
+    into.push(
+      ...groupLists(
+        items,
+        (numId, used, own) => this.listTracker.schemeOf(numId, used, own),
+        (numId, used) => this.listTracker.customLevelsOf(numId, used),
+      ),
+    );
   }
 
   private collect(container: XmlElement, items: Item[], inCell: boolean): void {
@@ -1285,10 +1199,12 @@ class Reader {
           items.push(this.paragraph(element, inCell));
           break;
         case "w:tbl":
-          items.push({ node: this.table(element, inCell), list: null });
+          items.push({ node: this.table(element), list: null });
           break;
         case "w:sdt":
-          items.push({ node: this.blockControl(element), list: null });
+          if (opensControl(element) && !this.keptWhole.has(this.place(element)))
+            this.collect(child(element, "w:sdtContent") ?? element, items, inCell);
+          else items.push({ node: this.blockControl(element), list: null });
           break;
         case "w:customXml":
           this.collect(element, items, inCell);
@@ -1316,7 +1232,7 @@ class Reader {
     }
   }
 
-  /** A block content control (a table of contents, a cover page, a form's section): kept as is. */
+  /** A block content control that isn't only text (a table of contents, a cover page, a date): kept as is. */
   private blockControl(sdt: XmlElement): NodeJSON {
     const gallery = descendants(child(sdt, "w:sdtPr") ?? sdt, "w:docPartGallery")[0]?.attrs[
       "w:val"
@@ -1328,6 +1244,7 @@ class Reader {
     return this.blockAtom("control", this.place(sdt), {
       text,
       ...(toc && { info: { field: "TOC", ...(looks && { looks }) } }),
+      ...(isUnfilled(sdt) && { info: { prompt: true } }),
     });
   }
 
@@ -1346,7 +1263,7 @@ class Reader {
     const context = this.look.paragraph(p, this.tableLook);
     const first = descendants(p, "w:r").find((r) => descendants(r, "w:t").length > 0);
     const run = this.look.run(first && child(first, "w:rPr"), context, 0).key;
-    return this.look.paragraphKey(context, run && this.look.canBeParagraphRun(run) ? run : null);
+    return this.look.paragraphKey(context, run ? this.look.paragraphRun(run) : null);
   }
 
   private headingLevel(styleId: string | null, pPr: XmlElement | undefined): number | null {
@@ -1354,55 +1271,28 @@ class Reader {
   }
 
   /** The list a paragraph is an item of, through its own numbering or its style's; null for none. */
-  private listOf(styleId: string | null, pPr: XmlElement | undefined): ListInfo | null {
-    const own = pPr && child(pPr, "w:numPr");
-    const chain = styleChain(this.styles, styleId);
-    const numId =
-      (own && child(own, "w:numId")?.attrs["w:val"]) ??
-      chain.find((style) => style.numId !== null)?.numId ??
-      null;
-    if (numId === null || numId === "0") return null;
-    const ownLevel = own && child(own, "w:ilvl")?.attrs["w:val"];
-    const level = Math.min(
-      8,
-      Math.max(
-        0,
-        ownLevel !== undefined && ownLevel !== null
-          ? Number(ownLevel)
-          : (chain.find((style) => style.ilvl !== null)?.ilvl ?? 0),
-      ),
-    );
-    const num = this.numbering.nums.get(numId);
-    if (!num) return null;
-    const base = this.numbering.abstracts.get(num.abstract)?.get(level);
-    const override = num.overrides.get(level);
-    const format = override?.format ?? base?.format ?? "decimal";
-    if (format === "none") return null;
+  private listOf(
+    styleId: string | null,
+    pPr: XmlElement | undefined,
+    asHeading: boolean,
+  ): ListInfo | null {
+    return this.listTracker.listOf(styleId, pPr, asHeading);
+  }
 
-    const start = (at: number) =>
-      num.overrides.get(at)?.start ??
-      this.numbering.abstracts.get(num.abstract)?.get(at)?.start ??
-      1;
-    let counters = this.counters.get(num.abstract);
-    if (!counters) {
-      counters = Array.from({ length: 9 }, (_, at) => start(at) - 1);
-      this.counters.set(num.abstract, counters);
+  private inNote = false;
+  private keepMathAsAtom = false;
+  private readonly equationForms = new Map<string, string>();
+
+  /** First form of a LaTeX (per kind) converts; a later one with different XML stays a kept atom (#1037). */
+  private acceptEquationForm(kind: "inline" | "display", latex: string, el: XmlElement): boolean {
+    const key = `${kind}:${latex}`;
+    const form = equationFormSignature(el);
+    const first = this.equationForms.get(key);
+    if (first === undefined) {
+      this.equationForms.set(key, form);
+      return true;
     }
-    if (!this.numIdsSeen.has(numId)) {
-      this.numIdsSeen.add(numId);
-      for (const [at, value] of num.overrides) {
-        if (value.start !== undefined) counters[at] = value.start - 1;
-      }
-    }
-    counters[level] = (counters[level] ?? 0) + 1;
-    for (let deeper = level + 1; deeper < 9; deeper++) counters[deeper] = start(deeper) - 1;
-    return {
-      abstract: num.abstract,
-      numId,
-      level,
-      ordered: format !== "bullet",
-      number: counters[level] ?? 1,
-    };
+    return first === form;
   }
 
   private paragraph(p: XmlElement, inCell: boolean): Item {
@@ -1424,7 +1314,20 @@ class Reader {
     const pPr = child(p, "w:pPr");
     const styleId = (pPr && child(pPr, "w:pStyle")?.attrs["w:val"]) ?? this.styles.defaultId;
     const level = this.headingLevel(styleId, pPr);
-    const list = level === null ? this.listOf(styleId, pPr) : null;
+    const list = this.listOf(styleId, pPr, level !== null);
+    const displayLatex =
+      level === null && list === null && this.pending.length === 0 && this.openComments.size === 0
+        ? standaloneOmml(p, pPr)
+        : null;
+    if (displayLatex !== null && this.acceptEquationForm("display", displayLatex, p)) {
+      const id = newId();
+      this.sources.set(id, this.sourceOf(p));
+      this.report.paragraphs++;
+      return {
+        node: { type: "blockMath", attrs: { [BLOCK_ID_ATTRIBUTE]: id, latex: displayLatex } },
+        list: null,
+      };
+    }
     this.paragraphLook = this.look.paragraph(p, this.tableLook);
     const node =
       level === null
@@ -1434,7 +1337,13 @@ class Reader {
     this.pending = [];
     this.fieldDepth = 0;
     this.field = null;
-    this.inline(p, [], node.content);
+    const prevKeep = this.keepMathAsAtom;
+    if (displayLatex !== null) this.keepMathAsAtom = true;
+    try {
+      this.inline(p, [], node.content);
+    } finally {
+      this.keepMathAsAtom = prevKeep;
+    }
     this.commentPlaces.paragraph(node.content);
     const unfinished = this.takeField();
     if (unfinished) {
@@ -1469,11 +1378,16 @@ class Reader {
   // -------------------------------------------------------------------------
   // Tables
 
-  private table(tbl: XmlElement, nested: boolean): NodeJSON {
-    const rows = rowsOf(tbl, (element) => this.marker(element));
-    if (nested || rows.length === 0) {
-      return this.blockAtom("table", this.place(tbl), { text: blockText(tbl) });
-    }
+  private table(tbl: XmlElement): NodeJSON {
+    const rows = rowsOf(tbl, this.promptRuns, (element) => this.marker(element));
+    const place = this.place(tbl);
+    if (
+      rows.length === 0 ||
+      this.tablesAround >= OPEN_TABLE_DEPTH ||
+      (this.tablesAround > 0 && this.keptWhole.has(place))
+    )
+      return this.blockAtom("table", place, { text: blockText(tbl) });
+    this.tablesAround++;
     const gridColumns = descendants(child(tbl, "w:tblGrid") ?? tbl, "w:gridCol").length;
 
     interface Placed {
@@ -1559,6 +1473,7 @@ class Reader {
       if (!empty) this.blocks(cell.cell, content.get(into) ?? [], true);
     }
     this.tableLook = outer;
+    this.tablesAround--;
 
     const tableRows: NodeJSON[] = placed.map((row, r) => {
       const trPr = rows[r] && child(rows[r].element, "w:trPr");
@@ -1659,7 +1574,8 @@ class Reader {
           break;
         }
         case "w:r":
-          this.run(element, this.withComments(marks), out);
+          if (this.promptRuns.has(element)) out.push(this.control(element, element));
+          else this.run(element, this.withComments(marks), out);
           break;
         case "w:hyperlink": {
           const href = this.hrefOf(element);
@@ -1678,11 +1594,7 @@ class Reader {
           break;
         }
         case "w:sdt":
-          out.push(
-            this.atom("control", this.place(element), {
-              label: textIn(child(element, "w:sdtContent") ?? element),
-            }),
-          );
+          out.push(this.control(element, child(element, "w:sdtContent") ?? element));
           break;
         case "w:ins":
         case "w:moveTo":
@@ -1697,16 +1609,22 @@ class Reader {
           out.push(this.bookmark(element));
           break;
         case "m:oMath":
-          out.push(this.atom("equation", this.place(element), { label: mathText(element) }));
+        case "m:oMathPara": {
+          const latex = this.inNote || this.keepMathAsAtom ? null : ommlToLatex(element, false);
+          if (latex !== null && this.acceptEquationForm("inline", latex, element)) {
+            const mathNode: NodeJSON = { type: "inlineMath", attrs: { latex } };
+            this.origins.set(mathNode, element);
+            out.push(mathNode);
+          } else {
+            out.push(
+              this.atom("equation", this.place(element), {
+                label: mathText(element),
+                ...(element.name === "m:oMathPara" && { info: { display: true } }),
+              }),
+            );
+          }
           break;
-        case "m:oMathPara":
-          out.push(
-            this.atom("equation", this.place(element), {
-              label: mathText(element),
-              info: { display: true },
-            }),
-          );
-          break;
+        }
         default:
           if (TRANSPARENT.has(element.name)) this.inline(element, marks, out);
           else if (RANGES.has(element.name)) out.push(this.atom("range", this.place(element), {}));
@@ -1756,7 +1674,19 @@ class Reader {
       // A move's old place keeps its text in w:t, a deletion in w:delText.
       label:
         kind === "deletion" && element.name === "w:del" ? deletedText(element) : textIn(element),
-      info: { ...(author && { author }), ...(date && { date }) },
+      info: {
+        ...(author && { author }),
+        ...(date && { date }),
+        ...(kind === "insertion" && holdsUnfilled(element) && { prompt: true }),
+      },
+    });
+  }
+
+  private control(element: XmlElement, content: XmlElement): NodeJSON {
+    const prompt = this.promptRuns.has(element) || holdsUnfilled(element);
+    return this.atom("control", this.place(element), {
+      label: textIn(content),
+      ...(prompt && { info: { prompt } }),
     });
   }
 
@@ -1766,16 +1696,16 @@ class Reader {
     for (const node of content) {
       if (node.type !== "text" || !node.text) continue;
       const key = runLookOf(node);
-      characters.set(key, (characters.get(key) ?? 0) + node.text.length);
+      const base = key !== null ? this.look.paragraphRun(key) : null;
+      characters.set(base, (characters.get(base) ?? 0) + node.text.length);
     }
     if (characters.size === 0) {
       const run = this.look.run(pPr && child(pPr, "w:rPr"), this.paragraphLook, 0).key;
-      return run !== null && this.look.canBeParagraphRun(run) ? run : null;
+      return run !== null ? this.look.paragraphRun(run) : null;
     }
     let main: string | null = null;
     let most = 0;
     for (const [key, count] of characters) {
-      if (key !== null && !this.look.canBeParagraphRun(key)) continue;
       if (count > most) {
         most = count;
         main = key;
@@ -1996,36 +1926,41 @@ class Reader {
    * note keeps as is.
    */
   noteParagraphs(note: XmlElement): NoteParagraph[] | null {
-    for (const element of walk(note)) {
-      const { name } = element;
-      if (CHANGES.has(name) || CHANGE_RANGES.has(name) || name in KEPT_CHANGES) return null;
-    }
-    const paragraphs: NoteParagraph[] = [];
-    let waiting: NodeJSON[] = [];
-    for (const element of elements(note)) {
-      if (element.name === "w:p") {
-        if (fieldBalance(element, 0) !== 0) return null;
-        this.field = null;
-        this.fieldDepth = 0;
-        this.paragraphLook = this.look.paragraph(element, null);
-        const content = waiting;
-        waiting = [];
-        this.inline(element, [], content);
-        paragraphs.push({ element, content });
-      } else if (element.name === "w:bookmarkStart" || element.name === "w:bookmarkEnd") {
-        waiting.push(this.bookmark(element));
-      } else if (RANGES.has(element.name)) {
-        waiting.push(this.atom("range", this.place(element), {}));
-      } else if (!IGNORED.has(element.name) && !PROPERTIES.has(element.name)) {
-        return null;
+    this.inNote = true;
+    try {
+      for (const element of walk(note)) {
+        const { name } = element;
+        if (CHANGES.has(name) || CHANGE_RANGES.has(name) || name in KEPT_CHANGES) return null;
       }
+      const paragraphs: NoteParagraph[] = [];
+      let waiting: NodeJSON[] = [];
+      for (const element of elements(note)) {
+        if (element.name === "w:p") {
+          if (fieldBalance(element, 0) !== 0) return null;
+          this.field = null;
+          this.fieldDepth = 0;
+          this.paragraphLook = this.look.paragraph(element, null);
+          const content = waiting;
+          waiting = [];
+          this.inline(element, [], content);
+          paragraphs.push({ element, content });
+        } else if (element.name === "w:bookmarkStart" || element.name === "w:bookmarkEnd") {
+          waiting.push(this.bookmark(element));
+        } else if (RANGES.has(element.name)) {
+          waiting.push(this.atom("range", this.place(element), {}));
+        } else if (!IGNORED.has(element.name) && !PROPERTIES.has(element.name)) {
+          return null;
+        }
+      }
+      const last = paragraphs.at(-1);
+      if (!last) return null;
+      last.content.push(...waiting);
+      return paragraphs.every((paragraph) => paragraph.content.every(holdsInFootnote))
+        ? paragraphs
+        : null;
+    } finally {
+      this.inNote = false;
     }
-    const last = paragraphs.at(-1);
-    if (!last) return null;
-    last.content.push(...waiting);
-    return paragraphs.every((paragraph) => paragraph.content.every(holdsInFootnote))
-      ? paragraphs
-      : null;
   }
 
   // -------------------------------------------------------------------------
@@ -2276,31 +2211,6 @@ function fieldBalance(paragraph: XmlElement, depth: number): number {
   return at;
 }
 
-/** A table's rows and each row's cells, past the controls and custom XML that may wrap them. */
-function rowsOf(
-  tbl: XmlElement,
-  other: (element: XmlElement) => void,
-): { element: XmlElement; cells: XmlElement[] }[] {
-  const rows: { element: XmlElement; cells: XmlElement[] }[] = [];
-  const unwrap = (node: XmlElement, name: string, into: XmlElement[]) => {
-    for (const element of elements(node)) {
-      if (element.name === name) into.push(element);
-      else if (element.name === "w:sdt")
-        unwrap(child(element, "w:sdtContent") ?? element, name, into);
-      else if (element.name === "w:customXml") unwrap(element, name, into);
-      else other(element);
-    }
-  };
-  const trs: XmlElement[] = [];
-  unwrap(tbl, "w:tr", trs);
-  for (const tr of trs) {
-    const cells: XmlElement[] = [];
-    unwrap(tr, "w:tc", cells);
-    if (cells.length > 0) rows.push({ element: tr, cells });
-  }
-  return rows;
-}
-
 function groupLists(
   items: readonly Item[],
   schemeOf: (
@@ -2308,6 +2218,7 @@ function groupLists(
     used: readonly number[],
     own: readonly number[],
   ) => { scheme: NumberingScheme; startLevel: number } | null,
+  customLevelsOf: (numId: string, used: readonly number[]) => CustomListLevel[] | null,
 ): NodeJSON[] {
   const levelsUsed = (key: (list: ListInfo) => string) => {
     const used = new Map<string, Set<number>>();
@@ -2326,15 +2237,27 @@ function groupLists(
   const abstractOf = new Map(
     items.flatMap(({ list }) => (list ? [[list.numId, list.abstract]] : [])),
   );
-  const schemes = new Map(
-    [...byList].map(([numId, own]) => [
-      numId,
-      schemeOf(numId, [...(byDefinition.get(abstractOf.get(numId) ?? "") ?? own)], [...own]),
-    ]),
-  );
+  const schemes = new Map<string, { scheme: NumberingScheme; startLevel: number } | null>();
+  const customs = new Map<string, CustomListLevel[] | null>();
+  for (const [numId, own] of byList) {
+    const used = [...(byDefinition.get(abstractOf.get(numId) ?? "") ?? own)];
+    const scheme = schemeOf(numId, used, [...own]);
+    schemes.set(numId, scheme);
+    if (!scheme) customs.set(numId, customLevelsOf(numId, used));
+  }
+  const customOf = (list: ListInfo): CustomListNumbering | null => {
+    const levels = customs.get(list.numId);
+    if (!levels) return null;
+    const ancestors = list.numbers.slice(0, list.level).map((n) => (n >= 1 ? n : 1));
+    return {
+      levels,
+      ...(ancestors.some((n) => n !== 1) && { ancestors }),
+    };
+  };
   return groupWordLists(
     items.map(({ node, list }) => {
-      const scheme = list && schemes.get(list.numId);
+      const scheme = list ? (schemes.get(list.numId) ?? null) : null;
+      const custom = list && !scheme ? customOf(list) : null;
       return {
         node,
         list: list && {
@@ -2343,6 +2266,7 @@ function groupLists(
           ordered: list.ordered,
           number: list.number,
           ...(scheme && { scheme: scheme.scheme, startLevel: scheme.startLevel }),
+          ...(custom && { custom, startLevel: list.level }),
         },
       };
     }),
@@ -2355,6 +2279,7 @@ function groupLists(
                 [BLOCK_ID_ATTRIBUTE]: newId(),
                 start: place.number,
                 ...(place.scheme && place.scheme !== "default" && { numbering: place.scheme }),
+                ...(place.custom && { [CUSTOM_NUMBERING_ATTRIBUTE]: place.custom }),
                 ...(startLevel > 0 && { startLevel }),
               },
               content: [],
@@ -2364,6 +2289,9 @@ function groupLists(
         list.content?.push({ type: "listItem", content: [block] });
       },
       nest: (parent, list) => {
+        if (parent.type === "orderedList" && list.type === "orderedList" && list.attrs) {
+          delete list.attrs[CUSTOM_NUMBERING_ATTRIBUTE];
+        }
         parent.content?.at(-1)?.content?.push(list);
       },
     },

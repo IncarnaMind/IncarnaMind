@@ -44,6 +44,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
       "check-references",
       "workbook-check",
       "check-scanned",
+      "check-totals",
       "meeting-templates",
       "long-meeting-notes",
       "update-citation",
@@ -62,7 +63,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
 
   it("keeps profile.ts, fixtures.ts and the dry-run fake free of per-shape branches and lists", () => {
     const perShapeNames =
-      /"(?:question|summary|check|scoped|check-one|check-large|check-conflict|check-disagree-rank|check-references|workbook-check|check-scanned|meeting-templates|long-meeting-notes|update-citation|cross-lang|everyday|largelibrary|largeLibrary)"/;
+      /"(?:question|summary|check|scoped|check-one|check-large|check-conflict|check-disagree-rank|check-references|check-totals|workbook-check|check-scanned|meeting-templates|long-meeting-notes|update-citation|cross-lang|everyday|largelibrary|largeLibrary)"/;
     for (const rel of [
       "eval/ownAiLive/profile.ts",
       "eval/ownAiLive/fixtures.ts",
@@ -78,7 +79,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
     const help = runProfile(["--help"]);
     expect(help.status).toBe(0);
     expect(help.stdout).toContain(
-      "question,summary,check,scoped,check-one,check-large,check-conflict,check-disagree-rank,check-references,workbook-check,check-scanned,meeting-templates,long-meeting-notes,update-citation,cross-lang,everyday,largelibrary",
+      "question,summary,check,scoped,check-one,check-large,check-conflict,check-disagree-rank,check-references,workbook-check,check-scanned,check-totals,meeting-templates,long-meeting-notes,update-citation,cross-lang,everyday,largelibrary",
     );
     expect(help.stdout).toContain("(default: question,summary,check)");
     expect(help.stdout).toContain("--cols <n>");
@@ -311,6 +312,27 @@ console.log((await m.${call}(process.argv[1])).map((each) => each.name).join());
         expect(run.trace.maxCellsOnPage, run.lang).toBe(30);
         expect(run.trace.largestPageBytes, run.lang).toBeLessThanOrEqual(run.boundBytes);
         expect(run.trace.truthPassagesHeld, run.lang).toBe(run.trace.truthPassagesTotal);
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("gets every workbook cell right on a program that reads the conversation's own files", () => {
+    const work = mkdtempSync(join(tmpdir(), "im-4392-workbook-"));
+    try {
+      const res = runProfile([
+        ...["--program", "antigravity", "--shapes", "workbook-check", "--cells", "100"],
+        ...["--langs", "en,zh", "--dry-run", "--data-dir", join(work, "data")],
+        ...["--out", join(work, "workbook.md")],
+      ]);
+      expect(res.status, res.stdout).toBe(0);
+      const { runs } = JSON.parse(readFileSync(join(work, "workbook.json"), "utf8")) as {
+        runs: { lang: string; rightTotal: number; wrongTotal: number; neverReported: number }[];
+      };
+      expect(runs).toHaveLength(2);
+      for (const run of runs) {
+        expect(run, run.lang).toMatchObject({ rightTotal: 100, wrongTotal: 0, neverReported: 0 });
       }
     } finally {
       rmSync(work, { recursive: true, force: true });

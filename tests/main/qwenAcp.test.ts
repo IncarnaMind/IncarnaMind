@@ -245,7 +245,11 @@ async function writeFakeCli(dir: string, name: string, source: string): Promise<
 let sealedQwenRuns = 0;
 
 /** A sealed Check on a pretend Qwen Code that sends `updates`, then replies "Checked.". */
-async function sealedQwen(dir: string, updates: readonly Record<string, unknown>[]) {
+async function sealedQwen(
+  dir: string,
+  updates: readonly Record<string, unknown>[],
+  aboutTheUser: Record<string, unknown> = {},
+) {
   const { trace, events } = runRecord("qwen-code");
   sealedQwenRuns += 1;
   const cli = await writeFakeCli(
@@ -258,8 +262,9 @@ async function sealedQwen(dir: string, updates: readonly Record<string, unknown>
     const rl = createInterface({ input: process.stdin });
     rl.on("line", (line) => {
       const msg = JSON.parse(line);
-      if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
-      else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c1" } });
+      const about = ${JSON.stringify(aboutTheUser)};
+      if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1, ...about } });
+      else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c1", ...about } });
       else if (msg.method === "session/prompt") {
         for (const update of ${JSON.stringify(updates)}) send({ method: "session/update", params: { sessionId: "c1", update } });
         send({ method: "session/update", params: { sessionId: "c1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checked." } } } });
@@ -792,6 +797,7 @@ describe("acpAsks and Qwen steering", () => {
       value: "hand_over_file",
       server: "incarnamind-note",
       input: [{ name: "path", value: "/Users/x/out.pptx" }],
+      ourTool: { tool: "hand_over_file" },
     });
 
     expect(
@@ -815,6 +821,7 @@ describe("acpAsks and Qwen steering", () => {
         { name: "path", value: "/Users/x/report.pdf" },
         { name: "quote", value: "revenue grew" },
       ],
+      ourTool: { tool: "cite" },
     });
 
     expect(
@@ -903,6 +910,7 @@ describe("acpAsks and Qwen steering", () => {
       value: "list_minds",
       server: "incarnamind-note",
       input: [],
+      ourTool: { tool: "list_minds" },
     });
   });
 });
@@ -1245,6 +1253,17 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(titled.warned).toBe(
       "A sealed check run on Qwen Code showed a tool call outside IncarnaMind's server (a tool with no name), so it was stopped.",
     );
+  });
+
+  it("records a check without the account and settings Qwen Code tells about", async () => {
+    const dir = await makeTempDir("incarnamind-qwen-about-");
+    const { end, events } = await sealedQwen(dir, [], {
+      account: { email: "mira@harbour-pilots.example" },
+      env: { COMPANY_PIN: "pier-4471-east" },
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Checked." });
+    expect(events.some(({ event }) => event === "program.event")).toBe(true);
+    expect(JSON.stringify(events)).not.toMatch(/harbour-pilots|COMPANY_PIN|pier-4471|test-token/);
   });
 
   // protects=a pending bare call whose output or content is null gave nothing back, so it is asked for, not run, and Qwen Code's refusal of it lets the check go on (#4348); fails_when=a null output, which ACP allows, reads as a tool that ran and ends a check over a slip it corrects

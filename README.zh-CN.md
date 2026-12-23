@@ -45,11 +45,13 @@
 
 不支持 Intel 处理器的 Mac。测试版更新频繁，暂未签名，第一次打开时系统会提示风险。Windows 版将通过 SignPath Foundation 签名（[代码签名政策](docs/code-signing-policy.md)）。
 
+第一次使用 IncarnaMind？可以先看[快速上手](docs/quick-start.zh-CN.md)、[连接你的 AI](docs/connect-your-ai.zh-CN.md)、[快捷键](docs/keyboard-shortcuts.zh-CN.md)和[常见问题排查](docs/troubleshooting.zh-CN.md)。
+
 <details>
 <summary>系统不让打开时</summary>
 
-- **Windows** 提示“Windows 已保护你的电脑”：点**更多信息**，再点**仍要运行**。
-- **macOS** 提示无法验证 IncarnaMind：先打开一次并点**完成**，再到**系统设置 → 隐私与安全性**里点**仍要打开**。也可以运行 `xattr -dr com.apple.quarantine /Applications/IncarnaMind.app`。完成公证之前，应用无法自动更新，有新版本时会提醒你。
+- **Windows** 提示“Windows 已保护你的电脑”：点击**更多信息**，再点击**仍要运行**。
+- **macOS** 提示无法验证 IncarnaMind：先打开一次并点击**完成**，然后前往**系统设置 › 隐私与安全性**，点击**仍要打开**。再次出现提示时同样确认打开。完成公证之前，应用无法自动更新，有新版本时会提醒你。
 - **Linux**：AppImage 需要先运行 `chmod +x IncarnaMind-*.AppImage`。Ubuntu 22.04 及以上还要运行 `sudo apt install libfuse2`（24.04 及以上是 `libfuse2t64`）。在 24.04 及以上，AppImage 不启用应用的沙盒。
 
 </details>
@@ -105,15 +107,15 @@ npm install && npm run dev
 
 ## 隐私
 
-不需要账号。IncarnaMind 在原处读取你的文件，只有你亲手编辑演示文稿或确认你的 AI 提出的修改时才会修改它，并会先保留文件原样以便你一步恢复。
+不需要账号。IncarnaMind 在原处读取你的文件，只有你亲手编辑演示文稿，或确认你的 AI 对它提出的修改时，才会改动你的文件，并会先保留原样，方便你恢复。你问的内容，以及你的 AI 为回答而读取的内容，会发给它所用的 AI 模型。
 
 | 内容 | 去向 |
 |---|---|
 | 你的文件、笔记和搜索索引 | 你的电脑 |
-| 写作和核对 | 你的 AI，仅限于你选的文件夹（及笔记的搜索范围）。后台核对发送待核对的句子、其上下文和匹配的段落 |
-| 你连接的智能体从 IncarnaMind 读取的内容 | 该智能体自己的 AI 模型，按该服务的条款处理。IncarnaMind 只向它提供你选的文件夹；开启**所有内容都留在这台电脑上**后暂停。智能体自己的其他工具仍由它自己控制 |
-| 笔记对话里你自己的 AI（Claude Code、Codex、OpenCode、Antigravity 等） | IncarnaMind 会把该对话可读取的文档和笔记整理成纯文本副本，放在对话的文件夹里（移出范围后几秒内清除，应用运行时闲置一小时后清理）。你的 AI 还可以按它自己的设置，用它自己的工具（命令、文件、网页）在这台电脑上操作。IncarnaMind 显示每一步，并把它要问你的、连同可以明确说明范围的回答转给你（Claude Code 或 Codex 的部分回答会保存在它自己的设置里）；它用这些工具做的事，IncarnaMind 看不到，也无法撤销 |
-| 会议录音 | 在你的电脑上转写 |
+| 写作和核对 | 你的 AI，以及它所用的 AI 模型。IncarnaMind 向它提供你的全部文档和笔记，或只提供你选的文件夹（及笔记的搜索范围）；它自己的工具不受此限制。后台核对发送待核对的句子、其上下文和匹配的段落 |
+| 你连接的智能体从 IncarnaMind 读取的内容 | 该智能体自己的 AI 模型，按该服务的条款处理。IncarnaMind 向它提供你的全部文档和笔记，或只提供你选的文件夹；开启**所有内容都留在这台电脑上**后暂停。智能体自己的其他工具仍由它自己控制 |
+| 笔记对话里你自己的 AI（Claude Code、Codex、OpenCode、Antigravity 等） | IncarnaMind 会把该对话可读取的文档和笔记整理成纯文本副本，放在对话的文件夹里（移出范围后几秒内清除，应用运行时闲置一小时后清理）。你的 AI 还可以按它自己的设置，用它自己的工具（命令、文件、网页）在这台电脑上操作。IncarnaMind 显示每一步，并把它要问你的、连同可以明确说明范围的回答转给你；长期有效的回答会保存在那个程序自己的设置里。你的 AI 用这些工具做的事，IncarnaMind 看不到，也无法撤销 |
+| 会议录音 | 在你的电脑上转写，除非你选择云端服务 |
 | 可选云端服务（云端转写、云端搜索、重新排序、核查参考文献、查找论文、日历、安装 Claude Code） | 你同意后才会发送 |
 | 使用数据和崩溃报告 | 正式版默认关闭（测试版可随时关闭使用数据）；崩溃报告需手动开启；绝不包括你的文件 |
 | API 密钥 | 系统自带的安全存储 |
@@ -127,10 +129,10 @@ npm install && npm run dev
 - **和 NotebookLM（现名 Gemini Notebook）有什么不同？** 它在你的电脑上运行，文件在原处读取，不需要账号。能用你已经在用的 AI，既核对它写的内容，也核对你自己写的草稿；点开引用就到原文那一页，还能导出带脚注的 Word。其余见上面的比较表。
 - **核对会漏掉什么吗？** 会：可能漏掉义务的变化，比如把“可以”写成“应当”。
 - **能用哪些 AI？** 可以连接你已经在用的智能体，比如 [Claude Code](docs/claude-code.md#简体中文)、[Codex](docs/codex.md#简体中文)、OpenCode 或 Antigravity，其他的见 [docs/agents.zh-CN.md](docs/agents.zh-CN.md)。
-- **能离线用吗？** 读取文件、搜索以及语音模型下载后的会议转写都可以离线。提问和核对需要你的 AI。
+- **能离线用吗？** 模型下载好之后，读取文件、搜索和本机转写都可以离线。提问和核对需要你的 AI。
 - **能用在客户文件上吗？** 你的文件留在你的电脑上，只有你连接的 AI 和你允许的服务会收到内容。请先看[客户数据声明](docs/client-data-statement.zh-CN.md)。
-- **会改动我的文件吗？** 只有你亲手编辑演示文稿，或确认你的 AI 提出的修改时才会修改它；写入前会先保留文件原样，你可以一步恢复。其余内容只写入它自己的数据文件夹和你导出的文件。
-- **怎么备份？** 复制数据文件夹就行，里面有你的笔记、搜索索引和设置。你自己的 AI 在笔记对话中处理的文件在它旁边的一个文件夹里，名称以“IncarnaMind Own AI conversations”开头。
+- **会改动我的文件吗？** 只有你亲手编辑演示文稿，或确认你的 AI 对它提出的修改时才会；写入前会先保留文件原样，你可以恢复。你在笔记里请来的 AI 还有它自己的工具，按你给那个 AI 的设置运行。其余内容只写入它自己的数据文件夹和你导出的文件。
+- **怎么备份？** 复制数据文件夹就行，里面有你的笔记、搜索索引、设置，以及你自己的 AI 收到和读取内容的记录（保留 14 天）。你自己的 AI 在笔记对话中处理的文件在它旁边的一个文件夹里，名称以“IncarnaMind Own AI conversations”开头。
 
 </details>
 
@@ -155,4 +157,4 @@ IncarnaMind 始于 2023 年，最初是一个和 PDF 对话的 Python 工具，�
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)。随应用附带的字体（Source Serif 4、JetBrains Mono、Carlito、Caladea，以及用于数据分析图表中文字体的 Noto Sans SC）采用 [SIL Open Font License 1.1](https://openfontlicense.org)。引用格式和语言文件原样取自 [Citation Style Language](https://citationstyles.org/) 项目，采用 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) 许可，由 [Hayagriva](https://github.com/typst/hayagriva)（MIT 或 Apache-2.0）排版。相关声明见 [`resources/notices`](resources/notices)。
+[Apache License 2.0](LICENSE)。随应用附带的字体（Source Serif 4、JetBrains Mono、Carlito、Caladea，以及数据分析图表中文所用的 Noto Sans SC）采用 [SIL Open Font License 1.1](https://openfontlicense.org)。引用格式和语言文件原样取自 [Citation Style Language](https://citationstyles.org/) 项目，采用 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) 许可，由 [Hayagriva](https://github.com/typst/hayagriva)（MIT 或 Apache-2.0）排版。相关声明见 [`resources/notices`](resources/notices)。

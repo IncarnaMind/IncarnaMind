@@ -16,7 +16,6 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCheckAction,
   type ClaimCheckPart,
-  type ClaimPartSpan,
   type NoteCheckRunningEvent,
   type ProviderError,
   type RunningNoteCheck,
@@ -38,11 +37,14 @@ import {
 } from "./editor/claimChecks";
 import { asOneStep } from "./editor/editorUndo";
 import { selectionForEdit } from "./editor/editSelection";
+import { removeOwnMark } from "./editor/figurePlaces";
 import {
+  type CheckSentencesOptions,
   checkAgainRanges,
   checkRestorer,
   followClaimCard,
   isNoteCheckBusy,
+  isQuietNotReady,
   reportOwnAiNarrowProblem,
   restoreCheckAt,
   setOwnAiClaimProblem,
@@ -358,12 +360,8 @@ export async function checkSentences(
     allDocuments = false,
     part,
     followPlace,
-  }: {
-    ranges?: readonly { from: number; to: number }[];
-    allDocuments?: boolean;
-    part?: { id: string; span: ClaimPartSpan };
-    followPlace?: string;
-  } = {},
+    quietIfNotReady = false,
+  }: CheckSentencesOptions = {},
 ): Promise<void> {
   // An older version's mark says "find-support", or names a Document read whole: each is Check
   // against Documents now.
@@ -437,11 +435,8 @@ export async function checkSentences(
       changeIds: waiting.changeIds,
       count: waiting.sentences.length,
     });
-  } else if (
-    result.kind !== "checked" &&
-    result.kind !== "cancelled" &&
-    result.kind !== "waiting"
-  ) {
+  } else if (isQuietNotReady(result, quietIfNotReady)) stopFollowing(false);
+  else if (result.kind !== "checked" && result.kind !== "cancelled" && result.kind !== "waiting") {
     stopFollowing(true);
     setFor(
       "problems",
@@ -501,11 +496,13 @@ export function checkAgain(
   claim: ShownClaim,
   allDocuments = claim.check.scope.widened,
   followPlace?: string,
+  options?: { quietIfNotReady?: boolean },
 ): Promise<void> {
   return checkSentences(editor, mindId, doc, claim.check.action, {
     ranges: checkAgainRanges(editor, claim),
     allDocuments,
     ...(followPlace && { followPlace }),
+    ...(options?.quietIfNotReady && { quietIfNotReady: true }),
   });
 }
 
@@ -513,7 +510,9 @@ export function checkAgain(
 export function removeClaimMark(editor: Editor, claim: ShownClaim): void {
   const mark = editor.state.schema.marks[CLAIM_CHECK_MARK];
   if (!mark) return;
-  editor.view.dispatch(editor.state.tr.removeMark(claim.from, claim.to, mark));
+  const { tr } = editor.state;
+  removeOwnMark(tr, claim.from, claim.to, mark);
+  editor.view.dispatch(tr);
 }
 
 /**
@@ -538,7 +537,7 @@ export function addAsCitation(
   }
   const at = citationInsertionPoint(state.doc, claim.sentence.from, claim.sentence.to);
   const tr = state.tr;
-  if (!foundElsewhere(claim)) tr.removeMark(claim.from, claim.to, mark);
+  if (!foundElsewhere(claim)) removeOwnMark(tr, claim.from, claim.to, mark);
   tr.insert(at, type.create(foundCitation(evidence)));
   editor.view.dispatch(tr);
   return true;

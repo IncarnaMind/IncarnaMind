@@ -114,7 +114,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -217,7 +217,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -280,7 +280,8 @@
       "unchecked": [
         "12v0fsw",
         "1491dgg"
-      ]
+      ],
+      "reads": 1
     },
     "ended": []
   },
@@ -340,7 +341,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -443,7 +444,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -506,7 +507,8 @@
       "unchecked": [
         "12v0fsw",
         "1491dgg"
-      ]
+      ],
+      "reads": 1
     },
     "ended": []
   },
@@ -603,7 +605,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -706,7 +708,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -785,7 +787,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -842,7 +844,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -879,7 +881,8 @@
       "skipped": [
         "3r0rt2"
       ],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     },
     "ended": []
   },
@@ -910,11 +913,9 @@
       "unreported": [],
       "next": "#9d42ef099dd6144d (463)",
       "counts": {
-        "supported": 0,
         "needLook": 2,
         "notChecked": 1,
-        "canBeCited": 1,
-        "ownViews": 0
+        "canBeCited": 1
       },
       "toLook": [
         {
@@ -981,7 +982,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -1084,7 +1085,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -1163,7 +1164,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -1225,7 +1226,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
-            "framing": "u_LsxIEgfMYHIJv8-w1jyV"
+            "frame": "BARUtm3qJC3tA7ltC-M9Bd"
           },
           "parts": [
             {
@@ -1267,7 +1268,8 @@
       "skipped": [
         "3r0rt2"
       ],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     },
     "ended": [
       {

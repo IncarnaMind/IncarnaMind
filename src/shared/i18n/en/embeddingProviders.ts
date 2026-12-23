@@ -9,7 +9,7 @@ export const messages = {
   "embeddingProviders.confirm.offTitle": "Turn off search by meaning?",
   "embeddingProviders.confirm.onTitle": "Turn on {provider}?",
   "embeddingProviders.confirm.reprocess":
-    "Reads every Document ({count}) again; until then search matches words.",
+    "Reads all {count} Documents again; current search stays live.",
   "embeddingProviders.confirm.switch": "Switch and process again",
   "embeddingProviders.confirm.title": "Switch to {provider}?",
   "embeddingProviders.confirm.turnOff": "Turn off",
@@ -32,18 +32,19 @@ export const messages = {
   "embeddingProviders.kind.ollama": "Ollama",
   "embeddingProviders.kind.openai": "OpenAI",
   "embeddingProviders.kind.openai-compatible": "OpenAI-compatible server",
-  "embeddingProviders.localOnly.body": "Only local models answer, and your own AI is paused.",
+  "embeddingProviders.localOnly.body": "Only local models run, and your own AI is paused.",
   "embeddingProviders.localOnly.body.details":
-    "Search by meaning uses the built-in model or Ollama, search results aren’t sent anywhere to be ordered, Questions are asked only of a model on this computer, your own AI can’t reach your Documents, and no usage data is sent. Turning it on switches a cloud search model back to the built-in one, and reads your Documents again.",
-  "embeddingProviders.localOnly.cloudChat":
-    "Questions aren’t sent to {service}. Choose a local model.",
+    "Search by meaning uses the built-in model or Ollama, search results aren’t sent anywhere to be ordered, checks, edits and call help use only a model on this computer, your own AI can’t reach your Documents, and no usage data is sent. Turning it on switches a cloud search model back to the built-in one, and reads your Documents again.",
+  "embeddingProviders.localOnly.cloudChat": "Nothing is sent to {service}. Choose a local model.",
   "embeddingProviders.localOnly.label": "Keep everything on this computer",
   "embeddingProviders.rebuild.keyRemoved": "Uses the built-in model now: its key was removed.",
   "embeddingProviders.rebuild.localMode":
     "Search uses the built-in model: “Keep everything on this computer” is on.",
   "embeddingProviders.rebuild.note":
     "Search finds passages by their words until each Document is done.",
+  "embeddingProviders.rebuild.revert": "Keep {provider}",
   "embeddingProviders.rebuild.title": "Reading Documents for search: {done} of {total}",
+  "embeddingProviders.rebuild.using": "Still searching with {provider} until then.",
   "embeddingProviders.settings.builtIn": "Built-in model",
   "embeddingProviders.settings.error":
     "Search can’t use this model, so Documents wait for it. {reason}",

@@ -1,6 +1,3 @@
-import { fingerprintOfMind } from "../../../shared/mindState";
-import { OpinionMenu } from "../editor/OpinionMenu";
-import "katex/dist/katex.min.css";
 import type { Editor } from "@tiptap/core";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditorState } from "@tiptap/react";
@@ -29,6 +26,7 @@ import type { MessageKey } from "../../../shared/i18n";
 import { lengthUnitFor } from "../../../shared/lengthUnits";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
 import { mindScopeOf } from "../../../shared/mindScope";
+import { fingerprintOfMind } from "../../../shared/mindState";
 import { verificationOf } from "../../../shared/verification";
 import { takeClosedAgentChange } from "../agentNotes";
 import { showClosedAgentLine, syncHeldOutsideProposals } from "../appliedEdits";
@@ -91,6 +89,7 @@ import {
 import { type MyNotesStep, myNotesEmpty, showMyNotes } from "../editor/myNotes";
 import { NoteOutline } from "../editor/NoteOutline";
 import { ListMenu } from "../editor/NumberingMenu";
+import { OpinionMenu } from "../editor/OpinionMenu";
 import { registerMindEditor } from "../editor/openEditors";
 import { relabelBreaks } from "../editor/PageBreakView";
 import { PageMenu } from "../editor/PageMenu";
@@ -954,7 +953,7 @@ function MindEditorView({
     const end = Selection.atEnd(tr.doc);
     if (!tr.selection.eq(end)) tr.setSelection(end);
     if (typed) tr.insertText(typed);
-    editor.view.dispatch(tr.scrollIntoView());
+    if (tr.docChanged || tr.selectionSet) editor.view.dispatch(tr.scrollIntoView());
     focusNow(editor);
     useAppStore.getState().bodyFocused();
   }, [bodyHere, editor]);

@@ -3,6 +3,7 @@ import { mindName } from "../../../shared/naming";
 import { recordNoteWriter } from "../../../shared/noteWriter";
 import { setTextOrigin } from "../../../shared/textOrigins";
 import { BLOCK_ID_ATTRIBUTE, type Effect } from "../../api";
+import { shownWithUserName, type UserNameOptions } from "../../meetings/userName";
 import { insertBlocks } from "../../noteAdding";
 import { recordLandedCitations } from "../citedPlaces";
 import { AgentRefusedError } from "../refusals";
@@ -59,13 +60,24 @@ export function createNoteCreate(
   const { libraryVersionOf } = checkTargetsMod;
   return {
     createMind(input) {
-      const named = typeof input?.title === "string" ? input.title.trim() : "";
+      const userNameForCall = () =>
+        grant?.kind === "conversation" ? (grant.front.userName?.() ?? null) : null;
+      const userNameOptionsForCall = (): UserNameOptions | undefined =>
+        grant?.kind === "conversation" && !grant.front.meetingNotes
+          ? { exactOnly: true }
+          : undefined;
+      const named = shownWithUserName(
+        typeof input?.title === "string" ? input.title.trim() : "",
+        userNameForCall(),
+        false,
+        { ...userNameOptionsForCall(), format: "plain" },
+      );
       const unmade: Effect = { action: "write", scope: { kind: "mind", mindId: "" } };
       return call("create_mind", named, [READ_DOCUMENTS, unmade], async (admitted, hears) => {
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
-        const title = draftTitle(input?.title);
+        const rawTitle = draftTitle(input?.title);
         const writtenInput = draftText(input?.markdown);
         placeToWriteIn(admitted, input?.folderId);
         const visuals = await visualsFor([writtenInput]);
@@ -95,7 +107,13 @@ export function createNoteCreate(
           throw new AgentRefusedError("invalid", t("agents.create.emptyText"));
         }
         const tokens = tokensIn(pairing, inScope, [written]);
-        const made = draftBlocks(written, tokens, visuals);
+        const userName = userNameForCall();
+        const nameOptions = userNameOptionsForCall();
+        const title = shownWithUserName(rawTitle, userName, false, {
+          ...nameOptions,
+          format: "plain",
+        });
+        const made = draftBlocks(written, tokens, visuals, userName, nameOptions);
         const placed = underItsTitle(title, made.nodes);
         const mind = deps.createMind(placed.named ? title : "", folder.id);
         deps.editMind(mind.id, (blocks) => {
@@ -183,7 +201,7 @@ export function createNoteCreate(
             leftOut(made.refused),
             (told, refused) => ({
               mindId: mind.id,
-              title: (listed && mindName(listed)) || title,
+              title: userName !== null ? rawTitle : (listed && mindName(listed)) || title,
               folder: folder.name,
               ...told,
               uncited,

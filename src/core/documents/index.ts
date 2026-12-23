@@ -77,7 +77,7 @@ import type {
   UnreadFile,
 } from "../api";
 import { ownFileKinds } from "../api";
-import { EmbeddingUnavailableError, type SearchEmbedder } from "../embedding/active";
+import type { SearchEmbedder } from "../embedding/active";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { Folders } from "../folders";
 import { referenceOf, writeFileReference } from "../referenceRecords/store";
@@ -95,29 +95,35 @@ import {
   purgeStagedBeforeRemove,
   readStoredPages,
 } from "./chunkedRecord";
+import { createClosestPassages } from "./closestSearch";
 import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
-import { createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
+import { countedOf, createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
-import { insertPagesFast, insertPassagesFast } from "./fastInsert";
+import { SLOT_COLUMNS } from "./embeddingSlots";
+import { createEmbeddingCoordinator, embedQueryVector } from "./embeddingSwitch";
+import { deletePages, insertPagesFast, insertPassagesFast } from "./fastInsert";
 import { storedFileProperties } from "./fileProperties";
 import {
   DOCUMENT_EXTENSIONS,
   hashBytes,
   isInside,
   isLegacyCopy,
+  isOnlineOnly,
   nameFromPath,
+  type OnlineOnlyCheck,
   openFile,
-  openImageBeside,
   pathIn,
   relativePath,
-  type StatIdentity,
+  statFile,
 } from "./files";
 import { isHeifPicture } from "./formats/images";
 import { isPackageKind, packageSizeError } from "./formats/zip";
+import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
-import { createLibrary, type LibraryHooks } from "./library";
+import { createLibrary } from "./library";
+import type { LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
 import {
   notReadLineOfPages,
@@ -125,6 +131,9 @@ import {
   stillReadingLineOfPages,
   withNoText,
 } from "./notRead";
+import { createVaultLinkResolver } from "./obsidianLinks";
+import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
+import { openDocumentPicture } from "./obsidianVaultImages";
 import { createPassageIndex } from "./passageIndex";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -149,8 +158,11 @@ import {
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
+import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
+import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
+import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
 import { MIN_PAGE_TEXT } from "./scan/pages";
@@ -186,16 +198,16 @@ import { createStillReading } from "./stillReading";
 import { storeChanges } from "./storeChanges";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
+import { withTitle } from "./title";
 import {
   readUnitsInPages,
   type UnitsInPages,
   type UnitsReadPace,
   versionNow,
 } from "./unitsInPages";
-import { findUnreadDocuments } from "./unread";
+import { findUnreadDocuments, withChangedUnread } from "./unread";
 import { unreadMessage } from "./unreadMessage";
 import { createVectorIndex } from "./vectors";
-import type { WatchFolder } from "./watcher";
 import type { SnapshotFile } from "./web";
 import { pictureProblem } from "./web/pictures";
 import { currentLookHash, lookName, showsPicture } from "./web/store";
@@ -233,6 +245,7 @@ type DocumentFromRow = Pick<
   | "fileStatus"
   | "notCited"
   | "ownFile"
+  | "counted"
   | "readHiddenSheets"
   | "meetingMindId"
 >;
@@ -312,10 +325,10 @@ const versionMomentOf = (row: Pick<DocumentRow, "file_mtime_ms">, readAt: string
 
 const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   failure_reason, failure_message, unread_parts, read_hidden_sheets, indexed_read_hidden_sheets, folder_id,
-  embedding_model, path, linked_folder_id, file_status,
+  embedding_model, embedding_model_b, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
-  file_created_ns, file_properties, speakers, text_encoding, created_at,
+  file_created_ns, file_properties, speakers, text_encoding, vault_root, aliases, created_at,
   updated_at`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
@@ -497,6 +510,8 @@ export interface CitationSource {
   citedBy: string | null;
   /** Set when the Document is a snapshot of a Mind (#335): when the version quoted was taken. */
   yourNoteAt: string | null;
+  /** True when the Document is a Markdown note inside an Obsidian vault (#576). */
+  obsidianVault?: boolean;
 }
 
 /**
@@ -548,6 +563,8 @@ export interface DocumentsOptions {
   emitStatus(document: Document, unchanged?: boolean): void;
   /** Pushes the "documents.moved" event. */
   emitMoved(documents: Document[]): void;
+  /** Pushes the same event for notes whose Obsidian vault came or went, which stay where they are filed. */
+  emitVaultsChanged(documents: Document[]): void;
   /** Pushes the "documents.removed" event. */
   emitRemoved(documentIds: string[]): void;
   /** Pushes the "keptCitationTexts.changed" event: a Linked folder was unlinked. */
@@ -558,6 +575,8 @@ export interface DocumentsOptions {
   linkedFoldersChanged: LibraryHooks["linkedFoldersChanged"];
   /** A Document just became ready, i.e. searchable: called before its status is pushed. */
   onReady?: (documentId: string) => void;
+  /** A switch rebuild advanced (a Document finished, was added, or was removed). */
+  onRebuildProgress?: () => void;
   /** A scan found a new Document, announced but not yet queued for processing. */
   onFound?: (documentId: string) => void;
   /** See `LibraryHooks.handedCopyAt`. */
@@ -593,12 +612,7 @@ export interface DocumentsOptions {
    */
   fileAnnotations?(documentId: string, contentHash: string, found: readonly FileAnnotation[]): void;
   readingSpeed: Pick<ReadingMeterOptions, "read" | "write">;
-  linkedFolders: {
-    watch: WatchFolder;
-    stat: StatIdentity;
-    retryMs: number;
-    detectDataless: boolean;
-  };
+  linkedFolders: OnlineOnlyCheck & Pick<LibraryOptions, "watch" | "stat" | "retryMs">;
   /** See `LibraryOptions.readsTimedByWriter`. */
   readsTimedByWriter(path: string): boolean;
   reportError?: (error: unknown) => void;
@@ -622,15 +636,6 @@ export interface DocumentFilter {
   /** Only those with a row of their own: a Meeting's Transcript is its Note's (#2528). */
   listed?: boolean;
 }
-
-// A file named "2306.10683v1" says nothing of what is in it: the model gets its title too. A
-// title taken from a first line that is a sentence, as a text file's is, says no more than a search.
-const withTitle = (name: string, title: string | null) => {
-  const shown = title?.replace(/\s+/g, " ").trim() ?? "";
-  const same = (a: string) => a.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const heading = shown.length <= 160 && !/[.!?。！？]$/.test(shown);
-  return heading && shown && !same(name).includes(same(shown)) ? `${name} (“${shown}”)` : name;
-};
 
 /**
  * The kinds whose viewer shows their own line breaks, which a quote shown on a card keeps: a text
@@ -721,9 +726,12 @@ export function createDocuments(options: DocumentsOptions) {
    * none while it waits its turn after a switch, holding another model's vectors.
    */
   const progressOf = (row: DocumentRow): number => {
-    if (row.embedding_model !== model.id) return 0;
+    const slot = model.activeSlot ?? 0;
+    const cols = SLOT_COLUMNS[slot];
+    const rowModel = slot === 0 ? row.embedding_model : row.embedding_model_b;
+    if (rowModel !== model.id) return 0;
     const counts = db.get<{ total: number; embedded: number }>(
-      `SELECT count(*) AS total, count(embedding) AS embedded FROM passages
+      `SELECT count(*) AS total, count(${cols.embedding}) AS embedded FROM passages
        WHERE document_id = ? AND deleted_at IS NULL`,
       [row.id],
     );
@@ -758,6 +766,7 @@ export function createDocuments(options: DocumentsOptions) {
     failureOfStored,
     unreadPages,
     ownFileOf,
+    blockedAt: (path) => library.blocked(path),
   });
 
   const find = (id: string) =>
@@ -865,7 +874,7 @@ export function createDocuments(options: DocumentsOptions) {
   };
 
   /**
-   * At startup, what Citations point to in the PDFs whose pages an older
+   * At startup, what Citations point to in the PDFs and pictures an older
    * reader read, found in one walk over the Minds for all of them (see `keptScans`).
    */
   let citedAtStart: ReadonlyMap<string, CitedUnits[]> | null = null;
@@ -888,9 +897,8 @@ export function createDocuments(options: DocumentsOptions) {
       )
       .map(toUnitText);
     // Only when a page was read by an older reader do Citations need looking for.
-    const older = stored.some((unit) => unit.label?.scan?.reader !== reader);
     const cited = new Set<number>();
-    if (older) {
+    if (stored.some((unit) => unit.label?.scan?.reader !== reader)) {
       for (const units of citedAtStart?.get(row.id) ?? options.citedUnits?.([row.id]) ?? []) {
         if (units.contentHash !== null && units.contentHash !== row.content_hash) continue;
         for (const unit of stored) {
@@ -900,23 +908,20 @@ export function createDocuments(options: DocumentsOptions) {
         }
       }
     }
-    const keep = new Map<number, TextUnit>();
+    const keep: NonNullable<ScanJob["keep"]> = { contentHash: row.content_hash, units: [] };
+    const older: TextUnit[] = [];
     for (const unit of stored) {
       const page = unit.page ?? 0;
-      if (unit.label?.scan?.reader === reader || cited.has(page)) {
-        const { pending: _, ...label } = unit.label ?? {};
-        keep.set(page, {
-          page,
-          kind: unit.kind ?? "page",
-          label: unit.label ? label : null,
-          text: unit.text,
-          anchors: unit.anchors ?? null,
-        });
-      }
+      const { pending: _, ...label } = unit.label ?? {};
+      (unit.label?.scan?.reader === reader || cited.has(page) ? keep.units : older).push({
+        page,
+        kind: unit.kind ?? "page",
+        label,
+        text: unit.text,
+        anchors: unit.anchors ?? null,
+      });
     }
-    const unfinished = unfinishedScan(row);
-    if (unfinished) return unfinished;
-    return keep.size > 0 ? { contentHash: row.content_hash, units: [...keep.values()] } : null;
+    return unfinishedScan(row) ?? (stored.length > 0 ? { ...keep, older } : null);
   }
 
   // A read that a quit, a crash or a stop ended leaves the pages of a version not yet indexed
@@ -972,8 +977,9 @@ export function createDocuments(options: DocumentsOptions) {
     });
   }
 
-  const jobFor = (row: DocumentRow, priority = false): ProcessingJob => ({
+  const jobFor = (row: DocumentRow, priority = false, unasked = false): ProcessingJob => ({
     task: "process",
+    ...(unasked && row.processing_version > 0 && { unasked: true as const }),
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
@@ -1009,6 +1015,9 @@ export function createDocuments(options: DocumentsOptions) {
     reportError,
   });
 
+  let rebuildProgress = () => {};
+  let switchDocumentFailed = (_documentId: string) => {};
+  let resumeSwitch = () => {};
   const embedding = createEmbeddingQueue({
     db,
     now,
@@ -1017,33 +1026,36 @@ export function createDocuments(options: DocumentsOptions) {
     announce,
     onReady: options.onReady,
     onEmbedded: (id, ms) => reading.embedded(id, ms),
+    onRebuildProgress: () => rebuildProgress(),
+    onSwitchDocumentFailed: (id) => switchDocumentFailed(id),
+    onResumeSwitch: () => resumeSwitch(),
     isPaused: (id) => isPaused(id),
+    reportError,
   });
+  const coordinator = createEmbeddingCoordinator({
+    db,
+    model,
+    vectors,
+    embedding,
+    reembedding,
+    setStatus,
+    announce,
+    isPaused: (id) => isPaused(id),
+    onReady: options.onReady,
+    onRebuildProgress: options.onRebuildProgress,
+    isClosed: () => closed,
+    reportError,
+  });
+  rebuildProgress = coordinator.onRebuildProgress;
+  switchDocumentFailed = coordinator.onSwitchDocumentFailed;
+  resumeSwitch = () => {
+    coordinator.embedWithCurrentModel(true);
+  };
 
   const { index, reindexPassages } = createPassageIndex(db);
-
-  /**
-   * Indexes a Document's name, once for all its Passages, in the name's own
-   * index, whose document frequency counts Documents (#2042). Run in a
-   * transaction.
-   */
-  function indexName(id: string, name: string): void {
-    db.run("INSERT OR IGNORE INTO document_name_rows (document_id) VALUES (?)", [id]);
-    const row = db.get<{ row: number }>(
-      "SELECT row FROM document_name_rows WHERE document_id = ?",
-      [id],
-    )?.row;
-    if (row === undefined) throw new Error(`The name index has no row for Document ${id}.`);
-    db.run("DELETE FROM document_names_fts WHERE rowid = ?", [row]);
-    const keywords = keywordText(name);
-    if (keywords !== "") {
-      db.run("INSERT INTO document_names_fts (rowid, document_id, text) VALUES (?, ?, ?)", [
-        row,
-        id,
-        keywords,
-      ]);
-    }
-  }
+  const resolveVaultLinks = createVaultLinkResolver(db);
+  const indexName = (id: string, name: string, aliases?: string | null) =>
+    indexDocumentName(db, id, name, aliases);
 
   /**
    * Stores the text of a version's Units (pages, slides, sections, rows,
@@ -1170,14 +1182,17 @@ export function createDocuments(options: DocumentsOptions) {
    */
   function indexedStatus(row: DocumentRow): DocumentStatus | null {
     if (row.processing_version === 0) return null;
+    const slot = model.activeSlot ?? 0;
+    const cols = SLOT_COLUMNS[slot];
     const counts = db.get<{ total: number; embedded: number }>(
-      `SELECT count(*) AS total, count(embedding) AS embedded FROM passages
+      `SELECT count(*) AS total, count(${cols.embedding}) AS embedded FROM passages
        WHERE document_id = ? AND deleted_at IS NULL`,
       [row.id],
     );
     if (!counts || counts.total === 0) return null;
-    if (!model.enabled()) return "ready";
-    if (counts.embedded === counts.total && row.embedding_model === model.id) return "ready";
+    if (!model.enabled() || model.isSwitching?.()) return "ready";
+    const rowModel = slot === 0 ? row.embedding_model : row.embedding_model_b;
+    if (counts.embedded === counts.total && rowModel === model.id) return "ready";
     return model.isReady() ? "embedding" : "waiting-for-model";
   }
 
@@ -1250,16 +1265,22 @@ export function createDocuments(options: DocumentsOptions) {
         job.readHiddenSheets === true,
       );
       taken = result;
-      indexName(row.id, row.name);
+      indexName(row.id, row.name, row.aliases);
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a
       // sure reading replaces it. The kept Passages hold the earlier lossy reading, so mark
-      // `characters: true` rather than the unused guessed encoding.
+      // `characters: true` rather than the unused guessed encoding. So does a deck's text when a
+      // Citation quotes a slide that would read otherwise (#4908).
+      const quotedOtherwise = quotedSlideChanges(db, row, result, options.citedUnits);
+      // Its deck came back after another version was read in its place.
+      const restoredQuoted =
+        quotedOtherwise && read.outcome === "ready" && read.contentHash !== row.content_hash;
       const keptReading =
         result.outcome === "ready" &&
         result.contentHash === row.content_hash &&
-        (result.parts?.characters === true || result.parts?.encoding !== undefined) &&
-        !samePassages(row.id, result.passages)
+        (((result.parts?.characters === true || result.parts?.encoding !== undefined) &&
+          !samePassages(row.id, result.passages)) ||
+          quotedOtherwise)
           ? indexedStatus(row)
           : null;
       // A version that can't be read keeps the rows of its last good one, which still hold the
@@ -1282,7 +1303,8 @@ export function createDocuments(options: DocumentsOptions) {
         return storeTheRest(row, result, at);
       }
       if (keptReading !== null && result.outcome === "ready") {
-        const keptParts = result.parts ? keptReadingParts(result.parts) : null;
+        const keptParts =
+          result.parts && row.kind !== "pptx" ? keptReadingParts(result.parts) : result.parts;
         db.run(
           `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
              unread_parts = ?, processing_version = ?, updated_at = ?
@@ -1296,6 +1318,11 @@ export function createDocuments(options: DocumentsOptions) {
           ],
         );
         return { status: keptReading, replaced: false };
+      }
+      if (result.outcome === "file-unreadable" && result.onlineOnly) {
+        const status = indexedStatus(row) ?? (row.failure_reason ? "failed" : "no-text");
+        setStatus(row.id, status);
+        return { status, replaced: false };
       }
       if (result.outcome === "file-unreadable") {
         const status = indexedStatus(row) ?? "queued";
@@ -1406,7 +1433,7 @@ export function createDocuments(options: DocumentsOptions) {
       if (!unchanged && !staged) {
         reembedding.delete(job.documentId);
         db.run(
-          `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
+          `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL, embedding_b = NULL
            WHERE document_id = ? AND deleted_at IS NULL`,
           [at, at, job.documentId],
         );
@@ -1421,29 +1448,27 @@ export function createDocuments(options: DocumentsOptions) {
         );
         return { status: "failed", replaced: true };
       }
-      if (!staged) {
-        db.run(
-          `UPDATE document_pages SET deleted_at = ?, updated_at = ?
-           WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
-          [at, at, job.documentId, result.contentHash],
-        );
-      }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
-      textCopies.forget(version);
+      if (!staged && !restoredQuoted) deletePages(db, version, at);
+      if (!restoredQuoted && result.outcome !== "ready") textCopies.forget(version);
       let status: DocumentStatus;
       if (result.outcome === "ready") {
-        if (!unchanged && !staged) {
+        if (restoredQuoted && reviveVersionPassages(db, version, at)) {
+          reindexPassages(job.documentId);
+        } else if (!unchanged && !staged) {
           insertPassages(job.documentId, result.contentHash, result.passages);
         }
-        if (!staged) {
+        if (!staged && !restoredQuoted) {
           insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
         }
-        textCopies.record(version, result.pages, result.shingles);
+        if (!restoredQuoted) {
+          textCopies.record(version, result.pages, result.shingles, result.readDigest);
+        }
         stillReading.stored(job.documentId, result.contentHash, result.pages);
         // Searchable now, by its words: while embeddings are off, that is all there is to do.
         status = unchanged
           ? (indexedStatus(row) ?? "ready")
-          : !model.enabled()
+          : !model.enabled() || model.isSwitching?.()
             ? "ready"
             : model.isReady()
               ? "embedding"
@@ -1464,10 +1489,23 @@ export function createDocuments(options: DocumentsOptions) {
       const parts =
         result.outcome === "failed" || result.parts == null ? null : JSON.stringify(result.parts);
       const textEncoding = result.outcome === "ready" ? (result.textEncoding ?? null) : null;
+      const activeSlot = model.activeSlot ?? 0;
+      const nextModel0 = unchanged
+        ? row.embedding_model
+        : !model.isSwitching?.() && status === "embedding" && activeSlot === 0
+          ? model.id
+          : null;
+      const nextModel1 = unchanged
+        ? row.embedding_model_b
+        : !model.isSwitching?.() && status === "embedding" && activeSlot === 1
+          ? model.id
+          : null;
       db.run(
         `UPDATE documents SET status = ?, page_count = ?, failure_reason = ?, failure_message = ?,
-           unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?, embedding_model = ?,
-           embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
+           unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?,
+           embedding_model = ?, embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
+           embedding_model_b = ?, embedding_dimensions_b = CASE WHEN ? THEN embedding_dimensions_b END,
+           version_since = CASE WHEN content_hash = ? OR ? THEN version_since ELSE ? END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
            title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
          WHERE id = ?`,
@@ -1482,8 +1520,13 @@ export function createDocuments(options: DocumentsOptions) {
           result.outcome === "ready" && job.readHiddenSheets ? 1 : 0,
           BigInt(PROCESSING_VERSION),
           BigInt(PROCESSING_VERSION),
-          unchanged ? row.embedding_model : status === "embedding" ? model.id : null,
+          nextModel0,
           unchanged ? 1 : 0,
+          nextModel1,
+          unchanged ? 1 : 0,
+          result.contentHash,
+          readAlikeOf(db, row.id, result.contentHash).includes(row.content_hash) ? 1 : 0,
+          at,
           result.contentHash,
           result.size,
           result.creationDate,
@@ -1497,6 +1540,7 @@ export function createDocuments(options: DocumentsOptions) {
       );
       // What the User edited, or Look up filled, stays; the rest is this version's.
       writeFileReference(db, job.documentId, result.reference, at);
+      if (row.kind === "markdown") syncVaultAliases(db, row.id);
       return { status, replaced: !unchanged };
     });
     // After the row names this version, so each quote is cited against the pages it came with.
@@ -1726,7 +1770,7 @@ export function createDocuments(options: DocumentsOptions) {
     db.transaction(() => {
       const found = find(job.documentId);
       if (!found) return;
-      indexName(found.id, found.name);
+      indexName(found.id, found.name, found.aliases);
       for (const { seq, keywords, ownKeywords } of result.passages) {
         if (!live.has(seq)) continue;
         db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
@@ -1741,6 +1785,11 @@ export function createDocuments(options: DocumentsOptions) {
       ]);
     });
   }
+
+  const onlineOnlyAt = async (path: string): Promise<boolean> => {
+    const info = await statFile(path).catch(() => undefined);
+    return info !== undefined && isOnlineOnly(options.linkedFolders, path, info);
+  };
 
   const processor = createProcessor({
     scansAtOnce: options.scansAtOnce,
@@ -1805,6 +1854,7 @@ export function createDocuments(options: DocumentsOptions) {
     },
     isUnavailable: (error) => error instanceof TextRecognitionUnavailableError,
     password: async (job) => options.pdfPassword?.(job.documentId),
+    isOnlineOnly: onlineOnlyAt,
     onText(job, result) {
       const read = textReads.get(job);
       textReads.delete(job);
@@ -1944,6 +1994,13 @@ export function createDocuments(options: DocumentsOptions) {
       announce(job.documentId);
     }
     if (status === "waiting-for-model") model.ensure();
+    if (model.isSwitching?.() && status === "ready") {
+      if (!isPaused(job.documentId)) {
+        if (model.isReady()) embedding.enqueue(job.documentId);
+        else model.ensure();
+      }
+      coordinator.onRebuildProgress();
+    }
   }
 
   function settle(job: ProcessingJob, result: ProcessingResult, early: boolean): void {
@@ -2203,13 +2260,36 @@ export function createDocuments(options: DocumentsOptions) {
     const list = JSON.stringify(ids);
     db.transaction(() => {
       purgeStagedBeforeRemove(db, list, textCopies.forget);
+      const liveIds = db
+        .all<{ id: string }>(
+          `SELECT id FROM documents
+           WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
+          [list],
+        )
+        .map((row) => row.id);
+      if (liveIds.length > 0) {
+        const ms = Date.parse(at);
+        if (Number.isFinite(ms)) {
+          // Rows already superseded at `at` must not share the Document's `deleted_at`, or
+          // `restore` and `purgeText` would resurrect them beside the live rows (#1741).
+          const earlier = new Date(ms - 1).toISOString();
+          const liveList = JSON.stringify(liveIds);
+          for (const table of ["passages", "document_pages"]) {
+            db.run(
+              `UPDATE ${table} SET deleted_at = ?
+               WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at = ?`,
+              [earlier, liveList, at],
+            );
+          }
+        }
+      }
       db.run(
         `UPDATE documents SET deleted_at = ?, updated_at = ?
          WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
         [at, at, list],
       );
       db.run(
-        `UPDATE passages SET deleted_at = ?, updated_at = ?${keep ? ", embedding = NULL" : ""}
+        `UPDATE passages SET deleted_at = ?, updated_at = ?${keep ? ", embedding = NULL, embedding_b = NULL" : ""}
          WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
         [at, at, list],
       );
@@ -2245,6 +2325,7 @@ export function createDocuments(options: DocumentsOptions) {
     // Pushed first, so a Citation quoting what is kept never shows "can't check" meanwhile.
     if (keep) options.emitKept?.(keptCitationTexts());
     options.emitRemoved([...ids]);
+    if (model.isSwitching?.()) coordinator.onRebuildProgress();
   }
 
   // Startup: Documents copied into the data folder by the old layout (before
@@ -2279,14 +2360,12 @@ export function createDocuments(options: DocumentsOptions) {
     dataDir,
     ownFolders: options.ownFolders ?? (() => []),
     folders: options.folders,
-    watch: options.linkedFolders.watch,
-    stat: options.linkedFolders.stat,
-    retryMs: options.linkedFolders.retryMs,
-    detectDataless: options.linkedFolders.detectDataless,
+    ...options.linkedFolders,
     readingSeconds: (files) => reading.seconds(files),
     readsTimedByWriter: options.readsTimedByWriter,
     hooks: {
       process: (id, changed, contentHash) => {
+        if (changed) savedAgain.changed(id);
         const row = changed ? find(id) : undefined;
         const ownTranscript =
           row?.kind === "transcript" &&
@@ -2309,9 +2388,19 @@ export function createDocuments(options: DocumentsOptions) {
         });
         if (moved.length > 0) options.emitMoved(moved);
       },
+      vaultsChanged: (ids) =>
+        options.emitVaultsChanged(
+          toDocuments(
+            db.all<DocumentRow>(
+              `SELECT ${COLUMNS} FROM documents
+               WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
+              [JSON.stringify(ids)],
+            ),
+          ),
+        ),
       renamed: (id) => {
         const row = find(id);
-        if (row) db.transaction(() => indexName(id, row.name));
+        if (row) db.transaction(() => indexName(id, row.name, row.aliases));
       },
       // Unlinked: the Units Citations point to stay, so those Citations can still be checked.
       remove: (ids, at) => removeFromIndex(ids, at, options.citedUnits?.(ids) ?? []),
@@ -2340,11 +2429,15 @@ export function createDocuments(options: DocumentsOptions) {
             embedding.enqueue(row.id);
           } else {
             if (row.status === "embedding") embedding.enqueue(row.id);
-            processor.enqueue(jobFor(row));
+            processor.enqueue(jobFor(row, false, true));
           }
         }
         // Its Documents' metadata, if any is still to read, can be read again.
         if (!paused) readNextMetadata();
+        if (model.isSwitching?.()) {
+          if (paused) coordinator.onRebuildProgress();
+          else coordinator.embedWithCurrentModel(true);
+        }
       },
       foldersChanged: options.foldersChanged,
       linkedFoldersChanged: options.linkedFoldersChanged,
@@ -2353,6 +2446,7 @@ export function createDocuments(options: DocumentsOptions) {
     },
   });
   isPaused = (id) => library.isPaused(find(id)?.linked_folder_id ?? null);
+  const savedAgain = createSavedAgain({ db, library, row: find, isPaused, isClosed: () => closed });
   progressed = (linkedFolderId) => library.progressed(linkedFolderId);
   checkFile = (path) => {
     library.check([path]).catch(reportError);
@@ -2409,13 +2503,13 @@ export function createDocuments(options: DocumentsOptions) {
          AND processing_version < coalesce(json_extract(?, '$.' || kind), ?)`,
       [now(), JSON.stringify(CURRENT_SINCE), BigInt(PROCESSING_VERSION)],
     );
-    // PDFs with a page of little or no text, or one read from its picture by an older
-    // reader, are processed again, so their scanned pages are read (#397): only when there is
-    // a model to read them. A page of text comes out as it was (see `samePassages`).
+    // Pictures, and PDFs with a page of little or no text, or one read from its picture by an
+    // older reader, are processed again, so their scanned pages are read (#397): only when there
+    // is a model to read them. A page of text comes out as it was (see `samePassages`).
     if (textRecognition) {
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
-         WHERE deleted_at IS NULL AND kind = 'pdf' AND processing_version < ?
+         WHERE deleted_at IS NULL AND kind IN ('pdf', 'image') AND processing_version < ?
            AND status IN ('ready', 'embedding', 'waiting-for-model', 'no-text')
            AND (status = 'no-text' OR EXISTS (
              SELECT 1 FROM document_pages dp
@@ -2452,8 +2546,8 @@ export function createDocuments(options: DocumentsOptions) {
   // for want of it are read (#397).
   textRecognition?.onReady(() => {
     if (closed) return;
-    for (const { id } of db.all<{ id: string }>(
-      `SELECT id FROM documents
+    for (const { id, path } of db.all<{ id: string; path: string }>(
+      `SELECT id, path FROM documents
        WHERE deleted_at IS NULL AND file_status = 'available'
          AND status NOT IN ('queued', 'extracting')
          AND (failure_reason IN ('pages-unread', 'forms-unread') OR (kind = 'web' AND EXISTS (
@@ -2462,7 +2556,9 @@ export function createDocuments(options: DocumentsOptions) {
              AND dp.deleted_at IS NULL AND json_extract(figure.value, '$.unread') = 1)))
        ORDER BY created_at DESC, rowid DESC`,
     )) {
-      process(id);
+      onlineOnlyAt(path)
+        .then((away) => away || closed || process(id))
+        .catch(reportError);
     }
   });
   // Pick up work a quit interrupted, in the order it was queued (newest files first).
@@ -2471,13 +2567,13 @@ export function createDocuments(options: DocumentsOptions) {
      WHERE deleted_at IS NULL AND status IN ('queued', 'extracting')
      ORDER BY created_at, rowid`,
   );
-  // After a better reader came, many scanned PDFs are read again: their Citations are found at once.
+  // After a better reader came, many scans are read again: their Citations are found at once.
   const upgraded = textRecognition
     ? db
         .all<{ document_id: string }>(
           `SELECT DISTINCT dp.document_id FROM documents d
            JOIN document_pages dp ON dp.document_id = d.id AND dp.content_hash = d.content_hash
-           WHERE d.deleted_at IS NULL AND d.kind = 'pdf' AND d.status IN ('queued', 'extracting')
+           WHERE d.deleted_at IS NULL AND d.kind IN ('pdf', 'image') AND d.status IN ('queued', 'extracting')
              AND dp.deleted_at IS NULL AND json_extract(dp.label, '$.scan.reader') != ?`,
           [textRecognition.reader],
         )
@@ -2515,13 +2611,13 @@ export function createDocuments(options: DocumentsOptions) {
         row.id,
       ]);
     }
-    if (!isPaused(row.id)) processor.enqueue(jobFor(row));
+    if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
   for (const { documentId } of stillReading.all()) {
     const row = find(documentId);
     if (!row || !stillReading.early(row) || isPaused(row.id)) continue;
-    if (!processor.has(row.id)) processor.enqueue(jobFor(row));
+    if (!processor.has(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   citedAtStart = null;
 
@@ -2539,81 +2635,9 @@ export function createDocuments(options: DocumentsOptions) {
    *
    * Returns the Documents whose status changed.
    */
-  function embedWithCurrentModel(thorough = false, only?: readonly string[]): string[] {
-    const filter = only === undefined ? "" : " AND id IN (SELECT value FROM json_each(?))";
-    const ids = only === undefined ? [] : [JSON.stringify(only)];
-    if (!model.enabled()) {
-      const readied = db.transaction(() => {
-        const rows = db.all<{ id: string }>(
-          `SELECT id FROM documents
-           WHERE deleted_at IS NULL AND status IN ('embedding', 'waiting-for-model')${filter}
-           ORDER BY created_at, rowid`,
-          ids,
-        );
-        for (const { id } of rows) setStatus(id, "ready");
-        return rows.map((row) => row.id);
-      });
-      for (const id of readied) {
-        try {
-          options.onReady?.(id);
-        } catch (error) {
-          reportError(error); // the Document is ready all the same
-        }
-      }
-      return readied;
-    }
-    const ready = model.isReady();
-    const changed = db.transaction(() => {
-      const rows = db.all<{ id: string; status: string }>(
-        `SELECT d.id, d.status FROM documents d
-         WHERE d.deleted_at IS NULL AND d.status IN ('ready', 'embedding', 'waiting-for-model')
-           AND (d.status <> 'ready' OR d.embedding_model IS NOT ?${
-             thorough
-               ? ` OR EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id
-                     AND p.deleted_at IS NULL AND p.embedding IS NULL)`
-               : ""
-           })
-           ${only === undefined ? "" : "AND d.id IN (SELECT value FROM json_each(?))"}
-         ORDER BY d.created_at, d.rowid`,
-        [model.id, ...ids],
-      );
-      for (const row of rows) reembedding.add(row.id);
-      const target = ready ? "embedding" : "waiting-for-model";
-      return rows.filter((row) => {
-        if (row.status === target) return false;
-        setStatus(row.id, target);
-        return true;
-      });
-    });
-    if (ready) {
-      const embeddingRows = db.all<{ id: string }>(
-        `SELECT id FROM documents WHERE deleted_at IS NULL AND status = 'embedding'
-         ORDER BY created_at, rowid`,
-      );
-      for (const { id } of embeddingRows) embedding.enqueue(id);
-    } else if (
-      db.get("SELECT 1 FROM documents WHERE deleted_at IS NULL AND status = 'waiting-for-model'")
-    ) {
-      model.ensure();
-    }
-    return changed.map((row) => row.id);
-  }
-
-  // Embedding carries on where it stopped, or waits for the model; Documents
-  // embedded with a model other than the current one are embedded again.
-  // With embeddings off, what was waiting is ready (an install that had the
-  // built-in model on by default, say).
-  embedWithCurrentModel();
-  model.onReady(() => embedding.resumeWaiting());
-  // The User switched model, or turned embeddings on or off: what is under way
-  // stops, and every Document without the model's vectors is embedded, or,
-  // turned off, is ready.
-  model.onSwitch(() => {
-    embedding.restart();
-    vectors.reset();
-    // Queued, but for one whose turn came at once, which the queue announced.
-    for (const id of embedWithCurrentModel(true)) if (!embedding.isEmbedding(id)) announce(id);
-  });
+  const embedWithCurrentModel = (thorough = false, only?: readonly string[]): string[] =>
+    coordinator.embedWithCurrentModel(thorough, only);
+  coordinator.start();
 
   /** The live Documents a filter keeps, as SQL conditions on `documents`, with their parameters. */
   const filterWhere = ({
@@ -2684,6 +2708,7 @@ export function createDocuments(options: DocumentsOptions) {
         fileStatus: row.file_status as DocumentFileStatus,
         notCited: row.not_cited === 1,
         ownFile: ownFileOf(row),
+        ...countedOf(row),
         readHiddenSheets: row.read_hidden_sheets === 1,
         meetingMindId: row.meeting_mind_id,
       }));
@@ -2746,31 +2771,13 @@ export function createDocuments(options: DocumentsOptions) {
    * embeddings are off (nothing is loaded), or the model isn't ready, or
    * fails. A vector search throws instead.
    */
-  async function queryVector(
+  const queryVector = (
     query: string,
     mode: SearchMode,
     background = false,
-  ): Promise<Float32Array | null> {
-    const unavailable = () => {
-      if (mode === "vector") throw model.notReadyError();
-      return null;
-    };
-    if (!model.enabled()) {
-      if (mode === "vector") {
-        throw new InvalidInputError({ key: "error.provider.embeddingsOff" });
-      }
-      return null;
-    }
-    if (!(await model.load())) return unavailable();
-    try {
-      return await model.embedQuery(query, background);
-    } catch (error) {
-      if (error instanceof EmbeddingUnavailableError) return unavailable();
-      if (mode === "vector") throw error;
-      console.error(error);
-      return null;
-    }
-  }
+    retryOnFlip = true,
+  ): Promise<Float32Array | null> =>
+    embedQueryVector(model, query, mode, () => closed, background, retryOnFlip);
 
   /** SQL for the live, not missing sources `d` with Passages to search: of all of them, or only of these. */
   function searchable(documentIds: readonly string[] | undefined) {
@@ -2808,7 +2815,7 @@ export function createDocuments(options: DocumentsOptions) {
         const lists = distinctPassages(db, [keyword, similar]);
         const keywordOnly =
           similar.length > 0
-            ? keywordOnlyPassages(db, lists[0] ?? [], model.id)
+            ? keywordOnlyPassages(db, lists[0] ?? [], model.id, model.activeSlot ?? 0)
             : new Set<number>();
         return { lists, keywordOnly };
       },
@@ -2829,16 +2836,21 @@ export function createDocuments(options: DocumentsOptions) {
     const before = find(id);
     if (!before) throw new NotFoundError({ key: "error.document.notFound" });
     // A file is looked at again when it is opened: it may have changed, moved or gone.
-    await library.check([before.path]);
+    await library.lookAgain(id);
     const row = find(id);
     if (!row) throw new NotFoundError({ key: "error.document.notFound" });
     if (row.file_status === "missing")
       throw new NotFoundError({ key: "error.document.fileMissing" });
     if (row.file_status === "unavailable") {
-      throw new NotFoundError({ key: "error.document.fileUnavailable" });
+      throw heldProblem(row) ?? new NotFoundError({ key: "error.document.fileUnavailable" });
     }
     return row;
   }
+
+  const heldProblem = (row: DocumentRow) =>
+    library.blocked(row.path)?.why === "held"
+      ? new NotFoundError({ key: "error.document.fileHeld", values: { name: row.name } })
+      : null;
 
   return {
     /**
@@ -2914,7 +2926,7 @@ export function createDocuments(options: DocumentsOptions) {
         const fused = fuseRankings(
           lists,
           Number.POSITIVE_INFINITY,
-          keywordOnlyPassages(db, lists[0] ?? [], model.id),
+          keywordOnlyPassages(db, lists[0] ?? [], model.id, model.activeSlot ?? 0),
         );
         const documentOf = new Map(
           windowedPassagesBySeq(db, fused).map((passage) => [passage.seq, passage.documentId]),
@@ -3009,6 +3021,20 @@ export function createDocuments(options: DocumentsOptions) {
       documentIds?: readonly string[],
     ): Promise<WindowedPassage[]> => checkHybrid.best(query, limit, documentIds),
 
+    /**
+     * As `bestCheckPassages`, by the words alone: no embedding model is asked, so nothing is sent
+     * to one online.
+     */
+    checkPassagesByWords: (
+      query: string,
+      limit: number,
+      documentIds: readonly string[],
+    ): WindowedPassage[] =>
+      windowedPassagesBySeq(
+        db,
+        checkKeywordSearch(db, query, limit, searchScope(documentIds, true)),
+      ),
+
     /** A live Passage of a live Document, as search returns it; null for any other. */
     passage: (passageId: string): WindowedPassage | null => livePassage(db, passageId),
 
@@ -3017,20 +3043,12 @@ export function createDocuments(options: DocumentsOptions) {
       passagesBetween(db, documentId, from, to),
 
     /**
-     * How far embedding with the current model has got: the live Documents
+     * How far embedding with the target model has got: the live Documents
      * with Passages to search, and of those, the ones whose Passages are all
      * embedded with it.
      */
-    embeddingProgress(): { total: number; done: number } {
-      const counts = db.get<{ total: number; done: number | null }>(
-        `SELECT count(*) AS total,
-           sum(status = 'ready' AND embedding_model IS ?) AS done
-         FROM documents
-         WHERE deleted_at IS NULL AND status IN ('ready', 'embedding', 'waiting-for-model')`,
-        [model.id],
-      );
-      return { total: counts?.total ?? 0, done: counts?.done ?? 0 };
-    },
+    embeddingProgress: coordinator.embeddingProgress,
+    finishEmbeddingSwitch: coordinator.finishSwitch,
 
     /** How many live Documents have Passages to search: of all of them, or only of these. */
     searchableCount,
@@ -3043,30 +3061,12 @@ export function createDocuments(options: DocumentsOptions) {
       leftOut: readonly string[],
     ) => othersHoldTerms(db, text, except, documentIds, leftOut),
 
-    /**
-     * The live Documents with Passages to search (of all of them, or only of these) that
-     * joined after `since` (ISO 8601, UTC): added then, or, with `folderId`, filed into that
-     * Folder then. `joinedAt` says when.
-     */
-    searchableJoinedAfter(
+    /** See `joinedAfter`: of the live Documents with Passages to search, all or only these. */
+    searchableJoinedAfter: (
       documentIds: readonly string[] | undefined,
       since: string,
-      folderId: string | null,
-    ): { id: string; joinedAt: string }[] {
-      const { where, params } = searchable(documentIds);
-      return db
-        .all<{ id: string; joined_at: string }>(
-          `SELECT id, joined_at FROM (
-             SELECT d.id, MAX(d.created_at, COALESCE((
-               SELECT COALESCE(a.filed_at, a.created_at) FROM document_groups a
-               WHERE a.document_id = d.id AND a.group_id = ? AND a.deleted_at IS NULL
-             ), d.created_at)) AS joined_at
-             FROM documents d WHERE ${where}
-           ) WHERE joined_at > ?`,
-          [folderId, ...params, since],
-        )
-        .map((row) => ({ id: row.id, joinedAt: row.joined_at }));
-    },
+      folderIds: readonly string[],
+    ) => joinedAfter(db, searchable(documentIds), since, folderIds),
 
     /**
      * How many live Documents have Passages to search (of all of them, or only
@@ -3160,10 +3160,11 @@ export function createDocuments(options: DocumentsOptions) {
         your_note_mind_id: string | null;
         your_note_at: string | null;
         your_note_version_at: string | null;
+        vault_root: string | null;
       }>(
         `SELECT p.id, p.text, p.page_from, p.page_to, p.document_id, d.name, d.kind,
            coalesce(p.content_hash, d.content_hash) AS content_hash, d.deleted_at, d.not_cited,
-           d.cited_by,
+           d.cited_by, d.vault_root,
            d.your_note_mind_id, d.your_note_at,
            (SELECT dp.version_at FROM document_pages dp
             WHERE dp.document_id = d.id AND dp.content_hash = coalesce(p.content_hash, d.content_hash)
@@ -3188,6 +3189,7 @@ export function createDocuments(options: DocumentsOptions) {
         citedBy: row.cited_by,
         yourNoteAt:
           row.your_note_mind_id === null ? null : (row.your_note_version_at ?? row.your_note_at),
+        obsidianVault: row.kind === "markdown" && row.vault_root !== null,
       };
     },
 
@@ -3398,6 +3400,8 @@ export function createDocuments(options: DocumentsOptions) {
       return ranges && ranges.length > 0
         ? readableQuote(joinUnits(units).text, ranges, lines, {
             markdown: row.kind === "markdown",
+            vault: row.kind === "markdown" && row.vault_root !== null,
+            ...(asShown && { tables: units.flatMap((unit) => unit.label?.tables ?? []) }),
           })
         : null;
     },
@@ -3802,8 +3806,14 @@ export function createDocuments(options: DocumentsOptions) {
             (doc.failure?.reason === "pages-unread" || doc.failure?.reason === "forms-unread"),
         )
         .map((doc) => doc.id);
-      return findUnreadDocuments(docs, documentIdsWithPassages(pdfIds));
+      return withChangedUnread(
+        findUnreadDocuments(docs, documentIdsWithPassages(pdfIds)),
+        savedAgain.unread(documentIds),
+        find,
+      );
     },
+
+    savedAgain,
 
     /** The Documents whose text is stored while their scanned pages are still read (#3289). */
     stillReadingIds(): string[] {
@@ -3914,10 +3924,11 @@ export function createDocuments(options: DocumentsOptions) {
     rename(idInput: unknown, nameInput: unknown): Document {
       const id = parseId(idInput);
       const name = parseName(nameInput);
-      if (!find(id)) throw new NotFoundError({ key: "error.document.notFound" });
+      const existing = find(id);
+      if (!existing) throw new NotFoundError({ key: "error.document.notFound" });
       db.transaction(() => {
         db.run("UPDATE documents SET name = ?, updated_at = ? WHERE id = ?", [name, now(), id]);
-        indexName(id, name);
+        indexName(id, name, existing.aliases);
       });
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
@@ -3993,8 +4004,9 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /**
-     * Counts a Document IncarnaMind wrote as evidence, or leaves it out again
-     * (#80, see `OwnFile`), and says so. InvalidInputError for any other.
+     * Counts a Document IncarnaMind wrote (#80, see `OwnFile`), or one the User checked that
+     * shares much of a checked file's text (#5011), as evidence, or leaves it out again, and
+     * says so.
      */
     setCountedAsEvidence(idInput: unknown, countedInput: unknown): Document {
       const id = parseId(idInput);
@@ -4003,9 +4015,6 @@ export function createDocuments(options: DocumentsOptions) {
       }
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      if (row.own_file === null) {
-        throw new InvalidInputError("Only a file IncarnaMind wrote is left out of evidence.");
-      }
       if ((row.counted_as_evidence === 1) !== countedInput) {
         db.run("UPDATE documents SET counted_as_evidence = ?, updated_at = ? WHERE id = ?", [
           countedInput ? 1 : 0,
@@ -4175,6 +4184,7 @@ export function createDocuments(options: DocumentsOptions) {
       // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
       for (const id of embedWithCurrentModel(true, ids))
         if (!embedding.isEmbedding(id)) announce(id, true);
+      if (model.isSwitching?.()) coordinator.onRebuildProgress();
       for (const linkedFolderId of linkedFolders) library.documentsChanged(linkedFolderId);
       const copies = db
         .all<{ path: string; relative_path: string }>(
@@ -4196,6 +4206,7 @@ export function createDocuments(options: DocumentsOptions) {
      * each start, for a quit that cut it short.
      */
     async dropPurged(refused: readonly string[] = []): Promise<void> {
+      if (closed) return;
       // By place, not by path: a Document added from a data folder reached through a link has
       // the path with links resolved, an old one the path as the app was given it.
       const places = db
@@ -4325,7 +4336,9 @@ export function createDocuments(options: DocumentsOptions) {
         const { stream, size } = await openFile(row.path);
         return { document: toDocument(row), stream, size };
       } catch (error) {
-        await library.check([row.path]);
+        await library.lookAgain(row.id);
+        const held = heldProblem(row);
+        if (held) throw held;
         throw new NotFoundError({ key: "error.document.fileCantOpen" }, { cause: error });
       }
     },
@@ -4364,12 +4377,10 @@ export function createDocuments(options: DocumentsOptions) {
       } else if (row.kind !== "markdown") {
         throw new NotFoundError("Only a Markdown Document shows pictures from beside it.");
       }
-      try {
-        return await openImageBeside(row.path, path);
-      } catch (error) {
-        throw new NotFoundError("There is no such picture beside the Document.", { cause: error });
-      }
+      return openDocumentPicture(db, row, path);
     },
+
+    resolveVaultLinks,
 
     async search(query: unknown, searchOptions: unknown): Promise<PassageSearchResult[]> {
       if (typeof query !== "string") throw new InvalidInputError("The search query must be text.");
@@ -4395,9 +4406,19 @@ export function createDocuments(options: DocumentsOptions) {
         : [];
       const lists = distinctPassages(db, [keyword, similar]);
       const keywordOnly =
-        similar.length > 0 ? keywordOnlyPassages(db, lists[0] ?? [], model.id) : undefined;
+        similar.length > 0
+          ? keywordOnlyPassages(db, lists[0] ?? [], model.id, model.activeSlot ?? 0)
+          : undefined;
       return passagesBySeq(db, fuseRankings(lists, limit, keywordOnly));
     },
+
+    closestPassages: createClosestPassages({
+      db,
+      searchScope,
+      vectors,
+      queryVector,
+      state: () => ({ model, closed }),
+    }),
 
     batesHolders,
 
@@ -4534,6 +4555,8 @@ export function createDocuments(options: DocumentsOptions) {
       embedding.hold(held);
     },
 
+    closing: (): Promise<void> | null => library.closing(),
+
     close(): void {
       closed = true;
       chunkedRecorder.cancelAll();
@@ -4545,6 +4568,7 @@ export function createDocuments(options: DocumentsOptions) {
       if (fingerprintTurn) clearTimeout(fingerprintTurn);
       fingerprintsFilled = null;
       library.close();
+      coordinator.close();
       embedding.close();
       processor.close();
       reading.close();

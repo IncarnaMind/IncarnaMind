@@ -1,0 +1,69 @@
+/*
+ * Windows' contrast themes: the system sets every colour and drops shadows and gradients, which is
+ * how the app draws edges, switches and what is chosen. Unlayered, so these win over each part's own.
+ */
+@media (forced-colors: active) {
+  /* A page or a slide keeps its own paper and ink, as a PDF's page does. */
+  .docx-view .docx-wrapper > section.docx,
+  .viewer-deck-sheet {
+    forced-color-adjust: none;
+  }
+
+  dialog,
+  [popover]:not(.editor-popover),
+  .editor-popover > *,
+  [class*="shadow-popover"],
+  [class*="shadow-dialog"] {
+    border: 1px solid CanvasText;
+  }
+
+  button:is(.bg-ink, .bg-danger, .note-check-button, .citation-card-action) {
+    border: 1px solid ButtonBorder;
+  }
+  button:is(.bg-ink, .bg-danger):disabled,
+  button:is(.note-check-button, .citation-card-action):disabled {
+    border-color: GrayText;
+  }
+
+  .switch {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+    background-size: 18px 18px;
+    --switch-knob: CanvasText;
+
+    &:checked,
+    &[data-on] {
+      background-color: Highlight;
+      --switch-knob: HighlightText;
+    }
+    &:disabled {
+      border-color: GrayText;
+      --switch-knob: GrayText;
+    }
+  }
+
+  .tab[aria-selected="true"] .tab-inner,
+  .tab-slot[data-selected] .tab-tail,
+  .viewer-sheet-tab[aria-selected="true"],
+  [role="option"][aria-selected="true"],
+  [aria-current="page"],
+  label:has(> input[type="radio"].sr-only:checked) {
+    forced-color-adjust: none;
+    background-color: Highlight;
+
+    &,
+    & * {
+      color: HighlightText;
+    }
+    & * {
+      background-color: transparent;
+    }
+  }
+  [role="tab"].border-transparent {
+    border-color: Canvas;
+  }
+  .tab-foot {
+    display: none;
+  }
+}

@@ -132,7 +132,10 @@ export function doingOf(
     return started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent: ask.agent });
   }
   if (doing.kind === "checking") {
-    return t("badge.checking", { done: doing.done, total: doing.total });
+    return t(doing.joined ? "noteAsk.doing.checking.joined" : "badge.checking", {
+      done: doing.done,
+      total: doing.total,
+    });
   }
   if (doing.kind === "landed") return landedDoingWords(t, doing.what);
   if (doing.kind === "said") return t("noteAsk.doing.reply");
@@ -324,6 +327,7 @@ function partsOf(t: Translate, language: string, action: NoteAction, agent: stri
   }
   if (action.kind === "search") return [named(t, action.value)];
   if (action.kind === "tool") {
+    if (action.ourTool) return [t("ownAsk.facts.ourStep")];
     return [
       t("ownAsk.facts.tool", {
         tool: named(t, action.value),

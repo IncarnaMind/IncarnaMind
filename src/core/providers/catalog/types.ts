@@ -240,6 +240,8 @@ export interface Price {
   note?: Localized;
   /** Outside its peak hours the price is cut, by `factor`. */
   offPeak?: OffPeak;
+  /** A scheduled price that replaces this one from `at` (ISO 8601 UTC, e.g. "2027-01-01T00:00:00Z"). */
+  from?: { readonly at: string; readonly price: Omit<Price, "from"> };
 }
 
 /**

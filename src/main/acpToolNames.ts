@@ -1,7 +1,8 @@
 /**
  * Built-in tool name sets and structured MCP metadata helpers for `./acpAsks`.
  */
-import { AGENT_TOOLS } from "../core/api";
+import { AGENT_TOOLS, type AgentToolName, type NoteAction } from "../core/api";
+import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
 import { object } from "./agentCommand";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
@@ -170,4 +171,124 @@ export function resolveConversationOurTool(
     return null;
   }
   return { name: wrapped.tool, input: wrapped.args };
+}
+
+export const inputEntriesOf = (input: Record<string, unknown>) =>
+  Object.entries(input).map(([key, value]) => ({
+    name: key,
+    value: typeof value === "string" ? value : JSON.stringify(value),
+  }));
+
+export const ourToolCard = (
+  tool: AgentToolName,
+  server: string,
+  input: Record<string, unknown>,
+): NoteAction => ({
+  kind: "tool",
+  value: tool,
+  server,
+  input: inputEntriesOf(input),
+  ourTool: { tool },
+});
+
+export function textContentOf(toolCall: Record<string, unknown>): string {
+  const content = Array.isArray(toolCall.content) ? toolCall.content : [];
+  const parts: string[] = [];
+  for (const raw of content) {
+    const part = object(raw);
+    if (part.type === "content") {
+      const inner = object(part.content);
+      if (inner.type === "text" && typeof inner.text === "string" && inner.text.trim() !== "") {
+        parts.push(inner.text.trim());
+      }
+    }
+  }
+  return parts.join("\n");
+}
+
+export function mcpCardOf(
+  mcp: { server: string; tool: string },
+  name: string,
+  title: string,
+  input: Record<string, unknown>,
+  toolCall: Record<string, unknown>,
+  ourTool?: AgentToolName,
+): NoteAction {
+  const entries = inputEntriesOf(input);
+  const detailParts: string[] = [];
+  const trimmedTitle = title.trim();
+  if (
+    entries.length === 0 &&
+    trimmedTitle !== "" &&
+    trimmedTitle !== "{}" &&
+    title !== name &&
+    title !== mcp.tool &&
+    title !== `${mcp.tool} (${mcp.server} MCP Server)`
+  ) {
+    detailParts.push(title);
+  }
+  const extraText = textContentOf(toolCall);
+  if (extraText !== "" && extraText.trim() !== "{}" && !detailParts.includes(extraText)) {
+    detailParts.push(extraText);
+  }
+  const content = detailParts.join("\n");
+  return {
+    kind: "tool",
+    value: mcp.tool,
+    server: mcp.server,
+    input: entries,
+    ...(ourTool !== undefined && { ourTool: { tool: ourTool } }),
+    ...(content !== "" && { content }),
+  };
+}
+
+const OUR_ACP_SERVERS = [NOTE_SESSION_SERVER, "incarnamind-note", "incarnamind"] as const;
+const OUR_ACP_SERVER_SET: ReadonlySet<string> = new Set(OUR_ACP_SERVERS);
+const GEMINI_CALL_ID_SUFFIX = /^([a-z][a-z0-9_]*)__mcp_(.+)_\d+_\d+$/;
+
+function isOurStructuredToolName(name: string): boolean {
+  if (name === "") return false;
+  for (const server of OUR_ACP_SERVERS) {
+    for (const prefix of [
+      `mcp__${server}__`,
+      `mcp_${server}_`,
+      `${server}__`,
+      `${server}_`,
+      `${server}.`,
+      `${server}:`,
+    ]) {
+      if (name.startsWith(prefix) && KNOWN_AGENT_TOOLS.has(name.slice(prefix.length))) return true;
+    }
+  }
+  return false;
+}
+
+/** Identifies our own MCP server on ACP updates from server/tool/callId fields, never `title` (#4213). */
+export function isOurAcpToolCall(update: Record<string, unknown>): boolean {
+  const meta = object(update._meta);
+  if (OUR_ACP_SERVER_SET.has(text(meta.mcpServer))) return true;
+  const gooseMeta = object(object(meta.goose).toolCall);
+  if (OUR_ACP_SERVER_SET.has(text(gooseMeta.extensionName))) return true;
+  const geminiMcp = geminiCliMcpMetaOf(update);
+  if (geminiMcp && OUR_ACP_SERVER_SET.has(geminiMcp.server)) return true;
+
+  const structuredName =
+    text(update.name) ||
+    text(meta.toolName) ||
+    text(meta.tool) ||
+    text(gooseMeta.toolName) ||
+    text(object(update.rawInput).tool);
+  if (isOurStructuredToolName(structuredName)) return true;
+
+  const callId = text(update.toolCallId);
+  for (const server of OUR_ACP_SERVERS) {
+    if (callId.startsWith(`mcp__${server}__`)) return true;
+    const geminiPrefix = `mcp_${server}_`;
+    if (callId.startsWith(geminiPrefix)) {
+      const match = GEMINI_CALL_ID_SUFFIX.exec(callId.slice(geminiPrefix.length));
+      const tool = match?.[1];
+      if (tool && match[2] === `${server}_${tool}` && KNOWN_AGENT_TOOLS.has(tool)) return true;
+    }
+  }
+  return false;
 }

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Meeting } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
+import { saveErrorMessage } from "../errors";
 import { useLanguage, useT } from "../i18n";
 import { useStoppedBeforeEndSaid } from "../meetingAudioWords";
 import { useMeetings } from "../meetings";
@@ -103,7 +104,7 @@ export function TranscriptLines({
     } else {
       line = {
         text: message
-          ? t("meetings.transcript.saveFailed", { message })
+          ? t("meetings.transcript.saveFailed", { message: saveErrorMessage(message, t) })
           : t("meetings.transcript.notSaved"),
         action: retry("meetings.transcript.save"),
         role: "alert",

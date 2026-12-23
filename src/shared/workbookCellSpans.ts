@@ -1,11 +1,11 @@
 import { memoized } from "./memo";
-import { INLINE_NODE, type SentenceSpan, sentenceSpans } from "./sentences";
+import { earlierSentenceSpans, INLINE_NODE, type SentenceSpan } from "./sentences";
 
 const splitWorkbookCell = memoized(
   2048,
   (text: string) => text,
   (text): SentenceSpan[] => {
-    const spans = sentenceSpans(text);
+    const spans = earlierSentenceSpans(text);
     if (spans.length > 0) return spans;
     let from = 0;
     let to = text.length;
@@ -15,7 +15,10 @@ const splitWorkbookCell = memoized(
   },
 );
 
-/** Sentences in a cell, including a single span for a nonempty symbol-only cell. */
+/**
+ * Sentences in a cell, including a single span for a nonempty symbol-only cell. They are cut as
+ * they were before #5013: what a check kept of a workbook goes by each one's place in its cell.
+ */
 export function workbookCellSpans(text: string): SentenceSpan[] {
   return splitWorkbookCell(text).map((span) => ({ ...span }));
 }

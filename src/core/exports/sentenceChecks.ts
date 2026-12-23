@@ -1,11 +1,15 @@
 import * as Y from "yjs";
-import { checkedScope, coveredPart, saysNotFound } from "../../shared/claimChecks";
+import { doesntAddUp } from "../../shared/checkedSums";
+import { checkedScope, claimMarkState, coveredPart, saysNotFound } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
+import { headUnsupportedWord } from "../../shared/claimReason";
 import { type ScopeKind, scopeName } from "../../shared/searchScope";
 import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
+import { isFootnote } from "../answers/checks/footnotes";
 import { checkedSentences } from "../answers/checks/sentences";
 import { readingOf } from "../answers/checks/standing";
+import { inTextBox } from "../answers/checks/textBox";
 import type { CitationAttributes, ExportMindOptions, RecordCiteResult, SearchScope } from "../api";
 
 /** Parsed export options: every choice filled in except optional comment overrides. */
@@ -18,6 +22,7 @@ import {
   canShowPassage,
   evaluateSentenceMarkWall,
   gateRecordCite,
+  soleCandidates,
   type WallGate,
 } from "../checkRecord/wallGate";
 import { noteFooting } from "../figureSchedule";
@@ -39,6 +44,8 @@ export interface SentenceCheckContext {
   sourceOf(passage: Partial<CitationAttributes>): string;
   /** What a Citation quotes, in the export's words when it is a file's property (#2458). */
   quoteOf(passage: Partial<CitationAttributes>): string;
+  /** Whether an export leaves a footnote's words out, as they come from behind a wall. */
+  withholdsNote?(footnote: Y.XmlElement): boolean;
 }
 
 function recordCiteComments(
@@ -103,6 +110,8 @@ export function failedSentences(
   // A verified document's table row is one claim, marked on its first cell's words (#1368).
   const rowClaims = fragment.doc !== null && verificationOf(fragment.doc) !== null;
   for (const marked of checkedSentences(fragment)) {
+    const ofFootnote = isFootnote(marked.element);
+    if (ofFootnote && context.withholdsNote?.(marked.element)) continue;
     const { cited } = marked;
     const check = withPageConfirmed(marked.check);
     const { id } = check;
@@ -151,9 +160,25 @@ export function failedSentences(
       const covers = evidence ? null : coveredPart(check.unsupported);
       const why = check.unsupported;
       const looked = checkedScope(check.scope);
+      const word = headUnsupportedWord(shown, check, cited.length);
+      const [judgedOn] = markWall.candidatesBlocked
+        ? []
+        : soleCandidates(check, markWall.solePart).filter(({ citation }) =>
+            canShowPassage(citation, context.gate),
+          );
       failed.set(id, {
         id,
         check: "unsupported",
+        named: word && { word, why: markWall.withholdReason ? null : (why ?? null) },
+        quoted: judgedOn
+          ? {
+              quote:
+                judgedOn.wholePassage || !judgedOn.citation.quote
+                  ? null
+                  : context.quoteOf(judgedOn.citation),
+              source: context.sourceOf(judgedOn.citation),
+            }
+          : null,
         citations:
           !markWall.withholdReason && !evidence && cited.length > 0 && why?.covered && why.uncovered
             ? { count: cited.length, covered: why.covered, uncovered: why.uncovered }
@@ -187,8 +212,15 @@ export function failedSentences(
       if (existing) failed.set(id, { ...existing, recordCites });
       else failed.set(id, { id, check: "record-cites", recordCites });
     }
+    const mark = claimMarkState(shown.state, check);
+    if ((mark === "unsupported" || mark === "contradicted") && doesntAddUp(check)) {
+      const { sums } = check;
+      failed.set(id, { ...(failed.get(id) ?? { id, check: "sums" }), sums });
+    }
     const found = failed.get(id);
-    if (found && rowClaims && inTableCell(marked.element)) failed.set(id, { ...found, row: true });
+    if (found && rowClaims && inTableCell(marked.element) && !inTextBox(marked.element))
+      failed.set(id, { ...found, row: true });
+    else if (found && ofFootnote) failed.set(id, { ...found, inNote: marked.sentence.trim() });
   }
   return failed;
 }

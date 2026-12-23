@@ -421,7 +421,7 @@ describe("exporting a Mind", () => {
     // The .docx's compressed bytes depend on zlib's build, so they are checked against this
     // Node's deflate, and the rest is pinned (see `zipFingerprint`).
     expect(zipFingerprint(await exported("docx"))).toBe(
-      "3b7860b70508b3f6aa62de228b1c2e34e20214470a4ccbc5dbbb778079e067ea",
+      "f0e87db90f83c51c2b039dda3339576779f831299af7a8cfb2147b5169deddcb",
     );
   });
 
@@ -430,19 +430,19 @@ describe("exporting a Mind", () => {
       "the sample, with its Question",
       "sample",
       { includeQuestions: true },
-      "4a04549c38f05f6417595155f1801a1107c0f7800853e37d389b4c88b1f5c961",
+      "4af8086b37c0106b92612b5d0f67a43137165eea224f7af89ad832f5271f0687",
     ],
     [
       "the sample, in Chinese, on a computer in China (A4)",
       "sample",
       { language: "zh-CN", region: "CN" },
-      "2d449c0dfa639a524b61eedcb2f30867031fc9aa4d07036c846c8a51e16b258f",
+      "6ed9552f702817214af27a2e9367e2afb2efbcc9c0c13637b7ad41e22e5e965c",
     ],
     [
       "quotes, rules, links, marks, breaks, tables, images and Locations",
       "rest",
       {},
-      "160282ac3a5afa320379f86f3cab0260ffc82c7eb1bd0866f274d785e081bf06",
+      "69e5b51f66aba3b51c604a5b0b9eacdb513ccf90a97c2713b5fe53c851bc41a2",
     ],
   ] as const)(
     "the bytes of a .docx export don't change either: %s",
@@ -537,8 +537,10 @@ describe("exporting a Mind", () => {
       othersFile: false,
       othersComments: false,
       myComments: 0,
-      myCommentsShown: true,
-      myCommentsOptional: false,
+      myCommentsOptional: 0,
+      myCommentsLeftOut: 0,
+      myCommentsIncluded: false,
+      fromSomeoneElse: false,
       fileComments: 0,
     });
   });
@@ -1200,7 +1202,7 @@ describe("exporting a Mind", () => {
       "2": "Tides, p. 2 [unverified]",
     });
     expect(zipFingerprint(exported.data)).toBe(
-      "c21b14ee1d228bbc0badd5a3926c2732cf5181b6fa7c54829a456774da1aff49",
+      "14fbbf54f706acb3dbf187dbf6626d46f1694857ea3c50c6834cc24775b70546",
     );
   });
 

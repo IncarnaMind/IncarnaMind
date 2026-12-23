@@ -47,7 +47,9 @@ import { ownText, processedOf } from "./laidOut";
 import { keywordRows } from "./ownText";
 import type { BuiltPassage } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
+import { withReadDigest } from "./readDigest";
 import { finishReadStamp, refuseTooLarge, startReadStamp } from "./readFreshness";
+import { pagesReadBefore } from "./scan/pagesReadBefore";
 import { documentTitle } from "./title";
 import type { PictureProblem } from "./web/pictures";
 
@@ -114,9 +116,17 @@ import type { PictureProblem } from "./web/pictures";
  * whose part is missing or broken is named in `unread_parts`). 37: #3963 (a
  * workbook's formula cells carry the value Excel saved or the one worked out
  * from its inputs, a sheet whose part ends inside a row is named damaged, and
- * a damaged sheet is cut after the last row read whole).
+ * a damaged sheet is cut after the last row read whole). 38: #4908 (a deck's
+ * chart text writes its dates as dates, gives a line without its own categories
+ * its columns' ones, and names what the outer level of its categories covers).
+ * 39: #5023 (a PDF's running header is no longer read into the headings of a
+ * table that goes on under it). 40: #5023 (a Word file's paragraph is read with the number Word
+ * draws before it; a radical a Mac font draws as an ideograph is read as that one, and #3702 a PDF
+ * line set apart from the next by more than from its other lines keeps its break). 41: #5038 (a
+ * scanned page or a picture with red ink on it is read once more without it, and a PDF page whose
+ * fonts don't say what they draw is read from its picture; see `SCAN_CURRENT_SINCE`).
  */
-export const PROCESSING_VERSION = 37;
+export const PROCESSING_VERSION = 41;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -190,14 +200,19 @@ export const PROCESSING_VERSION = 37;
  * were, so a Citation made before still finds its quote (#3963). Version 37 only workbooks': a
  * formula cell that saved no value carries the one worked out from its inputs, a sheet whose part
  * ends inside a row is named as not read whole, and a damaged sheet keeps every row read whole
- * before the damage, formulas with no saved value among them (#3963).
+ * before the damage, formulas with no saved value among them (#3963). Version 38 only decks', whose
+ * charts' text changes (#4908); a deck without charts comes out as it was, embeddings too.
+ * Version 39 only PDFs' whose table goes on under a running header set over its columns (#5023).
+ * Version 40 Word files' with numbered paragraphs, which gain the numbers, their Units and the
+ * quotes in them where they were, and PDFs' whose Mac font writes a radical for an ideograph or
+ * whose lines are set apart (#3702); the others' text, Passages and embeddings come out as they were (#5023).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 32,
+  pdf: 40,
   text: 34,
   markdown: 34,
-  docx: 27,
-  pptx: 27,
+  docx: 40,
+  pptx: 38,
   xlsx: 37,
   csv: 34,
   image: 22,
@@ -261,14 +276,16 @@ export { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
  * this one would: since version 9 they are read from their pictures (#397),
  * since version 12 a quarter-turned page is normalized first (#1819), and
  * since version 29 a page larger than A4 with its own text keeps that text
- * (#3289): the pages still read from pictures are kept as they were read.
+ * (#3289): the pages still read from pictures are kept as they were read, and
+ * since version 41 the lines under a red stamp are read, on pictures too, and a
+ * page whose fonts don't say what they draw is read from its picture (#5038).
  * Such a PDF processed by an older version is processed again at startup;
  * its pages of text come out as they were. When how pages are read changes
  * (`TextRecognitionModelDefinition.reader`), bump this with the processing
  * version: the pages read before are read again, except those a Citation
  * quotes, which are kept as they were read (see `ScanJob.keep`).
  */
-export const SCAN_CURRENT_SINCE = 29;
+export const SCAN_CURRENT_SINCE = 41;
 
 /**
  * For a web page saved with its pictures, the oldest version that reads
@@ -306,6 +323,8 @@ export interface ProcessingJob {
   readHiddenSheets?: true;
   /** Runs ahead of queued Documents and while the queue is held: a live call's Transcript (#462). */
   priority?: true;
+  /** Read again of the app's own accord, so never from a file that would first be downloaded. */
+  unasked?: true;
 }
 
 /** Reading a PDF's scanned pages from their pictures (#397). */
@@ -316,9 +335,10 @@ export interface ScanJob {
    * Scanned pages of a version read already, used as they are when the file
    * is still that version: those read by this reader (a retry reads only the
    * pages that couldn't be read), those a Citation quotes (so it stays
-   * found), and those read before the job was stopped.
+   * found), and those read before the job was stopped. `older`: the others, read by an older
+   * reader, which stand until they are read again.
    */
-  keep: { contentHash: string; units: TextUnit[] } | null;
+  keep: { contentHash: string; units: TextUnit[]; older?: TextUnit[] } | null;
   /**
    * How many of the first pages to read before giving way to a scan whose first pages are unread
    * (`processor.ts`, #2308).
@@ -416,6 +436,8 @@ export type Processed =
       textEncoding?: string | null;
       /** PDFs: the highlights and notes the file itself holds (#327). */
       fileAnnotations?: FileAnnotation[];
+      /** Everything read of it as one value (see ./readDigest); null where that can't be told. */
+      readDigest?: string | null;
       /** Precomputed text-copy shingles built in the processing worker (#231). */
       shingles?: Uint32Array;
     }
@@ -430,9 +452,13 @@ export type Processed =
       binary?: true;
     };
 
-/** The file couldn't be read: it is gone (`gone`), or can't be read now. */
+/**
+ * The file couldn't be read: it is gone (`gone`), or can't be read now. `onlineOnly`: nothing was
+ * asked of it, as it is a cloud placeholder and what was read of it before stands.
+ */
 interface FileUnreadable {
   outcome: "file-unreadable";
+  onlineOnly?: true;
   gone: boolean;
   message: string;
 }
@@ -677,11 +703,7 @@ export async function processFile(
           signal: channel.signal,
           progress: (read, of, unit) => channel.progress(version.contentHash, read, of, unit),
           reader: job.scan.reader,
-          keep: new Map(
-            job.scan.keep?.contentHash === version.contentHash
-              ? job.scan.keep.units.map((unit) => [unit.page, unit])
-              : [],
-          ),
+          ...pagesReadBefore(job.scan.keep, version.contentHash),
           ...(job.kind === "pdf" &&
             job.scan.earlyStored !== version.contentHash && {
               early: async (extracted) => {
@@ -899,7 +921,7 @@ async function processBytes(
       readPicture,
       readHiddenSheets,
     );
-    return processedOf(kind, extracted);
+    return await withReadDigest(kind, bytes, processedOf(kind, extracted));
   } catch (error) {
     const processed: Processed =
       error instanceof ExtractionError

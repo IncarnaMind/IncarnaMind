@@ -19,7 +19,7 @@ import type {
 } from "../../api";
 import type { MindContent } from "../../mindContent";
 import { failureForOwnAiProblem } from "./checkAnywayPolicy";
-import { checkingMark } from "./checkingMark";
+import { askedIn, checkingMark } from "./checkingMark";
 import { markedSentences, markSentence, type SelectedSentence } from "./sentences";
 
 export {
@@ -96,12 +96,14 @@ export function isLineSkipped(
     occurrence: number;
     text: string;
     key: string;
+    inMailThread?: boolean;
   },
   skipped: ReadonlySet<string>,
   resolvedBasis?: { isSkipped(blockId: string, occurrence: number, text: string): boolean },
   narrow?: SingleSentenceCheckScope,
 ): boolean {
   if (!isNarrowLine(sentence, narrow)) return true;
+  if (sentence.inMailThread && !narrow) return true;
   if (sentence.always) return false;
   if (sentence.inWorkbookCell && resolvedBasis) {
     return resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text);
@@ -201,7 +203,7 @@ export async function runNarrowCheckOnOwnAi(
           providerId: null,
           modelId: null,
           agent: agentName,
-          text: sentence.text,
+          ...askedIn(sentence),
           scope: owner?.check?.scope ?? deps.scope,
           checkedAt: startedAt,
           outside: true,

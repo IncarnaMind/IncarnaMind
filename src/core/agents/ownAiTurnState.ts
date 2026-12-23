@@ -61,7 +61,14 @@ export interface Taken extends NoteChangesState {
   own: Set<string>;
   turnChecks: ReturnType<typeof createTurnChecks>;
   checkAtSend?: OwnAiNoteCheck | undefined;
-  wholeCheck?: { check: OwnAiNoteCheck; pending: boolean };
+  wholeCheck?: {
+    check: OwnAiNoteCheck;
+    pending: boolean;
+    step: Extract<NoteStep, { kind: "call" }>;
+  };
+  /** Set once `close()` persisted the turn so a post-turn Check can settle its steps (#4138). */
+  ended?: boolean;
+  endedStopped?: boolean;
   /** Whether usage data was enabled when this turn started and stayed enabled (#4048). */
   usageTracked: boolean;
   /** Whether `propose_changes` succeeded during this turn (#4048). */
@@ -141,3 +148,23 @@ export const changedNothing = (of: Taken) =>
       LOOKS.has(step.action.kind) ||
       (step.by !== undefined && !RAN.has(step.by)),
   );
+
+/** How many Documents the turn has read, with those of its running reads and `previewDocIds`, each once. */
+export function readDocCount(of: Taken, previewDocIds?: readonly string[]): number {
+  let extra = 0;
+  let seen: Set<string> | null = null;
+  const addUnique = (ids: readonly string[] | undefined) => {
+    if (!ids) return;
+    for (const id of ids) {
+      if (of.readDocIds.has(id) || seen?.has(id)) continue;
+      if (!seen) seen = new Set();
+      seen.add(id);
+      extra += 1;
+    }
+  };
+  for (const each of of.activeCalls) {
+    if (each.tool === "read_passages") addUnique(each.documentIds);
+  }
+  addUnique(previewDocIds);
+  return of.readDocIds.size + extra;
+}

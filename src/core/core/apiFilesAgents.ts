@@ -13,8 +13,6 @@ export function apiFilesAgents(
   | "openDocumentImage"
   | "readCellNumber"
   | "showLinked"
-  | "openDocumentInApp"
-  | "showDocumentInFolder"
   | "showSavedFile"
   | "openSavedFile"
   | "getAgents"
@@ -40,7 +38,6 @@ export function apiFilesAgents(
   | "openAgentInstallAgain"
   | "listAgentsToAsk"
   | "listNoteAgents"
-  | "askAgent"
   | "checkWithOwnAi"
   | "stopOwnAiCheck"
   | "listRunningChecks"
@@ -50,11 +47,11 @@ export function apiFilesAgents(
   ReturnType<typeof createOwnProgramHandlers> {
   const {
     adapters,
-    agentAsk,
     agentSetup,
     agents,
     checks,
     claudeCodeInstall,
+    closingWork,
     dataFlowsChanged,
     documents,
     events,
@@ -91,19 +88,6 @@ export function apiFilesAgents(
       else if (item) heldLinked = item;
       return item !== null;
     },
-    openDocumentInApp: async (documentId) => {
-      const address = documents.get(documentId).web?.address;
-      if (address) return adapters.browser.open(address);
-      const path = await documents.filePath(documentId);
-      if (!adapters.shell)
-        throw new Error("This copy of IncarnaMind can't open files in other apps.");
-      await adapters.shell.openPath(path);
-    },
-    showDocumentInFolder: async (documentId) => {
-      const path = await documents.filePath(documentId);
-      if (!adapters.shell) throw new Error("This copy of IncarnaMind can't show files.");
-      adapters.shell.showItemInFolder(path);
-    },
     showSavedFile: async (path) => {
       if (!outputs.saved(path)) throw new NotFoundError({ key: "error.files.notSaved.show" });
       if (!adapters.shell) throw new Error("This copy of IncarnaMind can't show files.");
@@ -119,7 +103,7 @@ export function apiFilesAgents(
       await adapters.shell.openPath(path);
     },
     getAgents: async () => agents.settings(),
-    setAgentsEnabled: (enabled) => agents.setEnabled(enabled),
+    setAgentsEnabled: (enabled) => closingWork.track(agents.setEnabled(enabled)),
     ...createOwnProgramHandlers({
       runner: adapters.ownAi,
       settings,
@@ -167,7 +151,7 @@ export function apiFilesAgents(
     },
     getClaudeCodeInstallAvailability: () => claudeCodeInstall.availability(),
     getClaudeCodeInstallState: async () => claudeCodeInstall.state(),
-    installClaudeCode: () => claudeCodeInstall.install(),
+    installClaudeCode: (options) => claudeCodeInstall.install({ update: options?.update === true }),
     openClaudeCodeSignIn: () => {
       ownAiConversations.invalidatePreflight("claude-code");
       return claudeCodeInstall.openSignIn();
@@ -195,7 +179,6 @@ export function apiFilesAgents(
       ownAiConversations.hostedCandidates(
         typeof mindId === "string" && mindId !== "" ? mindId : null,
       ),
-    askAgent: (input) => agentAsk.ask(input),
     checkWithOwnAi(mindId, pairingId) {
       if (
         typeof mindId !== "string" ||

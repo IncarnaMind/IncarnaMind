@@ -21,6 +21,7 @@ import {
 } from "../../src/core";
 import { elements, parseXml, type XmlElement } from "../../src/core/documents/formats/xml";
 import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
+import { pendingPart } from "../../src/shared/claimParts";
 import { quitCopyOptions } from "../../src/shared/exportOptions";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -439,6 +440,25 @@ describe("the User's edits as tracked changes (#107)", () => {
     expect(document).not.toContain('w:author="Priya Raman"');
   });
 
+  test("a figure changed inside Chinese text is taken out whole and written whole", async () => {
+    const { core, mindId, client } = await setUp({
+      body: paragraph(run("进出港船舶18,460艘次，有效回收率为87.5%。")),
+    });
+    editText(client, (value) => value.replace("18,460", "18,640").replace("87.5%", "85.7%"));
+    await client.settled();
+
+    const document =
+      unzip((await core.exportMind(mindId, tracking)).data)
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    const texts = (tag: string) =>
+      [...document.matchAll(new RegExp(`<w:${tag} [^>]*>([^<]*)</w:${tag}>`, "g"))].map(
+        (match) => match[1],
+      );
+    expect(texts("delText")).toEqual(["18,460", "87.5%"]);
+    expect(texts("t")).toEqual(["进出港船舶", "18,640", "艘次，有效回收率为", "85.7%", "。"]);
+  });
+
   test("a changed word is the User's deletion and insertion, under their name, in the run's own format; off, it is written plainly", async () => {
     const { core, mindId, client } = await setUp({
       body: paragraph(run("Rent is due monthly.", { font: "Georgia" })),
@@ -459,6 +479,36 @@ describe("the User's edits as tracked changes (#107)", () => {
     );
     expect(acceptedParagraphs(document)).toEqual(["Rent is due weekly."]);
     expect(plain.document).not.toMatch(/<w:(ins|del) /);
+  });
+
+  // protects=#4956: the export says the User's edits are tracked only when the file holds one of theirs, a change of look included; fails_when=the Saved line says so for an untouched file, one saved with tracking off, or only a change IncarnaMind proposed
+  test("says whether the User's own edits are in the file as tracked changes", async () => {
+    const { core, mindId, client } = await setUp({ body: paragraph("Rent is due monthly.") });
+    const says = async (options: Parameters<Core["exportMind"]>[1] = tracking) =>
+      (await core.exportMind(mindId, options)).word?.editsTracked;
+    expect(await says()).toBeUndefined();
+
+    editMind(client, (blocks) => [
+      ...blocks,
+      {
+        type: "paragraph",
+        attrs: { proposal: { id: "c1", request: "r1", kind: "insert" } },
+        content: [text("Proposed.")],
+      },
+    ]);
+    await client.settled();
+    expect(await says()).toBeUndefined();
+
+    editMind(client, ([first]) => [
+      { ...first, content: [text("Rent is due "), text("monthly", "bold"), text(".")] },
+    ]);
+    await client.settled();
+    expect(await says()).toBe(true);
+    expect(await says({ format: "docx", trackChanges: false })).toBeUndefined();
+
+    editText(client, (value) => value.replace("monthly", "weekly"));
+    await client.settled();
+    expect(await says()).toBe(true);
   });
 
   test("a deleted paragraph stays as the User's deletion, someone's comment on it with it, and nothing is lost", async () => {
@@ -686,14 +736,13 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
   test.each([
     {
       language: "en" as const,
-      cited:
-        "Unsupported: your Citation supports the moon phases, not the parts about the harbour.",
-      own: "Unsupported: only your own working file says this.",
+      cited: "Unsupported: the Citation supports the moon phases, not the parts about the harbour.",
+      own: "Unsupported: only the author’s own working file says this.",
     },
     {
       language: "zh-CN" as const,
       cited: "无依据：引用支持the moon phases，但不支持the harbour的部分。",
-      own: "无依据：只有你自己的工作文件这样写。",
+      own: "无依据：只有作者自己的工作文件这样写。",
     },
   ])(
     "$language: a cited sentence's comment says what its Citation supports, and one only the User's workings say says so, as their cards do",
@@ -742,12 +791,85 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
     },
   );
 
+  // protects=#4956: a comment gives the sentence its card's own word (Overstated), why, and the Passage it was judged on wherever the check keeps it; fails_when=the card says Overstated and the Word comment Unsupported, or the quote is missing because only a part holds it
+  test.each([
+    {
+      language: "en" as const,
+      whole:
+        "Overstated: Tides says new moon, not every night (“Spring tides happen at new moon.”, ",
+      covered:
+        "Partly supported: The Documents checked support new moon, not the parts about full moon (“Spring tides happen at new moon.”, ",
+    },
+    {
+      language: "zh-CN" as const,
+      whole: "夸大：Tides says new moon, not every night（“Spring tides happen at new moon.”，",
+      covered:
+        "部分有依据：核对的文档支持new moon，但不支持full moon的部分（“Spring tides happen at new moon.”，",
+    },
+  ])("$language: a comment says the card's own word with the quote", async (words) => {
+    const overstated = "Spring tides happen every night.";
+    const partly = "Spring tides happen at new moon and at full moon.";
+    const { core, mindId, client } = await setUp({
+      body: paragraph(overstated) + paragraph(partly),
+    });
+    const tides = await tidesDocument(core);
+    await core.updateSettings({ user: { language: words.language } });
+    const passage = {
+      ...citation(tides).attrs,
+      pageFrom: null,
+      pageTo: null,
+      location: null,
+      checkReason: null,
+    } as unknown as CitationAttributes;
+    const why: UnsupportedReason = {
+      word: "overstated",
+      reason: "Tides says new moon, not every night.",
+      covered: null,
+      uncovered: null,
+    };
+    editMind(client, ([first, second]) => [
+      {
+        ...(first as JSONContent),
+        content: [
+          checked(overstated, "unsupported", null, why, {
+            parts: [
+              {
+                ...pendingPart({ span: { start: 0, end: overstated.length }, kind: "fact" }),
+                verdict: "unsupported",
+                evidence: [passage],
+                unsupported: why,
+              },
+            ],
+          }),
+        ],
+      },
+      {
+        ...(second as JSONContent),
+        content: [
+          checked(partly, "unsupported", null, {
+            word: "partly-supported",
+            reason: null,
+            covered: "new moon",
+            uncovered: "full moon",
+            quoted: passage,
+          }),
+        ],
+      },
+    ]);
+    await client.settled();
+
+    const { data } = await core.exportMind(mindId, { format: "docx", commentFailedChecks: true });
+    const comments = textOf(unzip(data).get("word/comments.xml")?.toString("utf8") ?? "");
+    expect(comments).toContain(words.whole);
+    expect(comments).toContain(words.covered);
+  });
+
   test.each([
     {
       language: "en" as const,
       cited: "Unsupported: Tides doesn’t mention the harbour.",
       found: "Unsupported: The report gives no margins.",
-      nothing: "Not found: I didn’t find this in “All Documents”.",
+      nothing: "Not found in “All Documents”.",
     },
     {
       language: "zh-CN" as const,
@@ -852,7 +974,7 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
     });
     expect([...comments.matchAll(/<w:comment /g)]).toHaveLength(2);
     expect(textOf(comments)).toContain("Contradicted: The report says £182.9m.");
-    expect(textOf(comments)).toContain("Not found: I didn’t find this in “All Documents”.");
+    expect(textOf(comments)).toContain("Not found in “All Documents”.");
     const [first, second, third] = paragraphsIn(document);
     expect(first).toMatch(
       /<w:commentRangeStart w:id="(\d+)"\/>[\s\S]*Halden held cash of £192\.9m\.[\s\S]*<w:commentRangeEnd w:id="\1"\/>/,
@@ -883,14 +1005,14 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       language: "en" as const,
       covered: "home working two days a week",
       uncovered: "staff in general",
-      covers: `Unsupported: your Documents support home working two days a week, not the parts about staff in general (“${CLAUSE}”, Employment Agreement, p. 1)`,
-      nothing: "Not found: I didn’t find this in “All Documents”.",
+      covers: `Unsupported: the Documents support home working two days a week, not the parts about staff in general (“${CLAUSE}”, Employment Agreement, p. 1)`,
+      nothing: "Not found in “All Documents”.",
     },
     {
       language: "zh-CN" as const,
       covered: "每周在家工作两天",
       uncovered: "全体员工",
-      covers: `无依据：你的文档支持每周在家工作两天，但不支持全体员工的部分（“${CLAUSE}”，Employment Agreement，第 1 页）`,
+      covers: `无依据：核对的文档支持每周在家工作两天，但不支持全体员工的部分（“${CLAUSE}”，Employment Agreement，第 1 页）`,
       nothing: "未找到：未在“全部文档”中找到。",
     },
   ])(
@@ -930,8 +1052,8 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
   test.each([
     {
       language: "en" as const,
-      one: "Not found: I didn’t find this in “Okoro agreement”.",
-      two: "Not found: I didn’t find this in “Okoro agreement” or 1 more.",
+      one: "Not found in “Okoro agreement”.",
+      two: "Not found in “Okoro agreement” or 1 more.",
       changed: "Needs re-check: the note’s Search scope has changed since.",
     },
     {
@@ -1019,10 +1141,8 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       return textOf(unzip(result.data).get("word/comments.xml")?.toString("utf8") ?? "");
     };
 
-    expect(await commentsIn(linked.id)).toContain("Not found: I didn’t find this in “Notes”.");
-    expect(await commentsIn(gone.id)).toContain(
-      "Not found: I didn’t find this in “Deleted Folder”.",
-    );
+    expect(await commentsIn(linked.id)).toContain("Not found in “Notes”.");
+    expect(await commentsIn(gone.id)).toContain("Not found in “Deleted Folder”.");
   });
 
   test("a Supported imported sentence keeps every record-cite comment, the existing comments and other paragraphs", async () => {
@@ -1216,6 +1336,92 @@ describe("Blocks added, deleted and moved", () => {
     expect(part("word/settings.xml")).not.toContain("w:updateFields");
   });
 
+  // protects=a Word Note's table of contents includes headings inside unedited table cells, list items, and new tables in exact document order, with valid _Toc bookmarks placed after w:pPr on each nested heading (EN and ZH) (#1037); fails_when=wordPatch only walks top-level nodes or skips unedited tables so nested headings are omitted from the TOC or lack bookmarks.
+  test.each([
+    {
+      lang: "en",
+      top1: "Overview",
+      inTable: "Schedule A",
+      inList: "Delivery terms",
+      inNewTable: "Appendix B",
+      top2: "Conclusion",
+    },
+    {
+      lang: "zh",
+      top1: "概述",
+      inTable: "附表一",
+      inList: "交付条款",
+      inNewTable: "附件二",
+      top2: "结论",
+    },
+  ])(
+    "a Word Note's table of contents lists headings inside table cells and list items in document order with matching bookmarks (%s) (#1037)",
+    async ({ top1, inTable, inList, inNewTable, top2 }) => {
+      const importedTable =
+        `<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>` +
+        `<w:tr><w:tc>${paragraph(inTable, { style: "Heading2" })}${paragraph("Cell note.")}</w:tc></w:tr></w:tbl>`;
+      const { core, mindId, client } = await setUp({
+        body:
+          paragraph(top1, { style: "Heading1" }) +
+          importedTable +
+          paragraph(top2, { style: "Heading1" }),
+      });
+      editMind(client, (blocks) => [
+        { type: "tableOfContents" },
+        blocks[0] as JSONContent,
+        blocks[1] as JSONContent,
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [{ type: "heading", attrs: { level: 2 }, content: [text(inList)] }],
+            },
+          ],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [{ type: "heading", attrs: { level: 2 }, content: [text(inNewTable)] }],
+                },
+              ],
+            },
+          ],
+        },
+        blocks[2] as JSONContent,
+      ]);
+      await client.settled();
+
+      const { document } = await exported(core, mindId);
+      expect(document).toContain('TOC \\o "1-6" \\h \\z \\u');
+      const entries = [
+        ...document.matchAll(
+          /<w:hyperlink w:anchor="([^"]+)"[^>]*>[\s\S]*?<w:t[^>]*>([^<]+)<\/w:t>[\s\S]*?<\/w:hyperlink>/g,
+        ),
+      ].map((match) => ({ anchor: match[1] ?? "", label: match[2] ?? "" }));
+
+      expect(entries.map((each) => each.label)).toEqual([top1, inTable, inList, inNewTable, top2]);
+      expect(new Set(entries.map((each) => each.anchor)).size).toBe(5);
+
+      for (const { anchor, label } of entries) {
+        const headingPara = paragraphsIn(document).find(
+          (each) => each.includes(`w:name="${anchor}"`) && textOf(each) === label,
+        );
+        if (!headingPara) throw new Error(`missing bookmark ${anchor} on heading "${label}"`);
+        // Bookmark must appear after <w:pPr>...</w:pPr>, never before it.
+        const pPrEnd = headingPara.indexOf("</w:pPr>");
+        const bmStart = headingPara.indexOf("<w:bookmarkStart");
+        if (pPrEnd !== -1) expect(bmStart).toBeGreaterThan(pPrEnd);
+      }
+      expect(document).not.toContain("w:dirty");
+    },
+  );
+
   test("a new paragraph with a Citation goes after the one before it, in its look; the Citation is a footnote", async () => {
     const { core, mindId, client } = await setUp({
       body: paragraph(run("Intro.", { font: "Georgia" })) + paragraph("Outro."),
@@ -1229,8 +1435,8 @@ describe("Blocks added, deleted and moved", () => {
     await client.settled();
     const { document, part } = await exported(core, mindId);
     // As if Enter were pressed at the end of the paragraph before: its text's look.
-    expect(paragraphsIn(document)[1]).toBe(
-      '<w:p><w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/></w:rPr><w:t xml:space="preserve">Tides are strongest at new moon.</w:t></w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="1"/></w:r></w:p>',
+    expect(paragraphsIn(document)[1]).toMatch(
+      /^<w:p><w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"\/><\/w:rPr><w:t xml:space="preserve">Tides are strongest at new moon\.<\/w:t><\/w:r><w:bookmarkStart w:id="(\d+)" w:name="_im_[0-9a-f]{16}"\/><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:footnoteReference w:id="1"\/><\/w:r><w:bookmarkEnd w:id="\1"\/><\/w:p>$/,
     );
     expect(part("word/footnotes.xml")).toContain("Tides");
     const styles = part("word/styles.xml");
@@ -1715,7 +1921,9 @@ describe("Word's rules", () => {
     ]);
     await author.settled();
     const made = await core.exportMind(mind.id, { format: "docx" });
-    const { mindId, client } = await importFile(core, Buffer.from(made.data));
+    // Reopened on another computer (no local Citation record): note and NOTEREF stay as is.
+    const other = startCore(await createTempDataFolder());
+    const { mindId, client } = await importFile(other, Buffer.from(made.data));
 
     const atoms: { kind?: unknown; label?: unknown; info?: unknown }[] = [];
     const notes: JSONContent[] = [];
@@ -1725,8 +1933,8 @@ describe("Word's rules", () => {
       for (const child of node.content ?? []) visit(child);
     };
     visit(readMind(client).toJSON());
-    // The bookmark around the note's mark, both ends, and what the file has of the rest.
-    expect(atoms.filter((atom) => atom.kind === "bookmark")).toHaveLength(2);
+    // The _Ref bookmark around the note's mark plus the three _im_* Citation bookmarks (both ends each).
+    expect(atoms.filter((atom) => atom.kind === "bookmark")).toHaveLength(8);
     const shown = atoms.filter((atom) => atom.kind !== "bookmark");
     expect(shown.map((atom) => [atom.kind, atom.label])).toEqual([
       ["field", "1"],
@@ -1738,8 +1946,9 @@ describe("Word's rules", () => {
     ]);
 
     const before = unzip(made.data);
-    const back = await exported(core, mindId);
+    const back = await exported(other, mindId);
     expect(changed(before, back.files)).toEqual([]);
+    await other.close();
   });
 
   test("a table nested 2,000 deep keeps its depth, and every cell still ends with a paragraph when the one after the nested table goes", async () => {

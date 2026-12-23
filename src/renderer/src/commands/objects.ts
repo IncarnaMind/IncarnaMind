@@ -3,19 +3,19 @@ import { WALL_SWITCH } from "../../../shared/commands";
 import { displayName } from "../../../shared/documentNames";
 import { askOwnAiAbout } from "../askYourAi";
 import { boundPlaceOf } from "../boundFolders";
-import { core, files } from "../core";
+import { core } from "../core";
 import { hasHiddenSheets } from "../documentFacts";
 import { useDocumentPasswords } from "../documentPasswords";
-import { showFileLabelKey, userFile } from "../fileInfo";
+import { showFileLabelKey } from "../fileInfo";
 import { isInsideFolder } from "../folders";
 import { countNow, translateNow } from "../i18n";
 import { currentTabOf } from "../layoutSlice";
 import { bridgeFrom, type LibraryBridge } from "../libraryBridges";
-import { fileStatusLabel, folderName } from "../linkedFolders";
+import { folderName } from "../linkedFolders";
 import { useRequests } from "../requests";
 import { hasRowsOfTheirOwn, useAppStore } from "../store";
+import { documentFileCommands } from "./documentFiles";
 import { citationHandle } from "./handles";
-import { openDocument } from "./openDocument";
 import { type Command, type CommandContext, needsHere } from "./registry";
 import { documentsOf, everyDocument, idsOf, liveObjectMindId, onlyOne } from "./targets";
 
@@ -75,17 +75,6 @@ function bridgeOf(ctx: CommandContext): LibraryBridge | null {
     scope: { folderIds: [], tagIds: [], documentIds: documents.map((each) => each.id) },
   };
 }
-
-/** Why a Document's file can't be opened or shown now, if it can't. */
-const fileReason = (ctx: CommandContext) => {
-  for (const document of documentsOf(ctx)) {
-    const state = fileStatusLabel(document.fileStatus);
-    if (state) return { reason: state.reason };
-  }
-  return true as const;
-};
-
-const onFiles = (ctx: CommandContext) => everyDocument(ctx, userFile);
 
 /** A Meeting's Transcript moves, is tagged and is deleted only with its Note (#2528). */
 const ownRows = (ctx: CommandContext) =>
@@ -366,29 +355,7 @@ export const documentCommands: readonly Command[] = [
     ...needsHere("document.rename"),
     when: (ctx) => onlyOne(ctx) && ctx.here?.["document.rename"] !== undefined && ownRows(ctx),
   },
-  {
-    id: "document.openExternally",
-    label: "documents.copy.open",
-    group: "file",
-    appliesTo: ["document"],
-    when: (ctx) => onlyOne(ctx) && onFiles(ctx),
-    // Its file isn't where it was: the item says why.
-    enabled: fileReason,
-    reversible: true,
-    run: (ctx) => openDocument(ctx, "document.openExternally", idsOf(ctx, "document")),
-  },
-  {
-    id: "document.showInFolder",
-    label: (_ctx, t) => t(showFileLabelKey(navigator.platform)),
-    group: "file",
-    appliesTo: ["document"],
-    when: (ctx) => onlyOne(ctx) && onFiles(ctx),
-    enabled: fileReason,
-    reversible: true,
-    run(ctx) {
-      for (const id of idsOf(ctx, "document")) files.showDocumentInFolder(id).catch(reportError);
-    },
-  },
+  ...documentFileCommands,
   {
     id: "document.delete",
     label: (ctx, t) =>

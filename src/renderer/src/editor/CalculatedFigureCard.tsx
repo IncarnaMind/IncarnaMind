@@ -18,8 +18,9 @@ import { buttonStyle } from "../components/ui";
 import { useLanguage, useT } from "../i18n";
 import { openCited } from "../openCited";
 import { useAppStore } from "../store";
-import { QuoteWithUnsureWords, ScanLine, useScannedQuote } from "./citationScan";
+import { QuoteWithUnsureWords, useScannedQuote } from "./citationScan";
 import { useCitedOrigin } from "./mindContext";
+import { ReadingLine } from "./ScannersText";
 import { SignOffLine, SignOffToggle } from "./SignOff";
 
 export function CalculatedFigureCard({
@@ -337,8 +338,11 @@ function CalculationQuote({ citation }: { citation: Citation }) {
   const language = useLanguage();
   const documents = useAppStore((state) => state.documents);
   const scanned = useScannedQuote(citation);
-  const isMarkdown = documents.find((each) => each.id === citation.documentId)?.kind === "markdown";
-  const quote = isMarkdown ? plainMarkdownQuote(citation.quote) : citation.quote;
+  const doc = documents.find((each) => each.id === citation.documentId);
+  const quote =
+    doc?.kind === "markdown"
+      ? plainMarkdownQuote(citation.quote, { vault: doc.obsidianVault === true })
+      : citation.quote;
   const state = citationState(citation, documents);
   const badge = badgeMessage(state, citation, t);
   return (
@@ -355,7 +359,7 @@ function CalculationQuote({ citation }: { citation: Citation }) {
       <p className="calculated-figure-note">
         {t("figures.inline.original")} · {t(badge.key, badge.params)}
       </p>
-      {scanned && <ScanLine scanned={scanned} />}
+      <ReadingLine scanned={scanned} citation={citation} />
       <blockquote>
         {scanned ? <QuoteWithUnsureWords quote={citation.quote} unsure={scanned.unsure} /> : quote}
       </blockquote>

@@ -32,6 +32,7 @@ import {
 import { type Figure, readFigures } from "../shared/figures";
 import { englishLocation } from "../shared/locations";
 import { memoized, perBlock } from "../shared/memo";
+import { askedWith } from "../shared/raisedWords";
 import {
   figureSignOffBasis,
   figureSignOffSources,
@@ -75,8 +76,8 @@ import {
 } from "./api";
 import { scheduleModelOf } from "./chatModelNames";
 import { type Cell, headerRow } from "./documents/formats/grid";
+import { footTableAxis, horizontalSpans } from "./figureScheduleFooting";
 import {
-  figuresAt,
   headersAbove,
   inheritedColumnRoles,
   ownerOf,
@@ -84,6 +85,7 @@ import {
   repeatedIds,
   rowOwnerOf,
 } from "./figureScheduleLookups";
+import { withConfirmedGaps } from "./figureScheduleTotals";
 import type { Language } from "./language";
 import { plainText } from "./mindText";
 import { layout as partsOf } from "./proposals/write";
@@ -605,35 +607,23 @@ function tableFooting(
       return roles;
     };
     const width = grid[0]?.length ?? 0;
+    const spans = horizontalSpans(layout.places.get(tableId)?.element, grid.length, width);
+    const placeOf = (occurrence: FigureOccurrence | undefined) =>
+      occurrence?.locator.kind === "text"
+        ? layout.places.get(occurrence.locator.from.blockId)
+        : undefined;
     const run = (axis: Axis, fixed: number) => {
-      const entries: FootingEntry[] = [];
-      const count = axis === "row" ? grid.length : width;
-      for (let position = 0; position < count; position++) {
-        const row = axis === "row" ? position : fixed;
-        const column = axis === "row" ? fixed : position;
-        const slot = grid[row]?.[column];
-        if (!slot || slot.header || slot.continued) continue;
-        const values = figuresAt(occurrences, tableId, row, column);
-        if (axis === "column" && column === 0 && values.length === 0) continue;
-        const occurrence = values.length === 1 ? values[0] : undefined;
-        const label = axis === "row" ? (grid[row]?.[0]?.text ?? "") : labelAbove(row, column);
-        const id = occurrence?.id ?? JSON.stringify(["cell", tableId, row, column]);
-        const figure = occurrence
-          ? footedReading(occurrence.reading, findings.get(occurrence.id)?.reading)
-          : null;
-        const place =
-          occurrence?.locator.kind === "text"
-            ? layout.places.get(occurrence.locator.from.blockId)
-            : undefined;
-        entries.push({
-          id,
-          label:
-            !occurrence && slot.text.trim() === "" && label.trim() === "" ? "" : label || slot.text,
-          figure,
-          role: roleOf(place, axis, inherited, column),
-        });
-      }
-      for (const footing of figureFooting(entries)) {
+      for (const footing of footTableAxis({
+        tableId,
+        grid,
+        spans,
+        occurrences,
+        axis,
+        fixed,
+        labelAbove,
+        readingOf: (o) => footedReading(o.reading, findings.get(o.id)?.reading),
+        roleOf: (o, column) => roleOf(placeOf(o), axis, inherited, column),
+      })) {
         if (!findings.has(footing.id)) continue;
         found.set(footing.id, [...(found.get(footing.id) ?? []), { ...footing, axis }]);
       }
@@ -821,7 +811,11 @@ function findingsFrom(
     const contexts = repeated.has(occurrence.id)
       ? new Map([...figureContexts, [occurrence.id, occurrence.context]])
       : figureContexts;
-    const now = { ...input, text: owner?.sentence ?? "", figureContexts: contexts };
+    const now = {
+      ...input,
+      ...askedWith(owner?.sentence ?? "", owner?.said),
+      figureContexts: contexts,
+    };
     const current =
       child !== null &&
       sameOccurrence(occurrence, child) &&
@@ -1042,7 +1036,12 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
   const rows = occurrences.map((occurrence, index): FigureScheduleRow => {
     const state = states[index];
     const existing = state?.finding ?? emptyFinding(occurrence);
-    const footing = live.get(occurrence.id)?.footing ?? [];
+    // A gap the arithmetic leaves open is one once the User's own AI said so (#2994).
+    const footing = withConfirmedGaps(
+      live.get(occurrence.id)?.footing ?? [],
+      occurrence.reading,
+      state?.owner?.check.sums,
+    );
     const finding = {
       ...existing,
       footing,

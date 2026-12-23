@@ -149,6 +149,8 @@ if (modeFile !== "") {
   const what = args[0] === "-p" ? "run" : args.slice(0, 2).join(" ");
   const asked = args.includes("--model") ? ` --model ${args[args.indexOf("--model") + 1]}` : "";
   appendFileSync(`${modeFile}.starts`, `${what}${asked}\n`);
+  const { HTTPS_PROXY = "none", NO_PROXY = "none" } = process.env;
+  appendFileSync(`${modeFile}.proxies`, `${what} ${HTTPS_PROXY} ${NO_PROXY}\n`);
   // Each conversation a run continues ("resume <id>") or begins ("new <id>"): one begun remembers
   // nothing of an earlier one.
   for (const [flag, kind] of [
@@ -353,6 +355,12 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   }
   if (busy) {
     pending.push(message);
+    if (modeFile !== "") {
+      appendFileSync(
+        `${modeFile}.queued`,
+        `${JSON.stringify(String(message.message?.content ?? ""))}\n`,
+      );
+    }
     return;
   }
   busy = true;
@@ -510,6 +518,51 @@ async function run(message) {
   const sayText = (text) =>
     say({ type: "assistant", message: { content: [{ type: "text", text }] } });
   const inNote = /^In their (?:untitled )?note\b/.test(prompt);
+  if (inNote && (mode === "check-this-note" || mode === "check-this-note-early")) {
+    let checked = await use("check_this_note", {});
+    if (mode === "check-this-note") {
+      while (checked?.status === "running") {
+        checked = await use("check_this_note", {});
+      }
+      const counts = checked?.counts ?? {};
+      const parts = [];
+      if (counts.supported)
+        parts.push(chinese ? `${counts.supported} 句已核实` : `${counts.supported} supported`);
+      if (counts.canBeCited)
+        parts.push(
+          chinese ? `${counts.canBeCited} 句可添加引用` : `${counts.canBeCited} can be cited`,
+        );
+      if (counts.needLook)
+        parts.push(
+          chinese
+            ? `${counts.needLook} 句需要留意`
+            : `${counts.needLook} ${counts.needLook === 1 ? "needs" : "need"} a look`,
+        );
+      if (counts.ownViews)
+        parts.push(chinese ? `${counts.ownViews} 句作者观点` : `${counts.ownViews} own view`);
+      if (counts.notChecked)
+        parts.push(chinese ? `${counts.notChecked} 句未核对` : `${counts.notChecked} not checked`);
+      const reply =
+        parts.length > 0
+          ? chinese
+            ? `核对结果：${parts.join("，")}。`
+            : `Check result: ${parts.join(", ")}.`
+          : chinese
+            ? "核对完成。"
+            : "Check finished.";
+      await agent.close();
+      say({ type: "result", subtype: "success", is_error: false, result: reply });
+      return;
+    }
+    await agent.close();
+    say({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: chinese ? "已在后台开始核对。" : "Check started in the background.",
+    });
+    return;
+  }
   if (inNote && mode === "request-trace") {
     process.stderr.write(`Scripted diagnostic ${process.env.INCARNAMIND_TEST_TRACE_VALUE}\n`);
     say({ type: "stream_event", event: { type: "message_start", message: { id: "model-1" } } });
@@ -1327,6 +1380,29 @@ async function run(message) {
       });
       return;
     }
+    if (mode === "two-writes-gated") {
+      const read1 = await use("read_mind", { mindId, named: true });
+      await use("propose_changes", {
+        mindId,
+        version: read1?.version,
+        changes: [{ paragraph: "¶end+", text: "First AI block to delete while running." }],
+      });
+      const read2 = await use("read_mind", { mindId, named: true });
+      await use("propose_changes", {
+        mindId,
+        version: read2?.version,
+        changes: [{ paragraph: "¶end+", text: "Second AI block kept until turn end." }],
+      });
+      await gate(1);
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Added two blocks.",
+      });
+      return;
+    }
     if (mode === "remove-paragraph") {
       const read = await use("read_mind", { mindId, named: true });
       await use("propose_changes", {
@@ -1763,6 +1839,32 @@ async function run(message) {
     say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
     return;
   }
+  if (mode === "check-this-note") {
+    const found = await use("search", {
+      query: noteInChinese ? "渡轮 晚点 坡道" : "ferry crossing ramp late",
+    });
+    const cites = (await citesOf(found?.passages ?? [])).filter(Boolean);
+    const verdicts = ["supported", "supported", "contradicted"];
+    await reportEach((sentence, index) => {
+      const verdict = verdicts[index % verdicts.length];
+      return {
+        n: sentence.n,
+        verdict,
+        ...(cites.length > 0 && { cites: [cites[index % cites.length]] }),
+        explanation:
+          verdict === "contradicted"
+            ? noteInChinese
+              ? "港务长说明第二座坡道计划在 2027 年建成，而非 2029 年。"
+              : "The harbour master says the second ramp is planned for 2027, not 2029."
+            : noteInChinese
+              ? "访谈确认早班渡轮因货运车晚点。"
+              : "The interviews confirm freight vans delay the early ferry.",
+      };
+    });
+    await agent.close();
+    say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
+    return;
+  }
   if (mode === "check-mixed" || mode === "check-good") {
     // Waits for the spec's step 1, then hands back verdicts resting on Citations it found:
     // "check-good" every sentence supported; "check-mixed" one each supported, partly supported
@@ -1799,6 +1901,11 @@ async function run(message) {
  * the answers Claude Code 2.1.331 suggested for that kind in real runs.
  */
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+
+/** The home folder as Claude Code's rules name it: on Windows `C:\Users\x` is `/c/Users/x`. */
+const RULE_HOME = (process.env.HOME ?? "")
+  .replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`)
+  .replaceAll("\\", "/");
 
 const QUESTIONS = {
   command: {
@@ -1856,9 +1963,7 @@ const QUESTIONS = {
     permission_suggestions: [
       {
         type: "addRules",
-        rules: [
-          { toolName: "Read", ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/**` },
-        ],
+        rules: [{ toolName: "Read", ruleContent: `/${RULE_HOME}/Documents/Kestrel Bay/**` }],
         behavior: "allow",
         destination: "session",
       },
@@ -1908,7 +2013,7 @@ const QUESTIONS = {
         rules: [
           {
             toolName: "Read",
-            ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/board/**`,
+            ruleContent: `/${RULE_HOME}/Documents/Kestrel Bay/board/**`,
           },
         ],
         behavior: "allow",
@@ -1923,6 +2028,41 @@ const QUESTIONS = {
       {
         type: "addRules",
         rules: [{ toolName: "Bash", ruleContent: "python3 late_crossings.py:*" }],
+        behavior: "allow",
+        destination: "localSettings",
+      },
+    ],
+  },
+  "four-lines": {
+    tool_name: "Bash",
+    input: {
+      command: [
+        'echo "=== Harbour-Operations-Manual.txt (non-boilerplate) ==="',
+        "grep -vnE '^\\[Page [0-9]+\\]$|^Harbour Operations Manual 2026 - Chapter [0-9]+, Page [0-9]+$|^Operational log entry [0-9]+: berth clearance and tide gauge inspection ok\\.$|^Watch teams verified navigation lights and quay gangways for period [0-9]+\\.$|^$' library/Unfiled/Harbour-Operations-Manual.txt",
+        'echo "=== North-Pier-Audit-Report.txt (non-boilerplate) ==="',
+        "grep -vnE '^\\[Section: North Pier Independent Audit Report / Appendix [0-9]+ - Berth Inspection Record\\]$|^Appendix [0-9]+ - Berth Inspection Record$|^Inspection log entry [0-9]+: fender clearance, crane rails, and passenger concourse surface check ok\\.$|^$' library/Unfiled/North-Pier-Audit-Report.txt",
+      ].join("\n"),
+      description:
+        "Read the harbour operations manual and pier audit report without boilerplate lines",
+    },
+    permission_suggestions: [],
+  },
+  "four-lines-kept": {
+    tool_name: "Bash",
+    input: {
+      command: [
+        'echo "=== Harbour-Operations-Manual.txt (non-boilerplate) ==="',
+        "grep -vnE '^\\[Page [0-9]+\\]$|^Harbour Operations Manual 2026 - Chapter [0-9]+, Page [0-9]+$|^Operational log entry [0-9]+: berth clearance and tide gauge inspection ok\\.$|^Watch teams verified navigation lights and quay gangways for period [0-9]+\\.$|^$' library/Unfiled/Harbour-Operations-Manual.txt",
+        'echo "=== North-Pier-Audit-Report.txt (non-boilerplate) ==="',
+        "grep -vnE '^\\[Section: North Pier Independent Audit Report / Appendix [0-9]+ - Berth Inspection Record\\]$|^Appendix [0-9]+ - Berth Inspection Record$|^Inspection log entry [0-9]+: fender clearance, crane rails, and passenger concourse surface check ok\\.$|^$' library/Unfiled/North-Pier-Audit-Report.txt",
+      ].join("\n"),
+      description:
+        "Read the harbour operations manual and pier audit report without boilerplate lines",
+    },
+    permission_suggestions: [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "grep:*" }],
         behavior: "allow",
         destination: "localSettings",
       },
@@ -1992,7 +2132,7 @@ const QUESTIONS = {
         rules: [
           {
             toolName: "Read",
-            ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/board/**`,
+            ruleContent: `/${RULE_HOME}/Documents/Kestrel Bay/board/**`,
           },
         ],
         behavior: "allow",

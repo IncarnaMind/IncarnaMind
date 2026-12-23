@@ -7,6 +7,7 @@ export interface QuitWaitCore {
   writingDecks(): Promise<void> | null;
   closingFiles(): Promise<void> | null;
   markFilesUnfinished(): Promise<void>;
+  close?(): Promise<void>;
 }
 
 const delay = (ms: number) =>
@@ -27,8 +28,41 @@ export function createQuitWait(
   let waiting: Promise<void> | null = null;
   let over = false;
   let quitting = false;
+  let coreClosed = false;
+  let coreClosing = false;
+  let deadline: number | null = null;
   /** Set once an update restart or a failed update's exit waits: it quits, not `will-quit`. */
   let exitOwned = false;
+
+  const remaining = (): number => {
+    const now = Date.now();
+    if (deadline === null) deadline = now + limitMs;
+    return Math.max(0, deadline - now);
+  };
+
+  const runClose = (open: QuitWaitCore): Promise<void> => {
+    try {
+      return Promise.resolve(open.close?.()).catch((error: unknown) => {
+        log.exception("app.quitCloseFailed", error);
+      });
+    } catch (error: unknown) {
+      log.exception("app.quitCloseFailed", error);
+      return Promise.resolve();
+    }
+  };
+
+  const closeWithinLimit = async (open: QuitWaitCore): Promise<void> => {
+    const left = remaining();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = await Promise.race([
+      runClose(open).then(() => false),
+      new Promise<boolean>((done) => {
+        timer = setTimeout(() => done(true), left);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (timedOut) log.warn("app.quitCloseTimedOut", { limitMs });
+  };
 
   const wait = (): Promise<void> | null => {
     if (over) return null;
@@ -39,12 +73,13 @@ export function createQuitWait(
       over = true;
       return null;
     }
+    const left = remaining();
     waiting = (async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = await Promise.race([
         Promise.allSettled(work).then(() => false),
         new Promise<boolean>((done) => {
-          timer = setTimeout(() => done(true), limitMs);
+          timer = setTimeout(() => done(true), left);
         }),
       ]);
       clearTimeout(timer);
@@ -81,6 +116,39 @@ export function createQuitWait(
         );
       }
       return true;
+    },
+    /**
+     * Holds `will-quit` while `core.close()` finishes waiting for short teardown work (#1741),
+     * sharing `limitMs` with `hold`, unless `skipHold` is set (update install, whose quit macOS
+     * treats as cancelled if held).
+     */
+    holdClose(event: { preventDefault(): void }, quit: () => void, skipHold = false): boolean {
+      const open = core();
+      if (!open?.close || coreClosed) return false;
+      if (skipHold) {
+        coreClosed = true;
+        void runClose(open);
+        return false;
+      }
+      event.preventDefault();
+      if (!coreClosing) {
+        coreClosing = true;
+        void closeWithinLimit(open).then(() => {
+          coreClosed = true;
+          setTimeout(() => {
+            if (!exitOwned) quit();
+          }, 0);
+        });
+      }
+      return true;
+    },
+    /** A failed update's own exit closes the core under the same limit as a quit. */
+    async closeBeforeOwnExit(): Promise<void> {
+      const open = core();
+      if (!open?.close || coreClosed || coreClosing) return;
+      coreClosing = true;
+      await closeWithinLimit(open);
+      coreClosed = true;
     },
     /**
      * Before an exit the caller makes itself: installing an update, whose quit `will-quit` mustn't

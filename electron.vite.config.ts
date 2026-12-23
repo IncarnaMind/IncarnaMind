@@ -4,8 +4,9 @@ import { dirname, extname, join, resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
-import type { Plugin } from "vite";
+import { normalizePath, type Plugin } from "vite";
 import { buildId } from "./scripts/buildId";
+import { createBundledNoticesCollector } from "./scripts/bundledNotices.mjs";
 import { preparePythonRuntime } from "./scripts/pythonRuntime";
 
 /** Where the renderer finds pdf.js's data files, relative to its page (see src/renderer/src/viewer/pdfjs.ts). */
@@ -119,6 +120,26 @@ function pythonRuntime(): Plugin {
   };
 }
 
+/** Routes renderer imports of shared i18n and model catalog to their lazy loaders (#2006). */
+function lazyRendererModules(): Plugin {
+  // Vite's module ids have forward slashes on Windows too.
+  const id = (path: string) => normalizePath(resolve(__dirname, path));
+  const swaps = new Map([
+    [id("src/shared/i18n/index.ts"), id("src/shared/i18n/renderer.ts")],
+    [id("src/core/providers/catalog/index.ts"), id("src/core/providers/catalog/renderer.ts")],
+  ]);
+  const targets = new Set(swaps.values());
+  return {
+    name: "incarnamind:lazy-renderer-modules",
+    enforce: "pre",
+    async resolveId(source, importer, options) {
+      if (!importer || targets.has(importer)) return null;
+      const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+      return resolved ? (swaps.get(resolved.id) ?? null) : null;
+    },
+  };
+}
+
 // Entry points follow electron-vite's defaults (src/main, src/preload and src/renderer), plus the
 // hidden window that records a Meeting's audio: its preload and its page (ADR-0015), the hidden
 // window that prints PDF exports (#100), the page of the hidden window that draws a cited page
@@ -128,10 +149,12 @@ function pythonRuntime(): Plugin {
 // false leaves the experimental sign-in routes out of the bundle, and their entries out of the window
 // (src/core/buildFlags.ts).
 const SIGN_IN_ROUTES = { __EXPERIMENTAL_SIGN_IN_ROUTES__: "true" };
+const bundledNotices = createBundledNoticesCollector(__dirname);
 
 export default defineConfig({
   main: {
     define: { ...SIGN_IN_ROUTES, __BUILD_ID__: JSON.stringify(buildId(__dirname)) },
+    plugins: [bundledNotices.plugin("main")],
     // Minify whitespace and syntax only (preserving identifiers and function names) because
     // Node's built-in source-map loader cannot read .map files inside Electron's app.asar (#4226).
     esbuild: {
@@ -147,11 +170,15 @@ export default defineConfig({
           // Already connected agents keep this path in their settings across app updates.
           entryFileNames: ({ name }) =>
             name === "index" || name === "agentShim" ? "[name].js" : "[name]-[hash].js",
+          // Keep lazy main chunks beside index.js so `__dirname` stays `out/main` for relative
+          // preload, renderer, and build-identity lookups (#2006).
+          chunkFileNames: "[name]-[hash].js",
         },
       },
     },
   },
   preload: {
+    plugins: [bundledNotices.plugin("preload")],
     esbuild: {
       minifyIdentifiers: false,
       minifySyntax: true,
@@ -180,7 +207,15 @@ export default defineConfig({
         ).version,
       ),
     },
-    plugins: [react(), tailwindcss(), pdfjsData(), fontLicences(), pythonRuntime()],
+    plugins: [
+      lazyRendererModules(),
+      react(),
+      tailwindcss(),
+      pdfjsData(),
+      fontLicences(),
+      pythonRuntime(),
+      bundledNotices.plugin("renderer"),
+    ],
     server: {
       port: devServerPort(),
       strictPort: process.env.INCARNAMIND_DEV_PORT !== undefined,

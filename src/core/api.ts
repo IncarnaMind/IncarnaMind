@@ -31,7 +31,12 @@ export type {
   NoteTurnRequestPayload,
   NoteTurnRestoreInput,
 } from "./agents/noteAskRestoreTypes";
-export type { NoteActionLibrary, NoteStep } from "./agents/noteStep";
+export type {
+  NoteActionLibrary,
+  NoteCheckStep,
+  NoteCheckStepProblem,
+  NoteStep,
+} from "./agents/noteStep";
 export { NOTE_WRITE_PROBLEMS, type NoteWriteProblem } from "./agents/noteWriteProblems";
 export type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 export type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
@@ -44,8 +49,11 @@ export type {
   CheckItemInput,
   CheckItemStart,
   CheckItemState,
+  ConfirmCheckQuoteInput,
   FileCheckMade,
   FileCheckResult,
+  FixedSince,
+  PictureNotRead,
 } from "./answers/checks/itemTypes";
 export type {
   ClaimChange,

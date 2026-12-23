@@ -6,13 +6,14 @@ import { unzip } from "../tests/helpers/docx";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
-import { paragraph, wordFile } from "../tests/helpers/word";
+import { note, noteMark, paragraph, run, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
   interceptOpenDialog,
+  interceptOpenExternal,
   launchApp,
   motionSettled,
   pointAndClick,
@@ -21,11 +22,13 @@ import {
   setLanguage,
   useOutputLocation as setOutputLocation,
   setWindowSize,
+  urlsOpened,
 } from "./app";
 import {
   assertNoBuiltInChatModel,
   connectOwnAiStandIn,
   installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
 } from "./ownAiStandIn";
 
 /*
@@ -65,6 +68,25 @@ const WORD_REPORT = wordFile({
     paragraph(SUPPORTED),
     paragraph(CONTRADICTED),
     paragraph(UNSUPPORTED),
+  ].join(""),
+});
+
+const row = (...cells: string[]) =>
+  `<w:tr>${cells.map((cell) => `<w:tc><w:p>${run(cell)}</w:p></w:tc>`).join("")}</w:tr>`;
+
+/** A report with footnotes and a table, whose first cells' words also stand in its text. */
+const FOOTNOTED_REPORT = wordFile({
+  body: [
+    paragraph("Harbour report", { style: "Heading1" }),
+    paragraph("Spring and Autumn are counted below."),
+    paragraph(`${run(CONTRADICTED)}${noteMark("footnote", 1)}`),
+    paragraph(`${run("Penguins nest")}${noteMark("footnote", 2)}${run(" on the harbour cliffs.")}`),
+    `<w:tbl>${row("Season", "Boats", "Crews")}${row("Spring", "120", "31")}${row("Autumn", "90", "24")}</w:tbl>`,
+    paragraph(""),
+  ].join(""),
+  footnotes: [
+    note("footnote", 1, ["Harbour times, p. 2."]),
+    note("footnote", 2, ["Bird survey, p. 1."]),
   ].join(""),
 });
 
@@ -223,6 +245,67 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
+  test(`a Word file with footnotes and a table (${language}): every sentence has its mark, the card goes from one to the next, and Check again reads what was added since`, async () => {
+    const { app, window } = await launch(
+      { "Tides.pdf": TIDES, "Harbour report.docx": FOOTNOTED_REPORT },
+      language,
+    );
+    const boats = "Spring: 120 boats and 31 crews.";
+    const truth = [
+      { match: "Harbour report", verdict: "nothing to check" },
+      { match: "Spring and Autumn are counted", verdict: "nothing to check" },
+      { match: "Season", verdict: "nothing to check" },
+      {
+        match: "every 6 months",
+        verdict: "contradicted",
+        sourceQuote: "Harbours publish the times of high water every 12 months.",
+      },
+      { match: "Penguins", verdict: "not found" },
+      { match: "120", verdict: "not found" },
+      { match: "90", verdict: "not found" },
+    ];
+    try {
+      await writeOwnAiCheckConfig(scenarioDir, { truth });
+      await interceptOpenExternal(app);
+      const check = await openFile(window, "Harbour report");
+      const card = await checkFile(window, check);
+      const look = card.getByTestId("file-health-look");
+      await expect(look).toHaveAttribute("data-count", "4");
+      await expect(card.getByTestId("file-health-toCheck")).toHaveCount(0);
+      const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
+      await expect(marks).toHaveCount(4);
+      const washed = window.locator("mark.claim-wash");
+      await expect(washed.filter({ hasText: "every 6 months" })).toHaveCount(1);
+      await expect(window.locator("td mark.claim-wash")).toHaveText(["Spring", "Autumn"]);
+      await screenshot(window, `4170-word-footnotes-${language}`);
+
+      await pointAndClick(window, look);
+      await expect(card).toBeHidden();
+      const sentence = window.getByTestId("claim-card");
+      await expect(sentence).toHaveAttribute("data-check", "contradicted");
+      await pointAndClick(window, sentence.getByTestId("claim-next"));
+      await expect(sentence).toHaveAttribute("data-check", "unsupported");
+      await pointAndClick(window, sentence.getByTestId("claim-previous"));
+      await expect(sentence).toHaveAttribute("data-check", "contradicted");
+
+      await writeFile(join(sources, "Boats.md"), `# Boats\n\n${boats}\n`);
+      await addDocuments(window, [join(sources, "Boats.md")]);
+      await writeOwnAiCheckConfig(scenarioDir, {
+        truth: truth.map((each) =>
+          each.match === "120" ? { ...each, verdict: "supported", sourceQuote: boats } : each,
+        ),
+      });
+      if (!(await card.isVisible())) await pointAndClick(window, check);
+      await pointAndClick(window, card.getByTestId("file-check-again"));
+      await expect(look).toHaveAttribute("data-count", "3", { timeout: 30_000 });
+
+      await pointAndClick(window, card.getByTestId("badge-ask-agent-all"));
+      await expect.poll(() => urlsOpened(app)).toEqual([expect.stringMatching(/^claude/)]);
+    } finally {
+      await app.close();
+    }
+  });
+
   test(`a deck (${language}): the card lists what needs a look, and a row turns the deck to its slide`, async () => {
     const { app, window } = await launch(
       { "Tides.pdf": TIDES, "Harbour review.pptx": DECK },
@@ -263,6 +346,70 @@ test("a workbook: its formulas are worked out again, and its typed-in numbers ch
     await app.close();
   }
 });
+
+const STATIONS = {
+  en: {
+    names: ["Airport", "Harbour", "Railway Station", "All stations"],
+    cost: "Build cost",
+    row: "All stations · Build cost leaves out Railway Station (52000)",
+    fine: "none differ",
+  },
+  "zh-CN": {
+    names: ["机场", "港口", "火车站", "全部站点"],
+    cost: "建设费用",
+    row: "全部站点 · 建设费用没有算进火车站（52000）",
+    fine: "结果都一致",
+  },
+} as const;
+
+/** The costs of three stations on the second sheet, whose total stops short of the third. */
+function stationCosts({ names, cost }: (typeof STATIONS)["en" | "zh-CN"]): Buffer {
+  const book = new WorkbookBuilder();
+  book.sheet("Trips").text("A1", "2026").number("B1", 84300);
+  const costs = book.sheet("Costs").text("B1", cost);
+  names.forEach((name, at) => {
+    costs.text(`A${at + 2}`, name);
+  });
+  costs.number("B2", 41000).number("B3", 38000).number("B4", 52000);
+  costs.formula("B5", "SUM(B2:B3)", 79000);
+  return book.xlsx();
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a workbook (${language}): a sum that leaves a row out is named, and its row opens the card of its cell`, async () => {
+    const words = STATIONS[language];
+    const { app, window } = await launch(
+      { "Finance notes.md": FINANCE, "Station costs.xlsx": stationCosts(words) },
+      language,
+    );
+    try {
+      const check = await openFile(window, "Station costs");
+      const card = await checkFile(window, check);
+      const leftOut = card.getByTestId("file-check-formula");
+      await expect(leftOut).toHaveText([words.row]);
+      await expect(card.getByTestId("file-check-formulas")).not.toContainText(words.fine);
+      // The card and the button count the formula with the cells it lists.
+      const listed = await card.getByTestId("file-check-item").count();
+      await expect(card.getByTestId("file-health-look")).toHaveAttribute(
+        "data-count",
+        String(listed + 1),
+      );
+      await expect(check.locator(".note-check-words")).toContainText(String(listed + 1));
+      await screenshot(window, `4972-left-out-card-${language}`);
+
+      await pointAndClick(window, leftOut);
+      await expect(
+        window.locator('td[data-check="look"]').filter({ hasText: "79000" }),
+      ).toBeVisible();
+      await expect(window.getByTestId("claim-card").getByTestId("claim-formula")).toHaveText(
+        words.row,
+      );
+      await screenshot(window, `4972-left-out-cell-${language}`);
+    } finally {
+      await app.close();
+    }
+  });
+}
 
 const NOTHING_TO_CHECK_AGAINST = {
   en: "Nothing to check against: add Documents first.",

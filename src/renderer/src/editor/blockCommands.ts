@@ -11,7 +11,7 @@ import {
 } from "../../../core/api";
 
 /** Ends the Undo step being gathered, so the next change starts one of its own. */
-const stopUndoCapturing = (state: EditorState) =>
+export const stopUndoCapturing = (state: EditorState) =>
   yUndoPluginKey.getState(state)?.undoManager.stopCapturing();
 
 declare module "@tiptap/core" {

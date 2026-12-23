@@ -13,7 +13,6 @@ import type { Editor } from "@tiptap/core";
 import type { EditorState } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { useCallback, useSyncExternalStore } from "react";
-import type * as Y from "yjs";
 import { create } from "zustand";
 import type {
   AskedChangeApplication,
@@ -22,7 +21,6 @@ import type {
   ConversationMessage,
   TabItem,
 } from "../../core/api";
-import { requestedRequests } from "../../shared/askedChanges";
 import {
   type AppliedAsked,
   applyArrived,
@@ -43,6 +41,7 @@ import { historyEditor } from "./editor/keptHistories";
 import { mindEditor, onMindEditorOpen, whenMindEditor } from "./editor/openEditors";
 import { applyingIn, editorDoc, setApplying } from "./editor/proposalReview";
 import { currentTabOf, sameTabItem } from "./layoutSlice";
+import { askedOf, clearAskedApplying, liveInEditor, liveInHistory } from "./liveAskedRequests";
 import { useAppStore } from "./store";
 import { keptTabCopy, tabCopyNow } from "./tabCopies";
 import { answerUndoPlace, type Undoable, UndoRefused, undoSettled, useUndo } from "./undo";
@@ -403,9 +402,6 @@ export async function applyWhatWasAsked(
   });
 }
 
-const askedOf = (doc: Y.Doc, row: ChangedMind): Set<string> =>
-  requestedRequests(doc, new Set(row.requests));
-
 const OPEN_WAIT_MS = 10_000;
 
 const refOf = ({ undoId, held }: AskedChangeApplication): ApplicationRef => ({ undoId, held });
@@ -561,9 +557,10 @@ export async function applyTurn(
     : null;
   const editor = preferredHistory ? historyEditor(preferredHistory) : mindEditor(row.mindId);
   if (!editor) {
+    clearAskedApplying(row.mindId, new Set(row.requests));
     const kept = keptTabCopy(row.mindId, askedTabId);
     if (kept) {
-      const requests = askedOf(kept.doc, row);
+      const requests = liveInHistory(kept.doc, row);
       if (requests.size === 0) {
         useAskedChanges.setState((state) => {
           const { [row.mindId]: _gone, ...rest } = state.outcomes[turnId] ?? {};
@@ -642,7 +639,8 @@ export async function applyTurn(
   }
   const doc = editorDoc(editor);
   if (!doc) return;
-  const requests = askedOf(doc, row);
+  clearAskedApplying(row.mindId, new Set([...askedOf(doc, row), ...row.requests]), editor);
+  const requests = liveInEditor(editor, doc, row);
   if (requests.size === 0) {
     // Only changes that wait, which the card lists as waiting.
     useAskedChanges.setState((state) => {

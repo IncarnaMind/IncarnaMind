@@ -25,8 +25,10 @@ const state = vi.hoisted(() => ({
     othersFile: false,
     othersComments: false,
     myComments: 0,
-    myCommentsShown: true,
-    myCommentsOptional: true,
+    myCommentsOptional: 0,
+    myCommentsLeftOut: 0,
+    myCommentsIncluded: false,
+    fromSomeoneElse: true,
     fileComments: 0,
   } as MindExportPreview,
 }));
@@ -160,6 +162,7 @@ const BASE_SAVED: Extract<ExportResult, { state: "saved" }> = {
     comments: 0,
   },
   tracked: 0,
+  editsTracked: false,
   kept: [],
   notKept: [],
   needsDetails: [],
@@ -172,7 +175,7 @@ const BASE_SAVED: Extract<ExportResult, { state: "saved" }> = {
   citationPlace: null,
   markAiText: true,
   myComments: 0,
-  myCommentsShown: true,
+  myCommentsLeftOut: 0,
   fileComments: 0,
 };
 
@@ -207,8 +210,7 @@ beforeEach(async () => {
   state.preview = {
     ...state.preview,
     myComments: 0,
-    myCommentsShown: true,
-    myCommentsOptional: true,
+    myCommentsOptional: 0,
     fileComments: 0,
   };
   useExports.setState({ result: null });
@@ -239,7 +241,7 @@ describe("Export dialog disclosure for original Word file comments (#3821)", () 
     state.preview = {
       ...state.preview,
       myComments: 1,
-      myCommentsOptional: true,
+      myCommentsOptional: 1,
       fileComments: 2,
     };
     await renderDialog(MIND);
@@ -261,7 +263,7 @@ describe("Export dialog disclosure for original Word file comments (#3821)", () 
     state.preview = {
       ...state.preview,
       myComments: 0,
-      myCommentsOptional: false,
+      myCommentsOptional: 0,
       fileComments: 1,
     };
     await renderDialog(MIND);
@@ -273,7 +275,7 @@ describe("Export dialog disclosure for original Word file comments (#3821)", () 
   });
 
   test("omits the disclosure when fileComments is zero or the chosen format is not Word", async () => {
-    state.preview = { ...state.preview, myComments: 1, myCommentsOptional: true, fileComments: 0 };
+    state.preview = { ...state.preview, myComments: 1, myCommentsOptional: 1, fileComments: 0 };
     await renderDialog(MIND);
     expect(container.querySelector('[data-testid="export-file-comments"]')).toBeNull();
 
@@ -285,6 +287,83 @@ describe("Export dialog disclosure for original Word file comments (#3821)", () 
   });
 });
 
+describe("Saved line on the sources a file doesn't name", () => {
+  test.each([
+    ["en", { count: 1, folders: ["Client A"] }, "1 source not named: kept inside Client A"],
+    [
+      "en",
+      { count: 3, folders: ["Client A", "Client B"] },
+      "3 sources not named: kept inside Client A, Client B",
+    ],
+    ["en", { count: 1, folders: [] }, "1 source not named: kept inside its Folder"],
+    ["zh-CN", { count: 1, folders: ["客户甲"] }, "有 1 个来源未写出名称：仅在“客户甲”内使用"],
+    [
+      "zh-CN",
+      { count: 3, folders: ["客户甲", "客户乙"] },
+      "有 3 个来源未写出名称：仅在“客户甲”、“客户乙”内使用",
+    ],
+  ] as const)("%s: %o", async (language, { count, folders }, said) => {
+    state.language = language;
+    await act(() => {
+      useExports.setState({
+        result: {
+          ...BASE_SAVED,
+          at: Date.now(),
+          unnamedSources: { count, folders: [...folders] },
+        },
+      });
+      root?.render(createElement(ExportResultLine, { mindId: BASE_SAVED.mindId }));
+    });
+    expect(container.querySelector('[data-testid="export-unnamed-sources"]')?.textContent).toBe(
+      said,
+    );
+  });
+});
+
+describe("Saved line on corrected figures a Word file still says elsewhere", () => {
+  test.each([
+    [
+      "en",
+      { figures: ["4.2 million"], places: ["textBox", "header"] },
+      "4.2 million is still in the page header and a text box. Change it in Word.",
+    ],
+    [
+      "en",
+      { figures: ["4.2 million", "7%"], places: ["title", "chart", "footer", "footnote"] },
+      "4.2 million and 7% are still in the page footer, a chart, and other places. Change them in Word.",
+    ],
+    [
+      "en",
+      { figures: ["1.1", "2.2", "3.3", "4.4"], places: ["table"] },
+      "4 corrected figures are still in a table inside a table. Change them in Word.",
+    ],
+    [
+      "zh-CN",
+      { figures: ["4.2亿元"], places: ["textBox", "header"] },
+      "页眉和一个文本框里仍是 4.2亿元，请在 Word 中修改。",
+    ],
+    [
+      "zh-CN",
+      { figures: ["4.2亿元", "7%"], places: ["title"] },
+      "文件属性的标题里仍有 4.2亿元和 7%，请在 Word 中修改。",
+    ],
+  ] as const)("%s: %o", async (language, { figures, places }, said) => {
+    state.language = language;
+    await act(() => {
+      useExports.setState({
+        result: {
+          ...BASE_SAVED,
+          at: Date.now() - 60_000,
+          leftFigures: { figures: [...figures], places: [...places] },
+        },
+      });
+      root?.render(createElement(ExportResultLine, { mindId: BASE_SAVED.mindId }));
+    });
+    expect(container.querySelector('[data-testid="export-left-figures"]')?.textContent).toBe(said);
+    expect(said.length).toBeLessThanOrEqual(100);
+  });
+});
+
 describe("Saved line disclosure for original Word file comments (#3821)", () => {
   test("shows kept file comments alongside left-out user comments in EN and zh-CN", async () => {
     await act(() => {
@@ -293,7 +372,7 @@ describe("Saved line disclosure for original Word file comments (#3821)", () => 
           ...BASE_SAVED,
           at: Date.now(),
           myComments: 1,
-          myCommentsShown: false,
+          myCommentsLeftOut: 1,
           fileComments: 1,
         },
       });
@@ -313,7 +392,7 @@ describe("Saved line disclosure for original Word file comments (#3821)", () => 
           ...BASE_SAVED,
           at: Date.now(),
           myComments: 0,
-          myCommentsShown: true,
+          myCommentsLeftOut: 0,
           fileComments: 3,
         },
       });
@@ -322,6 +401,21 @@ describe("Saved line disclosure for original Word file comments (#3821)", () => 
     expect(container.querySelector('[data-testid="export-file-comments"]')?.textContent).toBe(
       "已保留原文件中的 3 条批注",
     );
+  });
+
+  // protects=#4956: the Saved line says the User's edits went in as tracked changes, in EN and zh-CN, and nothing when none did
+  test("says the User's edits are tracked, only when the file holds some", async () => {
+    const said = async (language: typeof state.language, editsTracked: boolean) => {
+      state.language = language;
+      await act(() => {
+        useExports.setState({ result: { ...BASE_SAVED, at: Date.now(), editsTracked } });
+        root?.render(createElement(ExportResultLine, { mindId: MIND.id }));
+      });
+      return container.querySelector('[data-testid="export-edits-tracked"]')?.textContent ?? null;
+    };
+    expect(await said("en", true)).toBe("Your edits tracked");
+    expect(await said("zh-CN", true)).toBe("你的修改已显示为修订");
+    expect(await said("en", false)).toBeNull();
   });
 
   test("omits the part when fileComments is zero or the saved format is not Word", async () => {
@@ -340,6 +434,30 @@ describe("Saved line disclosure for original Word file comments (#3821)", () => 
       root?.render(createElement(ExportResultLine, { mindId: MIND.id }));
     });
     expect(container.querySelector('[data-testid="export-file-comments"]')).toBeNull();
+  });
+});
+
+describe("An export that fails", () => {
+  // protects=an export of a file another app holds offers Try again, as another folder wouldn't help, and any other failure still offers another folder; fails_when=the held file's line offers to change the output location; no_claim=the words of the core's error.
+  test.each(["en", "zh-CN"] as const)("offers what helps (%s)", async (language) => {
+    state.language = language;
+    const failed: ExportResult = {
+      mindId: MIND.id,
+      state: "failed",
+      format: "docx",
+      message: "…",
+    };
+    const offered = async (result: ExportResult) => {
+      await act(() => {
+        useExports.setState({ result });
+        root?.render(createElement(ExportResultLine, { mindId: MIND.id }));
+      });
+      return ["export-try-again", "export-change-location"].filter((id) =>
+        container.querySelector(`[data-testid="${id}"]`),
+      );
+    };
+    expect(await offered({ ...failed, sourceHeld: true })).toEqual(["export-try-again"]);
+    expect(await offered(failed)).toEqual(["export-change-location"]);
   });
 });
 

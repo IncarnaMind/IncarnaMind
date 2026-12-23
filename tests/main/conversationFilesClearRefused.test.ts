@@ -4,7 +4,7 @@
  * failure so the User is told where they stay. A failure that leaves nothing behind is only logged.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -74,9 +74,10 @@ describe("a clear the disk refuses to record (#4392)", () => {
   it("names the folder whose copies stay, and the next clear removes them", async () => {
     const { folder, state, clear, copy } = await laidOut();
 
-    const refused = await clear(folder, { ...state, delete: () => Promise.reject(full) }).catch(
-      (error: unknown) => error,
-    );
+    const refused = await clear(folder, {
+      ...state,
+      deleteUnlessPending: () => Promise.reject(full),
+    }).catch((error: unknown) => error);
 
     expect(refused).toBeInstanceOf(UnverifiedConversationFolderError);
     expect((refused as UnverifiedConversationFolderError).folderPath).toBe(folder);
@@ -96,7 +97,7 @@ describe("a clear the disk refuses to record (#4392)", () => {
     const own = ownElsewhere ? join(root, "other") : folder;
     if (ownElsewhere) await mkdir(own);
 
-    expect(await clear(own, { ...state, delete: () => Promise.reject(full) })).toBe(
+    expect(await clear(own, { ...state, deleteUnlessPending: () => Promise.reject(full) })).toBe(
       "already-absent",
     );
     expect(warned).toEqual(["agents.conversationFiles.clearFailedNothingLeft"]);
@@ -145,4 +146,32 @@ describe("a clear the disk refuses to record (#4392)", () => {
     expect(existsSync(join(target, "library", "Alpha", "Harbour.txt"))).toBe(true);
     expect(warned).not.toContain("agents.conversationFiles.clearFailedNothingLeft");
   });
+
+  // Root ignores a folder's permissions, and Windows has none of these.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "keeps a pending clear when the app quits while a retry can't remove the copies (#1741)",
+    async () => {
+      const { root, folder, state, clear, copy } = await laidOut();
+      await state.markPendingClear("c1");
+      const alpha = join(folder, "library", "Alpha");
+      await chmod(alpha, 0o500);
+      try {
+        const quitBeforeMarkingAgain = { ...state, markPendingClear: () => Promise.reject(full) };
+        await expect(clear(folder, quitBeforeMarkingAgain)).rejects.toThrow();
+      } finally {
+        await chmod(alpha, 0o700);
+      }
+      expect(existsSync(copy)).toBe(true);
+
+      const nextStart = createConversationFilesStore({
+        folderOf: () => folder,
+        conversationsRoot: () => root,
+        stateFile: join(root, "state.json"),
+      });
+      expect((await nextStart.laidOut?.())?.map((each) => each.pendingClear)).toEqual([true]);
+      expect(await nextStart.evict?.({ nowMs: Date.now() })).toBe(1);
+      expect(existsSync(copy)).toBe(false);
+      expect(await nextStart.laidOut?.()).toEqual([]);
+    },
+  );
 });

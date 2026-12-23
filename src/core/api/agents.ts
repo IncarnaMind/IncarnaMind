@@ -185,8 +185,10 @@ export interface AgentClient {
   noteConversationReady?: boolean;
   /** Managed system settings on this computer block sealed background Checks (Note conversations only; #4049). */
   sealedCheckBlocked?: "managed-settings";
-  /** Where the User gets this command-line AI when it isn't installed on this computer. */
+  /** Where the User gets it when it isn't installed on this computer. */
   installUrl?: string;
+  /** Its maker's way to install it is a command to type. */
+  installsByCommand?: boolean;
 }
 
 export type ClaudeCodeInstallStage = "downloading" | "installing";
@@ -215,6 +217,8 @@ export interface ClaudeCodeInstallAvailability {
   supported: boolean;
   /** True when a `claude` executable is already present on this computer. */
   installed: boolean;
+  /** True when Anthropic's own installer put that copy here, so running it again updates it. */
+  updatable: boolean;
   /** True when any command-line AI is already detected, so the Install offer stays hidden. */
   cliAgentPresent: boolean;
   /** Display path where Anthropic's installer places the launcher (e.g. `~/.local/bin`). */
@@ -278,6 +282,7 @@ export const ASK_VERDICTS = [
   "overstated",
   "partly-supported",
   "units-may-differ",
+  "doesnt-add-up",
   "record-cite",
 ] as const;
 

@@ -35,6 +35,7 @@ import {
   linkWordFileDocument,
   recordWordImportProgress,
   setWordNoteNumbering,
+  setWordReport,
   setWordSource,
   startWordImport,
   wordFileOf,
@@ -45,20 +46,23 @@ import {
 } from "../shared/wordFiles";
 import { setWordLook, wordLookOf } from "../shared/wordLook";
 import type { LogFields, Logger } from "./adapters";
-import { createElement } from "./answers/blocks";
+import { createElement, type NodeJSON } from "./answers/blocks";
 import {
   BLOCK_ID_ATTRIBUTE,
   type CheckedDocument,
   DEFAULT_MIND_KIND,
   type ImportWordFileResult,
+  MIND_COMMENTS_FIELD,
   type Mind,
+  type RecheckCitationInput,
+  type RecheckResult,
   type WordFileCheck,
   type WordOrigin,
   type WordRefusalReason,
 } from "./api";
 import {
   readWordDocument,
-  readWordStructure,
+  type WordDocument,
   type WordStructure,
 } from "./documents/formats/docxImport";
 import { WORD_LOOK_VERSION } from "./documents/formats/docxLook";
@@ -70,12 +74,20 @@ import {
   type WordReview,
 } from "./documents/formats/docxPackage";
 import { ExtractionError } from "./documents/formats/errors";
+import { closedToResume, keptWholeIn } from "./documents/formats/wordControls";
 import { packageSizeError } from "./documents/formats/zip";
 import { InvalidInputError, isRecord, MindReadOnlyError, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
 import { type createMinds, parseFolderChoice } from "./minds";
 import { redactMessage } from "./redact";
 import type { Database } from "./storage";
+import { takeBlockIds } from "./wordBlockIds";
+import {
+  type RestoredCitations,
+  restoreCheckedCitations,
+  writtenBlocksOf,
+} from "./wordCitationRestore";
+import { earlierDraftOf, likelyOrigin } from "./wordFileOwner";
 import { applyLook, clearLook, type LookPlan, planLook } from "./wordLookBackfill";
 import { convertWordParts, needsPartsConverted } from "./wordParts";
 
@@ -112,6 +124,12 @@ export interface WordImportsOptions {
    * true only for a Word 97–2003 file, and only where one is installed.
    */
   canConvert?(path: string): Promise<boolean>;
+  /** Whether a Note may read a Document: a Citation of any other isn't restored into it (#109). */
+  mayRead(mindId: string, documentId: string): boolean;
+  /** Whether a Note may read every Document in the Library. */
+  readsAll(mindId: string): boolean;
+  /** Re-checks restored Citations against the Library on import (#109). */
+  recheckCitation(input: RecheckCitationInput): RecheckResult;
 }
 
 function parsePath(path: unknown): string {
@@ -151,7 +169,7 @@ interface ReadFile {
   bytes: Uint8Array;
   part: string;
   review: WordReview;
-  structure: WordStructure;
+  document: WordDocument;
 }
 
 /** A Word file read whole and checked, or why it is refused. */
@@ -172,16 +190,12 @@ async function readWordFile(path: string): Promise<ReadFile | { refusal: WordRef
   try {
     const pkg = await openWordPackage(bytes);
     const review = await reviewOf(pkg);
-    const structure = await readWordStructure(pkg, review);
-    return { path, size, modified, bytes, part: pkg.part, review, structure };
+    const document = await readWordDocument(pkg, review);
+    return { path, size, modified, bytes, part: pkg.part, review, document };
   } catch (error) {
     return { refusal: refusalOf(error, bytes).reason };
   }
 }
-
-/** Someone else's when the file carries tracked changes or comments, the User's otherwise. */
-const defaultOrigin = (review: WordReview): WordOrigin =>
-  review.changes > 0 || review.comments > 0 ? "someone-else" : "own";
 
 /** Records where each node of a Block came from, with its fingerprint as it now is in the Mind. */
 export function recordSources(doc: Y.Doc, element: Y.XmlElement, structure: WordStructure): void {
@@ -211,6 +225,18 @@ export function createWordImports(options: WordImportsOptions) {
   const writers = new Map<string, Promise<boolean>>();
   /** Each import going on, resumed ones from before their package is read: whether it wrote every Block. */
   const going = new Map<string, Promise<boolean>>();
+  /** A Note's package read again, as the Note has it. */
+  const readFor = async (mindId: string, bytes: Uint8Array, closedIn = keptWholeIn) => {
+    const pkg = await openWordPackage(bytes);
+    return readWordDocument(pkg, await reviewOf(pkg), content.peek(mindId, closedIn));
+  };
+  const restoreCitations = (document: WordDocument, bytes: Uint8Array, mindId: string) =>
+    restoreCheckedCitations(document, bytes, db, log, {
+      mayRead: (documentId) => options.mayRead(mindId, documentId),
+      readsAll: () => options.readsAll(mindId),
+      written: () => content.peek(mindId, writtenBlocksOf),
+      recheck: (each) => options.recheckCitation({ ...each, mindId }),
+    });
   /** Keeps `run` for the Mind until it ends, unless another took its place meanwhile. */
   const until = (map: Map<string, Promise<boolean>>, mindId: string, run: Promise<boolean>) => {
     map.set(mindId, run);
@@ -254,11 +280,13 @@ export function createWordImports(options: WordImportsOptions) {
    * Writes the import's Blocks from `from` on, a batch at a time, after those
    * already written; marks the import complete once all are, and says whether
    * it did. Stops if the Mind is deleted meanwhile, and does nothing for a
-   * Mind that already has a writer.
+   * Mind that already has a writer. What the Note may read is asked again for
+   * each batch: it can move, or a Folder keep its work inside, in between.
    */
   const writeBlocks = async (
     mindId: string,
     structure: WordStructure,
+    citations: RestoredCitations,
     origin: WordOrigin,
     from: number,
     first: boolean,
@@ -278,7 +306,7 @@ export function createWordImports(options: WordImportsOptions) {
         if (!db.get("SELECT 1 FROM minds WHERE id = ? AND deleted_at IS NULL", [mindId])) {
           return false;
         }
-        const batch = structure.blocks.slice(done, done + size);
+        const batch = citations.withinReach(structure.blocks.slice(done, done + size));
         size = Math.min(size * 2, WORD_IMPORT_MOST);
         const written = done;
         content.edit(mindId, (blocks) => {
@@ -296,6 +324,7 @@ export function createWordImports(options: WordImportsOptions) {
             });
             setTextOrigin(doc, ids, "imported");
           }
+          if (structure.report.citations) setWordReport(doc, structuredClone(structure.report));
           recordWordImportProgress(doc, written + batch.length, total);
           last = elements.at(-1) ?? last;
         });
@@ -311,29 +340,6 @@ export function createWordImports(options: WordImportsOptions) {
     } finally {
       writing.delete(mindId);
     }
-  };
-
-  /**
-   * The Document of the last import of a file of this name into the Folder, added on its
-   * own, which a different file can become a new version of.
-   */
-  const earlierDraft = (
-    fileName: string,
-    path: string,
-    sha256: string,
-    folderId: string | null,
-  ): WordFileCheck["earlierDraft"] => {
-    const row = db.get<{ id: string; name: string }>(
-      `SELECT d.id, d.name FROM word_packages p
-       JOIN documents d ON d.id = p.document_id
-       JOIN minds m ON m.id = p.mind_id
-       WHERE p.file_name = ? AND m.folder_id IS ? AND p.deleted_at IS NULL
-         AND d.deleted_at IS NULL AND d.source_kind = 'file' AND d.path != ?
-         AND d.content_hash != ?
-       ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1`,
-      [fileName, folderId, path, sha256],
-    );
-    return row ? { documentId: row.id, name: row.name } : null;
   };
 
   /** The Document the original becomes: a new version of an earlier draft's, or its own; or why the Library didn't take it. */
@@ -359,29 +365,32 @@ export function createWordImports(options: WordImportsOptions) {
     });
 
   /**
-   * Every live package of these bytes was the same file: once one is linked to its Document, all
-   * of them leave that Document out of their checks, a copy made before the link included.
+   * Links a Word Note's original Document to that package and its copies only, never to separate
+   * imports of the same bytes in another Folder (#1037).
    */
-  const linkSourceDocument = (sha256: string, documentId: string) => {
+  const linkSourceDocument = (rootPackageId: string, documentId: string) => {
     db.run(
       `UPDATE word_packages SET source_document_id = ?, updated_at = ?
-       WHERE sha256 = ? AND deleted_at IS NULL AND source_document_id IS NULL`,
-      [documentId, options.now(), sha256],
+       WHERE (id = ? OR copied_from_package_id = ?) AND deleted_at IS NULL AND source_document_id IS NULL`,
+      [documentId, options.now(), rootPackageId, rootPackageId],
     );
   };
 
   const start = (
     mindId: string,
     structure: WordStructure,
+    citations: RestoredCitations,
     origin: WordOrigin,
     from: number,
   ): Promise<boolean> => {
     const writer = writers.get(mindId);
     if (writing.has(mindId) && writer) return writer;
-    const run = writeBlocks(mindId, structure, origin, from, from === 0).catch((error: unknown) => {
-      log.error("word.import.failed", { error: error instanceof Error ? error.name : "unknown" });
-      return false;
-    });
+    const run = writeBlocks(mindId, structure, citations, origin, from, from === 0).catch(
+      (error: unknown) => {
+        log.error("word.import.failed", { error: error instanceof Error ? error.name : "unknown" });
+        return false;
+      },
+    );
     until(writers, mindId, run);
     until(going, mindId, run);
     return run;
@@ -410,23 +419,26 @@ export function createWordImports(options: WordImportsOptions) {
         };
       }
       const sha256 = createHash("sha256").update(read.bytes).digest("hex");
+      const file = { fileName, path, sha256, folderId };
       return {
         fileName,
         refusal: null,
         canConvert: false,
-        origin: defaultOrigin(read.review),
-        ...read.review,
-        earlierDraft: earlierDraft(fileName, path, sha256, folderId),
+        origin: likelyOrigin(db, content, file, read.review),
+        authors: read.review.authors,
+        changes: read.review.changes,
+        comments: read.review.comments,
+        earlierDraft: earlierDraftOf(db, file),
       };
     },
 
     /**
      * See `CoreApi.importWordFile`. With `original`, the file is already in the Library as that
-     * Document, and the Mind takes its title (Verify, #110).
+     * Document, and the Mind takes its title and the ids its Blocks have in the file's check (#4956).
      */
     async import(
       input: unknown,
-      original?: { documentId: string; title: string },
+      original?: { documentId: string; title: string; blocks: readonly NodeJSON[] },
     ): Promise<ImportWordFileResult> {
       if (!isRecord(input)) throw new InvalidInputError("importWordFile expects an object.");
       const path = parsePath(input.path);
@@ -444,7 +456,9 @@ export function createWordImports(options: WordImportsOptions) {
         log.info("word.import.refused", { reason: read.refusal });
         return { ok: false, refusal: read.refusal };
       }
-      const { bytes, structure, part } = read;
+      const { bytes, document, part } = read;
+      const { structure } = document;
+      if (original) takeBlockIds(structure, original.blocks);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       keeping.add(sha256);
       const fileName = basename(path);
@@ -484,7 +498,22 @@ export function createWordImports(options: WordImportsOptions) {
               at,
             ],
           );
-          if (documentId !== null) linkSourceDocument(sha256, documentId);
+          // With its package's row, or not at all: an import that stops after this resumes with it.
+          content.upgrade(made.id, ({ doc }) => {
+            if (!doc) return;
+            startWordImport(
+              doc,
+              { name: fileName, sha256, size: bytes.byteLength, part, documentId },
+              origin,
+              structuredClone(structure.report),
+              structure.blocks.length,
+            );
+            setWordLook(doc, structure.look);
+            setWordNoteNumbering(doc, structure.noteNumbering);
+            // Its comments are the Mind's own (#328): their words get the mark as the Blocks arrive.
+            const comments = doc.getMap(MIND_COMMENTS_FIELD);
+            for (const comment of structure.comments) comments.set(comment.id, comment);
+          });
           return made;
         });
       } catch (error) {
@@ -494,25 +523,6 @@ export function createWordImports(options: WordImportsOptions) {
         keeping.delete(sha256);
       }
       if (notAdded) originalNotAdded(mind.id, notAdded.failed);
-      content.edit(mind.id, (blocks) => {
-        if (blocks.doc) {
-          startWordImport(
-            blocks.doc,
-            { name: fileName, sha256, size: bytes.byteLength, part, documentId },
-            origin,
-            structure.report,
-            structure.blocks.length,
-          );
-          setWordLook(blocks.doc, structure.look);
-          setWordNoteNumbering(blocks.doc, structure.noteNumbering);
-        }
-      });
-      // Its comments are the Mind's own (#328): their words get the mark as the Blocks arrive.
-      if (structure.comments.length > 0) {
-        content.editComments(mind.id, (comments) => {
-          for (const comment of structure.comments) comments.set(comment.id, comment);
-        });
-      }
       if (structure.lookUnreadable.length > 0) {
         log.warn("word.look.partsUnreadable", { parts: structure.lookUnreadable.join(", ") });
       }
@@ -523,8 +533,9 @@ export function createWordImports(options: WordImportsOptions) {
         images: structure.report.images,
         kept: Object.values(structure.report.kept).reduce((sum, count) => sum + (count ?? 0), 0),
       });
+      const citations = await restoreCitations(document, bytes, mind.id);
       // The first batch is written before this returns, so the Mind never opens empty.
-      start(mind.id, structure, origin, 0);
+      start(mind.id, structure, citations, origin, 0);
       options.mindsChanged();
       if (documentId !== null) options.documentChanged(documentId);
       return {
@@ -551,8 +562,8 @@ export function createWordImports(options: WordImportsOptions) {
     /** See `CoreApi.addWordOriginal`. */
     async addOriginal(mindId: string, input: unknown): Promise<boolean> {
       const path = parsePath(input);
-      const row = db.get<{ id: string; sha256: string }>(
-        "SELECT id, sha256 FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL",
+      const row = db.get<{ id: string; copied_from_package_id: string | null }>(
+        "SELECT id, copied_from_package_id FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL",
         [mindId],
       );
       if (!row) throw new InvalidInputError({ key: "error.mind.notFromWord" });
@@ -566,7 +577,7 @@ export function createWordImports(options: WordImportsOptions) {
         "UPDATE word_packages SET document_id = ?, source_document_id = ?, updated_at = ? WHERE id = ?",
         [documentId, documentId, options.now(), row.id],
       );
-      linkSourceDocument(row.sha256, documentId);
+      linkSourceDocument(row.copied_from_package_id ?? row.id, documentId);
       content.edit(mindId, (blocks) => {
         if (blocks.doc) linkWordFileDocument(blocks.doc, documentId);
       });
@@ -589,13 +600,14 @@ export function createWordImports(options: WordImportsOptions) {
       for (const { mind_id: mindId, sha256 } of unfinished) {
         const resumed = (async () => {
           const bytes = await readFile(packagePath(sha256));
-          const pkg = await openWordPackage(bytes);
-          const structure = await readWordStructure(pkg, await reviewOf(pkg));
+          const wordDoc = await readFor(mindId, bytes, closedToResume);
+          const citations = await restoreCitations(wordDoc, bytes, mindId);
+          const { structure } = wordDoc;
           const { done, origin } = content.peek(mindId, (blocks) => ({
             done: blocks.doc ? wordImportDone(blocks.doc) : 0,
             origin: (blocks.doc && wordOriginOf(blocks.doc)) ?? "own",
           }));
-          return start(mindId, structure, origin, done);
+          return start(mindId, structure, citations, origin, done);
         })();
         until(
           going,
@@ -683,38 +695,12 @@ export function createWordImports(options: WordImportsOptions) {
      * Document link: the Document's "imported as" stays the Mind the file was imported as.
      */
     copyPackage(sourceMindId: string, copyMindId: string): void {
-      const row = db.get<{
-        sha256: string;
-        file_name: string;
-        size: number;
-        document_id: string | null;
-        source_document_id: string | null;
-        look_version: number | null;
-        completed_at: string | null;
-      }>(
-        `SELECT sha256, file_name, size, document_id, source_document_id, look_version,
-           completed_at FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL`,
-        [sourceMindId],
-      );
-      if (!row) return;
       const at = options.now();
       db.run(
-        `INSERT INTO word_packages (id, mind_id, sha256, file_name, size, document_id,
-           source_document_id, look_version, completed_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          randomUUID(),
-          copyMindId,
-          row.sha256,
-          row.file_name,
-          row.size,
-          null,
-          row.source_document_id ?? row.document_id,
-          row.look_version,
-          row.completed_at,
-          at,
-          at,
-        ],
+        `INSERT INTO word_packages (id, mind_id, sha256, file_name, size, document_id, source_document_id, copied_from_package_id, look_version, completed_at, created_at, updated_at)
+         SELECT ?, ?, sha256, file_name, size, NULL, COALESCE(source_document_id, document_id), COALESCE(copied_from_package_id, id), look_version, completed_at, ?, ?
+         FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL`,
+        [randomUUID(), copyMindId, at, at, sourceMindId],
       );
     },
 
@@ -747,14 +733,13 @@ export function createWordImports(options: WordImportsOptions) {
             log.info("word.look.packageMissing", { mindId });
             continue;
           }
-          const pkg = await openWordPackage(bytes);
-          const { structure } = await readWordDocument(pkg, await reviewOf(pkg));
+          const { structure } = await readFor(mindId, bytes);
           if (closed) return;
           const wasLoaded = content.isLoaded(mindId);
           let plan: LookPlan | null;
           try {
             // Planned inside the edit so it applies to the content it was planned on.
-            plan = content.edit(mindId, (blocks) => {
+            plan = content.upgrade(mindId, (blocks) => {
               const doc = blocks.doc;
               if (!doc) return null;
               const look = wordLookOf(doc);
@@ -817,9 +802,8 @@ export function createWordImports(options: WordImportsOptions) {
           log.info("word.parts.packageMissing", { mindId });
           return;
         }
-        const pkg = await openWordPackage(bytes);
-        const { structure } = await readWordDocument(pkg, await reviewOf(pkg));
-        const converted = content.edit(mindId, (blocks) =>
+        const { structure } = await readFor(mindId, bytes);
+        const converted = content.upgrade(mindId, (blocks) =>
           blocks.doc ? convertWordParts(blocks.doc, blocks, structure) : null,
         );
         if (converted) log.info("word.parts.converted", { mindId, ...converted });
@@ -841,12 +825,8 @@ export function createWordImports(options: WordImportsOptions) {
 
     /** Removes the kept packages no Mind keeps any longer, and files a quit left half written. */
     async dropPurged(): Promise<void> {
-      let names: string[];
-      try {
-        names = await readdir(folder);
-      } catch {
-        return;
-      }
+      const names = closed ? null : await readdir(folder).catch(() => null);
+      if (!names || closed) return;
       const kept = new Set(
         db
           .all<{ sha256: string }>(
@@ -855,6 +835,7 @@ export function createWordImports(options: WordImportsOptions) {
           .map((row) => row.sha256),
       );
       for (const name of names) {
+        if (closed) return;
         const sha256 = name.endsWith(".docx") ? name.slice(0, -".docx".length) : null;
         if (sha256 !== null && kept.has(sha256)) continue;
         if ([...keeping].some((each) => name.startsWith(each))) continue;

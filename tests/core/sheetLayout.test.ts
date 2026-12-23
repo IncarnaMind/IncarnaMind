@@ -222,8 +222,8 @@ describe("how a workbook looks, for the sheet preview", () => {
       },
       {
         kind: "chart",
-        chart: "column",
-        text: "Revenue by quarter",
+        chartPart: "xl/charts/chart1.xml",
+        text: "Chart 1",
         from: { row: 1, column: 6, x: 0, y: 0 },
         size: { width: 480, height: 288 },
       },

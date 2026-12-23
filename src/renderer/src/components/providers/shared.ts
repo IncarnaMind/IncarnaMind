@@ -3,7 +3,9 @@ import type {
   ChatProvider,
   ChatReadiness,
   EmbeddingProvider,
+  EmbeddingRebuild,
   ProviderErrorKind,
+  SaveEmbeddingProviderInput,
 } from "../../../../core/api";
 import type { Language } from "../../../../core/language";
 import type { Endpoint } from "../../../../core/providers/catalog";
@@ -153,6 +155,37 @@ export function embeddingProviderLabel(provider: EmbeddingProvider, t: Translate
         })
       : kind;
   return `${named} · ${provider.modelId}`;
+}
+
+/** Ollama's address when none is given. */
+export const OLLAMA_URL = "http://127.0.0.1:11434";
+
+/** Whether a picker option points to the same model as `previous` (so reverting needs no confirm). */
+export function sameEmbeddingInput(
+  input: SaveEmbeddingProviderInput,
+  previous: EmbeddingProvider,
+): boolean {
+  if (input.kind !== previous.kind) return false;
+  if (input.kind === "built-in" || input.kind === "off") return true;
+  const baseUrl = input.baseUrl ?? (input.kind === "ollama" ? OLLAMA_URL : null);
+  return (input.modelId ?? "") === previous.modelId && baseUrl === previous.baseUrl;
+}
+
+/** Tooltip body for a Document search rebuild row in the sidebar. */
+export function embeddingRebuildTooltip(rebuild: EmbeddingRebuild, t: Translate): string {
+  const title = t("embeddingProviders.rebuild.title", { done: rebuild.done, total: rebuild.total });
+  const reason =
+    rebuild.reason === "local-mode"
+      ? `${t("embeddingProviders.rebuild.localMode")}\n`
+      : rebuild.reason === "key-removed"
+        ? `${t("embeddingProviders.rebuild.keyRemoved")}\n`
+        : "";
+  const note = rebuild.previous
+    ? t("embeddingProviders.rebuild.using", {
+        provider: embeddingProviderLabel(rebuild.previous, t),
+      })
+    : t("embeddingProviders.rebuild.note");
+  return `${reason}${title}\n${note}`;
 }
 
 /** Who receives the data, for messages like "Questions are off: you chose not to send to {service}". */

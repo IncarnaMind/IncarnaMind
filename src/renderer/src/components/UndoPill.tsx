@@ -1,6 +1,7 @@
 import { type RefObject, useContext, useLayoutEffect, useRef } from "react";
 import { visibleGroupsOf } from "../layoutSlice";
 import { useFade } from "../motion";
+import { clampedFootBottom, footClearanceIn, watchPageFeet } from "../pageFoot";
 import { useAppStore } from "../store";
 import { lineShownAt, type UndoLineState, useUndo } from "../undo";
 import {
@@ -59,10 +60,23 @@ function usePillBands(
     const anchor = place.current;
     const card = anchor?.parentElement;
     if (!shown || lineId === null || !anchor || !card) {
+      if (anchor) anchor.style.bottom = "";
       setUndoPillBands({});
       return;
     }
     const measure = () => {
+      const pillHorizontal = anchor.getBoundingClientRect();
+      const footClearance = footClearanceIn(card, {
+        left: pillHorizontal.left,
+        right: pillHorizontal.right,
+      });
+      const bottom = clampedFootBottom(
+        footClearance,
+        8,
+        card.getBoundingClientRect().height,
+        pillHorizontal.height,
+      );
+      anchor.style.bottom = bottom > 0 ? `${bottom}px` : "";
       const pill = anchor.getBoundingClientRect();
       const cardLeft = card.getBoundingClientRect().left;
       const kept = useUndoPillBands.getState().bands;
@@ -84,16 +98,14 @@ function usePillBands(
       }
       setUndoPillBands(bandsUnderPill(pill, cardLeft, pages));
     };
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(card);
-    watch.observe(anchor);
-    for (const group of card.querySelectorAll<HTMLElement>(".tab-group")) {
-      watch.observe(group);
-      const scroller = group.querySelector<HTMLElement>(".mind-scroller");
-      if (scroller) watch.observe(scroller);
-    }
-    return () => watch.disconnect();
+    const stop = watchPageFeet(card, measure, () => [
+      anchor,
+      ...card.querySelectorAll<HTMLElement>(".tab-group, .mind-scroller"),
+    ]);
+    return () => {
+      anchor.style.bottom = "";
+      stop();
+    };
   }, [shown, lineId, onScreen, place.current]);
 }
 

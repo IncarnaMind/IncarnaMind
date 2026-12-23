@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { timeAgo } from "../../dates";
 import { useLanguage, useT } from "../../i18n";
+import { measureCanvasText } from "../../measureText";
 import { onMiddleClick } from "../../middleClick";
 import { openItem } from "../../openItem";
 import { InlineName } from "../InlineName";
@@ -26,14 +27,8 @@ import { useAllRow } from "./useAllRow";
 
 export { LIST_COLUMNS, listColumnsClass, SEGMENT_SEP };
 
-let measureContext: CanvasRenderingContext2D | null = null;
 function measureSmallText(text: string, font: string): number {
-  if (!measureContext && typeof document !== "undefined") {
-    measureContext = document.createElement("canvas").getContext("2d");
-  }
-  if (!measureContext) return text.length * 7;
-  measureContext.font = font;
-  return measureContext.measureText(text).width;
+  return measureCanvasText(text, font) ?? text.length * 7;
 }
 
 function FolderPathCell({ joined, full }: { joined: string; full: string }) {

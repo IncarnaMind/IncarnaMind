@@ -132,7 +132,7 @@ describe("Which model reads the request against what was taken out", () => {
       apiKey: "sk-ant-test",
       modelId: "claude-sonnet-5-5",
     });
-    const openai = await core.saveChatProvider({
+    await core.saveChatProvider({
       kind: "openai",
       apiKey: "sk-test",
       modelId: "gpt-6.1-sol",
@@ -140,7 +140,6 @@ describe("Which model reads the request against what was taken out", () => {
     await core.updateSettings({
       user: {
         chatModel: { providerId: anthropic.id, modelId: "claude-sonnet-5-5" },
-        quickTasksModel: { providerId: openai.id, modelId: "gpt-6.1-sol" },
       },
     });
     const mind = await core.createMind({ title: "Harbour" });

@@ -15,6 +15,7 @@ import { enterFrom, exitToward } from "../motion";
 import { CheckLineIcon } from "./icons";
 import { menuClass, menuFrameClass, menuItemUnavailableClass, menuTitleClass } from "./ui";
 import { useFocusReturn } from "./useFocusReturn";
+import { usePlacedOnResize } from "./usePlacedOnResize";
 
 const GAP_PX = 4;
 const EDGE_PX = 8;
@@ -67,6 +68,17 @@ function rowsOf<Id>(sections: readonly PickerSection<Id>[]): { rows: Row<Id>[]; 
     }
   }
   return { rows, height: top };
+}
+
+/** Below `box`, or above it without the room, and all of it in the window. */
+function placePicker(element: HTMLElement, box: DOMRect): void {
+  const width = element.offsetWidth;
+  const height = element.offsetHeight;
+  const below = box.bottom + GAP_PX;
+  const lowest = window.innerHeight - EDGE_PX - height;
+  const top = below > lowest ? Math.min(box.top - GAP_PX - height, lowest) : below;
+  element.style.left = `${Math.max(EDGE_PX, Math.min(box.left, window.innerWidth - width - EDGE_PX))}px`;
+  element.style.top = `${Math.max(EDGE_PX, top)}px`;
 }
 
 const rowHeight = <Id,>(row: Row<Id>) => (row.kind === "title" ? TITLE_PX : OPTION_PX);
@@ -123,6 +135,7 @@ export function SearchPicker<Id>({
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const focus = useFocusReturn();
+  const openedBy = useRef<DOMRect | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
@@ -179,19 +192,18 @@ export function SearchPicker<Id>({
     if (!element.matches(":popover-open")) focus.remember();
     element.showPopover();
     registerNativePopover(element);
-    const box = anchor.getBoundingClientRect();
-    const width = element.offsetWidth;
-    const elementHeight = element.offsetHeight;
-    element.style.left = `${Math.max(EDGE_PX, Math.min(box.left, window.innerWidth - width - EDGE_PX))}px`;
-    const below = box.bottom + GAP_PX;
-    element.style.top =
-      below + elementHeight > window.innerHeight - EDGE_PX
-        ? `${Math.max(EDGE_PX, box.top - GAP_PX - elementHeight)}px`
-        : `${below}px`;
+    openedBy.current = anchor.getBoundingClientRect();
+    placePicker(element, openedBy.current);
     enterFrom(element, anchor);
     field.current?.focus();
     return () => unregisterNativePopover(element);
   }, [open, anchor, focus]);
+
+  usePlacedOnResize(open, () => {
+    // The row it was chosen from may be gone with its menu: it then keeps to where that was.
+    if (anchor?.checkVisibility()) openedBy.current = anchor.getBoundingClientRect();
+    if (panel.current && openedBy.current) placePicker(panel.current, openedBy.current);
+  });
 
   // Closed from outside (its anchor went): hidden.
   useEffect(() => {

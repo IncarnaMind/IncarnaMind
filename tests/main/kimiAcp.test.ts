@@ -545,7 +545,7 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       expect(purpose).toContain("Kimi Code");
       expect(purpose).not.toContain("Check");
       expect(purpose).not.toContain("核对");
-      const bg = translate(lang, "agents.connect.background.kimi");
+      const bg = translate(lang, "agents.connect.noteRun", { agent: "Kimi Code" });
       expect(bg).toContain("Kimi Code");
       expect(bg).not.toMatch(/\d+\.\d+\.\d+/);
     }
@@ -936,7 +936,11 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       maxBytes: 1024 * 1024,
       stallMs: 10_000,
     });
-    expect(loginOutageEnd).toEqual({ kind: "failed", reason: "service" });
+    expect(loginOutageEnd).toEqual({
+      kind: "failed",
+      reason: "service",
+      said: "Login service is temporarily unavailable",
+    });
 
     // Malformed JSON in `.kimi-sessions/<key>.json` is removed cleanly by local-only purge without JSON parsing.
     const corruptRoot = join(dir, "corrupt-convs");

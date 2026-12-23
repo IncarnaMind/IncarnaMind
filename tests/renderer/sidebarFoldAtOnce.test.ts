@@ -2,7 +2,7 @@ import { DOMParser } from "linkedom";
 import { act, createElement } from "react";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { DEFAULT_ASSISTANT, type LayoutChange, type WindowLayout } from "../../src/core/api";
-import { isViewerBesideNote, predictViewerBesideNote } from "../../src/shared/sidebarFold";
+import { isSourceBeside, predictSourceBeside } from "../../src/shared/sidebarFold";
 
 const methods = new Map<string, ReturnType<typeof vi.fn>>();
 const listeners = new Map<string, ((payload: unknown) => void)[]>();
@@ -148,14 +148,14 @@ beforeEach(() => {
   methods.clear();
   useAppStore.setState({
     layout: noteOnlyLayout(),
-    optimisticViewerBesideNote: null,
+    optimisticSourceBeside: null,
   });
 });
 
 function effectiveViewerBesideNote(): boolean {
-  const { layout, optimisticViewerBesideNote } = useAppStore.getState();
-  if (optimisticViewerBesideNote !== null) return optimisticViewerBesideNote;
-  return layout ? isViewerBesideNote(layout, false) : false;
+  const { layout, optimisticSourceBeside } = useAppStore.getState();
+  if (optimisticSourceBeside !== null) return optimisticSourceBeside;
+  return layout ? isSourceBeside(layout, false) : false;
 }
 
 describe("optimistic sidebar fold and unfold (D76)", () => {
@@ -177,19 +177,19 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
       );
 
     // Fold must already be applied synchronously while core.changeLayout IPC is still held open.
-    expect(useAppStore.getState().optimisticViewerBesideNote).toBe(true);
+    expect(useAppStore.getState().optimisticSourceBeside).toBe(true);
     expect(effectiveViewerBesideNote()).toBe(true);
     expect(method("changeLayout")).toHaveBeenCalledTimes(1);
 
     resolveIpc(viewerBesideLayout());
     await pending;
 
-    expect(useAppStore.getState().optimisticViewerBesideNote).toBe(null);
+    expect(useAppStore.getState().optimisticSourceBeside).toBe(null);
     expect(effectiveViewerBesideNote()).toBe(true);
   });
 
   test("closing the Document viewer unfolds the sidebar before core.changeLayout resolves", async () => {
-    useAppStore.setState({ layout: viewerBesideLayout(), optimisticViewerBesideNote: null });
+    useAppStore.setState({ layout: viewerBesideLayout(), optimisticSourceBeside: null });
     let resolveIpc!: (layout: WindowLayout) => void;
     method("changeLayout").mockImplementation(
       () =>
@@ -202,13 +202,13 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
     const pending = useAppStore.getState().changeLayout({ type: "close", tabId: "t-doc" });
 
     // Unfold must already be applied synchronously while core.changeLayout IPC is still held open.
-    expect(useAppStore.getState().optimisticViewerBesideNote).toBe(false);
+    expect(useAppStore.getState().optimisticSourceBeside).toBe(false);
     expect(effectiveViewerBesideNote()).toBe(false);
 
     resolveIpc(noteOnlyLayout());
     await pending;
 
-    expect(useAppStore.getState().optimisticViewerBesideNote).toBe(null);
+    expect(useAppStore.getState().optimisticSourceBeside).toBe(null);
     expect(effectiveViewerBesideNote()).toBe(false);
   });
 
@@ -230,11 +230,11 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
       // On restart, loadLayout reads the saved layout from core as the single source of truth.
       method("getLayout").mockResolvedValueOnce(noteOnlyLayout());
       await useAppStore.getState().loadLayout();
-      expect(useAppStore.getState().optimisticViewerBesideNote).toBe(null);
+      expect(useAppStore.getState().optimisticSourceBeside).toBe(null);
       expect(effectiveViewerBesideNote()).toBe(false);
 
       // Same for unfold failure: keep unfolded on screen and log with context.
-      useAppStore.setState({ layout: viewerBesideLayout(), optimisticViewerBesideNote: null });
+      useAppStore.setState({ layout: viewerBesideLayout(), optimisticSourceBeside: null });
       method("changeLayout").mockRejectedValueOnce(new Error("SQLITE_READONLY"));
       const closeResult = await useAppStore
         .getState()
@@ -250,7 +250,7 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
     }
   });
 
-  test("predictViewerBesideNote handles open, close, closeGroup, behind, and merged mode accurately", () => {
+  test("predictSourceBeside handles open, close, closeGroup, behind, and merged mode accurately", () => {
     const noteOnly = noteOnlyLayout();
     const beside = viewerBesideLayout();
 
@@ -259,25 +259,46 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
       item: { kind: "document", documentId: "d-1" },
       where: { in: "side", from: "g-note" },
     };
-    expect(predictViewerBesideNote(noteOnly, openSide, false)).toBe(true);
-    expect(predictViewerBesideNote(noteOnly, openSide, true)).toBe(false);
+    expect(predictSourceBeside(noteOnly, openSide, false)).toBe(true);
+    expect(predictSourceBeside(noteOnly, openSide, true)).toBe(false);
     // Opening behind in a new side group still activates the sole tab in that new group,
     // whereas opening behind in the same group keeps the Note active.
-    expect(predictViewerBesideNote(noteOnly, { ...openSide, behind: true }, false)).toBe(true);
+    expect(predictSourceBeside(noteOnly, { ...openSide, behind: true }, false)).toBe(true);
     expect(
-      predictViewerBesideNote(
+      predictSourceBeside(
         noteOnly,
         { type: "open", item: { kind: "document", documentId: "d-1" }, behind: true },
         false,
       ),
     ).toBe(false);
-    expect(predictViewerBesideNote(noteOnly, { type: "reopen" }, false)).toBeNull();
+    expect(predictSourceBeside(noteOnly, { type: "reopen" }, false)).toBeNull();
 
-    expect(predictViewerBesideNote(beside, { type: "close", tabId: "t-doc" }, false)).toBe(false);
-    expect(predictViewerBesideNote(beside, { type: "closeGroup", groupId: "g-doc" }, false)).toBe(
+    expect(predictSourceBeside(beside, { type: "close", tabId: "t-doc" }, false)).toBe(false);
+    expect(predictSourceBeside(beside, { type: "closeGroup", groupId: "g-doc" }, false)).toBe(
       false,
     );
-    expect(predictViewerBesideNote(beside, { type: "close", tabId: "t-note" }, false)).toBe(false);
+    expect(predictSourceBeside(beside, { type: "close", tabId: "t-note" }, false)).toBe(false);
+  });
+
+  // protects=a source beside a checked file folds the sidebar, as it does beside a Note, and closing
+  // it brings the sidebar back; fails_when=only a Note counts, or a lone Document does; no_claim=the
+  // slide itself.
+  test("a source beside a checked Document folds the sidebar until it closes", () => {
+    const beside = viewerBesideLayout();
+    const checked: WindowLayout = {
+      ...beside,
+      groups: beside.groups.map((group) => ({
+        ...group,
+        tabs: group.tabs.map((tab) =>
+          tab.item.kind === "mind"
+            ? { ...tab, item: { kind: "document" as const, documentId: "d-draft" } }
+            : tab,
+        ),
+      })),
+    };
+    expect(isSourceBeside(checked, false)).toBe(true);
+    expect(isSourceBeside(checked, true)).toBe(false);
+    expect(predictSourceBeside(checked, { type: "close", tabId: "t-doc" }, false)).toBe(false);
   });
 
   test("earlier open resolving after a newer switch-away does not revert the optimistic unfold", async () => {
@@ -309,7 +330,7 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
         },
       ],
     };
-    useAppStore.setState({ layout: noteAndLibrary, optimisticViewerBesideNote: null });
+    useAppStore.setState({ layout: noteAndLibrary, optimisticSourceBeside: null });
     const resolvers: ((layout: WindowLayout) => void)[] = [];
     method("changeLayout").mockImplementation(
       () =>
@@ -340,7 +361,7 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
       groups: [{ ...firstGroup, activeTabId: "t-lib" }],
     });
     await showPending;
-    expect(useAppStore.getState().optimisticViewerBesideNote).toBe(null);
+    expect(useAppStore.getState().optimisticSourceBeside).toBe(null);
     expect(effectiveViewerBesideNote()).toBe(false);
   });
 
@@ -348,16 +369,12 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
     const slides: boolean[] = [];
     function SidebarHarness() {
       const layout = useAppStore((s) => s.layout);
-      const optimistic = useAppStore((s) => s.optimisticViewerBesideNote);
-      const viewerBesideNote =
-        optimistic !== null ? optimistic : layout ? isViewerBesideNote(layout, false) : false;
-      const sidebar = useSidebarControl(
-        layout?.sidebarHidden ?? false,
-        viewerBesideNote,
-        (shows) => {
-          slides.push(shows);
-        },
-      );
+      const optimistic = useAppStore((s) => s.optimisticSourceBeside);
+      const sourceBeside =
+        optimistic !== null ? optimistic : layout ? isSourceBeside(layout, false) : false;
+      const sidebar = useSidebarControl(layout?.sidebarHidden ?? false, sourceBeside, (shows) => {
+        slides.push(shows);
+      });
       return createElement("div", {
         "data-testid": "workbench",
         "data-sidebar-hidden": sidebar.hidden ? "true" : undefined,

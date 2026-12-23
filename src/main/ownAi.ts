@@ -68,6 +68,7 @@ import {
   questionOf,
   REFUSED,
 } from "./claudeCodeAsks";
+import { claudeEndedOf, claudeFailureOf, failedWordsOf } from "./claudeFailures";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
 import { codexAuthState, codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { runCodexConversation } from "./codexConversation";
@@ -78,6 +79,7 @@ import {
   CODEX_THREADS,
   CONVERSATION_KEY,
   CUSTOM_ACP_SESSIONS,
+  canonicalFolder,
   createMover,
   GEMINI_SESSIONS,
   GOOSE_SESSIONS,
@@ -131,6 +133,7 @@ import {
   opencodeDataOf,
   opencodeDbOf,
 } from "./ownPlaces";
+import { programSaid } from "./programSaid";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import {
   clearRecordedQwenProjectRules,
@@ -150,8 +153,9 @@ import { createWarmClaudePool } from "./warmClaudeSession";
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
 export const LOWEST_CLAUDE_CODE = "2.1.248";
 /**
- * As long as each request may work before it is stopped (ADR-0032, ADR-0034 2026-11-29); the time
- * a question of the AI's waits on the User doesn't count (#3677, #3815).
+ * As long as each request of a Note's conversation may work before it is stopped (ADR-0034
+ * 2026-11-29); the time a question of the AI's waits on the User doesn't count (#3677, #3815). A
+ * check has no limit here: the core ends it once none of its runs gets anywhere (#4232).
  */
 const RUN_MS = 15 * 60_000;
 /**
@@ -276,23 +280,6 @@ const NOTHING_TO_PURGE = /No Claude Code project data found/;
 /** How long deleting a conversation's threads may take Codex. */
 const PURGE_MS = 30_000;
 const SERVER = "incarnamind";
-
-/**
- * The CLI's own categories of a failed request, for words IncarnaMind says; others say nothing.
- * A request it retries gives one in `system/api_retry`, one it doesn't on its assistant message's
- * `error`, as a signed-out `claude -p` shows.
- */
-const FAILURE_OF: Record<string, OwnAiFailure> = {
-  authentication_failed: "signed-out",
-  rate_limit: "plan-limit",
-  billing_error: "billing",
-};
-
-const failureOf = (category: unknown): OwnAiFailure | null =>
-  typeof category === "string" ? (FAILURE_OF[category] ?? null) : null;
-
-const endedOf = (result: Record<string, unknown>): OwnAiFailure | null =>
-  result.terminal_reason === "prompt_too_long" ? "too-long" : null;
 
 /** Resolves `command` on the login shell's PATH first, falling back to `~/.local/bin/claude`. */
 function resolveCommand(command: string): Promise<string | null> {
@@ -432,7 +419,7 @@ export function createOwnAi({
   customAcpCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
-  /** How long each request may take before it is stopped. */
+  /** How long each request of a Note's conversation may take before it is stopped. */
   runMs?: number;
   /** The most of each request IncarnaMind may keep before it is stopped. */
   maxRunBytes?: number;
@@ -578,7 +565,7 @@ export function createOwnAi({
     await mkdir(keptIn, { recursive: true, mode: 0o700 });
     if (process.platform !== "win32") await chmod(keptIn, 0o700);
     await mkdir(folder, { recursive: true, mode: 0o700 });
-    return { kind: "ready", folder };
+    return { kind: "ready", folder: await canonicalFolder(folder) };
   };
   /** The conversation's folder, ready, or why it can't be: the request fails before it starts. */
   const folderReady = (key: string): Promise<Ready> =>
@@ -878,7 +865,7 @@ export function createOwnAi({
     if (path === null || request.conversation || request.tools === "all") {
       return { kind: "failed", reason: "unsupported" };
     }
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(runMs)]);
+    const { signal } = request;
     try {
       const end = await runCodex({
         path,
@@ -897,11 +884,16 @@ export function createOwnAi({
         return { kind: "finished", reply: end.reply };
       }
       if (end.cause) request.trace?.current()?.record("error", end.cause);
-      return { kind: "failed", reason: end.reason };
+      const said = end.reason === "service" ? programSaid(end.cause) : null;
+      return {
+        kind: "failed",
+        reason: end.reason,
+        ...(end.limit && { limit: end.limit }),
+        ...(said && { said }),
+      };
     } catch (error) {
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
-      if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       request.trace?.current()?.record("error", traceError(error));
       console.warn(
@@ -1698,9 +1690,9 @@ export function createOwnAi({
       }
       const resolvedPath = snap.kind === "found" ? snap.path : null;
       const ensurePrewarmCwd = async (): Promise<string> => {
-        if (!keptIn) return tmpdir();
+        if (!keptIn) return canonicalFolder(tmpdir());
         await mkdir(keptIn, { recursive: true });
-        return keptIn;
+        return canonicalFolder(keptIn);
       };
       // Keep per-Note abortable OpenCode prewarm outside the shared `preflight.checkStatus` slot
       // so stopping one Note cannot return `unsupported` to another Note joining the same probe.
@@ -1879,7 +1871,10 @@ export function createOwnAi({
       // The questions it asked that wait on the User, each stopped by the run's end or its
       // withdrawal: the time they wait isn't the run's.
       const asking = new Map<string, AbortController>();
-      const worked = workingTime(runMs, () => asking.size > 0);
+      const worked = workingTime(
+        conversation ? runMs : Number.POSITIVE_INFINITY,
+        () => asking.size > 0,
+      );
       const signal = AbortSignal.any([request.signal, worked.signal, compactionOver.signal]);
       const kept = keptBytes(maxRunBytes);
       let shorten = (text: string) => text;
@@ -1892,7 +1887,7 @@ export function createOwnAi({
       const useWarmClaude =
         request.leaseKey !== undefined && conversation !== undefined && request.own !== undefined;
       const scratch = useWarmClaude ? null : await mkdtemp(join(tmpdir(), "incarnamind-check-"));
-      const cwd = ready?.folder ?? scratch ?? tmpdir();
+      const cwd = ready?.folder ?? (await canonicalFolder(scratch ?? tmpdir()));
       let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
       const ours = (tool: unknown) =>
         typeof tool === "string" && tool.startsWith(`mcp__${SERVER}__`);
@@ -1973,6 +1968,8 @@ export function createOwnAi({
       // The category of the request that failed last, if Claude Code named one IncarnaMind words.
       let failure: OwnAiFailure | null = null;
       let limitInfo: OwnAiLimit | undefined;
+      // What Claude Code wrote itself of a request that failed, never the model's words.
+      let failedWords: string | null = null;
       let begun = false;
       const written = createStreamedPart();
       const failedEnd = (reason: OwnAiFailure, extra?: unknown): OwnAiEnd => {
@@ -1980,7 +1977,8 @@ export function createOwnAi({
           reason === "plan-limit"
             ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([extra]))
             : undefined;
-        return { kind: "failed", reason, ...(limit && { limit }) };
+        const said = reason === "other" ? programSaid(failedWords) : null;
+        return { kind: "failed", reason, ...(limit && { limit }), ...(said && { said }) };
       };
       /** The limit that ended the run with `error`, or null for an error that is no limit. */
       const limitOf = (error: unknown): OwnAiFailure | null =>
@@ -2002,7 +2000,7 @@ export function createOwnAi({
               ...newestOf(result),
               ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
             }
-          : failedEnd(endedOf(result) ?? failure ?? "other", result);
+          : failedEnd(claudeEndedOf(result) ?? failure ?? "other", result);
       // Ended early after its words (#3955): no reply came after them, and they aren't its answer.
       const early = (end: Extract<OwnAiEnd, { kind: "finished" }>, endedBy: OwnAiFailure) => {
         const { backgroundNoReply: _, ...rest } = end;
@@ -2295,6 +2293,7 @@ export function createOwnAi({
                 const end = endOf(result);
                 if (shouldRecheckOwnAiPreflight(end)) invalidateClient("claude-code");
                 failure = null;
+                failedWords = null;
                 limitInfo = undefined;
                 written.reset();
                 ourTools.clear();
@@ -2460,7 +2459,7 @@ export function createOwnAi({
               return;
             }
             if (message.type === "system" && message.subtype === "api_retry") {
-              failure = failureOf(message.error);
+              failure = claudeFailureOf(message.error);
               if (failure === "plan-limit") {
                 limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
               }
@@ -2471,14 +2470,16 @@ export function createOwnAi({
             compactionEnds();
             thinking.finalize(message);
             // A reply that came back ends whatever an earlier retry was about.
-            failure = failureOf(message.error);
+            failure = claudeFailureOf(message.error);
             limitInfo =
               failure === "plan-limit"
                 ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]))
                 : undefined;
             written.reset();
             const content = object(message.message).content;
-            for (const part of Array.isArray(content) ? content.map(object) : []) {
+            const parts = Array.isArray(content) ? content.map(object) : [];
+            failedWords = failedWordsOf(message.error, parts);
+            for (const part of parts) {
               if (
                 part.type === "text" &&
                 typeof part.text === "string" &&

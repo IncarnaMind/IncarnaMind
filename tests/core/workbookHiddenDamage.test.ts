@@ -477,7 +477,7 @@ test("upgrading from a pre-199 database backfills indexed_read_hidden_sheets and
   const db = openDatabase(join(dataDir, DATABASE_FILE));
   try {
     db.run("ALTER TABLE documents DROP COLUMN indexed_read_hidden_sheets");
-    db.run("DELETE FROM schema_migrations WHERE version >= 199");
+    db.run("DELETE FROM schema_migrations WHERE version = 199");
     migrate(db, migrations);
     const rows = db.all<{
       id: string;

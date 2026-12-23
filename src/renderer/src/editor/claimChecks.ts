@@ -19,12 +19,13 @@ import {
   type ClaimCheckAttributes,
   type ClaimCheckPart,
   type ClaimFirstReading,
+  FOOTNOTE_NODE,
   type JudgedWith,
   type RetainedFigureAnalysis,
   type SearchScope,
+  WORD_ATOM_NODE,
 } from "../../../core/api";
 import type { NoteParagraph, RecordCiteNote } from "../../../core/recordCites/referents";
-import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import { chartCheckText, chartPoints, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
 import { asCitedNow } from "../../../shared/citedNow";
@@ -37,7 +38,6 @@ import {
   figureCheckShown,
   foundElsewhere,
   judgedShown,
-  type KeptMark,
   type NoteFooting,
   readClaimCheck,
   sameJudgedWith,
@@ -45,15 +45,30 @@ import {
   workedOutOf,
 } from "../../../shared/claimChecks";
 import { firstReadingOf } from "../../../shared/claimParts";
-import { type InlineTextPiece, inlineRange, projectInlineText } from "../../../shared/inlineText";
+import { resultsInText } from "../../../shared/claimSentences";
+import { madeForFootnote } from "../../../shared/footnoteChecks";
+import {
+  type InlineTextPiece,
+  inlineRange,
+  nodePiece,
+  projectInlineText,
+  sentenceIn,
+  sliceInlineText,
+  wholeInlineRange,
+} from "../../../shared/inlineText";
 import { ySyncOf } from "../../../shared/markKeys";
 import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
-import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
+import { sentenceSpansWith } from "../../../shared/sentenceCuts";
+import { numbersItsLine, wordsAt } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
 import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCheckAttrs";
+import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
+import { readPlaces, type Skip } from "./paragraphPlaces";
+import { resultsOn } from "./placedResults";
+import { raisedReader, saidOf, wordsNow } from "./saidWords";
 import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
 
 /** The room a sentence's check mark takes at the end of its sentence when the Mind's margin folds. */
@@ -92,75 +107,32 @@ export const ClaimCheck = Mark.create({
     extension.name === CLAIM_CHECK_MARK ? ySyncOf(CLAIM_CHECK_MARK) : {},
 });
 
-/** A paragraph's text as checks read it, and where it is in the document. */
-export interface ParagraphPlaces {
-  /** An inline node that isn't text is one U+FFFC, a line break "\n". */
-  text: string;
-  /** Where each character of `text` starts in the document, and where it ends: a footnote takes more room than its one character. */
-  starts: number[];
-  ends: number[];
-  /** The inline nodes that aren't text, each at its character of `text` and its position. */
-  inline: { node: ProseMirrorNode; at: number; pos: number }[];
-}
-
-/** A paragraph (`block`, at `pos` in the document) read as checks read it, leaving out the children `skip` says. */
-export function paragraphPlaces(
-  block: ProseMirrorNode,
-  pos: number,
-  skip: (child: ProseMirrorNode, start: number) => boolean = () => false,
-): ParagraphPlaces {
-  const places: ParagraphPlaces = { text: "", starts: [], ends: [], inline: [] };
-  block.forEach((child, offset) => {
-    const start = pos + 1 + offset;
-    if (skip(child, start)) return;
-    if (child.isText) {
-      const words = child.text ?? "";
-      for (let index = 0; index < words.length; index++) {
-        places.starts.push(start + index);
-        places.ends.push(start + index + 1);
-      }
-      places.text += words;
-      return;
-    }
-    places.inline.push({ node: child, at: places.text.length, pos: start });
-    places.starts.push(start);
-    places.ends.push(start + child.nodeSize);
-    places.text += child.type.name === "hardBreak" ? "\n" : INLINE_NODE;
-  });
-  return places;
-}
-
-function computeClaimPlaces(
-  block: ProseMirrorNode,
-  pos: number,
-  skip: (child: ProseMirrorNode, start: number) => boolean = () => false,
-) {
-  const raw = paragraphPlaces(block, pos, skip);
+function computeClaimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
+  const raw = readPlaces(block, pos, skip);
+  const read = raisedReader(block, pos);
   const pieces: InlineTextPiece[] = [];
   let at = 0;
   const addText = (to: number) => {
-    const from = raw.starts[at];
-    const end = raw.ends[to - 1];
-    if (at < to && from !== undefined && end !== undefined)
-      pieces.push({ kind: "text", text: raw.text.slice(at, to), from, to: end });
+    for (let next = at; at < to; at = next) {
+      do next++;
+      while (next < to && raw.starts[next] === raw.ends[next - 1]);
+      const [from, end] = [raw.starts[at], raw.ends[next - 1]];
+      if (from === undefined || end === undefined) continue;
+      const text = raw.text.slice(at, next);
+      pieces.push({ kind: "text", text, ...(read && { said: read(text, from) }), from, to: end });
+    }
   };
   for (const each of raw.inline) {
     addText(each.at);
     const place = { from: each.pos, to: raw.ends[each.at] ?? each.pos + each.node.nodeSize };
-    const type = each.node.type.name;
-    if (type === CITATION_NODE) pieces.push({ kind: "citation", ...place });
-    else if (type === "hardBreak") pieces.push({ kind: "break", ...place });
-    else {
-      const figure =
-        type === CALCULATED_FIGURE_NODE ? readCalculatedFigureEvidence(each.node.attrs) : null;
-      pieces.push({ kind: "atom", ...place, ...(figure && { shown: figure.figure.shown }) });
-    }
+    pieces.push(nodePiece(each.node.type.name, each.node.attrs, place));
     at = each.at + 1;
   }
   addText(raw.text.length);
   const projection = projectInlineText(pieces);
   const citations = pieces.filter((piece) => piece.kind === "citation");
-  const sentences = sentenceSpans(projection.text).flatMap((span, index, all) => {
+  const results = resultsInText(projection, resultsOn(block, pos));
+  const sentences = sentenceSpansWith(projection.text, results).flatMap((span, index, all) => {
     const range = inlineRange(projection, span.from, span.to);
     if (!range) return [];
     const { from, to: end } = range;
@@ -168,9 +140,9 @@ function computeClaimPlaces(
     const to = citations
       .filter((cite) => cite.from >= end && cite.to <= next)
       .reduce((last, cite) => Math.max(last, cite.to), end);
-    return [
-      { start: span.from, end: span.to, from, to, text: projection.text.slice(span.from, span.to) },
-    ];
+    const text = wordsAt(projection.text, span);
+    const said = read && { said: wordsAt(projection.said, span) };
+    return [{ start: span.from, end: span.to, from, to, text, ...said }];
   });
   const inline = raw.inline.map((each) => {
     const at = projection.rawStarts.findIndex((start) => start !== null && start >= each.at);
@@ -184,11 +156,7 @@ function computeClaimPlaces(
  */
 const zeroPlacesCache = new WeakMap<ProseMirrorNode, ReturnType<typeof computeClaimPlaces>>();
 
-export function claimPlaces(
-  block: ProseMirrorNode,
-  pos: number,
-  skip?: (child: ProseMirrorNode, start: number) => boolean,
-) {
+export function claimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
   if (pos === 0 && skip === undefined) {
     const cached = zeroPlacesCache.get(block);
     if (cached) return cached;
@@ -200,8 +168,8 @@ export function claimPlaces(
 }
 
 /**
- * Where characters `from`–`to` of a check's sentence, as its check read it, are in the document;
- * null when the sentence has moved or changed.
+ * Where characters `from`–`to` of a check's sentence, as its check read it, are in the document,
+ * a node whose words they cut taken whole; null when the sentence has moved or changed.
  */
 export function placeInSentence(
   state: EditorState,
@@ -209,12 +177,14 @@ export function placeInSentence(
   { from, to }: { from: number; to: number },
 ): { from: number; to: number } | null {
   const $start = state.doc.resolve(claim.sentence.from);
-  if (!$start.parent.isTextblock) return null;
+  if (!$start.parent.inlineContent) return null;
   const places = claimPlaces($start.parent, $start.start() - 1);
   const at = places.starts.indexOf(claim.sentence.from);
-  if (at < 0 || places.text.slice(at, at + claim.sentence.text.length) !== claim.sentence.text)
-    return null;
-  return inlineRange(places, at + from, at + to);
+  const whole = places.sentences.find((each) => each.start === at && each.to === claim.sentence.to);
+  const read = whole
+    ? sentenceIn(places, whole.start, whole.end)
+    : sliceInlineText(places, at, at + claim.sentence.text.length);
+  return read?.text === claim.sentence.text ? wholeInlineRange(read, from, to) : null;
 }
 
 /** A check where it is in the editor now. */
@@ -225,9 +195,23 @@ export interface ClaimSpan {
   from: number;
   to: number;
   /** The whole sentences the marked text is in, as they read now. */
-  sentence: { from: number; to: number; text: string };
+  sentence: { from: number; to: number; text: string; said?: string };
   /** A paragraph's sentences: its Block and where they are in its text, as the core places figures. */
   place?: { blockId: string; from: number; to: number };
+  /** Where the footnote's marker is that the sentence is the text of: all the Note draws of it. */
+  footnote?: { from: number; to: number };
+}
+
+export function shiftSpan<Span extends ClaimSpan>(span: Span, by: number): Span {
+  if (by === 0) return span;
+  const { sentence, footnote } = span;
+  return {
+    ...span,
+    from: span.from + by,
+    to: span.to + by,
+    sentence: { ...sentence, from: sentence.from + by, to: sentence.to + by },
+    ...(footnote && { footnote: { from: footnote.from + by, to: footnote.to + by } }),
+  };
 }
 
 /**
@@ -288,9 +272,27 @@ function citationsInBlockRange(
   return found;
 }
 
+/** A block's own checks and those of its footnotes' texts, in reading order. */
 function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
   const known = blockChecks.get(block);
   if (known) return known;
+  const noted: BlockCheck[] = [];
+  block.forEach((child, offset) => {
+    if (child.type.name !== FOOTNOTE_NODE) return;
+    const footnote = { from: 1 + offset, to: 1 + offset + child.nodeSize };
+    for (const each of ownChecksOf(child))
+      noted.push({ ...each, span: { ...shiftSpan(each.span, footnote.from), footnote } });
+  });
+  const own = ownChecksOf(block);
+  const entries =
+    noted.length === 0
+      ? own
+      : [...own, ...noted].sort((a, b) => a.span.sentence.from - b.span.sentence.from);
+  blockChecks.set(block, entries);
+  return entries;
+}
+
+function ownChecksOf(block: ProseMirrorNode): readonly BlockCheck[] {
   const entries: BlockCheck[] = [];
   const found = new Map<string, { check: ClaimCheckAttributes; from: number; to: number }>();
   block.forEach((child, offset) => {
@@ -304,7 +306,8 @@ function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
         ? checkOf(child.attrs[CLAIM_CHECK_MARK])
         : null;
     // As the core reads marks: a blank space never stretches one over the next sentence (#3541).
-    if (check && !(child.isText && child.text?.trim() === "")) {
+    const counts = block.type.name !== FOOTNOTE_NODE || madeForFootnote(check);
+    if (check && counts && !(child.isText && child.text?.trim() === "")) {
       const seen = found.get(check.id);
       if (seen) seen.to = to;
       else found.set(check.id, { check, from, to });
@@ -314,6 +317,7 @@ function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
     const places = claimPlaces(block, 0);
     const { text, starts, ends, sentences, inline } = places;
     const hasContainerInline = inline.some((each) => !each.node.isLeaf);
+    const holdsWordAtom = inline.some(({ node }) => node.type.name === WORD_ATOM_NODE);
     for (const { check, from, to } of found.values()) {
       let markedStart = starts.indexOf(from);
       let markedEnd = ends.indexOf(to) + 1;
@@ -329,6 +333,9 @@ function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
       const spanFrom = starts[markedStart] ?? from;
       const spanTo = ends[markedEnd - 1] ?? to;
       const touched = sentences.filter((span) => span.from < spanTo && span.to > spanFrom);
+      // As the core reads it: the sentence's end or beginning is in a Word atom (#4978).
+      if (touched.length === 0 && holdsWordAtom) continue;
+      if (numbersItsLine(text, markedStart, markedEnd)) continue;
       const start = Math.min(markedStart, touched[0]?.start ?? markedStart);
       const end = Math.max(markedEnd, touched.at(-1)?.end ?? markedEnd);
       const range = inlineRange(places, start, end);
@@ -346,7 +353,9 @@ function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
           sentence: {
             from: sentenceFrom,
             to: sentenceTo,
-            text: text.slice(start, end),
+            ...(touched.length === 1 && touched[0]
+              ? { text: touched[0].text, ...(touched[0].said && { said: touched[0].said }) }
+              : { text: text.slice(start, end), said: places.said.slice(start, end) }),
           },
           ...(typeof blockId === "string" &&
             typeof placeFrom === "number" &&
@@ -362,7 +371,6 @@ function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
       });
     }
   }
-  blockChecks.set(block, entries);
   return entries;
 }
 
@@ -406,13 +414,7 @@ export function claimSpans(doc: ProseMirrorNode, workbook: WorkbookCheck | null)
       return false;
     }
     if (!block.isTextblock) return true;
-    for (const { span } of checksAt(doc, block, pos, workbook))
-      spans.push({
-        ...span,
-        from: span.from + pos,
-        to: span.to + pos,
-        sentence: { ...span.sentence, from: span.sentence.from + pos, to: span.sentence.to + pos },
-      });
+    for (const { span } of checksAt(doc, block, pos, workbook)) spans.push(shiftSpan(span, pos));
     return false;
   });
   return spans;
@@ -425,7 +427,7 @@ function noteParagraphs(doc: ProseMirrorNode): NoteParagraph[] {
     if (!block.isTextblock) return true;
     const blockId = block.attrs[BLOCK_ID_ATTRIBUTE];
     if (block.type.name === "paragraph" && typeof blockId === "string")
-      paragraphs.push({ blockId, text: paragraphPlaces(block, pos).text });
+      paragraphs.push({ blockId, text: readPlaces(block, pos).text });
     return false;
   });
   return paragraphs;
@@ -529,7 +531,7 @@ interface ClaimState {
   context: ClaimContext;
   claims: readonly ShownClaim[];
   /** The marks the User keeps as their own view (#1111), at their places. */
-  kept: readonly KeptMark[];
+  kept: readonly KeptPlace[];
   /** Whether the Mind's margin has folded and each mark sits in the text (see `setClaimInline`). */
   inline: boolean;
   /** Each mark's own width, by its check's id, for the room it takes at its sentence's end. */
@@ -591,7 +593,7 @@ interface Reading {
   /** Whether it read the rest of the Note, as an `Id.` or `supra` does: any change may move that. */
   readNote: boolean;
   /** Null for a sentence that only names its source, which no check reads (#3093). */
-  shown: Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | "kept" | null;
+  shown: Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown | null;
 }
 
 /**
@@ -694,10 +696,10 @@ function shownClaim(
   context: ClaimContext,
   note: ReturnType<typeof noteOf>,
   onRead: () => void,
-): Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | "kept" {
+): Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown {
   let shown = shownNow(span.check, {
     ...context,
-    text: span.sentence.text,
+    ...wordsNow(span.sentence),
     citations,
     ...note(span, onRead),
   });
@@ -706,6 +708,7 @@ function shownClaim(
       ? shownNow(span.check, {
           ...context,
           text: span.check.text,
+          raised: span.check.raised,
           citations,
           ...note(span, onRead),
         })
@@ -723,7 +726,7 @@ function shownClaim(
     )
       shown = { state: "not-checked", reason: "unread" };
   }
-  if (shown.state === "kept") return "kept";
+  if (shown.state === "kept") return keptShown(span.check, shown);
   return {
     shown,
     reads: asCitedNow(withPageConfirmed(span.check), citations, span.sentence.text),
@@ -760,13 +763,13 @@ function readingOf(
   if (
     before &&
     !before.readNote &&
-    before.text === span.sentence.text &&
+    before.text === saidOf(span) &&
     heldSame &&
     readsAlike(span.check, before.context, context)
   )
     return before;
   let readNote = false;
-  const prevShown = before && before.shown !== "kept" ? before.shown : null;
+  const prevShown = before && !isKept(before.shown) ? before.shown : null;
   const citations = (heldSame && prevShown?.citations) || held.map(citationAttributesOf);
   let shown = onlyNamesItsSource(span.sentence.text, citations)
     ? null
@@ -776,7 +779,7 @@ function readingOf(
   if (
     prevShown &&
     shown &&
-    shown !== "kept" &&
+    !isKept(shown) &&
     sameClaimShown(prevShown.shown, shown.shown) &&
     prevShown.reads === shown.reads &&
     prevShown.citations === shown.citations &&
@@ -784,7 +787,7 @@ function readingOf(
   ) {
     shown = prevShown;
   }
-  const reading: Reading = { text: span.sentence.text, held, context, readNote, shown };
+  const reading: Reading = { text: saidOf(span), held, context, readNote, shown };
   readings.set(span.check, reading);
   return reading;
 }
@@ -794,7 +797,7 @@ function readAllClaims(
   context: ClaimContext,
 ): Pick<ClaimState, "claims" | "kept" | "hasReadNote"> {
   const claims: ShownClaim[] = [];
-  const kept: KeptMark[] = [];
+  const kept: KeptPlace[] = [];
   const note = noteOf(doc);
   let hasReadNote = false;
   doc.descendants((block, pos) => {
@@ -813,27 +816,17 @@ function readAllClaims(
           },
         };
         const shown = shownClaim(doc, span, [], context, note, () => undefined);
-        if (shown === "kept") kept.push({ from: span.from, to: span.to, text: span.sentence.text });
+        if (isKept(shown)) kept.push(keptPlace(span, shown));
         else claims.push({ ...span, ...shown });
       }
       return false;
     }
     if (!block.isTextblock) return true;
     for (const entry of checksAt(doc, block, pos, context.workbook ?? null)) {
-      const span: ClaimSpan = {
-        ...entry.span,
-        from: entry.span.from + pos,
-        to: entry.span.to + pos,
-        sentence: {
-          ...entry.span.sentence,
-          from: entry.span.sentence.from + pos,
-          to: entry.span.sentence.to + pos,
-        },
-      };
+      const span = shiftSpan(entry.span, pos);
       const reading = readingOf(doc, span, context, note, entry.citations);
       if (reading.readNote) hasReadNote = true;
-      if (reading.shown === "kept")
-        kept.push({ from: span.from, to: span.to, text: span.sentence.text });
+      if (isKept(reading.shown)) kept.push(keptPlace(span, reading.shown));
       else if (reading.shown) claims.push({ ...span, ...reading.shown });
     }
     return false;
@@ -875,40 +868,48 @@ function claimDecorationsFor(
   everyResult: boolean,
 ): ClaimDecoration[] {
   const items: ClaimDecoration[] = [];
+  const ends = new Map<number, { to: number; room: number }>();
   for (const claim of claims) {
-    const { shown, check, from, to, kind } = claim;
+    const { shown, check, kind, footnote } = claim;
+    const { from, to } = footnote ?? claim;
     const wash = claimWash(shown, check, everyResult);
     if (wash) {
       items.push({
         from,
         to,
-        kind: kind === "chart" ? "node" : "inline",
+        kind: kind === "chart" || footnote ? "node" : "inline",
         attrs: { class: `claim-wash claim-wash--${wash}` },
       });
     }
-    // A folded Mind draws each mark at its sentence's end, in the text, so the fold's 40px gutter
-    // stays the text's: the sentence's last word or Citation marker keeps the mark's room in its own
-    // box, its width plus 4px before it — and 4px after it too when the next sentence follows without
-    // a space (Chinese full-width punctuation, #3819), so the mark never sits against the next word.
     if (inline && markShown(claim, everyResult)) {
-      const resolved = doc.resolve(claim.sentence.to);
-      const after =
-        resolved.parentOffset < resolved.parent.content.size
-          ? doc.textBetween(claim.sentence.to, claim.sentence.to + 1, "", "")
-          : "";
-      const trailing = after !== "" && !/\s/u.test(after) ? INLINE_GAP : 0;
-      items.push({
-        from: claim.sentence.to - 1,
-        to: claim.sentence.to,
-        kind: "inline",
-        attrs: {
-          class: INLINE_ROOM,
-          style: `padding-right: ${(rooms.get(claim.check.id) ?? 0) + INLINE_GAP + trailing}px`,
-        },
-      });
+      const end = footnote?.to ?? claim.sentence.to;
+      const last = doc.resolve(end).nodeBefore;
+      const start = end - (last && !last.isText ? last.nodeSize : 1);
+      const before = ends.get(start)?.room ?? 0;
+      ends.set(start, { to: end, room: before + (rooms.get(check.id) ?? 0) + INLINE_GAP });
     }
   }
-  return items;
+  // A folded Mind draws each mark at its sentence's end, in the text, so the fold's 40px gutter
+  // stays the text's: the sentence's last word or Citation marker keeps the mark's room in its own
+  // box, its width plus 4px before it — and 4px after it too when the next sentence follows without
+  // a space (Chinese full-width punctuation, #3819), so the mark never sits against the next word.
+  // Marks that end at one footnote's marker stand side by side after it.
+  for (const [from, { to, room }] of ends) {
+    const resolved = doc.resolve(to);
+    const after =
+      resolved.parentOffset < resolved.parent.content.size
+        ? doc.textBetween(to, to + 1, "", "")
+        : "";
+    const trailing = after !== "" && !/\s/u.test(after) ? INLINE_GAP : 0;
+    items.push({
+      from,
+      to,
+      kind: "inline",
+      attrs: { class: INLINE_ROOM, style: `padding-right: ${room + trailing}px` },
+    });
+  }
+  // `applyChangedBlocks` takes them block by block, in the order they stand.
+  return items.sort((a, b) => a.from - b.from);
 }
 
 function materializeClaimDecorations(items: readonly ClaimDecoration[]): Decoration[] {
@@ -942,22 +943,7 @@ function stateOf(
   };
 }
 
-function shiftClaim(claim: ShownClaim, by: number): ShownClaim {
-  return by === 0
-    ? claim
-    : {
-        ...claim,
-        from: claim.from + by,
-        to: claim.to + by,
-        sentence: {
-          ...claim.sentence,
-          from: claim.sentence.from + by,
-          to: claim.sentence.to + by,
-        },
-      };
-}
-
-function shiftKept(kept: KeptMark, by: number): KeptMark {
+function shiftKept(kept: KeptPlace, by: number): KeptPlace {
   return by === 0 ? kept : { ...kept, from: kept.from + by, to: kept.to + by };
 }
 
@@ -975,7 +961,7 @@ function applyChangedBlocks(
   const doc = tr.doc;
   const note = noteOf(doc);
   const nextClaims: ShownClaim[] = [];
-  const nextKept: KeptMark[] = [];
+  const nextKept: KeptPlace[] = [];
   const nextClaimDecorations: ClaimDecoration[] = [];
   let hasReadNote = false;
   let sameChecks = true;
@@ -996,7 +982,7 @@ function applyChangedBlocks(
     while (claimIndex < prev.claims.length) {
       const each = prev.claims[claimIndex];
       if (!each || each.from >= beforeFrom) break;
-      nextClaims.push(shiftClaim(each, shift));
+      nextClaims.push(shiftSpan(each, shift));
       claimIndex++;
     }
     const prevBlockClaims: ShownClaim[] = [];
@@ -1036,20 +1022,11 @@ function applyChangedBlocks(
     }
     const blockClaims: ShownClaim[] = [];
     for (const entry of checksAt(doc, block, afterFrom, workbook)) {
-      const span: ClaimSpan = {
-        ...entry.span,
-        from: entry.span.from + afterFrom,
-        to: entry.span.to + afterFrom,
-        sentence: {
-          ...entry.span.sentence,
-          from: entry.span.sentence.from + afterFrom,
-          to: entry.span.sentence.to + afterFrom,
-        },
-      };
+      const span = shiftSpan(entry.span, afterFrom);
       const reading = readingOf(doc, span, context, note, entry.citations);
       if (reading.readNote) hasReadNote = true;
-      if (reading.shown === "kept") {
-        nextKept.push({ from: span.from, to: span.to, text: span.sentence.text });
+      if (isKept(reading.shown)) {
+        nextKept.push(keptPlace(span, reading.shown));
       } else if (reading.shown) {
         const entryClaim: ShownClaim = { ...span, ...reading.shown };
         nextClaims.push(entryClaim);
@@ -1075,7 +1052,7 @@ function applyChangedBlocks(
 
   while (claimIndex < prev.claims.length) {
     const each = prev.claims[claimIndex];
-    if (each) nextClaims.push(shiftClaim(each, shift));
+    if (each) nextClaims.push(shiftSpan(each, shift));
     claimIndex++;
   }
   while (keptIndex < prev.kept.length) {
@@ -1273,7 +1250,7 @@ export const readsTheSame = (a: ShownClaim | null, b: ShownClaim | null): boolea
     a.shown === b.shown &&
     a.citations === b.citations &&
     a.holdsWithItsText === b.holdsWithItsText &&
-    a.sentence.text === b.sentence.text);
+    saidOf(a) === saidOf(b));
 
 /** The table row a position is in, as the Note's check reads a row's figures together; null outside a table. */
 function rowAround(doc: ProseMirrorNode, at: number): { from: number; to: number } | null {
@@ -1314,7 +1291,7 @@ export function figureShownIn(
       continue;
     const now = {
       ...context,
-      text: span.sentence.text,
+      ...wordsNow(span.sentence),
       citations: span.kind === "chart" ? [] : citationsWithin(state.doc, span.sentence),
     };
     const child = span.check.figures?.find((figure) => figure.id === id);
@@ -1351,7 +1328,7 @@ export function figureShownIn(
   );
 }
 
-const NONE_KEPT: readonly KeptMark[] = [];
+const NONE_KEPT: readonly KeptPlace[] = [];
 const EMPTY_CHECKS_TOKEN: object = {};
 
 /** Stable identity token while every claim's `check` and `shown` remain unchanged (#3943). */
@@ -1360,7 +1337,7 @@ export function claimChecksToken(state: EditorState): object {
 }
 
 /** The marks the User keeps as their own view, at their places: not counted. */
-export function keptSpans(state: EditorState): readonly KeptMark[] {
+export function keptSpans(state: EditorState): readonly KeptPlace[] {
   return claimsKey.getState(state)?.kept ?? NONE_KEPT;
 }
 

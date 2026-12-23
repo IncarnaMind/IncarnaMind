@@ -2,12 +2,22 @@ import { create } from "zustand";
 import type { DeletedItem, LibrarySnapshot, RestoreResult } from "../../core/api";
 import { expiredKey } from "./changes";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { folderPathLabel } from "./folders";
 import { languageNow, translateNow as t } from "./i18n";
 import type { Words, WordsInLine } from "./lineNames";
 import { formatCount } from "./linkedFolders";
+import {
+  createMutationControl,
+  mutate,
+  mutationProblem,
+  onReadAgain,
+  reapplyPendingOverlays,
+  withOverlay,
+} from "./mutate";
 import { useAppStore } from "./store";
-import { sayWhileSlow, useUndo } from "./undo";
+import { sayWhileSlow, type Undoable, useUndo } from "./undo";
+import { dropUnsentOfGoneNotes } from "./unsentWords";
 import { wallLines } from "./walls";
 
 /**
@@ -30,11 +40,18 @@ export const useDeleted = create<DeletedState>()((set) => ({
     const ticket = ++reads;
     // A Tag an earlier version deleted has nowhere to come back to: it isn't listed.
     const items = (await core.listDeleted()).filter((item) => item.kind !== "tag");
-    if (ticket === reads) set({ items });
+    if (ticket === reads) {
+      set({ items });
+      reapplyPendingOverlays();
+    }
   },
 }));
 
 const refresh = () => useDeleted.getState().refresh();
+
+onReadAgain(async () => {
+  if (useDeleted.getState().items !== null) await refresh();
+});
 
 /** A name as the Library shows it: a Mind or conversation may have none yet. */
 export function deletedName(item: Pick<DeletedItem, "kind" | "name">): string {
@@ -112,9 +129,25 @@ function wallIn(library: LibrarySnapshot | null | undefined, id: string): string
   return wall === null || wall === id ? null : folderPathLabel(folders, wall);
 }
 
-/** Puts each back where it was, and says so; Undo deletes them again. */
+/** Puts each back where it was at once, and says so; Undo deletes them again. */
 export async function restoreItems(items: readonly DeletedItem[]): Promise<void> {
   if (items.length === 0) return;
+  const before = useDeleted.getState().items ?? [];
+  const restoringIds = new Set(items.map((item) => item.id));
+  const at = new Map(before.map((each, index) => [each.id, index]));
+  const placeOf = (item: DeletedItem) => at.get(item.id) ?? before.length;
+  const takeOut = () =>
+    useDeleted.setState((state) => ({
+      items: state.items ? state.items.filter((each) => !restoringIds.has(each.id)) : state.items,
+    }));
+  const putBack = () =>
+    useDeleted.setState((state) => {
+      if (!state.items) return state;
+      const here = new Set(state.items.map((each) => each.id));
+      const back = [...state.items, ...items.filter((each) => !here.has(each.id))];
+      return { items: back.sort((a, b) => placeOf(a) - placeOf(b)) };
+    });
+
   // A Folder restored to the top level, its parent still in Recently deleted, may leave a wall.
   const wallsBefore = new Map(
     items.flatMap((item) =>
@@ -143,23 +176,63 @@ export async function restoreItems(items: readonly DeletedItem[]): Promise<void>
         await refresh();
       },
     );
-  await restore();
-  useUndo.getState().push({
+
+  const control = createMutationControl();
+  const step: Undoable = {
     said: (t, cut) => {
       const message = restoredMessage(items, () => audio)(t, cut);
       const suffix = wallLines(t, null, leftWalls(audio));
       return suffix ? `${message}${t("text.sentenceBreak")}${suffix}` : message;
     },
     name: (t) => t("undo.name.restore"),
-    undo: () =>
-      slow(
-        (t) => t("object.deleting.count", { count: count() }),
-        async () => {
-          await deleteAgain(items);
-          await refresh();
-        },
-      ),
-    redo: restore,
+    undo: async () => {
+      control.undone = true;
+      control.stopOverlay();
+      putBack();
+      await withOverlay(putBack, async () => {
+        if (!(await control.settled)) {
+          useUndo.getState().withdraw(step);
+          return;
+        }
+        try {
+          await slow(
+            (t) => t("object.deleting.count", { count: count() }),
+            async () => {
+              await deleteAgain(items);
+              await refresh();
+            },
+          );
+        } catch (error) {
+          takeOut();
+          throw error;
+        }
+      });
+      reapplyPendingOverlays();
+    },
+    redo: async () => {
+      takeOut();
+      try {
+        await withOverlay(takeOut, restore);
+      } catch (error) {
+        putBack();
+        reapplyPendingOverlays();
+        throw error;
+      }
+    },
+  };
+  control.onRefused = () => useUndo.getState().withdraw(step);
+
+  await mutate({
+    place: "deleted",
+    control,
+    apply: () => {
+      takeOut();
+      useUndo.getState().push(step);
+    },
+    overlay: takeOut,
+    revert: putBack,
+    call: restore,
+    problem: (error) => mutationProblem("deleted", error, () => restoreItems(items)),
   });
 }
 
@@ -171,6 +244,7 @@ export async function deleteItemsPermanently(items: readonly DeletedItem[]): Pro
   } finally {
     // Gone even when a file of theirs couldn't be removed yet, which the problem then says.
     await refresh();
+    await dropUnsentOfGoneNotes().catch(logCaught);
   }
 }
 
@@ -181,6 +255,10 @@ export function watchDeleted(onChange: () => void): () => void {
     core.on("conversations.changed", onChange),
     core.on("library.changed", onChange),
     core.on("documents.removed", onChange),
+    // A Document's restore is told only as its status, as every step of reading one is.
+    core.on("document.status", ({ id }) => {
+      if (useDeleted.getState().items?.some((item) => item.id === id)) onChange();
+    }),
     core.on("canvases.changed", onChange),
     useUndo.subscribe((state, before) => {
       if (state.line !== before.line) onChange();

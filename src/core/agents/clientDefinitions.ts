@@ -203,7 +203,7 @@ const CLIENT_DEFINITIONS = [
     setup: "file",
     noteConversation: true,
     sealedCheck: true,
-    installUrl: "https://learn.chatgpt.com/docs/",
+    installUrl: "https://chatgpt.com/download/",
     // https://learn.chatgpt.com/docs/reference/commands: `codex://new?prompt=` "doesn't send the
     // prompt automatically". It names no limit: held to Claude Code's, the strictest documented.
     prompt: {

@@ -197,9 +197,9 @@ describe("a model picked in a Note", () => {
     const older = await noteWith(core, "Older");
     const picked = await noteWith(core, "Picked", luna);
 
-    // What "Use this for new notes too" and Settings' Answers row both send.
+    // What "Use this for new notes too" and Settings' main model row both send.
     await core.updateSettings({
-      user: { chatModel: haiku, quickTasksModel: null, imageModel: null },
+      user: { chatModel: haiku },
     });
 
     const made = await noteWith(core, "New");

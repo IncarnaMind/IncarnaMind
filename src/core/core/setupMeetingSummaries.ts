@@ -9,9 +9,9 @@ import * as briefPrep from "../meetings/prepareBrief";
 import { meetingSummaryRoute } from "../meetings/summaryRoute";
 import { meetingSummarySources } from "../meetings/summarySources";
 import { LIVE_TRANSCRIPT_WAIT_MS } from "./helpers";
-import type { Stage31 } from "./setupAgents";
+import type { StageOnDisk } from "./setupHandedOnDisk";
 
-export function setupMeetingSummaries(ctx: Stage31) {
+export function setupMeetingSummaries(ctx: StageOnDisk) {
   const {
     adapters,
     agents,
@@ -194,4 +194,4 @@ export function setupMeetingSummaries(ctx: Stage31) {
   };
 }
 
-export type Stage32 = Stage31 & ReturnType<typeof setupMeetingSummaries>;
+export type Stage32 = StageOnDisk & ReturnType<typeof setupMeetingSummaries>;

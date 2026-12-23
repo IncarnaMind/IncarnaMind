@@ -1,6 +1,6 @@
 // Deterministic dry-run judge for the `workbook-check` live-eval shape (#4232).
-// Reads only the Passages handed back by IncarnaMind's real MCP tools (`check_mind_yourself`
-// and `search`), never ground-truth files, and returns real `report_check` verdicts.
+// Reads only the Passages IncarnaMind's real MCP tools hand back and the files it lays out in the
+// conversation's `library/`, never ground-truth files, and returns real `report_check` verdicts.
 
 const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
 
@@ -45,10 +45,10 @@ function correctionValueOnLine(column, line) {
   const num = extraMetricNum(column);
   if (!num) return null;
   const en = line.match(
-    new RegExp(`post-audit correction for M${num}\\b[^\\d]*revised from \\d+(?:\\.\\d+)? to (\\d+(?:\\.\\d+)?)`, "i"),
+    new RegExp(`post-audit correction for M${num}\\b[^\\d]*restated to (\\d+(?:\\.\\d+)?)`, "i"),
   );
   if (en) return Number(en[1]);
-  const zh = line.match(new RegExp(`审计更正（指标${num}）[^\\d]*由\\d+(?:\\.\\d+)?更正为(\\d+(?:\\.\\d+)?)`));
+  const zh = line.match(new RegExp(`审计更正（指标${num}）[^\\d]*更正为(\\d+(?:\\.\\d+)?)`));
   return zh ? Number(zh[1]) : null;
 }
 
@@ -110,13 +110,15 @@ function cacheAllTerminalEntries(entries, rowCache) {
   }
 }
 
-export async function judgeWorkbookCell(
-  sentence,
-  batchPassages,
-  rowCache,
-  searchFn,
-  readPassageFn,
-) {
+/** Holds what the files in the conversation's `library/` say of each terminal, for `judgeWorkbookCell`. */
+export function cacheLibraryRows(handles, rowCache) {
+  cacheAllTerminalEntries(
+    handles.map(({ token, text }) => ({ handle: token, line: text })),
+    rowCache,
+  );
+}
+
+export function judgeWorkbookCell(sentence, batchPassages, rowCache) {
   if (!sentence.cell) {
     return { n: sentence.n, verdict: "nothing to check" };
   }
@@ -162,43 +164,6 @@ export async function judgeWorkbookCell(
       fromBatch.find((e) => e.line.includes(code) && isLedgerLine(e.line)) ??
       fromAll.find((e) => e.line.includes(code) && isLedgerLine(e.line)) ??
       null;
-    if (!entry && searchFn) {
-      const found = await searchFn(code);
-      const searchPassages = Array.isArray(found?.passages) ? found.passages : [];
-      const fromSearch = extractWorkbookHandles(searchPassages, []);
-      cacheAllTerminalEntries(fromSearch, rowCache);
-      const foundCorr = num ? (rowCache.get(`corr:${code}:m${num}`) ?? null) : null;
-      if (foundCorr) {
-        const corrVal = correctionValueOnLine(sentence.column, foundCorr.line);
-        if (corrVal !== null) {
-          const cellVal = Number(String(sentence.text ?? "").replace(/,/g, ""));
-          if (!Number.isFinite(cellVal) || Math.abs(cellVal - corrVal) >= 1e-6) {
-            return {
-              n: sentence.n,
-              verdict: "contradicted",
-              cites: [foundCorr.handle],
-              otherwise: [foundCorr.handle],
-              explanation: zh
-                ? `文档写的是：${foundCorr.line}`
-                : `The Document states: ${foundCorr.line}`,
-            };
-          }
-        }
-      }
-      entry = rowCache.get(code) ?? fromSearch.find((e) => e.line.includes(code) && isLedgerLine(e.line)) ?? null;
-      if (!entry && readPassageFn) {
-        const ledgerPassages = searchPassages.filter(
-          (p) => typeof p?.passageId === "string" && !/\.xlsx$/i.test(String(p.document ?? "")),
-        );
-        for (const p of ledgerPassages.slice(0, 3)) {
-          const read = await readPassageFn(p.passageId);
-          const fromRead = extractWorkbookHandles(read?.passages ?? [], []);
-          cacheAllTerminalEntries(fromRead, rowCache);
-          entry = rowCache.get(code) ?? fromRead.find((e) => e.line.includes(code) && isLedgerLine(e.line)) ?? null;
-          if (entry) break;
-        }
-      }
-    }
     if (entry) rowCache.set(code, entry);
   }
 

@@ -126,14 +126,28 @@ export interface ClaimCheckScope {
 /**
  * Each kind of what a result was judged with (`ClaimCheckBasis.judgedWith`), as a fingerprint.
  * "file": a file's line, its claim and what frames it there, a deck's slide or the headings it is
- * under (#3412). "framing": a Note's sentence, what frames it in the Note (#3986): the headings it
- * is under, the lines that lead into it, a table's caption, header row and its row and column.
- * "rows": a workbook's figure, its own row as given and the rows of its sheets without figures
- * that apply to it, as the agent that checked it said (`workbookReadBy`, #3986). A result that has
- * it keeps "file" too, which a reading that knows "rows" leaves aside, and a build before it reads
- * as before: every unit, note or heading row of the workbook.
+ * under (#3412). "framing": legacy combined Note framing (#3986), kept for results stored before
+ * #4873 and frozen in-app checks. "frame": a Note sentence's structural framing (#4873): its
+ * headings, list/table lead-ins, and table caption, header row, row and column. "opening": the
+ * Note's opening lines (before its first heading, and outer sections' opening lines, #4873),
+ * recorded only when the check tied results below them. "rows": a workbook's figure, its own row
+ * as given and the rows of its sheets without figures that apply to it, as the agent that checked
+ * it said (`workbookReadBy`, #3986). A result that has it keeps "file" too, which a reading that
+ * knows "rows" leaves aside, and a build before it reads as before: every unit, note or heading
+ * row of the workbook. "sum" is of what the rows above its totals add to (#2994). "table": what a
+ * table row of a file was given beside its claim, the column headings of a table that marks none and
+ * the row whole (`rowGivenWith`); it keeps "file" too. "footnote": a footnote's sentence, judged as
+ * one of its own; a check without it on a footnote's words is of the sentence around it (#4978).
  */
-export type JudgedWithKind = "file" | "framing" | "rows";
+export type JudgedWithKind =
+  | "file"
+  | "framing"
+  | "frame"
+  | "opening"
+  | "rows"
+  | "sum"
+  | "table"
+  | "footnote";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
 export type JudgedWith = Partial<Record<JudgedWithKind, string>>;
@@ -204,14 +218,16 @@ export interface ContradictionWatchRun {
 export type CheckMindMode = "all" | "changed" | "added";
 
 /**
- * A sentence's check that Documents added since could change (#993): one
- * found unsupported or not checked, and the Documents added to the scope it
- * used after it was made. Supported and contradicted checks already have
- * their evidence, and contradiction watch checks its own marks.
+ * A sentence's check that Documents added or changed since could change (#993): one found
+ * unsupported or not checked, by any in the scope it used, and one supported or contradicted by a
+ * Document added that shares the text of one it rests on. Contradiction watch checks its own marks.
  */
 export interface DocumentsAddedSince {
   checkId: string;
+  /** Those added to that scope since. */
   documentIds: string[];
+  /** Those there before that have a newer version since, with none of it read by the check. */
+  changed?: string[];
 }
 
 export interface CheckMindInput {
@@ -285,6 +301,11 @@ export interface MindCheckRun {
    * removed, while User edits in other Blocks stay under `#3840`.
    */
   uncheckedBlocks?: string[];
+  /**
+   * How much of a Note the check read (`CHECK_READS`); absent for one by an older release, which
+   * read less: a sentence it left may be one the User wrote long before (#5003).
+   */
+  reads?: number;
 }
 
 export interface TextStretch {

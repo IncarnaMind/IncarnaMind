@@ -4,6 +4,7 @@ import * as Y from "yjs";
 import type { NoteCitation } from "../../../../core/api";
 import type { NoteFooting } from "../../../../shared/claimChecks";
 import { createIncrementalReplyParser } from "../../../../shared/incrementalReplyBlocks";
+import { versionsNow } from "../../../../shared/readAlike";
 import { CitationView } from "../../editor/CitationView";
 import { ClaimMark } from "../../editor/ClaimCheckCard";
 import { checklistLabel } from "../../editor/checklistLabel";
@@ -258,13 +259,7 @@ export function Reply({
     [],
   );
 
-  const versions = useMemo(
-    () =>
-      documents === null
-        ? null
-        : new Map(documents.map((document) => [document.id, document.contentHash])),
-    [documents],
-  );
+  const versions = useMemo(() => (documents === null ? null : versionsNow(documents)), [documents]);
 
   useEffect(() => {
     if (editor.isDestroyed) return;

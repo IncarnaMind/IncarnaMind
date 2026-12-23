@@ -1,7 +1,7 @@
 import { figureScheduleChange } from "../../shared/figureSchedule";
 import { versionsWithLibrary } from "../../shared/libraryFacts";
 import { setCitationStyle } from "../../shared/mindCitationStyle";
-import { sameModel, setMindModel } from "../../shared/mindModel";
+import { mindModelOf, sameModel, setMindModel } from "../../shared/mindModel";
 import { mindScopeIn, setMindScope } from "../../shared/mindScope";
 import { DEFAULT_MIND_STYLE, sameStyle, writeMindStyle } from "../../shared/mindStyle";
 import { missingNumberWords } from "../../shared/missingNumbers";
@@ -20,6 +20,7 @@ export function setupEdits(ctx: Stage9) {
   const {
     changes,
     chat,
+    checkTargets,
     checkpoints,
     consent,
     content,
@@ -53,7 +54,12 @@ export function setupEdits(ctx: Stage9) {
     requireMind: (mindId) => {
       writableMind(mindId);
     },
-    defaultModel: () => settings.get().user.chatModel,
+    defaultModel: (mindId) =>
+      chat.modelInUse(
+        content.readSettings(mindId, (mindSettings) =>
+          mindSettings.doc ? mindModelOf(mindSettings.doc) : null,
+        ),
+      ),
     chat,
     consent,
     localOnly: () => embedding.localOnly(),
@@ -203,12 +209,14 @@ export function setupEdits(ctx: Stage9) {
     mayRecheckIn,
     walledFolderName,
     documentNames: () => documents.names(),
-    getMind: (id) => minds.get(id),
-    readMindScope: (id) => content.readSettings(id, mindScopeIn),
+    getMind: (id) => checkTargets.mind(id) ?? minds.get(id),
+    readMindScope: (id) =>
+      fileCheckIdOf(id) !== null ? null : content.readSettings(id, mindScopeIn),
     language: () => settings.get().language,
     personId: () => settings.get().user.personId,
-    peekBlocks: (id, fn) => content.peek(id, fn),
-    readBlocks: (id, fn) => content.read(id, fn),
+    peekBlocks: (id, fn) => checkTargets.peek(id, fn),
+    readBlocks: (id, fn) =>
+      fileCheckIdOf(id) !== null ? checkTargets.peek(id, fn) : content.read(id, fn),
     versionsFor,
     scheduleDocuments,
   });

@@ -30,6 +30,7 @@ describe("the agent strings in a sentence", () => {
           reason: "disk full",
           sent: 30,
           total: 132,
+          words: "The service is busy.",
         });
         expect(text).not.toContain("{");
         expect(text).not.toContain("Other agent");

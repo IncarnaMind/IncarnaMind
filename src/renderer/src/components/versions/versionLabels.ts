@@ -159,7 +159,10 @@ export function versionActorLabel(
           { count: formatNum(actor.citedCount) },
         );
       }
-      return t("versions.actor.disk.kept");
+      // A numbered version is an AI's file's, kept whole rather than as text (#5002).
+      return t(
+        version.number === null ? "versions.actor.disk.kept" : "versions.actor.disk.changed",
+      );
     case "web": {
       const base = actor.fetchedAgain
         ? t("versions.actor.web.fetchedAgain")
@@ -202,6 +205,7 @@ export function versionCheckBadge(
 ): { label: string; tone: "ok" | "warn" | "neutral" } | null {
   if (!check) return null;
   if (check.status === "checked") return { label: t("versions.check.checked"), tone: "ok" };
+  if (check.status === "partly") return { label: t("checks.head.partly"), tone: "neutral" };
   if (check.status === "issues") {
     return {
       label: t(check.count === 1 ? "versions.check.issues.one" : "versions.check.issues.other", {

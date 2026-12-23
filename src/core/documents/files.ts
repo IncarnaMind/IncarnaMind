@@ -6,8 +6,8 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { type BigIntStats, createReadStream, type Stats } from "node:fs";
-import { lstat, opendir, readdir, realpath, stat } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
+import { opendir, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import type { DocumentKind } from "../api";
 
@@ -35,8 +35,8 @@ export const DOCUMENT_EXTENSIONS: Readonly<Record<DocumentKind, readonly string[
 
 /**
  * Document formats IncarnaMind doesn't read yet, by extension: a file with one
- * is left out of a search, and says so (#740). Other kinds of file (programs,
- * mail, videos) aren't Documents, and aren't named.
+ * is left out of a search, and says so (#740), saved mail too (#5038). Other kinds
+ * of file (programs, videos) aren't Documents, and aren't named.
  */
 export const UNREAD_FORMATS: ReadonlySet<string> = new Set([
   ".doc",
@@ -61,6 +61,8 @@ export const UNREAD_FORMATS: ReadonlySet<string> = new Set([
   ".numbers",
   ".key",
   ".wpd",
+  ".eml",
+  ".msg",
 ]);
 
 const KINDS: ReadonlyMap<string, DocumentKind> = new Map(
@@ -134,9 +136,11 @@ export const isGone = (error: unknown): boolean => {
  *   in place of "Paper.pdf".
  * - Since then, iCloud Drive, Dropbox, Google Drive and OneDrive on macOS
  *   leave "dataless" files: the file's size is set, but no block of it is
- *   stored on disk (`stat` reports zero blocks). Only checked on macOS, where
- *   APFS reports blocks reliably; Windows reports none for every file, and
- *   Linux file systems mounted from the network often do too.
+ *   stored on disk (`stat` reports zero blocks). Only trusted on macOS, where
+ *   APFS reports blocks reliably; Linux file systems mounted from the network
+ *   often report none.
+ * - On Windows (OneDrive's Files On-Demand) so do they, but so does a small
+ *   file NTFS keeps in its own table, so the file's attributes decide.
  */
 export function iCloudStubTarget(name: string): string | null {
   const match = /^\.(.+)\.icloud$/.exec(name);
@@ -145,6 +149,24 @@ export function iCloudStubTarget(name: string): string | null {
 
 export const isDataless = (stats: Pick<Stats, "size" | "blocks">): boolean =>
   stats.size > 0 && stats.blocks === 0;
+
+/** How this computer's cloud placeholders are told. */
+export interface OnlineOnlyCheck {
+  /** Zero blocks is enough (macOS). */
+  detectDataless: boolean;
+  /** Asked of a file with zero blocks (Windows): see `LinkedFolderOptions.isCloudPlaceholder`. */
+  isCloudPlaceholder?: ((path: string, size: number) => Promise<boolean>) | undefined;
+}
+
+/** Whether the file at `path` is a cloud placeholder, told without reading it. */
+export async function isOnlineOnly(
+  check: OnlineOnlyCheck,
+  path: string,
+  stats: Pick<Stats, "size" | "blocks">,
+): Promise<boolean> {
+  if (!isDataless(stats)) return false;
+  return check.detectDataless || ((await check.isCloudPlaceholder?.(path, stats.size)) ?? false);
+}
 
 /** Names never indexed in a Linked folder, wherever they are. Hidden names (".git") are left out too. */
 const ALWAYS_IGNORED = new Set(["node_modules"]);
@@ -195,89 +217,8 @@ export interface FoundFile {
   mtimeMs: number;
   /** A cloud placeholder, not downloaded: never read unless the User asks. */
   onlineOnly: boolean;
-}
-
-export interface WalkOptions {
-  /** The Linked folder `start` is in: ignore rules apply to paths relative to it. */
-  root: string;
-  ignore: (relative: string) => boolean;
-  /** Absolute paths to leave out whole, never walked into (#3566). */
-  skip?: (path: string) => boolean;
-  /** Check for dataless placeholders (macOS). */
-  detectDataless: boolean;
-}
-
-/** What `walk` found: supported files, files of formats not read, and the folders it went through. */
-export interface WalkResult {
-  files: FoundFile[];
-  /** Files in a format IncarnaMind doesn't read (`UNREAD_FORMATS`): their absolute paths. */
-  unsupported: string[];
-  /** Absolute paths of the folders walked, `start` included if it is one. */
-  folders: string[];
-  /** Subfolders whose `readdir` failed for a reason other than being gone (e.g. `EACCES`) (#4407). */
-  unreadableDirs: { path: string; code: string }[];
-}
-
-/**
- * Lists the supported files at `start` and, if it is a folder, below it, at
- * any depth, from their metadata. Ignored names and symbolic links (which
- * could loop) are skipped; a folder that can't be listed is recorded in
- * `unreadableDirs` so callers never mark its Documents missing.
- * Rejects only if `start` itself can't be checked, or if `start` is `options.root` and can't be listed.
- */
-export async function walk(start: string, options: WalkOptions): Promise<WalkResult> {
-  const result: WalkResult = { files: [], unsupported: [], folders: [], unreadableDirs: [] };
-  const consider = async (path: string, stats?: Stats): Promise<void> => {
-    if (options.skip?.(path)) return;
-    const name = basename(path);
-    const stubTarget = iCloudStubTarget(name);
-    if (stubTarget) {
-      const target = join(dirname(path), stubTarget);
-      if (options.skip?.(target)) return;
-      const kind = kindOf(target);
-      if (!kind || options.ignore(relativePath(options.root, target))) return;
-      const info = stats ?? (await lstat(path));
-      if (!info.isFile()) return;
-      result.files.push({ path: target, kind, size: 0, mtimeMs: info.mtimeMs, onlineOnly: true });
-      return;
-    }
-    if (options.ignore(relativePath(options.root, path))) return;
-    const info = stats ?? (await lstat(path));
-    if (info.isDirectory()) {
-      result.folders.push(path);
-      let entries: string[];
-      try {
-        entries = await readdir(path);
-      } catch (error) {
-        if (path === options.root) throw error;
-        if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
-        return;
-      }
-      for (const entry of entries) {
-        try {
-          await consider(join(path, entry));
-        } catch {
-          // gone meanwhile, or can't be read: left out
-        }
-      }
-      return;
-    }
-    if (!info.isFile()) return;
-    const kind = kindOf(path);
-    if (!kind) {
-      if (UNREAD_FORMATS.has(extname(path).toLowerCase())) result.unsupported.push(path);
-      return;
-    }
-    result.files.push({
-      path,
-      kind,
-      size: info.size,
-      mtimeMs: info.mtimeMs,
-      onlineOnly: options.detectDataless && isDataless(info),
-    });
-  };
-  await consider(start, await lstat(start));
-  return result;
+  /** Relative POSIX path of the enclosing Obsidian vault root inside the Linked folder, or null (#576). */
+  vaultRoot?: string | null;
 }
 
 /** A file's size and modified time, or undefined if there is no file at the path. */
@@ -383,45 +324,4 @@ export async function openFile(
     throw error;
   }
   return { stream: Readable.toWeb(stream) as ReadableStream<Uint8Array>, size };
-}
-
-/** The pictures a Markdown file may show from beside it, by extension, with their media types. */
-const IMAGE_TYPES: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  avif: "image/avif",
-  bmp: "image/bmp",
-  svg: "image/svg+xml",
-};
-
-/** The largest picture shown beside a Markdown file, in bytes. */
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-
-/**
- * Opens a picture a Markdown file shows (`![…](figures/map.png)`): `path`, as
- * written in the file, from the file's own folder or below it, links
- * followed and still inside it. Only images; nothing above the folder.
- * Rejects if it isn't one.
- */
-export async function openImageBeside(
-  documentPath: string,
-  path: string,
-): Promise<{ stream: ReadableStream<Uint8Array>; size: number; type: string }> {
-  const parts = path.split(/[\\/]/);
-  if (path === "" || isAbsolute(path) || parts.includes("..")) {
-    throw new Error("Only a picture in the file's folder, or below it, is shown.");
-  }
-  const type = IMAGE_TYPES[extname(path).slice(1).toLowerCase()];
-  if (!type) throw new Error("Not a picture.");
-  const folder = await realpath(dirname(documentPath));
-  const target = await realpath(join(folder, ...parts));
-  if (target === folder || !isInside(folder, target)) {
-    throw new Error("Only a picture in the file's folder, or below it, is shown.");
-  }
-  const info = await stat(target);
-  if (!info.isFile() || info.size > MAX_IMAGE_BYTES) throw new Error("Not a picture to show.");
-  return { ...(await openFile(target)), type };
 }

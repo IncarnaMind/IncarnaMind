@@ -1,11 +1,12 @@
-import type { OwnAiFailure, OwnAiRunner } from "../adapters";
-import type { NoteTurnProblem, OwnAiCheckEnd, OwnAiCheckProblem } from "../api";
+import type { OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
+import type { NoteTurnProblem, OwnAiCheckEnd, OwnAiCheckProblem, OwnAiCheckSaid } from "../api";
 import type { CheckRefusalCause, RunCall } from "./askedChecks";
 
 export const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   "signed-out": "signed-out",
   "plan-limit": "plan-limit",
   billing: "billing",
+  "org-plan-off": "org-plan-off",
   timeout: "timeout",
   isolation: "isolation",
   "lost-conversation": "failed",
@@ -43,6 +44,19 @@ const UNNAMED: ReadonlySet<OwnAiFailure> = new Set<OwnAiFailure>(["service", "st
 export const lostConnection = (failure: OwnAiFailure, runner: OwnAiRunner | undefined) =>
   failure === "offline" || (UNNAMED.has(failure) && runner?.online?.() === false);
 
+/** What the program said of the problem its check ended with, for the User alone (#4995). */
+export const saidOf = (
+  end: Extract<OwnAiEnd, { kind: "failed" }> | null,
+  problem: OwnAiCheckProblem | null,
+): OwnAiCheckSaid =>
+  end === null || problem !== PROBLEM_OF[end.reason]
+    ? {}
+    : { ...(end.limit && { limit: end.limit }), ...(end.said && { said: end.said }) };
+
+/** The run's end as its trace keeps it: without the program's own sentence. */
+export const tracedEnd = (end: OwnAiEnd): OwnAiEnd =>
+  end.kind === "failed" ? { ...end, said: undefined } : end;
+
 /** Whether a call of a Note's Check brought marks back, or found nothing left to check. */
 export const checkCameBack = (call: RunCall): boolean =>
   call.outcome === "done" &&
@@ -55,6 +69,7 @@ export function toCheckProblem(problem: NoteTurnProblem | null | undefined): Own
     case "signed-out":
     case "plan-limit":
     case "billing":
+    case "org-plan-off":
     case "timeout":
     case "stalled":
     case "no-answer":
@@ -105,7 +120,7 @@ export function resolveOwnCheckOutcome(
   if ((state.landed || state.sharedStillHeld) && state.judgedAll) {
     return { outcome: "landed", problem: null, ...(state.unkept > 0 && { unkept: state.unkept }) };
   }
-  if (state.outOfTime) return { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked };
+  if (state.outOfTime) return { outcome: "failed", problem: "no-new-results", ...marked };
   if (state.failed) {
     const problem = state.offline ? "offline" : PROBLEM_OF[state.failed];
     return { outcome: "failed", problem, ...marked };

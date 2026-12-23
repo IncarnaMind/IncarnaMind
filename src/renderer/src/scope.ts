@@ -19,7 +19,7 @@ import {
   scopeIds,
 } from "../../shared/searchScope";
 import { buildFolderTree, flattenFolderTree, folderPath, folderWallOf } from "./folders";
-import { matchName, queryWords } from "./matcher";
+import { matchItem, queryWords } from "./matcher";
 import {
   isListedDocument,
   noteOf,
@@ -94,6 +94,7 @@ export interface ScopeChoice {
   kind: ChoiceKind;
   id: string;
   name: string;
+  aliases?: readonly string[];
   /** A Folder's parent Folders' names, outermost first: where it is. Empty otherwise. */
   path: string[];
   /** A folder on disk, shown with the link mark. */
@@ -264,6 +265,7 @@ function everything(library: ScopeLibrary): ScopeChoice[] {
               kind: "document",
               id: document.id,
               name,
+              aliases: document.aliases,
               path: [],
               documentKind: document.kind,
               ...(!isListedDocument(document) && { meeting: true }),
@@ -292,20 +294,17 @@ export function scopeChoices(
   const all = everything(library).filter((choice) => !chosen.has(`${choice.kind}:${choice.id}`));
   return CHOICE_KINDS.flatMap((kind) => {
     const ofKind = all.filter((choice) => choice.kind === kind);
-    const matching =
-      words.length === 0
-        ? ofKind
-        : ofKind
-            .flatMap((choice, index) => {
-              const match = matchName(words, choice.name);
-              return match && !match.typo ? [{ choice, index, match }] : [];
-            })
-            .sort(
-              (a, b) =>
-                Number(b.match.atWordStart) - Number(a.match.atWordStart) || a.index - b.index,
-            )
-            .map(({ choice }) => choice);
-    return matching.slice(0, MAX_CHOICES_PER_KIND);
+    if (words.length === 0) return ofKind.slice(0, MAX_CHOICES_PER_KIND);
+    return ofKind
+      .flatMap((choice, index) => {
+        const match = matchItem(words, choice);
+        return match && !match.typo ? [{ choice, index, match }] : [];
+      })
+      .sort(
+        (a, b) => Number(b.match.atWordStart) - Number(a.match.atWordStart) || a.index - b.index,
+      )
+      .slice(0, MAX_CHOICES_PER_KIND)
+      .map(({ choice }) => choice);
   });
 }
 

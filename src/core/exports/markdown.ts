@@ -11,13 +11,13 @@
  * who made it and when: "{--by cheque--}{>>Deleted by Priya Nair, 2 Oct 2026<<}" (#734).
  */
 import { createHash } from "node:crypto";
+import { sharedMarkOf } from "../../shared/footnoteNumbers";
 import type { TableAlign } from "../../shared/markdownTables";
 import { escapeMarkdownText } from "../../shared/markdownText";
 import { noteLabel } from "../../shared/wordNotes";
 import { CHART_FENCE } from "../agents/visuals";
 import {
   type Block,
-  type Footnote,
   type HeadingEntry,
   headingEntries,
   type Image,
@@ -26,10 +26,23 @@ import {
   tableLayout,
 } from "../mindText";
 import { tabHeading } from "../noteTabs";
+import { readRaised } from "../raisedDigits";
 import { changedContent, changeEnding, changeSpans } from "../shownChanges";
+import { markRun } from "./citations";
 import type { ExportLabels } from "./labels";
+import { createMarkdownFootnotes, type MarkdownFootnotes } from "./markdownFootnotes";
+import {
+  codeSpan,
+  delimiter,
+  escapeLineStart,
+  type MarkdownBlockRange,
+  type MarkdownHeadingEntry,
+  notCriticMarkup,
+  renderTopBlocksWithRanges,
+} from "./markdownRanges";
 import { chartCaptionMarkdown, citationSource, destination, runsMarkdown } from "./markdownSources";
 
+export type { MarkdownBlockRange, MarkdownHeadingEntry };
 export type MarkdownLabels = ExportLabels;
 
 interface Context {
@@ -38,13 +51,9 @@ interface Context {
   /** Inside the text of a footnote the User wrote. */
   note?: boolean;
   inList?: boolean;
+  /** Inside a Block a waiting change adds or removes: its Citations stand for themselves (#107). */
+  pending?: boolean;
 }
-
-/**
- * A footnote as written at the end: a Citation's source, or the text of the User's own, or a
- * citation style's note (#289), already Markdown.
- */
-type Written = { kind: "citation"; footnote: Footnote } | { kind: "note"; text: string };
 
 /** A picture written beside a Markdown export, which the text links by `name`. */
 export interface MarkdownPicture {
@@ -53,10 +62,13 @@ export interface MarkdownPicture {
   data: Uint8Array;
 }
 
-/** A Markdown export: its text, and the pictures written beside it. */
+/** A Markdown export: its text, the pictures written beside it, and the footnotes it holds. */
 export interface MarkdownExport {
   text: string;
   pictures: MarkdownPicture[];
+  footnotes: number;
+  blockRanges?: ReadonlyMap<string, MarkdownBlockRange>;
+  headings?: readonly MarkdownHeadingEntry[];
 }
 
 export interface MarkdownOptions {
@@ -77,6 +89,8 @@ export interface MarkdownOptions {
    * not what it cites (#335).
    */
   citations?: false;
+  /** Record 1-based inclusive line ranges for top-level Blocks carrying `blockId` (#4854). */
+  blockRanges?: boolean;
 }
 
 export function renderMarkdown(
@@ -85,23 +99,11 @@ export function renderMarkdown(
   labels: MarkdownLabels,
   options: MarkdownOptions = {},
 ): MarkdownExport {
-  const footnotes: Written[] = [];
-  const sourceNumbers = options.agent ? new Map<string, number>() : null;
+  const footnotes = createMarkdownFootnotes(blocks, labels, options.agent === true);
   const pictures: MarkdownPicture[] = [];
   const writer = new MarkdownWriter(
     labels,
-    (footnote) => {
-      if (sourceNumbers && footnote.kind === "citation") {
-        const source = citationSource(footnote.footnote, labels, false);
-        const existing = sourceNumbers.get(source);
-        if (existing !== undefined) return existing;
-        footnotes.push({ kind: "note", text: source });
-        sourceNumbers.set(source, footnotes.length);
-        return footnotes.length;
-      }
-      footnotes.push(footnote);
-      return footnotes.length;
-    },
+    footnotes,
     headingEntries(blocks),
     options.agent
       ? (image) => (image.src ? { src: image.src } : null)
@@ -112,28 +114,24 @@ export function renderMarkdown(
     options.agent === true,
   );
   const parts: string[] = [];
-  if (title) parts.push(`# ${escapeMarkdownText(title, false)}`);
-  const body = writer.blocks(blocks, { table: false });
+  const titlePart = title ? `# ${escapeMarkdownText(title, false)}` : null;
+  if (titlePart !== null) parts.push(titlePart);
+  const ranged = options.blockRanges
+    ? renderTopBlocksWithRanges(blocks, (each) => writer.renderTopBlock(each), titlePart)
+    : null;
+  const body = ranged ? ranged.body : writer.blocks(blocks, { table: false });
   if (body) parts.push(body);
   if (writer.endnotes.length > 0) {
     parts.push(`# ${escapeMarkdownText(labels.endnotes, false)}`);
     for (const { label, text } of writer.endnotes) parts.push(`<sup>${label}</sup> ${text}`);
   }
-  if (footnotes.length > 0) {
-    parts.push(
-      footnotes
-        .map((footnote, index) => {
-          // A line break in a footnote's text goes on, indented, under its first line.
-          const text =
-            footnote.kind === "note"
-              ? footnote.text.replace(/\n/g, "\n    ")
-              : citationSource(footnote.footnote, labels);
-          return `[^${index + 1}]: ${text}`;
-        })
-        .join("\n"),
-    );
-  }
-  return { text: `${parts.join("\n\n")}\n`, pictures };
+  if (footnotes.count() > 0) parts.push(footnotes.render());
+  return {
+    text: `${parts.join("\n\n")}\n`,
+    pictures,
+    footnotes: footnotes.count(),
+    ...(ranged && { blockRanges: ranged.blockRanges, headings: ranged.headings }),
+  };
 }
 
 /**
@@ -248,8 +246,7 @@ class MarkdownWriter {
 
   constructor(
     private readonly labels: MarkdownLabels,
-    /** Numbers a footnote: 1, 2, 3… in the order they are written. */
-    private readonly number: (footnote: Written) => number,
+    private readonly footnotes: MarkdownFootnotes,
     private readonly headings: readonly HeadingEntry[] = [],
     /** Where a picture goes; null when the text reads the alt text instead. */
     private readonly picture:
@@ -261,6 +258,10 @@ class MarkdownWriter {
     private readonly agent = false,
   ) {}
 
+  renderTopBlock(block: Block): string {
+    return this.block(block, { table: false });
+  }
+
   blocks(blocks: readonly Block[], context: Context): string {
     return blocks
       .map((block) => this.block(block, context))
@@ -269,20 +270,24 @@ class MarkdownWriter {
   }
 
   private block(block: Block, context: Context): string {
+    const inner =
+      block.inserted !== undefined || block.deleted !== undefined
+        ? { ...context, pending: true }
+        : context;
     switch (block.kind) {
       case "paragraph":
-        return this.inline(changedContent(block), context)
+        return this.inline(changedContent(block), inner)
           .split("\n")
           .map(escapeLineStart)
           .join("\n");
       case "heading": {
-        const text = this.inline(changedContent(block), context).replace(/\\\n/g, " ");
+        const text = this.inline(changedContent(block), inner).replace(/\\\n/g, " ");
         return text ? `${"#".repeat(block.level)} ${text}` : "";
       }
       case "tab":
-        return this.block(tabHeading(block.title), context);
+        return this.block(tabHeading(block.title), inner);
       case "question": {
-        const text = this.inline(changedContent(block), context);
+        const text = this.inline(changedContent(block), inner);
         return `**${this.labels.question}**${text ? ` ${text}` : ""}`;
       }
       case "code":
@@ -290,18 +295,18 @@ class MarkdownWriter {
       case "math":
         return `$$\n${block.latex}\n$$`;
       case "list":
-        return this.list(block, context);
+        return this.list(block, inner);
       case "quote":
-        return this.blocks(block.content, context)
+        return this.blocks(block.content, inner)
           .split("\n")
           .map((line) => (line ? `> ${line}` : ">"))
           .join("\n");
       case "rule":
         return "---";
       case "table":
-        return this.table(block.rows);
+        return inner.table ? this.tableInCell(block.rows, inner) : this.table(block.rows, inner);
       case "chart":
-        return this.chart(block);
+        return this.chart(block, inner);
       case "image":
         return this.image(block.image, context, true);
       case "toc": {
@@ -371,17 +376,17 @@ class MarkdownWriter {
       .join("\n");
   }
 
-  private chart(block: Extract<Block, { kind: "chart" }>): string {
+  private chart(block: Extract<Block, { kind: "chart" }>, context: Context): string {
     if (this.agent) {
       const { kind, title } = block.chart;
       const fence = codeFence(CHART_FENCE, JSON.stringify({ kind, title }));
       if (block.ofTable) return fence;
-      return [this.table(block.table), fence, this.chartSources(block)]
+      return [this.table(block.table, context), fence, this.chartSources(block)]
         .filter((part) => part !== "")
         .join("\n\n");
     }
     const parts = [`*${escapeMarkdownText(this.labels.chart(block.chart.title), false)}*`];
-    const table = this.table(block.table);
+    const table = this.table(block.table, context);
     if (table) parts.push(table);
     const sources = this.chartSources(block);
     if (sources) parts.push(sources);
@@ -433,7 +438,7 @@ class MarkdownWriter {
    * and each column is aligned as its first row's cell is. A cell over
    * several columns or rows fills the first; the rest are left empty.
    */
-  private table(rows: Extract<Block, { kind: "table" }>["rows"]): string {
+  private table(rows: Extract<Block, { kind: "table" }>["rows"], { pending }: Context): string {
     const layout = tableLayout(rows);
     const { columns } = layout;
     const align: TableAlign[] = [];
@@ -443,7 +448,7 @@ class MarkdownWriter {
         if (index === 0) align.push(cell?.align ?? null);
         cells.push(
           cell && !continued
-            ? this.blocks(cell.content, { table: true }).replace(/\n+/g, "<br>")
+            ? this.blocks(cell.content, { table: true, pending }).replace(/\n+/g, "<br>")
             : "",
         );
         for (let more = 1; more < (cell?.colspan ?? 1); more++) {
@@ -458,6 +463,14 @@ class MarkdownWriter {
     const delimiters = Array.from({ length: columns }, (_, column) => delimiter(align[column]));
     lines.splice(1, 0, `|${delimiters.map((each) => ` ${each} |`).join("")}`);
     return lines.join("\n");
+  }
+
+  /** A table in a table's cell, which Markdown has no table for: a line a row. */
+  private tableInCell(rows: Extract<Block, { kind: "table" }>["rows"], context: Context): string {
+    const lines = rows.map((row) =>
+      row.map((cell) => this.blocks(cell.content, context).replace(/\n+/g, " ")).filter(Boolean),
+    );
+    return lines.flatMap((cells) => cells.join(" \\| ") || []).join("\n");
   }
 
   /** Inline content, someone's changes in it as CriticMarkup with who made each and when. */
@@ -496,13 +509,22 @@ class MarkdownWriter {
       open = open.slice(0, from);
     };
 
-    for (const item of content) {
+    for (const [index, item] of content.entries()) {
       if (item.kind === "break") {
         closeFrom(0);
         out += context.table ? "<br>" : "\\\n";
         continue;
       }
       if (item.kind !== "text") {
+        // In a run of Citations side by side, the first of a note's markers stands for all (#3654).
+        if (
+          !this.agent &&
+          item.kind === "citation" &&
+          !context.note &&
+          sharedMarkOf(content, index, markRun(context.pending === true)) !== null
+        ) {
+          continue;
+        }
         // A Citation in a footnote's text, or an inline agent token, sits apart from the word before.
         if (
           item.kind === "citation" &&
@@ -527,7 +549,9 @@ class MarkdownWriter {
         for (const mark of toOpen) out += openingDelimiter(mark);
         open = [...open, ...toOpen];
       }
-      out += item.marks.code ? codeSpan(text, context) : escapeMarkdownText(text, context.table);
+      out += item.marks.code
+        ? codeSpan(text, context.table)
+        : escapeMarkdownText(readRaised(text, item.marks.vertical), context.table);
     }
     closeFrom(0);
     return out;
@@ -542,14 +566,14 @@ class MarkdownWriter {
       case "citation": {
         if (!this.citations) return "";
         if (context.note) return citationSource(item.footnote, this.labels);
-        const n = this.number({ kind: "citation", footnote: item.footnote });
+        const n = this.footnotes.citation(item, context.pending === true);
         return this.agent && item.footnote.agentCite
           ? `${item.footnote.agentCite}[^${n}]`
           : `[^${n}]`;
       }
       case "footnote": {
         const text = this.inline(item.content, { table: false, note: true });
-        if (!item.endnote) return `[^${this.number({ kind: "note", text })}]`;
+        if (!item.endnote) return `[^${this.footnotes.note({ kind: "note", text })}]`;
         const label = escapeMarkdownText(noteLabel(this.endnotes.length + 1, item.endnote), false);
         this.endnotes.push({ label, text });
         return `<sup>${label}</sup>`;
@@ -560,10 +584,14 @@ class MarkdownWriter {
       case "pageBreak":
         return "";
       case "cite": {
-        // A style's note is a footnote of its own; in the text, or in a footnote's text, its words.
+        // A style's note is a footnote of its own; verbatim repeats share one number (#1381).
         if (item.note && !context.note) {
           const marker = item.unverified ? ` ${this.labels.unverified}` : "";
-          return `[^${this.number({ kind: "note", text: runsMarkdown(item.runs, false) + marker })}]`;
+          const checked = (item.checked ?? [])
+            .map((line) => `\n${escapeLineStart(escapeMarkdownText(line))}`)
+            .join("");
+          const text = runsMarkdown(item.runs, false) + marker + checked;
+          return `[^${this.footnotes.styledCite(item, text, context.pending === true)}]`;
         }
         const text = runsMarkdown(item.runs, context.table);
         return item.unverified
@@ -571,20 +599,6 @@ class MarkdownWriter {
           : text;
       }
     }
-  }
-}
-
-/** A column's cell in a table's delimiter row, which says how the column is aligned. */
-function delimiter(align: TableAlign | undefined): string {
-  switch (align) {
-    case "left":
-      return ":---";
-    case "center":
-      return ":---:";
-    case "right":
-      return "---:";
-    default:
-      return "---";
   }
 }
 
@@ -623,33 +637,4 @@ function openingDelimiter(mark: OpenMark): string {
 
 function closingDelimiter(mark: OpenMark): string {
   return mark.kind === "link" ? `](${destination(mark.href)})` : openingDelimiter(mark);
-}
-
-/** Text with CriticMarkup's delimiters escaped, so only the writer opens or closes a change or its note. */
-const notCriticMarkup = (text: string) =>
-  text.replace(/\{(?=\+\+|--|>>|~~|==)/g, "\\{").replace(/(\+\+|--|<<|~~|==)\}/g, "$1\\}");
-
-function codeSpan(text: string, context: Context): string {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(longest + 1);
-  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
-  const code = context.table ? text.replace(/\|/g, "\\|") : text;
-  return `${fence}${pad}${code}${pad}${fence}`;
-}
-
-/**
- * Escapes what would start a heading, a quote, a list or a thematic break at
- * the start of a line of a paragraph.
- */
-function escapeLineStart(line: string): string {
-  const indent = /^ {0,3}/.exec(line)?.[0] ?? "";
-  const rest = line.slice(indent.length);
-  // "#" headings, ">" quotes, "-" and "+" list items.
-  if (/^(#{1,6}|[+-])([ \t]|$)/.test(rest) || rest.startsWith(">")) return `${indent}\\${rest}`;
-  // A line of "-" or "=" under a paragraph's text makes it a heading, or a thematic break.
-  if (/^(-+|=+)[ \t]*$/.test(rest)) return `${indent}\\${rest}`;
-  // "1." and "1)" ordered list items.
-  const ordered = /^(\d{1,9})[.)]([ \t]|$)/.exec(rest);
-  if (ordered?.[1]) return `${indent}${ordered[1]}\\${rest.slice(ordered[1].length)}`;
-  return line;
 }

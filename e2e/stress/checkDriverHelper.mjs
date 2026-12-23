@@ -1,7 +1,7 @@
 // Sealed Check handler (--restricted) for e2e/stress/noteOwnAiDriver.mjs (#4256).
 // Drives IncarnaMind's real MCP server (check_mind_yourself, search, report_check) with
 // deterministic judgment matching the repo's scripted check rules, plus optional scenario
-// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth).
+// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth, wrongTotals).
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -200,6 +200,11 @@ function bestMatchFor(sentenceText, entries) {
   return best;
 }
 
+/** The rule for a sentence: its own words first, for a cell whose word is also in another's sentence. */
+const ruleFor = (truth, text) =>
+  truth.find((r) => r.match === text) ??
+  truth.find((r) => text.includes(r.match) || r.match.includes(text));
+
 function judgeWithEntries(
   sentence,
   entries,
@@ -217,9 +222,9 @@ function judgeWithEntries(
     const verdict = rule.verdict;
     let cite = existingCites[0] ?? null;
     if (!cite && rule.sourceQuote) {
-      const hit = entries.find(
-        (e) => e.line.includes(rule.sourceQuote) || rule.sourceQuote.includes(e.line),
-      );
+      const hit =
+        entries.find((e) => e.line.includes(rule.sourceQuote)) ??
+        entries.find((e) => rule.sourceQuote.includes(e.line));
       cite = hit?.handle ?? null;
     }
     if (!cite && (verdict === "supported" || verdict === "contradicted")) {
@@ -418,12 +423,29 @@ function judgeWithEntries(
 
 /** Handles sealed `--restricted` Check turns (Note, File, Canvas, Reply) via real MCP tools. */
 export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish }) {
+  const mindId =
+    prompt.match(/mindId:\s*([^\s)]+)/i)?.[1] ??
+    prompt.match(/mindId["':\s]+([^\s"`.,;)]+)/i)?.[1] ??
+    "";
   const readCfg = () => {
-    const fromFile = scenarioDir ? readJsonOr(join(scenarioDir, "check.json"), null) : null;
-    return fromFile ?? scenario ?? {};
+    if (!scenarioDir) return scenario ?? {};
+    const own = join(scenarioDir, `check.${mindId.replace(/[^\w-]/g, "_")}.json`);
+    return readJsonOr(own, null) ?? readJsonOr(join(scenarioDir, "check.json"), scenario ?? {});
   };
 
   const cfg0 = readCfg();
+  // As Claude Code 2.1.348 told plans an organization switched off (#4995).
+  if (cfg0.mode === "org-plan-off") {
+    const text =
+      "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access";
+    say({
+      type: "assistant",
+      error: "oauth_org_not_allowed",
+      message: { content: [{ type: "text", text }] },
+    });
+    finish(text, true);
+    return;
+  }
   if (cfg0.mode === "signed-out") {
     say({
       type: "assistant",
@@ -446,14 +468,6 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     while (readCfg().mode === "wait") await sleep(80);
   }
 
-  let mindId =
-    prompt.match(/mindId:\s*([^\s)]+)/i)?.[1] ??
-    prompt.match(/mindId["':\s]+([^\s"`.,;)]+)/i)?.[1] ??
-    "";
-  if (!mindId) {
-    const listed = await callTool("list_minds", {});
-    mindId = listed?.minds?.[0]?.id ?? "";
-  }
   if (!mindId) {
     finish("No Note found to check.");
     return;
@@ -509,7 +523,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     if (cfg.logFile) {
       appendFileSync(
         cfg.logFile,
-        `${JSON.stringify({ round, count: sentences.length, texts: sentences.map((s) => s.text) })}\n`,
+        `${JSON.stringify({ mindId, round, count: sentences.length, texts: sentences.map((s) => s.text) })}\n`,
       );
     }
     if (cfg.readyFile) {
@@ -520,6 +534,19 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     }
     if (cfg.holdFile) {
       while (existsSync(cfg.holdFile)) await sleep(60);
+    }
+    if (typeof cfg.limitAfter === "number" && round >= cfg.limitAfter) {
+      say({
+        type: "rate_limit_event",
+        rate_limit_info: {
+          status: "rejected",
+          rate_limit_type: "five_hour",
+          ...(cfg.resetsAt && { resetsAt: Date.parse(cfg.resetsAt) / 1000 }),
+        },
+      });
+      say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 });
+      finish("You've hit your limit · resets 2am", true);
+      return;
     }
     if (typeof cfg.batchDelayMs === "number" && cfg.batchDelayMs > 0) {
       await sleep(cfg.batchDelayMs);
@@ -543,7 +570,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       const text = String(sentence.text ?? "");
       const frameText =
         typeof sentence.frame === "number" ? String(framesById.get(sentence.frame) ?? "") : "";
-      const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+      const rule = ruleFor(truth, text);
       const includeReplacedInCites = sentences.length > 1;
       let entries = linesWithHandles(batch.passages, sentence.passages);
       if (rule) {
@@ -554,16 +581,19 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
             : []),
         ];
         for (const quote of neededQuotes) {
-          if (entries.some((e) => e.line.includes(quote) || quote.includes(e.line))) continue;
+          if (entries.some((e) => e.line.includes(quote))) continue;
           const searched = await callTool("search", {
             query: String(quote).slice(0, 120),
             cited: true,
           });
-          const foundEntries = linesWithHandles(searched?.passages ?? [], []);
-          if (foundEntries.length > 0) entries = [...entries, ...foundEntries];
+          const found = (searched?.passages ?? []).map((each) => ({
+            ...each,
+            ref: each.passageId,
+          }));
+          entries = [...entries, ...linesWithHandles(found, [])];
         }
       }
-      let result = judgeWithEntries(
+      const result = judgeWithEntries(
         sentence,
         entries,
         rule,
@@ -572,7 +602,8 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         includeReplacedInCites,
       );
 
-      // If batch passages didn't match, try one real MCP search (cited: true) for the sentence.
+      // Searches before saying "not found", as a model does, and keeps that answer: judging the
+      // results by shared words would find a source for claims the specs need unfound.
       if (
         !rule &&
         result.verdict === "not found" &&
@@ -584,22 +615,14 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
           : frameText
             ? `${frameText} ${text}`.slice(0, 120)
             : text.slice(0, 120);
-        const searched = await callTool("search", { query, cited: true });
-        const foundEntries = linesWithHandles(searched?.passages ?? [], []);
-        if (foundEntries.length > 0) {
-          entries = [...entries, ...foundEntries];
-          result = judgeWithEntries(
-            sentence,
-            entries,
-            rule,
-            forceJudge,
-            frameText,
-            includeReplacedInCites,
-          );
-        }
+        await callTool("search", { query, cited: true });
       }
       const { missingQuery: _missingQuery, ...reportResult } = result;
-      results.push(reportResult);
+      const gaps = (sentence.sums ?? []).filter((gap) => cfg.wrongTotals?.includes(gap.total));
+      results.push({
+        ...reportResult,
+        ...(gaps.length > 0 && { doesntAddUp: gaps.map((gap) => gap.id) }),
+      });
     }
 
     // "all" names every Block it is asked about; "entries" only those that read as a cited work,
@@ -661,7 +684,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         for (const n of reported.unconfirmed) {
           const sent = sentences.find((s) => s.n === n);
           const text = String(sent?.text ?? "");
-          const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+          const rule = ruleFor(truth, text);
           const verdict = rule?.retryVerdict ?? "not found";
           retries.push({
             n,

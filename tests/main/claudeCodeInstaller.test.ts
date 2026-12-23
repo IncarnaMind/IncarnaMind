@@ -81,6 +81,17 @@ describe("createClaudeCodeInstaller host adapter (#3638)", () => {
         binaryPath: join(home, ".local", "bin", "claude"),
       });
       expect(fetchedUrls).toHaveLength(1);
+
+      // An update runs the same installer over the copy it put there (#5055).
+      expect(await installer.updatable?.()).toBe(false);
+      await mkdir(join(home, ".local", "share", "claude", "versions"), { recursive: true });
+      expect(await installer.updatable?.()).toBe(true);
+      const updated = await installer.install({
+        signal: new AbortController().signal,
+        update: true,
+      });
+      expect(updated.kind).toBe("installed");
+      expect(fetchedUrls).toHaveLength(2);
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -122,6 +133,9 @@ describe("createClaudeCodeInstaller host adapter (#3638)", () => {
       await writeFile(localClaude, "#!/bin/sh\necho local\n", "utf8");
       await chmod(localClaude, 0o755);
       expect(await installer.findBinary()).toBe(brewClaude);
+      // Homebrew's copy is the one that runs, so Anthropic's installer has nothing to update.
+      await mkdir(join(home, ".local", "share", "claude"), { recursive: true });
+      expect(await installer.updatable?.()).toBe(false);
       expect(
         await resolveCommandOnPath("claude", {
           environment: async () => ({ PATH: `${brewBin}:/usr/bin:/bin` }),

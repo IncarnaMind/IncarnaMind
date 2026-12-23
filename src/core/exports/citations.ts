@@ -6,11 +6,15 @@
  */
 import { isWorkbookTextFigure } from "../../shared/calculatedFigures";
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
-import { citedLocation, footnoteSubjectKey } from "../../shared/citations";
+import { footnoteSubjectKey } from "../../shared/citations";
 import type { MarkRun } from "../../shared/footnoteNumbers";
-import { translate } from "../../shared/i18n";
-import type { Translate } from "../../shared/locations";
-import { type SourceContext, sourceEntry, sourceKeyOf, sourcesOf } from "../../shared/sources";
+import {
+  type SourceContext,
+  sourceEntry,
+  sourceKeyOf,
+  sourceParts,
+  sourcesOf,
+} from "../../shared/sources";
 import type { CitationFormatRequest, CitedWork, FormattedCitations, StyledRun } from "../api";
 import { type Block, type Inline, NO_MARKS, type Pendings, trimTrailingSpace } from "../mindText";
 import { formatChartsApart } from "./chartClusters";
@@ -223,13 +227,14 @@ export async function styleCitations(
         unverified: cluster.citations.some((citation) => citation.footnote.unverified),
         // A note style says who checked a source in its note, any other under its reference.
         ...(note && checked.length > 0 && { checked }),
+        // A source named only by its Folder has no Citation to bring back, so its whole note stays text (#109).
+        ...(note &&
+          cluster.citations.every((c) => c.citation) && {
+            citations: cluster.citations.flatMap((c) => (c.citation ? [c.citation] : [])),
+          }),
         of: cluster.citations
-          .map((citation) =>
-            [
-              citation.work.documentId ?? "",
-              citation.work.contentHash ?? "",
-              citation.footnote.source,
-            ].join("\n"),
+          .map(
+            (c) => `${c.work.documentId ?? ""}\n${c.work.contentHash ?? ""}\n${c.footnote.source}`,
           )
           .join("\n"),
         ...(failed.length > 0 && { failed }),
@@ -272,14 +277,15 @@ export function withFigureNotes(blocks: readonly Block[], figures: FigureWriting
   );
 }
 
-/** Replaces walled workbook text figures with their withheld Folder label in exports that skip `withFigureNotes` (#4059). */
+/** Replaces walled workbook text figures (or all walled figures when `allFigures` is set) with their withheld Folder label (#4059, #4915). */
 export function withholdWalledTextFigures(
   blocks: readonly Block[],
   writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
+  allFigures = false,
 ): Block[] {
   if (!writing.gate || writing.gate.seesAllDocuments || !writing.withheldLabel) return [...blocks];
   const rewriteInline = (inline: Inline): Inline => {
-    if (inline.kind === "figure" && isWorkbookTextFigure(inline.figure)) {
+    if (inline.kind === "figure" && (allFigures || isWorkbookTextFigure(inline.figure))) {
       const withheld = figureWithheldText(inline, writing);
       if (withheld !== null) {
         return {
@@ -291,10 +297,9 @@ export function withholdWalledTextFigures(
         };
       }
     }
-    if (inline.kind === "footnote") {
-      return { ...inline, content: inline.content.map(rewriteInline) };
-    }
-    return inline;
+    return inline.kind === "footnote"
+      ? { ...inline, content: inline.content.map(rewriteInline) }
+      : inline;
   };
   return mapInlines(blocks, (content) => content.map(rewriteInline));
 }
@@ -400,20 +405,14 @@ export function listCitations(
     return out;
   });
 
-  const t: Translate = (key, params) => translate(context.language, key, params);
   const checkedAt = new Map<string, Set<string>>();
-  for (const citation of cited) {
-    if (!citation.footnote.checked) continue;
-    const key = sourceKeyOf(citation.work, context);
-    checkedAt.set(key, new Set([...(checkedAt.get(key) ?? []), ...citation.footnote.checked]));
-  }
   const unverifiedAt = new Map<string, Set<string>>();
-  for (const citation of cited) {
-    if (!citation.footnote.unverified) continue;
-    const key = sourceKeyOf(citation.work, context);
-    const places = unverifiedAt.get(key) ?? new Set<string>();
-    places.add(citedLocation(citation.work, t, context.documents) ?? "");
-    unverifiedAt.set(key, places);
+  const add = (at: Map<string, Set<string>>, key: string, added: readonly string[]) =>
+    at.set(key, new Set([...(at.get(key) ?? []), ...added]));
+  for (const { footnote, work } of cited) {
+    const key = sourceKeyOf(work, context);
+    if (footnote.checked) add(checkedAt, key, footnote.checked);
+    if (footnote.unverified) add(unverifiedAt, key, [sourceParts(work, context).location ?? ""]);
   }
   return [
     ...styled,

@@ -21,6 +21,7 @@ export function setupPrivacyTraffic(ctx: Stage18) {
     consent,
     copilot,
     copilotProfiles,
+    embedding,
     events,
     late,
     lifetime,
@@ -179,6 +180,8 @@ export function setupPrivacyTraffic(ctx: Stage18) {
     );
     if (lifetime.signal.aborted) return;
     if (newest()) events.emit("dataFlows.changed", flows);
+    // The model a switch leaves behind can be kept only while its service is allowed.
+    if (embedding.isSwitching()) late.embeddingChanged();
     await readinessChanged();
   };
   bind({ dataFlowsChanged });

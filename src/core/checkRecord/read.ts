@@ -5,19 +5,19 @@
  * marks and Citations and the Documents as they are now don't hold is left
  * empty, never guessed.
  */
+
 import * as Y from "yjs";
-import { tableShownIn } from "../../shared/analysisTables";
+import { doesntAddUp, sumComment } from "../../shared/checkedSums";
 import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
+import { readClaimChange } from "../../shared/claimChange";
 import {
-  type ClaimCheckShown,
   checkedSentence,
   checkJudges,
   inheritJudgeIdentity,
   isUserLibraryCheck,
   type SentenceResult,
   sentenceResultOf,
-  workedOutOf,
 } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
 import {
@@ -29,8 +29,9 @@ import {
   partVerdictWord,
   sentencePartRows,
   sentenceReasonText,
-  unsupportedReasonText,
 } from "../../shared/claimReason";
+import { withoutTitles } from "../../shared/deckTitles";
+import { emptyHealth } from "../../shared/emptyHealth";
 import { keptBinding } from "../../shared/figureRuns";
 import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
@@ -38,18 +39,10 @@ import { versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
 import { isSkippedLine, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
-import {
-  type CheckRow,
-  checkRowOf,
-  checkRows,
-  countSentence,
-  countTable,
-  emptyHealth,
-} from "../../shared/noteHealth";
-import { readOpinionSentences, resolveOpinions } from "../../shared/opinions";
-import { workingAddsUp } from "../../shared/plainFigures";
+import { type CheckRow, checkRowOf } from "../../shared/noteHealth";
+import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
-import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
+import { comparableSentence, INLINE_NODE, sentenceSpans, wordsAt } from "../../shared/sentences";
 import {
   citationSignOffBasis,
   signOffNow,
@@ -57,11 +50,11 @@ import {
   signOffShown,
   signOffsOf,
 } from "../../shared/signOffs";
-import { textOriginOf } from "../../shared/textOrigins";
 import { verificationOf } from "../../shared/verification";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
 import { inValueCell } from "../answers/checks/figureOccurrences";
+import { rowCoveredFor, rowKeyOf } from "../answers/checks/rowResults";
 import {
   checkedSentences,
   citationSentences,
@@ -77,16 +70,15 @@ import {
 import { createTableCache, tableClaim } from "../answers/checks/verifyTables";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
-  ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
   type CitationAttributes,
   type CitationCheck,
+  type ClaimChange,
   type ClaimCheckAttributes,
   type ClaimCheckFailure,
   type ClaimCheckPart,
   type ClaimCheckScope,
-  GENERATED_MARK,
   type KeptCitationText,
   QUESTION_BLOCK,
   type RecordCiteResult,
@@ -97,11 +89,13 @@ import type { CheckRecordDocument } from "../documents/sideTables";
 import { noteFooting } from "../figureSchedule";
 import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
-import { layout } from "../proposals/write";
 import { skippedIn } from "../referenceChecks/list";
+import { asRecorded, foundAgainst } from "./keptSentences";
 import { markReadSet } from "./markReadSet";
 import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
 import { gateReplacedQuotes } from "./replacedWall";
+import { shownWorkedOut, soleSentenceSays } from "./says";
+import { createPlaceCounter, type UnlistedPlaces, unlistedCounts } from "./unlistedPlaces";
 import {
   candidatesOfPart,
   canShowPassage,
@@ -117,8 +111,9 @@ import {
   soleCandidates,
   visibleQuoteFallback,
   type WallGate,
-  withheldDocumentLabel,
 } from "./wallGate";
+import { withheldDocumentLabel } from "./withheldLabel";
+import { blockIdOf, blockOrigin, holdsAiText } from "./writtenBy";
 
 export type TextOrigin = "user" | "ai" | "other";
 
@@ -131,6 +126,8 @@ export interface RecordDocument {
   size: number | null;
   /** The SHA-256 of the file's bytes, in hex. */
   sha256: string | null;
+  /** The file's version now, where it reads the same as the one checked, which the result stands on too. */
+  sha256Now?: string;
   location: string | null;
   quote: string | null;
 }
@@ -172,12 +169,20 @@ export interface SentencePartItem {
 export type SentenceItem = RecordItemFields & {
   kind: "sentence";
   result: SentenceResult;
-  /** The check's specific head verdict word when the card names one ("overstated", "partly-supported", or "units-may-differ"). */
+  /** The check's specific head verdict word when the card names one ("overstated", "partly-supported", "units-may-differ" or "doesnt-add-up"). */
   verdictWord?: HeadVerdictWord;
+  /** That its total doesn't add up, and how (#2994): said by its own table, not by a Document. */
+  gap?: string;
+  /** The User kept the sentence as it is against this result (`RecordSources.listKept`). */
+  kept?: true;
   /** Why no verdict shows, for a sentence that is Not checked. */
   reason: ClaimCheckFailure | null;
   /** The row of the Note's check card that counts it (#3453), by the rule its page counts by; null when none does. */
   row: CheckRow | null;
+  /** The Block it stands in; null when that has no id. */
+  blockId?: string | null;
+  /** What its check says to write instead; none where any Document it rests on is kept from the reader. */
+  change?: ClaimChange;
   /** The Passage the check judged it on, as the mark keeps it; null when none backs it. */
   judgedOn: Partial<CitationAttributes> | null;
   /** Further Passages the check rested on beyond `evidence`, each gated by reach and walling. */
@@ -252,6 +257,8 @@ export interface RecordSources {
   language: Language;
   documents: readonly CheckRecordDocument[];
   kept: readonly KeptCitationText[];
+  /** Lists a sentence the User kept against what its check found, as their own export does (#4956). */
+  listKept?: boolean;
   folderId: string | null;
   /** The Mind's own title (`TITLE_FRAMES`). */
   title: string;
@@ -272,11 +279,6 @@ export interface RecordSources {
   gate?: WallGate;
 }
 
-interface Run {
-  insert: unknown;
-  attributes?: Record<string, unknown>;
-}
-
 const passageKey = (citation: Partial<CitationAttributes>): string =>
   JSON.stringify([
     citation.documentId ?? null,
@@ -288,8 +290,8 @@ const passageKey = (citation: Partial<CitationAttributes>): string =>
     citation.quote ?? null,
   ]);
 
-const withheldDocument = (folder: string, t: RecordSources["t"]): RecordDocument => ({
-  name: withheldDocumentLabel(folder, t),
+const withheldDocument = (t: RecordSources["t"]): RecordDocument => ({
+  name: withheldDocumentLabel(t),
   file: null,
   deleted: false,
   size: null,
@@ -312,7 +314,6 @@ function resolvePassages(
   hasWalled: boolean;
   hasOutsideReach: boolean;
   hasGoneUnderWall: boolean;
-  walledFolders: Set<string>;
 } {
   if (staleForReach) {
     return {
@@ -323,12 +324,11 @@ function resolvePassages(
       hasWalled: false,
       hasOutsideReach: false,
       hasGoneUnderWall: false,
-      walledFolders: new Set(),
     };
   }
   const seen = new Set<string>();
   const kept: PassageCandidate[] = [];
-  const walledFolders = new Set<string>();
+  let hasWalled = false;
   let hasOutsideReach = false;
   let hasGoneUnderWall = false;
   let candidatesBlocked = false;
@@ -344,7 +344,7 @@ function resolvePassages(
       !outcome.hasIdentity
     ) {
       if (outcome.walledFolder !== null) {
-        walledFolders.add(outcome.walledFolder.trim());
+        hasWalled = true;
         candidatesBlocked = true;
       }
       if (outcome.outsideReach) {
@@ -361,15 +361,11 @@ function resolvePassages(
   }
   for (const ref of extraRefs) {
     const outcome = gate.checkId(ref.id, ref.contentHash);
-    if (outcome.walledFolder !== null) walledFolders.add(outcome.walledFolder.trim());
+    if (outcome.walledFolder !== null) hasWalled = true;
     if (outcome.outsideReach) hasOutsideReach = true;
     if (outcome.goneUnderWall) hasGoneUnderWall = true;
   }
-  const hasWalled = walledFolders.size > 0;
-  const withheldDocs =
-    sources.reach == null
-      ? [...walledFolders].map((folder) => withheldDocument(folder, sources.t))
-      : [];
+  const withheldDocs = sources.reach == null && hasWalled ? [withheldDocument(sources.t)] : [];
   const [first, ...rest] = kept;
   if (!first) {
     return {
@@ -380,7 +376,6 @@ function resolvePassages(
       hasWalled,
       hasOutsideReach,
       hasGoneUnderWall,
-      walledFolders,
     };
   }
   const toRecord = ({ citation, wholePassage }: PassageCandidate): RecordDocument => ({
@@ -395,7 +390,6 @@ function resolvePassages(
     hasWalled,
     hasOutsideReach,
     hasGoneUnderWall,
-    walledFolders,
   };
 }
 
@@ -410,22 +404,6 @@ function partCheckOf(
   const { providerId = null, modelId = null, agent } = inheritJudgeIdentity(part, check);
   const at = part.checkedAt ?? (check.checkedAt === "" ? null : check.checkedAt);
   return { model: model(providerId, modelId, agent), at };
-}
-
-/**
- * A Part's working line is shown in the record only when its arithmetic adds up over the quotes
- * of the Passages the record shows for that Part; otherwise it is withheld so figures from an
- * unstored walled Passage cannot enter the record (#3973).
- */
-function shownWorkedOut(
-  part: ClaimCheckPart,
-  evidence: RecordDocument | null,
-  moreEvidence: readonly RecordDocument[],
-): string | null {
-  const worked = workedOutOf(part);
-  if (worked === null) return null;
-  const quotes = [evidence, ...moreEvidence].flatMap((doc) => (doc?.quote ? [doc.quote] : []));
-  return workingAddsUp(worked, quotes) === true ? worked : null;
 }
 
 function buildPartItem(
@@ -500,63 +478,6 @@ function buildPartItem(
   };
 }
 
-function soleSentenceSays(
-  check: ClaimCheckAttributes,
-  shown: ClaimCheckShown,
-  result: SentenceResult,
-  solePart: ClaimCheckPart | null,
-  hasStoredPassages: boolean,
-  evidence: RecordDocument | null,
-  moreEvidence: readonly RecordDocument[],
-  sources: Pick<RecordSources, "t" | "language">,
-  gate: WallGate,
-  hasReplaced: boolean,
-): string | null {
-  if (shown.state === "not-checked") {
-    const gatedCheck =
-      shown.reason === "outside-scope"
-        ? {
-            ...check,
-            detail: gateOutsideScopeDetail(
-              shown.reason,
-              check.detail,
-              check.detailDocumentId,
-              gate,
-            ),
-          }
-        : check;
-    return sentenceReasonText(sources.t, sources.language, shown, gatedCheck);
-  }
-  if (result === "supported") return hasReplaced ? check.says : null;
-  if (result === "contradicted") {
-    return (
-      check.says ??
-      (solePart
-        ? (partReasonText(sources.t, sources.language, solePart) ??
-          shownWorkedOut(solePart, evidence, moreEvidence))
-        : null)
-    );
-  }
-  if (result === "unsupported" || result === "notFound" || result === "ownView") {
-    const fromPart =
-      solePart && solePart.verdict === "unsupported"
-        ? partReasonText(sources.t, sources.language, solePart)
-        : null;
-    return (
-      fromPart ??
-      unsupportedReasonText(
-        sources.t,
-        sources.language,
-        check.unsupported,
-        result === "ownView",
-        hasStoredPassages,
-      ) ??
-      check.says
-    );
-  }
-  return check.says;
-}
-
 /**
  * A sentence as the record lists it: the record is a file that leaves the app, so an outside
  * agent's brackets read as written (#352).
@@ -570,31 +491,6 @@ function topOf(fragment: Y.XmlFragment, element: Y.XmlElement): Y.XmlElement {
   return top.parent === fragment ? top : element;
 }
 
-const idOf = (element: Y.XmlElement): string | null => {
-  const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-  return typeof id === "string" && id !== "" ? id : null;
-};
-
-function blockOrigin(fragment: Y.XmlFragment, top: Y.XmlElement): TextOrigin | null {
-  const id = idOf(top);
-  if (fragment.doc && id !== null && textOriginOf(fragment.doc, id) !== null) return "other";
-  return top.nodeName === ANSWER_BLOCK ? "ai" : null;
-}
-
-function holdsAiText(element: Y.XmlElement, from: number, to: number): boolean {
-  for (const { node, start } of layout(element)) {
-    if (!(node instanceof Y.XmlText)) continue;
-    let offset = start;
-    const runs: Run[] = node.toDelta();
-    for (const run of runs) {
-      const length = typeof run.insert === "string" ? run.insert.length : 1;
-      if (run.attributes?.[GENERATED_MARK] && offset < to && offset + length > from) return true;
-      offset += length;
-    }
-  }
-  return false;
-}
-
 export function readRecord(sources: RecordSources): {
   sentences: SentenceItem[];
   citations: CitationItem[];
@@ -603,6 +499,7 @@ export function readRecord(sources: RecordSources): {
   requests: string[];
   /** How many unmarked claims and Analysis table columns not recalculated the page counts as not checked (#3460). */
   notChecked: number;
+  unlisted: UnlistedPlaces;
 } {
   const { fragment, documents, folderId, model } = sources;
   const gate = sources.gate ?? createWallGate(sources);
@@ -621,32 +518,56 @@ export function readRecord(sources: RecordSources): {
   const sentences: SentenceItem[] = [];
   const recordCites: RecordCiteItem[] = [];
   const requests: string[] = [];
+  const uncounted = emptyHealth();
+  const count = createPlaceCounter(uncounted, gate, sources.reach ?? null);
+  let place = 0;
+  const readNow = (citations: readonly Partial<CitationAttributes>[]) =>
+    citations.map((attributes, pos) => ({
+      attributes,
+      pos,
+      check: citationState(attributes, documents, sources.kept).check,
+    }));
   const checked = checkedSentences(fragment);
   for (const {
     element,
     from,
     to,
     sentence,
+    said,
     cited,
     citations,
-    place,
+    place: citedAt,
     noteText,
     ...marked
   } of checked) {
-    const check = withPageConfirmed(marked.check);
-    requests.push(check.request);
-    const shown = reading.ofMarked(
-      {
-        sentence,
-        citations,
-        place,
-        ...(noteText !== undefined && { noteText }),
-      },
-      check,
+    const at = {
+      sentence,
+      said,
+      citations,
+      place: citedAt,
+      ...(noteText !== undefined && { noteText }),
+    };
+    const { check, shown, kept } = asRecorded(
+      withPageConfirmed(marked.check),
+      (each) => reading.ofMarked(at, each),
+      sources.listKept,
     );
+    requests.push(check.request);
     const result = sentenceResultOf(shown, check, cited.length);
-    if (!result) continue;
     const chart = element.nodeName === CHART_NODE ? ({ kind: "chart" } as const) : {};
+    if (!result || (kept && !foundAgainst(check, result))) {
+      if (kept || shown.state === "kept")
+        count.sentence({
+          from: place++,
+          text: sentence,
+          ...chart,
+          claim: null,
+          citations: readNow(citations),
+          inTable: false,
+          state: { kind: "kept" },
+        });
+      continue;
+    }
     const origin =
       blockOrigin(fragment, topOf(fragment, element)) ??
       (holdsAiText(element, from, to) ? "ai" : "user");
@@ -668,11 +589,7 @@ export function readRecord(sources: RecordSources): {
       text: sentence,
       ...chart,
       claim: { shown, check, ...chart },
-      citations: citations.map((attributes, pos) => ({
-        attributes,
-        pos,
-        check: citationState(attributes, documents, sources.kept).check,
-      })),
+      citations: readNow(citations),
       inTable: false,
       state: checkedSentence({ text: sentence, check: shown, skipped: false, kept: false }),
     });
@@ -683,7 +600,8 @@ export function readRecord(sources: RecordSources): {
       staleForReach || staleResult
         ? undefined
         : (headUnsupportedWord(shown, check, cited.length) ?? undefined);
-    const partRows = staleForReach || staleResult ? null : sentencePartRows(check);
+    const asSaid = check.text === sentence ? { ...check, text: said } : check;
+    const partRows = staleForReach || staleResult ? null : sentencePartRows(asSaid);
     const fixedNoReading = shown.state === "not-checked" && NO_READING_REASONS.has(shown.reason);
     const markWall = evaluateSentenceMarkWall(fragment.doc, check, gate, fixedNoReading);
     const { solePart, unproven, checkLevelExtraRefs, markExtraRefs } = markWall;
@@ -708,23 +626,21 @@ export function readRecord(sources: RecordSources): {
         gate,
         staleForReach,
       );
-      const allWalled = staleForReach ? new Set<string>() : markWall.walledFolders;
       hasWalled = hasWalled || resolved.hasWalled;
       hasOutsideReach = hasOutsideReach || resolved.hasOutsideReach;
       hasGoneUnderWall = hasGoneUnderWall || resolved.hasGoneUnderWall;
       evidence = resolved.evidence;
       judgedOn = resolved.judgedOn;
       moreEvidence = [...resolved.moreEvidence];
-      if (sources.reach == null && !staleForReach && allWalled.size > 0) {
-        const extra = [...allWalled]
-          .filter((folder) => !resolved.walledFolders.has(folder))
-          .map((folder) => withheldDocument(folder, sources.t));
-        if (evidence === null && extra.length > 0) {
-          evidence = extra[0] ?? null;
-          moreEvidence.push(...extra.slice(1));
-        } else {
-          moreEvidence.push(...extra);
-        }
+      if (
+        sources.reach == null &&
+        !staleForReach &&
+        !resolved.hasWalled &&
+        markWall.walledFolders.size > 0
+      ) {
+        const extra = withheldDocument(sources.t);
+        if (evidence === null) evidence = extra;
+        else moreEvidence.push(extra);
       }
       says =
         staleForReach || hasWalled || hasOutsideReach || hasGoneUnderWall || unproven
@@ -753,7 +669,7 @@ export function readRecord(sources: RecordSources): {
         buildPartItem(
           part,
           label,
-          check,
+          asSaid,
           sources,
           gate,
           staleForReach,
@@ -846,26 +762,28 @@ export function readRecord(sources: RecordSources): {
     if (walledReason && sources.reach != null) {
       says = sources.t("agents.check.reasonKeptInside");
     }
+    const gap =
+      verdictWord === "doesnt-add-up" || (result === "contradicted" && doesntAddUp(check));
     if (shown.state === "not-checked" && shown.reason === "no-text" && evidence)
       evidence = { ...evidence, quote: null };
+    const isWithheld = hasWalled || hasOutsideReach || hasGoneUnderWall || unproven;
     const canShowToCite =
       !staleForReach && toCite !== null && canShowPassage(toCite.passage, gate, staleForReach);
     const toCiteOutcome = toCite !== null ? gate.checkCitation(toCite.passage) : null;
     const toCiteWalled =
-      hasWalled ||
-      hasOutsideReach ||
-      hasGoneUnderWall ||
-      unproven ||
+      isWithheld ||
       (toCiteOutcome !== null &&
         (toCiteOutcome.walledFolder !== null ||
           toCiteOutcome.outsideReach ||
           toCiteOutcome.goneUnderWall));
     const readSet = markReadSet(fragment.doc, check, documents, fixedNoReading);
+    const change = row === "look" && !isWithheld ? readClaimChange(check.change) : null;
     sentences.push({
       kind: "sentence",
-      text: recordSentence(sentence),
+      text: recordSentence(said),
       result,
       ...(verdictWord && { verdictWord }),
+      ...(kept && { kept: true as const }),
       reason: shown.state === "not-checked" ? shown.reason : null,
       scope: check.scope,
       ...(isUserLibraryCheck(check) && { userLibrary: true as const }),
@@ -873,6 +791,8 @@ export function readRecord(sources: RecordSources): {
       ...(readSet.documentIds.length > 0 && { readDocumentIds: readSet.documentIds }),
       ...(readSet.unknown && { readSetUnknown: true as const }),
       row,
+      blockId: blockIdOf(element),
+      ...(change && { change }),
       toCite: canShowToCite
         ? {
             says: toCiteWalled ? null : toCite.part.says,
@@ -882,6 +802,7 @@ export function readRecord(sources: RecordSources): {
         : null,
       origin,
       says,
+      ...(gap && { gap: sumComment(sources.t, check) }),
       evidence,
       ...(moreEvidence.length > 0 && { moreEvidence }),
       ...(replacedDocs.length > 0 && { replaced: replacedDocs }),
@@ -908,7 +829,7 @@ export function readRecord(sources: RecordSources): {
       } = gateRecordCite(cite, gate, documents);
       recordCites.push({
         kind: "record-cite",
-        sentence: recordSentence(sentence),
+        sentence: recordSentence(said),
         raw: cite.raw,
         from: cite.from ?? null,
         to: cite.to ?? null,
@@ -916,7 +837,7 @@ export function readRecord(sources: RecordSources): {
         origin,
         evidence: citeWithheld
           ? citeWalled !== null && sources.reach == null
-            ? withheldDocument(citeWalled, sources.t)
+            ? withheldDocument(sources.t)
             : null
           : recordCiteDocumentOf(cite, sources),
         covered: citeWithheld ? null : (cite.covered ?? null),
@@ -953,47 +874,46 @@ export function readRecord(sources: RecordSources): {
         : skipped.has(sentenceKey(workbookClaim))
       : isSkippedLine(skipped, sentence.blockId, sentenceKey(sentence.text)) &&
         (workbookCells !== undefined || !inValueCell(sentence.figures))) ||
-    opinions.some(
-      (each) =>
-        each.blockId === sentence.blockId &&
-        each.text === sentence.text &&
-        each.occurrence === sentence.occurrence,
-    );
-  const uncounted = emptyHealth();
-  let place = 0;
+    isOpinion(opinions, sentence);
+  const inCheckedRow = rowCoveredFor(fragment, skipped, reading);
   for (const sentence of every) {
     if (
       checked.some(
         (mark) =>
           mark.element === sentence.element && mark.from < sentence.to && mark.to > sentence.from,
-      )
+      ) ||
+      inCheckedRow(sentence.element)
     )
       continue;
-    const cellClaim = workbookCells ? tableClaim(sentence, workbookCells, tableCache) : null;
-    if (cellClaim === "not-a-claim") continue;
-    const workbookClaim = cellClaim?.claim;
+    const tableRow = verification ? tableClaim(sentence, workbookCells, tableCache) : null;
+    if (tableRow === "not-a-claim") continue;
+    if (
+      tableRow &&
+      !workbookCells &&
+      (skipped.has(rowKeyOf(sentence.element) ?? "") ||
+        isSkippedLine(skipped, sentence.blockId, sentenceKey(tableRow.claim)))
+    )
+      continue;
+    const workbookClaim = workbookCells && tableRow?.claim;
     const isWorkbookCell = perCellWorkbook && workbookClaim !== undefined;
     const chart = sentence.element.nodeName === CHART_NODE;
     const parent = sentence.element.parent;
     const inCell = parent instanceof Y.XmlElement && parent.nodeName === "tableCell";
-    countSentence(uncounted, {
+    count.sentence({
       from: place++,
       text: sentence.text,
       ...(chart && { kind: "chart" as const }),
       claim: null,
-      citations: sentence.citations.map((attributes, pos) => ({
-        attributes,
-        pos,
-        check: citationState(attributes, documents, sources.kept).check,
-      })),
+      citations: readNow(sentence.citations),
       inTable: false,
+      heading: sentence.element.nodeName === "heading",
       state: checkedSentence({
         text: isWorkbookCell ? workbookClaim : sentence.text,
         hasFigures: chart || (sentence.figures?.length ?? 0) > 0 || isWorkbookCell,
         check: null,
         skipped: leftOut(sentence, workbookClaim),
         kept: false,
-        allLines: verification !== null && !inCell,
+        allLines: verification !== null && !(workbookCells && inCell),
       }),
     });
   }
@@ -1002,22 +922,12 @@ export function readRecord(sources: RecordSources): {
       if (!(block instanceof Y.XmlElement) || isProposed(block) || block.nodeName !== "table")
         continue;
       if (!keptBinding(doc, block.getAttribute(ANALYSIS_TABLE_ATTRIBUTE))) continue;
-      countTable(
-        uncounted,
-        place++,
-        tableShownIn(
-          doc,
-          nodeOf(block),
-          "en",
-          versions,
-          sources.keptInside ? gate.keptInside : null,
-        ),
-      );
+      count.table(place++, doc, nodeOf(block), versions);
     }
   }
-  const notChecked = checkRows(uncounted)
-    .filter(({ row }) => row === "toCheck" || row === "cantCheck")
-    .reduce((sum, { places }) => sum + places.length, 0);
+  const { notChecked, unlisted } = unlistedCounts(
+    withoutTitles(uncounted, verification, checked.length),
+  );
 
   const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
   const idOf = new Map<Footnote, string>();
@@ -1040,17 +950,23 @@ export function readRecord(sources: RecordSources): {
     id: string | undefined,
     attributes: Partial<CitationAttributes> | undefined,
   ): SignOffNow | null => {
-    const sentence = id === undefined ? undefined : signedOff.get(id)?.sentence;
+    const sentences = id === undefined ? undefined : signedOff.get(id)?.sentences;
     const mark =
       id === undefined ? null : signOffOn(marks, { kind: "citation", id }, sources.personId);
-    if (!mark || !attributes || sentence === undefined) return null;
+    if (!mark || !attributes || !sentences) return null;
     const cited = {
       documentId: attributes.documentId ?? null,
       contentHash: attributes.contentHash ?? null,
       quote: attributes.quote ?? null,
+      location: attributes.location ?? null,
     };
     return signOffNow(
-      signOffShown(mark, citationSignOffBasis(sentence, cited), [cited], versions),
+      signOffShown(
+        mark,
+        sentences.map((sentence) => citationSignOffBasis(sentence, cited)),
+        [cited],
+        versions,
+      ),
       sources.personId,
     );
   };
@@ -1090,7 +1006,7 @@ export function readRecord(sources: RecordSources): {
       signOff: signOffNow({ state: "checked", record: mark }, sources.personId),
     });
   }
-  return { sentences, citations, recordCites, requests, notChecked };
+  return { sentences, citations, recordCites, requests, notChecked, unlisted };
 }
 
 function citationRecordFields(
@@ -1103,7 +1019,7 @@ function citationRecordFields(
     return {
       evidence:
         gated.own.walledFolder !== null && sources.reach == null
-          ? withheldDocument(gated.own.walledFolder, sources.t)
+          ? withheldDocument(sources.t)
           : null,
       says: null,
     };
@@ -1157,7 +1073,7 @@ function citationsIn(
     const { says, evidence } = citationRecordFields(attributes, sources, gate);
     return {
       kind: "citation",
-      text: comparableSentence(plain.slice(span.from, span.to)),
+      text: comparableSentence(wordsAt(plain, span)),
       result: citationState(attributes, sources.documents, sources.kept).check,
       origin: origin ?? (aiAt.slice(span.from, span.to).some(Boolean) ? "ai" : "user"),
       says,

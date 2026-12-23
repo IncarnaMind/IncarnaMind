@@ -13,7 +13,8 @@ import { citeTag } from "../citations";
 import { allDocumentsOfGrant } from "../conversationFilesSession";
 import { fitCheckTaskPassages } from "../fitWorkbookPassages";
 import { RULES_GIVEN } from "../ownCheck";
-import { resolveCitedForTask } from "../preloadCheckPassages";
+import { PassageStatements } from "../passageStatements";
+import { attachPreloadOfferPassages, resolveCitedForTask } from "../preloadCheckPassages";
 import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
 import type { SheetFramingPlan } from "../sheetParts";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "../workbookRowPassages";
@@ -24,6 +25,17 @@ import type { AgentCheckTask, DrawnPart } from "./checkTypes";
 import type { createCitationCore } from "./citationCore";
 import type { AdmittedPairing } from "./noteTypes";
 import type { createAccessScope } from "./scope";
+
+/** What the runs that share a check have read, so each Passage is split once for all of them (#4232). */
+const statementsByShare = new WeakMap<object, PassageStatements<WindowedPassage>>();
+
+function statementsOfRun(grant: AccessStage3["grant"]): PassageStatements<WindowedPassage> {
+  const share = grant?.kind === "check" ? grant.share : undefined;
+  const statements =
+    (share && statementsByShare.get(share)) ?? new PassageStatements<WindowedPassage>();
+  if (share) statementsByShare.set(share, statements);
+  return statements;
+}
 
 export function createCheckSheets(
   base: AccessStage3,
@@ -39,6 +51,7 @@ export function createCheckSheets(
     deps,
     formatPassageWindow,
     grant,
+    locationOf,
     pairingId,
     refs,
     resultFits,
@@ -59,13 +72,14 @@ export function createCheckSheets(
       return citation?.check === "found" ? citeTag(mint(pairing, citation).token) : null;
     },
   });
+  const statements = statementsOfRun(grant);
   /**
    * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
    * quote and the best a search of the Note's Documents finds for their words, and the [cite:…]
    * of each quote it cites, with the Passage that shows it. Refused when the agent no longer
    * reaches the Note once the searches end.
    */
-  const withPassages = async (
+  const passagesFor = async (
     mindId: string,
     task: CheckTask,
   ): Promise<WorkbookSentencePassages[]> => {
@@ -77,6 +91,9 @@ export function createCheckSheets(
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
       windowFor: batchWindowFor(),
+      locationOf,
+      passagesOf: (documentId) => deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
+      statements,
       refreshScope: () => {
         const pairing = deps.admit(pairingId);
         noteToCheck(pairing, mindId);
@@ -91,6 +108,26 @@ export function createCheckSheets(
         };
       },
     });
+  };
+  const searching = (mindId: string, task: CheckTask) =>
+    deps.searching?.(mindId, task.task, new Set(task.drawn?.documentIds));
+  const withPassages = async (mindId: string, task: CheckTask) => {
+    const given = searching(mindId, task);
+    const found = await passagesFor(mindId, task);
+    given?.();
+    return found;
+  };
+  /** An offered page with its Passages; null when it goes without them, as they don't fit or load. */
+  const offerPassages = async (
+    mindId: string,
+    task: CheckTask,
+    params: Omit<Parameters<typeof attachPreloadOfferPassages>[0], "loadEntries">,
+  ) => {
+    const given = searching(mindId, task);
+    const loadEntries = () => passagesFor(mindId, task);
+    const offer = await attachPreloadOfferPassages({ ...params, loadEntries });
+    if (offer) given?.();
+    return offer;
   };
   const fitted: typeof fitCheckTaskPassages = (
     found,
@@ -212,6 +249,7 @@ export function createCheckSheets(
   return {
     citedResolverFor,
     withPassages,
+    offerPassages,
     fitted,
     shareOf,
     omittedSheetLines,

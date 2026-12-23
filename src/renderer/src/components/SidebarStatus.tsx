@@ -32,9 +32,10 @@ import {
 import { failedEverySource, useDownloadSources } from "./DownloadSources";
 import { CloseLineIcon } from "./icons";
 import { useMeetingsLeftApartDetails } from "./MeetingsLeftApart";
-import { embeddingProviderLabel, testErrorKey } from "./providers/shared";
+import { embeddingProviderLabel, embeddingRebuildTooltip, testErrorKey } from "./providers/shared";
 import { useSkippedFilesDetails } from "./SkippedFilesLine";
 import { rowActionButtonClass } from "./sidebarRows";
+import { usePlacedOnResize } from "./usePlacedOnResize";
 import { useTip } from "./useTip";
 
 const statusActionClass =
@@ -332,6 +333,7 @@ function MoreStatuses({ others }: { others: Status[] }) {
   const t = useT();
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const label = t("status.more.label", { count: others.length });
 
@@ -345,6 +347,10 @@ function MoreStatuses({ others }: { others: Status[] }) {
     list.style.width = `${anchor.width}px`;
     list.style.bottom = `${window.innerHeight - anchor.top + GAP_PX}px`;
   };
+  usePlacedOnResize(open, () => {
+    if (!button.current?.checkVisibility()) list.current?.hidePopover();
+    else if (list.current) place(list.current);
+  });
 
   return (
     <>
@@ -363,6 +369,7 @@ function MoreStatuses({ others }: { others: Status[] }) {
         </span>
       </button>
       <div
+        ref={list}
         id={id}
         popover="auto"
         role="dialog"
@@ -377,7 +384,7 @@ function MoreStatuses({ others }: { others: Status[] }) {
           } else exitToward(list, button.current);
           setOpen(event.newState === "open");
         }}
-        className="inset-auto m-0 rounded-lg border-0 bg-sheet p-1 font-normal shadow-popover [&>*+*]:border-t [&>*+*]:border-rule"
+        className="inset-auto m-0 rounded-lg border-0 bg-sheet p-1 font-normal shadow-popover [&>:where(:not(:first-child))]:border-t [&>:where(:not(:first-child))]:border-rule"
       >
         {/* Only while open, so a closed list adds nothing for screen readers to announce. */}
         {open && others.map((status) => <StatusRow key={status.testId} status={status} />)}
@@ -748,22 +755,12 @@ function useStatuses(): Status[] {
 
   const rebuild = embedding?.rebuild;
   if (rebuild) {
-    const title = t("embeddingProviders.rebuild.title", {
-      done: rebuild.done,
-      total: rebuild.total,
-    });
-    const reason =
-      rebuild.reason === "local-mode"
-        ? `${t("embeddingProviders.rebuild.localMode")}\n`
-        : rebuild.reason === "key-removed"
-          ? `${t("embeddingProviders.rebuild.keyRemoved")}\n`
-          : "";
     statuses.push({
       testId: "embedding-rebuild-notice",
       tone: "progress",
       short: t("status.rebuilding"),
       figure: `${rebuild.done}/${rebuild.total}`,
-      full: `${reason}${title}\n${t("embeddingProviders.rebuild.note")}`,
+      full: embeddingRebuildTooltip(rebuild, t),
     });
   }
 

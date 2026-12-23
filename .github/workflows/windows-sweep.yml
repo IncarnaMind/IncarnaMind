@@ -1,0 +1,40 @@
+name: Windows sweep
+
+# Every smoke spec once on Windows, before a release (docs/agents/checks.md). Nightly runs only a
+# small set there: the whole suite is about 8 hours of tests on one machine.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-sweep-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Split the specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      batches: ${{ steps.plan.outputs.batches }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        run: node scripts/smoke-shard.mjs batches 20 >> "$GITHUB_OUTPUT"
+
+  specs:
+    name: Batch ${{ matrix.batch.number }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      # The plan has 20 jobs at once for everyone: this leaves most of them to pull requests.
+      max-parallel: 6
+      matrix:
+        batch: ${{ fromJSON(needs.plan.outputs.batches) }}
+    uses: ./.github/workflows/specs.yml
+    with:
+      os: windows
+      batch: -sweep-${{ matrix.batch.number }}
+      specs: ${{ matrix.batch.specs }}

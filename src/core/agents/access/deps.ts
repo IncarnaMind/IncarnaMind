@@ -2,6 +2,7 @@ import type * as Y from "yjs";
 import type { LiveDocument } from "../../../shared/citations";
 import type { MessageKey, MessageParams } from "../../../shared/i18n/types";
 import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../../adapters";
+import type { CheckToStart } from "../../answers/checks/checkedFileNow";
 import type { OmittedChosenDocuments } from "../../answers/checks/chosenScopeReach";
 import type {
   CheckDraw,
@@ -13,7 +14,8 @@ import type {
   SheetDeliveryStore,
 } from "../../answers/checks/judgedOutside";
 import type { MindCheckUsage, OutsideCheck } from "../../answers/checks/mindCheck";
-import type { ReferenceQuestionsApi } from "../../answers/checks/referenceQuestions";
+import type { OnlyCheckApi } from "../../answers/checks/onlyScope";
+import type { DirectRefs, ReferenceQuestionsApi } from "../../answers/checks/referenceQuestions";
 import type { AnswerDocuments } from "../../answers/citations";
 import type { Citing } from "../../answers/citing";
 import type {
@@ -33,7 +35,6 @@ import type {
   RecordAiUseInput,
   SearchScope,
 } from "../../api";
-import type { CheckRecord } from "../../checkRecord";
 import type { CitedPlace } from "../../citedPages";
 import type { CitationSource } from "../../documents";
 import type { SearchPage, WindowedPassage } from "../../documents/search";
@@ -50,18 +51,22 @@ import type { CanvasToolDeps } from "../canvases";
 import type { AgentCitations } from "../citations";
 import type { FileCiting } from "../citedFiles";
 import type { HandedFileToolDeps } from "../handedFiles";
+import type { OwnChangesAccess } from "../ownChanges";
 import type { PassageCiteRegistry } from "../passageCites";
 import type { InPartsDeps } from "../reportFileQuoteResolver";
 import type { AgentRequests } from "../requests";
 import type { ResultBound } from "../resultBound";
 import type * as revise from "../reviseProposal";
 import type { SheetFramingInput } from "../sheetParts";
-import type { AgentReach, AgentWorkings } from "../workings";
-import type { CheckRuns } from "./checkTypes";
+import type { AgentReach, AgentWorkings, WorkOutDeps } from "../workings";
+import type { AgentCheckRecord, CheckRuns } from "./checkTypes";
 import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
 
-export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.MeetingNotes {
+export interface AgentAccessDeps
+  extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
+    OwnChangesAccess,
+    revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
   /**
@@ -132,8 +137,6 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
   citationSource(passageId: string): CitationSource | null;
   pageTexts: AnswerDocuments["pageTexts"];
   passagesCovering?: AnswerDocuments["passagesCovering"];
-  wholeFile?: import("../workings").WorkOutDeps["wholeFile"];
-  unreadParts?: import("../workings").WorkOutDeps["unreadParts"];
   /** Runs `run_analysis`'s code; absent where this computer can't run Python for IncarnaMind. */
   analysisRuntime?: AnalysisRuntime;
   /**
@@ -181,6 +184,11 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
   fileCheckTarget?(targetId: string): Mind | undefined;
   /** Whether `targetId` is a file's check (`file:<id>`), not a Canvas's. */
   checksAFile?(targetId: string): boolean;
+  /**
+   * Settles once the files saved again that the check searches are read, before an outside AI
+   * starts it. Resolves with what it is told when the checked file itself was saved again.
+   */
+  savedAgain?(check: CheckToStart, stop?: AbortSignal): Promise<string | null>;
   /** The pairing that handed over the file a file's check (`file:<id>`) is of; null for any other. */
   handedPairing?(targetId: string): string | null;
   /** The examples' Minds: never the User's, so no share of everything reaches one in no Folder. */
@@ -215,16 +223,6 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
   mindReadOnly?: (mindId: string) => boolean;
   /** Changes a Mind's Blocks in one Yjs transaction, stored and sent to its open windows. */
   editMind<T>(mindId: string, change: (blocks: Y.XmlFragment) => T): T;
-  /**
-   * `editMind` for a change that applies at once in a Note the agent wrote (#3371): one step the
-   * User's Undo takes back, by `step`; null when it changed nothing.
-   */
-  editOwnMind<T>(
-    mindId: string,
-    change: (blocks: Y.XmlFragment) => T,
-  ): { value: T; step: string | null };
-  /** Whether a Block an agent's last write removed came back for the User's typing; true once (#4632). */
-  typedInRemoved?(mindId: string): boolean;
   /** Saves a Checkpoint of a Mind as it is, just before an agent's change applies there. */
   checkpoint(mindId: string): void;
   /** Records AI use entries for outside-agent changes accepted on the core path (#3839). */
@@ -272,6 +270,7 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
     peek?: boolean,
     runKey?: string,
     apart?: string,
+    direct?: DirectRefs,
   ): Judged<CheckTask>;
   /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
   checkSheets?(
@@ -286,6 +285,11 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
   }>;
   /** Core-owned per-task sheet delivery store shared across connections of a run (#3974). */
   sheetDelivery?: SheetDeliveryStore;
+  /**
+   * Called before `documentIds` are searched for a task's sentences; call what it returns once the
+   * sentences were given with what the search found (#5036).
+   */
+  searching?(mindId: string, task: string, documentIds: ReadonlySet<string>): () => void;
   /** Marks a task's sentences with what the agent `agent` judged of them. */
   landJudged(
     mindId: string,
@@ -311,6 +315,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
   trim(mindId: string, task: string, share: CheckShare, kept: number): void;
   /** Keeps only the listed sentence numbers on an own-check task (for bounded pages, #3941). */
   keepTaskOnly(mindId: string, task: string, ns: readonly number[]): void;
+  /** Matches `only` sentence excerpts and checks kept-task freshness (#4036). */
+  onlyCheck?: OnlyCheckApi;
   /** Marks sentences that exceed one bounded result as Not checked ("too-long") (#3941). */
   markTooLong(
     mindId: string,
@@ -330,7 +336,7 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
     mindId: string,
     reach: ReadonlySet<string>,
     libraryVersion?: string | null,
-  ): Promise<Pick<CheckRecord, "models" | "sentences"> & Partial<Pick<CheckRecord, "notChecked">>>;
+  ): Promise<AgentCheckRecord>;
   /** The Checks agents started, shared by every connection (`createCheckRuns`). */
   checkRuns: CheckRuns;
   /** What IncarnaMind worked out for agents, shared by every connection (`createAgentWorkings`). */

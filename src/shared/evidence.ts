@@ -25,10 +25,11 @@ export function leftOutOfEvidence(
  * counts it anyway, where taking it back would change nothing.
  */
 export function countedByChoice(
-  document: Pick<Document, "id" | "ownFile">,
+  document: Pick<Document, "id" | "ownFile" | "counted">,
   settings: Pick<Settings, "user"> | null,
   library: Pick<LibrarySnapshot, "groups" | "assignments"> | null,
 ): boolean {
+  if (document.counted) return true;
   const { ownFile } = document;
   if (!ownFile?.counted) return false;
   return leftOutOfEvidence(

@@ -58,6 +58,43 @@ export function serialToIso(serial: number, date1904: boolean): string {
   return Number.isInteger(serial) ? iso.slice(0, 10) : iso.slice(0, 19).replace("T", " ");
 }
 
+const ISO_DATE_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|([+-]\d{2}):?(\d{2}))?)?$/;
+
+/** An ISO 8601 date/time string ("2025-01-15", "2025-01-15T12:30:00Z") as an Excel serial number. */
+export function isoDateToSerial(text: string, date1904: boolean): number | null {
+  const match = ISO_DATE_RE.exec(text.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4] ?? 0);
+  const minute = Number(match[5] ?? 0);
+  const second = Number(match[6] ?? 0);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    return null;
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const frac = match[7] ? Number(`0.${match[7]}`) * 1000 : 0;
+  let ms = Date.UTC(year, month - 1, day, hour, minute, second, Math.round(frac));
+  if (match[8]) {
+    const offHour = Math.abs(Number(match[8]));
+    const offMin = Number(match[9] ?? 0);
+    if (offHour > 23 || offMin > 59) return null;
+    const sign = match[8].startsWith("-") ? -1 : 1;
+    ms -= sign * (offHour * 60 + offMin) * 60_000;
+  }
+  const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+  return Number.isFinite(ms) ? (ms - epoch) / 86_400_000 : null;
+}
+
 /** A number as Excel's General format shows it: at most 15 significant digits. */
 export function generalNumber(value: number): string {
   if (!Number.isFinite(value)) return String(value);

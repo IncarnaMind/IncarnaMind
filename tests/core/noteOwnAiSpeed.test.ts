@@ -310,10 +310,8 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       const check = mindCheckOf(mindClient.doc);
       expect(check).not.toBeNull();
       expect(check?.unchecked).toBeUndefined();
-      expect(reportState.result?.counts).toMatchObject({
+      expect(reportState.result?.counts).toEqual({
         canBeCited: 1,
-        needLook: 0,
-        notChecked: 0,
       });
     },
   );
@@ -959,8 +957,8 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       expect(runs[0]?.trace).toBeDefined();
       expect(runs[0]?.trace?.recording).toBe(false);
       const tracesRoot = join(traceDir, "request-traces");
-      const files = existsSync(tracesRoot) ? await readdir(tracesRoot) : [];
-      expect(files).toEqual([]);
+      const files = existsSync(tracesRoot) ? await readdir(tracesRoot, { recursive: true }) : [];
+      expect(files.filter((name) => name.endsWith(".jsonl"))).toEqual([]);
 
       const evalSetup = await setupNote(
         async () => ({ kind: "finished", reply: "Answered cleanly." }),
@@ -1449,7 +1447,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
             sentences: { n: number }[];
           };
           expect(preloaded.sentences.length).toBe(3);
-          // Report batch 1 on the offer -> claims 1..3, lands 3, and draws batch 2 (4..93)
+          // Report batch 1 on the offer -> claims 1..3, lands 3, and draws batch 2 (4..13)
           const batch1 = structured<{
             marked: number;
             task?: string;
@@ -1469,7 +1467,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
             }),
           );
           convMarked += batch1.marked;
-          expect(batch1.sentences?.length).toBe(90);
+          expect(batch1.sentences?.length).toBe(10);
           convClaimedAndHeld.reached();
           await buttonDone.shut;
           let task = batch1.task ?? "";
@@ -1522,11 +1520,11 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       expect(started.kind).toBe("started");
       await expect.poll(() => checkEnds.length, { timeout: 20_000 }).toBe(1);
       expect(checkEnds[0]?.outcome).toBe("landed");
-      expect(btnMarked).toBe(107);
+      expect(btnMarked).toBe(187);
 
       buttonDone.open();
       await waitDone(1);
-      expect(convMarked).toBe(93);
+      expect(convMarked).toBe(13);
       expect(convMarked + btnMarked).toBe(200);
       await mindClient.settled();
       const view = await noteCheckView(core, mindId);
