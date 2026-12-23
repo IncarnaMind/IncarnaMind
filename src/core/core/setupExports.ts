@@ -60,8 +60,8 @@ export function setupExports(ctx: Stage12) {
     language: () => settings.get().language,
     scopeItemName,
     citationStyle: (mindId) => {
-      const { style, textLanguage } = mindStyleAndText(mindId, notes);
-      return { style: citationStyles.resolve(style.style, textLanguage), textLanguage };
+      const { style, ...text } = mindStyleAndText(mindId, notes);
+      return { style: citationStyles.resolve(style.style, text.textLanguage), ...text };
     },
     font: (mindId) => exportedFamily(notes.readSettings(mindId, mindStyleOf).font),
     lineSpacing: (mindId) => {

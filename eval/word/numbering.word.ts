@@ -105,7 +105,7 @@ function exported(scheme: NumberingScheme, blocks: Block[]): Uint8Array {
   return renderDocx(blocks, {
     title: `Lease, ${scheme}`,
     labels: exportLabels("en"),
-    language: "en-US",
+    chinese: false,
     paper: "a4",
     created: "2026-10-21T00:00:00Z",
     font: null,

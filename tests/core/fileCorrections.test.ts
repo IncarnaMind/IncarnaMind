@@ -41,7 +41,7 @@ const WORDS = {
     ],
     tableRow: ["1. Now: North pier — 421; 7\nNot found", "1 not checked yet"],
     notRead: "Not read: page 3",
-    kept: "Corrections: Report\n\n1. Now: The ferry carried 421,000 passengers in 2025.\nContradicted\nSource: Kept inside Private",
+    kept: "Corrections: Report\n\n1. Now: The ferry carried 421,000 passengers in 2025.\nContradicted\nSource: Kept inside its Folder",
   },
   "zh-CN": {
     wrong: "2025年渡轮共运送旅客42.1万人次。",
@@ -71,7 +71,7 @@ const WORDS = {
     ],
     tableRow: ["1. 原文：北码头 — 421; 7\n未找到", "1 句未核对"],
     notRead: "未读取：第 3 页",
-    kept: "更正：Report\n\n1. 原文：2025年渡轮共运送旅客42.1万人次。\n与文档矛盾\n来源：仅在“Private”内使用",
+    kept: "更正：Report\n\n1. 原文：2025年渡轮共运送旅客42.1万人次。\n与文档矛盾\n来源：仅在所在文件夹内使用",
   },
 } as const;
 

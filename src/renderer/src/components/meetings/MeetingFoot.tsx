@@ -7,7 +7,7 @@ import { shortcutLabel } from "../../commands/keymap";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { currentTabOf } from "../../layoutSlice";
-import { setTemplateProblem, useTemplateProblem } from "../../meetingNotesAsked";
+import { setTemplateProblem, useNotesAgentId, useTemplateProblem } from "../../meetingNotesAsked";
 import { foldSheet, setSheet, useSheet, useSheetOpen } from "../../meetingSheet";
 import { isLive, isWaitingForPermission, useMeetingOf, useMeetings } from "../../meetings";
 import { focusTaken, showMeetingNoteView, useMeetingViewFocus } from "../../meetingViews";
@@ -161,12 +161,15 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   }, [meeting.id, templateProblem, templateFillProblemActive]);
   const skills = useAppStore((state) => state.skills);
   const openAiSettings = useAppStore((state) => state.openSettings);
-  const notesAgentId = meeting.fill?.agentId ?? null;
+  const notesAgentId = useNotesAgentId(meeting);
+  const [starting, setStarting] = useState(false);
   const writeNotes = () => {
-    if (conversationBusy) return;
+    if (conversationBusy || starting) return;
     setSheet(tabId, mindId, false);
+    setStarting(true);
     const routed = readNow ? core.fillMeetingNotes(meeting.id) : Promise.resolve();
     routed
+      .finally(() => setStarting(false))
       .then(() =>
         writeMeetingNotes(meeting, meetingWriteNotesRequest(meeting, skills, t), notesAgentId),
       )
@@ -292,7 +295,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
         <button
           type="button"
           data-testid="meeting-write-notes"
-          disabled={conversationBusy}
+          disabled={conversationBusy || starting}
           onClick={writeNotes}
           className={buttonStyle("primary")}
         >

@@ -1,4 +1,4 @@
-import type { Meeting, NoteRequestPurpose, Skill } from "../../core/api";
+import type { AgentPairing, Meeting, NoteRequestPurpose, Skill } from "../../core/api";
 import { type MessageKey, translate } from "../../shared/i18n";
 import { showNoAskableAgentNotice } from "./askScopeReach";
 import { askAgent, askFirstAgent } from "./askYourAi";
@@ -8,6 +8,7 @@ import { currentTabOf } from "./layoutSlice";
 import { letGoOfUndoneFill } from "./meetingFillSteps";
 import {
   type CallStop,
+  notesAgentIdOf,
   pendingTemplateOf,
   pendingTemplateVersion,
   setPendingTemplate,
@@ -62,6 +63,25 @@ const landed = (conversationId: string, turnId: string): Promise<{ changed: numb
     });
   });
 
+/** The AI chosen for the notes, or null where it can't read both the Note and its Transcript. */
+async function chosenAgent(
+  { mindId, transcript }: CallStop,
+  agentId: string,
+): Promise<AgentPairing | null> {
+  const documentId = transcript?.documentId ?? undefined;
+  const allowed = await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : []));
+  // One not let in from its own app may still run in the Note's conversation, by its own consent.
+  const chosen =
+    allowed.find((pairing) => pairing.id === agentId) ??
+    (await core.listNoteAgents(mindId)).find((pairing) => pairing.id === agentId);
+  if (chosen) return chosen;
+  // With no AI to ask at all, the notice says why, as the Note's foot does (#4319).
+  if (allowed.length === 0 && (await core.listAgentsToAsk(null)).length === 0) {
+    await showNoAskableAgentNotice([], { ...(documentId && { documentId }) });
+  }
+  return null;
+}
+
 /**
  * Write notes (#3762): the meeting's Note asks its own AI to write the notes from the call, as
  * the Note's input asks, then checks what it wrote in the same press. An AI reached only through
@@ -99,6 +119,8 @@ export async function writeMeetingNotes(
     ? skillTitle(chosenTemplate.name, (key, params) => translate(language, key, params))
     : undefined;
   try {
+    const chosen = agentId ? await chosenAgent(meeting, agentId) : undefined;
+    if (chosen === null) return false;
     const went = await askInNote(
       mindId,
       {
@@ -128,17 +150,7 @@ export async function writeMeetingNotes(
         meetingId: meeting.id,
         ...(templateId !== undefined && { templateId }),
       };
-      if (agentId) {
-        const documentId = meeting.transcript?.documentId ?? undefined;
-        const allowed = await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : []));
-        const chosen = allowed.find((pairing) => pairing.id === agentId);
-        if (!chosen) {
-          // With no AI to ask at all, the notice says why, as the Note's foot does (#4319).
-          if (allowed.length === 0 && (await core.listAgentsToAsk(null)).length === 0) {
-            await showNoAskableAgentNotice([], { ...(documentId && { documentId }) });
-          }
-          return false;
-        }
+      if (chosen) {
         byLink = await askAgent(chosen, mindId, linkAsk);
         return byLink;
       }
@@ -235,7 +247,7 @@ export async function retryMeetingNotes(
       (key, params) => translate(language, key, params),
       pending,
     );
-    const agentId = current.fill?.agentId ?? null;
+    const agentId = notesAgentIdOf(current);
     void writeMeetingNotes(current, words, agentId, { templateId: pending })
       .then((went) => {
         if (!went && agentId) setTemplateProblem(meetingId, { kind: "agent-unavailable", agentId });

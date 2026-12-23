@@ -19,6 +19,7 @@ import { parseStoredAliases } from "./obsidianVault";
 import { readAlikeOf } from "./readAlike";
 import { fileSizeLimit } from "./readFreshness";
 import { type DocumentSideTables, loadDocumentSides } from "./sideTables";
+import { transcriptVersions } from "./transcriptVersions";
 import { webPageInfo } from "./web/store";
 
 /**
@@ -146,6 +147,10 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
     const readAlike = sides
       ? (sides.readAlike.get(row.id) ?? [])
       : readAlikeOf(db, row.id, row.content_hash);
+    const transcript =
+      row.kind === "transcript"
+        ? (sides?.transcripts ?? transcriptVersions(db, row.id)).get(row.id)
+        : undefined;
     const aliases = obsidianVault ? parseStoredAliases(row.aliases) : [];
     return {
       id: row.id,
@@ -153,6 +158,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       kind: row.kind as DocumentKind,
       contentHash: row.content_hash,
       ...(readAlike.length > 0 && { readAlike }),
+      ...(transcript && { transcript }),
       path: row.path,
       fileStatus: row.file_status as DocumentFileStatus,
       ...fileBlockedOf(row, deps.blockedAt(row.path)),

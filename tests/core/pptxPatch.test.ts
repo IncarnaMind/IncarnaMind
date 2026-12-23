@@ -8,6 +8,7 @@ import { openPackage } from "../../src/core/documents/formats/zip";
 import {
   chartAgreement,
   chartSeries,
+  setChartSeriesValues,
   setChartValues,
 } from "../../src/core/exports/pptxPatch/charts";
 import { Deck } from "../../src/core/exports/pptxPatch/deck";
@@ -15,6 +16,7 @@ import { setNotes } from "../../src/core/exports/pptxPatch/notes";
 import { setShapeText, tagShape } from "../../src/core/exports/pptxPatch/shapes";
 import { addSlide } from "../../src/core/exports/pptxPatch/slides";
 import { Workbook } from "../../src/core/exports/pptxPatch/workbook";
+import { unzip } from "../helpers/docx";
 import { para, pptxOf, rel, sp, txBody } from "../helpers/pptx";
 import { buildZip } from "../helpers/zip";
 
@@ -215,7 +217,7 @@ describe("A new slide", () => {
 
 describe("A chart's data", () => {
   const SHEET = `${HEAD}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2" s="3"><v>10</v></c></row><row r="3"><c r="A3" t="s"><v>3</v></c><c r="B3" s="3"><v>12.5</v></c></row></sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>`;
-  const workbook = () =>
+  const workbook = (sheet: string) =>
     buildZip([
       {
         name: "[Content_Types].xml",
@@ -229,14 +231,14 @@ describe("A chart's data", () => {
         name: "xl/_rels/workbook.xml.rels",
         data: `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
       },
-      { name: "xl/worksheets/sheet1.xml", data: SHEET },
+      { name: "xl/worksheets/sheet1.xml", data: sheet },
       {
         name: "xl/sharedStrings.xml",
         data: `${HEAD}<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t></t></si><si><t>Revenue</t></si><si><t>Q2</t></si><si><t>Q3</t></si></sst>`,
       },
     ]);
   const chart = `${HEAD}<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:chart><c:plotArea><c:barChart><c:ser><c:idx val="0"/><c:tx><c:strRef><c:f>Sheet1!$B$1</c:f></c:strRef></c:tx><c:cat><c:strRef><c:f>Sheet1!$A$2:$A$3</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Sheet1!$B$2:$B$3</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>12.5</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart><c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>`;
-  const deckWithChart = () =>
+  const deckWithChart = (sheet = SHEET, drawn = chart) =>
     new Uint8Array(
       pptxOf({
         slides: [
@@ -247,15 +249,92 @@ describe("A chart's data", () => {
         ],
         parts: [
           ROOT_RELS,
-          { name: "ppt/charts/chart1.xml", data: chart },
+          { name: "ppt/charts/chart1.xml", data: drawn },
           {
             name: "ppt/charts/_rels/chart1.xml.rels",
             data: `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/Microsoft_Excel_Worksheet.xlsx"/></Relationships>`,
           },
-          { name: "ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", data: workbook() },
+          { name: "ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", data: workbook(sheet) },
         ],
       }),
     );
+
+  /** The same chart with staff in column C and `formula` in D2 and D3, drawn as a second series or not. */
+  const deckWithTotal = (formula: string, drawn = true) => {
+    const total = (row: number, staff: number, saved: number) =>
+      `<c r="C${row}"><v>${staff}</v></c><c r="D${row}"><f>${formula.replaceAll("2", String(row))}</f><v>${saved}</v></c></row>`;
+    const [first = "", second = "", third = "", rest = ""] = SHEET.split("</row>");
+    const sheet = `${first}</row>${second}${total(2, 20, 30)}${third}${total(3, 25, 37.5)}${rest}`;
+    const [series = ""] = /<c:ser>.*<\/c:ser>/.exec(chart) ?? [];
+    const totals = series
+      .replaceAll("$B$", "$D$")
+      .replace("<c:v>10<", "<c:v>30<")
+      .replace("<c:v>12.5<", "<c:v>37.5<");
+    return deckWithChart(sheet, drawn ? chart.replace(series, series + totals) : chart);
+  };
+  const workbookOf = async (deck: Deck) => {
+    const bytes = await deck.pkg.bytes("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx");
+    if (!bytes) throw new Error("no workbook");
+    return bytes;
+  };
+
+  // protects=a total the chart draws by formula follows the values it adds up; fails_when=the corrected column stands beside its old total, on the slide or in Edit Data.
+  test("a total by formula follows the values it adds up", async () => {
+    const bytes = deckWithTotal("SUM(B2:C2)");
+    const deck = Deck.open(bytes);
+    await setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [11, 14.75]);
+    const reread = Deck.open(await deck.save());
+    const series = await chartSeries(reread, "ppt/charts/chart1.xml");
+    expect(series.map((each) => each.points.map((point) => point.value))).toEqual([
+      [11, 14.75],
+      [31, 39.75],
+    ]);
+    expect((await chartAgreement(reread, "ppt/charts/chart1.xml")).differences).toEqual([]);
+    const sheet = await openPackage(await workbookOf(reread)).readText("xl/worksheets/sheet1.xml");
+    expect(sheet).toContain('<c r="D2"><f>SUM(B2:C2)</f><v>31</v></c>');
+  });
+
+  test("a total follows also where the chart writes the sheet's name in small letters, or it was text", async () => {
+    const files = unzip(Buffer.from(deckWithTotal('IF(B2>10,SUM(B2:C2),"open")')));
+    const drawn = files.get("ppt/charts/chart1.xml")?.toString("utf8") ?? "";
+    const book = unzip(files.get("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx") ?? Buffer.of());
+    const sheet = book.get("xl/worksheets/sheet1.xml")?.toString("utf8") ?? "";
+    book.set(
+      "xl/worksheets/sheet1.xml",
+      Buffer.from(sheet.replace(/(<c r="D2")(>.*?<v>)30/, '$1 t="str"$2open')),
+    );
+    const zipped = (all: Map<string, Buffer>) =>
+      buildZip([...all].map(([name, data]) => ({ name, data })));
+    files.set("ppt/charts/chart1.xml", Buffer.from(drawn.replaceAll("Sheet1!$D", "sheet1!$D")));
+    files.set("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", zipped(book));
+    const deck = Deck.open(new Uint8Array(zipped(files)));
+    await setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [11, 14.75]);
+    const reread = Deck.open(await deck.save());
+    const series = await chartSeries(reread, "ppt/charts/chart1.xml");
+    expect(series[1]?.points.map((point) => point.value)).toEqual([31, 39.75]);
+    expect(
+      await openPackage(await workbookOf(reread)).readText("xl/worksheets/sheet1.xml"),
+    ).toMatch(/<c r="D2"><f>[^<]*<\/f><v>31<\/v>/);
+  });
+
+  test("a total that can't be worked out is never left beside new values", async () => {
+    const bytes = deckWithTotal("SUM(B2:C2)*RAND()");
+    const deck = Deck.open(bytes);
+    await expect(
+      setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [11, 14.75]),
+    ).rejects.toThrow("Sheet1!D2");
+    expect(Buffer.from(await deck.save())).toEqual(Buffer.from(await Deck.open(bytes).save()));
+  });
+
+  test("a total the chart doesn't draw is worked out by Excel when it can't be here", async () => {
+    const bytes = deckWithTotal("SUM(B2:C2)*RAND()", false);
+    const deck = Deck.open(bytes);
+    await setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [11, 14.75]);
+    const book = openPackage(await workbookOf(Deck.open(await deck.save())));
+    expect(await book.readText("xl/workbook.xml")).toContain(
+      '</sheets><calcPr fullCalcOnLoad="1"/></workbook>',
+    );
+  });
 
   // protects=new values go into both the chart's cache and the cells its formula names, keeping the cells' style; fails_when=one copy is stale, so Edit Data would bring the old numbers back; no_claim=charts linked to another file.
   test("changes in the cache and the embedded workbook together", async () => {
@@ -288,7 +367,7 @@ describe("A chart's data", () => {
 
   // protects=a note on a chart's cell is written as Excel's legacy note with its drawing, linked from the sheet in the schema's place; fails_when=the sheet doesn't name the drawing or the note's part is missing; no_claim=whether PowerPoint keeps it after an edit (a person checks).
   test("can carry a note on a cell of its workbook", async () => {
-    const book = Workbook.open(new Uint8Array(workbook()));
+    const book = Workbook.open(new Uint8Array(workbook(SHEET)));
     await book.addNote("Sheet1", "B2", "IncarnaMind", "Source: c-1");
     const saved = openPackage(await book.save());
     const sheet = parseXml((await saved.readText("xl/worksheets/sheet1.xml")) ?? "");

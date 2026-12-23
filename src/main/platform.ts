@@ -26,6 +26,7 @@ import {
   type UsageDataSender,
 } from "../core";
 import type { SystemCalendar } from "../core/adapters";
+import { checkProgramsAtOnce } from "../core/agents/checkPlaces";
 import type {
   ClaudeCodeAdapterInstallResult,
   ClaudeCodeAuthCheck,
@@ -52,7 +53,7 @@ import { type LocalServers, scriptedLocalServers } from "../core/providers/local
 import type { FakeTranscriberOptions } from "../core/transcription/fake";
 import { SHOW_AGENT_CONNECTION } from "../shared/agentConnection";
 import type { AnalysisJob } from "../shared/analysis";
-import { processes as agentProcesses } from "./agentCommand";
+import { processes as agentProcesses, resetProcesses } from "./agentCommand";
 import { agentLauncher } from "./agentLauncher";
 import { appFolders } from "./agentPlaces";
 import shimScript from "./agentShim?modulePath";
@@ -93,6 +94,7 @@ import { createUtilityProcessTextRecognizer } from "./scanReader";
 import { createFileKeychain, SECRETS_FILE, type SecretCipher } from "./secretsFile";
 import { createUtilityProcessSeparator } from "./speakerSeparator";
 import { createSystemCalendar } from "./systemCalendar";
+import { withSystemProxy } from "./systemProxy";
 import {
   createTestOwnAiRunner,
   readTestOwnAiCommands,
@@ -324,6 +326,9 @@ const fakeScans = fakeRecognizer ? (process.env.INCARNAMIND_TEST_SCANS ?? null) 
 const testScansAtOnce = fakeRecognizer
   ? Number(process.env.INCARNAMIND_TEST_SCANS_AT_ONCE ?? 0)
   : 0;
+/** In a test build, how many programs all checks run at once (#5048), whatever the computer. */
+const testCheckPrograms =
+  import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_CHECK_PROGRAMS ?? 0) : 0;
 /**
  * With the fake models, the search model's (and the speech model's) files at a stand-in and
  * IncarnaMind's copies at others (#1578), as JSON, so a smoke test can fail a download at every source.
@@ -1081,6 +1086,10 @@ export async function createElectronAdapters(
   { dataDirIsDefault }: { dataDirIsDefault: boolean },
 ): Promise<CoreAdapters> {
   const dataDir = app.getPath("userData");
+  const systemProxy = (url: string) => session.defaultSession.resolveProxy(url);
+  resetProcesses({
+    network: (env, command, own) => withSystemProxy(env, command, systemProxy, { own }),
+  });
   let placed: OwnAiPlaces | undefined;
   // Found when first needed, and again until found: the app starts whatever it reads (#3959).
   const ownAiPlaces = (): OwnAiPlaces =>
@@ -1284,7 +1293,8 @@ export async function createElectronAdapters(
       ? {
           claudeCodeInstaller: createClaudeCodeInstaller({
             home: homeFolder(),
-            environment: () => loginShellProcesses.environment(),
+            environment: async () =>
+              withSystemProxy(await loginShellProcesses.environment(), "claude", systemProxy),
             fetch: (input, init) =>
               init?.redirect === "manual"
                 ? unfollowed(input, init)
@@ -1330,6 +1340,8 @@ export async function createElectronAdapters(
     }),
     scansAtOnce:
       testScansAtOnce > 0 ? testScansAtOnce : scansAtOnce(availableParallelism(), totalmem()),
+    checkProgramsAtOnce:
+      testCheckPrograms > 0 ? testCheckPrograms : checkProgramsAtOnce(totalmem()),
     cores: availableParallelism(),
     onBattery: () => powerMonitor.isOnBatteryPower() === true,
     // The fake models have no files to download.

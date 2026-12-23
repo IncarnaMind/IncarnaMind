@@ -2293,7 +2293,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(found).toMatchObject({
       result: "supported",
       says: null,
-      evidence: { name: "Kept inside Private Folder", quote: null },
+      evidence: { name: "Kept inside its Folder", quote: null },
     });
   });
 
@@ -2416,7 +2416,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(walled.sentences[0]?.evidence?.name).toBe("Tides");
     expect(walled.sentences[0]?.moreEvidence).toEqual([
       {
-        name: "Kept inside Private Folder",
+        name: "Kept inside its Folder",
         file: null,
         deleted: false,
         size: null,
@@ -3211,7 +3211,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       says: null,
       judgedOn: null,
       evidence: {
-        name: "Kept inside Private Folder",
+        name: "Kept inside its Folder",
         file: null,
         deleted: false,
         size: null,
@@ -3224,7 +3224,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       result: "supported",
       judgedOn: null,
       evidence: {
-        name: "Kept inside Private Folder",
+        name: "Kept inside its Folder",
         file: null,
         deleted: false,
         size: null,
@@ -3256,7 +3256,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(JSON.stringify(userEn)).not.toContain("hold nothing on it");
 
     const userZh = readWith("zh-CN", null);
-    expect(userZh.sentences[0]?.evidence?.name).toBe("仅在“Private Folder”内使用");
+    expect(userZh.sentences[0]?.evidence?.name).toBe("仅在所在文件夹内使用");
     expect(userZh.sentences[0]?.says).toBeNull();
 
     // Outside reader: never leaks Secret OR the walled folder's name.
@@ -3435,7 +3435,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
 
     // Single walled sentence: Kept inside in Document, empty What it says.
     const singleRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === singleWalled);
-    expect(singleRow?.Document).toBe("Kept inside Private Folder");
+    expect(singleRow?.Document).toBe("Kept inside its Folder");
     expect(singleRow?.["What it says"]).toBe("");
 
     // Multi-part sentence: when any part is walled, every sibling part's explanation is withheld too,
@@ -3450,27 +3450,27 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       (r) => r.Kind === "Part" && r.Sentence?.includes("private revenue doubled"),
     );
     expect(walledPartRow?.Result).toBe("Overstated");
-    expect(walledPartRow?.Document).toBe("Kept inside Private Folder");
+    expect(walledPartRow?.Document).toBe("Kept inside its Folder");
     expect(walledPartRow?.["What it says"]).toBe("");
 
     // Open + walled sentence: shows Tides on the sentence row with empty What it says,
-    // plus a Passage row beneath naming Kept inside Private Folder.
+    // plus a Passage row beneath naming Kept inside its Folder.
     const bothRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === openAndWalled);
     expect(bothRow?.Document).toBe("Tides");
     expect(bothRow?.["What it says"]).toBe("");
     const bothPassageRow = rows.find((r) => r.Kind === "Passage" && r.Sentence === openAndWalled);
-    expect(bothPassageRow?.Document).toBe("Kept inside Private Folder");
+    expect(bothPassageRow?.Document).toBe("Kept inside its Folder");
     expect(bothPassageRow?.["What it says"]).toBe("");
 
     // Deleted documentId whose contentHash matches walled Secret is also gated.
     const hashRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === deletedThenReadded);
-    expect(hashRow?.Document).toBe("Kept inside Private Folder");
+    expect(hashRow?.Document).toBe("Kept inside its Folder");
     expect(hashRow?.["What it says"]).toBe("");
 
-    // HTML withholds sibling part explanations when any part is walled, and shows Kept inside Private Folder.
+    // HTML withholds sibling part explanations when any part is walled, and shows Kept inside its Folder.
     expect(csvText).not.toContain("OPEN-TIDES-EXPLANATION");
     expect(htmlText).not.toContain("OPEN-TIDES-EXPLANATION");
-    expect(htmlText).toContain("Kept inside Private Folder");
+    expect(htmlText).toContain("Kept inside its Folder");
   });
 
   // protects=when part A of a two-part mark rests on a walled Passage and part B does not, every part's stored explanation and working line are withheld in CSV and PDF while keeping verdicts, visible Passages and the Kept inside row (#3973); fails_when=a sibling open part's reason or working line naming the walled source leaks into CSV or HTML.
@@ -3671,7 +3671,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     );
     expect(walledHeadRow).toMatchObject({
       Result: "Contradicted",
-      Document: "Kept inside Walled Coast",
+      Document: "Kept inside its Folder",
       File: "",
       Quote: "",
       "What it says": "",
@@ -3679,7 +3679,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const partARow = rows.find((r) => r.Kind === "Part" && r.Sentence === partAText);
     expect(partARow).toMatchObject({
       Result: "Supported",
-      Document: "Kept inside Walled Coast",
+      Document: "Kept inside its Folder",
       "What it says": "",
     });
     const partBRow = rows.find((r) => r.Kind === "Part" && r.Sentence === partBText);
@@ -3692,7 +3692,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const workPartARow = rows.find((r) => r.Kind === "Part" && r.Sentence === workPartAText);
     expect(workPartARow).toMatchObject({
       Result: "Supported",
-      Document: "Kept inside Walled Coast",
+      Document: "Kept inside its Folder",
       "What it says": "",
     });
     const workPartBRow = rows.find((r) => r.Kind === "Part" && r.Sentence === workPartBText);
@@ -3702,7 +3702,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Quote: QUOTE,
       "What it says": "",
     });
-    expect(htmlText).toContain("Kept inside Walled Coast");
+    expect(htmlText).toContain("Kept inside its Folder");
     expect(htmlText).toContain("Tides");
     // Printed page also carries the deciding part's Document/Quote before the parts list, or Kept inside when walled.
     const openBlockStart = htmlText.indexOf(sentence);
@@ -3711,9 +3711,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(htmlText.slice(openBlockStart, openPartsStart)).toContain(QUOTE);
     const walledBlockStart = htmlText.indexOf(walledDecidingSentence);
     const walledPartsStart = htmlText.indexOf('<ul class="record-parts">', walledBlockStart);
-    expect(htmlText.slice(walledBlockStart, walledPartsStart)).toContain(
-      "Kept inside Walled Coast",
-    );
+    expect(htmlText.slice(walledBlockStart, walledPartsStart)).toContain("Kept inside its Folder");
     expect(htmlText.slice(walledBlockStart, walledPartsStart)).not.toContain("Secret gulls");
   });
 
@@ -3855,13 +3853,13 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         (r) =>
           r.Kind === "Passage" &&
           r.Sentence === sentence &&
-          r.Document === "Kept inside Private Folder",
+          r.Document === "Kept inside its Folder",
       );
       expect(keptRow).toBeDefined();
       expect(keptRow?.["What it says"]).toBe("");
     }
     expect(htmlText).toContain("Needs re-check");
-    expect(htmlText).toContain("Kept inside Private Folder");
+    expect(htmlText).toContain("Kept inside its Folder");
   });
 
   // protects=when a Not checked sentence (such as failed) rests on a walled Passage, the User's CSV/PDF withholds the stored detail and shows Kept inside, while readRecord for an outside pairing gives the plain line saying the reason is kept inside a Folder it does not reach without naming the walled Folder or Document (#3973); fails_when=the failure detail or walled Folder leaks, or the pairing gets says=null with no reason.
@@ -3942,10 +3940,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const sentenceRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === failedWalled);
     expect(sentenceRow).toMatchObject({
       Result: "Not checked",
-      Document: "Kept inside Private Folder",
+      Document: "Kept inside its Folder",
       "What it says": "",
     });
-    expect(htmlText).toContain("Kept inside Private Folder");
+    expect(htmlText).toContain("Kept inside its Folder");
 
     // Outside pairing read (reach excludes the walled Folder): gets the plain kept-inside line, never the Folder or detail.
     const docs = await core.listDocuments();
@@ -4355,18 +4353,16 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           (r) =>
             r.Kind === "Passage" &&
             r.Sentence === contra &&
-            r.Document === "Kept inside Private Folder",
+            r.Document === "Kept inside its Folder",
         ),
       ).toBe(true);
       expect(
         walledOut.rows.some(
           (r) =>
-            r.Kind === "Passage" &&
-            r.Sentence === unsup &&
-            r.Document === "Kept inside Private Folder",
+            r.Kind === "Passage" && r.Sentence === unsup && r.Document === "Kept inside its Folder",
         ),
       ).toBe(true);
-      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.htmlText).toContain("Kept inside its Folder");
       expect(walledOut.htmlText).toContain("Open A");
       // Agent's check_mind keeps verdicts, Open A, and Contradicted's visible-evidence fallback
       // while withholding Unsupported and never naming the walled Folder.
@@ -4729,7 +4725,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(cmZeroEv).toMatchObject({ result: "not-found", document: null, says: null });
 
       // 3. Ledger B moved to walled Folder: CSV, PDF and check_mind all withhold 991/1403 and older
-      //    mark 777 (gated via versions), User CSV/PDF note "Kept inside Private Folder", outside
+      //    mark 777 (gated via versions), User CSV/PDF note "Kept inside its Folder", outside
       //    agent never sees "Private Folder", positive control 388 stays everywhere, and Note marks stay unchanged.
       await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
       const walledOut = await readAll();
@@ -4742,19 +4738,19 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(walledOut.htmlText).toContain("388");
       expect(walledOut.cmJson).toContain("388");
       expect(walledOut.cmJson).not.toContain("Private Folder");
-      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.htmlText).toContain("Kept inside its Folder");
       expect(
         walledOut.rows.find((r) => r.Kind === "Sentence" && r.Sentence === zeroEvUnsup),
       ).toMatchObject({
         Result: "Not found",
-        Document: "Kept inside Private Folder",
+        Document: "Kept inside its Folder",
         "What it says": "",
       });
       expect(
         walledOut.rows.some(
           (r) =>
             r.Kind === "Passage" &&
-            r.Document === "Kept inside Private Folder" &&
+            r.Document === "Kept inside its Folder" &&
             r.Sentence?.includes("combined sailings were 500"),
         ),
       ).toBe(true);
@@ -4762,7 +4758,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         walledOut.rows.some(
           (r) =>
             r.Kind === "Passage" &&
-            r.Document === "Kept inside Private Folder" &&
+            r.Document === "Kept inside its Folder" &&
             r.Sentence?.includes("spring cargo doubled"),
         ),
       ).toBe(true);
@@ -5000,7 +4996,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         expect(walledOut.htmlText).not.toContain(secret);
         expect(walledOut.cmJson).not.toContain(secret);
       }
-      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.htmlText).toContain("Kept inside its Folder");
       expect(walledOut.cmJson).not.toContain("Private Folder");
     } finally {
       await agent.close();
@@ -5158,7 +5154,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(walledOut.csvText).not.toContain("991");
       expect(walledOut.htmlText).not.toContain("991");
       expect(walledOut.cmJson).not.toContain("991");
-      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.htmlText).toContain("Kept inside its Folder");
       expect(walledOut.cmJson).not.toContain("Private Folder");
     } finally {
       await agent.close();
@@ -5378,7 +5374,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
       const walledOut = await readAll();
       expect(walledOut.rows[0]?.["What it says"]).toBe(quoteA);
-      expect(htmlReaderFields(walledOut.htmlText)).toContain("Kept inside Private Folder");
+      expect(htmlReaderFields(walledOut.htmlText)).toContain("Kept inside its Folder");
       expect(htmlReaderFields(walledOut.htmlText)).not.toContain("991");
       expect(walledOut.cm?.claims?.[0]?.says).toBe(quoteA);
       expect(checkMindReaderFields(walledOut.cm)).not.toContain("991");
@@ -5552,7 +5548,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(walledOut.csvText).not.toContain("991");
       expect(walledOut.htmlText).not.toContain("991");
       expect(walledOut.cmJson).not.toContain("991");
-      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.htmlText).toContain("Kept inside its Folder");
       expect(walledOut.cmJson).not.toContain("Private Folder");
     } finally {
       await agent.close();
@@ -5674,7 +5670,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     }
     expect(reachRec.recordCites[1]?.candidates.map((c) => c.id)).toEqual([tides.id]);
 
-    // 3. Walled: CSV and PDF withhold all 991/Ledger B fields and show "Kept inside Private Folder".
+    // 3. Walled: CSV and PDF withhold all 991/Ledger B fields and show "Kept inside its Folder".
     await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
     const walledSaved = await core.saveCheckRecord(mind.id);
     if (walledSaved.status !== "saved") throw new Error(`Not saved: ${walledSaved.status}`);
@@ -5693,8 +5689,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(csvReaderFields(walledCsv)).not.toContain(secret);
       expect(htmlReaderFields(walledHtml)).not.toContain(secret);
     }
-    expect(walledCsv).toContain("Kept inside Private Folder");
-    expect(walledHtml).toContain("Kept inside Private Folder");
+    expect(walledCsv).toContain("Kept inside its Folder");
+    expect(walledHtml).toContain("Kept inside its Folder");
     const rcRows = recordCiteRowsOf(walledCsv);
     expect(rcRows[1]?.["Documents to choose from"]).toBe("Tides");
   });
@@ -5982,7 +5978,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(walledOut.csvText).not.toContain("991");
       expect(walledOut.htmlText).not.toContain("991");
       expect(walledOut.cmJson).not.toContain("991");
-      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.htmlText).toContain("Kept inside its Folder");
       expect(walledOut.cmJson).not.toContain("Private Folder");
     } finally {
       await agent.close();
@@ -6137,7 +6133,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(
         walledOut.rows.find((r) => r.Kind === "Part" && r.Sentence === part2Text)?.["What it says"],
       ).toBe("");
-      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.htmlText).toContain("Kept inside its Folder");
       expect(walledOut.cmJson).not.toContain("Private Folder");
 
       // 2. Restore the older two-Part mark and move B out of agent reach (non-walled):
@@ -6336,7 +6332,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(walledOut.cm?.claims?.find((c) => c.sentence === sBerths)?.says).toBe(quoteCranes);
       expect(walledOut.cm?.claims?.find((c) => c.sentence === sCanary)?.says).toBe(quoteCranes);
       expect(walledOut.cm?.claims?.find((c) => c.sentence === sUnsup)?.says).toBeNull();
-      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.htmlText).toContain("Kept inside its Folder");
       expect(walledOut.cmJson).not.toContain("Private Folder");
     } finally {
       await agent.close();
@@ -6732,7 +6728,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
             "What it says"
           ],
         ).toBe("");
-        expect(afterWall.htmlText).toContain("Kept inside Private Folder");
+        expect(afterWall.htmlText).toContain("Kept inside its Folder");
         expect(afterWall.cmJson).not.toContain("Private Folder");
       } finally {
         await wideAgent.close();
@@ -10539,7 +10535,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         // Note's own figure, verdict, and the same withheld-Folder wording other rows use stay.
         expect(figuresWalled).toContain("£100");
         expect(figuresWalled).toContain(en["figures.filter.look"]);
-        expect(figuresWalled).toContain("Kept inside Secret");
+        expect(figuresWalled).toContain("Kept inside its Folder");
         // Unwalled row beside it is unchanged.
         expect(figuresWalled).toContain(publicDoc.name);
         expect(figuresWalled).toContain("p. 2");
@@ -10911,7 +10907,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         expect(openTrs[3]).toContain(en["claim.why.differsFromAnalysis"]);
 
         // 2. Folder wall on Secret: every one of the four rows withholds its source values and
-        // reasons and prints "Kept inside Secret", while row 5 (unwalled control) stays intact.
+        // reasons and prints "Kept inside its Folder", while row 5 (unwalled control) stays intact.
         const htmlWalled = renderRecordHtml(
           await makeRecord({
             keptInside: (_m, docId) => (docId === secretDoc.id ? "Secret" : null),
@@ -10923,7 +10919,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
 
         // Row 1: walled unit statement
         expect(walledTrs[0]).toContain("£100");
-        expect(walledTrs[0]).toContain("Kept inside Secret");
+        expect(walledTrs[0]).toContain("Kept inside its Folder");
         expect(walledTrs[0]).not.toContain("515");
         expect(walledTrs[0]).not.toContain("415");
         expect(walledTrs[0]).not.toContain(publicDoc.name);
@@ -10931,20 +10927,20 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
 
         // Row 2: calculated figure's walled input
         expect(walledTrs[1]).toContain("= £200");
-        expect(walledTrs[1]).toContain("Kept inside Secret");
+        expect(walledTrs[1]).toContain("Kept inside its Folder");
         expect(walledTrs[1]).not.toContain("626");
         expect(walledTrs[1]).not.toContain("426");
         expect(walledTrs[1]).not.toContain(en["claim.why.contradicted"]);
 
         // Row 3: source footing's walled input
         expect(walledTrs[2]).toContain("£300");
-        expect(walledTrs[2]).toContain("Kept inside Secret");
+        expect(walledTrs[2]).toContain("Kept inside its Folder");
         expect(walledTrs[2]).not.toContain("Secret Segment");
         expect(walledTrs[2]).not.toContain("737");
 
         // Row 4: Analysis's walled Citation
         expect(walledTrs[3]).toContain("£400");
-        expect(walledTrs[3]).toContain("Kept inside Secret");
+        expect(walledTrs[3]).toContain("Kept inside its Folder");
         expect(walledTrs[3]).not.toContain("848");
         expect(walledTrs[3]).not.toContain("448");
         expect(walledTrs[3]).not.toContain(en["claim.why.differsFromAnalysis"]);
@@ -11126,7 +11122,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           expect(unreadCell).toContain("Floorplan.dwg");
         }
 
-        // 2. Wall Secret: Documents searched replaces Secret Ledger with "Kept inside Secret";
+        // 2. Wall Secret: Documents searched replaces Secret Ledger with "Kept inside its Folder";
         // What couldn't be read drops the walled Document name and both no-Document names while
         // keeping the total count at 4.
         await core.updateLibraryGroup(secretFolder.id, {
@@ -11146,7 +11142,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           htmlSummaryValue(htmlWalled, en["checkRecord.summary.folder"]),
         ]) {
           expect(searchedCell).toContain("Public Memo");
-          expect(searchedCell).toContain("Kept inside Secret");
+          expect(searchedCell).toContain("Kept inside its Folder");
           expect(searchedCell).not.toContain("Secret Ledger");
         }
         for (const unreadCell of [
@@ -11290,7 +11286,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         for (const output of [csvReach, htmlReach]) {
           expect(output).toContain("Public Memo");
           expect(output).not.toContain("Secret Ledger");
-          expect(output).not.toContain("Kept inside Secret");
+          expect(output).not.toContain("Kept inside");
           expect(output).not.toContain("Blueprint.dwg");
           expect(output).not.toContain("Floorplan.dwg");
           expect(output).toContain("4 files couldn’t be read");

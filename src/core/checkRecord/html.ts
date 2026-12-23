@@ -5,6 +5,7 @@ import { sentWords } from "../../shared/sentWords";
 import { escapeHtml } from "../exports/escapeHtml";
 import { figureReason, statusWord } from "../exports/figureScheduleBook";
 import type { Language } from "../language";
+import type { RecordFigureRow } from "./figureScheduleWall";
 import { fileHashes } from "./fileHash";
 import type { CheckRecord } from "./index";
 import {
@@ -25,7 +26,6 @@ import type { RecordCiteItem, RecordDocument, RecordItem, SentencePartItem } fro
 import { shapeOf } from "./shapes";
 import { recordCiteTranslatorFor } from "./strings";
 import { unreadRows } from "./unread";
-import type { RecordFigureRow } from "./wallGate";
 
 interface RenderContext {
   t: Translator;

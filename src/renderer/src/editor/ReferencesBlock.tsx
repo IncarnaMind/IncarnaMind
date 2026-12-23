@@ -8,11 +8,8 @@ import type {
   ReferenceField,
   ReferenceRecord,
 } from "../../../core/api";
-import {
-  gateCitation,
-  isWallBlocked,
-  withheldDocumentLabel,
-} from "../../../core/checkRecord/wallGate";
+import { gateCitation, isWallBlocked } from "../../../core/checkRecord/wallGate";
+import { withheldDocumentLabel } from "../../../core/checkRecord/withheldLabel";
 import { displayName } from "../../../shared/documentNames";
 import { missingDetails } from "../../../shared/references";
 import { sourceEntry, sourcesOf } from "../../../shared/sources";
@@ -112,7 +109,7 @@ export function ReferencesBlock({
               if (!gated.ownBlocked) return citation;
               return {
                 documentId: null,
-                documentName: withheldDocumentLabel(gated.own.walledFolder ?? "", t),
+                documentName: withheldDocumentLabel(t),
                 contentHash: null,
                 location: null,
               };
@@ -132,7 +129,7 @@ export function ReferencesBlock({
             if (!blocked) return entry;
             return {
               ...entry,
-              runs: [{ text: withheldDocumentLabel(outcome?.walledFolder ?? "", t) }],
+              runs: [{ text: withheldDocumentLabel(t) }],
               needsDetails: false,
             };
           });

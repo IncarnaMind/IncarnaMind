@@ -120,7 +120,9 @@ export function useAgentsRead(): AgentsRead {
         list();
       }
     });
+    window.addEventListener("focus", list);
     return () => {
+      window.removeEventListener("focus", list);
       offAgents();
       offInstall();
     };
@@ -204,7 +206,7 @@ export function YourAiSection({
 
   useSignedInHandoff(
     installState.kind === "signed-in",
-    !hasClaudeCodePairing && clients !== null,
+    !hasClaudeCodePairing && clients?.some((each) => each.id === "claude-code") === true,
     openClaudeCodeConnect,
   );
 
