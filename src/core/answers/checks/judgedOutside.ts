@@ -210,6 +210,8 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
   otherwise?: readonly Citation[];
   /** On `supported` only, older-Document Citations whose quotes a newer dated Document replaced (#4376). */
   replaced?: readonly Citation[];
+  /** The Documents of its Citations that weren't kept, which a left-out file may be among (#5070). */
+  dropped?: readonly Pick<Citation, "documentId" | "documentName">[];
   /** True when any `replaced` entry on this result failed cite lookup (#4376). */
   replacedUnconfirmed?: boolean;
   /** The change the agent gave, kept only where its verdict takes one and its words can be (#3715). */

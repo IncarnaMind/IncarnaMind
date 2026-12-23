@@ -339,6 +339,7 @@ import {
 } from "./reportCheckInputs";
 import {
   classifyReportEvidence,
+  droppedCitesOf,
   outcomeFromKeptToken,
   outcomeFromLiveHandle,
   placeOfResolve,
@@ -6569,6 +6570,7 @@ export function createAgentAccess(
               changedDocsByN.set(each.n, [...classified.changedDocs]);
               moved.sentence(each.n, [...outcomes, ...resolvedCites.replacedOutcomes]);
             }
+            const dropped = droppedCitesOf([...outcomes, ...resolvedCites.replacedOutcomes]);
             return [
               {
                 n: each.n,
@@ -6588,6 +6590,7 @@ export function createAgentAccess(
                 otherwise,
                 ...(replaced.length > 0 && { replaced }),
                 ...(classified.replacedUnconfirmed && { replacedUnconfirmed: true }),
+                ...(dropped.length > 0 && { dropped }),
                 change,
                 ...(parseOpeningFlag(each.opening) === true && { opening: true }),
                 ...(rowsApply && { rowsApply }),

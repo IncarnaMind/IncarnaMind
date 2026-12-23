@@ -50,6 +50,7 @@ export function leftOutCites(
     ...judged.evidence,
     ...(judged.otherwise ?? []),
     ...(judged.replaced ?? []),
+    ...(judged.dropped ?? []),
     ...unsureQuotes,
     ...noTextQuotes,
     ...runCitesOf(judged),
