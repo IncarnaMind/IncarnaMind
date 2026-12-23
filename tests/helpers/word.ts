@@ -78,7 +78,7 @@ export function paragraph(
 export function table(rows: readonly (readonly string[])[], grid?: number): string {
   const columns = grid ?? Math.max(...rows.map((row) => row.length));
   const cell = (inner: string) =>
-    inner.startsWith("<w:tcPr") || inner.startsWith("<w:p")
+    /^<w:(?:tcPr|tbl|p)/u.test(inner)
       ? `<w:tc>${inner}${inner.includes("<w:p") ? "" : "<w:p/>"}</w:tc>`
       : `<w:tc>${paragraph(inner)}</w:tc>`;
   return `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/></w:tblPr><w:tblGrid>${'<w:gridCol w:w="2000"/>'.repeat(columns)}</w:tblGrid>${rows

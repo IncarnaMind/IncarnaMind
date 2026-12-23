@@ -70,10 +70,12 @@ import { sentencesOf } from "./paragraphSentences";
 import { skippedOn } from "./referenceBlocks";
 import {
   cellsOfCheckedRow,
+  claimInCell,
   holdsStandingResult,
   isStandingRowClaim,
   isTextBox,
   rowLeftOut,
+  tablesIn,
 } from "./rowResults";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
@@ -267,11 +269,18 @@ function eachSentence(
         walk(child, pos + 1 + offset, blockId, nextTable, nextCellPos);
       });
     };
+    const descendToTables = () => {
+      for (const [inner, at] of tablesIn(node, pos)) walk(inner, at, blockId, true, null);
+    };
     const isHeading =
       node.type.name === "heading" &&
       (input.headings === true ||
         (inNote && holdsStandingResult(node, pos, input.claims, disjointClaims)));
-    if ((UNCOUNTED.has(node.type.name) && !isHeading) || changeOf(node) !== null) return;
+    if (changeOf(node) !== null) return;
+    if (UNCOUNTED.has(node.type.name) && !isHeading) {
+      if (node.type.name === "tableHeader") descendToTables();
+      return;
+    }
     // An Analysis's own table and its caption are its run's, never sentences to check (#2378).
     if (
       node.type.name === "table" &&
@@ -366,18 +375,25 @@ function eachSentence(
       return;
     }
     if (input.headings === true && !workbook && node.type.name === "tableRow") {
-      if (node.firstChild?.type.name === "tableHeader") return;
+      if (node.firstChild?.type.name === "tableHeader") {
+        descendToTables();
+        return;
+      }
       const cells: { at: number; words: string; claimed: boolean }[] = [];
       node.forEach((cell, offset) => {
         const at = pos + 1 + offset;
-        const claimed =
-          claimOverlapping(input.claims, disjointClaims, at, at + cell.nodeSize) !== null;
+        const claimed = claimInCell(cell, at, input.claims, disjointClaims) !== null;
         cells.push({ at, words: cellText(cell), claimed });
       });
       const claimed = cells.some((cell) => cell.claimed);
       const words = cells.map((cell) => cell.words);
-      if (!claimed && (isWorkbookSectionRow(words) || isLabelAlone(words))) return;
-      if (!claimed && rowLeftOut(node, skipped)) return;
+      if (
+        !claimed &&
+        (isWorkbookSectionRow(words) || isLabelAlone(words) || rowLeftOut(node, skipped))
+      ) {
+        descendToTables();
+        return;
+      }
       const first = cells.find((cell) => cell.words !== "");
       for (const cell of cells) if (cell !== first && !cell.claimed) skippedCells.add(cell.at);
       if (first && cells.some((cell) => cell !== first && cell.words !== ""))
@@ -389,7 +405,10 @@ function eachSentence(
       for (const cell of cellsOfCheckedRow(node, pos, input, disjointClaims, skipped))
         skippedCells.add(cell);
     }
-    if (node.type.name === "tableCell" && skippedCells.has(pos)) return;
+    if (node.type.name === "tableCell" && skippedCells.has(pos)) {
+      descendToTables();
+      return;
+    }
     if (
       node.type.name === "paragraph" &&
       holdsTableMarker(node) &&

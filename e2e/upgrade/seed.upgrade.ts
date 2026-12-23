@@ -7,8 +7,12 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import * as Y from "yjs";
 import type { Citation, Document } from "../../src/core/api";
+import { wordImportProgressOf } from "../../src/shared/wordFiles";
+import { wordLookOf } from "../../src/shared/wordLook";
 import { gradientPng } from "../../tests/helpers/png";
+import { contractFile } from "../../tests/helpers/wordLookFiles";
 import {
   acceptPlainTextKeys,
   claudeCodeInHome,
@@ -43,6 +47,46 @@ import { CHECK_STATES, noteUpdate, type PlannedBlock, type Run } from "./notes";
 import { copyTree } from "./restore";
 
 const WORK = join(UPGRADE_ROOT, "work");
+
+/** A Note made from the User's Word file, with a version saved once it was all in. */
+async function noteFromWord(window: Page, folder: string, name: string): Promise<void> {
+  const path = join(folder, name);
+  await writeFile(path, contractFile());
+  const mindId = await viaCore(
+    window,
+    async (core, given) => {
+      const result = await core.importWordFile({ path: given, origin: "own" });
+      if (!result.ok) throw new Error(`Refused: ${result.refusal}`);
+      return result.mind.id;
+    },
+    path,
+  );
+  await expect
+    .poll(async () => {
+      const state = await viaCore(
+        window,
+        async (core, id) => {
+          const opened = await core.openMind(id);
+          await core.closeMind(id);
+          return Array.from(opened.state);
+        },
+        mindId,
+      );
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, new Uint8Array(state));
+      return wordLookOf(doc) !== null && wordImportProgressOf(doc) === null;
+    })
+    .toBe(true);
+  await viaCore(
+    window,
+    async (core, id) => {
+      await core.openMind(id);
+      await core.saveCheckpoint(id, "export");
+      await core.closeMind(id);
+    },
+    mindId,
+  );
+}
 
 async function documentsSettled(window: Page, count: number, minutes = 20): Promise<Document[]> {
   let documents: Document[] = [];
@@ -326,6 +370,8 @@ async function fillProfile(profile: ProfileName): Promise<void> {
         [mindId, more] as const,
       );
     }
+
+    await noteFromWord(window, dirs.home, zh ? "供货合同.docx" : "Supply agreement.docx");
 
     if (!zh) await withAgents(window, dirs.home, notes, mindIds, citations, documents);
 

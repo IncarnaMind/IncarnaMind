@@ -73,7 +73,7 @@ import {
   type WordReview,
 } from "./documents/formats/docxPackage";
 import { ExtractionError } from "./documents/formats/errors";
-import { closedControlsIn, closedToResume } from "./documents/formats/wordControls";
+import { closedToResume, keptWholeIn } from "./documents/formats/wordControls";
 import { packageSizeError } from "./documents/formats/zip";
 import { InvalidInputError, isRecord, MindReadOnlyError, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
@@ -224,7 +224,7 @@ export function createWordImports(options: WordImportsOptions) {
   /** Each import going on, resumed ones from before their package is read: whether it wrote every Block. */
   const going = new Map<string, Promise<boolean>>();
   /** A Note's package read again, as the Note has it. */
-  const readFor = async (mindId: string, bytes: Uint8Array, closedIn = closedControlsIn) => {
+  const readFor = async (mindId: string, bytes: Uint8Array, closedIn = keptWholeIn) => {
     const pkg = await openWordPackage(bytes);
     return readWordDocument(pkg, await reviewOf(pkg), content.peek(mindId, closedIn));
   };
