@@ -1713,7 +1713,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
           promptId = msg.id;
           const text = msg.params?.prompt?.[0]?.text ?? "";
           log({ event: "prompt", argv, text });
-          if (text.includes("FAIL_ONE")) {
+          if (text.includes("the User's request: FAIL_ONE")) {
             writeFileSync(${JSON.stringify(turn1Started)}, "1");
             const poll = () => {
               if (existsSync(${JSON.stringify(releaseTurn1)})) {
