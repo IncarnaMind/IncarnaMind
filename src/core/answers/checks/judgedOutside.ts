@@ -284,13 +284,13 @@ export { type CheckDraw, type CheckNumbering, type CheckShare, newCheckNumbering
 
 /**
  * Records the sentences belonging to a run's repeated refusal so orphan recovery never loops on
- * them while still recovering unrelated leftovers from other runs (#3961).
+ * them while still recovering unrelated leftovers from other runs (#3961). True when there are any.
  */
 export function markRefused(
   share: CheckShare,
   tasks: readonly string[],
   numbers: readonly number[],
-): void {
+): boolean {
   const matched = new Set<string>();
   const want = new Set(numbers);
   for (const task of tasks) {
@@ -312,6 +312,7 @@ export function markRefused(
     share.refused.add(line);
     if (!share.held.has(line) && share.left > 0) share.left -= 1;
   }
+  return matched.size > 0;
 }
 
 /**

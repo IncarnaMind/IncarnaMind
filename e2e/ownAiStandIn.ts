@@ -137,6 +137,8 @@ export interface OwnAiCheckConfig {
    * then ends as Claude Code 2.1.348 does, with `status` and `says` as it gives them.
    */
   unreachableAfter?: { parts: number; status: number | null; says: string; retrying?: boolean };
+  /** Its model's safety rules refuse any part of the check with this text in it. */
+  refuses?: string;
   holdFile?: string;
   stepFile?: string;
   readyFile?: string;

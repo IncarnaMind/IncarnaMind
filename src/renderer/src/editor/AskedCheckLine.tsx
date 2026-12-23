@@ -28,6 +28,7 @@ const TRIES_AGAIN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "settings-unreadable",
   "unreachable",
   "offline",
+  "safety",
 ]);
 
 /** A run stopped for what it showed or on an unverified check version opens the check in the agent's app, as its line says (#3639, #4049). */

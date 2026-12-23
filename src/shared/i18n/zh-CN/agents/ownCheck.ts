@@ -61,6 +61,8 @@ export const messages = {
     "{agent} 已结束，但没有做任何标记。再试一次，或在 {agent} 中提问。",
   "agents.ownCheck.problem.offline":
     "{agent} 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络。",
+  "agents.ownCheck.problem.safety":
+    "{agent} 的安全规则不允许它核对这段文字。可以换一个 AI 来核对。",
   "agents.ownCheck.problem.certificate":
     "你所在的网络会检查加密连接，而 {agent} 不接受它的证书。请联系公司的 IT 部门。",
   "agents.ownCheck.problem.outside":

@@ -221,6 +221,8 @@ export const messages = {
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
   "noteAsk.problem.offline":
     "{agent} couldn’t reach its AI service. Check your internet connection or sign in to this network.",
+  "noteAsk.problem.safety":
+    "The safety rules of {agent} stopped it from answering this. Try other words, or another AI.",
   "noteAsk.problem.certificate":
     "Your network checks secure connections, and {agent} won’t accept its certificate. Ask your IT team.",
   "noteAsk.problem.outside": "{agent} stopped because it asked for something outside this request.",

@@ -450,6 +450,33 @@ async function endUnreached({ status, says }, say, retrying) {
   });
 }
 
+/** Ends a run its model's safety rules refused, as Claude Code 2.1.348 does. */
+function endRefused(say) {
+  const says =
+    "API Error: Haiku 5.5 can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup\n\nMessage ID: msg_1";
+  say({ type: "system", subtype: "model_refusal_no_fallback" });
+  say({
+    type: "assistant",
+    error: "invalid_request",
+    is_api_error_message: true,
+    message: {
+      model: "<synthetic>",
+      stop_reason: "refusal",
+      content: [{ type: "text", text: says }],
+    },
+  });
+  say({
+    type: "result",
+    subtype: "success",
+    is_error: true,
+    terminal_reason: "api_error",
+    api_error_status: null,
+    stop_reason: "refusal",
+    safety_stops: 2,
+    result: says,
+  });
+}
+
 /** Handles sealed `--restricted` Check turns (Note, File, Canvas, Reply) via real MCP tools. */
 export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish }) {
   const mindId =
@@ -584,6 +611,10 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         message: { content: [{ type: "text", text: cfg.failAfter.says }] },
       });
       finish(cfg.failAfter.says, true);
+      return;
+    }
+    if (cfg.refuses && sentences.some(({ text }) => text.includes(cfg.refuses))) {
+      endRefused(say);
       return;
     }
     if (cfg.unreachableAfter && round >= cfg.unreachableAfter.parts) {

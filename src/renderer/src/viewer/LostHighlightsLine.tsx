@@ -18,7 +18,11 @@ function seenVersions(): string[] {
 
 function keepSeen(version: string): string[] {
   const seen = [...seenVersions().filter((each) => each !== version), version].slice(-MOST_SEEN);
-  localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+  } catch {
+    // Not remembered, then: the line shows again the next time the file opens.
+  }
   return seen;
 }
 

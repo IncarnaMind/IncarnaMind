@@ -870,7 +870,7 @@ async function reopen() {
 
 describe("the meeting's control and sheet after #3762's review", () => {
   beforeEach(async () => {
-    actions.core = {};
+    actions.core = { readDocumentText: async () => ({ pages: [] }) };
     const { useRequests } = await import("../../src/renderer/src/requests");
     useRequests.setState({ deleteAudio: null });
     useMeetings.setState({ detailsShown: {} });

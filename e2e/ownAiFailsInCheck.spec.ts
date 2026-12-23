@@ -245,6 +245,40 @@ test("a draft's check cut by a network's sign-in page says so, and goes on with 
   }
 });
 
+// protects=a page of a draft that the model's safety rules refuse leaves the rest checked: the card says why in our words, never the network, a raw line or a link, and Codex checks that page alone, in English and Chinese; fails_when=one page about an illness stops the whole check, or the User is sent to look at their Wi-Fi
+test("a page the model's safety rules refuse is left for the other program", async () => {
+  test.setTimeout(150_000);
+  await writeOwnAiCheckConfig(bin, { truth, refuses: "Berth 1 handled" });
+  const { app, window } = await launched();
+  try {
+    await openDocumentFromAll(window, "Draft");
+    const { button, card, problem } = parts(window);
+    await pointAndClick(window, button);
+    await expect(problem).toBeVisible({ timeout: 60_000 });
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      await expect(problem).toContainText(
+        translate(language, "agents.ownCheck.problem.safety", { agent: "Claude Code" }),
+      );
+      await expect(card).not.toContainText(/API Error|anthropic|Haiku/);
+      await expect(card.getByTestId("file-check-with")).toHaveText(
+        translate(language, "agents.ownCheck.checkRestWith", { agent: "Codex" }),
+      );
+      await shot(window, `own-ai-safety-${language}`);
+    }
+    const kept = await results(window);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(LINES.length);
+
+    await pointAndClick(window, card.getByTestId("file-check-with"));
+    await expect.poll(async () => (await results(window)).length, { timeout: 60_000 }).toBe(24);
+    const all = await results(window);
+    expect(all.filter((each) => each === "supported")).toHaveLength(kept.length);
+  } finally {
+    await app.close();
+  }
+});
+
 // protects=on a Note, a certificate Claude Code doesn't accept is said with who can help and no Try again; fails_when=the raw error shows, or a button offers what can only fail
 test("a Note's check stopped by a network's certificate says to ask the IT team", async () => {
   test.setTimeout(120_000);

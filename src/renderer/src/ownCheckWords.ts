@@ -88,6 +88,7 @@ const ANOTHER_CAN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "billing",
   "org-plan-off",
   "certificate",
+  "safety",
   "signed-out",
   "missing",
   "too-old",

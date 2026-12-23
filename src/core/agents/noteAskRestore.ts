@@ -41,6 +41,7 @@ const NOTE_TURN_PROBLEMS = {
   service: true,
   offline: true,
   certificate: true,
+  safety: true,
   refused: true,
   "too-much": true,
   "tools-unavailable": true,

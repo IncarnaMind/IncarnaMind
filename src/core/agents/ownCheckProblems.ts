@@ -25,6 +25,7 @@ export const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   service: "service",
   offline: "offline",
   certificate: "certificate",
+  safety: "safety",
   update: "failed",
   "bad-config": "bad-config",
   "tools-unavailable": "tools-unavailable",
@@ -94,6 +95,7 @@ export function toCheckProblem(problem: NoteTurnProblem | null | undefined): Own
     case "newer-version":
     case "offline":
     case "certificate":
+    case "safety":
       return problem;
     default:
       return "failed";

@@ -102,7 +102,9 @@ export const RETRY_OTHER_PROGRAM = new Set([
   "settings-unreadable",
 ]);
 
+/** Which failure the User is told of, lowest first: a page refused stops only itself, so it is last. */
 export const failureRank = (reason: OwnAiFailure): number => {
+  if (reason === "safety") return HALTING_FAILURES.length + 1;
   const at = HALTING_FAILURES.indexOf(reason);
   return at < 0 ? HALTING_FAILURES.length : at;
 };

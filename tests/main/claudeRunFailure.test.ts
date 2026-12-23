@@ -65,6 +65,30 @@ describe("a request of Claude Code's that its AI service gave no answer to", () 
     expect(JSON.stringify(logged.mock.calls)).not.toContain(PAGE_TITLE);
   });
 
+  // protects=a refusal by the model's safety rules, which 2.1.348 ends with the null status of a service never reached, and a block by the service's content filter, are told as that, with none of the program's raw line; any other 400 names no reason; fails_when=somebody with a medical file reads to check their Wi-Fi, or only that it stopped
+  test("a refusal by the model's safety rules is never a service out of reach", () => {
+    const refused =
+      "API Error: Haiku 5.5 can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup\n\nMessage ID: msg_1";
+    const failure = createRunFailure(() => undefined);
+    expect(failure.replied(...itsError("invalid_request", refused))).toBe(true);
+    expect(
+      failure.ended({ ...ended(null, refused), stop_reason: "refusal", safety_stops: 2 }),
+    ).toEqual({ kind: "failed", reason: "safety" });
+
+    for (const [words, reason] of [
+      ["API Error: 400 Output blocked by content filtering policy", "safety"],
+      ["API Error: 400 max_tokens: must be greater than 0", "other"],
+    ] as const) {
+      const blocked = createRunFailure(() => undefined);
+      const [message, parts] = itsError("unknown", words);
+      expect(blocked.replied({ ...message, api_error_status: 400 }, parts)).toBe(true);
+      expect(blocked.ended({ ...ended(400, words), stop_reason: "stop_sequence" })).toEqual({
+        kind: "failed",
+        reason,
+      });
+    }
+  });
+
   // protects=a run stopped while it retries a service it can't reach says that, and one stuck for no such reason says it stopped answering; fails_when=a User with no network reads that the program stopped answering
   test("a run stopped while it retries says what it retried for", () => {
     const failure = createRunFailure(() => undefined);

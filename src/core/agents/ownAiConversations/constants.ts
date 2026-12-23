@@ -44,6 +44,7 @@ export const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, Note
   stalled: "stalled",
   offline: "offline",
   certificate: "certificate",
+  safety: "safety",
   compaction: "compaction",
   unsupported: "failed",
   "check-unsupported": "failed",

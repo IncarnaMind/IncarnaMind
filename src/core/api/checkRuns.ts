@@ -51,6 +51,8 @@ export type OwnAiCheckProblem =
   | "offline"
   /** The network answers with a certificate the program doesn't trust: trying again never helps. */
   | "certificate"
+  /** The model's safety rules stopped it from judging some of the text: another program may. */
+  | "safety"
   /** A check report was refused twice for the same reason and stopped (#3961). */
   | "refused"
   /** Evidence for one or more sentences couldn't be kept while the other marks stood (#3961). */

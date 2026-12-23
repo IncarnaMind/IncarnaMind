@@ -65,6 +65,8 @@ export const messages = {
     "{agent} finished without marking anything. Try again, or ask it in {agent}.",
   "agents.ownCheck.problem.offline":
     "{agent} couldn’t reach its AI service. Check your internet connection or sign in to this network.",
+  "agents.ownCheck.problem.safety":
+    "The safety rules of {agent} stopped it from checking this text. Another AI may check it.",
   "agents.ownCheck.problem.certificate":
     "Your network checks secure connections, and {agent} won’t accept its certificate. Ask your IT team.",
   // A check run on Codex stopped by its watch, or ended by its service with no category (#3639).

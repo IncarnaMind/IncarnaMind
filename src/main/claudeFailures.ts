@@ -18,12 +18,22 @@ const FAILURE_OF: Record<string, OwnAiFailure> = {
 export const claudeFailureOf = (category: unknown): OwnAiFailure | null =>
   typeof category === "string" ? (FAILURE_OF[category] ?? null) : null;
 
+/**
+ * Whether the model's safety rules ended it, by 2.1.348's fields: a refusal gives a null status, as
+ * a service never reached does, and a block by the service's filter is a 400 like any other.
+ */
+const refusedBySafety = ({ stop_reason, api_error_status, result }: Record<string, unknown>) =>
+  stop_reason === "refusal" ||
+  (api_error_status === 400 && /\bcontent filtering policy\b/i.test(String(result ?? "")));
+
 export const claudeEndedOf = (result: Record<string, unknown>): OwnAiFailure | null =>
   result.terminal_reason === "prompt_too_long"
     ? "too-long"
     : claudeFailureOf(result.api_error_code) === "org-plan-off"
       ? "org-plan-off"
-      : null;
+      : refusedBySafety(result)
+        ? "safety"
+        : null;
 
 /** An authority the program doesn't trust, as where a company's proxy signs what passes it. */
 const UNTRUSTED_AUTHORITY =

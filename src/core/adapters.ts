@@ -1815,6 +1815,8 @@ export type OwnAiFailure =
   | "offline"
   /** Its service's certificate is one the agent doesn't trust, as where a company reads secure traffic. */
   | "certificate"
+  /** The model's safety rules stopped it from answering: the same words asked again end the same way. */
+  | "safety"
   /**
    * Before anything was sent, the agent didn't take what a Note's conversation needs of it (#3653):
    * Claude Code didn't register the hook that makes a write to its own instructions ask. An update
