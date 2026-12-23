@@ -1,6 +1,8 @@
 import { EditorContent } from "@tiptap/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
+import type { SourcesTold } from "../../../core/api";
 import { useReadAgentsToAsk } from "../askYourAi";
+import { ToldSources } from "../components/ToldSources";
 import { buttonStyle } from "../components/ui";
 import { copyText } from "../copied";
 import { core } from "../core";
@@ -47,6 +49,17 @@ export function FileAskAll({
   );
   const copies =
     item.kind === "file" && (file.marks.some(needsLook) || differsOf(file.verification) > 0);
+  const [tells, setTells] = useState<SourcesTold | null>(null);
+  const copyCorrections = async (withoutSources = false) => {
+    const corrections = await core.fileCorrections(mindId, withoutSources);
+    await copyText(corrections.text);
+    setTells(corrections.tells ?? null);
+  };
+  const press = (withoutSources?: boolean) =>
+    void copyCorrections(withoutSources).catch((error: unknown) =>
+      useAppStore.getState().reportError(error),
+    );
+  const [said = ""] = t("corrections.copied", { tells: "\u0000" }).split("\u0000");
   const copyLeads = copies && (isPdf || !ask);
   const copy = copies && (
     <button
@@ -54,12 +67,7 @@ export function FileAskAll({
       type="button"
       data-testid="file-check-copy-corrections"
       className={buttonStyle(copyLeads ? "primary" : "secondary", "sm")}
-      onClick={() =>
-        void core
-          .fileCorrections(mindId)
-          .then(copyText)
-          .catch((error: unknown) => useAppStore.getState().reportError(error))
-      }
+      onClick={() => press()}
     >
       {t("corrections.copy")}
     </button>
@@ -87,6 +95,20 @@ export function FileAskAll({
           {!copyLeads && copy}
           {last}
         </div>
+      )}
+      {copy && tells && (
+        <p role="status" data-testid="file-check-copied-tells" className="check-card-note">
+          {said}
+          <ToldSources tells={tells} /> ·{" "}
+          <button
+            type="button"
+            data-testid="file-check-copy-without-sources"
+            onClick={() => press(true)}
+            className="text-ink-secondary hover:text-ink hover:underline"
+          >
+            {t("export.tells.copyWithout")}
+          </button>
+        </p>
       )}
     </MindIdContext.Provider>
   );

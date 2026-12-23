@@ -215,6 +215,8 @@ export interface FixedSince {
   removed: number;
   /** All that needed a look. */
   of: number;
+  /** Need a look now, on a line the earlier version didn't have. */
+  added: number;
 }
 
 /** A file's or a Canvas's version's check document (#4170). */

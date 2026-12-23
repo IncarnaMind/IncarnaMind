@@ -314,7 +314,7 @@ describe("Edit as a note", () => {
     const file = await countsOf(core, check, check.targetId, coast.id);
     expect(file.health.toCheck).toEqual([]);
     expect(resultsIn(check)[0]?.sentence).toBe("The tank held 102 litres of H2O.");
-    expect(await core.fileCorrections(check.targetId)).toContain(
+    expect((await core.fileCorrections(check.targetId)).text).toContain(
       "The tank held 10² litres of H₂O.",
     );
 

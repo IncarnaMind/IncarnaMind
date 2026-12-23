@@ -376,6 +376,13 @@ for (const [name, bytes] of [
         await catchCopies(window);
         await pointAndClick(window, checkCard.getByTestId("file-check-copy-corrections"));
         await expect.poll(() => copied(window)).toContain(ASKS[language].entry);
+        // The list goes to whoever wrote the file: the card says what it names, and copies it without (#110).
+        const source = "“Harbour log”";
+        await expect(checkCard.getByTestId("file-check-copied-tells")).toContainText(source);
+        await screenshot(window, `${name.slice(6)}-${language}-copied`);
+        await pointAndClick(window, checkCard.getByTestId("file-check-copy-without-sources"));
+        await expect.poll(() => copied(window)).not.toContain("Harbour log");
+        await expect(checkCard.getByTestId("file-check-copied-tells")).toHaveCount(0);
         await pointAndClick(window, checkCard.getByTestId("file-health-look"));
         await expect(checkCard).toBeHidden();
         await expectCardAt(window, `mark.claim-wash:has-text("${FAR_APART[0]}")`);

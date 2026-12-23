@@ -26,14 +26,13 @@ import { quitCopyOptions } from "../../src/shared/exportOptions";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
 import { recordProposalRequest } from "../../src/shared/proposals";
-import { folderScope } from "../../src/shared/searchScope";
 import {
   recordWordImportProgress,
   wordFileOf,
   wordImportProgressOf,
 } from "../../src/shared/wordFiles";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, linkAndProcess, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { acceptedParagraphs, checkWellFormed, textOf, unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, readMind, writeMind } from "../helpers/minds";
@@ -869,13 +868,13 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       language: "en" as const,
       cited: "Unsupported: Tides doesn’t mention the harbour.",
       found: "Unsupported: The report gives no margins.",
-      nothing: "Not found in “All Documents”.",
+      nothing: "Not found in the Documents checked.",
     },
     {
       language: "zh-CN" as const,
       cited: "无依据：Tides doesn’t mention the harbour.",
       found: "无依据：The report gives no margins.",
-      nothing: "未找到：未在“全部文档”中找到。",
+      nothing: "未在核对的文档中找到。",
     },
   ])(
     "$language: a cited sentence with no part named, and one whose check found a Passage, say Unsupported with the check's words, as their cards do; only one nothing in scope was about says Not found",
@@ -933,7 +932,7 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       expect(comments).toContain(cited);
       expect(comments).toContain(found);
       expect(comments).toContain(nothing);
-      expect(comments.match(/Not found|未找到/g)).toHaveLength(1);
+      expect(comments.match(/Not found|未在核对的文档中找到/g)).toHaveLength(1);
     },
   );
 
@@ -974,7 +973,7 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
     });
     expect([...comments.matchAll(/<w:comment /g)]).toHaveLength(2);
     expect(textOf(comments)).toContain("Contradicted: The report says £182.9m.");
-    expect(textOf(comments)).toContain("Not found in “All Documents”.");
+    expect(textOf(comments)).toContain("Not found in the Documents checked.");
     const [first, second, third] = paragraphsIn(document);
     expect(first).toMatch(
       /<w:commentRangeStart w:id="(\d+)"\/>[\s\S]*Halden held cash of £192\.9m\.[\s\S]*<w:commentRangeEnd w:id="\1"\/>/,
@@ -1006,14 +1005,14 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       covered: "home working two days a week",
       uncovered: "staff in general",
       covers: `Unsupported: the Documents support home working two days a week, not the parts about staff in general (“${CLAUSE}”, Employment Agreement, p. 1)`,
-      nothing: "Not found in “All Documents”.",
+      nothing: "Not found in the Documents checked.",
     },
     {
       language: "zh-CN" as const,
       covered: "每周在家工作两天",
       uncovered: "全体员工",
       covers: `无依据：核对的文档支持每周在家工作两天，但不支持全体员工的部分（“${CLAUSE}”，Employment Agreement，第 1 页）`,
-      nothing: "未找到：未在“全部文档”中找到。",
+      nothing: "未在核对的文档中找到。",
     },
   ])(
     "$language: a sentence the check quoted a Passage for part of says what it supports, as its card does; one nothing backs keeps its words",
@@ -1052,20 +1051,18 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
   test.each([
     {
       language: "en" as const,
-      one: "Not found in “Okoro agreement”.",
-      two: "Not found in “Okoro agreement” or 1 more.",
+      nothing: "Not found in the Documents checked.",
       changed: "Needs re-check: the note’s Search scope has changed since.",
     },
     {
       language: "zh-CN" as const,
-      one: "未找到：未在“Okoro agreement”中找到。",
-      two: "未找到：未在“Okoro agreement”等 2 项中找到。",
+      nothing: "未在核对的文档中找到。",
       changed: "需重新核对：这篇笔记的搜索范围已更改。",
     },
   ])(
-    // protects=the Word comment of a sentence checked in the Mind's chosen scope names that scope, as its card does, and one checked in another scope than the Mind's now needs a re-check (#1623); fails_when=it says All Documents, another wording than the card's, or keeps a verdict made elsewhere; no_claim=the card itself (e2e).
-    "$language: a sentence checked in the Mind's chosen scope says where it looked, as its card does",
-    async ({ language, one, two, changed }) => {
+    // protects=whoever gets the Word file isn't told the names of the User's own Folders and Documents that say nothing about a sentence, and one checked in another scope than the Mind's now needs a re-check (#1623); fails_when=a comment names what was searched, or keeps a verdict made elsewhere; no_claim=the card itself, which names the scope (e2e).
+    "$language: a sentence checked in the Mind's chosen scope doesn't say where it looked",
+    async ({ language, nothing, changed }) => {
       const { core, mindId, client } = await setUp({
         body: paragraph("Margins widened in 2026.") + paragraph("Costs fell in 2025."),
       });
@@ -1104,46 +1101,14 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
         return textOf(unzip(result.data).get("word/comments.xml")?.toString("utf8") ?? "");
       };
 
-      const inOkoro = await commentsWith([okoro.id]);
-      expect(inOkoro).toContain(one);
-      expect(inOkoro).toContain(changed);
-      const inBoth = await commentsWith([okoro.id, adeyemi.id]);
-      expect(inBoth).toContain(two);
-      expect(inBoth).toContain(changed);
-      expect(inBoth).not.toContain(one);
+      for (const chosen of [[okoro.id], [okoro.id, adeyemi.id]]) {
+        const comments = await commentsWith(chosen);
+        expect(comments).toContain(nothing);
+        expect(comments).toContain(changed);
+        expect(comments).not.toMatch(/Okoro|Adeyemi/u);
+      }
     },
   );
-
-  // protects=a Linked folder chosen as the Mind's scope is named by its own name in the Word comment, and a Folder deleted since still reads as deleted; fails_when=the Linked folder reads as a deleted Folder; no_claim=the card, which names it from the window's Folders.
-  test("a sentence checked in a Linked folder chosen as the scope names that folder, and one in a Folder since deleted says it was deleted", async () => {
-    const { core, mindId, client } = await setUp({
-      body: paragraph("Leave is 30 days.") + paragraph("Margins widened in 2026."),
-    });
-    const notes = join(await createTempDataFolder(), "Notes");
-    await writeSourceFile(notes, "Holiday.md", "# Holiday\n\nLeave is 25 days.\n");
-    await linkAndProcess(core, notes);
-    const linked = (await core.listFolders()).find((folder) => folder.name === "Notes");
-    if (!linked) throw new Error("The Linked folder has no Folder.");
-    const gone = await core.createLibraryGroup({ name: "Old harbours", description: "" });
-    const inFolder = (value: string, folderId: string) => {
-      const scope = { folderId: null, widened: false, chosen: folderScope(folderId) };
-      return checked(value, "unsupported", null, null, { scope });
-    };
-    editMind(client, ([first, second]) => [
-      { ...(first as JSONContent), content: [inFolder("Leave is 30 days.", linked.id)] },
-      { ...(second as JSONContent), content: [inFolder("Margins widened in 2026.", gone.id)] },
-    ]);
-    await core.deleteLibraryGroup(gone.id);
-    const commentsIn = async (folderId: string) => {
-      setMindScope(client.doc, folderScope(folderId));
-      await client.settled();
-      const result = await core.exportMind(mindId, { format: "docx", commentFailedChecks: true });
-      return textOf(unzip(result.data).get("word/comments.xml")?.toString("utf8") ?? "");
-    };
-
-    expect(await commentsIn(linked.id)).toContain("Not found in “Notes”.");
-    expect(await commentsIn(gone.id)).toContain("Not found in “Deleted Folder”.");
-  });
 
   test("a Supported imported sentence keeps every record-cite comment, the existing comments and other paragraphs", async () => {
     const sentence = "The record supports only part of this claim.";

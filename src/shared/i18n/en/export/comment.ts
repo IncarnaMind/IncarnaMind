@@ -37,8 +37,7 @@ export const messages = {
     "Needs re-check: the note is in another Folder now, and this result rested on the whole Folder.",
   "export.comment.sentence.needs-recheck.search-scope":
     "Needs re-check: the note’s Search scope has changed since.",
-  "export.comment.sentence.notFound": "Not found in “{scope}”.",
-  "export.comment.sentence.notFound.more": "Not found in “{scope}” or {count} more.",
+  "export.comment.sentence.notFound": "Not found in the Documents checked.",
   "export.comment.sentence.inNote": "In this note: “{sentence}”",
   "export.comment.sentence.ownWorkings":
     "Unsupported: only the author’s own working file says this.",

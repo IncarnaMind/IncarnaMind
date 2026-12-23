@@ -1,8 +1,8 @@
 /**
  * What the undo line of an add offers beside Undo: Open the file, or show the batch, and Ask about
- * it. With a draft among them, Check takes Ask's place, or stands beside it for a workbook, which is
- * as often a source (#4972); beside PDFs, or with several Word files, the User picks which file to
- * check (#4992, #5023).
+ * it. With a draft among them, Check takes Ask's place, or stands beside it for a workbook or a PDF
+ * added alone, which is as often a source (#4972); beside PDFs, or with several Word files, the User
+ * picks which file to check (#4992, #5023).
  */
 import { type ReactNode, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -27,9 +27,11 @@ export const addedActionClass =
 
 const report = (error: unknown) => useAppStore.getState().reportError(error);
 
-export function useAddedDraft(ids: ReadonlySet<string>): Document | undefined {
+type Adds = readonly ReadonlySet<string>[];
+
+export function useAddedDraft(ids: ReadonlySet<string>, adds?: Adds): Document | undefined {
   const waiting = useLastChecked(waitingFile);
-  return useAppStore((state) => addedDraft(state.documents, ids, waiting));
+  return useAppStore((state) => addedDraft(state.documents, ids, waiting, adds));
 }
 
 /** Opens the file and checks it, once the files added with it are read. */
@@ -68,10 +70,11 @@ function CheckButton({
 export function usePickAdded(
   ids: ReadonlySet<string>,
   className: string,
+  adds?: Adds,
 ): { button: ReactNode; menu: ReactNode } | null {
   const t = useT();
-  const files = useAppStore(useShallow((state) => addedToPick(state.documents, ids)));
-  const draft = useAddedDraft(ids);
+  const files = useAppStore(useShallow((state) => addedToPick(state.documents, ids, adds)));
+  const draft = useAddedDraft(ids, adds);
   const { buttonProps, menuProps, close } = usePopoverMenu();
   if (draft || files.length === 0) return null;
   const words = t("undo.checkOneAdded");
@@ -152,6 +155,7 @@ export function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
     ids.size === 1 ? state.documents.find((doc) => ids.has(doc.id)) : undefined,
   );
   const draft = useAddedDraft(ids);
+  const checked = draft ?? (file?.kind === "pdf" ? file : undefined);
   const label = file ? t("undo.openAdded", { name: file.name }) : t("undo.showAdded");
   const open = () => {
     const store = useAppStore.getState();
@@ -179,10 +183,10 @@ export function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
       >
         {label}
       </button>
-      {draft && draft === file && (
+      {checked && checked === file && (
         <>
           <span aria-hidden="true">·</span>
-          <CheckButton file={draft} ids={ids} named={false} />
+          <CheckButton file={checked} ids={ids} named={false} />
         </>
       )}
       {(!draft || draft.kind === "xlsx") && (

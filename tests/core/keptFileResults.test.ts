@@ -990,10 +990,10 @@ describe("results a checked file keeps (#4972)", () => {
     expect(await core.fixedSince(item)).toBeNull();
     await save("Plan.xlsx", sheets({ Plan: [...ROWS.slice(0, 2), ["Dunlin", 300], ["Teal", 7]] }));
     await check("Plan.xlsx");
-    expect(await core.fixedSince(item)).toEqual({ fixed: 1, removed: 0, of: 2 });
+    expect(await core.fixedSince(item)).toEqual({ fixed: 1, removed: 0, added: 0, of: 2 });
     await save("Plan.xlsx", sheets({ Plan: [...ROWS.slice(0, 2), ["Dunlin", 300]] }));
     await check("Plan.xlsx");
-    expect(await core.fixedSince(item)).toEqual({ fixed: 0, removed: 1, of: 1 });
+    expect(await core.fixedSince(item)).toEqual({ fixed: 0, removed: 1, added: 0, of: 1 });
   }, 60_000);
 
   // protects=#5002: a Word file's sentences and table rows, and a deck's lines, are followed too; fails_when=only a sheet's cells say what was fixed
@@ -1021,7 +1021,7 @@ describe("results a checked file keeps (#4972)", () => {
             ["Kestrel", "100"],
           ]),
       }),
-      since: { fixed: 2, removed: 1, of: 3 },
+      since: { fixed: 2, removed: 1, added: 0, of: 3 },
     },
     {
       name: "Deck.pptx",
@@ -1033,7 +1033,7 @@ describe("results a checked file keeps (#4972)", () => {
         { title: "Ferries", lines: ["Kestrel made 100 trips.", "Heron made 200 trips."] },
         { title: "Birds", lines: ["Dunlin made 998 trips."] },
       ]),
-      since: { fixed: 1, removed: 0, of: 2 },
+      since: { fixed: 1, removed: 0, added: 0, of: 2 },
     },
   ])(
     "$name says what it fixed",

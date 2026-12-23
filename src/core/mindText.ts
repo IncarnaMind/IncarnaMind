@@ -84,7 +84,6 @@ import {
   readProposalAttribute,
   readProposalRef,
 } from "../shared/proposals";
-import type { ScopeKind } from "../shared/searchScope";
 import { comparisonCellTarget } from "../shared/signOffs";
 import { readWordAtom, wordAtomText, wordNoteNumberingOf } from "../shared/wordFiles";
 import { DEFAULT_NOTE_NUMBERING } from "../shared/wordNotes";
@@ -104,6 +103,7 @@ import {
   type CitationAttributes,
   type CitedWork,
   type ClaimCalculation,
+  type ClaimChange,
   COMMENT_MARK,
   COMPARISON_ROW_NODE,
   COMPARISON_TABLE_NODE,
@@ -229,6 +229,10 @@ export type FailedSentence = {
   row?: true;
   /** A footnote's: its comment is on the footnote's number, so it says these words of it. */
   inNote?: string;
+  /** What to write instead, and the sentence it is written in. */
+  change?: { sentence: string; change: ClaimChange };
+  /** The User's Documents its comment names; one kept inside a Folder is never named (#4050). */
+  names?: string[];
 } & (
   | { check: "record-cites" }
   | { check: "sums" }
@@ -248,8 +252,6 @@ export type FailedSentence = {
       named: { word: HeadVerdictWord; why: UnsupportedReason | null } | null;
       /** The Passage it was judged on, wherever the check keeps it; no quote as for a contradiction. */
       quoted: { quote: string | null; source: string } | null;
-      /** Where it looked, as `scopeName` names it; null for every Document. */
-      scope: { kind: ScopeKind; name: string | null; more: number } | null;
       nearest: { quote: string; source: string } | null;
       covers: { covered: string; uncovered: string; quote: string; source: string } | null;
       /** What the sentence's own Citations support and don't, as its card says. */
