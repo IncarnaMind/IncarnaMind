@@ -12,7 +12,7 @@ import { unreadPictureParts, unreadPlacesParts } from "../../shared/unreadWords"
 import { verificationOf } from "../../shared/verification";
 import { type FilePlace, filePlacesOf } from "../answers/checks/filePlaces";
 import { workbookCellsOf } from "../answers/checks/standing";
-import { tableClaim, workbookCellHeadings } from "../answers/checks/verifyTables";
+import { createTableCache, tableClaim, workbookCellHeadings } from "../answers/checks/verifyTables";
 import { BLOCK_ID_ATTRIBUTE, type ClaimChange, type DocumentKind } from "../api";
 import type { CheckRecord } from "./index";
 import { resultText, type Translator, translatorFor } from "./labels";
@@ -108,6 +108,7 @@ export async function fileCorrections(
   const entries = read(targetId, (blocks): Entry[] => {
     const verification = blocks.doc ? verificationOf(blocks.doc) : null;
     const workbook = workbookCellsOf(verification);
+    const tables = createTableCache();
     const placeOf = filePlacesOf(blocks, kindOf(targetId), verification);
     const lines = new Map<string, { element: Y.XmlElement; at: number }>();
     for (const element of blocks.createTreeWalker(() => true)) {
@@ -122,7 +123,7 @@ export async function fileCorrections(
     });
     const sentenceOf = ({ blockId, text }: SentenceItem): string => {
       const element = lines.get(blockId ?? "")?.element;
-      const row = element && tableClaim({ element, text }, workbook);
+      const row = element && tableClaim({ element, text }, workbook, tables);
       return oneLine(row && row !== "not-a-claim" ? row.claim : text);
     };
     const formulaCells = [
@@ -132,7 +133,7 @@ export async function fileCorrections(
     const cellNames = Object.fromEntries(
       formulaCells.flatMap(({ blockId }) => {
         const element = lines.get(blockId)?.element;
-        const { row, column } = element ? workbookCellHeadings(element, workbook) : {};
+        const { row, column } = element ? workbookCellHeadings(element, workbook, tables) : {};
         const name = [row, column].filter(Boolean).join(" · ");
         return name === "" ? [] : [[blockId, name]];
       }),

@@ -80,7 +80,9 @@ export function setupAgentPrep(ctx: Stage29) {
       const verification = fragment.doc ? verificationOf(fragment.doc) : null;
       const placeOf = filePlacesOf(
         fragment,
-        handed ?? checkTargets.documentOf(mindId)?.kind,
+        handed ??
+          checkTargets.documentOf(mindId)?.kind ??
+          (verification?.workbook ? "xlsx" : verification?.slides ? "pptx" : undefined),
         verification,
       );
       const reading = readingOf(fragment, {
