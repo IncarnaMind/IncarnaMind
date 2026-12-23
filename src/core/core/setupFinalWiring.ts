@@ -17,6 +17,7 @@ export function setupFinalWiring(ctx: Stage35) {
   const {
     adapters,
     agents,
+    agentSetup,
     allowFixQuote,
     batches,
     bind,
@@ -112,6 +113,9 @@ export function setupFinalWiring(ctx: Stage35) {
     keepRequest: (request) => agents.keepRequest(request),
     askedToCheck: (pairingId, mindId) => agents.askedToCheck(pairingId, mindId),
     openLink: adapters.agents?.openLink ?? null,
+    ...(adapters.agents?.takesLink && { takesLink: adapters.agents.takesLink }),
+    installed: async (client) =>
+      (await agentSetup.clients()).some((each) => each.id === client && each.installed),
     say: (key, params) => translate(settings.get().language, key, params),
     log: adapters.log ?? silentLogger,
   });

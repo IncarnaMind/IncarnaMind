@@ -16,6 +16,7 @@ import type { MessageKey } from "../../shared/i18n";
 import { stillBeingRead } from "./addedDraft";
 import { forgetAsked, heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
+import { forgetWaitingCheck } from "./checkOnceConnected";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
 import { core } from "./core";
 import {
@@ -212,6 +213,7 @@ export async function pressCheck(
   }: { allDocuments?: boolean; again?: boolean; added?: boolean } = {},
 ): Promise<boolean> {
   const key = itemKey(item);
+  forgetWaitingCheck();
   lastAsked.set(key, { again, added });
   const startHash = currentHashOf(item);
   let checkedHash = startHash;

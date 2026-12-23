@@ -50,8 +50,8 @@ New to IncarnaMind? Start with [Quick start](docs/quick-start.md), [Connect your
 <details>
 <summary>If your system won't open it</summary>
 
-- **Windows** says "Windows protected your PC": click **More info**, then **Run anyway**.
-- **macOS** says it can't verify IncarnaMind: open it once and click **Done**, then **System Settings → Privacy & Security → Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/IncarnaMind.app`. Until the app is notarized, it can't update itself, so it tells you when a new version is out.
+- **Windows** says “Windows protected your PC”: click **More info**, then **Run anyway**.
+- **macOS** says it cannot verify IncarnaMind: open it once and click **Done**, then open **System Settings › Privacy & Security** and click **Open Anyway**. Confirm the second warning too. Until the app is notarized, it can't update itself, so it tells you when a new version is out.
 - **Linux**: for the AppImage, run `chmod +x IncarnaMind-*.AppImage`. On Ubuntu 22.04 or later, also `sudo apt install libfuse2` (`libfuse2t64` on 24.04 and later). On 24.04 and later, the AppImage runs without the app's sandbox.
 
 </details>
@@ -77,7 +77,7 @@ npm install && npm run dev
 | **Library** | Your files, read where they are: PDF, Word, PowerPoint, Excel and more. Ask them all at once, every page cited. |
 | **Folders** | Link your folders, or file Documents in Folders of your own. |
 | **Meet** | A live transcript made on your computer, help during the call, and notes that cite who said what. Your AI can find and cite a meeting too. |
-| **Write and analyse** | No agent? IncarnaMind's own assistant drafts, charts spreadsheets and asks many documents the same questions, every input cited. |
+| **Write and analyse** | Ask at the foot of a Note: your AI drafts there, charts your spreadsheets and works out figures from them, with its sources cited. With no AI connected you can still read, search, write and record. |
 | **Word** | Edit a Word file and export it as Word again: the parts you didn't touch stay exactly as they were, and your edits can go in as tracked changes. Or export a Note to Word with footnotes in eight citation styles. |
 
 <details>

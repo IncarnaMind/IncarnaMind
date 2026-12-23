@@ -92,11 +92,21 @@ export function useAgentPairingsRead(): Read<AgentPairing[]> {
 
 /** The agents IncarnaMind can be set up in, those on this computer first (src/core/agents/clients.ts). */
 export function useAgentClients(): Read<AgentClient[]> {
-  const read = useRead("The agents IncarnaMind can be set up in", () =>
-    core.listAgentClients().then((list) => {
-      clientsRead = list;
-      return list;
-    }),
+  // An app the User installed meanwhile is found as they come back to this window.
+  const [returns, setReturns] = useState(0);
+  useEffect(() => {
+    const back = () => setReturns((count) => count + 1);
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, []);
+  const read = useRead(
+    "The agents IncarnaMind can be set up in",
+    () =>
+      core.listAgentClients().then((list) => {
+        clientsRead = list;
+        return list;
+      }),
+    [returns],
   );
   return read.state === "loading" && clientsRead ? { state: "ready", data: clientsRead } : read;
 }

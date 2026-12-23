@@ -13,6 +13,7 @@ export const messages = {
   "error.agent.noFolders": "Choose at least one Folder for the agent to read.",
   "error.agent.notConnected": "That agent isn’t connected.",
   "error.agent.notConnectedNamed": "{agent} isn’t connected.",
+  "error.agent.notInstalled": "{agent} isn’t installed on this computer.",
   "error.agent.proposeChoice": "Whether an agent may propose changes must be true or false.",
   "error.agent.selectionTooLong":
     "That’s more than your AI can be handed at once. Select fewer words and ask again.",

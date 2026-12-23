@@ -4,7 +4,11 @@ export const messages = {
   "setupPage.agents.failed": "Couldn\u2019t list the agents on this computer",
   "setupPage.ai.alsoInstalls": "Also downloads Claude Code from Anthropic, so you can ask here",
   "setupPage.ai.another": "Another app…",
+  "setupPage.ai.another.command": "Installs with a command",
   "setupPage.ai.another.title": "Another app",
+  "setupPage.ai.chatgpt.details":
+    "Opens OpenAI’s download page in your browser. Sign in to the app; it shows here when you come back.",
+  "setupPage.ai.chatgpt.line": "For ChatGPT users. Install the app, then come back.",
   "setupPage.ai.connect": "Connect",
   "setupPage.ai.connected": "Connected",
   "setupPage.ai.connections.failed": "Couldn’t read which AI apps are connected",
@@ -31,7 +35,7 @@ export const messages = {
   "setupPage.ai.install.downloading": "Downloading from Anthropic…",
   "setupPage.ai.install.installing": "Installing into your user folder…",
   "setupPage.ai.install.kept": "Claude Code stays installed.",
-  "setupPage.ai.install.line": "Downloads from Anthropic into your user folder.",
+  "setupPage.ai.install.line": "For a paid Claude plan. Downloads from Anthropic.",
   "setupPage.ai.install.notYet": "Not signed in yet",
   "setupPage.ai.install.sends":
     "Your operating system and architecture go to Anthropic for the download.",
