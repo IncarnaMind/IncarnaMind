@@ -232,28 +232,23 @@ export function OfferedAskButtons({
             >
               {offeredOptionLabel(t, option, language)}
             </button>
-            {scopeText && (
-              <p
-                id={scopeId}
-                data-testid="own-ask-option-scope"
-                data-for={option.id}
-                aria-hidden={allowHidden || undefined}
-                className="own-ask-option-warning"
-              >
-                {scopeText}
-              </p>
-            )}
-            {warning && (
-              <p
-                id={warningId}
-                data-testid="own-ask-option-warning"
-                data-for={option.id}
-                aria-hidden={allowHidden || undefined}
-                className="own-ask-option-warning"
-              >
-                {warning}
-              </p>
-            )}
+            {(["scope", "warning"] as const).map((about) => {
+              const text = about === "scope" ? scopeText : warning;
+              return (
+                text && (
+                  <p
+                    key={about}
+                    id={about === "scope" ? scopeId : warningId}
+                    data-testid={`own-ask-option-${about}`}
+                    data-for={option.id}
+                    aria-hidden={allowHidden || undefined}
+                    className="own-ask-option-warning"
+                  >
+                    {text}
+                  </p>
+                )
+              );
+            })}
           </Fragment>
         );
       })}
