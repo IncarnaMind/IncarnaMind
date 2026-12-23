@@ -107,7 +107,8 @@ function bytesOf(kind: CorpusKind, title: string, lines: string[], index: number
 
 /**
  * Writes `count` Documents of every kind into `folder`, numbered from `first`, in `subfolders`
- * folders below it when given, and says what each holds. Pictures hold no line to quote.
+ * folders below it when given, and says what each holds. Pictures hold no line to quote. With
+ * `lines`, each holds that many instead of a page or a few.
  */
 export async function writeCorpus(
   folder: string,
@@ -116,12 +117,13 @@ export async function writeCorpus(
     count,
     subfolders = 0,
     prefix = "",
-  }: { first: number; count: number; subfolders?: number; prefix?: string },
+    lines: given,
+  }: { first: number; count: number; subfolders?: number; prefix?: string; lines?: number },
 ): Promise<CorpusFile[]> {
   const files: CorpusFile[] = [];
   for (let index = first; index < first + count; index++) {
     const kind = kindAt(index);
-    const lineCount = kind === "pdf" ? 6 + (index % 4) * 6 : 6;
+    const lineCount = given ?? (kind === "pdf" ? 6 + (index % 4) * 6 : 6);
     const lines =
       kind === "png" ? [] : Array.from({ length: lineCount }, (_, line) => sentence(index, line));
     const title = `${prefix}${PLACES[index % PLACES.length]} ${THINGS[index % THINGS.length]} ${index}`;
