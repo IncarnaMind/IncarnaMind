@@ -37,7 +37,7 @@ The words from `CONTEXT.md`, then the ones the interaction rules bring in. Where
 
 | English | Chinese | Notes |
 |---|---|---|
-| Note | 笔记 | The place the User writes in, counted as rule 9 says. Where the User first meets it (the example's banner, the first empty Note, New Note's tooltip), one sentence says what it is: "笔记：在这里写作、向文档提问，每条引文都会核对。" |
+| Note | 笔记 | The place the User writes in, counted as rule 9 says. Where the User first meets it (the example's banner, the first empty Note, New Note's tooltip), one sentence says what it is: "笔记：在这里写作、向文档提问，再对照文档核对。" |
 | Assistant | 助手 | The one per window. "展开助手", "收起助手". As Kimi, Doubao and Yuanbao call themselves (智能助手, AI 助手). |
 | Conversation | 对话 | New chat is "新对话", History "历史对话", counted with 个: "3 个对话". As Doubao, Yuanbao, DeepSeek, Qwen, Feishu, Cherry Studio and Open WebUI show it. |
 | Your text | 你写的内容 | A Block the User writes, not one the assistant wrote: "你写的内容", "正在搜索你写的内容和文档…". 笔记 is the Note. |
