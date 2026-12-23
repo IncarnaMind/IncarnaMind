@@ -1,3 +1,4 @@
+import { holdsListNumber, withoutListNumbers } from "../../shared/listNumbers";
 import type {
   ComparedBlock,
   ComparedChange,
@@ -77,8 +78,14 @@ export function comparePlainTextVersions(
   earlier: DocumentVersionText["pages"],
   later: DocumentVersionText["pages"],
 ): MindComparison {
-  const left = paragraphsOf(earlier);
-  const right = paragraphsOf(later);
+  // A version read before the numbers Word draws were (#5023) is compared by its words alone.
+  const numbered = [earlier, later].every((pages) =>
+    pages.some((page) => holdsListNumber(page.text)),
+  );
+  const wordsOf = (pages: DocumentVersionText["pages"]) =>
+    numbered ? pages : pages.map((page) => ({ ...page, text: withoutListNumbers(page.text) }));
+  const left = paragraphsOf(wordsOf(earlier));
+  const right = paragraphsOf(wordsOf(later));
   const steps = diffSteps(
     left.map((each) => each.key),
     right.map((each) => each.key),
