@@ -158,6 +158,7 @@ import {
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
+import { writeQueued } from "./queuedStatus";
 import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
 import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
@@ -2023,17 +2024,8 @@ export function createDocuments(options: DocumentsOptions) {
   const observedVersions = createObservedVersionTracker({
     stateOf: (id) => processor.stateOf(id),
     prioritize: (id) => processor.prioritize(id),
-    markQueuedIfNeeded: (id) => {
-      const row = find(id);
-      if (!row || (row.status === "queued" && row.failure_reason === null)) return;
-      db.run(
-        `UPDATE documents SET status = 'queued', failure_reason = NULL, failure_message = NULL,
-           updated_at = ? WHERE id = ?`,
-        [now(), id],
-      );
-      announce(id);
-    },
-    process,
+    toQueued: (id) => (writeQueued(db, now, id) ? () => announce(id) : () => {}),
+    toProcess,
   });
   /** Documents whose metadata job didn't read their metadata this session (see `readNextMetadata`). */
   const metadataSkipped = new Set<string>();
@@ -2084,28 +2076,29 @@ export function createDocuments(options: DocumentsOptions) {
   }
 
   /**
-   * Queues a Document for processing, replacing a job not yet started. A
-   * paused Linked folder's Documents wait, queued, until it is resumed. A
-   * failure recorded with it is forgotten: the result decides again.
+   * Writes that a Document is to be processed. What it returns queues it, replacing a job not yet
+   * started: called once the write is saved, so nothing is read from a path the Library didn't
+   * store (#4961). A paused Linked folder's Documents wait, queued, until it is resumed.
    */
-  function process(id: string, priority = false, keepObserved = false): void {
+  function toProcess(id: string, priority = false, keepObserved = false): () => void {
     const row = find(id);
-    if (!row) return;
-    if (!keepObserved) observedVersions.forget(id);
-    const cancelledHash = chunkedRecorder.cancel(id);
-    processor.cancel(id);
-    stillReading.forget(id);
-    if (row.processing_version === 0) clearStaged(db, now, id, textCopies.forget, cancelledHash);
-    if (row.status !== "queued" || row.failure_reason !== null) {
-      db.run(
-        `UPDATE documents SET status = 'queued', failure_reason = NULL, failure_message = NULL,
-           updated_at = ? WHERE id = ?`,
-        [now(), id],
-      );
-      announce(id);
+    if (!row) return () => {};
+    if (row.processing_version === 0) {
+      clearStaged(db, now, id, textCopies.forget, chunkedRecorder.recording(id));
     }
-    if (!isPaused(id)) processor.enqueue(jobFor(row, priority));
+    const queuedAnew = writeQueued(db, now, id);
+    return () => {
+      if (!keepObserved) observedVersions.forget(id);
+      chunkedRecorder.cancel(id);
+      processor.cancel(id);
+      stillReading.forget(id);
+      if (queuedAnew) announce(id);
+      if (!isPaused(id)) processor.enqueue(jobFor(row, priority));
+    };
   }
+
+  const process = (id: string, priority = false, keepObserved = false): void =>
+    toProcess(id, priority, keepObserved)();
 
   /**
    * The stored Units (`document_pages` ids) Citations' checks read, as
@@ -2364,15 +2357,20 @@ export function createDocuments(options: DocumentsOptions) {
     readingSeconds: (files) => reading.seconds(files),
     readsTimedByWriter: options.readsTimedByWriter,
     hooks: {
-      process: (id, changed, contentHash) => {
-        if (changed) savedAgain.changed(id);
+      toProcess: (id, changed, contentHash) => {
         const row = changed ? find(id) : undefined;
         const ownTranscript =
           row?.kind === "transcript" &&
           row.source_kind === "data-folder" &&
           row.meeting_mind_id !== null;
-        if (contentHash !== undefined) observedVersions.schedule(id, contentHash, ownTranscript);
-        else process(id, ownTranscript);
+        const queue =
+          contentHash === undefined
+            ? toProcess(id, ownTranscript)
+            : observedVersions.toRead(id, contentHash, ownTranscript);
+        return () => {
+          if (changed) savedAgain.changed(id);
+          queue();
+        };
       },
       stillQueued: (id, contentHash) => {
         if (contentHash !== undefined) observedVersions.noteInFlight(id, contentHash, false);
@@ -3646,7 +3644,7 @@ export function createDocuments(options: DocumentsOptions) {
           stat: options.linkedFolders.stat,
           find,
           hasJob: (documentId) => processor.has(documentId),
-          scheduleObserved: observedVersions.schedule,
+          toReadObserved: observedVersions.toRead,
           noteInFlight: observedVersions.noteInFlight,
           noteHashed: library.noteHashed,
           announce,

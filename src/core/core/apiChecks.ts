@@ -112,7 +112,10 @@ export function apiChecks(
     checkClaim: (input) => inFlow("check-claim", () => checks.checkClaim(input)),
     chooseRecordCiteSource: (input) =>
       inFlow("check-claim", () => checks.chooseRecordCiteSource(input)),
-    checkItem: (input) => inFlow("verify", () => checkItems.checkItem(input)),
+    checkItem: (input) =>
+      inFlow("verify", async () =>
+        fileNotes.offeredAsNote(input.item, await checkItems.checkItem(input)),
+      ),
     stopItemCheck: async (item) => checkItems.stopItemCheck(item),
     listItemCheckers: (item) => checkItems.itemCheckers(item),
     checkStates: async (items) => checkItems.checkStates(items),
