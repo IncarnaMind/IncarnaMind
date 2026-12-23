@@ -304,7 +304,7 @@ export function createExports(deps: ExportsDependencies) {
     const { format, includeQuestions, cleanCopy } = parsed;
     const mind = deps.mind(mindId);
     if (parsed.withoutSources && !isFileCheckTarget(mind.id))
-      throw new InvalidInputError("withoutSources is for a checked file.");
+      throw new InvalidInputError({ key: "error.export.withoutSources" });
     const language = deps.language();
     const { style, textLanguage, chineseFonts } = deps.citationStyle(mind.id);
     const documents = deps.liveDocuments();

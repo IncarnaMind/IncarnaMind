@@ -20,4 +20,5 @@ export const messages = {
   "error.export.wordImporting": "这个笔记还在从 Word 文件导入。等导入完成后再导出。",
   "error.export.wordPackageMissing":
     "导入这个笔记时用的 Word 文件已不在 IncarnaMind 的数据文件夹里。请改为导出其他格式。",
+  "error.export.withoutSources": "只有核对过的文件可以保存为不含引文和文档名的版本。",
 } satisfies Record<keyof typeof english, string>;
