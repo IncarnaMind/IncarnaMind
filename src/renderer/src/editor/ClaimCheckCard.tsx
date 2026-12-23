@@ -170,7 +170,7 @@ import {
   showsEveryQuote,
 } from "./ClaimPartRows";
 import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
-import { confirmScanQuote, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
+import { matchesPage, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
 import { ClaimSentence } from "./ClaimSentence";
 import { Working } from "./ClaimWorking";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
@@ -192,7 +192,6 @@ import { useReadableQuote } from "./citationScan";
 import { badgeCorner, claimCardPlace } from "./claimCardPlace";
 import { claimCardProblem } from "./claimCardProblem";
 import {
-  claimByKey,
   claimNow,
   claimPartRows,
   firstReadingShown,
@@ -807,9 +806,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               removeClaimMark(editor, currentClaim());
               done();
             }}
-            onMatchesPage={(quote) =>
-              confirmScanQuote(editor, claimByKey(editor.state, markKey), quote)
-            }
+            onMatchesPage={matchesPage(editor, mindId, markKey, readOnly)}
             onCut={() => {
               void cutUnsupported(editor, mindId, doc, currentClaim());
               done();
@@ -1510,7 +1507,7 @@ export function ClaimCard({
   onSearchWeb(): void;
   onRemove(): void;
   /** Matches the page on `quote`, a scan's quote the mark's kept verdict waits on (#4346). */
-  onMatchesPage(quote: CitationAttributes): void;
+  onMatchesPage: ((quote: CitationAttributes) => void) | null;
   onCut(): void;
   onCutSentence(): void;
   onKeep(): void;
@@ -2082,7 +2079,7 @@ export function ClaimCard({
           label: t("claim.removeMark"),
           onClick: onRemove,
         },
-      canEdit &&
+      onMatchesPage &&
         toConfirm && {
           key: "matches-page",
           testId: "claim-matches-page",

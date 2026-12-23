@@ -49,6 +49,7 @@ export type {
   CheckItemInput,
   CheckItemStart,
   CheckItemState,
+  ConfirmCheckQuoteInput,
   FileCheckMade,
   FileCheckResult,
   FixedSince,

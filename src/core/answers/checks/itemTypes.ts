@@ -2,6 +2,7 @@
 import type {
   AgentPairing,
   ChatModelChoice,
+  CitationAttributes,
   FindClaimsResult,
   Mind,
   OwnAiCheckStart,
@@ -52,6 +53,16 @@ export interface CheckItemInput {
    * results a Document added or changed since could change (`documentsAddedSinceChecks`).
    */
   added?: boolean;
+}
+
+export interface ConfirmCheckQuoteInput {
+  /** The file's check, as its check document names it. */
+  targetId: string;
+  /** The sentence's result in it. */
+  checkId: string;
+  quote: CitationAttributes;
+  /** False takes the User's word back. */
+  matches: boolean;
 }
 
 /** What making a file's check document did (#4170). */
