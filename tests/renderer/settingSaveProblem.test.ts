@@ -649,3 +649,30 @@ describe("Settings save failures show in place (#2008)", () => {
     expect(useNotices.getState().errors).toEqual([]);
   });
 });
+
+// #5068: no AI model can be set up any more, so the switch could only say it is paused.
+describe("Settings › General › Writing", () => {
+  test("shows only while an AI model is set up, with its switch as it was", async () => {
+    const { SuggestionSettings } = await import(
+      "../../src/renderer/src/components/SuggestionSettings"
+    );
+    const { useAppStore } = await mount(createElement(SuggestionSettings), "en");
+    const { chatReadiness: before } = useAppStore.getState();
+    const settings = baseSettings("en");
+    settings.user.suggestWhileWriting = true;
+    const given = (chatReadiness: unknown) =>
+      act(async () => useAppStore.setState({ settings, chatReadiness } as never));
+    const checked = () =>
+      container.querySelector('[data-testid="suggestion-switch"]')?.getAttribute("aria-checked");
+    try {
+      await given({ ready: false, reason: "no-provider" });
+      expect(container.innerHTML).toBe("");
+      await given({ ready: false, reason: "local-mode", modelId: "sonnet" });
+      expect(checked()).toBe("true");
+      await given({ ready: true, modelId: "sonnet" });
+      expect(checked()).toBe("true");
+    } finally {
+      useAppStore.setState({ chatReadiness: before });
+    }
+  });
+});

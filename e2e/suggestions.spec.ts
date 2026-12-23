@@ -54,6 +54,8 @@ test("in Chinese: suggestions turned on in Settings give Chinese grey text from 
   await expect(section).toContainText("写作时根据我的文档给出建议");
   await section.getByTestId("suggestion-switch").click();
   await expect(section.getByTestId("suggestion-switch")).toBeChecked();
+  // No tally before there is a suggestion.
+  await expect(section.getByTestId("suggestion-counts")).toHaveCount(0);
   await window.keyboard.press("Escape");
   await expect(settings).toBeHidden();
 

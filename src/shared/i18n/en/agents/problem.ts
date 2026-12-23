@@ -59,7 +59,7 @@ export const messages = {
   "agents.problem.reachChanged":
     "What this agent may read changed while it waited, so nothing was given back. Call again.",
   "agents.problem.read-only":
-    "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
+    "This agent may only read. To let it write and edit notes, allow it in Settings → AI.",
   "agents.problem.repeated":
     "This report was refused twice for the same reason, so the check stopped. Don’t send it again.",
   "agents.problem.requestNoteDeleted":

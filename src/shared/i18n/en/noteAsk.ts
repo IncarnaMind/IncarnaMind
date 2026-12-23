@@ -228,7 +228,7 @@ export const messages = {
   "noteAsk.problem.planLimit.plan": "Your {agent} plan has reached its limit.",
   "noteAsk.problem.planLimit.resetsAt": "Resets at {time}.",
   "noteAsk.problem.planLimit.resetsOn": "Resets {time}.",
-  "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
+  "noteAsk.problem.read-only": "{agent} may only read. Let it write and edit notes?",
   "noteAsk.problem.refused": "{agent} stopped because the same report couldn’t be accepted.",
   "noteAsk.problem.restricted-mode":
     "{agent} can’t start: GEMINI_RESTRICTED_MODE=true is set. Unset it and restart IncarnaMind.",
@@ -273,7 +273,7 @@ export const messages = {
   "noteAsk.problem.writing-in-reply":
     "Couldn’t place the text in this note. Kept in the reply instead.",
   "noteAsk.queuedStub": "{count} queued",
-  "noteAsk.readOnly": "{agent} may only read. Let it propose changes?",
+  "noteAsk.readOnly": "{agent} may only read. Let it write and edit notes?",
   "noteAsk.renewed": "Started a new conversation: {agent} starts fresh after an update.",
   "noteAsk.seconds": "{count}s",
   "noteAsk.send": "Send",

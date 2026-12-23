@@ -279,7 +279,7 @@ describe("a Note an outside agent writes (#3306)", () => {
 
     const reader = await paired({ propose: false });
     expect(refusal(await create(reader.agent, fine))).toBe(
-      "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
+      "This agent may only read. To let it write and edit notes, allow it in Settings → AI.",
     );
     expect(await reader.core.listAgentActivity(reader.pairing.id)).toEqual(
       expect.arrayContaining([
