@@ -54,7 +54,7 @@ export async function readHandedAgain(documentId: string): Promise<void> {
     useHandedOnDisk.setState(({ byDocument, replacedEdit }) => {
       const edit = replacedEdit[documentId] ?? null;
       // Dismissed while this was read, which may have begun before the core was told.
-      const dismissed = editBefore !== null && edit === null;
+      const dismissed = edit === null && editBefore !== null && editBefore === read.replacedEdit;
       return {
         ...(byDocument[documentId] !== read.onDisk && {
           byDocument: { ...byDocument, [documentId]: read.onDisk },
