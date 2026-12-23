@@ -430,8 +430,18 @@ const programs = ({ scenarioDir }: Pick<Stage, "scenarioDir">): Program[] => {
     .map((line) => JSON.parse(line) as Program);
 };
 
+/** An ended program's number can be another account's process within the hour (EPERM). */
+const ownRunning = (pid: number): boolean => {
+  try {
+    return processRunning(pid);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EPERM") return false;
+    throw error;
+  }
+};
+
 const runningPrograms = (stage: Pick<Stage, "scenarioDir">, kind?: Program["kind"]) =>
-  programs(stage).filter((each) => (!kind || each.kind === kind) && processRunning(each.pid));
+  programs(stage).filter((each) => (!kind || each.kind === kind) && ownRunning(each.pid));
 
 const appProcesses = (app: ElectronApplication) =>
   app.evaluate(({ app: electron }) =>
