@@ -6,6 +6,7 @@ import { openDatabase } from "../../src/core/storage";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { fillDisk } from "../helpers/fullDisk";
 import {
   called,
   type Given,
@@ -16,29 +17,6 @@ import {
   written,
 } from "../helpers/ownRunShared";
 import { paragraph, wordFile } from "../helpers/word";
-
-/** Refuses every write to the data folder's database, as a full disk does; the answer frees it. */
-function fillDisk(dataDir: string) {
-  const db = openDatabase(join(dataDir, DATABASE_FILE));
-  const tables = db
-    .all<{ name: string }>(
-      `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
-         AND sql NOT LIKE 'CREATE VIRTUAL%' AND name NOT GLOB '*_fts_*' AND name NOT GLOB '*_vec_*'`,
-    )
-    .map(({ name }) => name);
-  const triggers = tables.flatMap((table) =>
-    ["INSERT", "UPDATE"].map((event) => {
-      const trigger = `disk_full_${table}_${event}`;
-      db.run(`CREATE TRIGGER "${trigger}" BEFORE ${event} ON "${table}"
-        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
-      return trigger;
-    }),
-  );
-  return () => {
-    for (const trigger of triggers) db.run(`DROP TRIGGER "${trigger}"`);
-    db.close();
-  };
-}
 
 const REPEATED = "See the annual return.";
 

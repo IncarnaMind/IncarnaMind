@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Document } from "../../../core/api";
 import { useAnnotations, useDocumentAnnotations } from "../annotations";
 import { ProblemLine } from "../components/ProblemLine";
@@ -16,6 +16,12 @@ function seenVersions(): string[] {
   }
 }
 
+function keepSeen(version: string): string[] {
+  const seen = [...seenVersions().filter((each) => each !== version), version].slice(-MOST_SEEN);
+  localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+  return seen;
+}
+
 /** Says once for a version that some highlights' words aren't in it, with the way to the list that keeps them. */
 export function LostHighlightsLine({
   document,
@@ -30,14 +36,14 @@ export function LostHighlightsLine({
   const room = useAnnotations((state) => state.room[viewerId] !== false);
   const version = `${document.id}:${document.contentHash}`;
   const [seen, setSeen] = useState(seenVersions);
-  if (lost === 0 || listOpen || document.fileStatus !== "available" || seen.includes(version)) {
+  const known = seen.includes(version);
+  // The list names each of them: once it was open there is nothing left to say.
+  useEffect(() => {
+    if (lost > 0 && listOpen && !known) setSeen(keepSeen(version));
+  }, [lost, listOpen, known, version]);
+  if (lost === 0 || listOpen || document.fileStatus !== "available" || known) {
     return null;
   }
-  const close = () => {
-    const next = [...seenVersions().filter((each) => each !== version), version].slice(-MOST_SEEN);
-    localStorage.setItem(SEEN_KEY, JSON.stringify(next));
-    setSeen(next);
-  };
   return (
     <ProblemLine
       role="status"
@@ -48,17 +54,14 @@ export function LostHighlightsLine({
           ? {
               label: t("annotations.lost.show"),
               testId: "viewer-lost-highlights-show",
-              onClick: () => {
-                useAnnotations.getState().togglePanel(true, viewerId);
-                close();
-              },
+              onClick: () => useAnnotations.getState().togglePanel(true, viewerId),
             }
           : undefined
       }
       also={{
         label: t("error.dismiss"),
         testId: "viewer-lost-highlights-dismiss",
-        onClick: close,
+        onClick: () => setSeen(keepSeen(version)),
       }}
     >
       {lost === 1 ? t("annotations.lost.one") : t("annotations.lost", { count: lost })}

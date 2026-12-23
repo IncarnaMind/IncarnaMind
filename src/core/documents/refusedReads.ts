@@ -36,8 +36,8 @@ export function createRefusedReads(deps: {
       wait = Math.min(wait * 2, LONGEST_WAIT_MS);
       try {
         for (const id of [...refused.keys()]) deps.readAgain(id);
-      } catch {
-        // Still refused, which each Document says already.
+      } catch (error) {
+        if (unsavedReason(error) === "other") deps.reportError(error);
         plan();
       }
     }, wait);
