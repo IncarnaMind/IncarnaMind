@@ -30,8 +30,8 @@ import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 const OFFLINE_EN =
-  "Claude Code couldn’t reach its AI service. Check your internet connection, or sign in to this network, and try again.";
-const OFFLINE_ZH = "Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络，再重试。";
+  "Claude Code couldn’t reach its AI service. Check your internet connection or sign in to this network.";
+const OFFLINE_ZH = "Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络。";
 
 let dataDir: string;
 let sources: string;

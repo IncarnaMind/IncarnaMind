@@ -220,9 +220,9 @@ export const messages = {
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
   "noteAsk.problem.offline":
-    "{agent} couldn’t reach its AI service. Check your internet connection, or sign in to this network, and try again.",
+    "{agent} couldn’t reach its AI service. Check your internet connection or sign in to this network.",
   "noteAsk.problem.certificate":
-    "Your network checks secure connections, and {agent} doesn’t accept its certificate. Ask your IT team.",
+    "Your network checks secure connections, and {agent} won’t accept its certificate. Ask your IT team.",
   "noteAsk.problem.outside": "{agent} stopped because it asked for something outside this request.",
   "noteAsk.problem.plan-limit": "Your {agent} plan or API key has reached its limit.",
   "noteAsk.problem.org-plan-off":
