@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Browser, chromium, expect, type Page, test } from "@playwright/test";
+import { translate } from "../../src/shared/i18n";
 import { launchApp, setWindowSize } from "../app";
 import { devToolsPort, startLifecycleCopy } from "../lifecycle";
 import {
@@ -184,7 +185,11 @@ for (const language of ["en", "zh-CN"] as const) {
         await search(question, '[data-key^="said:"], [data-key^="conversation:"]');
         const sheet = window.getByTestId("old-conversation-sheet");
         await expect(sheet).toContainText(question);
-        await expect(sheet.locator("[data-answer-id]")).toHaveCount(1);
+        const answer = sheet.locator("[data-answer-id]");
+        await expect(answer).toHaveCount(1);
+        await expect(answer).toContainText(`This is a scripted Answer to: ${question}`);
+        await expect(answer).toContainText('console.log("IncarnaMind");');
+        await expect(answer).toContainText("That is all.");
         await window.screenshot({
           path: test.info().outputPath(`${profile}-${start}-conversation.png`),
         });
@@ -247,13 +252,16 @@ async function nothingLost(
   name: string,
   refused: Awaited<ReturnType<typeof startRefused>>,
   before: Map<string, string>,
+  said: string,
 ): Promise<void> {
   const dirs = profileDirs(WORK, OLD_WORK[language].profile);
   const after = await contentsOf(dirs.data);
-  const changed = [...before].filter(([path, hash]) => after.get(path) !== hash).map(([p]) => p);
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
+    (path) => after.get(path) !== before.get(path),
+  );
   await report(name, { ...refused, changed });
-  expect(refused.shown).toHaveLength(1);
-  expect(refused.shown[0]?.content).not.toMatch(/database|sqlite|EACCES|EPERM|ENOSPC/i);
+  expect(refused.shown.map(({ content }) => content)).toEqual([said]);
+  expect(refused.exited).toBe("code=0 signal=null");
   expect(changed).toEqual([]);
 }
 
@@ -308,7 +316,8 @@ for (const language of ["en", "zh-CN"] as const)
     } finally {
       await setWritable(dirs.data, true);
     }
-    await nothingLost(language, `read-only-${profile}`, refused, before);
+    const said = translate(language, "error.startup.readOnly", { folder: dirs.data });
+    await nothingLost(language, `read-only-${profile}`, refused, before, said);
     await opensWhole(language);
   });
 
@@ -339,7 +348,7 @@ test("no room left on the disk during the update", async () => {
     const freeKb = free();
     const refused = await startRefused(dirs, "en", "no-room");
     await rm(join(base, "filler"));
-    await nothingLost("en", "no-room", refused, before);
+    await nothingLost("en", "no-room", refused, before, translate("en", "error.startup.full"));
     await report("no-room-facts", { freeKb, database: existsSync(join(dirs.data, DATABASE_FILE)) });
     await opensWhole("en");
   } finally {

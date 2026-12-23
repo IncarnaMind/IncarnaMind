@@ -55,6 +55,12 @@ const TEXT = {
   },
 } as const;
 
+/** A Word body's text as it reads with its insertions, or its deletions, taken out. */
+const wordsWithout = (body: string, revision: "ins" | "del") =>
+  body
+    .replace(new RegExp(`<w:${revision} [^>]*>.*?</w:${revision}>`, "gs"), "")
+    .replace(/<[^>]*>/g, "");
+
 let folder = "";
 let app: ElectronApplication | undefined;
 test.setTimeout(5 * 60_000);
@@ -189,7 +195,9 @@ for (const language of ["en", "zh-CN"] as const) {
     const written = (await readdir(output)).filter((name) => name.endsWith(".docx"));
     expect(written).toHaveLength(1);
     const body = part(unzip(await readFile(join(output, written[0] ?? ""))), "word/document.xml");
-    expect(body).toMatch(/<w:ins [^>]*>(?:(?!<\/w:ins>).)*214/s);
-    expect(body).toMatch(/<w:delText[^>]*>[^<]*412/);
+    expect(body).toMatch(/<w:ins [^>]*>/);
+    expect(body).toMatch(/<w:del [^>]*>/);
+    expect(wordsWithout(body, "del")).toContain(text.right);
+    expect(wordsWithout(body, "ins")).toContain(text.wrong);
   });
 }

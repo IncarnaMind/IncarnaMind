@@ -130,7 +130,7 @@ describe("startupDialog", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "knows a folder it may not write to from the folder, whatever SQLite says",
     async () => {
       const folder = await mkdtemp(join(tmpdir(), "incarnamind-startup-"));
