@@ -23,6 +23,7 @@ import {
   type Agent,
   called,
   judging,
+  LOG,
   mindIdOf,
   type RunEnd,
   type RunRequest,
@@ -205,6 +206,60 @@ describe("a Check the User's own program can't finish (#4995)", { timeout: 90_00
     const finished = drawn.filter(({ client }) => client === "codex").flatMap((run) => run.lines);
     expect(finished.sort()).toEqual([...page].sort());
     expect(await marks()).toHaveLength(LINES.length);
+  });
+
+  // protects=a long Note whose every page is refused stops after three with no result, one more only when it was already asked, says why, and leaves every sentence to another program or a next press; fails_when=it asks page after page to the end and uses up the User's plan for nothing
+  it("asks no more pages once three were refused and nothing landed", async () => {
+    const pages: string[][] = [];
+    const { core, mindId, ended, marks } = await written(
+      runner(async (agent, request) => {
+        const { given } = await called(agent, "check_mind_yourself", { mindId: mindIdOf(request) });
+        const page = (given.sentences ?? []).map(({ text }) => text);
+        if (page.length > 0) pages.push(page);
+        return { kind: "failed", reason: "safety" };
+      }).adapter,
+      LOG,
+    );
+    const item = { kind: "note", mindId } as const;
+    await core.checkItem({ item });
+    const [end] = await ended();
+    expect(end).toMatchObject({ outcome: "failed", problem: "safety" });
+    expect(end?.marked).toBeUndefined();
+    expect(pages.length).toBeGreaterThanOrEqual(3);
+    expect(pages.length).toBeLessThanOrEqual(4);
+    expect(pages.flat().length).toBeLessThan(LOG.length);
+    expect(await marks()).toEqual([]);
+  });
+
+  // protects=three refused pages don't stop a check that has a result: it goes on with every page left; fails_when=a long file with three pages about an illness loses the rest of its check
+  it("goes on past three refused pages once a page landed", async () => {
+    const refused: string[] = [];
+    const left: string[] = [];
+    let landed = false;
+    const { core, mindId, ended, marks } = await written(
+      runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        let { given } = await called(agent, "check_mind_yourself", { mindId });
+        while ((given.sentences ?? []).length > 0 && given.task) {
+          if (landed && refused.length < 3) {
+            refused.push(given.task);
+            left.push(...(given.sentences ?? []).map(({ text }) => text));
+            return { kind: "failed", reason: "safety" };
+          }
+          landed = true;
+          const results = supportedFrom(given);
+          ({ given } = await called(agent, "report_check", { mindId, task: given.task, results }));
+        }
+        return { kind: "finished", reply: "" };
+      }).adapter,
+      LOG,
+    );
+    await core.checkItem({ item: { kind: "note", mindId } });
+    expect((await ended())[0]).toMatchObject({ problem: "safety", marked: true });
+    expect(refused).toHaveLength(3);
+    expect((await marks()).map(([text]) => text).sort()).toEqual(
+      LOG.filter((line) => !left.includes(line)).sort(),
+    );
   });
 
   // protects=a check whose every page is refused, or refused before it was given any, ends and says so; fails_when=it starts one program after another for ever
