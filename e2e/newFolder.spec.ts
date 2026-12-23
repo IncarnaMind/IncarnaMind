@@ -413,7 +413,7 @@ test("⌃⌘N on a selected item in All does the same for the whole selection, a
   }
 });
 
-test("a selection of Documents in All makes one Folder with all of them by the right-click menu, one ⌘Z puts each back; with a Mind in it, the menu is Move to… and Delete", async () => {
+test("a selection of Documents in All makes one Folder with all of them by the right-click menu, one ⌘Z puts each back; with a Mind in it, the menu is Export, Move to… and Delete", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1100, 700);
@@ -449,11 +449,12 @@ test("a selection of Documents in All makes one Folder with all of them by the r
     );
     expect(mindFolders).toEqual([null]);
 
-    // With a Mind in the selection too, its kinds mixed, the menu holds Move to… and Delete only.
+    // With a Mind in the selection too, its kinds mixed, the menu holds Export (of the Mind), Move to… and Delete only.
     await selectInAll(window, "Alpha", "Beta", "Plan");
     await expect(window.getByTestId("all-selection")).toContainText("3 selected");
     await pointAndClick(window, opener("Beta"), { button: "right" });
     await expect(shownMenu.getByRole("menuitem")).toHaveText([
+      /^Export 1 note…/,
       /^Move 3 items to…/,
       /^Delete 3 items/,
     ]);
