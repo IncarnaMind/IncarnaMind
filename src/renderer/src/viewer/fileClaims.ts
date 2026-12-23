@@ -14,6 +14,7 @@ import { useAppStore } from "../store";
 import { useWalls } from "../turnWall";
 import { keptInsideName } from "../walls";
 import { useCanOpenExternally } from "./openExternally";
+import { sourceOpenedFor } from "./openedForLine";
 import { useVersionContentHash } from "./useDocumentFile";
 
 interface AskedPlace {
@@ -22,7 +23,8 @@ interface AskedPlace {
 }
 
 /** What Next goes round: a result, and whether it needs a look. */
-type Result = Pick<FileCheckMark, "checkId" | "state">;
+type Result = Pick<FileCheckMark, "checkId" | "state"> &
+  Partial<Pick<FileCheckMark, "text" | "row">>;
 
 /** By tab: the place last asked for, a new object each time. */
 export const useAskedPlaces = create<{ byTab: Readonly<Record<string, AskedPlace>> }>(() => ({
@@ -69,6 +71,17 @@ export function useFileCard(
       next(checkId) {
         const next = nextToLook(marks, checkId);
         return next ? () => showClaim(tab, next.checkId) : null;
+      },
+      opened(checkId, sourceId, quote) {
+        const mark = marks.find((each) => each.checkId === checkId);
+        // An old version's lines never change.
+        if (oldVersion || !mark || mark.text === undefined || !needsLook(mark)) return;
+        sourceOpenedFor(
+          sourceId,
+          document.id,
+          { text: mark.text, ...(mark.row && { row: mark.row }) },
+          quote,
+        );
       },
       openIn:
         document.kind === "xlsx" && !oldVersion && opens

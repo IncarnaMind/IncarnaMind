@@ -1,5 +1,5 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
-import type { AskedSentence } from "../api";
+import type { AgentAsk, AskedSentence } from "../api";
 
 export type Say = (key: MessageKey, params?: MessageParams) => string;
 
@@ -13,3 +13,17 @@ export const whereWords = (whereOf: WhereOf, asked: AskedSentence, say: Say): st
   const where = whereOf(asked.checkId ?? null);
   return where ? say("agents.ask.request.fixFile.where", { where }) : "";
 };
+
+/** A file's request with what to do about the lines its check found nothing for (#5002), said last. */
+export function withNotFound<T extends { request: string | null }>(made: T, ask: AgentAsk, say: Say): T {
+  const asked = ask.kind === "fix" ? ask.sentences : [];
+  const numbers = asked.flatMap((each, at) => (each.verdict === "not-found" ? [`${at + 1}`] : []));
+  if (numbers.length === 0 || made.request === null) return made;
+  const words =
+    asked.length === 1
+      ? say("agents.ask.request.fixFile.notFound")
+      : say("agents.ask.request.fixFileAll.notFound", {
+          numbers: numbers.join(say("list.separator")),
+        });
+  return { ...made, request: `${made.request}\n\n${words}` };
+}

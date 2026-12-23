@@ -18,6 +18,7 @@ import type {
   CheckItemInput,
   CheckItemStart,
   CheckItemState,
+  FixedSince,
   OwnAiCheckStart,
 } from "../../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
@@ -333,6 +334,13 @@ export function createCheckItems(options: CheckItemsOptions) {
       const note = options.noteOfVersion(item.documentId, contentHash);
       if (note === null) keepResults(item);
       return note === null ? null : { targetId: note, of, state: options.noteState(note) };
+    },
+
+    /** What this checked version of a file fixed of the one checked before it (#5002). */
+    fixedSince(given: unknown): FixedSince | null {
+      const item = parseItem(given);
+      if (item.kind !== "file") throw new InvalidInputError({ key: "error.check.item" });
+      return options.fixedSince(item.documentId, versionOf(item));
     },
   };
 }

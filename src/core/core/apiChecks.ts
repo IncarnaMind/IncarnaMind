@@ -27,6 +27,7 @@ export function apiChecks(
   | "listItemCheckers"
   | "checkStates"
   | "readCheckDoc"
+  | "fixedSince"
   | "editFileAsNote"
   | "planContradictionCheck"
   | "checkContradictions"
@@ -112,6 +113,7 @@ export function apiChecks(
     listItemCheckers: (item) => checkItems.itemCheckers(item),
     checkStates: async (items) => checkItems.checkStates(items),
     readCheckDoc: async (item) => checkItems.readCheckDoc(item),
+    fixedSince: async (item) => checkItems.fixedSince(item),
     editFileAsNote: (item) => fileNotes.edit(item),
     planContradictionCheck: (mindId) => checks.planContradictionCheck(mindId),
     checkContradictions: (input) =>

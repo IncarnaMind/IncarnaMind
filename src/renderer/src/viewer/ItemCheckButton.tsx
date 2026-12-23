@@ -36,6 +36,7 @@ import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
 import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
+import { FixedSinceLine } from "./FixedSinceLine";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
 import { useItemCardProblem } from "./useItemCardProblem";
@@ -292,6 +293,7 @@ export function ItemCheckButton({
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
             onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
           >
+            {!unreadable && !running && file && <FixedSinceLine file={file} />}
             {!unreadable && !running && health && (
               <div className="check-rows">
                 <UnreadPlacesRow

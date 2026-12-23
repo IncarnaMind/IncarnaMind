@@ -112,9 +112,13 @@ export const messages = {
   "agents.ask.request.fixFile":
     "In IncarnaMind, the check of the file you handed over, {title} (version {version}, from {path}), says this {verdict}:\n\n{where}{sentence}{quote}\n\nFix it in the file from my Documents, change nothing else, and hand the file over again with hand_over_file.",
   "agents.ask.request.fixFile.item": "{n}. {where}This {verdict}: {sentence}{quote}",
+  "agents.ask.request.fixFile.notFound":
+    "It wasn’t found in my Documents: find it there, or tell me it isn’t there. Don’t make up a source.",
   "agents.ask.request.fixFile.where": "On {where}: ",
   "agents.ask.request.fixFileAll":
     "In IncarnaMind, the check of the file you handed over, {title} (version {version}, from {path}), says these {count} need a look:\n\n{sentences}\n\nFix each of them in the file from my Documents, change nothing else, and hand the file over again with hand_over_file.",
+  "agents.ask.request.fixFileAll.notFound":
+    "Not found in my Documents: {numbers}. For each of these, find it there, or tell me it isn’t there. Don’t make up a source.",
   "agents.ask.request.fixMyFile":
     "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says this sentence {verdict}:\n\n{where}{sentence}{quote}\n\nGive me that sentence corrected from my Documents, here in chat. Don’t change the file, and don’t write a new one: I put the sentence in it myself. If my Documents don’t say enough to correct it, tell me so.",
   "agents.ask.request.fixMyFile.item": "{n}. {where}This sentence {verdict}: {sentence}{quote}",

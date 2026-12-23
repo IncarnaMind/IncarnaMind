@@ -17,6 +17,7 @@ import { AreaModeContext, AreaOverlay, RegionHighlight } from "../../viewer/area
 import { CitationPickLine } from "../../viewer/CitationPickLine";
 import { CitedVersionView } from "../../viewer/CitedVersionView";
 import { DocumentView } from "../../viewer/DocumentView";
+import { useSettledTarget } from "../../viewer/openedForLine";
 import { type PlaceMemory, PlaceMemoryContext, type ViewPlace } from "../../viewer/place";
 import { SelectionMenu } from "../../viewer/SelectionMenu";
 import { type SelectionReader, SelectionReaderContext } from "../../viewer/selectedText";
@@ -157,9 +158,11 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
   const documentId = tab.item.kind === "document" ? tab.item.documentId : "";
   // The same target until the tab is opened at another place: each new layout is a new object.
   const placeKey = JSON.stringify(tab.place ?? {});
-  const target = useMemo<ViewerTarget>(
-    () => ({ documentId, ...(JSON.parse(placeKey) as DocumentPlace), request: tab.opened }),
-    [documentId, placeKey, tab.opened],
+  const target = useSettledTarget(
+    useMemo<ViewerTarget>(
+      () => ({ documentId, ...(JSON.parse(placeKey) as DocumentPlace), request: tab.opened }),
+      [documentId, placeKey, tab.opened],
+    ),
   );
   /** The version the Citation this tab was opened from quotes, when it is another one (#2159). */
   const citedVersion =

@@ -280,10 +280,13 @@ function useCheckView(item: CheckedItem | null, folderId: string | null): FileCh
 }
 
 /**
- * A file's check: `contentHash`, the version shown; null, the current one. None in the picture
+ * A file's check, none without a file: `contentHash`, the version shown; null, the current one. None in the picture
  * taken of a cited page, which holds the page as the file has it (#133).
  */
-export function useFileCheck(documentId: string, contentHash: string | null): FileCheckView | null {
+export function useFileCheck(
+  documentId: string | null,
+  contentHash: string | null,
+): FileCheckView | null {
   const folderId = useAppStore(
     (state) =>
       state.library?.assignments.find((each) => each.documentId === documentId)?.groupId ?? null,
@@ -296,7 +299,7 @@ export function useFileCheck(documentId: string, contentHash: string | null): Fi
   const version = contentHash ?? currentHash;
   const pictured = useContext(CitedAreaContext) !== null;
   return useCheckView(
-    pictured
+    pictured || documentId === null
       ? null
       : { kind: "file", documentId, ...(version !== null && { contentHash: version }) },
     folderId,
