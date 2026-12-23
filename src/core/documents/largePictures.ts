@@ -2,6 +2,7 @@
  * What a file's pages show that no check reads (#4992): the pictures large enough to hold a chart
  * and drawn once, and a PDF's pages that are drawn and hold no text.
  */
+import { createSliceYielder } from "../sliceYielder";
 import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
 import { type DrawnPicture, drawnOn } from "./scan/pages";
 
@@ -31,9 +32,13 @@ export interface DrawnPage {
   drawn: boolean;
 }
 
-/** A PDF's pages by what they draw. Throws if it can't be opened. */
+/**
+ * A PDF's pages by what they draw, without those `leftOut`: pdf.js decodes each picture of a page
+ * to list them, which takes seconds over a long scan. Throws if it can't be opened.
+ */
 export async function pdfDrawnPages(
   bytes: Uint8Array,
+  leftOut: ReadonlySet<number>,
   password?: string,
 ): Promise<Map<number, DrawnPage>> {
   const { getDocument, OPS } = await loadPdfJs();
@@ -46,7 +51,10 @@ export async function pdfDrawnPages(
   try {
     const document = await task.promise;
     const pages = new Map<number, { large: DrawnPicture[]; shapes: number }>();
+    const yieldNow = createSliceYielder();
     for (let number = 1; number <= document.numPages; number++) {
+      if (leftOut.has(number)) continue;
+      await yieldNow();
       const page = await document.getPage(number);
       const { pictures, shapes } = await drawnOn(page, OPS);
       page.cleanup();

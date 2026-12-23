@@ -11,14 +11,25 @@ import {
   workbookItemKey,
 } from "../../../shared/workbookTable";
 import type { ClaimCheckAttributes } from "../../api";
+import { alikeKeyOf, readBefore } from "./alikeLines";
 import { carryRows, rowsReadWith } from "./changedRows";
+import { askedIn } from "./checkingMark";
 import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
-import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
+import {
+  everySentence,
+  markedSentences,
+  markOn,
+  markSentence,
+  marksByElement,
+  type SelectedSentence,
+} from "./sentences";
 import {
   fileCheckLines,
+  fileNow,
   isPerCellWorkbook,
   judgedWithOf,
+  reframedNow,
   resolveWorkbookBasisFromBlocks,
   workbookTablesFromBlocks,
 } from "./standing";
@@ -28,25 +39,16 @@ import { createTableCache } from "./verifyTables";
 /** The states of a result a check landed. */
 export const LANDED: ReadonlySet<string> = new Set(["supported", "unsupported", "contradicted"]);
 
+/** Whether a later version's line can take the result: one on the Library's own count stands by it. */
+const carried = ({ state, reason }: ClaimCheckAttributes) =>
+  LANDED.has(state) || (state === "not-checked" && reason === "library-unsettled");
+
 export interface CarryOptions {
   content: CheckContent;
   now(): Date;
 }
 
-type Mark = ReturnType<typeof markedSentences>[number];
-
-export function marksByElement(blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, Mark[]> {
-  const byElement = new Map<Y.XmlElement, Mark[]>();
-  for (const mark of markedSentences(blocks)) {
-    const marks = byElement.get(mark.element);
-    if (marks) marks.push(mark);
-    else byElement.set(mark.element, [mark]);
-  }
-  return byElement;
-}
-
-export const markOn = (marks: ReadonlyMap<Y.XmlElement, Mark[]>, line: SelectedSentence) =>
-  marks.get(line.element)?.find((mark) => mark.from < line.to && mark.to > line.from);
+const NONE: ReadonlySet<string> = new Set();
 
 /** Whether what reads the same was found the same: else which line had which is not known for sure. */
 const agree = (checks: readonly ClaimCheckAttributes[]): boolean =>
@@ -67,7 +69,11 @@ const itemKeyOf = ({ blockId, occurrence, text }: SelectedSentence) =>
 const cellKeyOf = ({ claim, sentenceIndex }: WorkbookItemBasis) => `${claim}\u0000${sentenceIndex}`;
 
 /** A workbook's results, and the cells its check found nothing to check in, by how each reads. */
-function readingsOf(blocks: Y.XmlFragment, verification: Verification) {
+function readingsOf(
+  blocks: Y.XmlFragment,
+  verification: Verification,
+  carries: (check: ClaimCheckAttributes) => boolean,
+) {
   const basis = resolveWorkbookBasisFromBlocks(blocks, verification);
   const marks = marksByElement(blocks);
   const landed = new Map<string, ClaimCheckAttributes[]>();
@@ -78,7 +84,7 @@ function readingsOf(blocks: Y.XmlFragment, verification: Verification) {
     if (!item) continue;
     if (item.skipped) skipped.add(item.readsAs());
     const check = markOn(marks, sentence)?.check;
-    if (!check || !LANDED.has(check.state) || check.judgedWith?.file !== item.basisHash) continue;
+    if (!check || !carries(check) || check.judgedWith?.file !== item.basisHash) continue;
     const reading = item.readsAs();
     landed.set(reading, [...(landed.get(reading) ?? []), check]);
     if (check.judgedWith.rows === undefined) continue;
@@ -99,25 +105,34 @@ function readingsOf(blocks: Y.XmlFragment, verification: Verification) {
  * moved takes its result by how it reads (`readsAs`, #4972), and then stands on the sheet as the new
  * version has it; one in its own place, by the rows its report said it was read by (#3986). Lines
  * that read the same with different results keep them only where they are, all of them still there.
+ * With `readAgain`, `toMindId` is the same file read again (#5047): every result of a line that
+ * reads the same stays as it is, its id and whether it is out of date too.
  * Returns how many took one.
  */
 export function carryChecks(
   { content, now }: CarryOptions,
   fromMindId: string,
   toMindId: string,
+  readAgain?: true,
 ): number {
+  const carries = readAgain ? ({ state }: ClaimCheckAttributes) => state !== "checking" : carried;
+  const fromVer = content.readSettings(fromMindId, readVerification);
+  const byWords = readAgain && fromVer !== null && !isPerCellWorkbook(fromVer);
+  const outOfDate = byWords
+    ? content.read(fromMindId, (blocks) => reframedNow(blocks, ""))
+    : undefined;
   const landed = content.read(fromMindId, (blocks) => {
+    if (byWords) return readBefore(blocks, fromVer, carries);
     const byJudged = new Map<string, ClaimCheckAttributes[]>();
     const seen = new Set<string>();
     for (const { check } of markedSentences(blocks)) {
       const judged = check.judgedWith?.file;
-      if (seen.has(check.id) || !judged || !LANDED.has(check.state)) continue;
+      if (seen.has(check.id) || !judged || !carries(check)) continue;
       seen.add(check.id);
       byJudged.set(judged, [...(byJudged.get(judged) ?? []), check]);
     }
     return byJudged;
   });
-  const fromVer = content.readSettings(fromMindId, readVerification);
   const fromCheck = content.readSettings(fromMindId, readMindCheck);
   const fromSkippedByCell = new Map<string, Set<string>>();
   if (fromVer && isPerCellWorkbook(fromVer) && fromCheck?.skipped?.length) {
@@ -138,13 +153,13 @@ export function carryChecks(
   }
   const byReading =
     fromVer && isPerCellWorkbook(fromVer)
-      ? content.read(fromMindId, (blocks) => readingsOf(blocks, fromVer))
+      ? content.read(fromMindId, (blocks) => readingsOf(blocks, fromVer, carries))
       : null;
   const to = content.readSettings(toMindId, readVerification);
   if (!to) return 0;
   let carriedSkips: string[] = [];
   let left = asLeft([]);
-  const carried = content.edit(toMindId, (blocks) => {
+  const taken = content.edit(toMindId, (blocks) => {
     const tableCache = createTableCache();
     const resolvedTo = isPerCellWorkbook(to)
       ? resolveWorkbookBasisForCarry(
@@ -156,21 +171,43 @@ export function carryChecks(
         )
       : undefined;
     if (resolvedTo) carriedSkips = [...resolvedTo.validSkipKeys];
-    const taken = new Map<string, number>();
+    const passed = new Map<string, number>();
     const own = marksByElement(blocks);
     const passedOver = new Set<string>();
     const unmatched: SelectedSentence[] = [];
     let count = 0;
     const take = (sentence: SelectedSentence, check: ClaimCheckAttributes) => {
+      const again = passedOver.has(check.id);
       passedOver.add(check.id);
       if (markOn(own, sentence)) return;
-      markSentence(sentence.element, sentence.from, sentence.to, { ...check, id: randomUUID() });
+      const { judgedWith } = check;
+      const words = outOfDate && {
+        text: sentence.text,
+        // One asked about the plain digits stays so (#5040).
+        ...(check.raised !== undefined && askedIn(sentence)),
+        ...(judgedWith &&
+          !outOfDate.has(check.id) && {
+            judgedWith: {
+              ...judgedWith,
+              ...fileNow(sentence, judgedWith, to, NONE, undefined, tableCache),
+            },
+          }),
+      };
+      markSentence(sentence.element, sentence.from, sentence.to, {
+        ...check,
+        ...words,
+        id: readAgain && !again ? check.id : randomUUID(),
+      });
       count++;
     };
+    const keyOf = (sentence: SelectedSentence) =>
+      byWords
+        ? alikeKeyOf(sentence, to, tableCache)
+        : judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
     const lines = everySentence(blocks, { headings: true, figures: !resolvedTo }).map(
       (sentence) => ({
         sentence,
-        judged: judgedWithOf(sentence, to, undefined, resolvedTo, tableCache),
+        judged: keyOf(sentence),
       }),
     );
     const readingOf = (sentence: SelectedSentence) =>
@@ -194,7 +231,7 @@ export function carryChecks(
     );
     const framed = counted(lines.map(({ judged }) => judged));
     for (const { sentence, judged } of lines) {
-      const at = taken.get(judged) ?? 0;
+      const at = passed.get(judged) ?? 0;
       const checks = landed.get(judged) ?? [];
       const check = checks[at];
       const reading = readings.get(sentence);
@@ -202,7 +239,7 @@ export function carryChecks(
         (agree(checks) || framed.get(judged) === checks.length) &&
         (reading === undefined || !mixedUp.has(reading));
       if (check && sure) {
-        taken.set(judged, at + 1);
+        passed.set(judged, at + 1);
         take(sentence, check);
         continue;
       }
@@ -240,7 +277,7 @@ export function carryChecks(
           .flatMap(({ earlier }) => earlier)
           .map((piece) => ({ ...sentence, ...piece }));
         const found = pieces.map((piece) => {
-          const checks = landed.get(judgedWithOf(piece, to, undefined, undefined, tableCache));
+          const checks = landed.get(keyOf(piece));
           return checks && agree(checks) ? checks[0] : undefined;
         });
         const stands = pieces.every(
@@ -263,7 +300,7 @@ export function carryChecks(
       const previous = readMindCheck(settings);
       writeMindCheck(settings, {
         at: previous?.at ?? fromCheck?.at ?? now().toISOString(),
-        sentences: previous?.sentences ?? carried,
+        sentences: previous?.sentences ?? taken,
         stop: previous?.stop ?? null,
         skipped: [...new Set([...(previous?.skipped ?? []), ...carriedSkips])],
         unexamined: previous?.unexamined ?? [],
@@ -271,5 +308,5 @@ export function carryChecks(
       });
     });
   }
-  return carried;
+  return taken;
 }

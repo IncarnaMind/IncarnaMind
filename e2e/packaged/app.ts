@@ -3,6 +3,7 @@ import { cp, mkdir, readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type ElectronApplication, _electron as electron } from "@playwright/test";
 import { homeEnv } from "../../tests/helpers/home";
+import { guardClipboard } from "../clipboardGuard";
 import { skipFirstRunSetup } from "../firstRunSetup";
 import { launchEnvironment } from "../launchEnvironment";
 
@@ -73,6 +74,7 @@ export async function launchPackaged(
   // A release build opens a fresh profile on the first run's setup: these specs start past it
   // unless a journey spec explicitly walks the first-run steps itself.
   if (skipFirstRun) await skipFirstRunSetup(await app.firstWindow());
+  await guardClipboard(app);
   return app;
 }
 

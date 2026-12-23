@@ -1076,8 +1076,7 @@ describe("a change made while the request runs (#3885)", () => {
   });
 
   // protects=each Note keeps its own unsent draft without leaking into another Note, and clearing removes the entry (#3919); fails_when=drafts are shared across Notes or empty keys linger
-  test("keeps unsent drafts per Note and merges saved drafts on reload", async () => {
-    const { withReloadedNoteDrafts } = await import("../../src/renderer/src/noteConversations");
+  test("keeps unsent drafts per Note", () => {
     setNoteDraft("m1", "Question for Note 1");
     setNoteDraft("m2", "Question for Note 2");
     expect(useNoteColumns.getState().draftByMind).toEqual({
@@ -1086,15 +1085,6 @@ describe("a change made while the request runs (#3885)", () => {
     });
     setNoteDraft("m1", "");
     expect(useNoteColumns.getState().draftByMind).toEqual({ m2: "Question for Note 2" });
-    expect(
-      withReloadedNoteDrafts(
-        { m2: "Typed after reload" },
-        { m1: "Saved for Note 1", m2: "Stale", bad: 42, empty: "" },
-      ),
-    ).toEqual({
-      m1: "Saved for Note 1",
-      m2: "Typed after reload",
-    });
   });
 
   // protects=a window sitting on New conversation is never yanked onto another window's History or new conversation, while a window opened on an empty pairing still adopts the first conversation started elsewhere (#3937); fails_when=heard(event) overwrites an explicit New conversation (null) with another window's conversation

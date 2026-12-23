@@ -52,6 +52,7 @@ import {
   openFolderInAll,
   sidebarFolder,
 } from "./all";
+import { guardClipboard } from "./clipboardGuard";
 import { type Engine, launchEnvironment, standIns } from "./launchEnvironment";
 import { assertPackagedMain, mainExecutable } from "./lifecycle";
 import { assertTestBuild } from "./testBuild";
@@ -573,6 +574,7 @@ export async function launchApp(
     )
     .first()
     .waitFor();
+  await guardClipboard(app);
   await waitUntilLive(app, window);
   if (citationNumbers) {
     await window.evaluate(() =>

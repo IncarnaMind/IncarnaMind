@@ -34,6 +34,8 @@ export const messages = {
   "checks.file.fixed": "已修正 {fixed} 处，共 {of} 处",
   "checks.file.more": "更多选项",
   "checks.file.none": "这个文件里没有要核对的句子。",
+  "checks.file.readOtherwise": "原先需要留意的 {count} 处，现在读出的内容不同",
+  "checks.file.readOtherwise.one": "原先需要留意的 1 处，现在读出的内容不同",
   "checks.file.removed": "已删除 {count} 处",
   "checks.head.against": "对照“{scope}”（{count} 个文档）",
   "checks.head.against.all": "对照全部 {count} 个文档",

@@ -1202,3 +1202,18 @@ export function updateCheck(
 ): boolean {
   return updateChecks(blocks, new Set([id]), change) > 0;
 }
+
+export function marksByElement(blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, MarkedSentence[]> {
+  const byElement = new Map<Y.XmlElement, MarkedSentence[]>();
+  for (const mark of markedSentences(blocks)) {
+    const marks = byElement.get(mark.element);
+    if (marks) marks.push(mark);
+    else byElement.set(mark.element, [mark]);
+  }
+  return byElement;
+}
+
+export const markOn = (
+  marks: ReadonlyMap<Y.XmlElement, MarkedSentence[]>,
+  line: SelectedSentence,
+) => marks.get(line.element)?.find((mark) => mark.from < line.to && mark.to > line.from);
