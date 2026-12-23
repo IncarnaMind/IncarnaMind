@@ -43,6 +43,16 @@ export function rowKeyOf(element: Y.XmlElement): string | null {
   return typeof id === "string" ? rowSkipKey(id, first?.cells ?? []) : null;
 }
 
+/** The keys of every row whose line has this key: a check asks about the same words once. */
+export const rowKeysSaying = (
+  lines: readonly { element: Y.XmlElement; key: string }[],
+  key: string,
+): string[] =>
+  lines.flatMap((line) => {
+    const row = line.key === key ? rowKeyOf(line.element) : null;
+    return row === null ? [] : [row];
+  });
+
 /** Whether the paragraph's row only names the rows or columns around it, so that no check reads it. */
 export function inNamingRow(element: Y.XmlElement): boolean {
   const row = rowOf(element);

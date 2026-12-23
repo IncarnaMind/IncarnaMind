@@ -390,8 +390,13 @@ export const DEFAULT_MIND_KIND: MindKind = "mind";
  *   `customNumbering` on write and fall back to "1. a. i.", so it opens these Notes read-only.
  *   Older content is version 71 content as it is: lists without `customNumbering` draw their
  *   built-in scheme as before.
+ * - 73: a `claimCheck` mark on a sentence with raised or lowered digits keeps the words its check
+ *   was asked (`raised`, #5040): 10² is "102" in its `text`. A version-72 editor would strip it on
+ *   write, and would show a result given for 102 on 10², so it opens these Notes read-only. Older
+ *   content is version 72 content as it is: a mark without it was asked about the plain digits, so
+ *   on such a sentence it asks for a new check.
  */
-export const CONTENT_SCHEMA_VERSION = 72;
+export const CONTENT_SCHEMA_VERSION = 73;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content

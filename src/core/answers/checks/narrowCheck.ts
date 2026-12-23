@@ -19,7 +19,7 @@ import type {
 } from "../../api";
 import type { MindContent } from "../../mindContent";
 import { failureForOwnAiProblem } from "./checkAnywayPolicy";
-import { checkingMark } from "./checkingMark";
+import { askedIn, checkingMark } from "./checkingMark";
 import { markedSentences, markSentence, type SelectedSentence } from "./sentences";
 
 export {
@@ -203,7 +203,7 @@ export async function runNarrowCheckOnOwnAi(
           providerId: null,
           modelId: null,
           agent: agentName,
-          text: sentence.text,
+          ...askedIn(sentence),
           scope: owner?.check?.scope ?? deps.scope,
           checkedAt: startedAt,
           outside: true,

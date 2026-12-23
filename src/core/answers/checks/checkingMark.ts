@@ -1,4 +1,6 @@
+import { type AskedWords, askedWith, sameWords } from "../../../shared/raisedWords";
 import type { ClaimCheckAttributes } from "../../api";
+import type { SelectedSentence } from "./sentences";
 
 type CheckingInput = Pick<
   ClaimCheckAttributes,
@@ -13,7 +15,10 @@ type CheckingInput = Pick<
   | "agent"
   | "outside"
   | "judgedWith"
->;
+> & {
+  /** `text` as the check is asked it, where it has raised or lowered digits (`askedIn`). */
+  raised: string | undefined;
+};
 
 export function checkingMark({
   id,
@@ -23,6 +28,7 @@ export function checkingMark({
   modelId,
   agent,
   text,
+  raised,
   scope,
   checkedAt,
   ...extra
@@ -38,6 +44,7 @@ export function checkingMark({
     modelId,
     ...(agent !== undefined && { agent }),
     text,
+    ...(raised !== undefined && { raised }),
     evidence: null,
     says: null,
     unsupported: null,
@@ -51,3 +58,12 @@ export function checkingMark({
     ...extra,
   };
 }
+
+type Sentence = Pick<SelectedSentence, "text" | "projection">;
+
+/** What a new mark on the sentence keeps of its words. */
+export const askedIn = ({ text, projection }: Sentence) => askedWith(text, projection?.said);
+
+/** Whether a result was asked about the sentence's words as they are now; false for no result. */
+export const askedOf = (check: AskedWords | undefined, sentence: Sentence): boolean =>
+  check !== undefined && sameWords(check, askedIn(sentence));

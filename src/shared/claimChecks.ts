@@ -53,11 +53,12 @@ import { aggregateFigureStates, figureProblem, readFigureFinding } from "./figur
 import type { MessageKey } from "./i18n";
 import { GRANT_LIBRARY_FACTS, isLibraryDocumentId, LIBRARY_FACTS } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { comparableWords, readRaisedWords, sameWords } from "./raisedWords";
 import { quotedReadsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
-import { comparableCheckSentence, comparableSentence, hasWords, isClaim } from "./sentences";
+import { comparableSentence, hasWords, isClaim } from "./sentences";
 import { staleVersions } from "./staleVersions";
 
 /**
@@ -287,6 +288,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     modelId: text(value.modelId),
     ...(agent !== null && { agent }),
     text: text(value.text) ?? "",
+    ...readRaisedWords(value),
     evidence: isRecord(value.evidence) ? (value.evidence as unknown as CitationAttributes) : null,
     ...(state === "contradicted" && correction && { correction }),
     ...(change && { change }),
@@ -485,6 +487,8 @@ export interface ClaimCheckNow {
   figureContexts?: ReadonlyMap<string, string> | null;
   /** The sentence as it reads now: all of the sentences its marked text is in. */
   text: string;
+  /** `text` with its raised and lowered digits as such, where it has any (`raisedWords`, #5040). */
+  raised?: string | undefined;
   /**
    * The sentence's Citations as the Note holds them now: a ✓ resting on a Passage the check found
    * shows only once that Passage is one of them (`asCitedNow`, #3019). Every reading of a sentence
@@ -754,13 +758,8 @@ export function restsOn(check: ClaimCheckAttributes): (CitationAttributes | Cita
 /** How a check shows, given the sentence, the Documents and the Mind's Folder and scope as they are now. */
 function basisShown(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">): ClaimCheckShown {
   if (check.state === "checking") return { state: "checking" };
-  if (
-    check.parts !== undefined
-      ? now.text !== check.text
-      : comparableCheckSentence(now.text) !== comparableCheckSentence(check.text)
-  ) {
-    return { state: "needs-recheck", why: "edited" };
-  }
+  const asked = check.parts !== undefined ? sameWords(now, check) : comparableWords(now, check);
+  if (!asked) return { state: "needs-recheck", why: "edited" };
   if (referentsMoved(check, now)) return { state: "needs-recheck", why: "referent" };
   if (check.kept) return { state: "kept" };
   const stale = staleVersions(
@@ -1073,10 +1072,7 @@ function shownNow(check: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckSh
   if (!check.figures?.length || check.kept) {
     return basisShown(asCitedNow(withPageConfirmed(check), now.citations ?? [], now.text), now);
   }
-  if (
-    comparableCheckSentence(now.text) === comparableCheckSentence(check.text) &&
-    referentsMoved(check, now)
-  ) {
+  if (comparableWords(now, check) && referentsMoved(check, now)) {
     return { state: "needs-recheck", why: "referent" };
   }
   // Its figures each have their own check, and its remainder holds only its facts: an opinion

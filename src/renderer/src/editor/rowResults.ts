@@ -11,7 +11,7 @@ import type { ShownClaim } from "./claimChecks";
 import { claimOverlapping, claimsWithin } from "./claimLookup";
 import type { KeptPlace } from "./keptMarks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
-import { cellText } from "./workbookCells";
+import { cellText, saidCell } from "./workbookCells";
 
 /** A result a file's check gave, that still stands. */
 export const isStandingRowClaim = (claim: ShownClaim): boolean =>
@@ -82,7 +82,7 @@ export function claimInCell(
 
 /** Without the empty cells it ends with, as many as its table is wide. */
 const wordsOf = (row: ProseMirrorNode): string => {
-  const cells = row.children.map(cellText);
+  const cells = row.children.map(saidCell);
   return cells.slice(0, cells.findLastIndex((words) => words !== "") + 1).join(" | ");
 };
 
@@ -90,10 +90,14 @@ const wordsOf = (row: ProseMirrorNode): string => {
  * The filled cells of the table row a file's result at `at` stands for, which is on the row's first
  * one; null in any other cell and outside a table.
  */
-export function checkedRowCells(doc: ProseMirrorNode, at: number): string[] | null {
+export function checkedRowCells(
+  doc: ProseMirrorNode,
+  at: number,
+  read = cellText,
+): string[] | null {
   const found = rowNodeAt(doc, at);
   if (!found || firstCellOf(found.row) !== found.cell) return null;
-  return found.row.children.map(cellText).filter((words) => words !== "");
+  return found.row.children.map(read).filter((words) => words !== "");
 }
 
 /**

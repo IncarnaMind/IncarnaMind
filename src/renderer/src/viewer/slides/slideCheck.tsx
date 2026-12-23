@@ -96,7 +96,7 @@ export function useDeckCheck(
     },
     [places, t],
   );
-  const card = useFileCard(document, tab, marks, placeOf);
+  const card = useFileCard(document, tab, file, marks, placeOf);
   const current = shownHash === (version ?? document.contentHash);
   const check = useMemo(
     () =>

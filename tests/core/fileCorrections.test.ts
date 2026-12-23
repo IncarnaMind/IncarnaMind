@@ -117,6 +117,23 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
     expect(text).toBe(words.corrections([first, second], words.notRead));
   });
 
+  // protects=a PDF that names its own pages is quoted by those names, as a Citation to it is (#5040); fails_when=the corrections give the page's place in the file
+  test("a page is named as the PDF prints it", async () => {
+    const lines = (each: string) =>
+      language === "en" ? { lines: [each] } : { chineseLines: [each] };
+    const text = await correctionsOf(
+      "Report.pdf",
+      buildPdf([lines(words.wrong), lines(words.missing)], {
+        pageLabels: [
+          { page: 1, style: "r" },
+          { page: 2, style: "D", start: 1 },
+        ],
+      }),
+    );
+    const named = language === "en" ? ["Page i", "Page 1"] : ["第 i 页", "第 1 页"];
+    expect(text).toBe(words.corrections(named));
+  });
+
   // protects=#4992: a sentence that runs over a page's end is copied whole, with the page it begins on; fails_when=half of it is copied, or the next page is named
   test("a sentence over two pages stands whole, with its first page", async () => {
     const pages = words.broken.map((line) =>

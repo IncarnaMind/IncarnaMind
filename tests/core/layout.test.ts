@@ -909,6 +909,30 @@ describe("Tabs and groups", () => {
     expect(describeLayout(await again.getLayout(WINDOW), names)).toEqual(["*Report", "*^Beta"]);
   });
 
+  test("a file's tab keeps the place of its check last gone to over a restart, until it shows another file (#5040)", async () => {
+    const { core, dataDir, change, report, paper } = await setUp();
+    const opened = await change({ type: "open", item: report, preview: true });
+    const { tab } = tabOf(opened, report);
+    const looked = { checkId: "check-15", rank: 1, at: 211 };
+    await change({ type: "looked", tabId: tab.id, looked });
+    core.close();
+
+    const restarted = startCore(dataDir);
+    expect(tabOf(await restarted.getLayout(WINDOW), report).tab.looked).toEqual(looked);
+    const wrong = { ...looked, at: -1 };
+    await expect(
+      restarted.changeLayout(WINDOW, { type: "looked", tabId: tab.id, looked: wrong }),
+    ).rejects.toThrow(InvalidInputError);
+    const other = await restarted.changeLayout(WINDOW, {
+      type: "open",
+      item: paper,
+      preview: true,
+    });
+    expect(tabOf(other, paper).tab).toMatchObject({ id: tab.id });
+    expect(tabOf(other, paper).tab.looked).toBeUndefined();
+    restarted.close();
+  });
+
   test("a Canvas's tab survives a restart, and a deleted Canvas leaves none behind (#3406)", async () => {
     const { core, dataDir, mind, change, names } = await setUp();
     const alpha = await mind("Alpha");

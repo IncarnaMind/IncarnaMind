@@ -9322,6 +9322,52 @@
   .check-row:has(.file-check-place) {
     padding-block: 4px;
   }
+  /* Only what the check lists scrolls: the counts over it and the actions under it stay in view (#5040). */
+  .check-card:has(> .file-check-places) {
+    & > * {
+      flex: none;
+    }
+    & > .file-check-places {
+      flex: 0 1 auto;
+      min-height: calc-size(max-content, min(size, 120px));
+      margin-block: 4px 8px;
+      overflow-y: auto;
+    }
+  }
+  .file-check-places {
+    & .check-rows {
+      gap: 2px;
+    }
+    & .check-row {
+      align-items: start;
+      padding-block: 6px;
+    }
+    & .check-row-mark {
+      display: grid;
+      place-items: center;
+      height: var(--text-ui--line-height);
+    }
+  }
+  .file-check-words {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .file-check-heading {
+    margin: 0;
+    padding: 8px 8px 2px 32px;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+  }
+  .claim-card-at {
+    align-self: center;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+    font-variant-numeric: tabular-nums;
+  }
   /* The wash behind a sentence its check found unsupported or contradicted (#96). */
   .claim-wash--unsupported {
     background: var(--color-warning-wash);

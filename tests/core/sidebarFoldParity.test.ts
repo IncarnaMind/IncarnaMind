@@ -22,6 +22,7 @@ const TESTED_CHANGE_TYPES: Record<LayoutChange["type"], true> = {
   split: true,
   keep: true,
   pin: true,
+  looked: true,
   focus: true,
   resize: true,
   equalize: true,
@@ -276,6 +277,7 @@ function changesFor(layout: WindowLayout): LayoutChange[] {
       changes.push({ type: "closeToTheRight", tabId: tab.id });
       changes.push({ type: "keep", tabId: tab.id });
       changes.push({ type: "pin", tabId: tab.id, pinned: !tab.pinned });
+      changes.push({ type: "looked", tabId: tab.id, looked: { checkId: "c-1", rank: 0, at: 2 } });
       for (const target of layout.groups) {
         changes.push({ type: "move", tabId: tab.id, groupId: target.id, before: null });
         if (target.tabs[0]) {
@@ -362,6 +364,7 @@ describe("predictViewerBesideNote parity with core createLayouts", () => {
         },
         { type: "keep", tabId: "no-such-tab" },
         { type: "pin", tabId: "no-such-tab", pinned: true },
+        { type: "looked", tabId: "no-such-tab", looked: { checkId: "c-1", rank: 0, at: 2 } },
         { type: "focus", groupId: "no-such-group" },
         { type: "resize", widths: [...before.groups.map(() => 1), 1] },
         { type: "resize", widths: before.groups.map(() => 0) },
