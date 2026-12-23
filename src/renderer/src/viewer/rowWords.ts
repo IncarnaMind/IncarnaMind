@@ -4,6 +4,7 @@
  */
 import type { ClaimCheckAttributes } from "../../../core/api";
 import { readClaimChange } from "../../../shared/claimChange";
+import { askedWords } from "../../../shared/raisedWords";
 
 interface Stretch {
   start: number;
@@ -54,7 +55,8 @@ export function lookedAt(words: string, check: ClaimCheckAttributes): Stretch | 
       ? (parts.find((part) => part.verdict === "contradicted") ??
         parts.find((part) => part.kind === "fact" && part.verdict === "unsupported"))
       : undefined;
-  const inPart = wrong && stretchOf(words, check.text.slice(wrong.span.start, wrong.span.end));
+  const inPart =
+    wrong && stretchOf(words, askedWords(check).slice(wrong.span.start, wrong.span.end));
   if (inPart) return inPart;
   const quotes = [check.evidence, ...parts.flatMap((part) => part.evidence)]
     .flatMap((each) => each?.quote ?? [])

@@ -68,7 +68,7 @@ import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCh
 import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
 import { readPlaces, type Skip } from "./paragraphPlaces";
 import { resultsOn } from "./placedResults";
-import { raisedReader } from "./saidWords";
+import { raisedReader, saidOf, wordsNow } from "./saidWords";
 import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
 
 /** The room a sentence's check mark takes at the end of its sentence when the Mind's margin folds. */
@@ -699,7 +699,7 @@ function shownClaim(
 ): Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown {
   let shown = shownNow(span.check, {
     ...context,
-    text: span.sentence.text,
+    ...wordsNow(span.sentence),
     citations,
     ...note(span, onRead),
   });
@@ -708,6 +708,7 @@ function shownClaim(
       ? shownNow(span.check, {
           ...context,
           text: span.check.text,
+          raised: span.check.raised,
           citations,
           ...note(span, onRead),
         })
@@ -762,7 +763,7 @@ function readingOf(
   if (
     before &&
     !before.readNote &&
-    before.text === span.sentence.text &&
+    before.text === saidOf(span) &&
     heldSame &&
     readsAlike(span.check, before.context, context)
   )
@@ -786,7 +787,7 @@ function readingOf(
   ) {
     shown = prevShown;
   }
-  const reading: Reading = { text: span.sentence.text, held, context, readNote, shown };
+  const reading: Reading = { text: saidOf(span), held, context, readNote, shown };
   readings.set(span.check, reading);
   return reading;
 }
@@ -1249,7 +1250,7 @@ export const readsTheSame = (a: ShownClaim | null, b: ShownClaim | null): boolea
     a.shown === b.shown &&
     a.citations === b.citations &&
     a.holdsWithItsText === b.holdsWithItsText &&
-    a.sentence.text === b.sentence.text);
+    saidOf(a) === saidOf(b));
 
 /** The table row a position is in, as the Note's check reads a row's figures together; null outside a table. */
 function rowAround(doc: ProseMirrorNode, at: number): { from: number; to: number } | null {
@@ -1290,7 +1291,7 @@ export function figureShownIn(
       continue;
     const now = {
       ...context,
-      text: span.sentence.text,
+      ...wordsNow(span.sentence),
       citations: span.kind === "chart" ? [] : citationsWithin(state.doc, span.sentence),
     };
     const child = span.check.figures?.find((figure) => figure.id === id);

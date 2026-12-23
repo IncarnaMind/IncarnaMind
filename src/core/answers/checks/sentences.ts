@@ -29,6 +29,7 @@ import {
 } from "../../../shared/inlineText";
 import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
 import { perBlockText, perElement } from "../../../shared/memo";
+import { askedWords } from "../../../shared/raisedWords";
 import { sentencesAt } from "../../../shared/sentenceCuts";
 import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
@@ -63,6 +64,7 @@ import {
 } from "../../api";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
 import type { NoteParagraph, RecordCiteNote, RecordCitePlace } from "../../recordCites/referents";
+import { askedIn } from "./checkingMark";
 import { earlierCutsOf } from "./earlierCuts";
 import {
   type FigureOccurrence,
@@ -1052,13 +1054,13 @@ export function hasAiText(
 /** Whether the User keeps a sentence as their own view (#1111, #1909): a kept mark at its place, with its words as they were. */
 export function keptAsView(
   marks: readonly MarkedSentence[],
-  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text">,
+  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text" | "projection">,
 ): boolean {
   return keptOn(
     marks
       .filter((mark) => mark.check.kept === true && mark.element === sentence.element)
-      .map((mark) => ({ from: mark.from, to: mark.to, text: mark.check.text })),
-    sentence,
+      .map((mark) => ({ from: mark.from, to: mark.to, text: askedWords(mark.check) })),
+    { from: sentence.from, to: sentence.to, text: askedWords(askedIn(sentence)) },
   );
 }
 

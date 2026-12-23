@@ -574,7 +574,13 @@ export function readRecord(sources: RecordSources): {
     noteText,
     ...marked
   } of checked) {
-    const at = { sentence, citations, place: citedAt, ...(noteText !== undefined && { noteText }) };
+    const at = {
+      sentence,
+      said,
+      citations,
+      place: citedAt,
+      ...(noteText !== undefined && { noteText }),
+    };
     const { check, shown, kept } = asRecorded(
       withPageConfirmed(marked.check),
       (each) => reading.ofMarked(at, each),

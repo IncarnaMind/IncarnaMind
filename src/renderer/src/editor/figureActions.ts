@@ -16,6 +16,7 @@ import { emptyFigureFinding } from "../../../shared/figureChecks";
 import { FORMULA_VERSION, showResult } from "../../../shared/formula";
 import { mindScopeOf } from "../../../shared/mindScope";
 import { fingerprintOfMind } from "../../../shared/mindState";
+import { readRaisedWords } from "../../../shared/raisedWords";
 import { languageNow, translateNow } from "../i18n";
 import type { WordsInLine } from "../lineNames";
 import { useAppStore } from "../store";
@@ -27,6 +28,7 @@ import { setTableRoles } from "./figureTableRoles";
 import { noteExtensions } from "./noteSchema";
 import { mindEditor } from "./openEditors";
 import { paragraphPlaces } from "./paragraphPlaces";
+import { saidAt, wordsNow } from "./saidWords";
 
 /** A change the Figure schedule makes in its note, and what its Undo line says. */
 export interface FigureEdit {
@@ -112,13 +114,15 @@ function unreadOwner(
       const places = paragraphPlaces(node, pos);
       const from = places.starts[stretch.from.offset];
       const to = places.ends[stretch.to.offset - 1];
-      if (from !== undefined && to !== undefined)
-        sentence = { from, to, text: textBetween(node, pos, from, to) };
+      if (from !== undefined && to !== undefined) {
+        const text = textBetween(node, pos, from, to);
+        sentence = { from, to, text, ...saidAt(node, pos, text, from) };
+      }
       return false;
     });
   }
   if (!sentence) return null;
-  const basis: { from: number; to: number; text: string } = sentence;
+  const basis: ClaimSpan["sentence"] = sentence;
   const folderId =
     useAppStore.getState().minds.find((mind) => mind.id === schedule.mindId)?.folderId ?? null;
   const chosen = mindScopeOf(doc);
@@ -136,6 +140,7 @@ function unreadOwner(
       providerId: null,
       modelId: null,
       text: basis.text,
+      ...readRaisedWords(wordsNow(basis)),
       evidence: null,
       says: null,
       unsupported: null,

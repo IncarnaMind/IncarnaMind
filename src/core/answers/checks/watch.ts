@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { writeContradictionWatch } from "../../../shared/contradictionWatch";
 import { mindModelOf } from "../../../shared/mindModel";
+import { raisedWords } from "../../../shared/raisedWords";
 import { comparableSentence, isClaim } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
 import type { Logger } from "../../adapters";
@@ -348,6 +349,7 @@ export function createContradictionWatch(options: WatchOptions) {
         providerId: prepared.provider.id,
         modelId: prepared.modelId,
         text: sentence.text,
+        raised: raisedWords(claim.text, claim.said),
         scope: { folderId, widened: false },
         checkedAt: at,
         ...(claim.framing !== undefined && { judgedWith: { framing: claim.framing } }),
