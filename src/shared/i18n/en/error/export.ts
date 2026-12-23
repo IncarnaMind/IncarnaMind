@@ -1,6 +1,7 @@
 export const messages = {
   "error.export.checkComments": "That isn’t a choice of check comments IncarnaMind can read.",
   "error.export.choice": "{name} must be true or false.",
+  "error.export.notes": "That isn’t a list of notes IncarnaMind can export.",
   "error.export.citationPlace": "citationPlace must be “footnotes” or “list”.",
   "error.export.cleanCopy.someoneElses":
     "This note came from someone else’s Word file. Export as Word, which shows your changes.",

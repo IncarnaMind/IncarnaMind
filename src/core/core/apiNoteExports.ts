@@ -149,9 +149,7 @@ function parsed(request: unknown): NotesExportRequest {
     !Array.isArray(mindIds) ||
     !mindIds.every((each): each is string => typeof each === "string")
   ) {
-    throw new InvalidInputError(
-      "Exporting notes needs an id, a format, a Folder or null, and ids.",
-    );
+    throw new InvalidInputError({ key: "error.export.notes" });
   }
   return { exportId, format, folderId, mindIds: [...new Set(mindIds)] };
 }
