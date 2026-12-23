@@ -11,6 +11,7 @@ import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { expect, test } from "@playwright/test";
 import { startLifecycleCopy } from "../lifecycle";
+import { CHECKED_PROFILES } from "./checkedLibrary";
 import { topLevelEntries } from "./inspect";
 import {
   DATABASE_FILE,
@@ -96,7 +97,12 @@ async function hashes(folder: string): Promise<Map<string, string>> {
   return out;
 }
 
-for (const profile of Object.keys(PROFILES) as ProfileName[]) {
+const REFUSED = [
+  ...(Object.keys(PROFILES) as ProfileName[]).map((name) => [name, LANGUAGES[name]] as const),
+  ...(["en", "zh-CN"] as const).map((language) => [CHECKED_PROFILES[language], language] as const),
+];
+
+for (const [profile, language] of REFUSED) {
   test(`the earlier release refuses the data this version brought up to date, ${profile}`, async () => {
     test.setTimeout(5 * 60_000);
     const base = join(WORK, profile);
@@ -117,7 +123,7 @@ for (const profile of Object.keys(PROFILES) as ProfileName[]) {
       ["-r", join(__dirname, "..", "errorBoxes.cjs")],
       {
         INCARNAMIND_TEST_ERROR_BOXES: shownFile,
-        INCARNAMIND_TEST_ERROR_LANGUAGE: LANGUAGES[profile],
+        INCARNAMIND_TEST_ERROR_LANGUAGE: language,
       },
       stderrLog,
     );
