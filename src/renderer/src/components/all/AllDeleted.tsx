@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { DeletedItem } from "../../../../core/api";
 import { useAllView } from "../../allView";
 import { daysLeft, whenDeleted } from "../../deletedItems";
@@ -42,6 +42,14 @@ export function AllDeleted() {
   }, [items]);
 
   const rows = items ?? [];
+  const heading = useRef<HTMLButtonElement>(null);
+  const asked = useAllView((state) => state.deletedAsked && rows.length > 0);
+  useEffect(() => {
+    if (!asked) return;
+    useAllView.setState({ deletedAsked: false });
+    heading.current?.scrollIntoView({ block: "start" });
+    heading.current?.focus({ preventScroll: true });
+  }, [asked]);
   useSelectionOrder("deleted", () =>
     open ? rows.map((item) => ({ kind: "deleted", id: item.id })) : [],
   );
@@ -75,6 +83,7 @@ export function AllDeleted() {
     >
       <div className="flex items-center gap-3">
         <button
+          ref={heading}
           type="button"
           data-testid="deleted-heading"
           aria-expanded={open}

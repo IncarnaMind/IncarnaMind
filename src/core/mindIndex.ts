@@ -33,7 +33,7 @@ const QUIET_MS = 500;
 const MAX_WAIT_MS = 3_000;
 /** How long the background walk reads before it lets the core answer requests again. */
 const WALK_SLICE_MS = 10;
-const MAX_MINDS = 20;
+const MAX_MINDS = 100;
 
 const IN = "IN (SELECT value FROM json_each(?))";
 

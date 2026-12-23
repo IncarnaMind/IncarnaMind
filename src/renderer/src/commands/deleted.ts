@@ -23,6 +23,7 @@ export const deletedCommands: readonly Command[] = [
   {
     id: "deleted.show",
     label: "deleted.command",
+    keywords: ["deleted.command.keywords"],
     group: "open",
     reversible: true,
     run: () => useAppStore.getState().openLibrary(LIBRARY_DELETED),

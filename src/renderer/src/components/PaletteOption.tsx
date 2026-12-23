@@ -33,6 +33,8 @@ function ItemIcon({ item }: { item: PaletteItem }) {
       return <NoteLineIcon className={className} />;
     case "said":
       return <ConversationLineIcon className={className} />;
+    case "more":
+      return <span aria-hidden="true" className="size-4 shrink-0" />;
     case "command": {
       const command = commands.get(item.id);
       const Icon = command && commandIcon(command);
