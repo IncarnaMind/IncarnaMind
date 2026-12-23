@@ -16,6 +16,7 @@ import { setNotes } from "../../src/core/exports/pptxPatch/notes";
 import { setShapeText, tagShape } from "../../src/core/exports/pptxPatch/shapes";
 import { addSlide } from "../../src/core/exports/pptxPatch/slides";
 import { Workbook } from "../../src/core/exports/pptxPatch/workbook";
+import { unzip } from "../helpers/docx";
 import { para, pptxOf, rel, sp, txBody } from "../helpers/pptx";
 import { buildZip } from "../helpers/zip";
 
@@ -291,6 +292,29 @@ describe("A chart's data", () => {
     expect((await chartAgreement(reread, "ppt/charts/chart1.xml")).differences).toEqual([]);
     const sheet = await openPackage(await workbookOf(reread)).readText("xl/worksheets/sheet1.xml");
     expect(sheet).toContain('<c r="D2"><f>SUM(B2:C2)</f><v>31</v></c>');
+  });
+
+  test("a total follows also where the chart writes the sheet's name in small letters, or it was text", async () => {
+    const files = unzip(Buffer.from(deckWithTotal('IF(B2>10,SUM(B2:C2),"open")')));
+    const drawn = files.get("ppt/charts/chart1.xml")?.toString("utf8") ?? "";
+    const book = unzip(files.get("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx") ?? Buffer.of());
+    const sheet = book.get("xl/worksheets/sheet1.xml")?.toString("utf8") ?? "";
+    book.set(
+      "xl/worksheets/sheet1.xml",
+      Buffer.from(sheet.replace(/(<c r="D2")(>.*?<v>)30/, '$1 t="str"$2open')),
+    );
+    const zipped = (all: Map<string, Buffer>) =>
+      buildZip([...all].map(([name, data]) => ({ name, data })));
+    files.set("ppt/charts/chart1.xml", Buffer.from(drawn.replaceAll("Sheet1!$D", "sheet1!$D")));
+    files.set("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", zipped(book));
+    const deck = Deck.open(new Uint8Array(zipped(files)));
+    await setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [11, 14.75]);
+    const reread = Deck.open(await deck.save());
+    const series = await chartSeries(reread, "ppt/charts/chart1.xml");
+    expect(series[1]?.points.map((point) => point.value)).toEqual([31, 39.75]);
+    expect(
+      await openPackage(await workbookOf(reread)).readText("xl/worksheets/sheet1.xml"),
+    ).toMatch(/<c r="D2"><f>[^<]*<\/f><v>31<\/v>/);
   });
 
   test("a total that can't be worked out is never left beside new values", async () => {

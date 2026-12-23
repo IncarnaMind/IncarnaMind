@@ -61,6 +61,19 @@ function report(words: Words, title: string = words.title): Buffer {
   });
 }
 
+/** Two headings that read the same, the first shown in the header. */
+const twins = (words: Words): Buffer => {
+  const { parts, relationships } = fileProperties(words.title, [words.heading, words.heading]);
+  return wordFile({
+    styles: STYLES,
+    body: [1, 2].map((level) => paragraph(words.heading, { style: `Heading${level}` })).join(""),
+    headers: { rIdH1: paragraph(field('STYLEREF "heading 1"', words.heading)) },
+    sectPr: '<w:headerReference w:type="default" r:id="rIdH1"/>',
+    parts,
+    packageRels: relationships,
+  });
+};
+
 const corrected = (node: JSONContent): JSONContent => ({
   ...node,
   ...(node.text !== undefined && { text: node.text.replaceAll("4.2", "4.8") }),
@@ -110,6 +123,18 @@ describe.each(Object.entries(WORDS))("a corrected file's own properties, %s", (_
     const own = `${words.title} (Dana)`;
     const { files } = await exported(report(words, own), (blocks) => blocks.map(corrected));
     expect(readFileProperties(files).title).toBe(own);
+  });
+
+  test("one of two headings that read the same never gets the other's words", async () => {
+    const other = words.heading.replace("4.2", "5.1");
+    const { files, header } = await exported(twins(words), ([first, second, ...rest]) => [
+      ...(first ? [corrected(first)] : []),
+      ...(second ? [JSON.parse(JSON.stringify(second).replace("4.2", "5.1"))] : []),
+      ...rest,
+    ]);
+    expect(files.get("word/document.xml")?.toString("utf8")).toContain(other);
+    expect(readFileProperties(files).titles).toEqual([words.heading, words.heading]);
+    expect(header).toContain(words.heading);
   });
 
   test("with the changes tracked the file still reads both, and only the picture goes", async () => {

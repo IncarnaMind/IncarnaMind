@@ -96,6 +96,8 @@ export async function writeCells(
   const workbook = Workbook.open(bytes);
   for (const [sheet, cells] of changed) await workbook.writeNumbers(sheet, cells);
   const worked = await workedAgain(bytes, changed);
+  // Excel's sheet names are one whatever their capitals.
+  const drawn = new Map([...worked].map(([sheet, cells]) => [sheet.toUpperCase(), cells]));
   const splices: Splice[] = [];
   for (const reference of descendants(root, "c:numRef")) {
     const cache = child(reference, "c:numCache");
@@ -104,7 +106,7 @@ export async function writeCells(
     const { sheet, cells } = formulaCells(textOf(formula).trim());
     for (const point of elements(cache).filter((each) => local(each.name) === "pt")) {
       const ref = cells[Number(point.attrs.idx)] ?? "";
-      const value = worked.get(sheet)?.get(ref);
+      const value = drawn.get(sheet.toUpperCase())?.get(ref);
       const shown = child(point, "c:v");
       if (value === undefined || !shown) continue;
       if (value === null) {

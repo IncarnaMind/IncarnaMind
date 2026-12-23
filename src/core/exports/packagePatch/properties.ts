@@ -13,6 +13,11 @@ const EXTENDED_PROPERTIES = "/extended-properties";
  */
 export type Reworded = (words: string) => string | null;
 
+/** Two titles that read the same and now read differently can't be told apart, so neither is followed. */
+export function addReworded(titles: Map<string, string | null>, words: string, now: string): void {
+  titles.set(words, titles.has(words) && titles.get(words) !== now ? null : now);
+}
+
 /** Words as the file's properties and fields repeat them: a line break there is a space, or escaped. */
 export const plainWords = (words: string): string =>
   words.replace(/_x000[abd]_|\s+/giu, " ").trim();

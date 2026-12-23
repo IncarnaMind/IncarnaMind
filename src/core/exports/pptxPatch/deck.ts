@@ -15,7 +15,7 @@ import {
 } from "../../documents/formats/xml";
 import { openPackage } from "../../documents/formats/zip";
 import { checkWellFormed, PackagePartError, PackageWriter } from "../packagePatch/package";
-import { plainWords, updateProperties } from "../packagePatch/properties";
+import { addReworded, plainWords, updateProperties } from "../packagePatch/properties";
 
 const OFFICE_RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
@@ -213,7 +213,7 @@ export class Deck {
       if (now.has(target) && !changed.has(target)) continue;
       const stored = await this.pkg.text(target);
       const then = stored === null ? "" : titleOf(parseXml(stored));
-      if (!titles.has(then)) titles.set(then, now.get(target) ?? "");
+      addReworded(titles, then, now.get(target) ?? "");
     }
     return titles;
   }

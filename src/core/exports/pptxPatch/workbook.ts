@@ -27,6 +27,7 @@ const COMMENTS_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
 const VML_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.vmlDrawing";
 
+const CELL_TYPE = /\st\s*=\s*(["']).*?\1/;
 const FULL_CALCULATION = /\sfullCalcOnLoad\s*=\s*(["']).*?\1/;
 
 /** A cell reference split: "B12" → column 2, row 12. */
@@ -194,6 +195,14 @@ export class Workbook {
       const saved = child(cell, "v");
       if (typeof value === "number" && saved) {
         const tag = openTag(part.text, saved);
+        // The saved result was text or an error, and is a number now.
+        if (cell.attrs.t !== undefined && cell.attrs.t !== "n") {
+          splices.push({
+            from: startOf(cell),
+            to: startOf(cell) + openTag(part.text, cell).length,
+            text: openTag(part.text, cell).replace(CELL_TYPE, ""),
+          });
+        }
         splices.push({
           from: startOf(saved),
           to: endOf(saved),
@@ -214,7 +223,10 @@ export class Workbook {
       .map((each) => child(workbook.root, each))
       .find((each) => each !== undefined);
     if (!calc && !before) return;
-    const tag = calc ? openTag(workbook.text, calc).replace(FULL_CALCULATION, "") : "<calcPr>";
+    const prefix = /^.*:/.exec(workbook.root.name)?.[0] ?? "";
+    const tag = calc
+      ? openTag(workbook.text, calc).replace(FULL_CALCULATION, "")
+      : `<${prefix}calcPr>`;
     const from = calc ? startOf(calc) : before ? endOf(before) : 0;
     this.pkg.set(
       "xl/workbook.xml",

@@ -1,7 +1,7 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { descendants, type XmlElement } from "../../documents/formats/xml";
 import type { PackageWriter, PartRelationships } from "../packagePatch/package";
-import { plainWords, type Reworded } from "../packagePatch/properties";
+import { addReworded, plainWords, type Reworded } from "../packagePatch/properties";
 import { applySplices } from "../packagePatch/text";
 import { rewritten } from "./fields";
 import { readFields, textIn } from "./readFields";
@@ -36,8 +36,10 @@ export async function rewordRepeatedTitles(
     if (name !== mainPart && !/STYLEREF|TITLE|dataBinding/.test(text ?? "")) continue;
     const part = await writer.part(name);
     if (!part) continue;
+    const fields = readFields(part.root);
+    const locked = new Set(fields.filter((each) => each.locked).flatMap((each) => each.result));
     const places = [
-      ...readFields(part.root)
+      ...fields
         .filter(
           (each) =>
             REPEATS.has(each.type) &&
@@ -48,7 +50,8 @@ export async function rewordRepeatedTitles(
         .map((each) => each.result),
       ...descendants(part.root, "w:sdt")
         .filter(showsTitle)
-        .map((each) => descendants(each, "w:t")),
+        .map((each) => descendants(each, "w:t"))
+        .filter((shown) => !shown.some((each) => locked.has(each))),
     ];
     const splices = [];
     const written = new Set<XmlElement>();
@@ -93,10 +96,7 @@ export function rewordedParagraphs(
     standing.add(words);
     if (place !== null) now.set(place, words);
   }
-  const then = new Map<string, string>();
-  for (const [place, node] of imported) {
-    const words = wordsOf(node);
-    if (!then.has(words)) then.set(words, now.get(place) ?? "");
-  }
+  const then = new Map<string, string | null>();
+  for (const [place, node] of imported) addReworded(then, wordsOf(node), now.get(place) ?? "");
   return (words) => (standing.has(words) ? null : (then.get(words) ?? null));
 }
