@@ -5,6 +5,7 @@ import { sentWords } from "../../shared/sentWords";
 import { escapeHtml } from "../exports/escapeHtml";
 import { figureReason, statusWord } from "../exports/figureScheduleBook";
 import type { Language } from "../language";
+import { fileHashes } from "./fileHash";
 import type { CheckRecord } from "./index";
 import {
   checkersOf,
@@ -25,8 +26,6 @@ import { shapeOf } from "./shapes";
 import { recordCiteTranslatorFor } from "./strings";
 import { unreadRows } from "./unread";
 import type { RecordFigureRow } from "./wallGate";
-
-const shortHash = (sha256: string) => `${sha256.slice(0, 4)}…${sha256.slice(-4)}`;
 
 interface RenderContext {
   t: Translator;
@@ -55,16 +54,7 @@ function evidenceDetails(
         .filter((part) => part !== null)
         .map(escapeHtml)
     : [];
-  const hashCode = (sha256: string) =>
-    `<code class="record-hash">${escapeHtml(fullHash ? sha256 : shortHash(sha256))}</code>`;
-  const hash = evidence?.sha256
-    ? [
-        `SHA-256 ${hashCode(evidence.sha256)}`,
-        ...(evidence.sha256Now
-          ? [`${escapeHtml(t("checkRecord.readsTheSame"))} ${hashCode(evidence.sha256Now)}`]
-          : []),
-      ]
-    : [];
+  const hash = fileHashes(evidence, fullHash, t);
   return {
     document: evidence
       ? detail(documentLabel, escapeHtml(where.join(t("export.citation.separator"))))
