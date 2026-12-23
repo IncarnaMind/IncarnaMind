@@ -3048,6 +3048,10 @@
     bottom: calc(anchor(--meeting-ask top, 100%) + 8px);
     z-index: 31;
   }
+  /* Both stand over the empty Note, on the same spot: what the meeting says goes first. */
+  .meeting-foot-row:has(.meeting-foot-card:not(:empty), .meeting-foot-tip) .note-ask-starters {
+    display: none;
+  }
   .meeting-foot-tip {
     display: flex;
     align-items: flex-start;

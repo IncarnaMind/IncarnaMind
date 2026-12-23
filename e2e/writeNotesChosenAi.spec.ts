@@ -74,6 +74,7 @@ async function onlyVsCodeIsAsked({ window }: Running, theirs: string, shot: stri
   await pointAndClick(window, write);
   const card = window.getByTestId("meeting-agent-unavailable");
   await expect(card).toContainText("VS Code");
+  await expect(window.getByTestId("note-ask-starters")).toBeHidden();
   await capture(window, shot);
   expect(await requestsToClaude(window)).toBe(0);
   expect(await copied(window)).toBe("");
