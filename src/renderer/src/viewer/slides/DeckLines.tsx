@@ -40,8 +40,8 @@ function unwritableActions(
 /**
  * The lines over a deck edited by hand, each where the problem is: the file that couldn't take an
  * edit, which waits to be written again or saved as a copy beside it; a text box that runs
- * past its shape; a corrected figure the deck still says off its slides; and once, the first time a deck of the User's own is changed, the tip that the
- * file itself is written and how to put it back.
+ * past its shape; a corrected figure the deck still says off its slides; and once, the first time a
+ * deck of the User's own is changed, the tip that the file itself is written and how to put it back.
  */
 export function DeckLines({
   document,
