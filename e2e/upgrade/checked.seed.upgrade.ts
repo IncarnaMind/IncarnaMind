@@ -232,27 +232,37 @@ for (const language of ["en", "zh-CN"] as const satisfies readonly CheckedLangua
       const drawn = await idOf(window, w.files.drawn);
       await viaCore(
         window,
-        async (core, { documentId, lines }) => {
+        async (core, { documentId, lines, retry }) => {
           const now = (await core.listDocuments()).find(({ id }) => id === documentId);
-          const { sittingId } = await core.editDeck({
-            documentId,
-            sittingId: null,
-            shown: now?.contentHash ?? "",
-            edits: [
-              {
-                kind: "text",
-                slide: 1,
-                shape: "3",
-                paragraphs: lines.map((text, paragraph) => ({
-                  source: paragraph,
-                  runs: [{ source: { paragraph, run: 0 }, text }],
-                })),
-              },
-            ],
+          const edit = () =>
+            core.editDeck({
+              documentId,
+              sittingId: null,
+              shown: now?.contentHash ?? "",
+              edits: [
+                {
+                  kind: "text",
+                  slide: 1,
+                  shape: "3",
+                  paragraphs: lines.map((text, paragraph) => ({
+                    source: paragraph,
+                    runs: [{ source: { paragraph, run: 0 }, text }],
+                  })),
+                },
+              ],
+            });
+          // Before 22338a79a7, Windows refused a deck's first edit and took the next (#1741).
+          const { sittingId } = await edit().catch((error) => {
+            if (!retry) throw error;
+            return edit();
           });
           await core.closeDeckSitting(sittingId);
         },
-        { documentId: drawn, lines: drawnLines(language, true) },
+        {
+          documentId: drawn,
+          lines: drawnLines(language, true),
+          retry: process.platform === "win32",
+        },
       );
       await settled(window, 1);
       await openFile(window, w.files.drawn);

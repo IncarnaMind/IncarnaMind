@@ -402,3 +402,13 @@ export function rawForms(char: string): readonly string[] {
   }
   return [char, ...(lookAlikes.get(char) ?? [])];
 }
+
+/** Whether every line of the earlier text is in the later one, in its order. */
+export function onlyGainedLines(earlier: string, later: string): boolean {
+  const lines = later.split("\n");
+  let at = 0;
+  return earlier.split("\n").every((line) => {
+    at = lines.indexOf(line, at) + 1;
+    return at > 0;
+  });
+}

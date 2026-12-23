@@ -1,17 +1,8 @@
 import { quoteInUnits } from "../../shared/locations";
+import { onlyGainedLines } from "../../shared/text";
 import type { CitedUnits } from "../answers/citedVersions";
 import type { Database } from "../storage";
 import type { ProcessingResult } from "./processing";
-
-/** Whether every line of the earlier text is in the later one, in its order. */
-function onlyGainedLines(earlier: string, later: string): boolean {
-  const lines = later.split("\n");
-  let at = 0;
-  return earlier.split("\n").every((line) => {
-    at = lines.indexOf(line, at) + 1;
-    return at > 0;
-  });
-}
 
 /**
  * Whether a slide a Citation quotes comes out with another text when the same deck is read again:

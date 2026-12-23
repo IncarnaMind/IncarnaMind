@@ -1,7 +1,7 @@
 /** The lines of the same file read again, and the results on them (#5047). */
 import type * as Y from "yjs";
 import { drawnAlike } from "../../../shared/drawnRadicals";
-import { foldRadicals } from "../../../shared/text";
+import { foldRadicals, onlyGainedLines } from "../../../shared/text";
 import type { Verification } from "../../../shared/verification";
 import type { ClaimCheckAttributes } from "../../api";
 import { everySentence, markOn, marksByElement, type SelectedSentence } from "./sentences";
@@ -43,3 +43,16 @@ export const alikeKeyOf = (
   const { claim, context } = standsOn(line, verification, undefined, undefined, tableCache);
   return fingerprintOf({ claim: alikeRead(claim), context: alikeRead(context) });
 };
+
+/**
+ * The later reading of the same file, with each slide that only gained lines framed as it was: its
+ * box didn't change, more of it is read, so the results of its other lines stay (#5099).
+ */
+export function framedAsBefore(now: Verification, before: Verification): Verification {
+  if (!now.slides || !before.slides) return now;
+  const slides = Object.entries(now.slides).map(([page, text]) => {
+    const earlier = before.slides?.[page];
+    return [page, earlier !== undefined && onlyGainedLines(earlier, text) ? earlier : text];
+  });
+  return { ...now, slides: Object.fromEntries(slides) };
+}
