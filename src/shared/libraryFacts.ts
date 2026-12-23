@@ -16,7 +16,7 @@ import { isRecord } from "../core/errors";
 import type { Language } from "../core/language";
 import { listOf } from "./i18n/join";
 import type { Translate } from "./locations";
-import { versionsNow } from "./readAlike";
+import { type Versioned, versionsNow } from "./readAlike";
 import { storedSearchScope } from "./searchScope";
 
 type LibraryLocation = Extract<CitationLocation, { kind: "library" }>;
@@ -90,9 +90,7 @@ class LazyLibraryVersions extends Map<string, string> {
 
 /** Live Document versions with the Library lists' version beside them, for any reader of checks (#2525). */
 export function versionsWithLibrary(
-  documents:
-    | readonly { id: string; contentHash: string; readAlike?: readonly string[] }[]
-    | ReadonlyMap<string, string>,
+  documents: readonly Versioned[] | ReadonlyMap<string, string>,
   libraryVersion: string | (() => string | null | undefined) | null | undefined,
 ): Map<string, string> {
   const entries: Iterable<readonly [string, string]> =

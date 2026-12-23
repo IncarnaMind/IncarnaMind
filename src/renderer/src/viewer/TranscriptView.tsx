@@ -18,8 +18,7 @@ import { TURN_PAUSE_MS } from "../../../shared/transcriptTurns";
 import { timeAt } from "../../../shared/wordTimes";
 import { transcriptHandle, useHandle, useViewerHandle } from "../commands/handles";
 import { MicOffLineIcon, SearchLineIcon } from "../components/icons";
-import { MetaLine } from "../components/MetaLine";
-import { LineAction, ProblemLine } from "../components/ProblemLine";
+import { ProblemLine } from "../components/ProblemLine";
 import { Popover } from "../editor/Popover";
 import { useDismissOnEscape } from "../escapeDismiss";
 import { useLanguage, useT } from "../i18n";
@@ -35,6 +34,8 @@ import { citedPlaceGone, citedPlaceGoneLine } from "./citedPlace";
 import { markQuote, textNodes, unmarkQuote } from "./domQuote";
 import { FileStates } from "./FileStates";
 import { useLineAnchor, useLineAnchors } from "./lineAnchors";
+import { MicrophonePausedRow } from "./MicrophonePausedRow";
+import { NotesUnnamedLine } from "./NotesUnnamedLine";
 import { PdfFindBar } from "./PdfFindBar";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
 import { CURRENT_QUOTE, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./quoteSteps";
@@ -849,6 +850,7 @@ function TranscriptContent({
       <QuoteStepsLine stepper={stepper} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         {find.open && <PdfFindBar {...find.barProps} />}
+        {nameable && <NotesUnnamedLine document={nameable} />}
         {reviewable && nameable && meetingId && (
           <TranscriptSpeakerReview
             meetingId={meetingId}
@@ -933,31 +935,11 @@ function TranscriptContent({
                       focusLine={focusLine}
                     />
                   ) : row.kind === "microphone" ? (
-                    <li
+                    <MicrophonePausedRow
                       key="microphone-paused"
-                      data-testid="transcript-mic-paused"
-                      data-quote-skip=""
-                      className="transcript-gap"
-                    >
-                      <span className="transcript-time">{clockTime(row.fromMs)}</span>
-                      <MetaLine
-                        as="div"
-                        parts={[
-                          <span key="since">
-                            <MicOffLineIcon className="mr-1.5 inline align-[-2px]" />
-                            {t("meetings.mic.pausedSince", { time: clockTime(row.fromMs) })}
-                          </span>,
-                          <LineAction
-                            key="resume"
-                            action={{
-                              label: t("meetings.mic.resumeLine"),
-                              testId: "transcript-mic-resume",
-                              onClick: resumeMicrophone,
-                            }}
-                          />,
-                        ]}
-                      />
-                    </li>
+                      fromMs={row.fromMs}
+                      onResume={resumeMicrophone}
+                    />
                   ) : (
                     <li
                       key={`g${row.gap.fromMs}-${row.gap.toMs}`}

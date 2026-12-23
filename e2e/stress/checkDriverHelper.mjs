@@ -222,9 +222,9 @@ function judgeWithEntries(
     const verdict = rule.verdict;
     let cite = existingCites[0] ?? null;
     if (!cite && rule.sourceQuote) {
-      const hit = entries.find(
-        (e) => e.line.includes(rule.sourceQuote) || rule.sourceQuote.includes(e.line),
-      );
+      const hit =
+        entries.find((e) => e.line.includes(rule.sourceQuote)) ??
+        entries.find((e) => rule.sourceQuote.includes(e.line));
       cite = hit?.handle ?? null;
     }
     if (!cite && (verdict === "supported" || verdict === "contradicted")) {
@@ -423,9 +423,14 @@ function judgeWithEntries(
 
 /** Handles sealed `--restricted` Check turns (Note, File, Canvas, Reply) via real MCP tools. */
 export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish }) {
+  const mindId =
+    prompt.match(/mindId:\s*([^\s)]+)/i)?.[1] ??
+    prompt.match(/mindId["':\s]+([^\s"`.,;)]+)/i)?.[1] ??
+    "";
   const readCfg = () => {
-    const fromFile = scenarioDir ? readJsonOr(join(scenarioDir, "check.json"), null) : null;
-    return fromFile ?? scenario ?? {};
+    if (!scenarioDir) return scenario ?? {};
+    const own = join(scenarioDir, `check.${mindId.replace(/[^\w-]/g, "_")}.json`);
+    return readJsonOr(own, null) ?? readJsonOr(join(scenarioDir, "check.json"), scenario ?? {});
   };
 
   const cfg0 = readCfg();
@@ -463,10 +468,6 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     while (readCfg().mode === "wait") await sleep(80);
   }
 
-  const mindId =
-    prompt.match(/mindId:\s*([^\s)]+)/i)?.[1] ??
-    prompt.match(/mindId["':\s]+([^\s"`.,;)]+)/i)?.[1] ??
-    "";
   if (!mindId) {
     finish("No Note found to check.");
     return;
@@ -522,7 +523,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     if (cfg.logFile) {
       appendFileSync(
         cfg.logFile,
-        `${JSON.stringify({ round, count: sentences.length, texts: sentences.map((s) => s.text) })}\n`,
+        `${JSON.stringify({ mindId, round, count: sentences.length, texts: sentences.map((s) => s.text) })}\n`,
       );
     }
     if (cfg.readyFile) {
@@ -580,7 +581,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
             : []),
         ];
         for (const quote of neededQuotes) {
-          if (entries.some((e) => e.line.includes(quote) || quote.includes(e.line))) continue;
+          if (entries.some((e) => e.line.includes(quote))) continue;
           const searched = await callTool("search", {
             query: String(quote).slice(0, 120),
             cited: true,

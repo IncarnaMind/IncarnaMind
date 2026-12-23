@@ -51,19 +51,15 @@ import {
 } from "./claimParts";
 import { aggregateFigureStates, figureProblem, readFigureFinding } from "./figureChecks";
 import type { MessageKey } from "./i18n";
-import {
-  GRANT_LIBRARY_FACTS,
-  isLibraryDocumentId,
-  LIBRARY_FACTS,
-  readLibraryVersion,
-} from "./libraryFacts";
+import { GRANT_LIBRARY_FACTS, isLibraryDocumentId, LIBRARY_FACTS } from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { comparableWords, readRaisedWords, sameWords } from "./raisedWords";
-import { citesProperty, type Quoted, quotedReadsOtherwise, readsOtherwise } from "./readAlike";
+import { quotedReadsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
 import { comparableSentence, hasWords, isClaim } from "./sentences";
+import { staleVersions } from "./staleVersions";
 
 /**
  * The most sentences with Citations one write of the assistant's had checked before its reply
@@ -583,6 +579,11 @@ function saysUnsupported(check: ClaimCheckBasis): boolean {
   );
 }
 
+const isBacked = (state: string | null) => state === "supported" || state === "contradicted";
+
+const quotesAllItSays = (check: ClaimCheckBasis): boolean =>
+  isBacked(check.state) && !saysUnsupported(check) && !readWholeFolder(check);
+
 /** Whether a sentence's `Id.` or `supra` refers back through other cites now than when it was checked. */
 function referentsMoved(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">): boolean {
   const checked = (check.recordCites ?? []).flatMap((cite) => (cite.via ? [cite.via] : []));
@@ -754,54 +755,6 @@ export function restsOn(check: ClaimCheckAttributes): (CitationAttributes | Cita
   ].filter((each): each is CitationAttributes | Citation => each !== null);
 }
 
-/**
- * Why a result read at `versions` needs checking again with the Documents as they are now; null
- * when none it depends on changed. `relied`: what it rests on, which it can't do without.
- */
-function staleVersions(
-  versions: ClaimCheckBasis["versions"],
-  relied: () => readonly (Quoted & { documentId: string | null })[],
-  now: Pick<ClaimCheckNow, "versions" | "reach">,
-  fromAnswer: boolean,
-  grantLibrary = false,
-): RecheckReason | null {
-  if (!now.versions) return null;
-  const sources = relied();
-  const restsOnIds = new Set(sources.map((each) => each.documentId));
-  const useGrantLibrary =
-    now.reach != null &&
-    grantLibrary &&
-    versions.some((version) => version.documentId === GRANT_LIBRARY_FACTS);
-  for (const version of versions) {
-    if (version.documentId === GRANT_LIBRARY_FACTS) {
-      if (useGrantLibrary) {
-        const current = now.versions.get(LIBRARY_FACTS);
-        if (current !== undefined && current !== version.contentHash) return "library";
-      }
-      continue;
-    }
-    // The Library's own lists a check counted (#2525) are no Document: they are compared once
-    // their version now is known.
-    if (version.documentId === LIBRARY_FACTS) {
-      if (useGrantLibrary) continue;
-      const current = now.versions.get(LIBRARY_FACTS);
-      if (current !== undefined && current !== version.contentHash) return "library";
-      continue;
-    }
-    // A fact of the Library as an earlier check kept it can't be compared now.
-    if (readLibraryVersion(version.documentId)) return "library";
-    const current = now.versions.get(version.documentId);
-    // A Document only read, gone, takes nothing from the result: an example's, swapped for the interface language, among them (#962).
-    // A carried check relied on every Citation its Answer judged, not only the one that decided.
-    if (current === undefined && (restsOnIds.has(version.documentId) || fromAnswer))
-      return "document-removed";
-    if (readsOtherwise(now.versions, version.documentId, version.contentHash)) return "new-version";
-  }
-  if (sources.some((each) => citesProperty(each) && quotedReadsOtherwise(now.versions, each)))
-    return "new-version";
-  return null;
-}
-
 /** How a check shows, given the sentence, the Documents and the Mind's Folder and scope as they are now. */
 function basisShown(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">): ClaimCheckShown {
   if (check.state === "checking") return { state: "checking" };
@@ -813,8 +766,14 @@ function basisShown(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">)
     check.versions,
     () => [...restsOn(check), ...(check.readDocuments ?? [])],
     now,
-    check.fromAnswer !== undefined,
-    check.outside === true && check.state === "not-checked" && check.reason === "library-unsettled",
+    {
+      quoted: quotesAllItSays(check),
+      fromAnswer: check.fromAnswer !== undefined,
+      grantLibrary:
+        check.outside === true &&
+        check.state === "not-checked" &&
+        check.reason === "library-unsettled",
+    },
   );
   if (stale) return { state: "needs-recheck", why: stale };
   // A landed result searched the Folder it was in: filed elsewhere with Documents never read, a
@@ -1151,7 +1110,11 @@ function opinionShown(
     part.versions,
     () => [...partCitations(part), ...(part.readDocuments ?? [])],
     now,
-    false,
+    {
+      quoted: isBacked(verdict) && !part.readDocuments?.length,
+      fromAnswer: false,
+      grantLibrary: false,
+    },
   );
   if (stale) return { state: "needs-recheck", why: stale };
   if (verdict === "not-checked") return { state: "not-checked", reason: part.reason ?? "failed" };

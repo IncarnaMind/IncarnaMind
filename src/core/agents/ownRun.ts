@@ -10,7 +10,6 @@ import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from ".
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { type CheckShare, markRefused } from "../answers/checks/judgedOutside";
 import type {
-  AgentLaunch,
   AgentPairing,
   MindCheckEarly,
   OwnAiCheckEnd,
@@ -31,6 +30,8 @@ import {
   replyTargetId,
   type SingleSentenceCheckScope,
 } from "./askedChecks";
+import { createCheckPlaces, MOST_RUNS } from "./checkPlaces";
+import { type CheckRunGrant, endGrant } from "./checkRunGrant";
 import { clientWaitsForToolsListed } from "./clients";
 import type { DocumentsToCheckAgainst } from "./documentsToCheckAgainst";
 import { isNewerVersionCheckStop } from "./newerVersionCheck";
@@ -82,18 +83,7 @@ import {
   traceForRun,
 } from "./requestTrace";
 
-/** About as many sentences as one run judges in good time; the most runs one check starts. */
-const SENTENCES_A_RUN = 15;
-const MOST_RUNS = 4;
-
 type HeldBack = "access" | "local-mode" | "taken-back";
-
-interface CheckRunGrant {
-  launch: AgentLaunch;
-  waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
-  setModel?(model: string | null): void;
-  end(): Promise<void>;
-}
 
 export interface OwnAiChecksOptions extends DocumentsToCheckAgainst {
   runner: OwnAiRunner | undefined;
@@ -159,6 +149,8 @@ export interface OwnAiChecksOptions extends DocumentsToCheckAgainst {
   finalizeUnkept?(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
   /** How long a check may go without a new result: 15 minutes unless a test says. */
   checkMs?: number;
+  /** The most programs the checks of Notes and files run at once in all; 8 unless the host says. */
+  mostPrograms?: number | undefined;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   started?(event: OwnAiCheckStarted): void;
@@ -209,6 +201,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   const activeUsage = new Set<() => void>();
   const everInstalled = options.everInstalled ?? new Set<OwnAiClient>();
   let launched = 0;
+  const places = createCheckPlaces(options.mostPrograms);
 
   function stopTarget(targetId: string): void {
     const queued = pressing.get(targetId);
@@ -376,17 +369,6 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     }
   }
 
-  /** Ends a run's grant: one whose end fails is logged, and its check still ends (#3961). */
-  async function endGrant(grant: { end(): Promise<void> }): Promise<void> {
-    try {
-      await grant.end();
-    } catch (error) {
-      options.log.warn("agents.ownCheckGrantEnd", {
-        error: error instanceof Error ? error.name : "unknown",
-      });
-    }
-  }
-
   /**
    * Starts the run, settled once the request is about to reach the agent's model, or once the run
    * ended before: "link" when the agent can't be held to IncarnaMind's Tools as it is. A Note's
@@ -446,7 +428,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     launched += 1;
     const runPrefix = `pressed-${launched}:`;
     if (target.kind === "note" && target.again && share) share.everyParties.add(runPrefix);
-    const runGrants = new Set<{ end(): Promise<void> }>();
+    const runGrants = new Set<CheckRunGrant>();
     let landed = false;
     let marks = false;
     let anyRefused = false;
@@ -531,11 +513,18 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       return now?.pending !== undefined ? now.pending > 0 : released;
     };
 
-    /** Starts runs beside those running, one for each few of `total` sentences, up to a bound. */
-    const runsFor = (total: number) => {
-      const wanted = Math.min(MOST_RUNS, Math.ceil(total / SENTENCES_A_RUN));
-      while (begun && !stopped() && !halted() && runs < wanted) runOne();
+    /** Before the first draw the share counts no sentence yet. */
+    const moreToDraw = () => {
+      const now = progressOf();
+      return !now || now.total === 0 || now.pending !== 0;
     };
+    const place = wholeNote
+      ? places.join({
+          helps: () => begun && !stopped() && !halted() && moreToDraw(),
+          start: runOne,
+        })
+      : undefined;
+    const runsFor = (total: number) => place?.needs(total);
 
     /** The check is to judge some sentences, and each the Note still holds has a result. */
     const judgedAll = () => {
@@ -557,13 +546,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
 
     async function finish(): Promise<void> {
       over = true;
+      place?.leave();
       clock.end();
       quiet?.end();
       usage.end();
       let result: OwnAiCheckEnd | undefined;
       try {
         offReach();
-        await Promise.all([...runGrants].map(endGrant));
+        await Promise.all([...runGrants].map((grant) => endGrant(grant, options.log)));
         runGrants.clear();
         if (running.get(target.targetId) === active) running.delete(target.targetId);
         let unkept = 0;
@@ -709,11 +699,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
         if (!runGrants.delete(runGrant)) return;
-        await endGrant(runGrant);
+        await endGrant(runGrant, options.log);
       };
       const waitForToolsListed = clientWaitsForToolsListed(client)
         ? runGrant.waitForToolsListed
         : undefined;
+      place?.taken();
       void runner
         .run({
           client,
@@ -755,6 +746,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           return { kind: "failed", reason: "other" };
         })
         .then(async (end) => {
+          place?.given();
           // End this run's grant as soon as it settles so its token never outlives its run (#3961).
           await endRunGrant();
           quiet?.settled(run);
@@ -804,7 +796,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               }
             });
           }
-        });
+        })
+        .finally(() => places.fill());
     }
 
     runOne();
