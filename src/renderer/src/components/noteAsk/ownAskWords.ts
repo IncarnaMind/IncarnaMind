@@ -132,7 +132,10 @@ export function doingOf(
     return started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent: ask.agent });
   }
   if (doing.kind === "checking") {
-    return t("badge.checking", { done: doing.done, total: doing.total });
+    return t(doing.joined ? "noteAsk.doing.checking.joined" : "badge.checking", {
+      done: doing.done,
+      total: doing.total,
+    });
   }
   if (doing.kind === "landed") return landedDoingWords(t, doing.what);
   if (doing.kind === "said") return t("noteAsk.doing.reply");

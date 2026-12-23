@@ -2,7 +2,7 @@ import type { AgentPairing, NoteStep, NoteTurnEvent, NoteTurnStepsEvent } from "
 import type { Database } from "../storage";
 import { isNewerVersionCheckEnd } from "./newerVersionCheck";
 import type { Taken } from "./ownAiTurnState";
-import type { OwnAiNoteCheck } from "./ownRunPrompts";
+import type { OwnAiNoteCheck, OwnAiNoteCheckEnd } from "./ownRunPrompts";
 import { USER_STOP } from "./runStop";
 import {
   applyCheckStep,
@@ -23,6 +23,7 @@ export interface WholeCheckControllerDeps {
   lifetime: AbortSignal;
   now(): string;
   toJudge?(mindId: string): number;
+  checkInProgress?(mindId: string): OwnAiNoteCheck | undefined;
   isCurrent(of: Taken): boolean;
   isDeleting(conversationId: string): boolean;
   heard(): void;
@@ -82,33 +83,52 @@ export function createWholeCheckController(deps: WholeCheckControllerDeps) {
       of.checkAtSend && canReuseCheckAtSend(of.checkAtSend, deps.mindId, deps.toJudge)
         ? of.checkAtSend
         : undefined;
+    const running = deps.checkInProgress?.(deps.mindId);
     const check = reuse ?? start(deps.mindId);
     const settledNow = check.settled();
+    const joined = reuse !== undefined || check === running;
+    const landed = () => (check.progress()?.done ?? 0) > 0;
+    const showChecking = () =>
+      applyCheckStep(step, {
+        ...checkingStepOf(check.pairing(), deps.pairing),
+        ...(joined && { joined: true as const }),
+        ...(landed() && { partly: true as const }),
+      });
+    const showEnd = (outcome: OwnAiNoteCheckEnd) =>
+      applyCheckStep(
+        step,
+        checkStepFromOutcome(outcome, deps.pairing, check.pairing(), {
+          landed: landed(),
+          left: () => deps.toJudge?.(deps.mindId) ?? 0,
+        }),
+      );
     const watched = { check, pending: settledNow === undefined, step };
     of.wholeCheck = watched;
     if (settledNow !== undefined) {
-      applyCheckStep(step, checkStepFromOutcome(settledNow, deps.pairing, check.pairing()));
+      showEnd(settledNow);
       if (isNewerVersionCheckEnd(settledNow)) of.newerVersion = true;
       if (settledNow.kind === "complete" && settledNow.end.outcome === "landed") {
         of.landedOnNote = "checked";
       }
       return check;
     }
-    applyCheckStep(step, checkingStepOf(check.pairing(), deps.pairing));
+    showChecking();
     const unwatch = check.watch(() => {
-      if (deps.isCurrent(of) && of.wholeCheck === watched) {
+      if (!watched.pending || of.wholeCheck !== watched) return;
+      const first = landed() && !step.check?.partly;
+      if (first) showChecking();
+      if (deps.isCurrent(of) && !deps.signal.aborted) {
         deps.heard();
         deps.tellWorking();
-      }
+      } else if (first) publishPostTurnCheckStep(of);
     });
-    const unwatchPairing = check.watchPairing((checker) => {
+    const unwatchPairing = check.watchPairing(() => {
       if (!watched.pending || of.wholeCheck !== watched) return;
-      applyCheckStep(step, checkingStepOf(checker, deps.pairing));
+      showChecking();
       if (deps.isCurrent(of)) deps.tellWorking();
       else publishPostTurnCheckStep(of);
     });
     const onAbort = () => {
-      unwatch();
       if (!check.userJoined || deps.signal.reason === USER_STOP) check.stop();
     };
     deps.signal.addEventListener("abort", onAbort, { once: true });
@@ -117,7 +137,7 @@ export function createWholeCheckController(deps: WholeCheckControllerDeps) {
       unwatch();
       unwatchPairing();
       deps.signal.removeEventListener("abort", onAbort);
-      applyCheckStep(step, checkStepFromOutcome(outcome, deps.pairing, check.pairing()));
+      showEnd(outcome);
       deps.endTiming(step);
       if (deps.isCurrent(of) && of.wholeCheck === watched) {
         if (isNewerVersionCheckEnd(outcome)) of.newerVersion = true;

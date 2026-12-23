@@ -17,7 +17,6 @@ import {
   READY_QUOTE_CHARS,
   STOPS,
 } from "./constants";
-import type { AgentAccessDeps } from "./deps";
 import type { ToldVersions } from "./noteTypes";
 import type { AgentCheckedCitation } from "./readTypes";
 
@@ -51,8 +50,6 @@ export function forgetTold(
     if (gone(pairingId, mindId)) versions.delete(key);
   }
 }
-
-export type AgentCheckRecord = Awaited<ReturnType<AgentAccessDeps["checkRecord"]>>;
 
 /** Where a piece of a long Passage ends at or before `end`: after a sentence or a space when near. */
 export function pieceEnd(text: string, end: number): number {
