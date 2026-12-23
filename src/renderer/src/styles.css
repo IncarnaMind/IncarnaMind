@@ -13481,6 +13481,9 @@
   max-height: 50vh;
   overflow-y: auto;
   padding: 4px;
+  border-radius: 8px;
+  background: var(--color-sheet);
+  box-shadow: var(--shadow-popover);
   font-family: var(--font-sans);
 }
 

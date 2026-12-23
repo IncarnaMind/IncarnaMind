@@ -31,6 +31,36 @@ export const SAME_TEXT_SHARE = 0.9;
  */
 export const SAME_TEXT_SHORTEST = 200;
 
+/** How one Document's text counts as holding the checked text. */
+interface HoldingRule {
+  /** The least share of the checked text's shingles the Document holds. */
+  share: number;
+  /** The fewest shingles of a checked text the rule applies to. */
+  shortest: number;
+  /** The least share of the sample, of `sampled` hashes, that has the exact share worked out. */
+  sampleShare(sampled: number): number;
+}
+
+const COPIES: HoldingRule = {
+  share: SAME_TEXT_SHARE,
+  shortest: SAME_TEXT_SHORTEST,
+  sampleShare: () => SAMPLE_SHARE,
+};
+
+/** A file the User checked before that holds this share of the text being checked is left out (#4978). */
+export const SHARED_TEXT_SHARE = 0.5;
+
+export const SHARED_TEXT_SHORTEST = 50;
+
+const SHARED: HoldingRule = {
+  share: SHARED_TEXT_SHARE,
+  shortest: SHARED_TEXT_SHORTEST,
+  // Five standard deviations of a sample that size under the bar: it never passes one over.
+  sampleShare: (sampled) =>
+    SHARED_TEXT_SHARE -
+    5 * Math.sqrt((SHARED_TEXT_SHARE * (1 - SHARED_TEXT_SHARE)) / Math.max(1, sampled)),
+};
+
 const SHINGLE_TOKENS = 5;
 const SAMPLE_MASK = 0b111;
 
@@ -115,9 +145,9 @@ export function heldShare(of: Uint32Array, within: Uint32Array): number {
   return held / of.length;
 }
 
-/** The rule, on two whole texts' shingles: whether `other` holds the checked text. */
-export function holdsText(checked: Uint32Array, other: Uint32Array): boolean {
-  return checked.length >= SAME_TEXT_SHORTEST && heldShare(checked, other) >= SAME_TEXT_SHARE;
+/** Whether `other`, a whole text's shingles, holds the checked text's by the rule. */
+function holdsText(checked: Uint32Array, other: Uint32Array, rule: HoldingRule): boolean {
+  return checked.length >= rule.shortest && heldShare(checked, other) >= rule.share;
 }
 
 const sampleOf = (shingles: Uint32Array) => shingles.filter((hash) => (hash & SAMPLE_MASK) === 0);
@@ -269,6 +299,75 @@ export function createTextCopies(db: Database, now: () => string) {
       : record(version, unitsOf(version));
   }
 
+  function holdingBy(
+    rule: HoldingRule,
+    checked: readonly TextVersion[],
+    candidates: readonly string[] | null,
+    skip: ReadonlySet<string>,
+    importedFiles: readonly string[],
+  ): string[] {
+    const read = importedFiles.flatMap((sha256) => {
+      const shingles = imported.get(sha256);
+      return shingles ? [{ sha256, shingles }] : [];
+    });
+    const asked = JSON.stringify([
+      rule.share,
+      libraryState(),
+      checked.map(keyOf),
+      read.map((each) => each.sha256),
+      candidates,
+      [...skip].sort(),
+    ]);
+    const known = answers.get(asked);
+    if (known) return [...known];
+    const sources = [
+      ...checked.map((version) => ({
+        key: keyOf(version),
+        fingerprint: fingerprintOf(version),
+        whole: () => wholeText(version),
+      })),
+      ...read.map(({ sha256, shingles }) => ({
+        key: `imported\n${sha256}`,
+        fingerprint: { shingles: shingles.length, sample: sampleOf(shingles) },
+        whole: () => shingles,
+      })),
+    ].filter(({ fingerprint }) => fingerprint.shingles >= rule.shortest);
+    if (sources.length === 0) return [...remember(asked, [])];
+    // A text with fewer shingles than the bar's share of the checked text's can't hold it.
+    const enough = (fingerprint: Fingerprint) => Math.ceil(fingerprint.shingles * rule.share);
+    const rows = db.all<{
+      id: string;
+      content_hash: string;
+      shingles: number;
+      sample: Uint8Array;
+    }>(
+      `SELECT d.id, d.content_hash, f.shingles, f.sample FROM documents d
+       JOIN text_fingerprints f ON f.document_id = d.id AND f.content_hash = d.content_hash
+         AND f.deleted_at IS NULL
+       WHERE d.deleted_at IS NULL AND d.processing_version != 0 AND f.shingles >= ?
+         ${candidates === null ? "" : `AND ${inList("d.id")}`}
+       ORDER BY d.created_at, d.rowid`,
+      [
+        BigInt(Math.min(...sources.map(({ fingerprint }) => enough(fingerprint)))),
+        ...(candidates === null ? [] : [JSON.stringify(candidates)]),
+      ],
+    );
+    const found = rows.flatMap((row) => {
+      if (skip.has(row.id)) return [];
+      const other: TextVersion = { documentId: row.id, contentHash: row.content_hash };
+      const sample = sampleFrom(row.sample);
+      const holds = sources.some(
+        ({ key, fingerprint, whole }) =>
+          key !== keyOf(other) &&
+          Number(row.shingles) >= enough(fingerprint) &&
+          heldShare(fingerprint.sample, sample) >= rule.sampleShare(fingerprint.sample.length) &&
+          holdsText(whole(), wholeText(other), rule),
+      );
+      return holds ? [row.id] : [];
+    });
+    return [...remember(asked, found)];
+  }
+
   return {
     record,
 
@@ -327,72 +426,19 @@ export function createTextCopies(db: Database, now: () => string) {
      * `SAME_TEXT_SHORTEST`, or with no text, matches nothing. Only fingerprinted
      * Documents are compared: a check waits for `fillNext` to reach every one first.
      */
-    holding(
+    holding: (
       checked: readonly TextVersion[],
       candidates: readonly string[] | null,
       skip: ReadonlySet<string>,
       importedFiles: readonly string[] = [],
-    ): string[] {
-      const read = importedFiles.flatMap((sha256) => {
-        const shingles = imported.get(sha256);
-        return shingles ? [{ sha256, shingles }] : [];
-      });
-      const asked = JSON.stringify([
-        libraryState(),
-        checked.map(keyOf),
-        read.map((each) => each.sha256),
-        candidates,
-        [...skip].sort(),
-      ]);
-      const known = answers.get(asked);
-      if (known) return [...known];
-      const sources = [
-        ...checked.map((version) => ({
-          key: keyOf(version),
-          fingerprint: fingerprintOf(version),
-          whole: () => wholeText(version),
-        })),
-        ...read.map(({ sha256, shingles }) => ({
-          key: `imported\n${sha256}`,
-          fingerprint: { shingles: shingles.length, sample: sampleOf(shingles) },
-          whole: () => shingles,
-        })),
-      ].filter(({ fingerprint }) => fingerprint.shingles >= SAME_TEXT_SHORTEST);
-      if (sources.length === 0) return [...remember(asked, [])];
-      // A text with fewer shingles than the bar's share of the checked text's can't hold it.
-      const enough = (fingerprint: Fingerprint) =>
-        Math.ceil(fingerprint.shingles * SAME_TEXT_SHARE);
-      const rows = db.all<{
-        id: string;
-        content_hash: string;
-        shingles: number;
-        sample: Uint8Array;
-      }>(
-        `SELECT d.id, d.content_hash, f.shingles, f.sample FROM documents d
-         JOIN text_fingerprints f ON f.document_id = d.id AND f.content_hash = d.content_hash
-           AND f.deleted_at IS NULL
-         WHERE d.deleted_at IS NULL AND d.processing_version != 0 AND f.shingles >= ?
-           ${candidates === null ? "" : `AND ${inList("d.id")}`}
-         ORDER BY d.created_at, d.rowid`,
-        [
-          BigInt(Math.min(...sources.map(({ fingerprint }) => enough(fingerprint)))),
-          ...(candidates === null ? [] : [JSON.stringify(candidates)]),
-        ],
-      );
-      const found = rows.flatMap((row) => {
-        if (skip.has(row.id)) return [];
-        const other: TextVersion = { documentId: row.id, contentHash: row.content_hash };
-        const sample = sampleFrom(row.sample);
-        const holds = sources.some(
-          ({ key, fingerprint, whole }) =>
-            key !== keyOf(other) &&
-            Number(row.shingles) >= enough(fingerprint) &&
-            heldShare(fingerprint.sample, sample) >= SAMPLE_SHARE &&
-            holdsText(whole(), wholeText(other)),
-        );
-        return holds ? [row.id] : [];
-      });
-      return [...remember(asked, found)];
-    },
+    ): string[] => holdingBy(COPIES, checked, candidates, skip, importedFiles),
+
+    /** As `holding`, those that hold at least `SHARED_TEXT_SHARE` of it: for files the User checked. */
+    sharing: (
+      checked: readonly TextVersion[],
+      candidates: readonly string[],
+      skip: ReadonlySet<string>,
+      importedFiles: readonly string[] = [],
+    ): string[] => holdingBy(SHARED, checked, candidates, skip, importedFiles),
   };
 }
