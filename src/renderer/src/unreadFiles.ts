@@ -88,7 +88,12 @@ export function useCheckUnread(
         narrowerThanAll,
       ),
   });
-  const [files, setFiles] = useState<UnreadFile[]>([]);
+  return useUnreadOf(doc, requests);
+}
+
+/** What was unread when the checks of these requests started: their ids, apart by a space. */
+export function useUnreadOf(doc: Y.Doc, requests: string): UnreadFile[] {
+  const [files, setFiles] = useState<UnreadFile[]>(EMPTY_UNREAD);
   useEffect(() => {
     const read = () => setFiles(checkUnreadOf(doc, requests.split(" ")));
     read();

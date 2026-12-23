@@ -11,12 +11,18 @@ import { act, type ComponentType, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import type { CitationAttributes, ClaimCheckAttributes, ClaimCheckPart } from "../../src/core/api";
+import type {
+  CitationAttributes,
+  ClaimCheckAttributes,
+  ClaimCheckPart,
+  UnreadFile,
+} from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { checkWithParts } from "../../src/shared/claimParts";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { writeOpinionSentences } from "../../src/shared/opinions";
+import { recordCheckUnread } from "../../src/shared/unreadFiles";
 
 // The opinion card sits in a native popover in the top layer, placed by layout: this document has
 // neither, so the card is drawn in a plain dialog with its name.
@@ -182,6 +188,7 @@ async function card(
   language: Language,
   check: ClaimCheckAttributes,
   shown: Record<string, unknown> = { state: check.state },
+  doc = new Y.Doc(),
 ) {
   const editor = await noteWith(language);
   const claim = {
@@ -202,6 +209,7 @@ async function card(
     root?.render(
       createElement(ClaimCard, {
         rootRef: { current: null },
+        doc,
         claim,
         heading: "Supported",
         onSourcePickerChange: noop,
@@ -383,6 +391,75 @@ describe.each([
     await card(example.language, check());
     expect(folded()?.textContent).toBe(example.now);
     expect(folded()?.querySelector(".claim-fold-icon")).not.toBeNull();
+  });
+});
+
+describe.each(["en", "zh-CN"] as const)("the files a check couldn't read (%s)", (language) => {
+  const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
+  const unsupported = { reason: null, covered: null, uncovered: null };
+  const locked: UnreadFile = {
+    id: "dues",
+    name: "Harbour dues.pdf",
+    reason: "password",
+    extension: null,
+    documentId: "dues",
+    pages: [],
+  };
+  const unreadBy = (...requests: string[]) => {
+    const doc = new Y.Doc();
+    for (const request of requests) {
+      recordCheckUnread(doc, request, [locked], new Set(requests));
+    }
+    return doc;
+  };
+  const line = () => container.querySelector('[data-testid="claim-unread"]');
+  const oneParted = (more: Partial<ClaimCheckAttributes>) => ({ ...checkOf([]), ...more });
+  const show = (check: ClaimCheckAttributes, doc: Y.Doc) => card(language, check, undefined, doc);
+
+  // protects=a card that found nothing, of one part or with a part that found nothing, counts the files its own check couldn't read and names each with why behind Show (#5038); fails_when=such a card says only that no Passage was found; no_claim=what each reason offers to do.
+  test.each([
+    { of: "one part", check: oneParted({ state: "unsupported", unsupported }) },
+    {
+      of: "two parts",
+      check: checkOf([
+        part(FIRST, { evidence: [passage(FIRST)] }),
+        part(SECOND, { verdict: "unsupported", unsupported }),
+      ]),
+    },
+  ])("a card of $of that found nothing names them", async ({ check }) => {
+    await show(check, unreadBy("request"));
+    expect(line()?.textContent).toContain(t("unread.count.one"));
+    expect(line()?.textContent).not.toContain("Harbour dues.pdf");
+    await act(() =>
+      container.querySelector<HTMLButtonElement>('[data-testid="claim-unread-show"]')?.click(),
+    );
+    expect(line()?.textContent).toContain("Harbour dues.pdf");
+    expect(line()?.textContent).toContain(t("unread.reason.password"));
+  });
+
+  // protects=files another check couldn't read, and those beside a result with a Passage, stay off the card (#5038); fails_when=a supported card, or one whose own check read everything, names them; no_claim=the Check button's card, which counts every check's.
+  test.each([
+    {
+      card: "whose check read everything",
+      check: oneParted({ state: "unsupported", unsupported }),
+      request: "another",
+    },
+    {
+      card: "that is supported",
+      check: checkOf([part(FIRST, { evidence: [passage(FIRST)] })]),
+      request: "request",
+    },
+    {
+      card: "whose check found a Passage",
+      check: oneParted({
+        state: "unsupported",
+        unsupported: { ...unsupported, found: true as const },
+      }),
+      request: "request",
+    },
+  ])("a card $card has no such line", async ({ check, request }) => {
+    await show(check, unreadBy(request));
+    expect(line()).toBeNull();
   });
 });
 

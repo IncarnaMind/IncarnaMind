@@ -32,6 +32,7 @@ import {
   checkedScope,
   checkedWith,
   coveredPart,
+  partFoundNothing,
   SENTENCES_CHECKED_AT_MOST,
   saysNotFound,
   supportedByOwnNotesOnly,
@@ -113,7 +114,7 @@ import { openCited } from "../openCited";
 import { useBackgroundAgent, useNoteAgentName } from "../ownAiInNote";
 import { acceptChange, changeToMake } from "../ownChange";
 import { useQuotedWordsOnPage } from "../quotedWordsOnPage";
-import { useNotReadLine, useScopeName } from "../scopeDocuments";
+import { documentsNotSearched, useScopeName } from "../scopeDocuments";
 import { useAppStore } from "../store";
 import {
   applyDocumentWording,
@@ -148,6 +149,7 @@ import { FoldedQuotes, QuoteGroupView, setQuotesFolded, useQuotesFolded } from "
 import { CheckWorkingView } from "./CheckWorkingView";
 import { ChooseCitationAction } from "./ChooseCitationAction";
 import { CardButtons, CardMenu } from "./ClaimCardActions";
+import { ClaimLeftUnread, ClaimNotSearched } from "./ClaimLeftUnread";
 import { ClaimOutline } from "./ClaimOutline";
 import { ClaimOwnAiStatus, useClaimCardBox, useOwnCheckRunningLine } from "./ClaimOwnAiStatus";
 import {
@@ -1652,12 +1654,6 @@ export function ClaimCard({
     where !== null;
   const looked = useScopeName(checkedScope(check.scope));
   const lookedIn = looked?.name ?? t("composer.scope.all");
-  const notReadLine = useNotReadLine(check.scope);
-  const notReadNote = notReadLine && (
-    <p key="notRead" data-testid="claim-not-read" className="citation-card-note">
-      {notReadLine}
-    </p>
-  );
   // A carried check that read only its sentence's Citations names their Documents, never the
   // scope its Answer's Question searched (#2809).
   const citedNames = check.citedOnly
@@ -2187,7 +2183,12 @@ export function ClaimCard({
           : t("claim.checkedIn", { scope: lookedIn })}
       </p>
     ),
-    checkedIn && !nothingFound && !check.citedOnly && notReadNote,
+    checkedIn &&
+      !nothingFound &&
+      !check.citedOnly &&
+      documentsNotSearched(check.scope).length > 0 && (
+        <ClaimNotSearched key="notRead" check={check} />
+      ),
     wholeRead && (
       <p key="read" data-testid="claim-read-documents" className="citation-card-note">
         {t("claim.readDocuments", { documents: wholeRead })}
@@ -2762,6 +2763,9 @@ export function ClaimCard({
                 <MoreQuotes more={fineMore} />
               </p>
             )}
+            {!ownView && openRows.some((row) => partFoundNothing(row.part)) && (
+              <ClaimLeftUnread doc={doc} check={check} />
+            )}
           </>
         ) : (
           <>
@@ -2775,7 +2779,7 @@ export function ClaimCard({
             <ReplacedQuotes quotes={replaced.quotes} onOpen={onOpen} />
             {noneLine}
             {/* Not found is where an unread Document may hold the answer, so it shows here (#4292). */}
-            {noneLine && notReadNote}
+            {noneLine && <ClaimLeftUnread doc={doc} check={check} />}
             {soleRow?.part.citedCaseUnchecked && soleRow.part.verdict === "unsupported" && (
               <p className="citation-card-note" data-testid="claim-part-court-decision">
                 {t("claim.courtDecision.body")}
