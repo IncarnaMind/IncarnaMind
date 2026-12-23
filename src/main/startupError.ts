@@ -1,6 +1,8 @@
+import { accessSync, constants } from "node:fs";
 import { DataFromNewerVersionError } from "../core/errors";
 import type { Language } from "../core/language";
 import { heldByAnotherProcess } from "../core/storage";
+import { unsavedReason } from "../core/unsavedChanges";
 import { translate } from "../shared/i18n";
 
 export const RELEASES_PAGE = "https://github.com/IncarnaMind/IncarnaMind/releases";
@@ -49,8 +51,26 @@ export function updateStartupDialog(
   };
 }
 
-/** What the User sees when start-up fails. */
-export function startupDialog(error: unknown, language: Language): StartupDialog {
+/** Words for a start the data folder refuses, by its disk or its permissions; null for any other. */
+export function folderRefused(error: unknown, language: Language, folder: string): string | null {
+  const reason = unsavedReason(error);
+  if (reason === "full") return translate(language, "error.startup.full");
+  return reason === "readOnly" || !writable(folder)
+    ? translate(language, "error.startup.readOnly", { folder })
+    : null;
+}
+
+function writable(folder: string): boolean {
+  try {
+    accessSync(folder, constants.W_OK);
+    return true;
+  } catch (error) {
+    return !["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "");
+  }
+}
+
+/** What the User sees when start-up fails, with the data `folder` when it was being opened. */
+export function startupDialog(error: unknown, language: Language, folder?: string): StartupDialog {
   if (error instanceof DataFromNewerVersionError) {
     return {
       title: translate(language, "error.startup.newer.title"),
@@ -75,7 +95,8 @@ export function startupDialog(error: unknown, language: Language): StartupDialog
     message: translate(language, "error.startup.title"),
     detail: held
       ? translate(language, "error.startup.held")
-      : translate(language, "error.startup.body", { message }),
+      : (folder !== undefined && folderRefused(error, language, folder)) ||
+        translate(language, "error.startup.body", { message }),
     buttons: [
       translate(language, "error.startup.relaunch"),
       translate(language, "error.startup.newer.quit"),

@@ -1,6 +1,8 @@
 export const messages = {
   "error.startup.body": "Your data folder couldn’t be opened.\n\n{message}",
   "error.startup.busy": "Another copy may still be starting. Try again in a moment.",
+  "error.startup.full":
+    "The disk is full. Free up some space, then open IncarnaMind again. Nothing is lost.",
   "error.startup.held": "Another program is using IncarnaMind’s data. Nothing is lost.",
   "error.startup.installing":
     "An update is being installed. Wait for it to finish, then open IncarnaMind again.",
@@ -11,6 +13,8 @@ export const messages = {
   "error.startup.newer.title": "Update IncarnaMind to open your data",
   "error.startup.quitting":
     "Another copy hasn’t finished closing. Wait for it to quit, then open IncarnaMind again.",
+  "error.startup.readOnly":
+    "IncarnaMind can’t change files in its data folder:\n\n{folder}\n\nAllow that, then open it again. Nothing is lost.",
   "error.startup.relaunch": "Relaunch",
   "error.startup.stalled":
     "Another copy was quitting. Open IncarnaMind again; your data is unchanged.",

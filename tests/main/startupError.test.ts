@@ -1,6 +1,10 @@
+import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DataFromNewerVersionError } from "../../src/core/errors";
 import {
+  folderRefused,
   quitAfterStartupProblem,
   startupDialog,
   startupProblem,
@@ -98,6 +102,45 @@ describe("startupDialog", () => {
       });
     }
   });
+
+  it("says in plain words that the folder can't be written, or its disk is full, in both languages", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "incarnamind-startup-"));
+    try {
+      const readOnly = sqliteError(8, "attempt to write a readonly database");
+      expect(startupDialog(readOnly, "en", folder).detail).toBe(
+        `IncarnaMind can’t change files in its data folder:\n\n${folder}\n\nAllow that, then open it again. Nothing is lost.`,
+      );
+      expect(startupDialog(readOnly, "zh-CN", folder).detail).toBe(
+        `IncarnaMind 无法修改数据文件夹里的文件：\n\n${folder}\n\n请允许修改，再重新打开。数据不会丢失。`,
+      );
+      const full = sqliteError(13, "database or disk is full");
+      expect(startupDialog(full, "en", folder).detail).toBe(
+        "The disk is full. Free up some space, then open IncarnaMind again. Nothing is lost.",
+      );
+      expect(startupDialog(full, "zh-CN", folder).detail).toBe(
+        "磁盘已满。请先腾出一些空间，再重新打开 IncarnaMind。数据不会丢失。",
+      );
+      expect(folderRefused(new Error("disk I/O error"), "en", folder)).toBeNull();
+    } finally {
+      await rm(folder, { recursive: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "knows a folder it may not write to from the folder, whatever SQLite says",
+    async () => {
+      const folder = await mkdtemp(join(tmpdir(), "incarnamind-startup-"));
+      try {
+        await chmod(folder, 0o555);
+        expect(
+          folderRefused(sqliteError(14, "unable to open database file"), "en", folder),
+        ).toContain("can’t change files in its data folder");
+      } finally {
+        await chmod(folder, 0o755);
+        await rm(folder, { recursive: true });
+      }
+    },
+  );
 
   it("says in plain words that another copy may still be starting, in both languages", () => {
     expect(startupProblem("en", "busy").detail).toBe(
