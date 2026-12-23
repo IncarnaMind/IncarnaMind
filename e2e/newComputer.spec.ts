@@ -53,8 +53,8 @@ const documentIds = (window: Page) =>
     return (await bridge.listDocuments()).map((each) => each.id).sort();
   });
 
-// protects=on a new computer a file added on its own is located from its page, and Add folder… knows a Linked folder that moved, each the Document it was (#5078); fails_when=the viewer offers nothing, or the dialog links a second copy.
-test("on a new computer, Locate file… and Add folder… find what was there as what it was", async () => {
+// protects=on a new computer a file added on its own is located from its page, and Link a folder… knows a Linked folder that moved, each the Document it was (#5078); fails_when=the viewer offers nothing, or the dialog links a second copy.
+test("on a new computer, Locate file… and Link a folder… find what was there as what it was", async () => {
   const old = join(sources, "Old computer");
   await writeFiles(old, { "Lease.md": "Rent is due monthly.\n" });
   await writeFiles(join(old, "Papers"), PAPERS);

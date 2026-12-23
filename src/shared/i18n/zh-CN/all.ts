@@ -36,6 +36,7 @@ export const messages = {
   "all.meeting.minutes": "{count} 分钟",
   "all.meeting.underMinute": "不到 1 分钟",
   "all.more": "“{name}”的更多操作",
+  "all.folderEmpty": "这个文件夹里还没有内容。",
   "all.noMatches": "没有匹配的项。",
   "all.open.command": "打开“全部”",
   "all.open.keywords":

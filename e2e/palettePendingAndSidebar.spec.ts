@@ -223,7 +223,9 @@ test("fast search shows no pending cues; 900 ms slow search shows all three from
   });
 
   await search.fill("Harborview coastal logistics");
-  await expect(firstRow.locator("b").filter({ hasText: /^logistics$/i })).toHaveCount(1);
+  await expect(
+    firstRow.locator("b").filter({ hasText: /^Harborview coastal logistics$/i }),
+  ).toHaveCount(1);
   await expect(palette.getByTestId("palette-results")).not.toHaveAttribute("aria-busy", "true");
   await expect(firstRow).toHaveAttribute("aria-selected", "true");
 

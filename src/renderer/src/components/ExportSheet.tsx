@@ -15,6 +15,10 @@ const ICON_KIND: Readonly<Record<ExportFormat, DocumentKind>> = {
   markdown: "markdown",
 };
 
+/** A ruled row of a sheet: its words on the left, its control on the right. */
+export const exportRowClass =
+  "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2";
+
 export function FormatIcon({ format }: { format: ExportFormat }) {
   return <DocumentLineIcon kind={ICON_KIND[format]} className="shrink-0" />;
 }
@@ -26,7 +30,7 @@ export function ExportSheetBody({ testId, children }: { testId: string; children
     <div
       ref={frame}
       data-testid={testId}
-      className="scroll-fade thin-scrollbar relative mx-6 min-h-0 overflow-y-auto"
+      className="scroll-fade thin-scrollbar relative mx-5 min-h-0 overflow-y-auto px-1"
     >
       <div className={ruledListClass}>{children}</div>
     </div>
@@ -45,10 +49,12 @@ export function SelectArrow() {
 export function FormatField({
   id,
   format,
+  formats = EXPORT_OPTIONS_FORMATS,
   onChange,
 }: {
   id: string;
   format: ExportFormat;
+  formats?: readonly ExportFormat[];
   onChange: (format: ExportFormat) => void;
 }) {
   const t = useT();
@@ -67,7 +73,7 @@ export function FormatField({
         onChange={(event) => onChange(event.target.value as ExportFormat)}
         className="h-8 w-52 max-w-full appearance-none rounded-sm border border-rule-strong bg-sheet pr-8 pl-8 text-ui text-ink focus:border-accent"
       >
-        {EXPORT_OPTIONS_FORMATS.map((each) => (
+        {formats.map((each) => (
           <option key={each} value={each}>
             {t(FORMAT_LABELS[each])}
           </option>

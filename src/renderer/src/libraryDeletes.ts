@@ -16,6 +16,7 @@ import { languageNow } from "./i18n";
 import type { LibraryMutationHost } from "./libraryRenames";
 import type { Words } from "./lineNames";
 import { formatCount, folderName as linkedFolderName } from "./linkedFolders";
+import { isListedDocument } from "./meetingTranscript";
 import {
   type ActionPlace,
   activeActionPlace,
@@ -25,6 +26,7 @@ import {
   reapplyPendingOverlays,
   withOverlay,
 } from "./mutate";
+import type { Translate } from "./objects";
 import { sayWhileSlow, type Undoable, useUndo } from "./undo";
 
 interface OptimisticDeleteOptions {
@@ -185,12 +187,30 @@ export async function optimisticDeleteMind(host: LibraryMutationHost, id: string
   });
 }
 
+/** What a deleted Folder's line adds: its files and Notes are not deleted with it. */
+function withWhatStays(t: Translate, said: string, files: number, notes: number): string {
+  if (files + notes === 0) return said;
+  const count = (n: number) => formatCount(n, languageNow());
+  const filesSaid = t(files === 1 ? "info.files.one" : "info.files.other", { count: count(files) });
+  const notesSaid = t(notes === 1 ? "info.citedIn.notes.one" : "info.citedIn.notes.other", {
+    count: count(notes),
+  });
+  const inside =
+    files > 0 && notes > 0
+      ? t("object.deleted.folderKeeps.both", { first: filesSaid, second: notesSaid })
+      : files > 0
+        ? filesSaid
+        : notesSaid;
+  const key = files + notes === 1 ? "object.deleted.folderKeeps.one" : "object.deleted.folderKeeps";
+  return t(key, { said, inside });
+}
+
 /** Optimistically deletes a Folder (to Recently deleted), with instant Undo. */
 export async function optimisticDeleteFolder(
   host: LibraryMutationHost,
   folderId: string,
 ): Promise<void> {
-  const { library, minds } = host.get();
+  const { documents, library, minds } = host.get();
   const folder = library?.groups.find((group) => group.id === folderId);
   if (!folder || !library) return;
   const at = new Map(library.groups.map((group, index) => [group.id, index]));
@@ -201,6 +221,7 @@ export async function optimisticDeleteFolder(
   const priorMinds = new Map(
     minds.filter((m) => going.has(m.folderId)).map((m) => [m.id, m.folderId]),
   );
+  const listed = new Set(documents.filter(isListedDocument).map((each) => each.id));
   const takeOut = () =>
     host.set((state) => {
       const nextMinds =
@@ -248,6 +269,11 @@ export async function optimisticDeleteFolder(
     remove: () => core.deleteLibraryGroup(folderId),
     afterRestore: () => host.get().refreshLibrary(),
     retry: () => optimisticDeleteFolder(host, folderId),
+    decorate: (step) => {
+      const { said } = step;
+      const files = priorAssignments.filter((a) => listed.has(a.documentId)).length;
+      step.said = (t, cut) => withWhatStays(t, said(t, cut), files, priorMinds.size);
+    },
   });
   if (ok && dropped) void host.get().refreshLibrary().catch(host.get().reportError);
 }

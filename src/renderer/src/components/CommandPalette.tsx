@@ -15,7 +15,7 @@ import { commands, labelOf } from "../commands/registry";
 import { mindInFront } from "../commands/targets";
 import { core } from "../core";
 import { errorMessage } from "../errors";
-import { findable, keepsPreviousFound, staleFound } from "../finding";
+import { findable, staleFound } from "../finding";
 import "../findingKinds";
 import { useLanguage, useT } from "../i18n";
 import { prepareName } from "../matcher";
@@ -31,7 +31,6 @@ import {
   meetingTextItems,
   nameGroups,
   noteGroup,
-  opensInPreview,
   type PaletteGroup,
   type PaletteItem,
   rankedNamesAndActions,
@@ -41,16 +40,16 @@ import {
   searchesWords,
   usePalette,
 } from "../palette";
+import { isFull, MOST_FOUND, opensInPreview, shortened } from "../paletteShortened";
 import { useAppStore } from "../store";
 import { SearchLineIcon } from "./icons";
 import { Key, PaletteOption } from "./PaletteOption";
 import { ProblemMark } from "./ProblemLine";
 import { errorTextClass } from "./ui";
 import { useFocusReturn } from "./useFocusReturn";
+import { useFound } from "./useFound";
 import { useBackdropClose } from "./useModal";
 
-/** How long typing pauses before the words inside are searched for. */
-const WORDS_DELAY_MS = 120;
 /** How long a search must stay pending after the last keystroke before showing loading cues. */
 const PENDING_CUES_DELAY_MS = 400;
 
@@ -63,39 +62,6 @@ const OWN_TITLES: Record<string, MessageKey> = {
   documentText: "palette.group.documentText",
   conversationText: "palette.group.conversationText",
 };
-
-/** What the core found for one query; `failed` holds why it couldn't search. */
-interface Found<T> {
-  query: string;
-  items: readonly T[];
-  failed?: { error: unknown };
-}
-
-/** Asks the core once typing pauses; each answer stays until the next arrives. */
-function useFound<T>(
-  searching: boolean,
-  text: string,
-  search: (text: string) => Promise<readonly T[]>,
-): Found<T> | null {
-  const [found, setFound] = useState<Found<T> | null>(null);
-  const latest = useRef(search);
-  latest.current = search;
-  useEffect(() => {
-    if (!searching) return;
-    let current = true;
-    const timer = setTimeout(() => {
-      latest.current(text).then(
-        (items) => current && setFound({ query: text, items }),
-        (error: unknown) => current && setFound({ query: text, items: [], failed: { error } }),
-      );
-    }, WORDS_DELAY_MS);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [searching, text]);
-  return searching && found && keepsPreviousFound(found.query, text) ? found : null;
-}
 
 /** Folds every name in idle time once ⌘K opens, so the first key typed waits for none. */
 function usePreparedNames(names: () => readonly string[]): void {
@@ -134,6 +100,7 @@ function Palette() {
   const focus = useFocusReturn();
   const [query, setQuery] = useState("");
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
   const context = usePalette((state) => state.context);
   const minds = useAppStore((state) => state.minds);
   const documents = useAppStore((state) => state.documents);
@@ -157,13 +124,15 @@ function Palette() {
   const { text, words, actionsOnly } = useMemo(() => readQuery(query), [query]);
   const searching = !actionsOnly && searchesWords(text);
   const notes = useFound(searching, text, core.searchMinds);
-  const passages = useFound(searching, text, core.searchDocumentText);
+  const passages = useFound(searching, text, (words) =>
+    core.searchDocumentText(words, { limit: MOST_FOUND }),
+  );
   const annotations = useFound(searching, text, (words) =>
-    core.searchAnnotations(words, { limit: 20 }),
+    core.searchAnnotations(words, { limit: MOST_FOUND }),
   );
   const said = useFound(searching, text, core.searchConversations);
 
-  const groups: PaletteGroup[] = useMemo(() => {
+  const matched: PaletteGroup[] = useMemo(() => {
     if (actionsOnly) return actionGroup(words, context, language, found.names, true);
     if (words.length === 0) {
       return [
@@ -197,6 +166,16 @@ function Palette() {
     minds,
     documents,
   ]);
+
+  const groups = useMemo(
+    () =>
+      shortened(matched, whole, t, [
+        ...(isFull(notes) ? ["notes"] : []),
+        ...(isFull(passages) ? ["meetingText", "documentText"] : []),
+        ...(isFull(annotations) ? ["annotations"] : []),
+      ]),
+    [matched, whole, t, notes, passages, annotations],
+  );
 
   const asyncHits = [notes, passages, annotations, said] as const;
   const waiting = searching && asyncHits.some((each) => each === null || each.query !== text);
@@ -241,6 +220,11 @@ function Palette() {
   useBackdropClose(dialog, close);
 
   const choose = (item: PaletteItem, inTab = false) => {
+    if (item.kind === "more") {
+      setWhole((shown) => new Set([...shown, item.groupId]));
+      setActiveKey(item.next);
+      return;
+    }
     // Closed first, so the focus is back where it was before what was chosen moves it.
     close();
     runItem(item, { inTab, context }).catch((error: unknown) =>
@@ -305,6 +289,7 @@ function Palette() {
           spellCheck={false}
           onChange={(event) => {
             setQuery(event.target.value);
+            setWhole(new Set());
             setActiveKey(null);
           }}
           className="h-full min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-meta"

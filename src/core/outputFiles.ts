@@ -16,7 +16,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import type { Logger } from "./adapters";
 import type {
@@ -39,12 +39,15 @@ import {
 } from "./errors";
 import type { createEventHub } from "./events";
 import {
+  freeFolderName,
+  makeNewFolder,
   nameCandidates,
   removeStalePartials,
   replaceFile,
   safeFileName,
   writeNewFile,
 } from "./fileNames";
+import { codeOf, isGone, isRefused, realFolder, usableDefault } from "./outputFolder";
 import type { SettingsStore } from "./settings";
 import type { Database } from "./storage";
 
@@ -121,40 +124,6 @@ function fileNameOf(input: unknown): string {
   const extension = extname(input);
   const kept = /^\.[\p{L}\p{N}]{1,16}$/u.test(extension) ? extension : "";
   return `${safeFileName(input.slice(0, input.length - kept.length), "Untitled")}${kept}`;
-}
-
-/** A folder's real path, links followed; throws if it isn't a folder. */
-async function realFolder(path: string): Promise<string> {
-  const real = await realpath(path);
-  if (!(await stat(real)).isDirectory())
-    throw new InvalidInputError({ key: "error.path.notFolder" });
-  return real;
-}
-
-const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code;
-const isGone = (error: unknown) => codeOf(error) === "ENOENT";
-const isRefused = (error: unknown) => ["EACCES", "EPERM", "EROFS"].includes(codeOf(error) ?? "");
-
-/**
- * The default Output location, made with the folders above it if need be, or
- * why it can't take new files.
- */
-async function usableDefault(
-  folder: string,
-): Promise<{ ok: true; real: string } | { ok: false; reason: OutputFolderProblem }> {
-  try {
-    await mkdir(folder, { recursive: true });
-    const real = await realpath(folder);
-    await access(real, constants.W_OK);
-    return { ok: true, real };
-  } catch (error) {
-    if (isRefused(error)) return { ok: false, reason: "not-writable" };
-    // A file where a folder on the way should be.
-    if (["EEXIST", "ENOTDIR", "ENOENT"].includes(codeOf(error) ?? "")) {
-      return { ok: false, reason: "missing" };
-    }
-    throw error;
-  }
 }
 
 /** A problem with a file IncarnaMind saved, said with its name, never its path (#110). */
@@ -424,6 +393,44 @@ export function createOutputFiles(options: OutputFilesOptions) {
     return current();
   };
 
+  /**
+   * Makes something new under `name`, with `write`, which returns the name it took: in the Output
+   * location, or in `into.folder`, asking first where the User hasn't answered yet.
+   */
+  const place = async (
+    name: string,
+    into: Pick<NewFile, "folder" | "approved" | "unasked">,
+    write: (folder: string) => Promise<string>,
+  ): Promise<SavedFile> => {
+    // Checked again after every answer: the folder may have been unlinked meanwhile.
+    for (;;) {
+      const { folder, defaulted } =
+        into.folder === undefined
+          ? await outputFolder(name, into.unasked)
+          : { folder: await givenFolder(into.folder, into.approved === true), defaulted: false };
+      const linked = ownerOf(folder);
+      if (linked && !(await allowedIn(linked, name, into.unasked))) continue;
+      let used: string;
+      try {
+        used = await write(folder);
+      } catch (error) {
+        // macOS can refuse Documents only when a file is made in it, after the folder looked fine.
+        if (!defaulted || !isRefused(error)) throw error;
+        await askForLocation(name, "not-writable", into.unasked);
+        continue;
+      }
+      if (defaulted) {
+        settings.writeDeviceValue(OUTPUT_LOCATION, folder);
+        changed();
+      }
+      const path = join(folder, used);
+      const inDefaultFolder = defaulted || (await isDefaultFolder(folder));
+      const made = { path, name: used, folder, defaulted, inDefaultFolder };
+      saved.set(path, made);
+      return made;
+    }
+  };
+
   return {
     settings: current,
     setLocation,
@@ -546,36 +553,25 @@ export function createOutputFiles(options: OutputFilesOptions) {
      */
     async save(file: NewFile): Promise<SavedFile> {
       const name = fileNameOf(file.name);
-      // Checked again after every answer: the folder may have been unlinked meanwhile.
-      for (;;) {
-        const { folder, defaulted } =
-          file.folder === undefined
-            ? await outputFolder(name, file.unasked)
-            : { folder: await givenFolder(file.folder, file.approved === true), defaulted: false };
-        const linked = ownerOf(folder);
-        if (linked && !(await allowedIn(linked, name, file.unasked))) continue;
+      return place(name, file, (folder) => {
         // Before the file exists, so a Linked folder can't index it as the User's.
         if (file.ownFile) options.recordOwnFile(file.data, file.ownFile, file.fromFolder);
-        let used: string;
-        try {
-          used = await writeNewFile(folder, name, file.data, file.exact === true);
-        } catch (error) {
-          // macOS can refuse Documents only when a file is made in it, after the folder looked fine.
-          if (!defaulted || !isRefused(error)) throw error;
-          await askForLocation(name, "not-writable", file.unasked);
-          continue;
-        }
-        if (defaulted) {
-          settings.writeDeviceValue(OUTPUT_LOCATION, folder);
-          changed();
-        }
-        const path = join(folder, used);
-        const inDefaultFolder = defaulted || (await isDefaultFolder(folder));
-        const made = { path, name: used, folder, defaulted, inDefaultFolder };
-        saved.set(path, made);
-        return made;
-      }
+        return writeNewFile(folder, name, file.data, file.exact === true);
+      });
     },
+
+    /**
+     * Makes a new folder in the Output location, for the files of one export of several Notes
+     * (#5078): under `name`, or the next free one, asking as `save` does.
+     */
+    makeFolder: (name: string): Promise<SavedFile> => {
+      const safe = safeFileName(name, "Untitled");
+      return place(safe, {}, (folder) => makeNewFolder(folder, safe));
+    },
+
+    /** The name `makeFolder` would take now. */
+    folderNameFor: (name: string): Promise<string> =>
+      freeFolderName(location() ?? options.suggested, safeFileName(name, "Untitled")),
 
     /**
      * Writes a file this session saved again, in place (#110), only while it still holds the bytes

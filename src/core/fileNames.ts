@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, lstat, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { cutAtWord } from "../shared/naming";
@@ -14,9 +14,8 @@ const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
 /** How many names a save tries ("Tides 2.docx", "Tides 3.docx"…) before giving up. */
 const MAX_TRIES = 1000;
 
-/** The names a save of `name` tries, as `writeNewFile` and `freeFileName` pick them. */
-export function* nameCandidates(name: string): Generator<string> {
-  const extension = extname(name);
+/** The names a save of `name` tries, as `writeNewFile` and `freeFileName` pick them. A folder's has no `extension`. */
+export function* nameCandidates(name: string, extension = extname(name)): Generator<string> {
   const stem = name.slice(0, name.length - extension.length);
   for (let n = 1; n <= MAX_TRIES; n++) yield n === 1 ? name : `${stem} ${n}${extension}`;
 }
@@ -168,6 +167,32 @@ export async function freeFileName(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return candidate;
       throw error;
+    }
+  }
+  throw new Error(`Every name like "${name}" is taken in that folder.`);
+}
+
+/** The name a new folder called `name` would take in `folder`: itself, or the next free "Tides 2". */
+export async function freeFolderName(folder: string, name: string): Promise<string> {
+  for (const candidate of nameCandidates(name, "")) {
+    try {
+      await lstat(join(folder, candidate));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return candidate;
+      throw error;
+    }
+  }
+  throw new Error(`Every name like "${name}" is taken in that folder.`);
+}
+
+/** Makes a new folder in `folder` under `name`, or the next free name, and returns the name used. */
+export async function makeNewFolder(folder: string, name: string): Promise<string> {
+  for (const candidate of nameCandidates(name, "")) {
+    try {
+      await mkdir(join(folder, candidate));
+      return candidate;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
   }
   throw new Error(`Every name like "${name}" is taken in that folder.`);

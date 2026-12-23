@@ -27,11 +27,13 @@ registerMenu("mind", [
   "mind.check",
   "mind.tieOut",
   "mind.exportMenu",
+  "notes.export",
   "meeting.saveRecording",
   "meeting.saveTemplate",
   "mind.moveTo",
   "mind.rename",
   "mind.delete",
+  "selection.delete",
 ]);
 registerMore("mind", MIND_MORE, SEVERAL);
 // Move to and Rename are one group, with Style after them in the page's ⋯, apart from Delete.
@@ -94,6 +96,7 @@ registerMenu("folder", [
   "linkedFolder.fileAsFolder",
   "linkedFolder.pause",
   "linkedFolder.download",
+  "notes.export",
   "folder.moveTo",
   "folder.rename",
   "linkedFolder.reveal",
@@ -104,7 +107,7 @@ registerMenu("folder", [
   "linkedFolder.unlink",
 ]);
 
-registerMixedMenu(["selection.moveTo", "selection.delete"]);
+registerMixedMenu(["notes.export", "selection.moveTo", "selection.delete"]);
 
 registerMenu("linkedFolder", [
   "linkedFolder.fileAsFolder",
