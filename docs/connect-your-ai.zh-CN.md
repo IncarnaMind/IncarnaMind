@@ -13,7 +13,7 @@ IncarnaMind 可以直接连接你电脑上已有的 AI 程序，让你在笔记�
 
 其他程序（包括 OpenClaw、Devin Desktop、Kilo Code、Zed、Trae、Qoder、CodeBuddy、MiniMax Code，以及从终端自行接入的 OpenCode、Gemini CLI、Qwen Code、Goose）通过复制一条命令或粘贴配置完成连接。具体配置文件路径、命令与完整工具说明见 [连接智能体技术说明](agents.zh-CN.md)。
 
-在公司代理后面时，IncarnaMind 启动的程序会使用你电脑上设置的代理；如果你自己给它设过代理，就用你设的。暂不支持要求程序输入用户名和密码的代理，也不支持只有 SOCKS 的代理。
+在公司代理后面时，IncarnaMind 启动的程序会使用你电脑上设置的代理；如果你自己给它设过代理，就用你设的。暂不支持要求程序输入用户名和密码的代理，也不支持只有 SOCKS 的代理。如果公司有自己的 AI 地址，而且只写在程序的配置文件里，请在终端的环境变量 NO_PROXY 中加上这个地址，它就不会经过代理。
 
 ## “已连接”允许哪些操作
 
