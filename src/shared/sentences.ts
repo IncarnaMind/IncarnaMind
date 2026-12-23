@@ -20,6 +20,9 @@ export interface SentenceSpan {
   to: number;
 }
 
+/** A footnote's number after a sentence's full stop: "…visits.¹ The service…". */
+const NOTE_NUMBER = /(?<=[.!?。！？]["'”’)）」』]?)[¹²³⁰⁴-⁹]+/gu;
+
 const isSpace = (char: string | undefined) => char !== undefined && /\s/u.test(char);
 
 /**
@@ -238,7 +241,9 @@ function enclosedQuotations(text: string): Enclosed[] {
  * sentence too: a stop inside a closed quotation ends nothing, and the one
  * that is its last character ends it when a space comes next (#3019).
  */
-export function sentenceSpans(text: string, figures: readonly number[] = []): SentenceSpan[] {
+export function sentenceSpans(written: string, figures: readonly number[] = []): SentenceSpan[] {
+  // Read as a Citation's marker is: it belongs to the sentence it follows.
+  const text = written.replace(NOTE_NUMBER, (mark) => INLINE_NODE.repeat(mark.length));
   if (figures.length > 0) {
     const characters = text.split("");
     for (const at of figures) if (characters[at] === INLINE_NODE) characters[at] = "0";

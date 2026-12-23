@@ -59,7 +59,8 @@ function addBlocks<Node>(nodes: readonly Node[], tree: CellTree<Node>, blocks: N
       continue;
     }
     if (TEXT_BLOCKS.has(tree.name(child))) blocks.push(child);
-    else addBlocks(tree.children(child), tree, blocks);
+    // A table in the cell has rows of its own (#4978).
+    else if (tree.name(child) !== "table") addBlocks(tree.children(child), tree, blocks);
   }
 }
 

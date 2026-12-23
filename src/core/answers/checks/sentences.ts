@@ -372,12 +372,8 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
 }
 
 /** A table's header cell names its column or row: a heading, not a sentence to check (#2378). */
-export function inTableHeader(element: Y.XmlElement): boolean {
-  if (isFootnote(element)) return false;
-  for (let at = element.parent; at instanceof Y.XmlElement; at = at.parent)
-    if (at.nodeName === "tableHeader") return true;
-  return false;
-}
+export const inTableHeader = (element: Y.XmlElement): boolean =>
+  cellAround(element)?.nodeName === "tableHeader";
 
 /**
  * An Analysis's own table, and every cell of it, while the Note keeps its run: its run's, never

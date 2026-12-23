@@ -103,6 +103,8 @@ export function itemCheckButtonView(
   input: {
     state: NoteState | null;
     wholeCheck: boolean;
+    /** Its last check ran to its end: what it found shows beside lines changed since (#4972). */
+    ranToEnd?: boolean;
     hasCheckDoc: boolean;
     referenceCount: number;
     /** The entries of its reference list its check left out, none when not given. */
@@ -157,6 +159,7 @@ export function itemCheckButtonView(
         waiting: problem !== null || askedFailed,
         justChecked: false,
         wholeCheck: input.wholeCheck,
+        ranToEnd: input.ranToEnd,
       },
       t,
       language,

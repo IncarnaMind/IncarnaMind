@@ -1,19 +1,25 @@
 /**
  * What the undo line of an add offers beside Undo: Open the file, or show the batch, and Ask about
  * it. With a draft among them, Check takes Ask's place, or stands beside it for a workbook, which is
- * as often a source (#4972).
+ * as often a source (#4972); beside PDFs, the User picks which file to check (#4992).
  */
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { Document } from "../../../core/api";
+import { displayName } from "../../../shared/documentNames";
 import { nameInLine } from "../../../shared/naming";
-import { addedDraft, linkedDraft } from "../addedDraft";
+import { addedDraft, addedToPick, linkedDraft } from "../addedDraft";
 import { useAllView } from "../allView";
 import { commands } from "../commands/registry";
+import { KIND_LABELS } from "../fileInfo";
 import { useT } from "../i18n";
 import { pressCheckFrom } from "../itemCard";
 import { addedFilesRead } from "../itemCheck";
 import { useLastChecked, waitingFile } from "../lastChecked";
 import { useAppStore } from "../store";
+import { DocumentLineIcon } from "./icons";
+import { menuClass, menuItemClass } from "./ui";
+import { usePopoverMenu } from "./usePopoverMenu";
 
 export const addedActionClass =
   "h-6 shrink-0 rounded-md px-1 text-small leading-5 text-ink-secondary hover:bg-hover hover:text-ink";
@@ -57,9 +63,66 @@ function CheckButton({
   );
 }
 
+/** "Check a file…", which lists the files just added; null when the add leaves no doubt which it is. */
+export function usePickAdded(
+  ids: ReadonlySet<string>,
+  className: string,
+): { button: ReactNode; menu: ReactNode } | null {
+  const t = useT();
+  const files = useAppStore(useShallow((state) => addedToPick(state.documents, ids)));
+  const draft = useAddedDraft(ids);
+  const { buttonProps, menuProps, close } = usePopoverMenu();
+  if (draft || files.length === 0) return null;
+  const words = t("undo.checkOneAdded");
+  return {
+    button: (
+      <button
+        type="button"
+        {...buttonProps}
+        data-testid="pick-added-to-check"
+        className={className}
+      >
+        {words}
+      </button>
+    ),
+    menu: (
+      <div {...menuProps} role="menu" aria-label={words} className={`${menuClass} text-left`}>
+        {files.map((file) => (
+          <button
+            key={file.id}
+            type="button"
+            role="menuitem"
+            title={displayName(file)}
+            onClick={() => {
+              close();
+              void checkAdded(file, ids).catch(report);
+            }}
+            className={`${menuItemClass} pl-2`}
+          >
+            <DocumentLineIcon kind={file.kind} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{displayName(file)}</span>
+            <span className="shrink-0 pl-4 text-small text-ink-meta">
+              {t(KIND_LABELS[file.kind])}
+            </span>
+          </button>
+        ))}
+      </div>
+    ),
+  };
+}
+
 /** Check, with the file's name on a line of its own, unless it is the only one added. */
 export function CheckAddedFile({ ids }: { ids: ReadonlySet<string> }) {
   const file = useAddedDraft(ids);
+  const pick = usePickAdded(ids, addedActionClass);
+  if (pick) {
+    return (
+      <span className="-mb-1 -ml-1 flex">
+        {pick.button}
+        {pick.menu}
+      </span>
+    );
+  }
   if (!file || (ids.size === 1 && ids.has(file.id))) return null;
   return <CheckNamedFile file={file} ids={ids} />;
 }

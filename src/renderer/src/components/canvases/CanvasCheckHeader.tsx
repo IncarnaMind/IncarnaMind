@@ -75,7 +75,7 @@ export function CanvasCheckHeader({
           file={file}
           listKind="canvas"
           goTo={(_page, quote) => {
-            if (host === null) return;
+            if (host === null || quote === null) return;
             files.askCanvas(host, { kind: "show", text: quote }).catch((error: unknown) => {
               useAppStore.getState().reportError(error);
             });

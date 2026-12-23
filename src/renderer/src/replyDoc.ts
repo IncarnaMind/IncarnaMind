@@ -23,7 +23,7 @@ import type { KeptMark, NoteFooting } from "../../shared/claimChecks";
 import { withoutTitles } from "../../shared/deckTitles";
 import { readMindCheck } from "../../shared/mindCheck";
 import { replyBlocks } from "../../shared/replyBlocks";
-import type { Verification } from "../../shared/verification";
+import { unreadPages, type Verification } from "../../shared/verification";
 import { wholeCheckStands } from "./editor/checkCardStage";
 import { claimsOf, type ShownClaim } from "./editor/claimChecks";
 import { type NoteHealth, noteHealth } from "./editor/healthCounts";
@@ -207,7 +207,11 @@ export function evaluateCheck(
     ...(verification && { verification }),
     ...(headings && { headings: true }),
   });
-  const health = withoutTitles(headings ? nothingToCite(counted) : counted, verification);
+  const read = withoutTitles(headings ? nothingToCite(counted) : counted, verification);
+  const health = {
+    ...read,
+    unreadPlaces: [...unreadPages(verification?.unread), ...(read.unreadPlaces ?? [])],
+  };
   return {
     health,
     state: noteStateOf(health, 0, 0, differsOf(verification)),

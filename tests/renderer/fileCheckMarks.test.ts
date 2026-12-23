@@ -142,6 +142,7 @@ describe("a check's marks in a Word file's page", () => {
       stand?: "cell" | "note";
       row?: string;
       page?: number;
+      onPage?: number;
     }[],
   ) => {
     const { markChecksInDom } = await import("../../src/renderer/src/viewer/checkMarksInDom");
@@ -158,8 +159,13 @@ describe("a check's marks in a Word file's page", () => {
       claims as unknown as Parameters<typeof markChecksInDom>[1],
       false,
       (claim) => {
-        const { stand = "text", row = null, page = null } = sentences[claim.sentence.from] ?? {};
-        return { stand, row, page };
+        const {
+          stand = "text",
+          row = null,
+          page = null,
+          onPage = null,
+        } = sentences[claim.sentence.from] ?? {};
+        return { stand, row, page, onPage };
       },
     );
     return sentences.map((_, index) =>
@@ -223,6 +229,34 @@ describe("a check's marks in a Word file's page", () => {
       ]),
     ).toEqual([["page 8: 5 Money"], ["page 8: The service spent less."]]);
     expect(await marksIn(pdfPage(2, "5 Money 8"), [{ text: "5 Money", page: 8 }])).toEqual([[]]);
+  });
+
+  test("a PDF's sentence that runs over the page's end has its mark on the first page", async () => {
+    const first = "The council paid for the roof and";
+    const text = `${first} the new boiler in March.`;
+    const pages =
+      pdfPage(4, "The council paid for two things.", "The council paid for the", "roof and") +
+      pdfPage(5, "the new boiler in March.", "Work ended in May.");
+    expect(await marksIn(pages, [{ text, page: 4, onPage: first.length }])).toEqual([
+      ["page 4: The council paid for the", "page 4: roof and", "page 5: the new boiler in March."],
+    ]);
+    // Its first words may stand higher on the page too, and its last ones twice on the next.
+    const twice = pdfPage(4, "In May the roof leaks.", "In", "May") + pdfPage(5, "2025", "In 2025");
+    expect(await marksIn(twice, [{ text: "In May 2025", page: 4, onPage: 7 }])).toEqual([
+      ["page 4: In", "page 4: May"],
+    ]);
+    expect(
+      await marksIn(pdfPage(5, "the new boiler in March."), [
+        { text, page: 4, onPage: first.length },
+      ]),
+    ).toEqual([[]]);
+    const zh = "全县共有茶农6140户，其中784户参加了";
+    expect(
+      await marksIn(
+        pdfPage(4, "全县共有茶农6140户，", "其中784户参加了") + pdfPage(5, "有机认证。"),
+        [{ text: `${zh}有机认证。`, page: 4, onPage: zh.length }],
+      ),
+    ).toEqual([["page 4: 全县共有茶农6140户，", "page 4: 其中784户参加了", "page 5: 有机认证。"]]);
   });
 
   test("a PDF's table row is marked at the row, not at its first word in the text above", async () => {

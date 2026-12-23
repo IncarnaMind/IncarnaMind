@@ -78,7 +78,7 @@ export function paragraph(
 export function table(rows: readonly (readonly string[])[], grid?: number): string {
   const columns = grid ?? Math.max(...rows.map((row) => row.length));
   const cell = (inner: string) =>
-    inner.startsWith("<w:tcPr") || inner.startsWith("<w:p")
+    /^<w:(?:tcPr|tbl|p)/u.test(inner)
       ? `<w:tc>${inner}${inner.includes("<w:p") ? "" : "<w:p/>"}</w:tc>`
       : `<w:tc>${paragraph(inner)}</w:tc>`;
   return `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/></w:tblPr><w:tblGrid>${'<w:gridCol w:w="2000"/>'.repeat(columns)}</w:tblGrid>${rows
@@ -235,10 +235,14 @@ export const PNG = Buffer.from(
   "base64",
 );
 
-/** An inline picture, in a run, of the media with relationship id `id`. */
-export function picture(id: string, alt: string, { floating = false } = {}): string {
+/** An inline picture, in a run, of the media with relationship id `id`; `size`, its sides in points. */
+export function picture(
+  id: string,
+  alt: string,
+  { floating = false, size = [75, 37.5] }: { floating?: boolean; size?: [number, number] } = {},
+): string {
   const frame = floating ? "wp:anchor" : "wp:inline";
-  return `<w:r><w:drawing><${frame}><wp:extent cx="952500" cy="476250"/><wp:docPr id="1" name="Picture 1" descr="${escapeXml(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="${id}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></${frame}></w:drawing></w:r>`;
+  return `<w:r><w:drawing><${frame}><wp:extent cx="${size[0] * 12_700}" cy="${size[1] * 12_700}"/><wp:docPr id="1" name="Picture 1" descr="${escapeXml(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="${id}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></${frame}></w:drawing></w:r>`;
 }
 
 /** A text box, in a run, written as Word writes one: DrawingML first, a VML fallback after. */

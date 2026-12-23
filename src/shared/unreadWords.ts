@@ -15,13 +15,33 @@ export const namedUnreadPlaces = ({
 }: NoteHealth): { unreadPlaces?: readonly UnreadPlace[] } =>
   (checkedAt ?? lastCheckedAt) && unreadPlaces?.length ? { unreadPlaces } : {};
 
-/** "1 text box and 2 footnotes". */
+/** This many pages are named one by one; more are counted. */
+const PAGES_NAMED = 5;
+
+/** "page 3", "pages 3 and 7", "12 pages". */
+function pageWords(
+  pages: readonly number[],
+  t: (key: MessageKey, params?: MessageParams) => string,
+  language: Language,
+): string {
+  const named = pages.map((page) => new Intl.NumberFormat(language).format(page));
+  if (named.length === 1) return t("unreadPlaces.page.one", { page: named[0] ?? "" });
+  return named.length <= PAGES_NAMED
+    ? t("unreadPlaces.page.some", { pages: listOf(named, language) })
+    : t("unreadPlaces.page", { count: new Intl.NumberFormat(language).format(named.length) });
+}
+
+/** "page 3, 1 text box and 2 footnotes". */
 export function unreadPlaceWords(
-  places: readonly Pick<UnreadPlace, "kind">[],
+  places: readonly Pick<UnreadPlace, "kind" | "page">[],
   t: (key: MessageKey, params?: MessageParams) => string,
   language: Language,
 ): string {
   const named = UNREAD_KINDS.flatMap((kind) => {
+    if (kind === "page") {
+      const pages = places.flatMap(({ page }) => page ?? []);
+      return pages.length > 0 ? [pageWords(pages, t, language)] : [];
+    }
     const count = places.filter((place) => place.kind === kind).length;
     if (count === 0) return [];
     return [
@@ -42,3 +62,38 @@ export const unreadPlacesParts = (
   unreadPlaces?.length
     ? [t("unreadPlaces.notRead", { places: unreadPlaceWords(unreadPlaces, t, language) })]
     : [];
+
+/** "2 pictures not looked at": told apart from what is not read, since a picture may say nothing. */
+export const unreadPictureParts = (
+  pictures: number,
+  t: (key: MessageKey, params?: MessageParams) => string,
+  language: Language,
+): string[] =>
+  pictures > 0
+    ? [
+        t(pictures === 1 ? "unreadPlaces.pictures.one" : "unreadPlaces.pictures", {
+          count: new Intl.NumberFormat(language).format(pictures),
+        }),
+      ]
+    : [];
+
+/** The comment a checked file's Word copy begins with; null when its check read everything. */
+export function unreadInWord(
+  { places, pictures }: { places: readonly UnreadPlace[]; pictures: number },
+  t: (key: MessageKey, params?: MessageParams) => string,
+  language: Language,
+): string | null {
+  const said = [
+    ...(places.length > 0
+      ? [t("unreadPlaces.word", { places: unreadPlaceWords(places, t, language) })]
+      : []),
+    ...(pictures > 0
+      ? [
+          t(pictures === 1 ? "unreadPlaces.word.pictures.one" : "unreadPlaces.word.pictures", {
+            count: new Intl.NumberFormat(language).format(pictures),
+          }),
+        ]
+      : []),
+  ];
+  return said.length > 0 ? said.join(language === "zh-CN" ? "" : " ") : null;
+}

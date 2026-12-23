@@ -487,6 +487,31 @@ for (const language of ["en", "zh-CN"] as const) {
       });
     });
 
+    // protects=#4972: a checked file with a line changed since shows what still needs a look; fails_when=its button goes back to Check while its card and its page show the findings
+    test("file Check button: what needs a look stays when a line changed since", () => {
+      const file = {
+        state: {
+          ...NOT_CHECKED,
+          kind: "needs-look" as const,
+          look: 2,
+          tone: "warning" as const,
+          mark: "unsupported" as const,
+          toCheck: 1,
+          notChecked: 1,
+        },
+        wholeCheck: false,
+        hasCheckDoc: true,
+        referenceCount: 0,
+        running: null,
+        asked: null,
+        outcome: undefined,
+        appRunning: false,
+      };
+      const look = { kind: "look", words: words.look };
+      expect(itemCheckButtonView({ ...file, ranToEnd: true }, t, language)).toMatchObject(look);
+      expect(itemCheckButtonView(file, t, language)).toMatchObject({ kind: "check" });
+    });
+
     // protects=#4244: a file that is its reference list alone, its entries left out by its check, says it has nothing to check and opens its card on a press; fails_when=it shows Check, whose press checks it again, or a button that can't open the card counting the entries
     test("file Check button: a file whose check left out its whole reference list", () => {
       const base = {

@@ -2,6 +2,7 @@ import { WORD_ATOM_NODE, WORD_BLOCK_NODE } from "../core/api";
 import { readWordAtom } from "./wordFiles";
 
 export const UNREAD_KINDS = [
+  "page",
   "textBox",
   "control",
   "table",

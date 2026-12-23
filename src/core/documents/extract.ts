@@ -4,8 +4,6 @@
  * worker: parsing a large PDF takes seconds. A PDF's scanned pages are read
  * from their pictures (#397), when reading is given.
  */
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
 import type { PDFPageProxy, TextItem } from "pdfjs-dist/types/src/display/api";
 import { readPdfPageText } from "../../shared/pdfFormText";
 import { CJK } from "../../shared/text";
@@ -31,6 +29,7 @@ import {
   pageMeasures,
 } from "./lineWrap";
 import { type FileAnnotation, readFileAnnotations } from "./pdfAnnotations";
+import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
 import { passwordProblem } from "./pdfPasswords";
 import { printedPageNames } from "./printedPages";
 import { scannedUnit } from "./scan/layout";
@@ -382,29 +381,6 @@ async function readFigure(
     text: read.text,
     lines: (read.anchors ?? []).map(({ start, end, quad }) => ({ start, end, quad: quad ?? [] })),
     ...(unsure && { unsure }),
-  };
-}
-
-type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
-
-let pdfjs: Promise<PdfJs> | undefined;
-
-/** pdf.js's Node-compatible ("legacy") build, loaded on first use. */
-const loadPdfJs = () => {
-  pdfjs ??= import("pdfjs-dist/legacy/build/pdf.mjs");
-  return pdfjs;
-};
-
-/**
- * pdf.js reads character maps (for CJK fonts), standard font data, and the
- * decoders a scan's pictures may need (JPEG 2000, JBIG2) from its package folder.
- */
-function pdfjsDataUrls() {
-  const packageDir = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
-  return {
-    cMapUrl: `${join(packageDir, "cmaps")}/`,
-    standardFontDataUrl: `${join(packageDir, "standard_fonts")}/`,
-    wasmUrl: `${join(packageDir, "wasm")}/`,
   };
 }
 

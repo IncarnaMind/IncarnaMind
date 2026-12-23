@@ -27,8 +27,9 @@ import { readFigures } from "../../shared/figures";
 import { figureNumber } from "../../shared/formula";
 import type { MessageKey } from "../../shared/i18n";
 import { inlineRange } from "../../shared/inlineText";
-import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
+import { comparableSentence, sentenceSpans } from "../../shared/sentences";
 import { checkAgain, checkRestorer, fixesFree } from "./checks";
+import { cutRange } from "./cutRange";
 import { makeMine } from "./editor/aiText";
 import { citationsOf } from "./editor/alreadyCited";
 import { underReview } from "./editor/changePlacement";
@@ -316,19 +317,6 @@ export const searchedLess = (claim: ShownClaim): boolean =>
 export const searchAllDocuments = (editor: Editor, mindId: string, doc: Y.Doc, claim: ShownClaim) =>
   checkAgain(editor, mindId, doc, claim, true);
 
-const wordsAt = (doc: ProseMirrorNode, from: number, to: number) => {
-  let words = "";
-  doc.nodesBetween(from, to, (node, pos) => {
-    if (node.isText) words += (node.text ?? "").slice(Math.max(from, pos) - pos, to - pos);
-    else if (node.isInline) {
-      words += node.type.name === "hardBreak" ? "\n" : INLINE_NODE;
-      return false;
-    }
-    return true;
-  });
-  return words;
-};
-
 function claimWordsAt(doc: ProseMirrorNode, from: number, to: number): string | null {
   const start = doc.resolve(from);
   const end = doc.resolve(to);
@@ -364,16 +352,11 @@ export function cutSentence(editor: Editor, claim: ShownClaim): void {
     useNotices.getState().showError(new Error(translateNow("claim.cutSentence.moved")));
     return;
   }
+  const cut = cutRange(state.doc, claim.sentence);
   const $from = state.doc.resolve(from);
-  const [start, end] = [$from.start(), $from.end()];
-  const spaces = (pattern: RegExp, first: number, last: number) =>
-    pattern.exec(wordsAt(state.doc, first, last))?.[0].length ?? 0;
-  const lead = spaces(/\s*$/u, start, from);
-  const trail = spaces(/^\s*/u, to, end);
   const tr = state.tr;
-  if (from - lead === start && to + trail === end) tr.deleteRange($from.before(), $from.after());
-  else if (to + trail < end) tr.delete(from, to + trail);
-  else tr.delete(from - lead, to + trail);
+  if (cut.whole) tr.deleteRange($from.before(), $from.after());
+  else tr.delete(cut.from, cut.to);
   asOneStep(editor, () => editor.view.dispatch(tr));
   offerEditorUndo(editor, (t) => t("claim.cutSentence.done"));
   recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });

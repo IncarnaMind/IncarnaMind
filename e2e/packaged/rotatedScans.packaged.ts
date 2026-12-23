@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import { documentBlocks } from "../../src/core/answers/checks/verifyTables";
+import { documentBlocks } from "../../src/core/answers/checks/documentBlocks";
 import type { Document, ScannedText } from "../../src/core/api";
 import type { QuarterTurn } from "../../src/core/documents/scan/rotation";
 import { buildPdf, type PdfPage } from "../../tests/helpers/pdf";

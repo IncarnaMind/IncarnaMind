@@ -38,14 +38,15 @@ import {
 } from "../api";
 import type { RetainVersion, VersionRetention } from "../documents/retention";
 import { InvalidInputError, isRecord, MindReadOnlyError, NotFoundError } from "../errors";
+import type { Logger } from "../logger";
 import { keyMarks } from "../markKeys";
 import type { MindContent } from "../mindContent";
 import { docOf } from "../proposals/merge";
 import type { Database } from "../storage";
 import { compareVersions } from "./compare";
 import { isReason, parseReason } from "./reason";
+import { COLUMNS, createSavedCheckpoints, parseId, type Row } from "./saved";
 import { idleToThin } from "./thinning";
-import { writtenIn } from "./writtenIn";
 
 export interface CheckpointsOptions {
   db: Database;
@@ -59,25 +60,9 @@ export interface CheckpointsOptions {
   /** Marks the Mind's Answers left "streaming" with nothing writing them as stopped. */
   settleAnswers(mindId: string): void;
   reportError(error: unknown): void;
+  log: Pick<Logger, "info">;
   /** The User, whose own checks a restore counts (#1933). */
   personId(): string | null;
-}
-
-interface Row {
-  id: string;
-  mind_id: string;
-  reason: string;
-  created_at: string;
-  name: string | null;
-  detail: string | null;
-}
-
-const COLUMNS = "id, mind_id, reason, created_at, name, detail";
-
-function parseId(value: unknown, what: string): string {
-  if (typeof value !== "string" || value === "")
-    throw new InvalidInputError(`${what} must be an id.`);
-  return value;
 }
 
 /** A row as a Checkpoint. A reason a newer version wrote reads as a kept one's, never as idle. */
@@ -125,16 +110,8 @@ function nameCitations(blocks: Y.XmlFragment): void {
 
 export function createCheckpoints(options: CheckpointsOptions) {
   const { db, content, retention } = options;
+  const { docOfCheckpoint, newest, redrawn, unchangedSince } = createSavedCheckpoints(options);
   const idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-  const docOfCheckpoint = (mindId: string, checkpointId: unknown): Y.Doc => {
-    const row = db.get<{ data: Uint8Array }>(
-      "SELECT data FROM mind_checkpoints WHERE id = ? AND mind_id = ? AND deleted_at IS NULL",
-      [parseId(checkpointId, "A Checkpoint"), mindId],
-    );
-    if (!row) throw new NotFoundError({ key: "error.history.gone" });
-    return docOf(row.data);
-  };
 
   /** Thins a Mind's idle Checkpoints out, and forgets those thinned long enough ago. */
   const thin = (mindId: string) => {
@@ -161,41 +138,6 @@ export function createCheckpoints(options: CheckpointsOptions) {
       "DELETE FROM mind_checkpoints WHERE mind_id = ? AND deleted_at IS NOT NULL AND deleted_at < ?",
       [mindId, forgotten.toISOString()],
     );
-  };
-
-  const newest = (mindId: string) =>
-    db.get<Row & { snapshot: Uint8Array }>(
-      `SELECT ${COLUMNS}, snapshot FROM mind_checkpoints
-       WHERE mind_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-      [mindId],
-    );
-
-  const sameState = (saved: Uint8Array, snapshot: Y.Snapshot) =>
-    saved.byteLength > 0 && Y.equalSnapshots(Y.decodeSnapshot(saved), snapshot);
-
-  /**
-   * Whether `doc` is as the newest Checkpoint `last` saved it, apart from the Mind's own choices
-   * (its model, its style): a change only to those is nothing History can show or restore (#2836).
-   */
-  const unchangedSince = (
-    last: Row & { snapshot: Uint8Array },
-    doc: Y.Doc,
-    requests?: ReadonlySet<string>,
-  ): boolean => {
-    if (sameState(last.snapshot, Y.snapshot(doc))) return true;
-    if (last.snapshot.byteLength === 0) return false;
-    if (requests)
-      resolveProposals(
-        doc.getXmlFragment(MIND_CONTENT_FIELD),
-        (ref) => requests.has(ref.request),
-        "reject",
-      );
-    const saved = docOfCheckpoint(last.mind_id, last.id);
-    try {
-      return writtenIn(saved, requests) === writtenIn(doc, requests);
-    } finally {
-      saved.destroy();
-    }
   };
 
   /**
@@ -259,6 +201,7 @@ export function createCheckpoints(options: CheckpointsOptions) {
 
   return {
     save,
+    redrawn,
 
     saveBeforeAccept: (mindId: string, requests: ReadonlySet<string>) =>
       save(mindId, "accept", null, requests),
