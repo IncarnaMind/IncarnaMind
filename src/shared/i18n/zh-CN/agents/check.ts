@@ -149,6 +149,8 @@ export const messages = {
   "agents.check.notYours": "只能核对这个智能体用 create_mind 写的笔记，这篇不是它写的。",
   "agents.check.nothingLeft":
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",
+  "agents.check.otherLanguage":
+    "这里的文档还有 {languages} 的内容，而搜索只能找到同一种语言的文字：请用 {languages} 再搜一次这句话，然后重新交回。",
   "agents.check.offLatestPage":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
   "agents.check.offLatestPage.one":

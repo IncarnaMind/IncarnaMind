@@ -152,12 +152,6 @@ export interface CheckRulesTracker {
 
 export type CheckHolds = Pick<JudgingRules, "framed" | "opening" | "sheets" | "rows">;
 
-/** What a page's frames hold, for the rules it needs. */
-export const frameHolds = (page: { framed?: boolean; opening?: boolean }) => ({
-  framed: page.framed === true,
-  ...(page.opening && { opening: true }),
-});
-
 /**
  * Builds the plain `howOf` and optional Passage-attached `givenHow` callbacks for a shared draw
  * so preloaded offers and their handed-on conversation pages share the same rules wiring (#4036).
@@ -219,6 +213,8 @@ export function createCheckRulesTracker(deps: {
   conversationFiles?: boolean;
   /** Resolves the mirrored subfolder name currently active for this conversation (#4392). */
   libraryDir?: () => string | null;
+  /** The languages of the Documents a check in this Folder reads, when more than one (#5036). */
+  languages?: (folderId: string | null) => string | undefined;
 }): CheckRulesTracker {
   const rulesGiven = new Map<string, JudgingRules>();
   const pending = new Map<string, PendingRulesDelivery<JudgingRules> & { readonly at: number }>();
@@ -239,15 +235,20 @@ export function createCheckRulesTracker(deps: {
   return {
     howFor(mindId, rawNeed, way) {
       const activeDir = deps.conversationFiles ? (deps.libraryDir?.() ?? undefined) : undefined;
-      const need: JudgingRules = deps.conversationFiles
-        ? { ...rawNeed, conversationFiles: true, ...(activeDir && { libraryDir: activeDir }) }
-        : rawNeed;
+      const languages = deps.languages?.(rawNeed.folderId);
+      const need: JudgingRules = {
+        ...rawNeed,
+        ...(deps.conversationFiles && { conversationFiles: true }),
+        ...(activeDir && { libraryDir: activeDir }),
+        ...(languages && { languages }),
+      };
       const last = rulesGiven.get(mindId);
       const same =
         last !== undefined &&
         last.folderId === need.folderId &&
         Boolean(last.conversationFiles) === Boolean(need.conversationFiles) &&
         last.libraryDir === need.libraryDir &&
+        last.languages === need.languages &&
         (last.given === need.given || (way === "handed" && !need.given && last.given));
       const covers =
         same &&

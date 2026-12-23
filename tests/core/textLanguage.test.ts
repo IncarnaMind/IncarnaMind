@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { detectLanguage, languageList } from "../../src/core/documents/textLanguage";
+import {
+  detectLanguage,
+  detectLanguages,
+  languageList,
+} from "../../src/core/documents/textLanguage";
 
 describe("The language a Document is written in", () => {
   test("Chinese, Japanese and Korean by their scripts, whatever Latin words they mix in", () => {
@@ -55,12 +59,35 @@ describe("The language a Document is written in", () => {
   });
 
   test("languages are listed most common first, with how many Documents are in each", () => {
-    expect(
-      languageList(["English", "Chinese", "English", null, "English", "Chinese", "French"]),
-    ).toEqual([
-      { language: "English", documents: 3 },
-      { language: "Chinese", documents: 2 },
-      { language: "French", documents: 1 },
-    ]);
+    expect(languageList(["English", "Chinese", "English", "English", "Chinese", "French"])).toEqual(
+      [
+        { language: "English", documents: 3 },
+        { language: "Chinese", documents: 2 },
+        { language: "French", documents: 1 },
+      ],
+    );
+  });
+});
+
+describe("the languages a fair part of a text is in", () => {
+  const EN = "The depots start in March and the setup fee is paid once for all of the vehicles. ";
+  const ZH = "各个车场从三月开始上线，安装费用一次付清，所有车辆都包括在内，司机培训由我们负责。";
+  const FR = "Les dépôts sont prêts pour le mois de mars et les frais sont dans une des factures. ";
+
+  test.each([
+    ["one language", EN.repeat(12), ["English"]],
+    ["a call that changes halfway", EN.repeat(12) + ZH.repeat(12), ["Chinese", "English"]],
+    ["a contract with each paragraph in both", `${EN}\n${ZH}\n`.repeat(10), ["Chinese", "English"]],
+    ["two of the same script", FR.repeat(12) + EN.repeat(12), ["French", "English"]],
+    ["a quotation in another", EN.repeat(24) + ZH, ["English"]],
+    [
+      "English names in a Chinese text",
+      `${ZH}Halden Freight 的 RouteDesk 与 Bank of the West 对接。`.repeat(12),
+      ["Chinese"],
+    ],
+    ["few words among figures", `The rate for 2026 is ${"4.5 ".repeat(300)}`, ["English"]],
+    ["figures alone", "4.5 ".repeat(300), []],
+  ])("%s", (_name, text, languages) => {
+    expect(new Set(detectLanguages(text))).toEqual(new Set(languages));
   });
 });

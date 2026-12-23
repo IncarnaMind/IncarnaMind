@@ -27,7 +27,7 @@ export function createAccessSearch(
   scopeMod: ReturnType<typeof createAccessScope>,
   readStateMod: ReturnType<typeof createReadState>,
 ): Pick<AgentAccess, "search"> & ThisType<AgentAccess> {
-  const { asResult, call, deps, fitWhile, pairingId, t } = base;
+  const { asResult, call, deps, fitWhile, otherLanguages, pairingId, t } = base;
   const { notShared } = callFormatMod;
   const { defaultSearchScope, partialFor, scopeOf, searchScopeOf, unreadLine, unreadOf } = scopeMod;
   const { repeatedOf } = readStateMod;
@@ -123,6 +123,7 @@ export function createAccessSearch(
             ...(allOpenCount !== null && { allOpen: () => reachStillUnchanged() }),
           },
         );
+        otherLanguages.searched(words);
         const terms = keywordTerms(words);
         const cited = input?.cited === true;
         // A Document's Passages come one after another in its result (`searchPage`).

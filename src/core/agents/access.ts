@@ -237,7 +237,6 @@ import {
   type CheckHolds,
   checkRulesCallbacks,
   createCheckRulesTracker,
-  frameHolds,
   type RulesWay,
 } from "./checkRulesPaging";
 import { matchCitationParagraphs } from "./citationAdvice";
@@ -272,7 +271,9 @@ import {
   refusedChangeProblem,
 } from "./noteWriteRefusal";
 import { resolveBuiltOnTold } from "./noteWriteVersion";
+import { createOtherLanguageSearch, languageNames, languagesInFolder } from "./otherLanguageSearch";
 import {
+  frameHolds,
   type JudgingRules,
   OWN_VERDICTS,
   type OwnVerdict,
@@ -335,6 +336,7 @@ import {
   parseWorkedCiteInput,
   type ReportCiteInput,
   resolveReportResultCites,
+  writtenByRun,
 } from "./reportCheckInputs";
 import {
   classifyReportEvidence,
@@ -580,7 +582,12 @@ export function createAgentAccess(
 
   const internalProposeInputs = new WeakMap<AgentProposeInput, ReplyWritingLandControl | null>();
 
+  const otherLanguages = createOtherLanguageSearch(
+    languagesInFolder(deps, (folderIds) => searchScopeOf(deps.admit(pairingId), folderIds)),
+  );
+
   const rulesTracker = createCheckRulesTracker({
+    languages: (folderId) => languageNames(otherLanguages.languages(folderId)),
     bound,
     fits: resultFits,
     withNarrowRules: (rules) => narrowCheck.withNarrowRules(rules, grant),
@@ -651,6 +658,7 @@ export function createAgentAccess(
     markSessionUnknown,
     noteSessionRead,
     opened,
+    otherLanguages,
     ownPending,
     pairingId,
     passageCites,
@@ -6512,7 +6520,16 @@ export function createAgentAccess(
             ? input.rows
             : undefined;
           const changedDocsByN = new Map<number, string[]>();
-          const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
+          const held =
+            share || grant?.kind === "conversation"
+              ? undefined
+              : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
+          // The task's check: this one, or one it came after. A report of an earlier one lands in
+          // it but never carries it on in place of this one, which would end on its verdicts.
+          const checks = held ? [held, ...held.before] : [];
+          const holder = checks.find((each) => each.tasks.has(task));
+          const byNumber = holder?.tasks.get(task);
+          const reported = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
@@ -6545,18 +6562,8 @@ export function createAgentAccess(
               workings.push({ n: each.n, problem: working.problem });
             }
             // The run's report named it too; told here beside the sentence, the agent can cite its quote.
-            if (
-              run &&
-              !run.ok &&
-              run.reason === "number-not-worked-out" &&
-              run.detail &&
-              !classified.suppressRunProblem
-            ) {
-              workings.push({
-                n: each.n,
-                problem: `the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
-              });
-            }
+            const writes = classified.suppressRunProblem ? null : writtenByRun(run);
+            if (writes) workings.push({ n: each.n, problem: writes });
             if (classified.changedDocs.length > 0) {
               changedDocsByN.set(each.n, [...classified.changedDocs]);
               moved.sentence(each.n, [...outcomes, ...resolvedCites.replacedOutcomes]);
@@ -6586,6 +6593,19 @@ export function createAgentAccess(
               },
             ];
           });
+          const drawnPage = share?.tasks.get(task);
+          const judged = conversationFiles
+            ? reported
+            : otherLanguages.searchedResults(
+                share,
+                reported,
+                allDocumentsOfGrant(grant) ? null : mind.folderId,
+                (n) =>
+                  drawnPage ? drawnPage.lines[drawnPage.numbers.indexOf(n)] : byNumber?.get(n),
+                (n, languages) => {
+                  workings.push({ n, problem: t("agents.check.otherLanguage", { languages }) });
+                },
+              );
           if (share) {
             inItsTask(
               share,
@@ -6667,15 +6687,6 @@ export function createAgentAccess(
             each.kind === "changed" && each.documentId ? [each.documentId] : [],
           );
           const reportedReadIds = sessionReads.reported([...reportDocIds, ...changedDocIds]);
-          const held =
-            share || grant?.kind === "conversation"
-              ? undefined
-              : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
-          // The task's check: this one, or one it came after. A report of an earlier one lands in
-          // it but never carries it on in place of this one, which would end on its verdicts.
-          const checks = held ? [held, ...held.before] : [];
-          const holder = checks.find((each) => each.tasks.has(task));
-          const byNumber = holder?.tasks.get(task);
           const givenAt = holder?.givenAt.get(task);
           // A result never replaces one that a check of every sentence again begun after this page
           // was given landed for the same sentence, while that result stands: the User asked for

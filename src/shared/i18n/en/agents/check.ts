@@ -157,6 +157,8 @@ export const messages = {
     "Only a note this agent wrote with create_mind can be checked. It didn’t write this one.",
   "agents.check.nothingLeft":
     "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
+  "agents.check.otherLanguage":
+    "Documents here are also in {languages}, and a search finds only the language it is in: search for this sentence in {languages}, then report it again.",
   "agents.check.offLatestPage":
     "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
   "agents.check.offLatestPage.one":
