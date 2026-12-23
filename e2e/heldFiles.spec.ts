@@ -152,9 +152,7 @@ test("a report another app holds: its export and its next check say so, and work
     );
     await letGo();
     await pointAndClick(window, problem.getByTestId("file-check-try-again"));
-    await expect(card(window).getByTestId("file-health-supported")).toContainText("1", {
-      timeout: 60_000,
-    });
+    await expect(checkButton(window)).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
   } finally {
     await app.close();
   }
@@ -174,17 +172,19 @@ test("a source another app saved and holds: the check names it, and it is read b
     await writeFile(next, `${words.sourceNow}\n`);
     await holdUnread(facts, next);
     await checkAgain(window);
-    const unread = card(window).getByTestId("checks-unread");
+    const unread = card(window).getByTestId("file-unread");
     await expect(unread).toBeVisible({ timeout: 60_000 });
-    await unread.getByTestId("checks-unread-show").click();
+    await unread.getByTestId("file-unread-show").click();
     await expect(unread).toContainText(words.facts);
     await expect(unread).toContainText(translate(language, "unread.reason.changedHeld"));
     await expect(checkButton(window)).not.toHaveAttribute("data-state", "checked");
     await openAll(window);
     await expect(window.getByText(translate(language, "documents.fileShort.held"))).toBeVisible();
+    await expect(window.getByTestId("all-unread")).toBeVisible();
 
     await letGo();
     await expect(window.getByText(translate(language, "documents.fileShort.held"))).toHaveCount(0);
+    await expect(window.getByTestId("all-unread")).toHaveCount(0);
     await expect
       .poll(() =>
         window.evaluate(async (query) => {

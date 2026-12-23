@@ -158,8 +158,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     running !== undefined || asked !== null || writing,
   );
   const everyResult = useEveryCheckResult(doc);
-  const unread = useCheckUnread(editor, doc);
-  const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
+  const { unread, narrowUnread } = useCheckUnread(editor, doc);
   useWatchAddedDocuments(editor, mindId);
   const justChecked = useJustChecked(editor, running !== undefined || backgroundRun);
   const chatReadiness = useAppStore((state) => state.chatReadiness);

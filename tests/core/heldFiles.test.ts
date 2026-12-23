@@ -18,12 +18,13 @@ vi.mock("../../src/renderer/src/core", () => ({
   files: {},
 }));
 
-import type { Core, Document } from "../../src/core";
+import { ALL_SHARED_ID, type Core, type Document } from "../../src/core";
 import { evaluateFileCheck } from "../../src/renderer/src/fileCheck";
+import { unreadAskKey } from "../../src/shared/unreadFiles";
 import { buildAgentShim } from "../helpers/agents";
 import { checkedFilesCore, checkingCore } from "../helpers/checkedFiles";
 import { watchFoldersForReal } from "../helpers/core";
-import { writeSourceFile } from "../helpers/documents";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { docxOf } from "../helpers/office";
 
 const NAMES = {
@@ -49,7 +50,7 @@ beforeAll(async () => {
   await buildAgentShim();
 }, 60_000);
 
-const reportOf = async (core: Core, documentId: string, folderId: string) => {
+const reportOf = async (core: Core, documentId: string, folderId: string | null) => {
   const doc = await core.readCheckDoc({ kind: "file", documentId });
   if (!doc) throw new Error("No check.");
   return evaluateFileCheck(doc, {
@@ -78,6 +79,8 @@ describe.each(Object.entries(NAMES))("%s", (_language, words) => {
   // protects=a source saved again and held is among the files the check couldn't read, so its card doesn't say all is supported, and it is read by itself once let go; fails_when=the check says nothing of it, or its old text stays after the hold ends; no_claim=how long real programs hold a file.
   test("a source saved again and held is said by the check, and read by itself once it is let go", async () => {
     const { core, coast, document, press, source } = await reportOnFacts(words);
+    const askKey = async () => unreadAskKey(await core.listDocuments(), [], null);
+    const before = await askKey();
     expect((await reportOf(core, document.id, coast.id)).state?.kind).toBe("checked");
 
     held.add(source.path);
@@ -92,6 +95,9 @@ describe.each(Object.entries(NAMES))("%s", (_language, words) => {
       expect(state?.kind).toBe("needs-look");
     });
     await vi.waitFor(async () => expect((await now(core, source)).fileBlocked).toBe("held"));
+    // All asks for its list again as the key changes: when the file is held, and when it is read.
+    expect(await askKey()).not.toBe(before);
+    expect(await core.listUnreadFiles(null)).toHaveLength(1);
 
     held.delete(source.path);
     await vi.waitFor(async () => {
@@ -99,6 +105,8 @@ describe.each(Object.entries(NAMES))("%s", (_language, words) => {
       expect(read).toMatchObject({ fileStatus: "available", status: "ready" });
       expect(read.contentHash).not.toBe(source.contentHash);
     });
+    expect(await askKey()).toBe(before);
+    expect(await core.listUnreadFiles(null)).toEqual([]);
     await press({ kind: "file", documentId: document.id }, true);
     expect((await reportOf(core, document.id, coast.id)).unread).toEqual([]);
   });
@@ -190,4 +198,42 @@ test("a source saved while the app was closed, still held as it starts, is said 
   await vi.waitFor(async () =>
     expect((await now(core, source)).contentHash).not.toBe(source.contentHash),
   );
+});
+
+// protects=in a check of all Documents, a result resting on a source saved again and held keeps the button amber, while a held source no result rests on is only named; fails_when=the button is green on a result from older text; no_claim=the button's look.
+test("checked against all Documents, a held source counts where a result rests on it", async () => {
+  const { core, press } = await checkingCore(() => "supported");
+  await core.setAgentsEnabled(true);
+  await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [ALL_SHARED_ID],
+    propose: false,
+  });
+  const files = await createSourceFolder();
+  const [source, other, document] = await addAndProcess(core, [
+    await writeSourceFile(files, "Harbour facts.md", `${NAMES.en.facts}\n`),
+    await writeSourceFile(files, "Lighthouse.md", "The lighthouse was painted white.\n"),
+    await writeSourceFile(files, NAMES.en.report, `${NAMES.en.line}\n`),
+  ]);
+  if (!source || !other || !document) throw new Error("Not all were added.");
+  await press({ kind: "file", documentId: document.id });
+
+  const checkedWhileHeld = async ({ path }: Document) => {
+    held.add(path);
+    await writeFile(path, `${NAMES.en.factsNow} ${path.length}\n`);
+    return vi.waitFor(async () => {
+      await press({ kind: "file", documentId: document.id }, true);
+      const { state, unread } = await reportOf(core, document.id, null);
+      expect(unread.map(({ reason }) => reason)).toEqual(["changed-held"]);
+      return state;
+    });
+  };
+  expect(await checkedWhileHeld(other)).toMatchObject({ kind: "checked", unread: 1 });
+  held.delete(other.path);
+  await vi.waitFor(async () =>
+    expect((await now(core, other)).contentHash).not.toBe(other.contentHash),
+  );
+  expect(await checkedWhileHeld(source)).toMatchObject({ kind: "needs-look", unread: 1 });
+  held.delete(source.path);
 });
