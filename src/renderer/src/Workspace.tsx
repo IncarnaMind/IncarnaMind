@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ensureModelCatalog } from "../../core/providers/catalog";
-import { isViewerBesideNote } from "../../shared/sidebarFold";
+import { isSourceBeside } from "../../shared/sidebarFold";
 import { useCalendars } from "./calendars";
 import { loadCallHelpOffer } from "./callHelpOffer";
 import { useComingUp } from "./comingUp";
@@ -196,11 +196,11 @@ export function Workspace() {
   const sidebarWidth = layout?.sidebarWidth ?? device?.sidebarWidth;
   const sidebarHidden = layout?.sidebarHidden ?? device?.sidebarHidden ?? false;
   const trail = useCardWidth((state) => state.trail);
-  const optimisticViewerBesideNote = useAppStore((state) => state.optimisticViewerBesideNote);
-  const viewerBesideNote = useMemo(() => {
+  const optimisticSourceBeside = useAppStore((state) => state.optimisticSourceBeside);
+  const sourceBeside = useMemo(() => {
     if (!layout || mergedWhenFolded(windowWidth, layout.groups.length, trail)) return false;
-    return optimisticViewerBesideNote ?? isViewerBesideNote(layout, false);
-  }, [windowWidth, trail, layout, optimisticViewerBesideNote]);
+    return optimisticSourceBeside ?? isSourceBeside(layout, false);
+  }, [windowWidth, trail, layout, optimisticSourceBeside]);
   useWindowTitle();
   useKeymap();
   useMeetingHelpInWindow();
@@ -210,7 +210,7 @@ export function Workspace() {
   useRememberSidebarWidth(sidebarWidth);
   const workbench = useRef<HTMLDivElement>(null);
   const beforeSlide = useSidebarSlide(workbench);
-  const sidebar = useSidebarControl(sidebarHidden, viewerBesideNote, beforeSlide);
+  const sidebar = useSidebarControl(sidebarHidden, sourceBeside, beforeSlide);
   useExportMenu();
   useExamplesMenu();
   const peek = useSidebarPeek(sidebar.hidden, beforeSlide);

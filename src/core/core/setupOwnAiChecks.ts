@@ -132,6 +132,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
       content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
     ...ownCheckCoreFeedback(events, checks, hosted.checkReach),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
+    mostPrograms: adapters.checkProgramsAtOnce,
     onReachChange: hosted.onReachChange,
     started: (event) => {
       activeOwnChecks.add(event.mindId);
@@ -165,10 +166,9 @@ export function setupOwnAiChecks(ctx: Stage33) {
     const readiness = await chat.readiness(undefined, "checks");
     return !readiness.ready && readiness.reason === "no-provider";
   };
-  const document = (documentId: string) => documents.get(documentId);
   const checkItems = createCheckItems({
     fileChecks,
-    document,
+    document: (documentId) => documents.get(documentId),
     readAgain: ctx.checkedFileNow.readAgain,
     makeCheck: (input) => checks.makeCheck(input),
     keepResults,

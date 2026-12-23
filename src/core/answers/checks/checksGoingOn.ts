@@ -90,11 +90,10 @@ export function createChecksGoingOn(
 
     appRunOf: (targetId: string): string | undefined => inApp.get(targetId)?.requestId,
 
-    /** The targets the app or a conversation checks now. */
-    targets: (): string[] => [
+    /** The targets IncarnaMind's own model checks now. */
+    targetsOnApp: (): string[] => [
       ...inApp.keys(),
       ...options.runningBuiltIn().map((run) => run.mindId),
-      ...(options.inConversation()?.runningWhole() ?? []).map((run) => run.mindId),
     ],
   };
 }

@@ -22,7 +22,7 @@ const shape = (text: string) => text.replace(NUMBER, "#").trim();
 const numbers = (text: string) => text.match(NUMBER)?.join(" ") ?? "";
 
 /** Supported where a given Passage says the line, contradicted where one gives another number. */
-const reading =
+export const reading =
   (asked: string[], before?: () => unknown) => async (agent: Agent, request: RunRequest) => {
     await before?.();
     const mindId = mindIdOf(request);

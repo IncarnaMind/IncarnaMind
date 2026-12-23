@@ -187,6 +187,7 @@ const stripsNow = (window: Page) =>
         titleWhole: title ? title.clientWidth > 0 && title.scrollWidth <= title.clientWidth : false,
         close: box(tab?.parentElement?.querySelector('[data-testid="tab-close"]')),
         plus: box(strip.querySelector('[data-testid="new-tab"]')),
+        plusShown: drawn(strip.querySelector('[data-testid="new-tab"]')),
         exportShown: drawn(strip.querySelector('[data-testid="export-mind"]')),
         versionShown: drawn(strip.querySelector('[data-testid="version-chip"]')),
         compact: strip.hasAttribute("data-check-compact"),
@@ -613,7 +614,13 @@ for (const language of ["en", "zh-CN"] as const) {
                 strip.controls.left - 0.5,
               );
           }
-          expect(strip.close?.right ?? 0, about).toBeLessThanOrEqual((strip.plus?.left ?? 0) + 0.5);
+          if (strip.plusShown) {
+            expect(strip.close?.right ?? 0, about).toBeLessThanOrEqual(
+              (strip.plus?.left ?? 0) + 0.5,
+            );
+            // Its room goes to the Check before the Check is cut (#5058).
+            expect(strip.checkCut, about).toBe(false);
+          } else expect(strip.compact, about).toBe(true);
         }
       };
       // Three groups merge rather than squeeze: with Windows' window buttons over the last one's

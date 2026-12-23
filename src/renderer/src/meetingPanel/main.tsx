@@ -14,6 +14,7 @@ import { useMeetings } from "../meetings";
 import { installMotion, setMotionPreference } from "../motion";
 import { useAppStore } from "../store";
 import "../styles.css";
+import "../forcedColors.css";
 import { MeetingPanel } from "./MeetingPanel";
 import "./meetingPanel.css";
 

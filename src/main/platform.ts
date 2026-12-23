@@ -26,6 +26,7 @@ import {
   type UsageDataSender,
 } from "../core";
 import type { SystemCalendar } from "../core/adapters";
+import { checkProgramsAtOnce } from "../core/agents/checkPlaces";
 import type {
   ClaudeCodeAdapterInstallResult,
   ClaudeCodeAuthCheck,
@@ -325,6 +326,9 @@ const fakeScans = fakeRecognizer ? (process.env.INCARNAMIND_TEST_SCANS ?? null) 
 const testScansAtOnce = fakeRecognizer
   ? Number(process.env.INCARNAMIND_TEST_SCANS_AT_ONCE ?? 0)
   : 0;
+/** In a test build, how many programs all checks run at once (#5048), whatever the computer. */
+const testCheckPrograms =
+  import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_CHECK_PROGRAMS ?? 0) : 0;
 /**
  * With the fake models, the search model's (and the speech model's) files at a stand-in and
  * IncarnaMind's copies at others (#1578), as JSON, so a smoke test can fail a download at every source.
@@ -1336,6 +1340,8 @@ export async function createElectronAdapters(
     }),
     scansAtOnce:
       testScansAtOnce > 0 ? testScansAtOnce : scansAtOnce(availableParallelism(), totalmem()),
+    checkProgramsAtOnce:
+      testCheckPrograms > 0 ? testCheckPrograms : checkProgramsAtOnce(totalmem()),
     cores: availableParallelism(),
     onBattery: () => powerMonitor.isOnBatteryPower() === true,
     // The fake models have no files to download.

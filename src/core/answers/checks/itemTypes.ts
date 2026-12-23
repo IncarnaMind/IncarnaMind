@@ -133,6 +133,15 @@ export interface CheckGoingOn {
   isStopping?(): boolean;
 }
 
+/** How far a run in progress is, over all it was given. */
+export interface RunProgress {
+  done: number;
+  total: number;
+}
+
+/** The checks that run now, by target, with how far each says it is. */
+export type RunningChecks = ReadonlyMap<string, RunProgress | undefined>;
+
 /** The Check in a Note's conversation, where no program of the User's runs a background Check. */
 export interface ConversationChecks {
   /** After the background Check's answer `before`; null when that answer stands. */
@@ -144,7 +153,7 @@ export interface ConversationChecks {
     allDocuments?: boolean,
   ): Promise<OwnAiCheckStart | null>;
   stopWhole(mindId: string): void;
-  runningWhole(): readonly { mindId: string }[];
+  runningWhole(): readonly { mindId: string; progress?: RunProgress }[];
   /** The Note's check that starts, waits its turn or runs there. */
   wholeInProgress(mindId: string): CheckGoingOn | undefined;
   /** The installed programs that can check the Note this way. */
