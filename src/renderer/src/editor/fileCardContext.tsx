@@ -2,6 +2,7 @@ import { createContext } from "react";
 import type { ClaimChange } from "../../../core/api";
 import { readClaimChange } from "../../../shared/claimChange";
 import type { Translate } from "../../../shared/locations";
+import type { CheckedLine } from "../viewer/openedForLine";
 import type { CardAction } from "./cardActions";
 import { changeStands } from "./changePlacement";
 import type { ShownClaim } from "./claimChecks";
@@ -14,8 +15,8 @@ export interface FileCard {
   beside(checkId: string): { next(): void; previous(): void } | null;
   /** The file in the app it is changed in; null where it can't be opened. */
   openIn: { label: string; run(): void } | null;
-  /** A Document is opened at what the result on this sentence says of it. */
-  opened(checkId: string, sourceId: string, quote: string | null): void;
+  /** The sentence, for a source opened from its card; null when nothing of it can be put right. */
+  lineOf(checkId: string): CheckedLine | null;
   /** The Folder a Document is kept inside; null when the card may show what it says. */
   keptInside(documentId: string | null): string | null;
 }

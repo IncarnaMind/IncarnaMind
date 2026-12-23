@@ -14,7 +14,7 @@ import { useAppStore } from "../store";
 import { useWalls } from "../turnWall";
 import { keptInsideName } from "../walls";
 import { useCanOpenExternally } from "./openExternally";
-import { sourceOpenedFor } from "./openedForLine";
+import { checkedLine } from "./openedForLine";
 import { useVersionContentHash } from "./useDocumentFile";
 
 interface AskedPlace {
@@ -82,16 +82,14 @@ export function useFileCard(
             }
           : null;
       },
-      opened(checkId, sourceId, quote) {
+      lineOf(checkId) {
         const mark = marks.find((each) => each.checkId === checkId);
         // An old version's lines never change.
-        if (oldVersion || !mark || mark.text === undefined || !needsLook(mark)) return;
-        sourceOpenedFor(
-          sourceId,
-          document.id,
-          { text: mark.text, ...(mark.row && { row: mark.row }) },
-          quote,
-        );
+        if (oldVersion || !mark || mark.text === undefined || !needsLook(mark)) return null;
+        return checkedLine(document.id, {
+          text: mark.text,
+          ...(mark.row && { row: mark.row }),
+        });
       },
       openIn:
         document.kind === "xlsx" && !oldVersion && opens

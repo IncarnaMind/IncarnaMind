@@ -4,6 +4,7 @@ import { currentTabOf } from "../layoutSlice";
 import type { ObjectKind, ObjectRef } from "../objects";
 import { useAppStore } from "../store";
 import { findTab } from "../tabs";
+import { useHandVersions, wroteByHand } from "../viewer/slides/handVersions";
 import type { CommandContext } from "./registry";
 
 type VersionShown = NonNullable<Parameters<CoreApi["saveHandedFileCopy"]>[0]["version"]>;
@@ -37,7 +38,12 @@ export function versionShownOf(
   }
   const place = findTab(useAppStore.getState().layout, ctx.tabId)?.place;
   const cited = place?.currentVersion === true ? null : (place?.citation?.contentHash ?? null);
-  return cited === null || cited === document.contentHash ? null : { contentHash: cited };
+  return cited === null ||
+    cited === document.contentHash ||
+    // Edited by hand in this tab, it shows what was written, not the version cited (#149).
+    wroteByHand(useHandVersions.getState(), document.id, cited, document.contentHash)
+    ? null
+    : { contentHash: cited };
 }
 
 /** Only while every target is a Document that passes `test`. */

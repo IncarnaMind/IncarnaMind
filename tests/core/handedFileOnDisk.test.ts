@@ -42,6 +42,7 @@ const CHANGED = plainDeck([
   { lines: [NORTH, NEW_LINE] },
   { lines: [OFFICE, NEVER_CLOSES] },
 ]);
+const DECK_AGAIN = plainDeck([{ title: "Harbour review" }, { lines: [NORTH, OFFICE] }]);
 const PLANS_NOW: Record<string, Plan> = {
   ...PLANS,
   [NEW_LINE]: { ...PLANS[NORTH] },
@@ -262,7 +263,9 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
   test("a press of Check reads the file first", async () => {
     const { core, path, documentId } = await handed();
     await writeFile(path, CHANGED);
-    const { client } = await checkFile(core, documentId);
+    const { start, client } = await checkFile(core, documentId);
+    // The window shows the version before until it hears of this one.
+    expect(start).toMatchObject({ contentHash: hashBytes(CHANGED) });
     const lines = client ? markedSentences(client.blocks).map(({ check }) => check.text) : [];
     expect(lines).toContain(NEW_LINE);
     expect(lines).not.toContain(SOUTH);
@@ -285,6 +288,28 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
     expect(await hashNow()).toBe(hashBytes(CHANGED));
     const next = (await core.readCheckDoc({ kind: "file", documentId }))?.targetId ?? "";
     expect(next).not.toBe(mindId);
+  }, 60_000);
+
+  // protects=#5002: an ask that names the file, not its check, is of the file as it is now; fails_when=the User saves in PowerPoint, asks from the file or its slide, and the AI is pointed at the version before
+  test("an ask that names the file reads it first", async () => {
+    const { core, path, documentId, hashNow, writer } = await handed();
+    const to = { pairingId: writer.pairing.id, mindId: null };
+    await writeFile(path, CHANGED);
+    await core.askAgent({
+      ...to,
+      ask: { kind: "question", text: "" },
+      onScreen: [documentId],
+    });
+    expect(await hashNow()).toBe(hashBytes(CHANGED));
+    await writeFile(path, DECK_AGAIN);
+    const onSlide = () =>
+      core.askAgent({
+        ...to,
+        ask: { kind: "deck-edit", documentId, slide: 2, instruction: "Shorten it" },
+      });
+    await expect(onSlide()).rejects.toThrow(translate("en", "error.handedFile.changed"));
+    expect(await hashNow()).toBe(hashBytes(DECK_AGAIN));
+    expect(await onSlide()).toMatchObject({ kind: "copy" });
   }, 60_000);
 
   // protects=#5002: the User's own save of an agent's file is still that agent's item, for one given only what is in no Folder too; fails_when=the agent can't be asked about or check the version read from the disk, or is told to leave the file alone
