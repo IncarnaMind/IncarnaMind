@@ -151,7 +151,7 @@ describe("Paths of the other kind of computer", { timeout: 60_000 }, () => {
   });
 });
 
-describe("Add folder… on a Linked folder that moved", { timeout: 60_000 }, () => {
+describe("Link a folder… on a Linked folder that moved", { timeout: 60_000 }, () => {
   // protects=the link dialog can say which Linked folder a folder is, when that one can't be reached (#5078); fails_when=a folder with only a few of its files, or a copy of one still there, is taken for it.
   test("is told from other folders by the files in it", async () => {
     const dataDir = await createTempDataFolder();
