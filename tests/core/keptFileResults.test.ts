@@ -36,12 +36,15 @@ const figureOf = (text: string) => /\d[\d,]*/u.exec(text)?.[0];
 
 let core: Core;
 let folder: string;
-/** The lines the User's AI was asked about in the last check. */
-let asked: string[];
 let targetId = "";
 let dataDir: string;
 /** What the User's AI says of a line, where it isn't what the survey says. */
 let verdictOf: (text: string) => "supported" | "contradicted" | undefined;
+type RowsSaid = Record<string, unknown>;
+/** What it says each row of words applies to, in the check's report of that number, from 0. */
+let rowsSaid: RowsSaid | ((report: number) => RowsSaid) | undefined;
+/** The lines each of its reports was about, in the last check. */
+let parts: string[][];
 
 const ownAi: OwnAiRunner = {
   installed: async () => true,
@@ -52,12 +55,11 @@ const ownAi: OwnAiRunner = {
     request.started?.();
     const agent = await connectLegacyAgent(request.server);
     try {
-      const given = structured<{ task: string; sentences?: { n: number; text: string }[] }>(
+      type Given = { task: string; sentences?: { n: number; text: string }[] };
+      let given = structured<Given>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: targetId } }),
       );
-      const sentences = given.sentences ?? [];
-      asked.push(...sentences.map(({ text }) => text));
-      if (sentences.length === 0) return { kind: "finished", reply: "Done." };
+      if (!given.sentences?.length) return { kind: "finished", reply: "Done." };
       const { passages } = structured<{ passages: { passageId: string }[] }>(
         await agent.callTool({ name: "search", arguments: { query: SOURCE } }),
       );
@@ -68,22 +70,35 @@ const ownAi: OwnAiRunner = {
         }),
       );
       const cite = citations.find((each) => each.cite !== null)?.cite;
-      await agent.callTool({
-        name: "report_check",
-        arguments: {
-          mindId: targetId,
-          task: given.task,
-          results: sentences.map(({ n, text }) => {
-            const said = verdictOf(text);
-            if (said === "supported") return { n, verdict: said, cites: [cite] };
-            const figure = said ? undefined : figureOf(text);
-            if (!said && !figure) return { n, verdict: "nothing to check" };
-            if (figure && SOURCE.includes(figure))
-              return { n, verdict: "supported", cites: [cite] };
-            return { n, verdict: "contradicted", cites: [cite], explanation: "It says otherwise." };
+      while (given.sentences?.length) {
+        const { task, sentences } = given;
+        const rows = typeof rowsSaid === "function" ? rowsSaid(parts.length) : rowsSaid;
+        parts.push(sentences.map(({ text }) => text));
+        given = structured<Given>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: targetId,
+              task,
+              ...(rows && { rows }),
+              results: sentences.map(({ n, text }) => {
+                const said = verdictOf(text);
+                if (said === "supported") return { n, verdict: said, cites: [cite] };
+                const figure = said ? undefined : figureOf(text);
+                if (!said && !figure) return { n, verdict: "nothing to check" };
+                if (figure && SOURCE.includes(figure))
+                  return { n, verdict: "supported", cites: [cite] };
+                return {
+                  n,
+                  verdict: "contradicted",
+                  cites: [cite],
+                  explanation: "It says otherwise.",
+                };
+              }),
+            },
           }),
-        },
-      });
+        );
+      }
       return { kind: "finished", reply: "Done." };
     } finally {
       await agent.close();
@@ -149,7 +164,7 @@ function storedChecks(): { version: string; bytes: number }[] {
 }
 
 async function check(name: string, again = false): Promise<string[]> {
-  asked = [];
+  parts = [];
   const { id: documentId } = await fileNamed(name);
   const ended = new Promise<void>((resolve) => {
     const off = core.on("agents.ownCheck", () => {
@@ -161,7 +176,7 @@ async function check(name: string, again = false): Promise<string[]> {
   if (started.kind !== "own-ai") throw new Error(`Not checked: ${JSON.stringify(started)}`);
   targetId = started.targetId;
   await ended;
-  return [...new Set(asked)];
+  return [...new Set(parts.flat())];
 }
 
 async function begin(name: string, contents: Buffer): Promise<void> {
@@ -190,6 +205,7 @@ describe("results a checked file keeps (#4972)", () => {
 
   beforeEach(async () => {
     verdictOf = () => undefined;
+    rowsSaid = undefined;
     ({ core, dataDir } = await startAgentsCore(
       checkingModel({}),
       { ownAi },
@@ -372,6 +388,120 @@ describe("results a checked file keeps (#4972)", () => {
     },
     60_000,
   );
+
+  const EAST = "Kestrel leaves from the east pier.";
+  const TWICE = "Heron is counted both ways.";
+  const ONCE = "Heron is counted one way.";
+  const noted = (east: string, heron: string, last?: string): Buffer =>
+    sections([
+      east,
+      ["Kestrel", 100],
+      heron,
+      ["Heron", 200],
+      ["Dunlin", 999],
+      ...(last ? [last] : []),
+    ]);
+
+  // protects=#5002: one sentence changed on a sheet asks again about the figures its check said it applies to, and no others, version after version; fails_when=the whole sheet is asked about again, or a figure keeps a result read by words that changed or that no answer was given for
+  test.each<{ what: string; said?: Record<string, unknown>; kept: string[]; asked: string[] }>([
+    {
+      what: "said to apply to one row",
+      said: { "Plan!2": ["Plan!3"], "Plan!4": ["Plan!5"] },
+      kept: ["100", "999"],
+      asked: ["Plan", ONCE, "200"],
+    },
+    {
+      what: "said to apply to its whole sheet",
+      said: { "Plan!2": ["Plan!3"], "Plan!4": "all" },
+      kept: [],
+      asked: ["Plan", EAST, "100", ONCE, "200", "999"],
+    },
+    {
+      what: "that no answer was given for",
+      said: { "Plan!2": ["Plan!3"] },
+      kept: [],
+      asked: ["Plan", EAST, "100", ONCE, "200", "999"],
+    },
+  ])(
+    "a workbook: a sentence changed, $what",
+    async ({ said, kept, asked }) => {
+      rowsSaid = said;
+      await begin("Plan.xlsx", noted(EAST, TWICE));
+      await save("Plan.xlsx", noted(EAST, ONCE));
+      expect(wordsOf(await resultsOf("Plan.xlsx"))).toEqual(kept);
+      expect(await check("Plan.xlsx")).toEqual(asked);
+    },
+    60_000,
+  );
+
+  const WIDE = "All figures on this sheet are in thousands.";
+  const NARROW = { "Plan!2": ["Plan!3"], "Plan!4": ["Plan!5"] };
+
+  // protects=#5002: a sentence whose new words apply to more figures than its old ones has those figures read again with it, in the same press; fails_when=a figure keeps a result read without a sentence the AI has just said applies to it, or one the new words don't reach is asked about
+  test.each<{ what: string; said: RowsSaid; more: string[] }>([
+    {
+      what: "to the whole sheet",
+      said: { ...NARROW, "Plan!4": "all" },
+      more: [EAST, "100", "999"],
+    },
+    { what: "to one row more", said: { ...NARROW, "Plan!4": ["Plan!5", "Plan!6"] }, more: ["999"] },
+    {
+      what: "to nobody knows which, no answer given",
+      said: { "Plan!2": ["Plan!3"] },
+      more: [EAST, "100", "999"],
+    },
+    {
+      what: "to nobody knows which, the answer unreadable",
+      said: { ...NARROW, "Plan!4": ["Heron"] },
+      more: [EAST, "100", "999"],
+    },
+    { what: "to the same row", said: NARROW, more: [] },
+  ])(
+    "a workbook: a sentence's new words apply $what",
+    async ({ said, more }) => {
+      rowsSaid = NARROW;
+      await begin("Plan.xlsx", noted(EAST, TWICE));
+      await save("Plan.xlsx", noted(EAST, WIDE));
+      expect(wordsOf(await resultsOf("Plan.xlsx"))).toEqual(["100", "999"]);
+      rowsSaid = said;
+      await check("Plan.xlsx");
+      expect(parts).toEqual([["Plan", WIDE, "200"], ...(more.length > 0 ? [more] : [])]);
+      expect(await check("Plan.xlsx")).toEqual([]);
+      expect(wordsOf(await resultsOf("Plan.xlsx"))).toEqual(["100", "200", "999"]);
+    },
+    60_000,
+  );
+
+  // protects=#5002: a check in several parts goes by every answer about a sentence that changed, and by none about one that didn't; fails_when=another answer about an unchanged sentence asks figures again, a later part's answer about the changed one is passed over, or the check never ends
+  test("a workbook: a later part of the check answers otherwise", async () => {
+    const more = Array.from({ length: 60 }, (_, at): [string, number] => [
+      `Ferry ${at}`,
+      4000 + at,
+    ]);
+    const long = (heron: string) =>
+      sections([EAST, ["Kestrel", 100], heron, ["Heron", 200], ["Dunlin", 999], ...more]);
+    rowsSaid = NARROW;
+    await begin("Plan.xlsx", noted(EAST, TWICE));
+    await save("Plan.xlsx", long(WIDE));
+    rowsSaid = (report) => (report === 0 ? NARROW : { "Plan!2": "all", "Plan!4": "all" });
+    await check("Plan.xlsx");
+    expect(parts.length).toBeGreaterThan(2);
+    const counts = Map.groupBy(parts.flat(), (text) => text);
+    expect([...counts.values()].every(({ length }) => length === 1)).toBe(true);
+    expect(parts.flat()).toEqual(expect.arrayContaining(["100", "200", "999"]));
+    expect(await check("Plan.xlsx")).toEqual([]);
+  }, 60_000);
+
+  // protects=#5002: a result kept by the rows it was read by still knows them in the version after; fails_when=the second edited sentence asks about the whole sheet, or a row of words put in is taken to say nothing of the figures
+  test("a workbook: a sentence changed in each of two versions, then one added", async () => {
+    rowsSaid = { "Plan!2": ["Plan!3"], "Plan!4": ["Plan!5"] };
+    await begin("Plan.xlsx", noted(EAST, TWICE));
+    await save("Plan.xlsx", noted(EAST, ONCE));
+    await save("Plan.xlsx", noted("Kestrel leaves from the west pier.", ONCE));
+    expect(wordsOf(await resultsOf("Plan.xlsx"))).toEqual(["999"]);
+    await save("Plan.xlsx", noted("Kestrel leaves from the west pier.", ONCE, "In thousands."));
+    expect(await resultsOf("Plan.xlsx")).toEqual([]);
+  }, 60_000);
 
   const trips: PlainSlide = {
     title: "Trips",

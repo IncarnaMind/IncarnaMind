@@ -436,6 +436,7 @@ test("Export options remembers the format and its options; Export and ⇧⌘E us
   await expect(exportMenu.getByRole("menuitem")).toHaveText([
     /^Word \(\.docx\)(⇧⌘E|Ctrl\+Shift\+E)$/,
     "1 sentence not checked yet · Check first",
+    "Word, clean copyNo comments, tracked edits or AI marks",
     "PDF",
     "More formats",
     /^Citation style/,
@@ -523,6 +524,7 @@ test("Export options remembers the format and its options; Export and ⇧⌘E us
     /^PDF(⇧⌘E|Ctrl\+Shift\+E)$/,
     "Word（.docx）",
     "1 句未核对 · 先核对",
+    "Word 清稿不含批注、修订和 AI 标记",
     "更多格式",
     /^引用格式/,
     "导出选项…",

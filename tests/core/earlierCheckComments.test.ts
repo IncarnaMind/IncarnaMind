@@ -11,6 +11,7 @@ import { exportLabels } from "../../src/core/exports/labels";
 import { LANGUAGES, type Language } from "../../src/core/language";
 import type { FailedSentence, Footnote } from "../../src/core/mindText";
 import { isEarlierCheckComment } from "../../src/shared/checkComments";
+import { EARLIER_COMMENT_WORDS } from "../../src/shared/earlierCommentWords";
 import { translate } from "../../src/shared/i18n";
 import { unreadInWord } from "../../src/shared/unreadWords";
 import { buildAgentShim } from "../helpers/agents";
@@ -61,9 +62,17 @@ const SENTENCES: readonly FailedSentence[] = [
   { ...UNSUPPORTED, citations: { count: 1, ...PARTS } },
   { ...UNSUPPORTED, unconfirmed: true, reason: "The dates differ." },
   { ...UNSUPPORTED, named: { word: "overstated", why: null } },
-  { ...UNSUPPORTED, named: { word: "partly-supported", why: null }, quoted: PASSAGE },
+  {
+    ...UNSUPPORTED,
+    named: {
+      word: "partly-supported",
+      why: { reason: null, covered: "the amount", uncovered: "the date" },
+    },
+    quoted: PASSAGE,
+  },
   { id: "s", check: "own-workings" },
   { id: "s", check: "needs-recheck", why: "edited" },
+  { id: "s", check: "needs-recheck", why: "library" },
   { id: "s", check: "needs-recheck", why: "scope" },
   { id: "s", check: "cited-case-unchecked", unsupported: true },
   {
@@ -120,6 +129,32 @@ describe("Whether a file's comment is from an earlier check", () => {
     for (const text of everyComment(language)) {
       expect([text, isEarlierCheckComment(said(text))]).toEqual([text, true]);
     }
+  });
+
+  // protects=whoever gets the file reads no "your Documents", "your Citation" or "I", which mean the sender (#5017); fails_when=a check comment speaks to the User who made the file
+  test.each(LANGUAGES)("no comment speaks to the User who made the file (%s)", (language) => {
+    for (const text of everyComment(language)) expect(text).not.toMatch(/\b(?:your?|I)\b|你/iu);
+  });
+
+  // protects=files saved before the comments were reworded still have their check comments taken out (#5017); fails_when=an old wording is read as a person's comment
+  test("each comment an earlier version wrote is still one", () => {
+    const words: Record<string, string> = {
+      scope: "All Documents",
+      count: "2",
+      quote: PASSAGE.quote,
+      source: PASSAGE.source,
+      shown: "9%",
+      stated: "at least 12%",
+      ...PARTS,
+    };
+    for (const template of Object.values(EARLIER_COMMENT_WORDS).flat()) {
+      const text = template.replace(/\{(\w+)\}/gu, (_, name: string) => words[name] ?? "");
+      expect([text, isEarlierCheckComment(said(text))]).toEqual([text, true]);
+    }
+    const placed =
+      "Unsupported by your Documents (“Revenue was 5.2 million.”, Q2 report.docx, p. 4)";
+    expect(isEarlierCheckComment(said(placed))).toBe(true);
+    expect(isEarlierCheckComment(said("I didn’t find this in “Acme”."))).toBe(false);
   });
 
   test("a person's words, an answered or resolved one, and one made in the Note aren't", () => {

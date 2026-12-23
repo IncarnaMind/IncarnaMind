@@ -1,6 +1,7 @@
 import type { MindComment } from "../core/api";
 import { LANGUAGES, type Language } from "../core/language";
 import { SENTENCE_RESULT_LABELS } from "./claimChecks";
+import { EARLIER_COMMENT_WORDS } from "./earlierCommentWords";
 import { HEAD_WORDS } from "./headWords";
 import { type MessageKey, translate } from "./i18n";
 import { messages as commentWords } from "./i18n/en/export/comment";
@@ -11,6 +12,7 @@ export const INCARNAMIND = "IncarnaMind";
 /** Parts of a check's comment, and the note on AI text, which is no result of a check. */
 const NOT_A_RESULT: ReadonlySet<string> = new Set<keyof typeof commentWords>([
   "export.comment.aiText",
+  "export.comment.sentence.documentsCover",
   "export.comment.sentence.inNote",
   "export.comment.sentence.placed",
   "export.comment.sentence.quoted",
@@ -63,9 +65,11 @@ function saysResult(text: string, language: Language): boolean {
   const result = filledIn(lines[0] ?? "", said("export.comment.sentence.inNote"))
     ? lines.slice(1).join("\n")
     : text;
-  if ([...RESULTS, ...Object.values(HEAD_WORDS)].some((key) => filledIn(result, said(key)))) {
-    return true;
-  }
+  const worded = [
+    ...[...RESULTS, ...Object.values(HEAD_WORDS)].map(said),
+    ...EARLIER_COMMENT_WORDS[language],
+  ];
+  if (worded.some((template) => filledIn(result, template))) return true;
   const [cite = ""] = result.split("\n");
   return RECORD_CITE_RESULTS.some((key) => {
     const end = translate(language, "export.comment.recordCite.result", {

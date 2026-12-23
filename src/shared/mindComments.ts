@@ -63,6 +63,9 @@ export function mindCommentsOf(doc: Y.Doc): MindComment[] {
 /** The User's own comments and replies among the comments a file couldn't keep (#328). */
 export const lostMine = (lost: readonly MindComment[]): number =>
   lost.reduce(
-    (count, root) => count + [root, ...root.replies].filter((each) => each.author === null).length,
+    (count, root) =>
+      count +
+      [root, ...root.replies].filter((each) => each.author === null && each.word === undefined)
+        .length,
     0,
   );

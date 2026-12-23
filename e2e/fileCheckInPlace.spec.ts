@@ -10,6 +10,8 @@ import type { CoreBridge } from "../src/core/api";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import {
   FINE,
+  FULL_CELLS,
+  fullWorkbook,
   GROUPED,
   markedDeck,
   markedWorkbook,
@@ -166,6 +168,63 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, cells.first());
       await expectCardAt(window, open);
       await screenshot(window, `sheet-${language}-900`);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // protects=a cell its text fills shows its result's sign too, whole and on the cell's corner, in a frozen pane as well, and the sheet keeps its sizes (#5002); fails_when=a full cell has a wash and no sign, a header or a neighbour is drawn over the sign, the sign stands on the figure, or a marked row or column grows
+  test(`a full cell shows its sign (${language})`, async () => {
+    const { app, window } = await checked("Fares.xlsx", fullWorkbook(), language, [
+      ...Object.entries(FULL_CELLS).flatMap(([verdict, matches]) =>
+        matches.map((match) => ({
+          match,
+          verdict,
+          explanation: "The log says otherwise.",
+          ...(verdict === "contradicted" && { sourceQuote: FINE }),
+        })),
+      ),
+      { match: "", verdict: "nothing to check" },
+    ]);
+    try {
+      const signs = window.locator("td .viewer-cell-check[data-corner]");
+      await expect(signs).toHaveCount(8);
+      await expect(window.locator('td[data-check="look"] .viewer-cell-check')).toBeHidden();
+      const seen = await signs.evaluateAll((all) =>
+        all
+          .filter((sign) => sign.checkVisibility())
+          .map((sign) => {
+            const td = sign.closest("td") as HTMLElement;
+            const [box, cell] = [sign.getBoundingClientRect(), td.getBoundingClientRect()];
+            const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+            (sign as HTMLElement).style.pointerEvents = "auto";
+            const covered = [-4, 4].some((by) =>
+              [document.elementFromPoint(x + by, y), document.elementFromPoint(x, y + by)].some(
+                (over) => !sign.contains(over),
+              ),
+            );
+            (sign as HTMLElement).style.pointerEvents = "";
+            const off = Math.hypot(
+              Math.min(Math.abs(x - cell.left), Math.abs(x - cell.right)),
+              Math.min(Math.abs(y - cell.top), Math.abs(y - cell.bottom)),
+            );
+            return { ref: td.dataset.ref, covered, onCorner: off < 1.5 };
+          }),
+      );
+      expect(seen).toEqual(
+        ["B1", "A2", "D2", "B3", "C4", "E6", "D7"].map((ref) => ({
+          ref,
+          covered: false,
+          onCorner: true,
+        })),
+      );
+      const sizeOf = async (ref: string) => {
+        const { width, height } = await boxOf(window.locator(`td[data-ref="${ref}"]`));
+        return { width, height };
+      };
+      expect(await sizeOf("B3")).toEqual(await sizeOf("B5"));
+      expect(await sizeOf("D7")).toEqual(await sizeOf("D5"));
+      await screenshot(window, `sheet-${language}-full`);
     } finally {
       await app.close();
     }

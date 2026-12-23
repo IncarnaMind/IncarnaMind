@@ -148,6 +148,7 @@ export function fixedAmong(before: readonly FileLine[], after: readonly FileLine
       // Its words may stand elsewhere now: moved, or made part of another line.
       else if (
         allTaken &&
+        !(line.line.cell && mayBeRenamed(line.line.cell.sheet)) &&
         !written.some((each) => 2 * sharesOf(line.words, each.words) >= line.words.size)
       )
         removed++;

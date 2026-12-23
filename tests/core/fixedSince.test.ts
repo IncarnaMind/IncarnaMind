@@ -118,5 +118,12 @@ describe("a file's lines that needed a look, in its next checked version (#5002)
     // One of two rows of one name is gone.
     const twice = [look("60", at("Berths")), look("60", at("Berths")), ok("100", at("Boats"))];
     expect(fixedAmong(twice, twice.slice(1))).toEqual({ fixed: 0, removed: 1 });
+    // Only the names changed: "Berths" is "Crew" now, and "Ferries", twice, is "Berths".
+    expect(
+      fixedAmong(
+        [look("60", at("Berths")), ok("14", at("Ferries")), ok("15", at("Ferries"))],
+        [look("60", at("Crew")), ok("14", at("Berths")), ok("15", at("Berths"))],
+      ),
+    ).toEqual({ fixed: 0, removed: 0 });
   });
 });

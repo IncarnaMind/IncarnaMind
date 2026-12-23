@@ -16,6 +16,8 @@ import { InvalidInputError } from "../errors";
 import { createExports, type ExportsDependencies } from "../exports";
 import type { NoteReader } from "../exports/agentWordFiles";
 import { createComparisonExport } from "../exports/comparisonExport";
+import type { NoteChoice } from "../exports/ledger";
+import { setMyCommentsIncluded } from "../exports/noteComments";
 import { textOnlyDocuments } from "../exports/sharedPictures";
 import { createWordCitationTracker } from "../exports/wordCitationTracker";
 import type { Stage12 } from "./setupCheckHelpers";
@@ -165,6 +167,10 @@ export function setupExports(ctx: Stage12) {
     });
     if (!verifying) throw new InvalidInputError({ key: "error.verify.notVerifying" });
   };
+  const setNoteChoice = (mindId: string, { of, on }: NoteChoice) =>
+    of === "check"
+      ? setNoteComments(mindId, on)
+      : content.editSettings(mindId, (mindSettings) => setMyCommentsIncluded(mindSettings, on));
   /**
    * Sent as Word or PDF (#1933): History keeps the Note as it went, with the file's name. False
    * when it couldn't, which the result line says; the file is saved all the same.
@@ -248,7 +254,7 @@ export function setupExports(ctx: Stage12) {
     ownModelIn,
     recordExport,
     rememberExportChoices,
-    setNoteComments,
+    setNoteChoice,
     verificationOfNote,
   };
 }

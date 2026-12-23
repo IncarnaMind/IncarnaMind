@@ -144,8 +144,8 @@ export interface WordPatchInput {
   review: ReviewChoices;
   /** The Mind's comments (#328), written back into the file with their threads and resolved state. */
   comments?: readonly MindComment[];
-  /** The file's comments from an earlier check, to be taken out of it. */
-  earlierCheckComments?: readonly MindComment[];
+  /** The file's comments to take out of it, by `w:id`. */
+  takeOut?: ReadonlySet<string> | "all";
   /** The page numbers and watermark the file carries (#1258). */
   marks?: PrintedMarks;
   /** Whether a note of the file whose own mark is gone may keep its text (./noteRefs). */
@@ -163,7 +163,7 @@ export interface WordPatchResult {
   /** The footnotes the finished document refers to, the ones the file already had included (#2193). */
   footnotes: number;
   aiTextMarked: boolean;
-  /** How many of `earlierCheckComments` were taken out. */
+  /** How many of `takeOut` were taken out. */
   takenOut: number;
 }
 
@@ -543,7 +543,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     writer,
     pkg.part,
     documentRelationships,
-    new Set(input.earlierCheckComments?.flatMap(({ word }) => (word ? [String(word.id)] : []))),
+    input.takeOut ?? new Set(),
   );
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
 
