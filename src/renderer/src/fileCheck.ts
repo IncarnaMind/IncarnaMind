@@ -42,7 +42,8 @@ export type FileMarkState =
   | "contradicted"
   | "own-view"
   | "checking"
-  | "not-checked";
+  | "not-checked"
+  | "recheck";
 
 export interface FileCheckMark {
   checkId: string;
@@ -90,6 +91,8 @@ const markStateOf = (claim: ShownClaim): FileMarkState => {
       return "own-view";
     case "not-checked":
       return "not-checked";
+    case "needs-recheck":
+      return "recheck";
     default:
       return "look";
   }

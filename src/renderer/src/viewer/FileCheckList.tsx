@@ -22,12 +22,14 @@ export const MARK_ICON = {
   "own-view": "own-view",
   checking: "checking",
   "not-checked": "not-checked",
+  recheck: "needs-recheck",
 } as const satisfies Record<FileCheckMark["state"], ClaimMarkState>;
 
 const ORDER: readonly FileCheckMark["state"][] = [
   "contradicted",
   "look",
   "checking",
+  "recheck",
   "not-checked",
   "own-view",
   "supported",
