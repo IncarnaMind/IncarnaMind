@@ -2,7 +2,7 @@
 import { expect } from "vitest";
 import type { Core } from "../../src/core";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
-import type { CheckItem, OwnAiCheckEnd } from "../../src/core/api";
+import type { CheckItem, ClaimChange, OwnAiCheckEnd } from "../../src/core/api";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
@@ -11,7 +11,11 @@ import { connectToFileCheck, type FileCheckClient } from "./fileChecks";
 import type { MindClient } from "./mindClient";
 import { type Agent, called, mindIdOf, type RunRequest, runner } from "./ownRunShared";
 
-export type Verdict = (text: string, n: number) => string;
+/** A verdict, and for one with corrected words, those. */
+export type Verdict = (
+  text: string,
+  n: number,
+) => string | { verdict: string; change: ClaimChange };
 interface Asked {
   sentences: string[];
   passages: string[];
@@ -37,10 +41,17 @@ const checkingBy =
         mindId,
         task: given.task,
         results: (given.sentences ?? []).flatMap(({ n, text, passages }) => {
-          const said = verdict(text, n);
+          const judged = verdict(text, n);
+          const { verdict: said, change } =
+            typeof judged === "string" ? { verdict: judged, change: null } : judged;
           if (said === "unread") return [];
           const cites = ["supported", "contradicted"].includes(said) ? handleFor(passages) : null;
-          return { n, verdict: cites?.length === 0 ? "not found" : said, cites: cites ?? [] };
+          return {
+            n,
+            verdict: cites?.length === 0 ? "not found" : said,
+            cites: cites ?? [],
+            ...(change && { change }),
+          };
         }),
       });
       if (reported.refused) throw new Error(reported.text);

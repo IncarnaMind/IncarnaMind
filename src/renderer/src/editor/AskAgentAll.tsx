@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import type { AgentPairing } from "../../../core/api";
-import { askToFix, fixAllLimit, fixAllPath } from "../askAboutNote";
+import { askForCorrections, askToFix, fixAllLimit, fixAllPath } from "../askAboutNote";
 import { useAgentsToAsk } from "../askYourAi";
 import { buttonStyle } from "../components/ui";
 import { useChecksHandedFile } from "../handedFiles";
@@ -36,7 +36,10 @@ export function useAskAll(
   return agent && count >= least ? { agent, count } : null;
 }
 
-/** "Ask {agent} to fix N": the sentences that need a look go to the agent in one request. */
+/**
+ * "Ask {agent} to fix N": the sentences that need a look go to the agent in one request. For a file
+ * of the User's own, which the agent leaves alone, "Ask {agent} for corrections" (#4992).
+ */
 export function AskAgentAllButton({
   editor,
   mindId,
@@ -44,6 +47,7 @@ export function AskAgentAllButton({
   primary,
   disabled,
   neutralCount = false,
+  corrections = false,
   onAsked,
 }: {
   editor: Editor;
@@ -52,6 +56,7 @@ export function AskAgentAllButton({
   primary: boolean;
   disabled: boolean;
   neutralCount?: boolean;
+  corrections?: boolean;
   onAsked(): void;
 }) {
   const t = useT();
@@ -65,14 +70,17 @@ export function AskAgentAllButton({
       onClick={() => {
         const sentences = askedSentences(editor);
         if (sentences.length === 0) return;
-        void askToFix(ask.agent, mindId, editor.state, sentences);
+        const send = corrections ? askForCorrections : askToFix;
+        void send(ask.agent, mindId, editor.state, sentences);
         onAsked();
       }}
     >
-      {t(neutralCount ? "agents.ask.fixAll.items" : "agents.ask.fixAll", {
-        agent: ask.agent.name,
-        count: new Intl.NumberFormat(language).format(ask.count),
-      })}
+      {corrections
+        ? t("agents.ask.corrections", { agent: ask.agent.name })
+        : t(neutralCount ? "agents.ask.fixAll.items" : "agents.ask.fixAll", {
+            agent: ask.agent.name,
+            count: new Intl.NumberFormat(language).format(ask.count),
+          })}
     </button>
   );
 }

@@ -218,8 +218,10 @@ const captionOf = (table: Y.XmlElement): string => {
     : "";
 };
 
+type TableSentence = Pick<SelectedSentence, "element" | "text">;
+
 function rowClaim(
-  sentence: SelectedSentence,
+  sentence: TableSentence,
   workbook?: WorkbookCells,
   tableCache?: TableCache,
 ): { claim: string; context: string } | "not-a-claim" | null {
@@ -286,7 +288,7 @@ export interface TableClaim {
  * and in a box (`inTextBox`).
  */
 export function tableClaim(
-  sentence: SelectedSentence,
+  sentence: TableSentence,
   workbook?: WorkbookCells,
   tableCache?: TableCache,
 ): TableClaim | "not-a-claim" | null {
