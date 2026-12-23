@@ -13,6 +13,8 @@ Open `Settings` › `AI` (or `Your AI` on first run):
 
 Other programs — including OpenClaw, Devin Desktop, Kilo Code, Zed, Trae, Qoder, CodeBuddy, MiniMax Code, or connecting OpenCode, Gemini CLI, Qwen Code and Goose from their own terminal — use a copied command or pasted settings. For exact file paths, setup commands and the full list of Tools, see [docs/agents.md](agents.md).
 
+Behind a company proxy, a program IncarnaMind starts uses the proxy your computer is set to use, unless you set one for it yourself. A proxy that asks a program for a name and password, or a SOCKS proxy alone, isn't supported yet.
+
 ## What "connected" allows
 
 When you connect an AI, you pick its scope:
