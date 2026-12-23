@@ -12,7 +12,7 @@ import type { ExtractedText } from "./extract";
 import { joinCjkLineWraps } from "./lineWrap";
 import { buildPassagesWithKeywords } from "./ownText";
 import { type Processed, REFERENCE_PAGES } from "./processing";
-import { shinglesOf } from "./textCopies";
+import { shinglesOf } from "./textShingles";
 import { unreadMessage } from "./unreadMessage";
 
 /** A PDF's page with text of its own, not read from its picture. */

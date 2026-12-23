@@ -1,9 +1,15 @@
 import { caseCitations, isOpinionOf } from "../../../shared/caseCitations";
-import type { ClaimCheckResult, EvidenceExclusion, LeftOutDocument } from "../../api";
+import type {
+  ClaimCheckResult,
+  EvidenceExclusion,
+  LeftOutDocument,
+  SharedTextDocument,
+} from "../../api";
 
 const NAMED_EXCLUSIONS: ReadonlySet<EvidenceExclusion> = new Set([
   "checked-document",
   "same-text",
+  "shared-text",
   "own-note",
   "own-workings",
 ]);
@@ -45,6 +51,16 @@ export function withExcludedSameText(
     part.excluded.length > 0 ? part : { ...part, excluded: leftOut },
   );
   return parts ? { ...result, excluded: leftOut, parts } : { ...result, excluded: leftOut };
+}
+
+/** The first Document a scope left out as "shared-text", for a check with nothing else to search (#4978). */
+export function firstSharedText(
+  scope: { excluded: ReadonlyMap<string, EvidenceExclusion> },
+  documents: { live(ids: readonly string[]): readonly { id: string; name: string }[] },
+): SharedTextDocument | undefined {
+  const ids = [...scope.excluded].filter(([, why]) => why === "shared-text").map(([id]) => id);
+  const [first] = documents.live(ids);
+  return first && { documentId: first.id, documentName: first.name };
 }
 
 /**

@@ -5,6 +5,7 @@ import type {
   OwnAiCheckProblem,
   OwnAiCheckSaid,
   SearchScope,
+  SharedTextDocument,
 } from "../api";
 
 /**
@@ -39,6 +40,8 @@ export type OwnAiCheckStart =
       unsearchable?: "unreadable";
       /** For "no-documents": the Search scope the User chose for the Note, which holds none (#4292). */
       chosen?: { scope: SearchScope; onlyLeftOut: boolean };
+      /** For "no-documents": a Document left out that the User can count (#4978). */
+      sharedText?: SharedTextDocument;
     } & OwnAiCheckSaid);
 
 /**
@@ -74,4 +77,5 @@ export const emptyScopeRefusal = (
           ...(empty.folderId !== null && { folderId: empty.folderId }),
           ...(empty.unsearchable === "unreadable" && { unsearchable: "unreadable" }),
           ...(empty.chosen && { chosen: empty.chosen }),
+          ...(empty.sharedText && { sharedText: empty.sharedText }),
         };

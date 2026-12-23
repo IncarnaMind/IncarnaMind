@@ -15,6 +15,7 @@ import {
 import { type ProblemAction, ProblemLine } from "../components/ProblemLine";
 import { UnreadFilesLine } from "../components/UnreadFilesLine";
 import { useContradictionLine } from "../contradictions";
+import { countItAction } from "../countIt";
 import { errorMessage } from "../errors";
 import { openFigureSchedule } from "../figures";
 import { useLanguage, useT } from "../i18n";
@@ -451,18 +452,24 @@ export function HealthCard({
         <ProblemLine
           testId="checks-problem"
           className="mind-health-line"
-          action={{
-            label: t("checks.addFiles"),
-            testId: "checks-add-files",
-            onClick: () => void useAppStore.getState().pickDocuments(),
-          }}
+          action={
+            problem.sharedText
+              ? countItAction(problem.sharedText, t, () => dismissCheckProblem(mindId))
+              : {
+                  label: t("checks.addFiles"),
+                  testId: "checks-add-files",
+                  onClick: () => void useAppStore.getState().pickDocuments(),
+                }
+          }
           also={close}
         >
-          {problem.unsearchable
-            ? t(`checks.problem.no-documents.${problem.unsearchable}`)
-            : folderName
-              ? t("checks.problem.no-documents.folder", { folder: folderName })
-              : t("checks.problem.no-documents.all")}
+          {problem.sharedText
+            ? t("checks.problem.no-documents.sharedText", { name: problem.sharedText.documentName })
+            : problem.unsearchable
+              ? t(`checks.problem.no-documents.${problem.unsearchable}`)
+              : folderName
+                ? t("checks.problem.no-documents.folder", { folder: folderName })
+                : t("checks.problem.no-documents.all")}
         </ProblemLine>
       )}
       {!running && problem?.kind === "waiting" && (

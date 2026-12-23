@@ -2565,11 +2565,17 @@ export function ClaimCard({
         </p>
       );
     }
+    if (left.reason === "shared-text" && state !== "unsupported") return null;
     return (
-      left.reason === "own-file" &&
+      (left.reason === "own-file" || left.reason === "shared-text") &&
       document && (
         <CountItLine key={left.documentId} document={document} testId="claim-left-out">
-          {t("evidence.excluded.ownFile", { name })}
+          {t(
+            left.reason === "own-file"
+              ? "evidence.excluded.ownFile"
+              : "evidence.excluded.sharedText",
+            { name },
+          )}
         </CountItLine>
       )
     );

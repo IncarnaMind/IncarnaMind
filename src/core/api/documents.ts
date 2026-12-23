@@ -144,13 +144,19 @@ export interface OwnFile {
  * - "same-text": its text holds nearly all of the text of the document being
  *   checked or an earlier version of it, whatever its format (#2216). Never
  *   evidence for that check.
+ * - "shared-text": the User checked it too, and it holds at least half of the text of the document
+ *   being checked: an earlier draft, or a report on the same template. Counting it lets it count.
  */
-export type EvidenceExclusion =
-  | "own-file"
-  | "own-workings"
-  | "own-note"
-  | "checked-document"
-  | "same-text";
+export const evidenceExclusions = [
+  "own-file",
+  "own-workings",
+  "own-note",
+  "checked-document",
+  "same-text",
+  "shared-text",
+] as const;
+
+export type EvidenceExclusion = (typeof evidenceExclusions)[number];
 
 /** The document a check verifies (#97, #110): it, its earlier versions and their copies are never its evidence. */
 export interface CheckedDocument {

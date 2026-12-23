@@ -1,7 +1,9 @@
 import type { ScopeKind } from "../../shared/searchScope";
 import { silentLogger } from "../activityLog";
 import { createAiSdkAnswerEngine } from "../answers";
+import { markedSentences } from "../answers/checks/sentences";
 import type { PassageSearchPlace, SearchScope, UnreadFile } from "../api";
+import { createCheckedFiles } from "../documents/checkedFiles";
 import { createEvidence } from "../documents/evidence";
 import { InvalidInputError, isRecord } from "../errors";
 import { type UnreadPlace, unreadFilesFor } from "../unreadFilesRule";
@@ -85,6 +87,9 @@ export function setupScope(ctx: Stage6) {
   const evidence = createEvidence({
     db,
     textCopies: documents.textCopies,
+    checkedFiles: createCheckedFiles(db, documents.textCopies, (mindId) =>
+      late.content.peek(mindId, (blocks) => markedSentences(blocks).length > 0),
+    ),
     textFingerprinted: () => documents.fillTextFingerprints(),
     readImported: (sha256) => {
       const kept = late.wordImports.keptFile(sha256);
