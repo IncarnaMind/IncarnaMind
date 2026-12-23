@@ -17,6 +17,7 @@ import type { ProcessTreeHandle } from "./agentProcessTree";
 import { OutputTooLargeError, StalledError, UnreadableLineError } from "./agentStreamErrors";
 import type { KeptBytes } from "./keptBytes";
 import { createLoginShellProcesses, type LoginShellOptions } from "./processes";
+import { type StallWatch, stallWatch } from "./stallWatch";
 
 export {
   endLeftRuns,
@@ -286,8 +287,6 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
   };
   let partial = 0;
   let tooMuch = false;
-  // A clock that stands still while the computer sleeps: a sleep isn't a stall.
-  let heard = performance.now();
   let stalled = false;
   child.stdout.on("data", (chunk: Buffer) => {
     const nl = chunk.lastIndexOf(0x0a);
@@ -296,20 +295,14 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
     tooMuch = true;
     stop();
   });
-  const { stallMs } = run;
-  const watch =
-    stallMs === undefined
-      ? undefined
-      : setInterval(
-          () => {
-            if (run.busy?.()) heard = performance.now();
-            if (performance.now() - heard <= stallMs) return;
-            stalled = true;
-            stop();
-          },
-          Math.min(5_000, stallMs / 4),
-        );
-  watch?.unref?.();
+  const watch = stallWatch(
+    run.stallMs,
+    () => run.busy?.(),
+    () => {
+      stalled = true;
+      stop();
+    },
+  );
   signal.addEventListener("abort", stop, { once: true });
   try {
     signal.throwIfAborted();
@@ -325,7 +318,7 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
         run.unreadable?.(line);
         throw new UnreadableLineError(agent);
       }
-      if (run.progressed?.(message) ?? true) heard = performance.now();
+      if (run.progressed?.(message) ?? true) watch.heard();
       if (run.startsRequest?.(message)) run.kept.reset();
       const lineBytes = Buffer.byteLength(line);
       if (lineBytes > run.lineMaxBytes) {
@@ -349,7 +342,7 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
     if (tooMuch) throw new OutputTooLargeError(agent);
     throw new Error(`${agent} could not complete the request.`);
   } finally {
-    clearInterval(watch);
+    watch.end();
     signal.removeEventListener("abort", stop);
     stop();
     await drained(child, closed, agent);
@@ -408,8 +401,7 @@ export function openPersistentJsonProcess(
 
   let active: {
     turn: PersistentJsonTurn<unknown>;
-    heard: number;
-    watch: ReturnType<typeof setInterval> | undefined;
+    watch: StallWatch;
     onAbort: () => void;
     resolve: (value: unknown) => void;
     reject: (error: unknown) => void;
@@ -441,7 +433,7 @@ export function openPersistentJsonProcess(
     const current = active;
     if (!current) return null;
     active = null;
-    if (current.watch !== undefined) clearInterval(current.watch);
+    current.watch.end();
     current.turn.signal.removeEventListener("abort", current.onAbort);
     return current;
   };
@@ -545,7 +537,7 @@ export function openPersistentJsonProcess(
     }
     let result: unknown;
     try {
-      if (current.turn.progressed?.(message) ?? true) current.heard = performance.now();
+      if (current.turn.progressed?.(message) ?? true) current.watch.heard();
       if (current.turn.startsRequest?.(message)) current.turn.kept.reset();
       result = current.turn.kept.read(
         (current.turn.counted?.(message) ?? true) ? lineBytes : null,
@@ -609,25 +601,15 @@ export function openPersistentJsonProcess(
         };
         const entry = {
           turn: turn as PersistentJsonTurn<unknown>,
-          heard: performance.now(),
-          watch: undefined as ReturnType<typeof setInterval> | undefined,
+          watch: stallWatch(
+            turn.stallMs,
+            () => turn.busy?.(),
+            () => failActive(new StalledError(agent)),
+          ),
           onAbort,
           resolve: resolve as (value: unknown) => void,
           reject,
         };
-        if (turn.stallMs !== undefined) {
-          const stallMs = turn.stallMs;
-          entry.watch = setInterval(
-            () => {
-              if (active !== entry) return;
-              if (turn.busy?.()) entry.heard = performance.now();
-              if (performance.now() - entry.heard <= stallMs) return;
-              failActive(new StalledError(agent));
-            },
-            Math.min(5_000, stallMs / 4),
-          );
-          entry.watch.unref?.();
-        }
         active = entry;
         options.tree?.resume();
         turn.signal.addEventListener("abort", onAbort, { once: true });
