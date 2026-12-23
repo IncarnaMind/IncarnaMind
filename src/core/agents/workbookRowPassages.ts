@@ -149,7 +149,7 @@ const sameMembers = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
 
 /**
  * Each sentence's Passages, made with pauses for the rest of the app: a recording and the User's
- * typing go on meanwhile (#5036). What the agent may read is read again after each pause, and all
+ * typing go on meanwhile (#5048). What the agent may read is read again after each pause, and all
  * of it is made anew where that changed.
  */
 async function assembled<P extends WorkbookPassageCandidate>(

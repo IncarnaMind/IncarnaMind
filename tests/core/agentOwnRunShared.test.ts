@@ -78,7 +78,7 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
     expect(Math.max(...log.bytes)).toBeLessThan(40_000);
   });
 
-  // protects=while a long Note's check runs, its state in a list counts every sentence it was given, as the Check button does; fails_when=only the sentences drawn or decided so far are counted, so it reads "Checking 6 of 6" with most of the Note still to come (#5036)
+  // protects=while a long Note's check runs, its state in a list counts every sentence it was given, as the Check button does; fails_when=only the sentences drawn or decided so far are counted, so it reads "Checking 6 of 6" with most of the Note still to come (#5048)
   it("counts the whole Note in a list while its check runs", async () => {
     const seen: { done: number; total: number }[] = [];
     let state = async (): Promise<void> => {};

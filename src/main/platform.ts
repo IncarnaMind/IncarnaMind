@@ -322,7 +322,7 @@ const fakeScans = fakeRecognizer ? (process.env.INCARNAMIND_TEST_SCANS ?? null) 
 const testScansAtOnce = fakeRecognizer
   ? Number(process.env.INCARNAMIND_TEST_SCANS_AT_ONCE ?? 0)
   : 0;
-/** In a test build, how many programs all checks run at once (#5036), whatever the computer. */
+/** In a test build, how many programs all checks run at once (#5048), whatever the computer. */
 const testCheckPrograms =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_CHECK_PROGRAMS ?? 0) : 0;
 /**

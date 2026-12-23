@@ -4,7 +4,7 @@ const GIB = 1024 ** 3;
 
 /**
  * The most programs for a computer with this much memory: one takes about 340 MB (Claude Code,
- * measured), and a meeting may be recording beside them (#5036).
+ * measured), and a meeting may be recording beside them (#5048).
  */
 export const checkProgramsAtOnce = (memoryBytes: number): number =>
   memoryBytes <= 8 * GIB ? 4 : MOST_PROGRAMS;
@@ -28,7 +28,7 @@ export interface CheckPlace {
 }
 
 /**
- * The places of the User's AI programs the running checks share (#5036). A check starts its first
+ * The places of the User's AI programs the running checks share (#5048). A check starts its first
  * program without asking, so none waits as a whole; `fill` starts the ones beside it while fewer
  * than `most` run in all, each for the check with the fewest running.
  */

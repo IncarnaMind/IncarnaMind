@@ -1,5 +1,5 @@
 /**
- * How many of the User's AI programs the checks run at once in all (#5036), and which check gets
+ * How many of the User's AI programs the checks run at once in all (#5048), and which check gets
  * one next. The runner stands in for the command line: a program runs until the test ends it.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -107,7 +107,7 @@ function checksWith(options: { mostPrograms?: number; checkMs?: number } = {}) {
   };
 }
 
-describe("the programs of several checks at once (#5036)", () => {
+describe("the programs of several checks at once (#5048)", () => {
   // protects=one check, and two at once, start every program they want, and a third starts at once with its first; fails_when=a check alone is held back, or the third waits with none and looks stuck
   it("starts every check at once, and no more than eight programs beside the first of each", async () => {
     const { checks, running } = checksWith();
