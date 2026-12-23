@@ -582,7 +582,7 @@ describe("an outside agent's proposed changes (#352)", () => {
     const { version } = await readNamed(agent, mind.id);
 
     expect(refusal(await propose(mind.id, version, rewrite))).toBe(
-      "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
+      "This agent may only read. To let it write and edit notes, allow it in Settings → AI.",
     );
     expect(pendingProposals(client.blocks)).toEqual([]);
     await core.updateAgent(pairing.id, { propose: true });
@@ -756,7 +756,7 @@ describe("an outside agent's proposed changes (#352)", () => {
           },
         }),
       ),
-    ).toBe("这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。");
+    ).toBe("这个智能体只能读取。要让它新建和修改笔记，在“设置 → AI”中允许。");
 
     const accepted = decide(client, undoOf(client), () => true, "accept");
     await core.recordAiUse(

@@ -15,6 +15,7 @@ import { currentTabOf } from "../layoutSlice";
 import { checkFromAssistant, showCheckCard } from "../mindCheck";
 import { useMindTools } from "../mindTools";
 import { forgetNewMindKeys, holdNewMindKeys } from "../newMindKeys";
+import { noModelSetUp } from "../noModelSetUp";
 import { useHeldOutlines, useNoteOutlines } from "../noteOutline";
 import { useReferenceImport } from "../referenceImport";
 import { useAppStore } from "../store";
@@ -418,7 +419,10 @@ const appCommands: readonly Command[] = [
     keywords: ["suggestions.settings.switch"],
     group: "main",
     reversible: true,
-    when: () => useAppStore.getState().settings !== null,
+    when: () => {
+      const { settings, chatReadiness } = useAppStore.getState();
+      return settings !== null && !noModelSetUp(chatReadiness);
+    },
     run: () => {
       const on = useAppStore.getState().settings?.user.suggestWhileWriting ?? false;
       return useAppStore.getState().updateSettings({ user: { suggestWhileWriting: !on } });

@@ -49,12 +49,12 @@ export const messages = {
   "agents.connect.reads.all":
     "It can read all your Documents and notes. What you ask and what it reads go to the AI model {agent} uses.",
   "agents.connect.reads.all.write":
-    "It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to the AI model {agent} uses.",
+    "It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to the AI model {agent} uses.",
   "agents.connect.reads.later": "That includes the Documents and notes you add later.",
   "agents.connect.reads.scoped":
     "It can read the Folders you share. What you ask and what it reads go to the AI model {agent} uses.",
   "agents.connect.reads.scoped.write":
-    "It can read the Folders you share, write notes and propose changes. What you ask and what it reads go to the AI model {agent} uses.",
+    "It can read the Folders you share, and write and edit notes. What you ask and what it reads go to the AI model {agent} uses.",
   "agents.connect.reads.walled":
     "What you ask and what it reads go to the AI model {agent} uses. A Folder that keeps its work inside it is shared only on its own.",
   "agents.connect.showChange": "Show the lines",
