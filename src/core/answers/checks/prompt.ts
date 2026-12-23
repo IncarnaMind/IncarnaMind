@@ -11,23 +11,16 @@ import type {
   UnsupportedReason,
 } from "../../api";
 import { LANGUAGE_NAMES, type Language } from "../../language";
-import { asData, type PromptTag, tagged } from "../../promptData";
+import { asData, tagged } from "../../promptData";
 import type { CiteReply } from "../engine";
 import { declines, parseJson, withoutThinking } from "../judge";
 import { setAsideRowsMeaning } from "../prompt";
+import { CHECK_TAGS } from "./checkTags";
 import { slideHeading } from "./claims";
+import type { TextEnds } from "./textEnds";
+import { textEndsTold } from "./textEndsTold";
 
-/** The checks' tags: none of them may be opened or closed by what they hold (#2423). */
-export const CHECK_TAGS: readonly PromptTag[] = [
-  "sentence",
-  "paragraph",
-  "slide",
-  "sheet",
-  "passage",
-  "quote",
-  "figures",
-  "whole-sentence",
-];
+export { CHECK_TAGS };
 
 /** What the marks of a call's Transcript mean, for a check of an Answer asked in a call (#3005). */
 const CALL_MARKS =
@@ -259,6 +252,7 @@ export function claimPrompt(input: {
   citedShown?: string | null;
   language: Language;
   figures?: readonly CheckFigure[];
+  textEnds?: TextEnds;
   /** One short line naming any Documents in scope read in part (#3962). */
   notRead?: string | null;
 }): string {
@@ -286,6 +280,7 @@ export function claimPrompt(input: {
               "",
             ]
       : []),
+    ...textEndsTold(input.textEnds),
     ...(cited.length > 0
       ? [
           "The User cites this for it. Check the claim itself, not only that the quote is there:",

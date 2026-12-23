@@ -2242,7 +2242,7 @@ export function createAgentAccess(
     shareOf,
     omittedSheetLines,
     withSheetNotes,
-    notReadOfCheck,
+    besideCheck,
     drawnTask,
     planOfDelivery,
     sentencesBesideSheets,
@@ -2934,7 +2934,7 @@ export function createAgentAccess(
     mind: Mind,
     every: boolean,
     scopeMindId: string,
-    notRead: string | null,
+    aside: ReturnType<typeof besideCheck>["aside"],
     runKey: string,
     way: RulesWay,
     lead: DirectCheck | null,
@@ -3094,7 +3094,7 @@ export function createAgentAccess(
           folderId: mind.folderId,
           ...frameHolds(found.value),
           sheets: sheets !== undefined && sheets.length > 0,
-          notRead: notRead !== null,
+          notRead: aside.notRead !== undefined,
           rows: rowsAsked(initialSentSheets, initialSentSheets ? sheetFraming : undefined),
         },
         way,
@@ -3150,7 +3150,7 @@ export function createAgentAccess(
           sentences: list.map(shown),
           ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
           ...(sheetsNext !== undefined && { sheetsNext }),
-          ...(notRead !== null && { notRead }),
+          ...aside,
           ...(more !== undefined && { more }),
         };
       };
@@ -3317,7 +3317,7 @@ export function createAgentAccess(
               task,
               how: leadOf(rules.how, []),
               sentences: [],
-              ...(notRead !== null && { notRead }),
+              ...(aside.notRead !== undefined && { notRead: aside.notRead }),
               more:
                 joinLeft(tooLongNotice, t("agents.check.rulesAlone", { call })) ??
                 t("agents.check.rulesAlone", { call }),
@@ -3388,7 +3388,7 @@ export function createAgentAccess(
           mind,
           every,
           scopeMindId,
-          notRead,
+          aside,
           runKey,
           way,
           lead,
@@ -6027,7 +6027,7 @@ export function createAgentAccess(
               documentIds: [],
             };
           }
-          const { text: checkNotRead, ids: checkNotReadIds } = notReadOfCheck(pairing, mind);
+          const { aside, notReadIds: checkNotReadIds } = besideCheck(pairing, mind);
           const carried =
             typeof input?.task === "string" && input.task.trim() !== ""
               ? input.task.trim()
@@ -6050,7 +6050,7 @@ export function createAgentAccess(
               title: clippedTitle,
               task: taskId,
               sentences: [] as AgentCheckTask["sentences"],
-              ...(checkNotRead !== null && { notRead: checkNotRead }),
+              ...(aside.notRead !== undefined && { notRead: aside.notRead }),
             };
             const doneHow = [
               nothingLeftHow(
@@ -6203,7 +6203,7 @@ export function createAgentAccess(
                 facts === undefined
                   ? part
                   : { ...part, how: `${facts}\n${part.how ?? RULES_GIVEN}` },
-                checkNotRead,
+                aside,
               );
             };
             let sent: JudgingRules | undefined;
@@ -6211,7 +6211,7 @@ export function createAgentAccess(
               mindId: mind.id,
               folderId: allDocumentsOfGrant(grant) ? null : mind.folderId,
               offerFolderId: mind.folderId,
-              notRead: checkNotRead !== null,
+              notRead: aside.notRead !== undefined,
               way: afterAlone ? "afterAlone" : "call",
               isConversation,
               withPassages: Boolean(isConversation && silentPreload),
@@ -6225,7 +6225,7 @@ export function createAgentAccess(
               share,
               input?.again === true,
               buildDrawn,
-              (part) => drawnTask(mind, part, checkNotRead),
+              (part) => drawnTask(mind, part, aside),
               howOf,
               true,
               shareTask,
@@ -6402,7 +6402,7 @@ export function createAgentAccess(
             mind,
             every,
             scopeMindId,
-            checkNotRead,
+            aside,
             runKey,
             afterAlone ? "afterAlone" : "call",
             goesOn ? check : (over ?? null),
@@ -7258,7 +7258,7 @@ export function createAgentAccess(
             return fitWhile(nextMax, (n) => buildReported(uKept, rKept, n, cKept)).result;
           };
           const baseReport = reportOf(lines);
-          const { text: checkNotRead, ids: checkNotReadIds } = notReadOfCheck(pairing, mind);
+          const { aside, notReadIds: checkNotReadIds } = besideCheck(pairing, mind);
           // A check asked for in chat hands its next page on here too, unless the report asks for
           // something else first. Sentences given no result, or one IncarnaMind couldn't confirm,
           // come first on it, named, so a model that left them out once doesn't again (#3948).
@@ -7291,7 +7291,7 @@ export function createAgentAccess(
             left: part.left,
             ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
             ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
-            ...(checkNotRead !== null && { notRead: checkNotRead }),
+            ...aside,
           });
           let sent: JudgingRules | undefined;
           // Only the task held now draws more, not a report again on an earlier one (#3946).
@@ -7332,7 +7332,7 @@ export function createAgentAccess(
             const { howOf, givenHow } = checkRulesCallbacks(rulesTracker, {
               mindId: mind.id,
               folderId: allDocumentsOfGrant(grant) ? null : mind.folderId,
-              notRead: checkNotRead !== null,
+              notRead: aside.notRead !== undefined,
               way: "handed",
               isConversation,
               withPassages: isConversation && rulesTracker.givenPassages(mind.id),
@@ -7347,7 +7347,7 @@ export function createAgentAccess(
                 share,
                 false,
                 withDraw,
-                (part) => drawnTask(mind, part, checkNotRead),
+                (part) => drawnTask(mind, part, aside),
                 howOf,
                 false,
                 (drawnTaskId) => {
@@ -7404,7 +7404,7 @@ export function createAgentAccess(
                 mind,
                 moreAgainPending,
                 scopeMindId,
-                checkNotRead,
+                aside,
                 reportRunKey,
                 "handed",
                 null,

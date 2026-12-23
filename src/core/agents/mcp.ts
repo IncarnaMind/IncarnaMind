@@ -99,6 +99,11 @@ const notRead = z
   .optional()
   .describe("Present when parts of a Document weren't read for search.");
 
+const textEnds = z
+  .object({ begins: z.string(), ends: z.string().optional() })
+  .optional()
+  .describe("How the text you check begins and ends: for its own date and who 'we' is, no source.");
+
 const unread = z
   .string()
   .optional()
@@ -955,6 +960,7 @@ export function createAgentServer(
           .optional()
           .describe("Pass as sheetsFrom to read remaining sheet parts."),
         notRead: activeNotRead,
+        textEnds,
         checked: checkedNote.optional().describe("With no sentence left, the Note's results."),
         more: z.string().optional(),
       }),
@@ -1015,6 +1021,7 @@ export function createAgentServer(
           .optional()
           .describe("Pass as sheetsFrom to read remaining sheet parts."),
         notRead: activeNotRead,
+        textEnds,
         more: z.string().optional(),
         counts: checkCounts
           .optional()

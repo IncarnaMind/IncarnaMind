@@ -2,6 +2,7 @@ import type { PartVerdictWord } from "../../../shared/claimReason";
 import type { OutsideCheck } from "../../answers/checks/mindCheck";
 import type { ReferenceAsked, ReferenceQuestions } from "../../answers/checks/referenceEntries";
 import type { SumGap } from "../../answers/checks/tableTotals";
+import type { TextEnds } from "../../answers/checks/textEnds";
 import type { ClaimChange } from "../../api";
 import type { CheckRecord } from "../../checkRecord";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
@@ -143,8 +144,20 @@ export interface AgentCheckPassage extends AgentPassage {
   ref: string;
 }
 
+/** What a check's page says beside its sentences, the same on each. */
+export interface CheckAside {
+  /** Present when any Document in the Note's scope was read in part (#3962). */
+  notRead?: string;
+  textEnds?: TextEnds;
+}
+
+export interface CheckAsideDeps {
+  /** How the text a check of the Note or file judges begins and ends. */
+  textEnds?(mindId: string): TextEnds | null;
+}
+
 /** A Note's sentences that hold no result yet, for the agent to judge with its own model (#3342). */
-export interface AgentCheckTask {
+export interface AgentCheckTask extends CheckAside {
   mindId: string;
   title: string;
   /** Hands the results back to this task: `report_check` refuses another state of the Note. */
@@ -164,8 +177,6 @@ export interface AgentCheckTask {
   sheets?: string[];
   /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
   sheetsNext?: number;
-  /** Present when any Document in the Note's scope was read in part (#3962). */
-  notRead?: string;
   /** With no sentence left, the results the Note holds (#3465). */
   checked?: AgentCheckedNote;
   /** When not every sentence or sheet fits (#3941): how many remain, and the call for them. */
@@ -211,7 +222,8 @@ export interface AgentReportInput {
   references?: unknown;
 }
 
-export interface AgentReported {
+/** `CheckAside`'s with the next sentences. */
+export interface AgentReported extends CheckAside {
   mindId: string;
   title: string;
   /** How many sentences got a mark in the Note. */
@@ -244,8 +256,6 @@ export interface AgentReported {
   sheets?: string[];
   /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
   sheetsNext?: number;
-  /** Present with the next sentences when any Document in the Note's scope was read in part (#3962). */
-  notRead?: string;
   /** With the next sentences of a check asked for in chat, how many remain after them (#3948). */
   more?: string;
   /** When a check that answers the User ends, its Note's results as the page counts them. */
@@ -277,6 +287,13 @@ export type AgentThisNoteCheck =
   | { status: "unavailable"; message: string }
   | ({ status: "checked" } & CheckEnd)
   | ({ status: "failed" | "stopped"; message: string } & Partial<CheckEnd>);
+
+/** A workbook's sheets as `check_mind_yourself` gives them, in parts when they don't fit. */
+export interface CheckSheets {
+  sheets: string[];
+  framingSheets: string[];
+  sheetFraming?: readonly SheetFramingInput[];
+}
 
 /** Sentences drawn from a shared check, with the workbook sheets this connection is still to be given (#3974). */
 export interface DrawnTask {

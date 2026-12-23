@@ -85,6 +85,7 @@ export function createConversationHeldPages() {
         ...(reported.sheets && reported.sheets.length > 0 && { sheets: reported.sheets }),
         ...(reported.sheetsNext !== undefined && { sheetsNext: reported.sheetsNext }),
         ...(reported.notRead !== undefined && { notRead: reported.notRead }),
+        ...(reported.textEnds && { textEnds: reported.textEnds }),
       };
     },
   };
