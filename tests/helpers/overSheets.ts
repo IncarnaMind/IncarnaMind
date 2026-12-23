@@ -40,6 +40,7 @@ export function bookOf(book: {
   diagram?: string;
   /** The line of a hidden sheet, "Old". */
   hidden?: string;
+  parts?: readonly { name: string; data: string }[];
 }): Buffer {
   const { line, over = [], notes = [], charts = [] } = book;
   const dues: RawSheet = {
@@ -85,6 +86,7 @@ export function bookOf(book: {
         name: "xl/diagrams/data1.xml",
         data: `${XML}<dgm:dataModel ${DGM} ${A}><dgm:ptLst><dgm:pt modelId="1"><dgm:t><a:bodyPr/><a:p><a:r><a:t>${book.diagram ?? ""}</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>`,
       },
+      ...(book.parts ?? []),
     ],
   });
 }

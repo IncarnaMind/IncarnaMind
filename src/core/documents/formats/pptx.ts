@@ -15,6 +15,7 @@ import { type TextUnit, UnitBuilder } from "../../../shared/units";
 import { cellTable, headingRowsOf, isFigure } from "../tableCells";
 import {
   diagramLines,
+  hasTypedBoxes,
   hasTypedLabels,
   paragraphs,
   placeholderType,
@@ -37,7 +38,6 @@ const REL_SLIDE = "/slide";
 const REL_NOTES = "/notesSlide";
 const REL_IMAGE = "/image";
 const REL_CHART = "/chart";
-const REL_CHART_SHAPES = "/chartUserShapes";
 
 /** A merge flag as DrawingML writes it: "1", or "true" in files that spell booleans out. */
 const mergedAttr = (value: string | undefined) => value === "1" || value === "true";
@@ -219,11 +219,9 @@ function collect(
 async function chartText(pkg: OfficePackage, zip: ZipArchive, part: string) {
   const xml = await zip.readText(part);
   if (!xml) return { text: "", typed: false };
-  const shapes = relationshipOfType(await pkg.internalRelationships(part), REL_CHART_SHAPES);
-  const drawn = shapes && (await zip.readText(shapes.target));
   return {
     text: readChartText(xml),
-    typed: hasTypedLabels(parseXml(xml)) || (!!drawn && textBoxesIn(parseXml(drawn)) > 0),
+    typed: hasTypedLabels(parseXml(xml)) || (await hasTypedBoxes(pkg, part)),
   };
 }
 

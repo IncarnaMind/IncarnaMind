@@ -29,6 +29,8 @@ export interface FileUnread {
   pictures: readonly UnreadPicture[];
   /** What else says something there (#5099); absent in a check made before it was looked for. */
   places?: readonly FilePlaces[];
+  /** Whether the file couldn't be opened to look for them, so the next press looks again. */
+  lookAgain?: true;
 }
 
 export function unreadFrom(value: unknown): FileUnread | null {
@@ -73,12 +75,20 @@ export function unreadFrom(value: unknown): FileUnread | null {
     ...(Object.keys(printed).length > 0 && { printed }),
     pictures,
     ...(places && { places }),
+    ...(value.lookAgain === true && { lookAgain: true }),
   };
 }
 
-export const copyOfUnread = ({ pages, printed, pictures, places }: FileUnread): FileUnread => ({
+export const copyOfUnread = ({
+  pages,
+  printed,
+  pictures,
+  places,
+  lookAgain,
+}: FileUnread): FileUnread => ({
   pages: [...pages],
   ...(printed && { printed: { ...printed } }),
   pictures: pictures.map((each) => ({ ...each })),
   ...(places && { places: places.map((each) => ({ ...each })) }),
+  ...(lookAgain && { lookAgain }),
 });

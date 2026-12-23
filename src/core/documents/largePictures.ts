@@ -65,8 +65,9 @@ export async function pdfDrawnPages(
       pages.set(number, { large: pictures.filter(couldHoldAChart), shapes, typed });
     }
     const repeated = repeatedPictures([...pages.values()].map(({ large }) => large));
-    const typedOn = (words: string) =>
-      [...pages.values()].filter(({ typed }) => typed.includes(words)).length;
+    const typedOn = new Map<string, number>();
+    for (const { typed } of pages.values())
+      for (const words of new Set(typed)) typedOn.set(words, (typedOn.get(words) ?? 0) + 1);
     return new Map(
       [...pages].map(([number, { large, shapes, typed }]) => [
         number,
@@ -75,7 +76,7 @@ export async function pdfDrawnPages(
             (picture) => !repeated(picture) && picture.width * picture.height < FILLS,
           ).length,
           drawn: large.length > 0 || shapes >= DRAWN_SHAPES,
-          textBoxes: typed.filter((words) => typedOn(words) === 1).length,
+          textBoxes: typed.filter((words) => typedOn.get(words) === 1).length,
         },
       ]),
     );

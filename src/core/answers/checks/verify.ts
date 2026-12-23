@@ -770,7 +770,8 @@ export function createVerify(options: VerifyOptions) {
       checked.push({ sheet, formulas, table: sheetTable(sheet, range, formulas.worked) });
     }
     const leftOut = leftOutOfTotals(engine);
-    const unread = chosen.allSheets && (await leftUnreadOf(options, document, { units }));
+    const unread =
+      chosen.allSheets && (await leftUnreadOf(options, options.document(document.id), { units }));
     if (options.document(document.id).contentHash !== expectedHash) {
       return VERSION_CHANGED_UNREADABLE;
     }

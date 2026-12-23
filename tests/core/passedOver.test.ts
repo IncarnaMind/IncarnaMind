@@ -9,17 +9,29 @@ vi.mock("../../src/renderer/src/core", () => ({
   files: {},
 }));
 
-import type { Core } from "../../src/core";
+import { join } from "node:path";
+import { type Core, DATABASE_FILE } from "../../src/core";
+import { leftUnreadOf } from "../../src/core/answers/checks/leftUnread";
 import { MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { mathText } from "../../src/core/documents/formats/mathText";
+import { parseXml } from "../../src/core/documents/formats/xml";
 import type { Language } from "../../src/core/language";
+import { openDatabase } from "../../src/core/storage";
 import { evaluateFileCheck } from "../../src/renderer/src/fileCheck";
 import { itemCheckButtonView } from "../../src/renderer/src/viewer/fileCheckProblem";
+import { unreadFrom } from "../../src/shared/fileUnread";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { unreadPictureParts, unreadPlacesParts } from "../../src/shared/unreadWords";
 import { verificationOf, writeVerification } from "../../src/shared/verification";
 import { buildAgentShim } from "../helpers/agents";
 import { checkedFilesCore } from "../helpers/checkedFiles";
-import { writeSourceFile } from "../helpers/documents";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
 import { reopenedOn } from "../helpers/earlierChecks";
 import { xlsxOf, xlsxPackage } from "../helpers/office";
 import {
@@ -217,6 +229,10 @@ const WORDS = {
   },
 };
 
+const run = (text: string) => `<m:r><m:t>${text}</m:t></m:r>`;
+const power = (of: string, to: string) =>
+  `<m:sSup><m:e>${of}</m:e><m:sup>${run(to)}</m:sup></m:sSup>`;
+
 describe.each(["en", "zh-CN"] as const)("places that hold words, %s", (language) => {
   const words = WORDS[language];
   const dues = (amount: number) => duesOf(language, amount);
@@ -382,8 +398,108 @@ test("rows past the limit and a damaged sheet are named, in a workbook and a CSV
   expect((await csv.shown()).card).toBe("未读取：第 20,000 行之后的内容");
 });
 
+test("one damaged drawing on a sheet is named, beside what the rest of it holds", async () => {
+  const equation = `<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="4" name="Equation"/><xdr:cNvSpPr txBox="1"/></xdr:nvSpPr><xdr:spPr/><xdr:txBody><a:bodyPr/><a:p><m:oMath ${M}><m:r><m:t>9+1</m:t></m:r></m:oMath></a:p></xdr:txBody></xdr:sp>`;
+  const { shown } = await checkOf(
+    "zh-CN",
+    "账目.xlsx",
+    bookOf({
+      line: duesOf("zh-CN", 9),
+      over: [chartFrame("rChart1"), equation, chartFrame("rChart2")],
+      notes: [["Kim", duesOf("zh-CN", 73)]],
+      charts: ["<c:chartSpace><c:chart>", chartOf(duesOf("zh-CN", 75))],
+    }),
+  );
+  const { card, places } = await shown();
+  expect(places.map(({ kind }) => kind).sort()).toEqual([
+    "cellNote",
+    "chart",
+    "damagedSheet",
+    "textBox",
+  ]);
+  expect(card).toContain("1 个损坏工作表的部分内容");
+});
+
+test("a chart whose only typed words are in a box drawn over it is named once", async () => {
+  const typedOver = `${XML}<c:userShapes xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" ${A} xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing"><cdr:relSizeAnchor><cdr:sp><cdr:nvSpPr><cdr:cNvPr id="2" name="Box"/><cdr:cNvSpPr txBox="1"/></cdr:nvSpPr><cdr:spPr/><cdr:txBody><a:bodyPr/><a:p><a:r><a:t>${duesOf("en", 76)}</a:t></a:r></a:p></cdr:txBody></cdr:sp></cdr:relSizeAnchor></c:userShapes>`;
+  const { shown } = await checkOf(
+    "en",
+    "Book.xlsx",
+    bookOf({
+      line: duesOf("en", 9),
+      over: [chartFrame("rChart1")],
+      charts: [chartOf(null)],
+      parts: [
+        {
+          name: "xl/charts/_rels/chart1.xml.rels",
+          data: `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rel("rShapes", "chartUserShapes", "../drawings/drawing2.xml")}</Relationships>`,
+        },
+        { name: "xl/drawings/drawing2.xml", data: typedOver },
+      ],
+    }),
+  );
+  expect((await shown()).card).toBe("Not read: 1 chart");
+});
+
+// protects=a deck an older version found no text in, because its words are all in SmartArt, is read again (#5099); fails_when=only decks with text are queued at the update.
+test("a deck with words only in SmartArt is read again after the update", async () => {
+  const data = `${XML}<dgm:dataModel ${DGM} ${A}><dgm:ptLst><dgm:pt modelId="1"><dgm:t><a:bodyPr/><a:p><a:r><a:t>${duesOf("zh-CN", 32)}</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>`;
+  const dataDir = await createTempDataFolder();
+  const first = startCore(dataDir);
+  const file = await writeSourceFile(
+    await createSourceFolder(),
+    "港口.pptx",
+    pptxOf({
+      slides: [
+        {
+          shapes: frame(7, DIAGRAM, `<dgm:relIds ${DGM} r:dm="rData"/>`),
+          rels: rel("rData", "diagramData", "../diagrams/data1.xml"),
+        },
+      ],
+      parts: [{ name: "ppt/diagrams/data1.xml", data }],
+    }),
+  );
+  const [deck] = await addAndProcess(first, [file]);
+  if (!deck) throw new Error("No deck.");
+  await first.close();
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  db.run("UPDATE documents SET status = 'no-text', processing_version = 42");
+  db.run("DELETE FROM passages");
+  db.close();
+  const second = startCore(dataDir);
+  const [again] = await waitForProcessing(second, [deck.id]);
+  expect(again?.status).toBe("ready");
+  expect(await second.searchPassages("港口收费", { mode: "keyword" })).toHaveLength(1);
+});
+
+test.each([
+  [
+    "a power of a fraction",
+    power(`<m:f><m:num>${run("1")}</m:num><m:den>${run("2")}</m:den></m:f>`, "2"),
+    "(1/2)^2",
+  ],
+  ["a power of a power", power(power(run("2"), "3"), "2"), "(2^3)^2"],
+  ["a power of a root", power(`<m:rad><m:deg/><m:e>${run("5")}</m:e></m:rad>`, "2"), "(√5)^2"],
+  ["a unit's power", power(run("km"), "2"), "km^2"],
+  ["a negative number's", power(run("-2"), "2"), "-2^2"],
+])("an equation says what it raises: %s", (_, omml, said) => {
+  expect(mathText(parseXml(`<m:oMath ${M}>${omml}</m:oMath>`))).toBe(said);
+});
+
+test.each(["pdf", "xlsx"] as const)(
+  "a %s that can't be opened again isn't taken as whole",
+  async (kind) => {
+    const closed = { readDrawnPages: async () => null, readSheetsLeftOut: async () => null };
+    const unread = await leftUnreadOf(closed, { id: "d", kind, unreadParts: null }, { units: [] });
+    expect(unreadFrom(unread)).toEqual({ pages: [], pictures: [], places: [], lookAgain: true });
+  },
+);
+
 // protects=a check made before the update names what it left out once it is run again, though no line of it changed; fails_when=the record keeps no places after the press; no_claim=decks, which are read again whole.
-test("a check made before names its places when it is run again", async () => {
+test.each([
+  ["was made before", undefined],
+  ["couldn't open the file", { pages: [], pictures: [], places: [], lookAgain: true as const }],
+])("a check that %s names its places when it is run again", async (_, unread) => {
   const line = duesOf("zh-CN", 9);
   const { core, dataDir, coast, check, document } = await checkOf(
     "zh-CN",
@@ -392,7 +508,7 @@ test("a check made before names its places when it is run again", async () => {
   );
   const made = verificationOf(check.doc);
   if (!made) throw new Error("No record.");
-  writeVerification(check.doc.getMap(MIND_SETTINGS_FIELD), { ...made, unread: undefined });
+  writeVerification(check.doc.getMap(MIND_SETTINGS_FIELD), { ...made, unread });
   await core.close();
   const updated = await reopenedOn(dataDir, check, () => "supported");
   const shown = () => shownBy(updated.core, document.id, coast.id, "zh-CN");

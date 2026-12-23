@@ -63,12 +63,12 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
     readDrawnPages: async (
       documentId: string,
       leftOut: ReadonlySet<number>,
-    ): Promise<ReadonlyMap<number, DrawnPage>> =>
-      (document(documentId).kind === "pdf"
+    ): Promise<ReadonlyMap<number, DrawnPage> | null> =>
+      document(documentId).kind === "pdf"
         ? await readAgain(documentId, "verify.pictures_unread", async (bytes) =>
             pdfDrawnPages(bytes, leftOut, await pdfPassword(documentId)),
           )
-        : null) ?? new Map(),
+        : new Map(),
     /** A deck's slides; null for another kind of file, or when it can't be read again. */
     readSlides: async (documentId: string): Promise<SlideOutline[] | null> =>
       document(documentId).kind === "pptx"

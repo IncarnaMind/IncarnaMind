@@ -2,7 +2,7 @@
 import { SAYS } from "../../../shared/inlineText";
 import { couldHoldAChart } from "../largePictures";
 import { EMU_PER_PX } from "./drawingml";
-import { diagramLines, hasTypedWords } from "./drawingText";
+import { diagramLines, hasTypedBoxes, hasTypedWords } from "./drawingText";
 import { OfficePackage, type Relationships } from "./officePackage";
 import { child, descendants, elements, local, parseXml, textOf, type XmlElement } from "./xml";
 import { openPackage } from "./zip";
@@ -16,6 +16,8 @@ export interface SheetLeftOut {
   /** Its pictures large enough to hold a chart, without one that stands on several sheets. */
   pictures: number;
   cellNotes: number;
+  /** Whether a part of it couldn't be read, so what that holds isn't known. */
+  damaged: boolean;
 }
 
 /** A sheet has no size of its own, so a picture is measured against a printed A4 page. */
@@ -66,6 +68,15 @@ const isTypedChart = (chart: XmlElement): boolean =>
     }),
   );
 
+/** One damaged part costs its sheet that part, not every sheet what else it holds. */
+async function orDamaged(into: Found, look: () => Promise<void>): Promise<void> {
+  try {
+    await look();
+  } catch {
+    into.damaged = true;
+  }
+}
+
 async function collect(
   content: XmlElement,
   anchor: XmlElement,
@@ -100,13 +111,22 @@ async function collect(
       for (const chart of descendants(content, "chart")) {
         const part = rels.get(chart.attrs["r:id"] ?? "")?.target;
         const root = part && (await read(pkg, part));
-        if (root && isTypedChart(root)) into.charts++;
+        if (root && (isTypedChart(root) || (await hasTypedBoxes(pkg, part)))) into.charts++;
       }
       for (const relIds of descendants(content, "dgm:relIds"))
         if ((await diagramLines(pkg.zip, relIds, rels)).length > 0) into.diagrams++;
       break;
     }
   }
+}
+
+async function collectDrawing(pkg: OfficePackage, part: string, into: Found): Promise<void> {
+  const root = await read(pkg, part);
+  if (!root) return;
+  const rels = await pkg.internalRelationships(part);
+  for (const anchor of elements(root).filter((each) => /Anchor$/u.test(each.name)))
+    for (const content of elements(anchor))
+      await orDamaged(into, () => collect(content, anchor, pkg, rels, into));
 }
 
 /** A sheet's notes with words; a comment thread also keeps one, by an author named "tc=…". */
@@ -135,19 +155,21 @@ export async function sheetsLeftOut(
     const sheet = entry.attrs.name ?? "";
     const part = parts.get(entry.attrs["r:id"] ?? "")?.target;
     if (!part || hidden.has(sheet)) continue;
-    const into: Found = { textBoxes: 0, charts: 0, diagrams: 0, cellNotes: 0, pictures: [] };
-    for (const { type, target } of (await pkg.internalRelationships(part)).values()) {
-      const root =
-        type.endsWith("/drawing") || type.endsWith("/comments") ? await read(pkg, target) : null;
-      if (!root) continue;
-      if (type.endsWith("/comments")) {
-        into.cellNotes += notesIn(root);
-        continue;
-      }
-      const rels = await pkg.internalRelationships(target);
-      for (const anchor of elements(root).filter((each) => /Anchor$/u.test(each.name)))
-        for (const content of elements(anchor)) await collect(content, anchor, pkg, rels, into);
-    }
+    const into: Found = {
+      textBoxes: 0,
+      charts: 0,
+      diagrams: 0,
+      cellNotes: 0,
+      damaged: false,
+      pictures: [],
+    };
+    for (const { type, target } of (await pkg.internalRelationships(part)).values())
+      await orDamaged(into, async () => {
+        if (type.endsWith("/comments")) {
+          const comments = await read(pkg, target);
+          if (comments) into.cellNotes += notesIn(comments);
+        } else if (type.endsWith("/drawing")) await collectDrawing(pkg, target, into);
+      });
     found.push({ sheet, found: into });
   }
   const sheetsOf = (part: string) =>

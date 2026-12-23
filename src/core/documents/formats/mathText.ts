@@ -11,6 +11,9 @@ const MATH_LETTERS = /[\u{1d400}-\u{1d7ff}]/gu;
 const SINGLE = /^(?:\p{L}|[\d.,]+|\([^()]*\))$/u;
 const grouped = (text: string): string => (SINGLE.test(text) ? text : `(${text})`);
 
+/** What a power is set on whole: "(1/2)^2", where "km^2" and "-2^2" raise only the last letter or number. */
+const RAISED_WHOLE = new Set(["f", "rad", "sSup", "sSubSup"]);
+
 const SCRIPTS = new Set(["sSup", "sSub", "sSubSup", "limLow", "limUpp"]);
 
 /** The parts of a line of an equation, a raised or lowered one kept apart from the letter after it. */
@@ -36,6 +39,13 @@ export function mathText(element: XmlElement): string {
     const found = child(child(element, properties) ?? element, name);
     return found ? (found.attrs["m:val"] ?? "") : usual;
   };
+  const base = () => {
+    const text = part("e");
+    const last = elements(child(element, "e") ?? element).at(-1);
+    if (!last || !RAISED_WHOLE.has(local(last.name))) return text;
+    const whole = mathText(last).trim();
+    return `${text.slice(0, text.length - whole.length)}(${whole})`;
+  };
   const raised = (text: string) => (text ? `^${grouped(text)}` : "");
   const lowered = (text: string) => (text ? `_${grouped(text)}` : "");
 
@@ -45,11 +55,11 @@ export function mathText(element: XmlElement): string {
     case "t":
       return textOf(element).replace(MATH_LETTERS, (letter) => letter.normalize("NFKC"));
     case "sSup":
-      return `${part("e")}${raised(part("sup"))}`;
+      return `${base()}${raised(part("sup"))}`;
     case "sSub":
-      return `${part("e")}${lowered(part("sub"))}`;
+      return `${base()}${lowered(part("sub"))}`;
     case "sSubSup":
-      return `${part("e")}${lowered(part("sub"))}${raised(part("sup"))}`;
+      return `${base()}${lowered(part("sub"))}${raised(part("sup"))}`;
     case "sPre":
       return `${lowered(part("sub"))}${raised(part("sup"))}${part("e")}`;
     case "limLow":

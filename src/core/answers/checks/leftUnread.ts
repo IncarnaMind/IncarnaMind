@@ -53,7 +53,7 @@ const unreadOfWord = (pictures: readonly string[]): FileUnread => ({
  */
 function unreadOfPdf(
   units: readonly UnitText[],
-  drawn: ReadonlyMap<number, DrawnPage>,
+  drawn: ReadonlyMap<number, DrawnPage> | null,
 ): FileUnread {
   const pages: number[] = [];
   const printed: Record<string, string> = {};
@@ -61,7 +61,7 @@ function unreadOfPdf(
   const places: FilePlaces[] = [];
   for (const { page, kind, label, text } of units) {
     if (kind !== "page" || page === null) continue;
-    const shown = drawn.get(page);
+    const shown = drawn?.get(page);
     if (label?.scan?.unread || (text.trim() === "" && (label?.pending || shown?.drawn))) {
       pages.push(page);
       const name = label?.printed;
@@ -76,6 +76,7 @@ function unreadOfPdf(
     ...(Object.keys(printed).length > 0 && { printed }),
     pictures: onPages(pictures),
     places,
+    ...(drawn === null && { lookAgain: true }),
   };
 }
 
@@ -96,15 +97,20 @@ async function unreadOfSheets(
     damagedSheets = [],
     rowsCut = [],
   } = unreadParts ?? {};
-  const over =
-    kind === "xlsx" ? ((await options.readSheetsLeftOut(id, new Set(hiddenSheets))) ?? []) : [];
+  const over = kind === "xlsx" ? await options.readSheetsLeftOut(id, new Set(hiddenSheets)) : [];
+  const damaged = new Set([
+    ...damagedSheets,
+    ...(over ?? []).flatMap(({ sheet, damaged }) => (damaged ? [sheet] : [])),
+  ]);
   return {
     pages: [],
-    pictures: onPages(over.flatMap((each) => Array(each.pictures).fill(pageOf(each.sheet)))),
+    pictures: onPages(
+      (over ?? []).flatMap((each) => Array(each.pictures).fill(pageOf(each.sheet))),
+    ),
     places: [
       ...placesOn(null, { hiddenSheet: hiddenSheets.length }),
       ...sheetsNotRead.flatMap((name) => placesOn(pageOf(name), { sheet: 1 })),
-      ...damagedSheets.flatMap((name) => placesOn(pageOf(name), { damagedSheet: 1 })),
+      ...[...damaged].flatMap((name) => placesOn(pageOf(name), { damagedSheet: 1 })),
       ...rowsCut.map(
         ({ sheet, from }): FilePlaces => ({
           kind: "rows",
@@ -113,7 +119,7 @@ async function unreadOfSheets(
           row: from,
         }),
       ),
-      ...over.flatMap((each) =>
+      ...(over ?? []).flatMap((each) =>
         placesOn(pageOf(each.sheet), {
           textBox: each.textBoxes,
           chart: each.charts,
@@ -122,6 +128,7 @@ async function unreadOfSheets(
         }),
       ),
     ],
+    ...(over === null && { lookAgain: true }),
   };
 }
 

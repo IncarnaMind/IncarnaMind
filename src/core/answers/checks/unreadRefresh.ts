@@ -24,7 +24,12 @@ export const createUnreadRefresh =
       targetId,
       (blocks) => blocks.doc && verificationOf(blocks.doc),
     );
-    if (!verification || verification.unread?.places || verification.workbook?.sheet) return;
+    if (
+      !verification ||
+      (verification.unread?.places && !verification.unread.lookAgain) ||
+      verification.workbook?.sheet
+    )
+      return;
     const document = options.document(verification.documentId);
     if (!LOOKED_FOR.has(document.kind) || document.contentHash !== contentHash) return;
     const read = await readUnitsInParts(options, document.id, contentHash);

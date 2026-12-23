@@ -2,7 +2,7 @@
 import { SAYS } from "../../../shared/inlineText";
 import { shiftedDigits } from "../tableCells";
 import { mathText } from "./mathText";
-import type { Relationships } from "./officePackage";
+import { type OfficePackage, type Relationships, relationshipOfType } from "./officePackage";
 import { child, descendants, elements, local, parseXml, textOf, type XmlElement } from "./xml";
 import type { ZipArchive } from "./zip";
 
@@ -80,11 +80,21 @@ export async function diagramLines(
 
 /** Whether words were typed in here; a page number or a value the file fills in is a field. */
 export const hasTypedWords = (element: XmlElement): boolean =>
-  descendants(element, "a:r").some((run) => SAYS.test(textOf(child(run, "a:t") ?? run)));
+  descendants(element, "a:r").some((run) => SAYS.test(textOf(child(run, "a:t") ?? run))) ||
+  descendants(element, "m:t").some((text) => SAYS.test(textOf(text)));
 
 /** Whether a label of the chart's points has words of its own, typed over the value it shows. */
 export const hasTypedLabels = (chart: XmlElement): boolean =>
   descendants(chart, "dLbl").some(hasTypedWords);
+
+const REL_CHART_SHAPES = "/chartUserShapes";
+
+/** Whether words were typed into a box drawn over a chart, which its own part keeps apart. */
+export async function hasTypedBoxes(pkg: OfficePackage, chartPart: string): Promise<boolean> {
+  const shapes = relationshipOfType(await pkg.internalRelationships(chartPart), REL_CHART_SHAPES);
+  const drawn = shapes && (await pkg.zip.readText(shapes.target));
+  return !!drawn && textBoxesIn(parseXml(drawn)) > 0;
+}
 
 export const placeholderType = (shape: XmlElement): string | undefined => {
   const nv = elements(shape).find((each) => local(each.name).startsWith("nv"));
