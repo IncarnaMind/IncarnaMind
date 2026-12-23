@@ -757,6 +757,12 @@ describe("core ownership of calculated figures", () => {
     await complete.settled();
     expect(fourth.retention.retainedBy("note-figure", mind.id)).toEqual([]);
     fourth.close();
+    // The versions of the Note saved at each quit quote them still.
+    const fifth = startCore(dataDir);
+    expect(versions()).toEqual([sha256(firstText), sha256(nextText)].sort());
+    for (const { id } of (await fifth.listCheckpoints(mind.id)).checkpoints)
+      fifth.retention.release("checkpoint", id);
+    fifth.close();
     startCore(dataDir);
     expect(versions()).toEqual([sha256(nextText)]);
     expect(versions(other.id)).toEqual([sha256(nextText)]);

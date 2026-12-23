@@ -229,8 +229,11 @@ export interface AgentAccessDeps
   checkpoint(mindId: string): void;
   /** Records AI use entries for outside-agent changes accepted on the core path (#3839). */
   recordAiUse?(inputs: RecordAiUseInput[]): void;
-  /** Tells the windows of a Note an agent wrote, or changed at once (#3371). */
-  noteChanged(change: AgentNoteChange): void;
+  /**
+   * Tells the windows of a Note an agent wrote, or changed at once (#3371). With `version`, the Note
+   * as it is now is a version of the agent's: a conversation saves its own as its reply ends.
+   */
+  noteChanged(change: AgentNoteChange, version?: { pairingId: string; request: string }): void;
   /** Reaches a mounted editable Note editor in the host window for lossless immediate writes (#3839). */
   openNoteEditor?: OpenNoteEditor;
   /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
