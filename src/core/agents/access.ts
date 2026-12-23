@@ -243,7 +243,7 @@ import { CITATION_TOKEN, citeTag, randomCiteCode } from "./citations";
 import { cantCheckScanPlaces, recordLandedCitations } from "./citedPlaces";
 import { findReportableInlineTags } from "./codeSpanReports";
 import { conversationFilesAccessFields } from "./conversationFilesPrompt";
-import { allDocumentsOfGrant } from "./conversationFilesSession";
+import { allDocumentsOfGrant, cleanWrittenOf } from "./conversationFilesSession";
 import { createGivenHandles } from "./handleRepair";
 import {
   findInlineQuoteTags,
@@ -581,8 +581,6 @@ export function createAgentAccess(
   const markSessionUnknown = sessionReads.markUnknown;
 
   const conversationFiles = grant?.kind === "conversation";
-  const cleanWritten = (text: string, mindId?: string): string =>
-    (grant?.kind === "conversation" && grant.cleanWritten?.(text, mindId)) || text;
 
   const internalProposeInputs = new WeakMap<AgentProposeInput, ReplyWritingLandControl | null>();
 
@@ -651,7 +649,7 @@ export function createAgentAccess(
   const preloadOffer = preloads.offer;
 
   const stage1: AccessStage1 = {
-    cleanWritten,
+    cleanWritten: cleanWrittenOf(grant),
     askedIn,
     bound,
     conversationFiles,
@@ -5256,7 +5254,7 @@ export function createAgentAccess(
         let textAt = 0;
         const resolvedAsked: AskedChange[] = asked.map((change) => {
           if (change.kind === "remove") return change;
-          const nextText = cleanWritten(inline.texts[textAt++] ?? "", mind.id).trim();
+          const nextText = stage1.cleanWritten(inline.texts[textAt++] ?? "", mind.id).trim();
           if (nextText === "") {
             throw invalidNoteWrite(t, "empty-text", "agents.propose.text", { name: change.name });
           }
