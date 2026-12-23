@@ -53,6 +53,12 @@ export const messages = {
     "No longer shared with you: {documents}. Sentences {sentences} weren’t marked; cite another Document for them or leave them unmarked.",
   "agents.check.citedUnshared.one":
     "No longer shared with you: {documents}. Sentence {sentences} wasn’t marked; cite another Document for it or leave it unmarked.",
+  "agents.check.citesItself":
+    "Sentence {n} wasn’t marked: “{document}” is the file being checked, or a copy or an earlier draft of it, so it can’t support itself. Report sentence {n} again: cite another Document, or answer “partly supported” or “not found”.",
+  "agents.check.citesItself.ended":
+    "Sentence {n} was marked not checked: it was reported again on “{document}”, which can’t be its source. Continue with any remaining sentences.",
+  "agents.check.citesItself.ownFile":
+    "Sentence {n} wasn’t marked: IncarnaMind wrote “{document}” itself, so it is no source for a check. Report sentence {n} again: cite another Document, or answer “partly supported” or “not found”.",
   "agents.check.claimsLeft.one":
     "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.claimsLeft.other":

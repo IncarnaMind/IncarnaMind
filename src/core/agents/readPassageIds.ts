@@ -19,7 +19,7 @@ export function createReadManyPassages(
   tools: PassageReadTools,
   one: ReturnType<typeof createReadOnePassage>,
 ) {
-  const { deps, t, bound, maxAround: MAX_AROUND, clip, scopeOf, readCall } = tools;
+  const { deps, t, bound, maxAround: MAX_AROUND, clip, readScopeOf, readCall } = tools;
   const { passageInScope, partialFor, passagesFrom, partOf } = tools;
   const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
     fitWhileBound(total, build, bound);
@@ -47,7 +47,7 @@ export function createReadManyPassages(
     if (!Array.isArray(rawPassageList) || rawPassageList.length === 0) {
       throw new AgentRefusedError("invalid", t("agents.read.emptyPassageIds"));
     }
-    const reach = new Set(scopeOf(pairing, undefined));
+    const reach = new Set(readScopeOf(pairing, undefined));
     const cited = input?.cited === true;
     const inDocument = typeof input?.documentId === "string" ? input.documentId : undefined;
     const around = (given: unknown, what: string) =>

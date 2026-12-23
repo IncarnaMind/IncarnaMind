@@ -15,6 +15,8 @@ export const messages = {
     "{detail} can’t read every Document in this search. Share the Folder in Settings › AI, or Move to…",
   "claim.reason.beyond-reach.unnamed":
     "Your AI can’t read every Document in this search. Share the Folder in Settings › AI, or Move to…",
+  "claim.reason.cites-itself":
+    "Your AI gave the text being checked as its own source. Check it again.",
   "claim.reason.consent-revoked": "Not checked: you turned off sending to this service.",
   "claim.reason.consent-widened": "Checks now send more than when you allowed them",
   "claim.reason.cost-cap": "Checking it could pass your monthly cap.",

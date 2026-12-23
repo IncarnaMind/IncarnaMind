@@ -23,7 +23,7 @@ export function createNoteTold(
   notePagingMod: ReturnType<typeof createNotePaging>,
 ) {
   const { conversationFiles, deps, grant, t } = base;
-  const { scopeOf } = scopeMod;
+  const { readScopeOf, scopeOf } = scopeMod;
   const { mint } = citationCoreMod;
   const { reaches } = notePagingMod;
   const realReads = new Map<string, Set<number> | null>();
@@ -227,7 +227,7 @@ export function createNoteTold(
     const reach = reachOf(pairing);
     return {
       pairingId: pairing.id,
-      documentIds: reach.documentIds,
+      documentIds: new Set(readScopeOf(pairing, undefined)),
       lists(checking) {
         const read: AgentReach = {
           documentIds: [...reach.documentIds],

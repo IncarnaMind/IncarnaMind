@@ -2098,6 +2098,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       shared.unkept.add("conv-unkept-line-1");
       shared.unkept.add("conv-unkept-line-2");
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         requireMind: () => undefined,
         scopeOf: () => ({
           searchable: 0,
@@ -2450,6 +2451,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       p2.insert(0, [new Y.XmlText(tooLongSentence)]);
       fragment.insert(0, [p1, p2]);
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         requireMind: () => undefined,
         scopeOf: () => ({
           searchable: 1,
@@ -3085,6 +3087,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         fragment.insert(fragment.length, [p]);
       }
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         requireMind: () => undefined,
         scopeOf: () => ({
           searchable: 1,

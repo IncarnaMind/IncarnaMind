@@ -62,10 +62,12 @@ import type { AgentReach, AgentWorkings, WorkOutDeps } from "../workings";
 import type { AgentCheckRecord, CheckRuns } from "./checkTypes";
 import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
+import type { UnkeptDeps } from "./unkeptDeps";
 
 export interface AgentAccessDeps
   extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
     OwnChangesAccess,
+    UnkeptDeps,
     revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
@@ -305,10 +307,6 @@ export interface AgentAccessDeps
     reportedModel?: string | null,
     allDocuments?: boolean,
   ): Judged<LandedCheck>;
-  /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
-  finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
-  /** Clears per-run refusal history when a new check starts on the same connection (#3961). */
-  clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare, redoIds?: ReadonlySet<string>): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */

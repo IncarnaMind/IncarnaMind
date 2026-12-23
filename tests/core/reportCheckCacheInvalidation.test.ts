@@ -796,6 +796,7 @@ describe("report_check cache invalidation (#4232)", () => {
     let retainCalls = 0;
     let shouldFailFlush = true;
     const judged = createJudgedOutside({
+      leftOutOf: () => new Map(),
       content: {
         read: (_id, fn) => fn(blocks),
         edit: (_id, fn) => inDoc(() => fn(blocks)),
@@ -1093,6 +1094,7 @@ describe("report_check cache invalidation (#4232)", () => {
       };
 
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         content: {
           read: (_id, fn) => fn(blocks),
           edit: (_id, fn) => inDoc(() => fn(blocks)),
@@ -1550,6 +1552,7 @@ describe("report_check cache invalidation (#4232)", () => {
       };
       inDoc(() => blocks.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]));
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         content: {
           read: (_i, fn) => fn(blocks),
           edit: (_i, fn) => inDoc(() => fn(blocks)),
@@ -1830,6 +1833,7 @@ describe("report_check cache invalidation (#4232)", () => {
       };
       inDoc(() => blocks.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]));
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         content: {
           read: (_i, fn) => fn(blocks),
           edit: (_i, fn) => inDoc(() => fn(blocks)),
@@ -2016,6 +2020,7 @@ describe("report_check cache invalidation (#4232)", () => {
         });
       });
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         content: {
           read: (_i, fn) => fn(blocks),
           edit: (_i, fn) => inDoc(() => fn(blocks)),

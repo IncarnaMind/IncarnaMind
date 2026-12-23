@@ -4,13 +4,11 @@
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
 import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } from "../../api";
-import type { EvidenceScope } from "../../documents/evidence";
 import {
   type EvidenceFallback,
   evidenceFallbackFor,
   inScopeCiteOf,
   notCheckedFallback,
-  withoutSharedText,
 } from "./evidenceFallback";
 import type { FigureOccurrence } from "./figureOccurrences";
 import type { JudgedSentence, Worked } from "./judgedOutside";
@@ -57,7 +55,6 @@ export interface OutsideSentenceResultInput {
   readonly worked: Worked | undefined;
   readonly scopeDocumentIds: ReadonlySet<string>;
   readonly scopeAllDocumentIds: readonly string[] | null;
-  readonly excluded: EvidenceScope["excluded"];
   readonly citesItself: ReadonlySet<string | undefined>;
   readonly citedOutside: (documentId: string) => boolean;
   readonly length: number;
@@ -76,14 +73,13 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
   replacedOutsideScope: boolean;
   result: ClaimCheckResult;
 } {
-  const { scopeDocumentIds, citesItself, citedOutside } = input;
+  const { item, scopeDocumentIds, citesItself, citedOutside } = input;
   const inScopeCite = inScopeCiteOf(
     scopeDocumentIds,
     input.scopeAllDocumentIds,
     citesItself,
     citedOutside,
   );
-  const { item, leftOut } = withoutSharedText(input.item, inScopeCite, input.excluded);
   // A file cited by path is evidence for the sentence that cites it alone (#3509).
   const inCheckScope = (citation: Citation) =>
     scopeDocumentIds.has(citation.documentId) ||
@@ -130,7 +126,7 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
   const unsure = (confirmedItem.cantCheckCites?.unsureQuotes ?? []).filter(inScopeCite);
   const backing = input.worked?.ok ? input.worked.backing : null;
   const found = backing ? backing.evidence : evidence;
-  const scanned = withScanQuotes(judged, {
+  const result = withScanQuotes(judged, {
     sentence: input.sentence,
     asGiven: resultOf(confirmedItem, [...found, ...unsure], input.libraryVersions),
     change: confirmedItem.change ?? null,
@@ -138,7 +134,6 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
     unsure,
     ...(backing?.workedOut && { workedOut: backing.workedOut }),
   });
-  const result = leftOut.length === 0 ? scanned : { ...scanned, excluded: leftOut };
   const replacedOutsideScope =
     result.verdict === "supported" &&
     rawReplaced !== undefined &&
