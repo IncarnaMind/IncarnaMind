@@ -14,6 +14,7 @@ import {
 } from "../../src/core/agents/requestTrace";
 import type { NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { RUNNING } from "../../src/main/conversationsFolder";
 import { createScrubber } from "../../src/main/crashScrubber";
 import {
   createFileLogger,
@@ -361,6 +362,13 @@ it.each([
     });
     const { events } = await readTrace(file ?? "");
     expect(events.some(({ event }) => event === "program.event")).toBe(true);
+    // The trace ends before the run does. A check's program then goes, and the record of its
+    // process with it; a conversation's program stays for the next request.
+    const records = join(ctx.dataDir, "conversations", RUNNING);
+    await vi.waitFor(async () => {
+      if (run === "note") expect(ctx.notes.at(-1)?.state).toBe("landed");
+      else expect(existsSync(records) ? await readdir(records) : []).toEqual([]);
+    });
     for (const path of await filesUnder(ctx.dataDir)) {
       const bytes = await readFile(path);
       expect(

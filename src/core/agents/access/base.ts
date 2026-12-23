@@ -22,6 +22,7 @@ import type { partReadCursor } from "../runCallTypes";
 import type { sessionReadsOf } from "../sessionReads";
 import type { createWorkbookSheetTracker } from "../workbookSheetReuse";
 import type { createWorkOut } from "../workings";
+import type { createCheckedItem } from "./checkedItem";
 import type { AgentAccessDeps } from "./deps";
 import type { AdmittedPairing, AgentProposeInput, Done } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
@@ -79,6 +80,7 @@ export interface AccessStage1 {
 
 export interface AccessStage2 extends AccessStage1 {
   readonly call: AccessCall;
+  readonly checkedItem: ReturnType<typeof createCheckedItem>;
   readonly grantMindId: string | null;
   readonly counted: Map<string, readonly string[]>;
   readonly servedSizes: Map<string, JsonSize>;

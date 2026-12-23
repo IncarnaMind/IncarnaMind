@@ -190,6 +190,7 @@ async function oneSentenceCheck(
     return first.value;
   };
   const judgedOutside = createJudgedOutside({
+    leftOutOf: () => new Map(),
     content: {
       read: (_id, fn) => fn(blocks),
       edit: (_id, fn) => inDoc(() => fn(blocks)),

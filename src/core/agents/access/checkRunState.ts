@@ -5,7 +5,7 @@ import type { AccessStage4 } from "./base";
 import type { AdmittedPairing, Done } from "./noteTypes";
 
 export function createCheckRunState(base: AccessStage4) {
-  const { checkRunIds, checkRuns, deps, grant, t, tasksGiven } = base;
+  const { checkedItem, checkRunIds, checkRuns, deps, grant, t, tasksGiven } = base;
   const checkRunIdFor = (targetId: string): string => {
     const existing = checkRunIds.get(targetId);
     if (existing) return existing;
@@ -112,6 +112,7 @@ export function createCheckRunState(base: AccessStage4) {
                   : "failed";
             const unkept = deps.finalizeUnkept?.(targetId, undefined, runScope) ?? 0;
             checkRuns.delete(targetId);
+            checkedItem.ended(targetId);
             deps.askedChecks.end(pairing.id, targetId, {
               reason: "refused",
               cause,

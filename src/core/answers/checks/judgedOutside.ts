@@ -57,6 +57,7 @@ import {
   type ClaimCheckFailure,
   type ClaimCheckResult,
   type ClaimCheckScope,
+  type EvidenceExclusion,
   type MindCheckEarly,
   type UnsupportedReason,
 } from "../../api";
@@ -86,6 +87,14 @@ import { explanationLanguage } from "./explanations";
 import { inValueCell, type SentenceFrame } from "./figureOccurrences";
 import { rowGivenWith } from "./fileTableFrame";
 import { heldEarlySentences } from "./heldEarly";
+import {
+  type EndedUnkept,
+  endedUnkeptFor,
+  endedUnkeptResult,
+  leftOutCites,
+  noSourceOf,
+  withoutLeftOutRun,
+} from "./leftOutCites";
 import { contextReader } from "./lineContext";
 import { withoutMailThread } from "./mailThread";
 import {
@@ -202,6 +211,8 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
   otherwise?: readonly Citation[];
   /** On `supported` only, older-Document Citations whose quotes a newer dated Document replaced (#4376). */
   replaced?: readonly Citation[];
+  /** The Documents of its Citations that weren't kept, which a left-out file may be among (#5070). */
+  dropped?: readonly Pick<Citation, "documentId" | "documentName">[];
   /** True when any `replaced` entry on this result failed cite lookup (#4376). */
   replacedUnconfirmed?: boolean;
   /** The change the agent gave, kept only where its verdict takes one and its words can be (#3715). */
@@ -371,6 +382,8 @@ export interface EvidenceUnkeptResult {
   reason: string;
   /** True when the same sentence failed for the same reason twice back-to-back and was marked not checked. */
   ended: boolean;
+  /** Set when it was refused for citing this left-out Document, not for its evidence's keeping (#5070). */
+  leftOut?: EvidenceExclusion;
   /** The sentence text IncarnaMind holds for `n`, when asking the agent to report it again (#3973). */
   text?: string;
 }
@@ -412,6 +425,8 @@ function rawEvidenceProblem(check: ClaimCheckAttributes): {
   }
   return null;
 }
+
+const leftOutReason = ({ cited: [first] }: EndedUnkept) => first && { leftOut: first.reason };
 
 /** First non-library citation on a mark, for naming which cite failed retention (#3961). */
 function firstCiteOf(check: ClaimCheckAttributes): EvidenceUnkeptResult["cite"] {
@@ -517,6 +532,8 @@ export interface JudgedOutsideOptions {
     batch?: <T>(targetId: string, run: () => T) => T;
   };
   scopeOf(mindId: string, allDocuments: boolean): MindCheckScope;
+  /** Every Document of the Library a check of it leaves out of its evidence, whatever its scope (#5070). */
+  leftOutOf(mindId: string): ReadonlyMap<string, EvidenceExclusion>;
   /** Each live Document's version now. */
   documentVersions(): ReadonlyMap<string, string>;
   /** The Library's lists as the Note's own Check counts them, for stamping `library-unsettled` (#2525). */
@@ -1182,6 +1199,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     agent: string;
     modelId?: string | null;
     scope: ClaimCheckScope;
+    ended: EndedUnkept;
     /**
      * Each mark already on this sentence when the evidence failure occurred, by id, with its
      * revision then, so a verdict written later, or settled since in a mark that was there, is
@@ -1212,7 +1230,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         priorMarks.get(check.id) !== revisionOf(check) &&
         stands(check),
     );
-  const unkeptByRun = new Map<string, { mindId: string; ids: Set<string> }>();
+  /** The sentences each run ended with no result kept, and whether it was the evidence's keeping. */
+  const unkeptByRun = new Map<
+    string,
+    { mindId: string; ids: Map<string, EndedUnkept["reason"]> }
+  >();
   const openingTies = createOpeningTies();
   const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
@@ -2101,6 +2123,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const replacedOutsideScope: number[] = [];
           const rows = rowsReader();
           const evidenceUnkept: EvidenceUnkeptResult[] = [];
+          const leftOut = noSourceOf(options.leftOutOf(mindId));
           const heldTextOf = (sentence: Line): string =>
             sentence.inWorkbookCell ? sentence.text : sentence.said;
           const reported = new Set<number>();
@@ -2173,16 +2196,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             workbookItem: { sentenceIndex: number } | undefined,
             cite: EvidenceUnkeptResult["cite"],
             reason: string,
+            why = endedUnkeptFor([]),
           ) => {
             const notCheckedMark = options.withResult(
               mark,
-              {
-                verdict: "not-checked",
-                reason: "evidence-unkept",
-                detail: null,
-                versions: [],
-                excluded: [],
-              },
+              endedUnkeptResult(why),
               at,
               blocks,
               mindId,
@@ -2196,19 +2214,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             results.set(id, notCheckedMark.id);
             clearUnrepaired(id);
             runPrevInvalid?.delete(id);
-            share?.unkept.add(id);
+            if (why.reason === "evidence-unkept") share?.unkept.add(id);
             if (!unkeptRun) {
-              unkeptRun = { mindId, ids: new Set() };
+              unkeptRun = { mindId, ids: new Map() };
               unkeptByRun.set(effectiveRunKey, unkeptRun);
               capMap(unkeptByRun, TASKS_KEPT);
             }
-            unkeptRun.ids.add(id);
-            evidenceUnkept.push({ n, cite, reason, ended: true });
+            unkeptRun.ids.set(id, why.reason);
+            evidenceUnkept.push({ n, cite, reason, ended: true, ...leftOutReason(why) });
           };
 
           const planned: OutsidePlannedAction<Line>[] = [];
 
-          for (const each of judged) {
+          for (const given of judged) {
+            const each = withoutLeftOutRun(given, leftOut);
             const index = numbers.indexOf(each.n);
             const sentence = index >= 0 ? sentences[index] : undefined;
             if (!sentence) {
@@ -2249,11 +2268,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             unknownCitesSet.delete(each.n);
             changedCitesSet.delete(each.n);
             const { worked } = each;
+            const ended = endedUnkeptFor(leftOutCites(each, leftOut));
+            const [itself] = ended.cited;
             if (
-              worked === null ||
-              (worked?.ok &&
-                !worked.backing.documentIds.every((docId) => scope.documentIds.has(docId))) ||
-              (each.verdict === "supported" && each.replacedUnconfirmed)
+              !itself &&
+              (worked === null ||
+                (worked?.ok &&
+                  !worked.backing.documentIds.every((docId) => scope.documentIds.has(docId))) ||
+                (each.verdict === "supported" && each.replacedUnconfirmed))
             ) {
               unconfirmed.push(each.n);
               runPrevInvalid?.delete(id);
@@ -2285,10 +2307,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               item: decision.entry,
               otherwise: each.otherwise,
               replaced: each.replaced,
-              worked,
+              worked: worked ?? undefined,
               scopeDocumentIds: scope.documentIds,
               scopeAllDocumentIds: scope.scopeAllDocumentIds,
-              excluded: scope.check.scope.excluded,
               citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
               citedOutside: options.citedOutside,
               length: sentence.said.length,
@@ -2341,7 +2362,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               worked,
             });
             // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
-            const badEvidence = rawEvidenceProblem(fullMark);
+            const badEvidence = itself
+              ? {
+                  cite: { document: itself.documentName, pageFrom: null, pageTo: null },
+                  reason: ended.reason,
+                }
+              : rawEvidenceProblem(fullMark);
             if (badEvidence) {
               const repeated = runPrevInvalid?.get(id) === badEvidence.reason;
               const newer = repeated ? newerVerdict(id, sentence, each.n) : null;
@@ -2358,6 +2384,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   workbookItem,
                   cite: badEvidence.cite,
                   reason: badEvidence.reason,
+                  why: ended,
                 });
               } else {
                 if (!runPrevInvalid) {
@@ -2384,6 +2411,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   agent,
                   ...(reportedModel ? { modelId: reportedModel } : {}),
                   scope: scope.check.marked,
+                  ended,
                   priorMarks: unrepaired.get(id)?.priorMarks ?? priorMarksOf(sentence),
                 });
                 unconfirmed.push(each.n);
@@ -2392,6 +2420,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   cite: badEvidence.cite,
                   reason: badEvidence.reason,
                   ended: false,
+                  ...leftOutReason(ended),
                   text: heldTextOf(sentence),
                 });
               }
@@ -2474,6 +2503,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 item.workbookItem,
                 item.cite,
                 item.reason,
+                item.why,
               );
               continue;
             }
@@ -2861,7 +2891,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       for (const key of keys) {
         const ended = unkeptByRun.get(key);
         if (!ended || ended.mindId !== mindId) continue;
-        for (const id of ended.ids) partyUnkept.add(id);
+        for (const [id, reason] of ended.ids) if (reason === "evidence-unkept") partyUnkept.add(id);
         unkeptByRun.delete(key);
       }
       if (pendingEntries.length === 0) return partyUnkept.size;
@@ -2901,13 +2931,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           });
           const full = options.withResult(
             mark,
-            {
-              verdict: "not-checked",
-              reason: "evidence-unkept",
-              detail: null,
-              versions: [],
-              excluded: [],
-            },
+            endedUnkeptResult(entry.ended),
             at,
             blocks,
             mindId,
@@ -2916,8 +2940,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           markSentence(sentence.element, sentence.from, sentence.to, full);
           share?.landed.add(id);
           share?.landedResults.set(id, full.id);
-          share?.unkept.add(id);
-          partyUnkept.add(id);
+          if (entry.ended.reason === "evidence-unkept") {
+            share?.unkept.add(id);
+            partyUnkept.add(id);
+          }
           newlyMarked++;
         }
       });

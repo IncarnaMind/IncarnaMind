@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -392,6 +392,33 @@ async function watchStalls(app: ElectronApplication, window: Page): Promise<void
   });
 }
 
+/** The same in a process that does nothing else: when it is late too, the computer was, not the app. */
+function watchComputer(): () => Stalls {
+  const child = spawn(process.execPath, [
+    "-e",
+    `const from = performance.now(); let last = from;
+     setInterval(() => {
+       const now = performance.now(), ms = Math.round(now - last - 10);
+       last = now;
+       if (ms > 30) console.log(JSON.stringify({ atMs: Math.round(now - from), ms }));
+     }, 10);
+     process.stdin.resume().on("end", () => process.exit());`,
+  ]);
+  let late = "";
+  child.stdout.on("data", (text) => {
+    late += text;
+  });
+  return () => {
+    child.kill();
+    return summed(
+      late
+        .split("\n")
+        .slice(0, -1)
+        .map((line) => JSON.parse(line)),
+    );
+  };
+}
+
 const summed = (gaps: { atMs: number; ms: number }[]): Stalls => ({
   longestMs: Math.max(0, ...gaps.map((each) => each.ms)),
   over100: gaps.filter((each) => each.ms > 100).length,
@@ -527,15 +554,22 @@ const WORDS = {
   "zh-CN": "董事会五点前要一页关于仓库的说明，列出每周箱数，不要有意外。",
 } as const;
 
-/** Types as a person does, all the while given, and returns what was typed. */
+const SENTENCES_A_PARAGRAPH = 6;
+const evenlySpaced = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** Types as a person does, in paragraphs, all the while given, and returns what was typed. */
 async function typeFor(window: Page, language: Language, until: number): Promise<string> {
   let typed = "";
-  while (Date.now() < until) {
+  for (let sentence = 1; Date.now() < until; sentence += 1) {
     for (const letter of WORDS[language]) {
       await window.keyboard.type(letter);
       typed += letter;
       await pause(90);
       if (Date.now() >= until) break;
+    }
+    if (sentence % SENTENCES_A_PARAGRAPH === 0) {
+      await window.keyboard.press("Enter");
+      typed += "\n";
     }
   }
   return typed;
@@ -600,6 +634,7 @@ for (const busy of [false, true]) {
       await editor.click();
       await window.keyboard.press("ControlOrMeta+End");
       if (process.env.BUSY_PROFILE) await profileMain(app, false);
+      const computer = watchComputer();
       await watchStalls(app, window);
       const from = Date.now();
       const until = from + minutes * 60_000;
@@ -640,7 +675,7 @@ for (const busy of [false, true]) {
         }
       })();
       const typed = await typeFor(window, "en", until);
-      const stalls = await readStalls(app, window);
+      const stalls = { ...(await readStalls(app, window)), computer: computer() };
       console.log(`[${name}] stalls ${JSON.stringify(stalls)}`);
       if (process.env.BUSY_PROFILE) {
         await mkdir(RESULTS, { recursive: true });
@@ -694,12 +729,12 @@ for (const busy of [false, true]) {
         gaps: { meeting: saved.gaps, transcript: gaps },
         liveAtStop: { state: live?.transcript?.state, lines: live?.transcript?.lines },
         comparison,
-        typedKept: text.replaceAll("\u00a0", " ").includes(typed.trim()),
+        typedKept: evenlySpaced(text).includes(evenlySpaced(typed)),
         typedLength: typed.length,
         left,
         samples,
       });
-      expect.soft(text.replaceAll("\u00a0", " "), "what was typed").toContain(typed.trim());
+      expect.soft(evenlySpaced(text), "what was typed").toContain(evenlySpaced(typed));
       expect.soft(left, "processes left after quitting").toEqual({ programs: [], app: [] });
       expect.soft(gaps, "gaps in the Transcript").toEqual([]);
       for (const side of ["microphone", "system"] as const) {

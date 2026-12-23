@@ -16,6 +16,7 @@ import type {
   JudgedVerdict,
   Worked,
 } from "./judgedOutside";
+import type { EndedUnkept } from "./leftOutCites";
 import { otherwiseQuotesOf } from "./outsideResult";
 
 export type OutsidePlannedAction<TLine> = {
@@ -30,6 +31,7 @@ export type OutsidePlannedAction<TLine> = {
       workbookItem: { sentenceIndex: number } | undefined;
       cite: EvidenceUnkeptResult["cite"];
       reason: string;
+      why: EndedUnkept;
     }
   | {
       kind: "mark";
