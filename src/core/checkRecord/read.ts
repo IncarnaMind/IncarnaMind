@@ -532,6 +532,12 @@ function holdsAiText(element: Y.XmlElement, from: number, to: number): boolean {
   return false;
 }
 
+/** The places the page counts in these rows that `sentences` doesn't hold: Analysis tables, and Citations not found (#4138). */
+export interface UnlistedPlaces {
+  supported: number;
+  look: number;
+}
+
 export function readRecord(sources: RecordSources): {
   sentences: SentenceItem[];
   citations: CitationItem[];
@@ -540,6 +546,7 @@ export function readRecord(sources: RecordSources): {
   requests: string[];
   /** How many unmarked claims and Analysis table columns not recalculated the page counts as not checked (#3460). */
   notChecked: number;
+  unlisted: UnlistedPlaces;
 } {
   const { fragment, documents, folderId, model } = sources;
   const gate = sources.gate ?? createWallGate(sources);
@@ -558,6 +565,14 @@ export function readRecord(sources: RecordSources): {
   const sentences: SentenceItem[] = [];
   const recordCites: RecordCiteItem[] = [];
   const requests: string[] = [];
+  const uncounted = emptyHealth();
+  let place = 0;
+  const readNow = (citations: readonly Partial<CitationAttributes>[]) =>
+    citations.map((attributes, pos) => ({
+      attributes,
+      pos,
+      check: citationState(attributes, documents, sources.kept).check,
+    }));
   const checked = checkedSentences(fragment);
   for (const {
     element,
@@ -566,11 +581,11 @@ export function readRecord(sources: RecordSources): {
     sentence,
     cited,
     citations,
-    place,
+    place: citedAt,
     noteText,
     ...marked
   } of checked) {
-    const at = { sentence, citations, place, ...(noteText !== undefined && { noteText }) };
+    const at = { sentence, citations, place: citedAt, ...(noteText !== undefined && { noteText }) };
     const { check, shown, kept } = asRecorded(
       withPageConfirmed(marked.check),
       (each) => reading.ofMarked(at, each),
@@ -578,8 +593,20 @@ export function readRecord(sources: RecordSources): {
     );
     requests.push(check.request);
     const result = sentenceResultOf(shown, check, cited.length);
-    if (!result || (kept && !foundAgainst(check, result))) continue;
     const chart = element.nodeName === CHART_NODE ? ({ kind: "chart" } as const) : {};
+    if (!result || (kept && !foundAgainst(check, result))) {
+      if (kept || shown.state === "kept")
+        countSentence(uncounted, {
+          from: place++,
+          text: sentence,
+          ...chart,
+          claim: null,
+          citations: readNow(citations),
+          inTable: false,
+          state: { kind: "kept" },
+        });
+      continue;
+    }
     const origin =
       blockOrigin(fragment, topOf(fragment, element)) ??
       (holdsAiText(element, from, to) ? "ai" : "user");
@@ -601,11 +628,7 @@ export function readRecord(sources: RecordSources): {
       text: sentence,
       ...chart,
       claim: { shown, check, ...chart },
-      citations: citations.map((attributes, pos) => ({
-        attributes,
-        pos,
-        check: citationState(attributes, documents, sources.kept).check,
-      })),
+      citations: readNow(citations),
       inTable: false,
       state: checkedSentence({ text: sentence, check: shown, skipped: false, kept: false }),
     });
@@ -890,8 +913,6 @@ export function readRecord(sources: RecordSources): {
         (workbookCells !== undefined || !inValueCell(sentence.figures))) ||
     isOpinion(opinions, sentence);
   const inCheckedRow = rowCoveredFor(fragment, skipped, reading);
-  const uncounted = emptyHealth();
-  let place = 0;
   for (const sentence of every) {
     if (
       checked.some(
@@ -914,11 +935,7 @@ export function readRecord(sources: RecordSources): {
       text: sentence.text,
       ...(chart && { kind: "chart" as const }),
       claim: null,
-      citations: sentence.citations.map((attributes, pos) => ({
-        attributes,
-        pos,
-        check: citationState(attributes, documents, sources.kept).check,
-      })),
+      citations: readNow(sentence.citations),
       inTable: false,
       heading: sentence.element.nodeName === "heading",
       state: checkedSentence({
@@ -949,9 +966,15 @@ export function readRecord(sources: RecordSources): {
       );
     }
   }
-  const notChecked = checkRows(withoutTitles(uncounted, verification, checked.length))
-    .filter(({ row }) => row === "toCheck" || row === "cantCheck")
-    .reduce((sum, { places }) => sum + places.length, 0);
+  const uncountedRows = new Map(
+    checkRows(withoutTitles(uncounted, verification, checked.length)).map(({ row, places }) => [
+      row,
+      places.length,
+    ]),
+  );
+  const uncountedIn = (row: CheckRow) => uncountedRows.get(row) ?? 0;
+  const notChecked = uncountedIn("toCheck") + uncountedIn("cantCheck");
+  const unlisted = { supported: uncountedIn("supported"), look: uncountedIn("look") };
 
   const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
   const idOf = new Map<Footnote, string>();
@@ -1029,7 +1052,7 @@ export function readRecord(sources: RecordSources): {
       signOff: signOffNow({ state: "checked", record: mark }, sources.personId),
     });
   }
-  return { sentences, citations, recordCites, requests, notChecked };
+  return { sentences, citations, recordCites, requests, notChecked, unlisted };
 }
 
 function citationRecordFields(

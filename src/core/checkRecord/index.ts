@@ -34,7 +34,13 @@ import { firstLineOf } from "../mindText";
 import { renderCsv } from "./csv";
 import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
-import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
+import {
+  type CitationItem,
+  type RecordCiteItem,
+  readRecord,
+  type SentenceItem,
+  type UnlistedPlaces,
+} from "./read";
 import { collectDocumentRefs, type DocumentRefs } from "./recordRefs";
 import { leftUnread } from "./unread";
 import {
@@ -116,6 +122,7 @@ export interface CheckRecord {
   language: Language;
   /** How many unmarked claims and Analysis table columns not recalculated the page counts as not checked (#3460). */
   notChecked: number;
+  unlisted?: UnlistedPlaces;
 }
 
 export interface CheckRecordFile {
@@ -170,6 +177,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       unreadPlaces,
       unreadPictures,
       notChecked,
+      unlisted,
       rawFigures,
     } = deps.read(mind.id, (fragment) => {
       const refs =
@@ -291,6 +299,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       documents,
       language,
       notChecked,
+      unlisted,
     };
   }
 

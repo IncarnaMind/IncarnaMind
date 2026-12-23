@@ -1283,7 +1283,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
 
   /**
    * Match a task's original numbers to the sentences as the Note holds them now.
-   * Conversation reports can leave edited or removed sentences out and keep the rest.
+   * A shared check's reports leave edited or removed sentences out and keep the rest.
    */
   const sentencesOf = (
     task: string,
@@ -1968,7 +1968,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             () => (narrow ? narrowLinesOf(lines, narrow) : lines.filter(isOpen)),
             liveResolved,
             (sentence) => contextKeyOf(contextOf(sentence.element)),
-            share !== undefined && kept?.conversation === true && verification === null,
+            share !== undefined && verification === null,
           );
           if (typeof taskLines === "string") return { ok: false, reason: taskLines };
           const { matches, missing } = taskLines;
