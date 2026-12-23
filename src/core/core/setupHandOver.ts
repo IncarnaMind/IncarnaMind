@@ -22,7 +22,6 @@ export function setupHandOver(ctx: Stage27) {
     adapters,
     aiOutputs,
     annotations,
-    bind,
     boundFolderAt,
     checks,
     content,
@@ -61,7 +60,6 @@ export function setupHandOver(ctx: Stage27) {
     ...late.ownAiChecks.runningChecks(),
     ...(late.acpNarrowChecks?.runningWhole() ?? []),
   ];
-  bind({ checkRunning: () => runningChecks().length > 0 });
   const keepResults = createKeptResults({
     fileChecks,
     checks,

@@ -1230,7 +1230,6 @@
 /* A picture in a Word file a quote was read from (#5038). */
 .docx-view [data-cited] {
   outline: 2px solid var(--quote-edge);
-  outline-offset: 3px;
 }
 
 /*

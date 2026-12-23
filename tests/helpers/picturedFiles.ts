@@ -10,7 +10,7 @@ import { paragraph, picture, wordFile } from "./word";
 export const PICTURED_FORMATS = ["pptx", "docx", "pdf"] as const;
 export type PicturedFormat = (typeof PICTURED_FORMATS)[number];
 
-const JPEG = readFileSync(join(import.meta.dirname, "../fixtures/scans/en-small.jpg"));
+const JPEG = readFileSync(join(__dirname, "../fixtures/scans/en-small.jpg"));
 
 /** A table as the text reader reads one: each cell a line of its own, `rows` from the top down. */
 export function tableLines(
@@ -33,29 +33,58 @@ export function tableLines(
 const slidePicture = (part: string, width: number, height: number) =>
   `<p:pic><p:nvPicPr><p:cNvPr id="5" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${part}"/></p:blipFill><p:spPr>${xfrm(914_400, 1_828_800, width, height)}</p:spPr></p:pic>`;
 
+/** A deck with the same picture on each of its slides. */
+export const deckRepeating = (titles: readonly string[]): Uint8Array =>
+  pptxOf({
+    slides: titles.map((title) => ({
+      shapes: `${sp({ body: txBody(para(title)), txBox: true })}${slidePicture("rId9", 6_096_000, 3_429_000)}`,
+      rels: rel("rId9", "image", "../media/image1.png"),
+    })),
+    parts: [{ name: "ppt/media/image1.png", data: gradientPng(320, 0) }],
+  });
+
+const wordPicture = (part: string, size: [number, number]) =>
+  picture(part, "", { size }).replace(
+    "</pic:pic>",
+    `<pic:spPr><a:xfrm><a:ext cx="${size[0] * 12_700}" cy="${size[1] * 12_700}"/></a:xfrm></pic:spPr></pic:pic>`,
+  );
+
 /** A file of two pages of text, the second with a picture: `small`, a logo's size. */
 export function picturedFile(
   format: PicturedFormat,
   [first, second]: readonly [string, string],
-  { small = false, tint = 0 }: { small?: boolean; tint?: number } = {},
+  {
+    small = false,
+    tint = 0,
+    drawn,
+  }: {
+    small?: boolean;
+    tint?: number;
+    /** What the picture shows; a plain one without it. */
+    drawn?: (type: "image/png" | "image/jpeg") => Uint8Array;
+  } = {},
 ): Uint8Array {
   if (format === "pdf") {
     return buildPdf([
       { lines: [first] },
-      { lines: [second], scan: JPEG, scanAt: small ? [40, 20, 72, 500] : [300, 200, 72, 400] },
+      {
+        lines: [second],
+        scan: drawn ? Buffer.from(drawn("image/jpeg")) : JPEG,
+        scanAt: small ? [40, 20, 72, 500] : [384, 216, 72, 400],
+      },
     ]);
   }
-  const png = gradientPng(320, tint);
+  const png = drawn ? Buffer.from(drawn("image/png")) : gradientPng(320, tint);
   if (format === "docx") {
     return wordFile({
-      body: `${paragraph(first)}${paragraph(second)}<w:p>${picture("rId9", "", { size: small ? [40, 20] : [360, 240] })}</w:p>`,
+      body: `${paragraph(first)}${paragraph(second)}<w:p>${wordPicture("rId9", small ? [40, 20] : [384, 216])}</w:p>`,
       media: { rId9: { name: "media/image1.png", data: png } },
     });
   }
   const [width, height] = small ? [300_000, 200_000] : [6_096_000, 3_429_000];
   return pptxOf({
     slides: [first, second].map((words, at) => ({
-      shapes: `${sp({ body: txBody(para(words)), txBox: true })}${at === 1 ? slidePicture("rId9", width, height) : ""}`,
+      shapes: `${sp({ body: txBody(para(words)), txBox: true, spPr: xfrm(914_400, 914_400, 9_144_000, 457_200) })}${at === 1 ? slidePicture("rId9", width, height) : ""}`,
       ...(at === 1 && { rels: rel("rId9", "image", "../media/image1.png") }),
     })),
     parts: [{ name: "ppt/media/image1.png", data: png }],
