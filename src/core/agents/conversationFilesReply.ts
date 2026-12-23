@@ -1,6 +1,7 @@
 import type { Logger } from "../adapters";
 import type { NoteCitation, NoteTurnReading, SearchScope } from "../api";
 import type { ClosestPlacesTurnHandle, ClosestPlacesTurnRequest } from "./closestPlacesTurn";
+import type { CopyNames } from "./conversationFilesCopyNames";
 import { cleanConversationText, replyFileResolver } from "./conversationFilesLinks";
 import type { ConversationPlaceLookup } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
@@ -67,6 +68,8 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     rawPath: string,
     options?: { readonly allowRelative?: boolean },
   ): ConversationPlaceLookup | null;
+  /** The copies' names as they stand in text without a path (#5080). */
+  copyNames?(conversationId: string, mindId?: string): CopyNames | null;
   scopeKey(pairingId: string, mindId: string, scope?: SearchScope, allDocuments?: boolean): string;
   /** Where a Document's current version is laid out for the conversation, once prepared. */
   fileOf?(conversationId: string, documentId: string): string | null;

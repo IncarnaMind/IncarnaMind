@@ -12,6 +12,7 @@ import { object } from "./agentCommand";
 import { ruleFolder } from "./claudeCodeRuleFolder";
 import { agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
 import { searchActionOf } from "./ownSearch";
+import { wholeDiskSearchRefusal } from "./wholeDiskSearch";
 
 export type { Places } from "./ownPlaces";
 
@@ -227,7 +228,7 @@ export function steeringAnswer(
     name === "Bash" || name === "PowerShell"
       ? steering.names(text(given.command), name === "Bash")
       : path !== "" && steering.steering(path, text(input.cwd)) !== null;
-  if (!asks) return {};
+  if (!asks) return (name === "Bash" && wholeDiskSearchRefusal(text(given.command))) || {};
   return {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",

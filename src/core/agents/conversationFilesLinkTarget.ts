@@ -1,3 +1,4 @@
+import type { CopyNames } from "./conversationFilesCopyNames";
 import type { ConversationFileLookup } from "./conversationFilesPaths";
 
 /** Resolves paths in a conversation's mirrored library folder when sanitizing replies (#4392). */
@@ -5,6 +6,8 @@ export interface ConversationFilesReplyResolver {
   readonly libraryDir: string;
   readonly roots?: readonly string[];
   lookup(rawPath: string): ConversationFileLookup | null;
+  /** The copies' names on their own, without a path (#5080). */
+  readonly names?: CopyNames;
 }
 
 export interface ParsedLibraryTarget {
