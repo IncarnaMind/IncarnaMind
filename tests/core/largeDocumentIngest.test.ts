@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { StatementSync } from "node:sqlite";
 import { expect, test, vi } from "vitest";
 import { processedOf } from "../../src/core/documents/laidOut";
-import { shinglesOf } from "../../src/core/documents/textCopies";
+import { shinglesOf } from "../../src/core/documents/textShingles";
 import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import {

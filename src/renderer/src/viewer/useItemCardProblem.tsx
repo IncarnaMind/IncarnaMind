@@ -1,6 +1,7 @@
 import type { AgentPairing } from "../../../core/api";
 import { forgetAsked, type useAskedAgent } from "../askedAgent";
 import { CheckWithOther } from "../components/CheckWithOther";
+import { countItAction } from "../countIt";
 import type { CardNeedsAi, CardProblem } from "../editor/HealthCardBody";
 import type { CheckedItem } from "../fileCheckStore";
 import { fixFirst } from "../fixFirst";
@@ -74,6 +75,13 @@ export function useItemCardProblem({
             void (folderId ? store.pickDocumentsIntoFolder(folderId) : store.pickDocuments());
           },
         },
+        onClose: dismiss,
+      };
+    }
+    if (problem.sharedText) {
+      return {
+        text: problem.words,
+        action: countItAction(problem.sharedText, t, onTryAgain),
         onClose: dismiss,
       };
     }

@@ -46,7 +46,7 @@ const SENTENCES_LEFT: Record<string, number> = {
   "core/helpers.ts": 4,
   "core/setupStartup.ts": 1,
   "documents/evidence.ts": 2,
-  "documents/index.ts": 21,
+  "documents/index.ts": 20,
   "documents/library.ts": 4,
   "documents/retention.ts": 8,
   "documents/web/index.ts": 2,

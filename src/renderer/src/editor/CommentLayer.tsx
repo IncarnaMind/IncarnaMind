@@ -16,14 +16,13 @@ import {
   useState,
 } from "react";
 import type * as Y from "yjs";
-import { type CommentMessage, MIND_COMMENTS_FIELD, type MindComment } from "../../../core/api";
+import type { CommentMessage, MindComment } from "../../../core/api";
 import { formatDateTime } from "../../../shared/dates";
 import {
   addressComment,
   authorName,
   type CommentPlace,
   cancelComment,
-  commentsOf,
   deleteComment,
   editComment,
   myName,
@@ -33,10 +32,13 @@ import {
   saveComment,
   useCommentsUi,
 } from "../comments";
+import { EarlierCommentsLine } from "../components/EarlierCommentsLine";
 import { CommentLineIcon } from "../components/icons";
 import { TypingTextarea } from "../components/TypingTextarea";
+import { useEarlierComments } from "../earlierComments";
 import { useLanguage, useT } from "../i18n";
-import { COMMENTS_REDRAWN, commentRuns } from "./commentSchema";
+import { commentRuns } from "./commentSchema";
+import { useLiveComments } from "./liveComments";
 import { noteTabsOf, tabHiddenRanges } from "./noteTabs";
 import { Popover } from "./Popover";
 import { observeEditorLayout } from "./tableResizeDom";
@@ -96,33 +98,6 @@ function useRoomBeside(editor: Editor, wanted: boolean): boolean {
   return room;
 }
 
-/** The comments of the Mind, read again whenever the map or the text changes. */
-export function useLiveComments(editor: Editor, doc: Y.Doc): MindComment[] {
-  const [comments, setComments] = useState(() => commentsOf(doc));
-  useEffect(() => {
-    const map = doc.getMap(MIND_COMMENTS_FIELD);
-    const read = () =>
-      setComments((prev) => {
-        const next = commentsOf(doc);
-        return prev.length === 0 && next.length === 0 ? prev : next;
-      });
-    const changed = () => {
-      read();
-      if (!editor.isDestroyed) {
-        editor.view.dispatch(editor.state.tr.setMeta(COMMENTS_REDRAWN, true));
-      }
-    };
-    read();
-    map.observe(changed);
-    editor.on("update", read);
-    return () => {
-      map.unobserve(changed);
-      if (!editor.isDestroyed) editor.off("update", read);
-    };
-  }, [editor, doc]);
-  return comments;
-}
-
 const EMPTY_COMMENT_PLACES = new Map<string, CommentPlace>();
 
 /** The mark's ids on the text the page shows now, the open tab's (#3414), and where each starts and ends. */
@@ -151,7 +126,7 @@ export function CommentLayer({
   /** A Mind a newer version wrote: its comments show, and nothing changes them. */
   readOnly?: boolean;
 }) {
-  const comments = useLiveComments(editor, doc);
+  const { shown: comments } = useEarlierComments(editor, doc, useLiveComments(editor, doc));
   // Drawn again as another tab opens: its comments are the ones beside the page.
   useEditorState({ editor, selector: ({ editor: now }) => noteTabsOf(now.state).open });
   const draft = useCommentsUi((state) => (state.draft?.mindId === mindId ? state.draft : null));
@@ -633,7 +608,8 @@ export function CommentsButton({
   doc: Y.Doc;
 }) {
   const t = useT();
-  const comments = useLiveComments(editor, doc);
+  const all = useLiveComments(editor, doc);
+  const { shown: comments, earlier } = useEarlierComments(editor, doc, all);
   const open = useCommentsUi((state) => state.listOpen === mindId);
   const showList = useCommentsUi((state) => state.showList);
   const button = useRef<HTMLButtonElement>(null);
@@ -660,7 +636,9 @@ export function CommentsButton({
     dom.addEventListener("click", click);
     return () => dom.removeEventListener("click", click);
   }, [editor, mindId, ask]);
-  if (comments.length === 0) return null;
+  if (all.length === 0) return null;
+  const words =
+    comments.length === 0 ? t("comments.list") : t("comments.fold", { count: comments.length });
   return (
     <>
       {/* In the tab strip, as the check's badge is: its icon and count, its name on hover (#3765). */}
@@ -671,18 +649,19 @@ export function CommentsButton({
         data-testid="comments-count"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t("comments.fold", { count: comments.length })}
-        title={t("comments.fold", { count: comments.length })}
+        aria-label={words}
+        title={words}
         onClick={() => showList(open ? null : mindId)}
       >
         <CommentLineIcon className="flex-none" aria-hidden="true" />
-        <span className="tabular-nums">{comments.length}</span>
+        {comments.length > 0 && <span className="tabular-nums">{comments.length}</span>}
       </button>
       {open && button.current && (
         <CommentsList
           editor={editor}
           mindId={mindId}
           comments={comments}
+          earlier={earlier}
           anchor={button.current}
           onClose={() => showList(null)}
         />
@@ -696,12 +675,14 @@ export function CommentsList({
   editor,
   mindId,
   comments,
+  earlier,
   anchor,
   onClose,
 }: {
   editor: Editor;
   mindId: string;
   comments: readonly MindComment[];
+  earlier: ReturnType<typeof useEarlierComments>["earlier"];
   anchor: HTMLElement;
   onClose(): void;
 }) {
@@ -756,6 +737,7 @@ export function CommentsList({
             </span>
           </button>
         ))}
+        <EarlierCommentsLine {...earlier} className="p-2" />
       </div>
     </Popover>
   );

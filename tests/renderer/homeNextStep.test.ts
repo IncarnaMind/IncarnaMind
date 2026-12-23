@@ -279,6 +279,12 @@ describe("A file the User's AI handed over (#4170)", () => {
     expect(translate("zh-CN", "home.next.check", { mind: "预算" })).toBe("核对“预算”");
   });
 
+  test("part of it checked and nothing found: Home offers Check for the lines that wait", () => {
+    const partly = { kind: "checked", total: 2, done: 1, partly: true } as const;
+    expect(choose(handed(partly))).toMatchObject({ kind: "check", count: 0 });
+    expect(choose(handed({ ...partly, look: 1 }))).toMatchObject({ kind: "look", count: 1 });
+  });
+
   const aboutFile = (step: ReturnType<typeof choose>) => step !== null && "file" in step;
 
   test("while it is checked, all of it fine, or older than the newest note, Home speaks of the note", () => {

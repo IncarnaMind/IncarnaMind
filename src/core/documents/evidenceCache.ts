@@ -6,6 +6,8 @@ export interface EvidenceSnapshot {
   stamp: string;
   citedByIds: readonly string[];
   ownFileExcluded: readonly string[];
+  /** The Documents the User counts as evidence all the same. */
+  counted: ReadonlySet<string>;
   ownWorkings: readonly string[];
   ownNoteDocs: readonly { id: string; mindId: string }[];
   duplicatedFrom: ReadonlyMap<string, string>;
@@ -36,6 +38,13 @@ export function createEvidenceSnapshotCache(db: Database): () => EvidenceSnapsho
            )`,
       )
       .map((row) => row.id);
+    const counted = new Set(
+      db
+        .all<{ id: string }>(
+          "SELECT id FROM documents WHERE deleted_at IS NULL AND counted_as_evidence = 1",
+        )
+        .map((row) => row.id),
+    );
     const ownWorkings = db
       .all<{ id: string }>(
         `SELECT d.id FROM documents d
@@ -54,7 +63,15 @@ export function createEvidenceSnapshotCache(db: Database): () => EvidenceSnapsho
         duplicatedFrom.set(row.id, row.source);
       }
     }
-    cached = { stamp, citedByIds, ownFileExcluded, ownWorkings, ownNoteDocs, duplicatedFrom };
+    cached = {
+      stamp,
+      citedByIds,
+      ownFileExcluded,
+      counted,
+      ownWorkings,
+      ownNoteDocs,
+      duplicatedFrom,
+    };
     return cached;
   };
 }

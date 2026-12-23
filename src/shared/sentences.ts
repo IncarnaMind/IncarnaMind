@@ -43,6 +43,15 @@ const PAGE_REFERENCE = /(?:^|\s)(?:p|pp)\.$/iu;
 /** A company's abbreviation ends a sentence when a court decision's citation follows it: "…bought from Acme Co. Smith v. Jones, …". */
 const COMPANY_ABBREVIATION = /(?:^|\s)(?:inc|ltd|co|corp)\.$/iu;
 
+/** The number or letter typed before a heading or a list's line ("1. Summary", "2.1. 全年", "II. Use"): it says nothing to check. */
+const LINE_NUMBER = /^(?:\d{1,3}(?:\.\d{1,3})*|[A-Za-z]|[IVXivx]+)[.．]$/u;
+
+/** Whether the words from `from` to `to` only number the line they start, with more of it to come. */
+export const numbersItsLine = (text: string, from: number, to: number) =>
+  LINE_NUMBER.test(text.slice(from, to)) &&
+  text.slice(text.lastIndexOf("\n", from) + 1, from).trim() === "" &&
+  hasWords(text.slice(to).split("\n", 1)[0] ?? "");
+
 /** The words a brief puts before its cites: "See also Smith Dep. 45:3–12." */
 const CITATION_SIGNAL =
   /\b(?:see|also|cf|accord|but|e\.g|compare|with|and|generally|contra)\b\.?,?/giu;
@@ -291,6 +300,10 @@ export function sentenceSpans(written: string, figures: readonly number[] = []):
       ((ABBREVIATION.test(before) && !(startsDecision && COMPANY_ABBREVIATION.test(before))) ||
         (PAGE_REFERENCE.test(before) && /^\d/u.test(text.slice(from, to))) ||
         (englishStop !== null && goesOnPast(englishStop)));
+    if (numbersItsLine(text, from, to)) {
+      englishStop = null;
+      continue;
+    }
     if (previous && joined && from < to) previous.to = to;
     else if (previous && overlapsCitation(previous.to, from)) {
       previous.to = to;

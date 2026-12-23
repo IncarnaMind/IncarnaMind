@@ -111,6 +111,7 @@ export function setupChecks(ctx: Stage10) {
             document.status,
             document.notCited,
             document.ownFile,
+            document.counted,
             document.readHiddenSheets,
           ]),
       ),

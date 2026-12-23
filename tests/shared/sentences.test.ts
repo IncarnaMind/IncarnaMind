@@ -21,6 +21,29 @@ describe("The sentences of a paragraph", () => {
     ]);
   });
 
+  test("the number typed before a heading or a line is not a sentence of its own", () => {
+    expect(sentences("1. 摘要")).toEqual(["摘要"]);
+    expect(sentences("2.1. Trips over the year")).toEqual(["Trips over the year"]);
+    expect(sentences("II. 使用情况\nA. 全年骑行次数")).toEqual(["使用情况", "全年骑行次数"]);
+    expect(sentences("3. The workshop closed. It opened again in May.")).toEqual([
+      "The workshop closed.",
+      "It opened again in May.",
+    ]);
+  });
+
+  test("a number that says something stays a sentence", () => {
+    expect(sentences("42.")).toEqual(["42."]);
+    expect(sentences("How many stations are there? 24. The council built them.")).toEqual([
+      "How many stations are there?",
+      "24.",
+      "The council built them.",
+    ]);
+    expect(sentences("2025. Riders made more trips.")).toEqual([
+      "2025.",
+      "Riders made more trips.",
+    ]);
+  });
+
   test("a Citation right after a full stop belongs to the sentence before it", () => {
     expect(
       sentences(`Spring tides come at full moon.${INLINE_NODE} Neap tides come between.`),

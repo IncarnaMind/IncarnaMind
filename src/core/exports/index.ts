@@ -10,6 +10,7 @@ import { analysisTableNote, tableShownIn } from "../../shared/analysisTables";
 import { layoutChart } from "../../shared/chartLayout";
 import { chartSvg } from "../../shared/chartSvg";
 import { seriesName } from "../../shared/charts";
+import { INCARNAMIND, isEarlierCheckComment } from "../../shared/checkComments";
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import {
   citationState,
@@ -33,7 +34,7 @@ import { propertyWords } from "../../shared/fileProperties";
 import { translate } from "../../shared/i18n";
 import { factWords, sourceWords, versionsWithLibrary } from "../../shared/libraryFacts";
 import { citationLocation, type Translate } from "../../shared/locations";
-import { mindCommentsOf } from "../../shared/mindComments";
+import { lostMine, mindCommentsOf } from "../../shared/mindComments";
 import { mindScopeOf } from "../../shared/mindScope";
 import { missingNumberWords } from "../../shared/missingNumbers";
 import { mindName } from "../../shared/naming";
@@ -124,7 +125,6 @@ import { isUnverified, numberCitations, packPages, renderSourcePack } from "./so
 import { type ThinEntries, thinEntries } from "./thinEntries";
 import type { WordCitationTracker } from "./wordCitationTracker";
 import type { ReviewChoices } from "./wordReview";
-import { INCARNAMIND } from "./wordReview";
 
 /** What a footnote needs of a live Document: a web page's site, address and fetch dates. */
 type LiveDocument = SourceDocument;
@@ -263,6 +263,8 @@ interface Prepared {
   attributesOf: ReadonlyMap<Footnote, Partial<CitationAttributes>>;
   /** The Mind's comments (#328), written as Word comments with their threads and resolved state. */
   comments: MindComment[];
+  /** The Word file's comments from an earlier check, which no Word file keeps. */
+  earlierCheckComments: MindComment[];
   gate: WallGate;
 }
 
@@ -472,16 +474,18 @@ export function createExports(deps: ExportsDependencies) {
     const fileMessage = (message: CommentMessage) => message.word !== undefined;
     const mine = (message: CommentMessage) =>
       message.word === undefined && (message.author === null || message.author === INCARNAMIND);
-    const messages = comments.flatMap((root) => [root, ...root.replies]);
+    const earlierCheckComments = comments.filter(isEarlierCheckComment);
+    const keptComments = comments.filter((each) => !earlierCheckComments.includes(each));
+    const messages = keptComments.flatMap((root) => [root, ...root.replies]);
     const myComments = messages.filter(userMessage).length;
     const fileComments = messages.filter(fileMessage).length;
     const myCommentsShown = format !== "docx" || (options.includeMyComments ?? !someoneElses);
     const writtenComments =
       format === "docx" && !myCommentsShown
-        ? comments
+        ? keptComments
             .filter((root) => !mine(root))
             .map((root) => ({ ...root, replies: root.replies.filter((reply) => !mine(reply)) }))
-        : comments;
+        : keptComments;
     const shown = withoutEmptyTitle(
       withTabSections(read, (n) => translate(language, "noteTabs.defaultTitle", { n })),
     );
@@ -548,6 +552,7 @@ export function createExports(deps: ExportsDependencies) {
           : null,
       attributesOf,
       comments: writtenComments,
+      earlierCheckComments,
       gate,
     };
   };
@@ -1081,7 +1086,7 @@ export function createExports(deps: ExportsDependencies) {
     try {
       if (state) Y.applyUpdate(doc, state);
       const { exportWordPatch } = await import("./wordPatch");
-      const { data, report, commented, checkComments, footnotes, aiTextMarked } =
+      const { data, report, commented, checkComments, footnotes, aiTextMarked, takenOut } =
         await exportWordPatch({
           bytes: await deps.wordPackage(prepared.mindId),
           blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
@@ -1097,6 +1102,7 @@ export function createExports(deps: ExportsDependencies) {
           withPictures: (blocks) => withPictures(blocks, language, deps),
           review: reviewChoices(prepared, true),
           comments: prepared.comments,
+          earlierCheckComments: prepared.earlierCheckComments,
           marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
           bodiesOpen: !prepared.gate.hidesUnknownReads && !forAgent,
           citationMarks: (reserved) =>
@@ -1119,7 +1125,7 @@ export function createExports(deps: ExportsDependencies) {
         data,
         word: report,
         needsDetails: [...thin.documents],
-        ...reviewOf(prepared, commented, checkComments),
+        ...reviewOf(prepared, commented, checkComments, takenOut),
       };
     } finally {
       doc.destroy();
@@ -1127,18 +1133,12 @@ export function createExports(deps: ExportsDependencies) {
   }
 }
 
-/** The User's own comments and replies among the comments a file couldn't keep (#328). */
-const lostMine = (lost: readonly MindComment[]): number =>
-  lost.reduce(
-    (count, root) => count + [root, ...root.replies].filter((each) => each.author === null).length,
-    0,
-  );
-
 function reviewOf(
   prepared: Prepared,
   commented: readonly FailedSentence[],
   comments: number,
-): Pick<MindExport, "sentenceChecks" | "trackedChanges"> {
+  takenOut = prepared.earlierCheckComments.length,
+): Pick<MindExport, "sentenceChecks" | "trackedChanges" | "earlierCheckComments"> {
   const asComments = prepared.format === "docx" && prepared.options.commentFailedChecks;
   const counted = asComments ? commented : prepared.failedSentences;
   const count = (check: FailedSentence["check"]) =>
@@ -1159,6 +1159,7 @@ function reviewOf(
       comments: asComments ? comments : 0,
     },
     trackedChanges: prepared.trackedChanges,
+    ...(prepared.format === "docx" && takenOut > 0 && { earlierCheckComments: takenOut }),
   };
 }
 

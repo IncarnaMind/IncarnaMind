@@ -85,5 +85,7 @@ describe("whether checks leave a Document out of their evidence, as the window s
     const library = { groups: [folder(true)], assignments: [filed] };
     expect(countedByChoice(exported(true), settings(true), library)).toBe(false);
     expect(countedByChoice({ id: "notes", ownFile: null }, settings(true), null)).toBe(false);
+    const counted = { id: "report", ownFile: null, counted: true } as const;
+    expect(countedByChoice(counted, settings(true), null)).toBe(true);
   });
 });

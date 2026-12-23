@@ -254,7 +254,7 @@ describe("Word export of a checked Word file with results as comments", () => {
       }
       const review = await reviewOf(await openWordPackage(result.data));
       expect(review.comments).toBe(written.length);
-      expect(review.authors).toContain("IncarnaMind");
+      expect(review.ownComments).toBeGreaterThan(0);
     },
   );
 
