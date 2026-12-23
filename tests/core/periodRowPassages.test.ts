@@ -162,4 +162,38 @@ describe("the workbook's row of a sentence's period", () => {
     },
     60_000,
   );
+
+  // protects=a count that looks like a year, in the sentence or the sheet, doesn't cost the sentence its month's row (#5038); fails_when=2026 employees is taken for the year 2026, so the row is read as headings or another year's is given
+  it.each([
+    [
+      "Fernway employed 2026 people in March 2026.",
+      ["Month", "Employees"],
+      ["Feb 2026", "Mar 2026"],
+      PROSE,
+    ],
+    [
+      "枫威公司2026年3月在职员工共2026人。",
+      ["月份", "在职员工"],
+      ["2026年2月", "2026年3月"],
+      ["人员说明", "年度报告", "会议记录"].map((name) => ({
+        name: `${name}.md`,
+        content: `# 枫威公司${name}\n\n枫威公司2026年3月在职员工共1987人，在职员工人数继续增加。\n`,
+      })),
+    ],
+  ])(
+    "tells a count from a year: %s",
+    async (sentence, headings, [february = "", march = ""], prose) => {
+      const staff = workbook("HR workbook.xlsx", "Headcount", [
+        headings,
+        [february, 2025],
+        [march, 2031],
+      ]);
+      const [given] = await givenFrom([...prose, staff], [sentence]);
+      const rows = given?.filter(({ document }) => document === "HR workbook") ?? [];
+      expect(rows.map(({ text }) => text).join("\n")).toContain(`${headings[1]}`);
+      expect(rows.map(({ text }) => text).join("\n")).toMatch(/2031/);
+      expect(rows.map(({ text }) => text).join("\n")).not.toMatch(/2025/);
+    },
+    60_000,
+  );
 });

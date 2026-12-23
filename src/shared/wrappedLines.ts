@@ -50,7 +50,8 @@ function isRow(line: string): boolean {
   return words.length > ENDS_IN_FIGURES && figures.slice(-ENDS_IN_FIGURES).every(Boolean);
 }
 
-const ENDS = /[.!?。！？…:：;；][*_"”’'）)\]】」』]*$/u;
+/** Whether a line ends a sentence, or names what follows. */
+export const ENDS = /[.!?。！？…:：;；][*_"”’'）)\]】」』]*$/u;
 const NOTE_MARKS = /[¹²³⁰⁴-⁹①-⑳]+$/u;
 const ONLY_A_LINK = /^(?:https?:\/\/|www\.)\S+$/iu;
 const STARTS_WITH_A_TAG = /^<\/?[a-z!]/iu;
