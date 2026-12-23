@@ -87,6 +87,31 @@ export function ConsentDialog() {
       ? "agents.connect.reads.scoped.write"
       : "agents.connect.reads.scoped";
 
+  const intro = (
+    <p className={`${dialogTextClass} shrink-0`}>
+      {t(isFirstAsk ? "consent.dialog.body" : "consent.dialog.bodyMore", { purpose, service })}
+    </p>
+  );
+  const sends = request && (
+    <>
+      <ul className={ruledListClass}>
+        {request.newKinds.map((kind) => (
+          <li key={kind} className="py-2 text-ui text-ink">
+            {t(dataKindKey(request.flow.id, kind, request.flow.service.agentClient))}
+          </li>
+        ))}
+      </ul>
+      <ProviderDataUseNotice service={request.flow.service} />
+    </>
+  );
+  const note = (
+    <p className={`${hintClass} shrink-0`}>
+      {t("consent.dialog.note")}
+      {gap(t("consent.dialog.note"), t("privacy.changeAnyTime"))}
+      {t("privacy.changeAnyTime")}
+    </p>
+  );
+
   return (
     <dialog
       ref={dialog}
@@ -122,52 +147,23 @@ export function ConsentDialog() {
                   {t("agents.connect.details")}
                 </summary>
                 <div className="mt-2 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-                  <p className={dialogTextClass}>
-                    {t(isFirstAsk ? "consent.dialog.body" : "consent.dialog.bodyMore", {
-                      purpose,
-                      service,
-                    })}
-                  </p>
-                  <ul className={ruledListClass}>
-                    {request.newKinds.map((kind) => (
-                      <li key={kind} className="py-2 text-ui text-ink">
-                        {t(dataKindKey(request.flow.id, kind, request.flow.service.agentClient))}
-                      </li>
-                    ))}
-                  </ul>
-                  <ProviderDataUseNotice service={request.flow.service} />
+                  {intro}
+                  {sends}
                   {codexRun && (
                     <p data-testid="consent-codex-note" className={dialogTextClass}>
                       {t("agents.connect.codexInstructions")}
                     </p>
                   )}
-                  <p className={hintClass}>
-                    {t("consent.dialog.note")}
-                    {gap(t("consent.dialog.note"), t("privacy.changeAnyTime"))}
-                    {t("privacy.changeAnyTime")}
-                  </p>
+                  {note}
                 </div>
               </details>
             </>
           ) : (
             <>
               <div className="flex min-h-0 flex-1 flex-col gap-2">
-                <p className={`${dialogTextClass} shrink-0`}>
-                  {t(isFirstAsk ? "consent.dialog.body" : "consent.dialog.bodyMore", {
-                    purpose,
-                    service,
-                  })}
-                </p>
+                {intro}
                 <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-                  {/* What it sends: rows split by rules. */}
-                  <ul className={ruledListClass}>
-                    {request.newKinds.map((kind) => (
-                      <li key={kind} className="py-2 text-ui text-ink">
-                        {t(dataKindKey(request.flow.id, kind, request.flow.service.agentClient))}
-                      </li>
-                    ))}
-                  </ul>
-                  <ProviderDataUseNotice service={request.flow.service} />
+                  {sends}
                   {request.flow.service.id === CHATGPT_SERVICE.id && (
                     <p data-testid="consent-chatgpt-note" className={dialogTextClass}>
                       {t("chatgpt.consent.note")}
@@ -175,11 +171,7 @@ export function ConsentDialog() {
                   )}
                 </div>
               </div>
-              <p className={`${hintClass} shrink-0`}>
-                {t("consent.dialog.note")}
-                {gap(t("consent.dialog.note"), t("privacy.changeAnyTime"))}
-                {t("privacy.changeAnyTime")}
-              </p>
+              {note}
             </>
           )}
           <div className={`${dialogActionsClass} shrink-0`}>

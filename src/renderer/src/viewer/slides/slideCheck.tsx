@@ -11,21 +11,19 @@ import type { Document } from "../../../../core/api";
 import type { SlideOutline } from "../../../../core/documents/formats/pptx";
 import type { SlideDrawing } from "../../../../core/documents/formats/pptxDrawing";
 import { setClaimFocus, setOpenClaim, setPeekingClaim, useChecks } from "../../checks";
-import { ClaimMark } from "../../editor/ClaimCheckCard";
 import { useCardPlace } from "../../editor/checkPlace";
-import { markOf, markShown, type ShownClaim, shownClaims } from "../../editor/claimChecks";
-import { type FileCard, FileCardContext } from "../../editor/fileCardContext";
+import { markShown, type ShownClaim, shownClaims } from "../../editor/claimChecks";
+import type { FileCard } from "../../editor/fileCardContext";
 import { layoutFileMarks, MARK_GAP, MARK_HEIGHT } from "../../editor/marginMarks";
-import { InReplyContext, MindIdContext } from "../../editor/mindContext";
 import { type FileCheckMark, useFileCheck } from "../../fileCheck";
 import { useT } from "../../i18n";
+import { fileItem } from "../../itemOutcomes";
 import { useCheckEditor, useDocumentFolder } from "../checkEditor";
+import { FileCheckCards, MARK_ROOM, type PlacedMark, PlacedMarks } from "../FileCheckCards";
 import { placeShown, useAskedPlaces, useFileCard } from "../fileClaims";
 import { useVersionContentHash } from "../useDocumentFile";
 import { type SlideCheckPlace, type SlideCheckRanges, slideCheckRanges } from "./slidePlaces";
 
-/** How far left of its line a mark stands, and how far apart two on one line stand. */
-const MARK_ROOM = 22;
 /** What a mark stands left of. */
 const BLOCKS = "p, li, td, h2";
 const NO_MARKS: readonly FileCheckMark[] = [];
@@ -56,11 +54,7 @@ export function useDeckCheck(
   const version = useVersionContentHash();
   const file = useFileCheck(document.id, version);
   const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(file, {
-    item: {
-      kind: "file",
-      documentId: document.id,
-      ...(version !== null && { contentHash: version }),
-    },
+    item: fileItem(document.id, version),
     folderId: useDocumentFolder(document.id),
   });
   const tab = useCardPlace(targetId ?? document.id);
@@ -151,13 +145,6 @@ export function useCardSlide(check: DeckCheck | null, onSlide: (slide: number) =
 
 export const checkedWords = (checkId: string): string =>
   `[data-file-check~="${CSS.escape(checkId)}"]`;
-
-interface PlacedMark {
-  claim: ShownClaim;
-  shown: boolean;
-  top: number;
-  left: number;
-}
 
 /** Where each mark stands in `frame`: left of its line, a chart's down its side, and a folded note's after the word "Speaker notes". */
 function placeMarks(
@@ -271,32 +258,15 @@ export function SlideCheckMarks({
     return () => frame.removeEventListener("click", press);
   }, [frame, tab, editable, inert]);
   return (
-    <FileCardContext.Provider value={check.card}>
-      <InReplyContext.Provider value={true}>
-        <MindIdContext.Provider value={check.targetId}>
-          <div
-            data-testid="file-check-marks"
-            data-quote-skip=""
-            className="file-check-marks slide-check-marks"
-            inert={inert}
-          >
-            {marks.map((mark) => (
-              <ClaimMark
-                key={`${mark.claim.check.id}:${markOf(mark.claim)}`}
-                claim={mark.claim}
-                editor={check.editor}
-                mindId={check.targetId}
-                doc={check.doc}
-                inline
-                shown={mark.shown}
-                reveal={false}
-                onRevealed={() => undefined}
-                style={{ top: mark.top, left: mark.left }}
-              />
-            ))}
-          </div>
-        </MindIdContext.Provider>
-      </InReplyContext.Provider>
-    </FileCardContext.Provider>
+    <FileCheckCards card={check.card} targetId={check.targetId}>
+      <div
+        data-testid="file-check-marks"
+        data-quote-skip=""
+        className="file-check-marks slide-check-marks"
+        inert={inert}
+      >
+        <PlacedMarks marks={marks} editor={check.editor} mindId={check.targetId} doc={check.doc} />
+      </div>
+    </FileCheckCards>
   );
 }
