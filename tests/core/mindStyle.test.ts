@@ -139,16 +139,31 @@ describe("what exports keep of a Mind's font", () => {
       '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>',
     );
     expect(await docDefaults(serif.id)).toBe(
-      '<w:rFonts w:ascii="Source Serif 4" w:hAnsi="Source Serif 4" w:cs="Source Serif 4"/>',
+      '<w:rFonts w:ascii="Source Serif 4" w:hAnsi="Source Serif 4" w:eastAsia="Source Serif 4" w:cs="Source Serif 4"/>',
     );
     expect(await docDefaults(mono.id)).toBe(
-      '<w:rFonts w:ascii="JetBrains Mono" w:hAnsi="JetBrains Mono" w:cs="JetBrains Mono"/>',
+      '<w:rFonts w:ascii="JetBrains Mono" w:hAnsi="JetBrains Mono" w:eastAsia="JetBrains Mono" w:cs="JetBrains Mono"/>',
     );
     expect(await docDefaults(songti.id)).toBe(
-      '<w:rFonts w:ascii="Songti SC" w:hAnsi="Songti SC" w:cs="Songti SC"/>',
+      '<w:rFonts w:ascii="Songti SC" w:hAnsi="Songti SC" w:eastAsia="Songti SC" w:cs="Songti SC"/>',
     );
     expect(await docDefaults(awkward.id)).toContain(
       'w:ascii="Fonts &amp; &quot;Co&quot; &lt;1&gt;"',
+    );
+  });
+
+  test("Word is told which text is Chinese, whatever language the app is in", async () => {
+    const { core } = await setUp();
+    const languages = async (text: string) => {
+      const mind = await core.createMind({ title: "Tides" });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [{ type: "paragraph", content: [{ type: "text", text }] }]);
+      const files = unzip((await core.exportMind(mind.id, { format: "docx" })).data);
+      return /<w:lang [^>]*>/.exec(part(files, "word/styles.xml"))?.[0];
+    };
+    expect(await languages("Neap tides are weak.")).toBe('<w:lang w:val="en-US"/>');
+    expect(await languages("小潮较弱，每月出现两次，最强的潮汐在满月之后到来。")).toBe(
+      '<w:lang w:val="en-US" w:eastAsia="zh-CN"/>',
     );
   });
 

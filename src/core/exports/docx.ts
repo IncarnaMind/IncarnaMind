@@ -130,8 +130,8 @@ export interface DocxOptions {
   /** The Mind's comments (#328), written as Word comments with their threads and resolved state. */
   comments?: readonly MindComment[];
   labels: ExportLabels;
-  /** The language Word checks the text in, e.g. "en-US". */
-  language: string;
+  /** Whether the text or the interface is Chinese: Word then breaks and checks Chinese as Chinese. */
+  chinese: boolean;
   paper: "letter" | "a4";
   /** When the document was made, ISO 8601. */
   created: string;
@@ -333,7 +333,7 @@ export function renderDocx(
       { name: "word/_rels/document.xml.rels", data: relationshipsXml(relationships) },
       {
         name: "word/styles.xml",
-        data: stylesPart(options.language, comments.length > 0, options.font, options.lineSpacing),
+        data: stylesPart(options.chinese, comments.length > 0, options.font, options.lineSpacing),
       },
       { name: "word/settings.xml", data: settings(header !== null) },
       { name: "word/numbering.xml", data: numberingPart(target.lists) },

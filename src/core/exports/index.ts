@@ -985,7 +985,7 @@ export function createExports(deps: ExportsDependencies) {
           {
             title,
             labels,
-            language: language === "zh-CN" ? "zh-CN" : "en-US",
+            chinese: language === "zh-CN" || prepared.textLanguage === "zh-CN",
             paper: deps.paper(),
             created: deps.now(),
             review: reviewChoices(prepared, false),
