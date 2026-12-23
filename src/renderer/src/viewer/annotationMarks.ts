@@ -6,6 +6,7 @@
  * focus (`AnnotationNoteLayer`).
  */
 import type { Annotation, AnnotationColour } from "../../../core/api";
+import { drawnAlike } from "../../../shared/drawnRadicals";
 import { findQuote, findQuoteOccurrences, type TextRange } from "../../../shared/quoteMatch";
 import { iconMarkup } from "../components/icons";
 import { markText, piecesOf, textNodes } from "./domQuote";
@@ -24,19 +25,23 @@ export interface AnnotationRange extends TextRange {
  */
 export function placedRange(
   text: string,
-  annotation: Annotation,
-  quote = annotation.quote,
+  { quote, anchor }: Pick<Annotation, "quote" | "anchor">,
 ): TextRange | null {
   const occurrences = findQuoteOccurrences(text, quote);
   const matches = occurrences.length > 0 ? occurrences : (findQuote(text, quote) ?? []);
   if (matches.length <= 1) return matches[0] ?? null;
-  const parts = annotation.anchor?.parts ?? [];
-  const before = parts[0]?.before ?? "";
-  const after = parts.at(-1)?.after ?? "";
-  const fits = (range: TextRange) =>
-    (before === "" || text.slice(0, range.start).endsWith(before)) &&
-    (after === "" || text.slice(range.end).startsWith(after));
-  return matches.find(fits) ?? matches[0] ?? null;
+  const parts = anchor?.parts ?? [];
+  const fitting = (read: (text: string) => string) => {
+    const before = read(parts[0]?.before ?? "");
+    const after = read(parts.at(-1)?.after ?? "");
+    const around = read(text);
+    return matches.find(
+      ({ start, end }) =>
+        (before === "" || around.slice(0, start).endsWith(before)) &&
+        (after === "" || around.slice(end).startsWith(after)),
+    );
+  };
+  return fitting((each) => each) ?? fitting(drawnAlike) ?? matches[0] ?? null;
 }
 
 /** Where each highlight's quote is in `text`, in order; one whose words aren't there is left out. */

@@ -110,9 +110,15 @@ export function AskedCheckLine({
   const sharedText = state === "failed" ? asked.asked.problem?.sharedText : undefined;
   const before = sharedText
     ? countItAction(sharedText, t, () => void ask(agent))
-    : background === true
-      ? fixFirst(problem, agent.client, "checks-asked", t)
-      : undefined;
+    : problem === "no-documents"
+      ? {
+          label: t("checks.addFiles"),
+          testId: "checks-asked-add-files",
+          onClick: () => void useAppStore.getState().pickDocuments(),
+        }
+      : background === true
+        ? fixFirst(problem, agent.client, "checks-asked", t)
+        : undefined;
   const orgOff = problem === "org-plan-off";
   const again = !orgOff && !sharedText && (
     <LineAction

@@ -51,6 +51,7 @@ import type { RecordCitePlace } from "../../recordCites/referents";
 import { currentTask } from "../../runs/current";
 import { checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
+import { sentencesToWatch } from "./mailThread";
 import {
   type CheckOutcome,
   type CheckRuns,
@@ -65,7 +66,6 @@ import { claimsAtOnce } from "./runChecks";
 import {
   checkText,
   everySentence,
-  keptAsView,
   markedSentences,
   markSentence,
   recordReadingOf,
@@ -256,13 +256,9 @@ export function createContradictionWatch(options: WatchOptions) {
     const folderId = options.mindFolder(mindId);
     const title = options.mindTitle?.(mindId) ?? "";
     const read = content.read(mindId, (blocks) => {
-      const marks = stretches ? [] : markedSentences(blocks);
       const found = stretches
         ? selectedSentences(blocks, stretches)
-        : {
-            ok: true as const,
-            sentences: everySentence(blocks).filter((each) => !keptAsView(marks, each)),
-          };
+        : { ok: true as const, sentences: sentencesToWatch(blocks) };
       if (!found.ok) return found;
       const framing = framingReader(title);
       const cited = found.sentences.filter(

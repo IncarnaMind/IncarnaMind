@@ -7,6 +7,9 @@ const FROM_WORD = /urn:schemas-microsoft-com:office:word|class=["']?Mso|mso-list
 
 const LIST = /mso-list:\s*(l\d+)\s+level(\d+)\s+(lfo\d+)/i;
 
+// Chinese Word and WPS draw their bullets with letters of these fonts: "l" is a round one in Wingdings.
+const BULLET_FONT = /font-family:\s*["']?(?:Wingdings|Webdings|Symbol)\b/i;
+
 const isElement = (node: Node): node is Element => node.nodeType === 1;
 
 // Whitespace between Word's paragraphs, and its comments, hold nothing to keep.
@@ -22,16 +25,25 @@ interface ListParagraph {
   level: number;
 }
 
+function inBulletFont(marker: Element, paragraph: Element): boolean {
+  for (let at: Element | null = marker; at && at !== paragraph; at = at.parentElement) {
+    const style = at.getAttribute("style") ?? "";
+    if (/font-family:/i.test(style)) return BULLET_FONT.test(style);
+  }
+  return false;
+}
+
 function listParagraphOf(node: Node): ListParagraph | null {
   if (!isElement(node)) return null;
   const element = node;
   const found = element.tagName === "P" ? LIST.exec(element.getAttribute("style") ?? "") : null;
   if (!found) return null;
   const marker = element.querySelector('[style*="mso-list:Ignore" i]');
+  const typed = (marker?.textContent ?? "").replace(/\s/g, "");
   return {
     element,
     marker,
-    shown: (marker?.textContent ?? "").replace(/\s/g, ""),
+    shown: marker && inBulletFont(marker, element) ? "•" : typed,
     listId: `${found[1]} ${found[3]}`,
     level: Number(found[2]) - 1,
   };

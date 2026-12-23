@@ -41,6 +41,11 @@ const RAMPS = `Most freight vans use the south ramp, ${"because the north ramp f
 
 const REPORT = wordFile({ body: [TRIPS, COST, VANS].map((text) => paragraph(text)).join("") });
 
+const screenshot = async (window: Page, name: string) => {
+  const folder = process.env["INCARNAMIND_SCREENSHOTS"];
+  if (folder) await window.screenshot({ path: join(folder, `${name}.png`) });
+};
+
 const added = (window: Page, paths: string[]) =>
   window.getByTestId("add-documents-input").setInputFiles(paths);
 
@@ -374,21 +379,49 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-// protects=with two Word files among those added neither the line nor the empty page makes a guess: they stay as they are (#4956); fails_when=one offers to check one of them
-test("with two Word files added the line stays as it is", async () => {
-  await writeFile(join(sources, "Harbour letter.docx"), REPORT);
-  const { app, window } = await launched("en");
-  try {
-    await added(window, files("Harbour facts.md", "Harbour letter.docx", "Harbour report.docx"));
-    const line = window.getByTestId("undo-line");
-    await expect(line).toContainText("Added 3 Documents");
-    await expect(line.getByTestId("ask-added-documents")).toBeVisible();
-    await expect(line.getByTestId("check-added-document")).toHaveCount(0);
-    await expect(window.getByTestId("mind-none-open").getByRole("button")).toHaveText(["New note"]);
-  } finally {
-    await app.close();
-  }
-});
+for (const { language, letter } of [
+  { language: "en", letter: "Harbour letter" },
+  { language: "zh-CN", letter: "港口说明" },
+] as const) {
+  // protects=with several Word files among those added neither the line nor the empty page makes a guess: both let the User pick, from the files just added, the one to check, and its check runs (#5023); fails_when=one names a Word file itself, there is no way to check from either, or the pick checks another file
+  test(`with two Word files added the User picks the one to check (${language})`, async () => {
+    test.setTimeout(120_000);
+    await writeFile(join(sources, `${letter}.docx`), wordFile({ body: paragraph(TRIPS) }));
+    const { app, window } = await launched(language);
+    try {
+      await added(window, files("Harbour facts.md", `${letter}.docx`, "Harbour report.docx"));
+      const pick = translate(language, "undo.checkOneAdded");
+      const line = window.getByTestId("undo-line");
+      await expect(line.getByTestId("ask-added-documents")).toBeVisible();
+      await expect(line.getByTestId("check-added-document")).toHaveCount(0);
+      const page = window.getByTestId("mind-none-open");
+      await expect(page.getByRole("heading")).toHaveText(
+        translate(language, "mind.noneOpen.checkOne.title"),
+      );
+      await expect(page.getByRole("button")).toHaveText([
+        pick,
+        translate(language, "sidebar.newMind"),
+      ]);
+      await screenshot(window, `several-word-${language}`);
+      await pointAndClick(window, line.getByRole("button", { name: pick }));
+      const items = line.getByRole("menuitem");
+      await expect(items).toHaveCount(3);
+      await screenshot(window, `several-word-${language}-menu`);
+      await pointAndClick(window, items.filter({ hasText: letter }));
+      await expect(window.getByRole("tab", { name: letter })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(window.getByTestId("file-check").getByTestId("note-check")).toHaveAttribute(
+        "data-state",
+        "look",
+        { timeout: 60_000 },
+      );
+    } finally {
+      await app.close();
+    }
+  });
+}
 
 const DECK = plainDeck([
   { title: "Harbour in 2025", lines: [TRIPS, COST] },

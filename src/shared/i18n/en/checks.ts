@@ -38,6 +38,8 @@ export const messages = {
   "checks.head.against": "against “{scope}” ({count} Documents)",
   "checks.head.against.all": "against all {count} Documents",
   "checks.head.against.all.none": "no Documents to check against yet",
+  "checks.mailThread": "The email below yours isn’t checked",
+  "checks.mailThread.check": "Check it too",
   "checks.head.against.all.one": "against your 1 Document",
   "checks.head.against.all.uncounted": "against all Documents",
   "checks.head.against.none": "against “{scope}” (no Documents)",

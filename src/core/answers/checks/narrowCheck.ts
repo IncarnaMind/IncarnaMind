@@ -96,12 +96,14 @@ export function isLineSkipped(
     occurrence: number;
     text: string;
     key: string;
+    inMailThread?: boolean;
   },
   skipped: ReadonlySet<string>,
   resolvedBasis?: { isSkipped(blockId: string, occurrence: number, text: string): boolean },
   narrow?: SingleSentenceCheckScope,
 ): boolean {
   if (!isNarrowLine(sentence, narrow)) return true;
+  if (sentence.inMailThread && !narrow) return true;
   if (sentence.always) return false;
   if (sentence.inWorkbookCell && resolvedBasis) {
     return resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text);

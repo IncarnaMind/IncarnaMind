@@ -4,6 +4,7 @@
  * hyphen that split a word at a line end is gone ("em-\nploy" reads "employ"), a quote that stops
  * at one runs to the end of the word, and a real hyphen stays. Shown only; matching is unchanged.
  */
+import { LIST_NUMBER_END } from "./listNumbers";
 import { type Inline, parseInlineMarkdown } from "./markdownParse";
 import { vaultShownSlice } from "./obsidianQuote";
 import type { TextRange } from "./quoteMatch";
@@ -116,7 +117,7 @@ function read(raw: string, evidence: string, lines: QuoteLines = "join"): string
   return joined
     .replace(WHITESPACE_RUN, (run, offset: number) => {
       if (run.includes(ROW_END)) return "\n";
-      if (!run.includes("\n")) return " ";
+      if (!run.includes("\n")) return run === LIST_NUMBER_END ? run : " ";
       if (lines === "keep") return run.replace(/[^\S\n]+/gu, "");
       const before = joined.charAt(offset - 1);
       const after = joined.charAt(offset + run.length);

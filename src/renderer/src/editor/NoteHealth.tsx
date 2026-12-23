@@ -40,6 +40,7 @@ import { useCardPlace } from "./checkPlace";
 import { coverageOf, markKeyOf, sameCoverage, shownClaims } from "./claimChecks";
 import { OUTDATED_WORDS, ROW_WORDS, RowMark } from "./HealthCardBody";
 import { type CheckRow, checkRows, type NoteHealth as Health } from "./healthCounts";
+import { MailThreadLine } from "./MailThreadLine";
 import { CheckedMore } from "./MindCheckLine";
 import { useRunModel } from "./ModelChip";
 import { footnoteMarkerAt } from "./marginMarks";
@@ -313,6 +314,7 @@ export function HealthCard({
           {t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting")}
         </ProblemLine>
       )}
+      <MailThreadLine editor={editor} doc={doc} mindId={mindId} running={running !== undefined} />
       <AddedDocumentsLine doc={doc} mindId={mindId} />
       <div ref={rowsRef} className="check-rows" data-testid="mind-health">
         {rows

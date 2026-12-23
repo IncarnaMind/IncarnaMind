@@ -3,7 +3,7 @@
  * read for a phrase kept within a budget (#3989).
  */
 import type { WindowedPassage } from "../documents/search";
-import { citeSpansOf, type PassageSentenceSpan, sentenceSpansOf } from "./passageCites";
+import { citeSpansOf, type PassageSentenceSpan, sentenceSpansOf } from "./passageSentences";
 import {
   isPureHanPhrase,
   mayHold,

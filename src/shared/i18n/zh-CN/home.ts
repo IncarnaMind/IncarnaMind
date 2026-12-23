@@ -13,6 +13,7 @@ export const messages = {
   "home.greeting.morning": "早上好",
   "home.minds": "{count} 篇笔记",
   "home.minds.one": "1 篇笔记",
+  "home.paste": "也可以直接粘贴要核对的文字。",
   "home.newMind.more": "更多新建方式",
   "home.next.check": "核对“{mind}”",
   "home.next.checkAgain": "重新核对“{mind}”中的 {count} 处",

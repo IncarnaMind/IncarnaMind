@@ -1616,6 +1616,10 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
       expect(await line(before)).toContain(
         zh ? "对照 Claude Code 可读取的 2 个文档" : "against the 2 Documents Claude Code can read",
       );
+      checkReach = { agent: "Claude Code", documents: 0 };
+      expect(await line(before)).toContain(
+        zh ? "还没有可对照的文档" : "no Documents to check against yet",
+      );
       checkReach = null;
       expect(await line(before)).toContain(zh ? "对照全部 3 个文档" : "against all 3 Documents");
       expect(await line(clean)).toContain(acrossAll);

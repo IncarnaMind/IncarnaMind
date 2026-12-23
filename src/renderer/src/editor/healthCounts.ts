@@ -40,10 +40,11 @@ import {
 } from "../../../shared/claimChecks";
 import { emptyHealth } from "../../../shared/emptyHealth";
 import { readTableBinding } from "../../../shared/figureRuns";
+import { isLeftOut } from "../../../shared/mailThread";
 import { isSkippedLine, sentenceKey } from "../../../shared/mindCheck";
 import { countSentence, countTable, type NoteHealth } from "../../../shared/noteHealth";
 import { isLabelAlone } from "../../../shared/rowResults";
-import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
+import { onlyNamesItsTable } from "../../../shared/sentences";
 import { withRecuts } from "../../../shared/skippedRecuts";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
@@ -63,6 +64,7 @@ import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { chartClaimAt, claimOverlapping, claimsDisjoint, claimsWithin } from "./claimLookup";
 import { footnotePlaces } from "./footnotePlaces";
 import type { KeptPlace } from "./keptMarks";
+import { lineText, mailThreadOnPage } from "./mailThread";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { sentencesOf } from "./paragraphSentences";
 import { recutKeysOn, skippedOn } from "./referenceBlocks";
@@ -128,6 +130,8 @@ export interface SentenceInput {
   workbook?: WorkbookCheck | null;
   /** Whether heading blocks count as sentences, as a file's check reads them (#3412, #4374). */
   headings?: boolean;
+  /** The User asked for the mail thread below their draft to be checked too (`mailThreadChecked`). */
+  threadChecked?: boolean;
 }
 
 export interface NoteHealthInput extends SentenceInput {
@@ -194,12 +198,6 @@ function inValueCell(doc: ProseMirrorNode, pos: number): boolean {
   return false;
 }
 
-/** A line's text as the core's check reads it: an inline node as U+FFFC, a line break as "\n". */
-const lineText = (paragraph: ProseMirrorNode): string =>
-  paragraph.textBetween(0, paragraph.content.size, "\n", (leaf) =>
-    leaf.type.name === "hardBreak" ? "\n" : INLINE_NODE,
-  );
-
 const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
   let holds = false;
   paragraph.forEach((child) => {
@@ -248,6 +246,7 @@ function eachSentence(
         )
       : null;
   const inNote = verification === null && workbook === null && input.headings !== true;
+  const thread = inNote && input.threadChecked !== true ? mailThreadOnPage(doc) : null;
   const formulaIds = workbook ? new Set(workbook.formulaBlocks) : null;
   const typedIds = workbook?.typedBlocks ? new Set(workbook.typedBlocks) : null;
   const skippedCells = new Set<number>();
@@ -462,6 +461,7 @@ function eachSentence(
       return;
     }
     const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
+    const leftOut = thread?.get(node);
     const cellInfo = workbook && table && cellPos !== null ? workbookCells.get(cellPos) : undefined;
     for (const sentence of sentencesOf(node, perCellWorkbook && cellInfo !== undefined)) {
       const from = pos + sentence.from;
@@ -469,6 +469,7 @@ function eachSentence(
       const words = sentence.text;
       const { hasFigures } = sentence;
       const claim = claimOverlapping(input.claims, disjointClaims, from, to);
+      if (claim === null && isLeftOut(leftOut, sentence.from - 1)) continue;
       if (
         perCellWorkbook &&
         cellInfo &&
@@ -625,11 +626,12 @@ export function sentencesToCheck(
   skipped: ReadonlySet<string> = new Set(),
   within?: (place: SentencePlace) => boolean,
   omitted: readonly KeptMark[] = [],
+  threadChecked = false,
 ): SentencePlace[] {
   const places: SentencePlace[] = [];
   eachSentence(
     state.doc,
-    { claims: shownClaims(state), skipped, kept: keptSpans(state), omitted },
+    { claims: shownClaims(state), skipped, kept: keptSpans(state), omitted, threadChecked },
     (place) => {
       if (place.state.kind === "to-check" && (!within || within(place))) places.push(place);
     },

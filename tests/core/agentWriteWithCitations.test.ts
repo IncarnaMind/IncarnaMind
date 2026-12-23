@@ -8,12 +8,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { MAX_CITES, sentencesOf } from "../../src/core/agents/access";
 import { findInlineQuoteTags, rewriteInlineQuoteTags } from "../../src/core/agents/inlineCitations";
 import {
-  citeSpansOf,
   createPassageCiteRegistry,
   formatCitedTimedText,
   formatCitedWindow,
-  sentenceSpansOf,
 } from "../../src/core/agents/passageCites";
+import { citeSpansOf, sentenceSpansOf } from "../../src/core/agents/passageSentences";
 import { ALL_SHARED_ID, CITATION_NODE, type CitationLocation } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { translate } from "../../src/shared/i18n";

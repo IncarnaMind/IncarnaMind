@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Document } from "../../../core/api";
 import { type DocxResult, extractDocx } from "../../../core/documents/formats/docx";
+import { quoteAsDrawn, quotesAsDrawn } from "../../../shared/numberedQuotes";
 import { highlightsOf, useAnnotations, useDocumentAnnotations } from "../annotations";
 import { EarlierCommentsLine } from "../components/EarlierCommentsLine";
 import { ExportResultLine } from "../components/ExportResultLine";
@@ -26,6 +27,7 @@ import { FileStates } from "./FileStates";
 import "./officeFonts.css";
 import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/OutlinePanel";
 import { citedPlaceGone } from "./citedPlace";
+import { markInNotes } from "./markInNotes";
 import { mapOfficeFontNames } from "./officeFontNames";
 import { CitationMark, quoteMarkOf, quoteTone } from "./quoteMark";
 import { isCurrentQuote, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./quoteSteps";
@@ -320,13 +322,7 @@ function DocxPages({
       .map((unit) => `section.${CLASS_NAME} > ${unit.label?.notes ? "ol" : "article"}`)
       .join(",");
     const found = markEachQuote(target, (quote) => {
-      const inNotes = (list: readonly DocxComment[]) => {
-        for (const comment of list) {
-          const marked = markQuote(textNodes(comment.note), quote);
-          if (marked) return marked;
-        }
-        return null;
-      };
+      const words = quoteAsDrawn(docx.units, quote);
       const anchoredInSection = section
         ? comments.current.filter(
             (comment) =>
@@ -335,8 +331,9 @@ function DocxPages({
         : [];
       const find = () =>
         target.pageFrom === undefined
-          ? (markQuote(textNodes(body), quote) ?? inNotes(comments.current))
-          : (markQuote(quoteNodesIn(body, section, place), quote) ?? inNotes(anchoredInSection));
+          ? (markQuote(textNodes(body), words) ?? markInNotes(comments.current, quote))
+          : (markQuote(quoteNodesIn(body, section, place), words) ??
+            markInNotes(anchoredInSection, quote));
       return find() ?? withoutFootnoteNumbers(body, find);
     });
     setDrawn([...body.querySelectorAll<HTMLElement>("[data-quote-highlight]")]);
@@ -385,11 +382,12 @@ function DocxPages({
     const body = host.current;
     if (!body || rendered !== "yes") return;
     unmarkAnnotationsInDom(body);
-    markAnnotationsInDom(body, highlightsOf(stored), (annotation) =>
+    const highlights = quotesAsDrawn(docx.units, highlightsOf(stored));
+    markAnnotationsInDom(body, highlights, (annotation) =>
       translateNow(annotation.note === null ? "annotations.addNote" : "annotations.menu.editNote"),
     );
     return () => unmarkAnnotationsInDom(body);
-  }, [rendered, stored]);
+  }, [docx, rendered, stored]);
 
   // The Citation's mark: in the page's right margin, level with the quote's first line; for a
   // quote in a comment's note, in the margin between the page's text and the note (#76).

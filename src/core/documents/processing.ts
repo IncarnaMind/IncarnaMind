@@ -119,9 +119,11 @@ import type { PictureProblem } from "./web/pictures";
  * chart text writes its dates as dates, gives a line without its own categories
  * its columns' ones, and names what the outer level of its categories covers).
  * 39: #5023 (a PDF's running header is no longer read into the headings of a
- * table that goes on under it).
+ * table that goes on under it). 40: #5023 (a Word file's paragraph is read with the number Word
+ * draws before it; a radical a Mac font draws as an ideograph is read as that one, and #3702 a PDF
+ * line set apart from the next by more than from its other lines keeps its break).
  */
-export const PROCESSING_VERSION = 39;
+export const PROCESSING_VERSION = 40;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -197,14 +199,16 @@ export const PROCESSING_VERSION = 39;
  * ends inside a row is named as not read whole, and a damaged sheet keeps every row read whole
  * before the damage, formulas with no saved value among them (#3963). Version 38 only decks', whose
  * charts' text changes (#4908); a deck without charts comes out as it was, embeddings too.
- * Version 39 only PDFs' whose table goes on under a running header set over its columns; one read
- * before keeps its headings until it is next read, so none is read again for it (#5023).
+ * Version 39 only PDFs' whose table goes on under a running header set over its columns (#5023).
+ * Version 40 Word files' with numbered paragraphs, which gain the numbers, their Units and the
+ * quotes in them where they were, and PDFs' whose Mac font writes a radical for an ideograph or
+ * whose lines are set apart (#3702); the others' text, Passages and embeddings come out as they were (#5023).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 32,
+  pdf: 40,
   text: 34,
   markdown: 34,
-  docx: 27,
+  docx: 40,
   pptx: 38,
   xlsx: 37,
   csv: 34,

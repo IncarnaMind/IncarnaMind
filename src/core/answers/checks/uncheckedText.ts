@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { mindCheckOf, sentenceKey } from "../../../shared/mindCheck";
 import { verificationOf } from "../../../shared/verification";
 import { BLOCK_ID_ATTRIBUTE } from "../../api";
+import { withoutMailThread } from "./mailThread";
 import { checkedSentences, everySentence } from "./sentences";
 import { cellAround } from "./workbookCellTree";
 
@@ -24,7 +25,10 @@ export function asLeft(lines: readonly { element: Y.XmlElement; said: string }[]
 /** Whether a Note or verified file's blocks still hold any unchecked sentence (#4374). */
 export function fragmentHasUncheckedText(fragment: Y.XmlFragment): boolean {
   const verification = fragment.doc ? verificationOf(fragment.doc) : null;
-  const sentences = everySentence(fragment, { headings: verification !== null });
+  const sentences = withoutMailThread(
+    fragment,
+    everySentence(fragment, { headings: verification !== null }),
+  );
   if (sentences.length === 0) return false;
   const run = fragment.doc ? mindCheckOf(fragment.doc) : null;
   if (run && run.stop === null) {

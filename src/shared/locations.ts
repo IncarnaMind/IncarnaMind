@@ -22,12 +22,15 @@ import {
 import type { Language } from "../core/language";
 import { clockTime, parseClockTime } from "./clock";
 import { formatTime } from "./dates";
+import { asReadBefore } from "./drawnRadicals";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
+import { LIST_NUMBER_END } from "./listNumbers";
 import type { MatchOptions, TextRange } from "./quoteMatch";
 import { quoteInText } from "./quoteWindows";
 import { parseRowsLocation, rowsCited } from "./rowsCited";
 import { formatSectionHeading } from "./sectionLabels";
+import { sectionMatches, simplify } from "./sectionNames";
 import { partStartOf, shownSpeaker } from "./speakers";
 import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
 
@@ -420,7 +423,7 @@ export function unitLocation(unit: UnitText): CitationLocation | null {
     case "section":
       return {
         kind: "section",
-        heading: label?.path?.at(-1) ?? null,
+        heading: label?.path?.at(-1)?.replace(LIST_NUMBER_END, " ") ?? null,
         ...(label?.beforeHeading ? { start: true } : {}),
         ...(label?.notes ? { notes: true } : {}),
       };
@@ -440,7 +443,11 @@ export function quoteInUnits(
   quote: string,
   options: Pick<MatchOptions, "lostLigatures" | "unique"> & { near?: TextRange } = {},
 ): TextRange[] | null {
-  return quoteInText(joinUnits(units).text, quote, { ...options, numbers: numbersIn(units) });
+  const { text } = joinUnits(units);
+  const matching = { ...options, numbers: numbersIn(units) };
+  const found = quoteInText(text, quote, matching);
+  const before = found ? null : asReadBefore(text, quote);
+  return before === null ? found : quoteInText(before, quote, matching);
 }
 
 /**
@@ -766,26 +773,6 @@ export function parseRequestedLocation(input: string): RequestedLocation | null 
     }
   }
   return null;
-}
-
-const simplify = (text: string) =>
-  text.toLowerCase().replace(/[§›>]/g, " ").replace(/\s+/g, " ").trim();
-
-/**
- * Whether a section Unit is the one a heading names: its heading, its path, or
- * its number ("2.1"). `loose` reads a trailing "(2)" as a second section of
- * that name rather than as part of the heading.
- */
-function sectionMatches(unit: UnitText, heading: string, loose = true): boolean {
-  const named = simplify(heading);
-  const wanted = loose ? named.replace(/\s*\(\d+\)$/, "") : named;
-  const path = unit.label?.path ?? [];
-  if (unit.label?.notes) return /^(notes|footnotes|endnotes)$/.test(wanted);
-  if (path.length === 0) return /^(start|beginning|introduction)$/.test(wanted);
-  const own = simplify(path.at(-1) as string);
-  if (own === wanted || simplify(path.join(" ")) === wanted) return true;
-  // "2.1", for a heading numbered "2.1 Sensitivity".
-  return /^[\d.]+$/.test(wanted) && own.startsWith(`${wanted} `);
 }
 
 /**

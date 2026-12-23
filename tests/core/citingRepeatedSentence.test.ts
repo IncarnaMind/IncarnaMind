@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { citeSpansOf, createPassageCiteRegistry } from "../../src/core/agents/passageCites";
+import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
+import { citeSpansOf } from "../../src/core/agents/passageSentences";
 import { createCiting } from "../../src/core/answers/citing";
 import { transcriptUnits } from "../../src/core/documents/formats/vtt";
 import { buildPassages } from "../../src/core/documents/passages";
