@@ -48,7 +48,7 @@ function unreadOfPdf(
   for (const { page, kind, label, text } of units) {
     if (kind !== "page" || page === null) continue;
     const shown = drawn.get(page);
-    if (label?.pending || label?.scan?.unread || (text.trim() === "" && shown?.drawn))
+    if (label?.scan?.unread || (text.trim() === "" && (label?.pending || shown?.drawn)))
       pages.push(page);
     else if (shown && !label?.scan) pictures.push(...Array(shown.pictures).fill(page));
   }
