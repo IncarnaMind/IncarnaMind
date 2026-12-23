@@ -14,6 +14,7 @@ import { buildAgentShim } from "../helpers/agents";
 import { checkedFilesCore } from "../helpers/checkedFiles";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { lockedPdf } from "../helpers/lockedPdf";
+import { xlsxOf } from "../helpers/office";
 
 beforeAll(async () => {
   await buildAgentShim();
@@ -49,4 +50,43 @@ test("a file's check names the files of its Folder it couldn't read, and none an
     { name: "Harbour dues.pdf", reason: "password" },
   ]);
   expect(evaluation.state?.unread).toBe(1);
+});
+
+// protects=a file read in part isn't among the sources its own check couldn't read, so its sentences that hold read as checked, while an unread file beside it is still named (#5038); fails_when=a workbook with a hidden sheet names itself and stays amber, or the locked PDF isn't named; no_claim=where the workbook's own hidden sheet is said.
+test.each([
+  { beside: "nothing unread", locked: false, unread: [], kind: "checked" },
+  { beside: "a locked PDF", locked: true, unread: ["Harbour dues.pdf"], kind: "needs-look" },
+])("a workbook with a hidden sheet isn't its own unread source: $beside", async (given) => {
+  const berths = "The harbour has two berths.";
+  const { core, files, coast, checked } = await checkedFilesCore(
+    `# Harbour facts\n\n${berths}\n`,
+    () => "supported",
+  );
+  if (given.locked) {
+    const [document] = await addAndProcess(core, [
+      await writeSourceFile(files, "Harbour dues.pdf", lockedPdf(["Dues rise in May."], "harbour")),
+    ]);
+    if (document) await core.assignDocumentGroup(document.id, coast.id);
+  }
+  const { document } = await checked(
+    await writeSourceFile(
+      files,
+      "Report.xlsx",
+      xlsxOf([
+        { name: "Harbour", rows: [["Fact"], [berths]] },
+        { name: "Old", state: "hidden", rows: [["Fact"], ["The harbour had one berth."]] },
+      ]),
+    ),
+  );
+  expect((await core.listUnreadFiles(null)).map(({ name }) => name)).toContain("Report.xlsx");
+  const checkDoc = await core.readCheckDoc({ kind: "file", documentId: document.id });
+  if (!checkDoc) throw new Error("No check.");
+  const { evaluation } = evaluateFileCheck(checkDoc, {
+    documents: await core.listDocuments(),
+    keptCitationTexts: [],
+    folderId: coast.id,
+  });
+  expect(evaluation.claims.map(({ check }) => check.state)).toContain("supported");
+  expect(evaluation.unread.map(({ name }) => name)).toEqual(given.unread);
+  expect(evaluation.state?.kind).toBe(given.kind);
 });

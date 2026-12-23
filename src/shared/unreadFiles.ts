@@ -20,6 +20,7 @@ import {
 import { isRecord } from "../core/errors";
 import type { MessageKey, MessageParams } from "./i18n";
 import { UNREAD_REASON_KEYS, unreadReasonText } from "./unreadReasons";
+import { verificationOf } from "./verification";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -410,14 +411,17 @@ export function recordCheckUnread(
 /**
  * The files that couldn't be read when these requests' checks started, each
  * once: a Document by its id, any other file by its name (two of one name in
- * one request stay two).
+ * one request stay two). The file a check checks is never one of its sources,
+ * so it isn't among them (#5038).
  */
 export function checkUnreadOf(doc: Y.Doc, requests: Iterable<string>): UnreadFile[] {
   const unread = unreadOf(doc);
+  const checked = verificationOf(doc)?.documentId;
   const found = new Map<string, UnreadFile>();
   for (const request of new Set(requests)) {
     const seen = new Map<string, number>();
     for (const file of keptFiles(unread.get(request))) {
+      if (file.documentId !== null && file.documentId === checked) continue;
       const key = file.documentId ?? file.name;
       const nth = seen.get(key) ?? 0;
       seen.set(key, nth + 1);
