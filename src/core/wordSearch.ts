@@ -108,7 +108,7 @@ function wholeCharacter(text: string, at: number): number {
 
 /**
  * A short excerpt of plain text around the first word found, with "…" where it
- * is cut, and where the words found are in the excerpt.
+ * is cut, and where the words found are in the excerpt: a phrase longer than it as far as it shows.
  */
 export function excerptOf(
   text: string,
@@ -128,7 +128,10 @@ export function excerptOf(
   const excerpt = `${before}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
   const shift = before.length - start;
   const highlights = ranges
-    .filter((range) => range.start >= start && range.end <= end)
-    .map((range) => ({ start: range.start + shift, end: range.end + shift }));
+    .filter(
+      (range) =>
+        range.start >= start && (range.end <= end || range.end - range.start > EXCERPT_LENGTH / 2),
+    )
+    .map((range) => ({ start: range.start + shift, end: Math.min(range.end, end) + shift }));
   return { excerpt, highlights };
 }

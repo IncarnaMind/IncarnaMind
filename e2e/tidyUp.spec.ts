@@ -86,7 +86,7 @@ for (const language of ["en", "zh-CN"] as const) {
           deleted: "回收站 · 1",
         };
 
-  // protects=every text match can be reached in Search, a selection never acts on items of another Folder, a deleted Folder says its files stay, and Recently deleted is one press away and in sight (#5078); fails_when=matches past the fifth are cut without a word, the count bar follows the User into another Folder, or the section opens out of sight.
+  // protects=every text match can be reached in Search, a selection never acts on items of another Folder or that a search hides, a deleted Folder says its files stay, and Recently deleted is one press away and in sight (#5078); fails_when=matches past the fifth are cut without a word, the count bar follows the User into another Folder, or the section opens out of sight.
   test(`finding and tidying in a full Library (${language})`, async () => {
     const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
@@ -120,6 +120,16 @@ for (const language of ["en", "zh-CN"] as const) {
     await screenshot(window, `folder-empty-${language}`);
 
     const line = await openFolderInAll(window, "Reports");
+    await allItem(window, name(1)).click({ modifiers: ["ControlOrMeta"] });
+    await allItem(window, name(2)).click({ modifiers: ["ControlOrMeta"] });
+    const chosen = window.getByTestId("all-items").locator('[aria-selected="true"]');
+    await expect(chosen).toHaveCount(2);
+    await window.getByTestId("all-search-button").click();
+    await window.getByTestId("all-search").fill(name(2));
+    await expect(chosen).toHaveCount(1);
+    await window.getByTestId("all-search").fill("");
+    await expect(allItem(window, name(1))).toBeVisible();
+    await expect(chosen).toHaveCount(1);
     await line.getByTestId("folder-menu").click();
     await window
       .getByTestId("folder-actions")

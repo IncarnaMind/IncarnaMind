@@ -228,7 +228,13 @@ export function AllPage() {
   const folderIsEmpty = onlyFolder !== undefined && !extraFilter && view.batchIds === null;
   useForgetGoneFolders(folders);
   useFocusKept(shown, scroller);
-  useSelectionWithin("library", shown, view.folderIds);
+  useSelectionWithin("library", shown, [
+    view.batchIds,
+    view.filter,
+    view.folderIds,
+    view.kinds,
+    view.search,
+  ]);
   const narrowed =
     view.batchIds !== null ||
     view.filter !== "all" ||
