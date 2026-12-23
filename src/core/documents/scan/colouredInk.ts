@@ -1,20 +1,21 @@
 /**
- * A page with red ink on it, a company's stamp over a contract's figure, is looked at twice: as it
- * shows, and without its red (the picture's red channel, where red ink is as light as paper). The
- * second look only adds: the lines the ink hid, and a doubt about each word it reads otherwise.
- * Nothing the first look read goes away: in accounts a red figure is a negative one. A word a red
- * pen may have struck out is one to doubt, whichever look read it: one the second look adds that
- * has ink on it, and one in black with a red line through its middle. Pure.
+ * A page with red or blue ink on it, a company's stamp over a contract's figure, is looked at twice:
+ * as it shows, and without that colour (the picture's red or blue channel, where such ink is about
+ * as light as paper). The second look only adds: the lines the ink hid, and a doubt about each word
+ * it reads otherwise. Nothing the first look read goes away: in accounts a red figure is a negative
+ * one. A word a pen may have struck out is one to doubt, whichever look read it: one the second
+ * look adds that has ink on it, and one in black with a coloured line through its middle. A black
+ * stamp has the print's own colour, so its lines aren't told from it (#5038). Pure.
  */
 import type { PagePicture, RecognizedLine } from "../../adapters";
 import {
   alongLine,
   between,
+  type ColouredInk,
   doubtedUnderInk,
   hasInk,
   isTrace,
   partOf,
-  type RedInk,
   runOf,
   type Word,
   withDoubts,
@@ -110,7 +111,7 @@ function doubted(line: RecognizedLine, otherwise: readonly { text: string }[]): 
       doubtAt(here[0] - 1);
       doubtAt(here[0]);
     } else if (there[0] === there[1]) {
-      // A whole word only the first look sees is red itself: a stamp's own, or a red figure.
+      // A whole word only the first look sees is coloured itself: a stamp's own, or a red figure.
       const gone = new Set(a.slice(...here).map(({ index }) => index));
       for (let at = here[0]; at < here[1]; at++) {
         const index = a[at]?.index ?? -1;
@@ -128,16 +129,16 @@ function doubted(line: RecognizedLine, otherwise: readonly { text: string }[]): 
   return withDoubts(line, [...doubts]);
 }
 
-/** What two looks at one picture read: `first` as it shows, `second` without its red ink. */
+/** What two looks at one picture read: `first` as it shows, `second` without its coloured ink. */
 function readTwice(
   first: readonly RecognizedLine[],
   second: readonly RecognizedLine[],
-  redInk: RedInk,
+  colouredInk: ColouredInk,
 ): RecognizedLine[] {
   const again = new Map<RecognizedLine, { along: number; characters: { text: string }[] }[]>();
   const added: RecognizedLine[] = [];
   for (const line of second) {
-    if (!hasInk(line, redInk)) continue;
+    if (!hasInk(line, colouredInk)) continue;
     const { from, to } = runOf(line);
     let run: Word[] = [];
     const add = () => {
@@ -146,11 +147,11 @@ function readTwice(
       if (!start || !end) return;
       const part =
         start.start === 0 && end.end === line.characters.length ? line : partOf(line, start, end);
-      if (/[\p{L}\p{N}]/u.test(part.text) && hasInk(part, redInk))
-        added.push(doubtedUnderInk(part, redInk));
+      if (/[\p{L}\p{N}]/u.test(part.text) && hasInk(part, colouredInk))
+        added.push(doubtedUnderInk(part, colouredInk));
     };
     for (const word of wordsOf(line)) {
-      if (isTrace(partOf(line, word, word), redInk)) {
+      if (isTrace(partOf(line, word, word), colouredInk)) {
         add();
         continue;
       }
@@ -171,9 +172,9 @@ function readTwice(
     add();
   }
   return [
-    ...withStruckDoubted(first, redInk).map((line, index) => {
+    ...withStruckDoubted(first, colouredInk).map((line, index) => {
       const words = again.get(first[index] as RecognizedLine);
-      if (!words || !hasInk(line, redInk)) return line;
+      if (!words || !hasInk(line, colouredInk)) return line;
       const otherwise = words
         .sort((a, b) => a.along - b.along)
         .flatMap(({ characters }) => characters);
@@ -184,16 +185,16 @@ function readTwice(
 }
 
 /**
- * What a picture's `first` look read, with what its red ink hid or struck out: `again` reads the
+ * What a picture's `first` look read, with what its coloured ink hid or struck out: `again` reads the
  * picture without the ink, and is asked only when there is enough of it to hide a line.
  */
-export async function throughRedInk(
+export async function throughColouredInk(
   first: RecognizedLine[],
-  redInk: RedInk | null,
+  colouredInk: ColouredInk | null,
   again: (without: PagePicture) => Promise<RecognizedLine[]>,
 ): Promise<RecognizedLine[]> {
-  if (!redInk) return first;
-  return redInk.hidesLines
-    ? readTwice(first, await again(redInk.without), redInk)
-    : withStruckDoubted(first, redInk);
+  if (!colouredInk) return first;
+  return colouredInk.hidesLines
+    ? readTwice(first, await again(colouredInk.without), colouredInk)
+    : withStruckDoubted(first, colouredInk);
 }

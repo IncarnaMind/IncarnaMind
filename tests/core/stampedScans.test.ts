@@ -38,17 +38,25 @@ interface Ink {
   color?: string;
 }
 
-/** A red pen's line across a line's box, `down` its height from 0 to 1. */
+/** A pen's line, red unless said, across a line's box, `down` its height from 0 to 1. */
 interface Pen {
   line: number;
   from: number;
   to: number;
   down: number;
   width: number;
+  color?: string;
 }
 
-/** A sheet with a bar of ink where each line stands, and a round red stamp over lines 2 and 3. */
-function sheet(ink: readonly Ink[], stamped = true, pen: readonly Pen[] = []): Buffer {
+const RED_STAMP = "rgba(200, 30, 34, 0.8)";
+const BLUE_STAMP = "rgba(38, 62, 176, 0.8)";
+
+/** A sheet with a bar of ink where each line stands, and a round stamp over lines 2 and 3. */
+function sheet(
+  ink: readonly Ink[],
+  stamp: string | null = RED_STAMP,
+  pen: readonly Pen[] = [],
+): Buffer {
   const canvas = createCanvas(WIDTH, HEIGHT);
   const context = canvas.getContext("2d");
   context.fillStyle = "#f7f5ef";
@@ -63,9 +71,9 @@ function sheet(ink: readonly Ink[], stamped = true, pen: readonly Pen[] = []): B
       (bottom - top - 0.016) * HEIGHT,
     );
   }
-  for (const { line, from, to, down, width } of pen) {
+  for (const { line, from, to, down, width, color = "rgb(205, 40, 45)" } of pen) {
     const [, top = 0, , , , bottom = 0] = box(line);
-    context.fillStyle = "rgb(205, 40, 45)";
+    context.fillStyle = color;
     context.fillRect(
       from * WIDTH,
       (top + (bottom - top) * down) * HEIGHT - width / 2,
@@ -73,8 +81,8 @@ function sheet(ink: readonly Ink[], stamped = true, pen: readonly Pen[] = []): B
       width,
     );
   }
-  if (stamped) {
-    context.strokeStyle = "rgba(200, 30, 34, 0.8)";
+  if (stamp) {
+    context.strokeStyle = stamp;
     context.lineWidth = 10;
     context.beginPath();
     context.arc(0.4 * WIDTH, 0.235 * HEIGHT, 90, 0, 7);
@@ -103,11 +111,11 @@ function looking(...looks: FakeScanLine[][]) {
     read: async (picture, page) => (await next()).read(picture, page),
     async readFile(file, page) {
       const { figurePicture } = await import("../../src/core/documents/scan/picture");
-      const { throughRedInk } = await import("../../src/core/documents/scan/redInk");
-      const { picture, redInk } = await figurePicture(file);
+      const { throughColouredInk } = await import("../../src/core/documents/scan/colouredInk");
+      const { picture, colouredInk } = await figurePicture(file);
       const lines = await (await next()).read(picture, page);
       return {
-        lines: await throughRedInk(lines, redInk, async (without) =>
+        lines: await throughColouredInk(lines, colouredInk, async (without) =>
           (await next()).read(without, page),
         ),
         width: picture.width,
@@ -168,25 +176,32 @@ const HIDDEN = [
   at(4, "4. The rent is reviewed in 2029."),
 ];
 
-test("a line hidden by a stamp is read, in its place, its words under the ink ones to doubt", async () => {
-  const model = looking(HIDDEN, [
-    at(0, "Leese of the harbour depot"),
-    at(2, "2. The rent is £18,650 a month."),
-    at(3, "3. The deposit is three months' rent."),
-  ]);
-  const { core, dataDir } = await open(model.options);
-  const id = await add(core, "Lease.pdf", buildPdf([{ scan: sheet(LEASE) }]));
-  expect(pageOf(dataDir, id).text).toBe(
-    [
-      "Lease of the harbour depot",
-      "1. The term is ten years.",
-      "2. The ⟦rent⟧ ⟦is⟧ £18,650 a month.",
-      "3. The ⟦deposit⟧ ⟦is⟧ three months' rent.",
-      "4. The rent is reviewed in 2029.",
-    ].join("\n"),
-  );
-  expect(await core.searchPassages("deposit", { mode: "keyword" })).toHaveLength(1);
-});
+test.each([
+  ["red", RED_STAMP],
+  ["blue", BLUE_STAMP],
+  ["violet", "rgba(104, 52, 168, 0.8)"],
+])(
+  "a line hidden by a %s stamp is read, in its place, its words under the ink ones to doubt",
+  async (_, stamp) => {
+    const model = looking(HIDDEN, [
+      at(0, "Leese of the harbour depot"),
+      at(2, "2. The rent is £18,650 a month."),
+      at(3, "3. The deposit is three months' rent."),
+    ]);
+    const { core, dataDir } = await open(model.options);
+    const id = await add(core, "Lease.pdf", buildPdf([{ scan: sheet(LEASE, stamp) }]));
+    expect(pageOf(dataDir, id).text).toBe(
+      [
+        "Lease of the harbour depot",
+        "1. The term is ten years.",
+        "2. The ⟦rent⟧ ⟦is⟧ £18,650 a month.",
+        "3. The ⟦deposit⟧ ⟦is⟧ three months' rent.",
+        "4. The rent is reviewed in 2029.",
+      ].join("\n"),
+    );
+    expect(await core.searchPassages("deposit", { mode: "keyword" })).toHaveLength(1);
+  },
+);
 
 test.each([
   {
@@ -251,6 +266,12 @@ test.each([
     reads: `Lease\n${RENT_STRUCK}`,
   },
   {
+    of: "struck out in blue pen is one to doubt",
+    pen: { ...FIGURE, down: 0.5, width: 4, color: "rgb(40, 60, 190)" },
+    looks: [[at(2, RENT)]],
+    reads: RENT_STRUCK,
+  },
+  {
     of: "underlined in red is as sure as before",
     pen: { ...FIGURE, down: 0.95, width: 6 },
     looks: [[at(2, RENT)]],
@@ -266,7 +287,7 @@ test.each([
   const model = looking(...looks);
   const { core, dataDir } = await open(model.options);
   const print = { line: 2, color: "#1a1a1a" };
-  const page = sheet([{ line: 0 }, print], false, [pen]);
+  const page = sheet([{ line: 0 }, print], null, [pen]);
   const id = await add(core, "Lease.pdf", buildPdf([{ scan: page }]));
   expect(pageOf(dataDir, id).text).toBe(reads);
 });
@@ -283,17 +304,20 @@ test("a red figure in accounts stays as it was read, and isn't one to doubt", as
       { line: 1, from: 0.7, to: 0.8, color: "#c0202a" },
       { line: 2, to: 0.3 },
     ],
-    false,
+    null,
   );
   const id = await add(core, "Accounts.pdf", buildPdf([{ scan: page }]));
   expect(model.read).toHaveLength(2);
   expect(pageOf(dataDir, id).text).toBe("Dredging\t-9,730\nNet 3,415");
 });
 
-test("a page without red ink is read once", async () => {
+test.each<[string, Ink[]]>([
+  ["without coloured ink", LEASE],
+  ["with a blue letterhead", [{ line: 0, color: "#2a4bb8" }, ...LEASE.slice(1)]],
+])("a page %s is read once", async (_, ink) => {
   const model = looking(HIDDEN);
   const { core } = await open(model.options);
-  await add(core, "Lease.pdf", buildPdf([{ scan: sheet(LEASE, false) }]));
+  await add(core, "Lease.pdf", buildPdf([{ scan: sheet(ink, null) }]));
   expect(model.read).toHaveLength(1);
 });
 
