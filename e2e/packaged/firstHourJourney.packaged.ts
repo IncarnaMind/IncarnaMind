@@ -782,7 +782,9 @@ async function runFullJourney(
       const commentBlocks = [
         ...commentsXml.matchAll(/<w:comment w:id="(\d+)"[^>]*>([\s\S]*?)<\/w:comment>/g),
       ];
-      const checkComment = commentBlocks.find((m) => /Not found|未在核对的文档中找到/.test(m[2] ?? ""));
+      const checkComment = commentBlocks.find((m) =>
+        /Not found|未在核对的文档中找到/.test(m[2] ?? ""),
+      );
       expect(checkComment).toBeDefined();
       const checkCommentId = checkComment?.[1] ?? "";
       const anchored = anchoredCommentTexts(documentXml);

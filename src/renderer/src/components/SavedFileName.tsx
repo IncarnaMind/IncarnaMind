@@ -15,8 +15,8 @@ export type SavedWithFile = readonly SavedPart[];
 /**
  * "Saved “Tides.pdf” in Documents › IncarnaMind", the file's name in the ink; then what went
  * into the file, each part after a "·" that a wrapped line leaves off its start:
- * "Saved “Tides.docx” in Exports · 2 check comments". The first part has no "·" and
- * the room for it instead, so none of its wrapped lines starts in the clipped margin.
+ * "Saved “Tides.docx” in Exports · 2 check comments". Each part keeps the room of its "·" on
+ * every line, so none of its wrapped lines starts in the clipped margin.
  */
 export function SavedName({
   name,
@@ -77,8 +77,8 @@ export function SavedName({
 
 function FilePart({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <span className="block max-w-full break-words">
-      <span aria-hidden="true" className="inline-block w-4 text-center text-ink-placeholder">
+    <span className="block max-w-full break-words pl-4">
+      <span aria-hidden="true" className="-ml-4 inline-block w-4 text-center text-ink-placeholder">
         ·
       </span>
       <span data-testid={testId}>{children}</span>
