@@ -68,7 +68,9 @@ export function apiHandedFiles(
           throw new InvalidInputError({ key: "error.handedFile.changed" });
         }
       };
-      await Promise.all([...about].map(readFirst));
+      // A scope can name a whole Library.
+      const handed = [...about].filter((documentId) => handedFiles.holding(documentId).length > 0);
+      await Promise.all(handed.map(readFirst));
       return agentAsk.ask(input);
     },
     readHandedFile: async (documentId) => {
