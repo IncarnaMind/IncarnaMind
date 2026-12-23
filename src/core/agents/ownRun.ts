@@ -61,13 +61,14 @@ import {
   checkGrantExtras,
   checkPromptFor,
   failureRank,
-  HALTING_FAILURES,
+  goesNoFurther,
   joinObservation,
   type OwnAiNoteCheck,
   observeCheck,
   pickOwnAiCheckCandidate,
   pressedNote,
   RETRY_OTHER_PROGRAM,
+  refusedBySafety,
   runNarrowedAttempt,
   SINGLE_RUN_INSTRUCTIONS,
   targetHasLink,
@@ -446,7 +447,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     let firstEnd: OwnAiEnd | null = null;
     let failedEnd: Extract<OwnAiEnd, { kind: "failed" }> | null = null;
     let failed: OwnAiFailure | null = null;
-    const halted = () => failed !== null && HALTING_FAILURES.includes(failed);
+    let refusedPages = 0;
+    const halted = () => goesNoFurther(failed, landed ? 0 : refusedPages);
     const { progressOf, feedback } = createSharedCheckFeedback(options, {
       mindId: target.scopeMindId,
       pairingId: pairing.id,
@@ -749,11 +751,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           await endRunGrant();
           quiet?.settled(run);
           // Given back, the page its model wouldn't judge would stop every other run in turn.
-          const leftPage =
-            end.kind === "failed" &&
-            end.reason === "safety" &&
-            share !== undefined &&
-            markRefused(share, [...runTasks], []);
+          const leftPage = refusedBySafety(end) && !!share && markRefused(share, [...runTasks], []);
+          if (leftPage) refusedPages += 1;
           feedback?.releaseWorkerTasks(runTasks);
           recorded?.record("run.end", { stopped: runSignal.aborted, result: tracedEnd(end) });
           if (!runSignal.aborted && shouldRecheckOwnAiPreflight(end)) {

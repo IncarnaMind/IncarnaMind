@@ -1,4 +1,4 @@
-import type { OwnAiClient, OwnAiFailure, OwnAiRunner } from "../adapters";
+import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
 import type { OwnAiNarrowOutcome } from "../answers/checks/narrowCheck";
 import type { AgentPairing, OwnAiCheckEnd, OwnAiCheckStart } from "../api";
 import type { CheckRun, SingleSentenceCheckScope } from "./askedChecks";
@@ -87,13 +87,19 @@ export const WHOLE_NOTE_INSTRUCTIONS = [
 ].join("\n");
 
 /** Endings no further run gets past, and so the first the User is told of. */
-export const HALTING_FAILURES: readonly OwnAiFailure[] = [
+const HALTING_FAILURES: readonly OwnAiFailure[] = [
   "signed-out",
   "billing",
   "org-plan-off",
   "plan-limit",
   "certificate",
 ];
+/** Pages the model's safety rules refuse, with no result yet, before a check asks for no more. */
+const MOST_REFUSED_PAGES = 3;
+export const goesNoFurther = (failed: OwnAiFailure | null, refusedPages: number): boolean =>
+  (failed !== null && HALTING_FAILURES.includes(failed)) || refusedPages >= MOST_REFUSED_PAGES;
+export const refusedBySafety = (end: OwnAiEnd): boolean =>
+  end.kind === "failed" && end.reason === "safety";
 export const RETRY_OTHER_PROGRAM = new Set([
   "check-unsupported",
   "managed-settings",

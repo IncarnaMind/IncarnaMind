@@ -460,7 +460,7 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
               );
             }
             if (flagged.unsupported?.word === "not-found") {
-              if (!matched.commentText.includes("Not found:")) {
+              if (!matched.commentText.includes("Not found in the Documents checked.")) {
                 commentMismatches.push(
                   `WRONG comment label for not-found "${needle}": "${matched.commentText.slice(0, 60)}"`,
                 );

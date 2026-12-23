@@ -37,7 +37,8 @@ export const searchTextForSentence = (
   const frame = sentence.frame !== undefined ? frameById.get(sentence.frame) : undefined;
   const above = [opening && frame?.opening, frame?.above].filter(Boolean).join("\n");
   const lead = above ? (above.length > 200 ? above.slice(-200) : above) : undefined;
-  return [frame?.heading, lead, frame?.table, sentence.row, sentence.column, sentence.text]
+  const { heading, table, firstRow } = frame ?? {};
+  return [heading, lead, table, firstRow, sentence.row, sentence.column, sentence.text]
     .filter(Boolean)
     .join(" ");
 };
