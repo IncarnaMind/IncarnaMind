@@ -19,6 +19,12 @@ export const allDocumentsOfGrant = (grant: RunGrant | undefined): boolean =>
   ((grant?.kind === "check" || grant?.kind === "conversation") &&
     grant.narrow?.allDocuments === true);
 
+/** What the AI writes under a grant, cleaned as its conversation cleans it (#5080). */
+export const cleanWrittenOf =
+  (grant: RunGrant | undefined) =>
+  (text: string, mindId?: string): string =>
+    (grant?.kind === "conversation" && grant.cleanWritten?.(text, mindId)) || text;
+
 export interface ConversationFilesGrantHears {
   allDocuments?: boolean;
   lookupFile?(rawPath: string): ConversationFileLookup | null;
