@@ -45,7 +45,7 @@
 
 不支持 Intel 处理器的 Mac。测试版更新频繁，暂未签名，第一次打开时系统会提示风险。Windows 版将通过 SignPath Foundation 签名（[代码签名政策](docs/code-signing-policy.md)）。
 
-第一次使用 IncarnaMind？可以先看[快速上手](docs/quick-start.zh-CN.md)、[连接你的 AI](docs/connect-your-ai.zh-CN.md)、[快捷键](docs/keyboard-shortcuts.zh-CN.md)和[常见问题排查](docs/troubleshooting.zh-CN.md)。
+第一次使用 IncarnaMind？可以先看[快速上手](docs/quick-start.zh-CN.md)、[连接你的 AI](docs/connect-your-ai.zh-CN.md)、[快捷键](docs/keyboard-shortcuts.zh-CN.md)、[换到新电脑](docs/new-computer.zh-CN.md)和[常见问题排查](docs/troubleshooting.zh-CN.md)。
 
 <details>
 <summary>系统不让打开时</summary>
