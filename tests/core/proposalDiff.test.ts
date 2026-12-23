@@ -83,9 +83,9 @@ describe("Comparing a text with its new version", () => {
     expect(changes("船舶18,460艘次", "船舶18,640艘次")).toEqual(["18,460 → 18,640"]);
     expect(changes("利润为1.219亿元", "利润为1.129亿元")).toEqual(["1.219 → 1.129"]);
     expect(changes("回收率为87.5%。", "回收率为85.7%。")).toEqual(["87.5% → 85.7%"]);
-    expect(changes("吞吐量１２６．４万，增长８．７％", "吞吐量１２４．６万，增长８．７％")).toEqual([
-      "１２６．４ → １２４．６",
-    ]);
+    expect(changes("吞吐量１２６．４万，增长８．７％", "吞吐量１２４．６万，增长８．７％")).toEqual(
+      ["１２６．４ → １２４．６"],
+    );
     expect(changes("截至2026-09-30的人数", "截至2026-09-20的人数")).toEqual([
       "2026-09-30 → 2026-09-20",
     ]);

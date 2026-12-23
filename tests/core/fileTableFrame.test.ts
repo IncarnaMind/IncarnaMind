@@ -1,7 +1,7 @@
 /**
  * A table row of a checked Word file is judged with what the file says of it: the line above the
  * table, which most often gives its unit, the column headings where no heading row is marked, as in
- * most Word and WPS files, and the row whole where its claim leaves a cell out (#PLACE).
+ * most Word and WPS files, and the row whole where its claim leaves a cell out (#5023).
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
