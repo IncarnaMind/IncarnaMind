@@ -68,13 +68,13 @@ async function holdsMost(folder: string, documents: readonly Placed[]): Promise<
 export function createFolderReach({ db, now }: { db: Database; now(): string }) {
   const emptied = new Set<string>();
 
-  const lostItsFiles = async ({ id, path }: Row): Promise<boolean> => {
+  const hadFiles = ({ id }: Row): boolean => {
     const had = db.get<{ files: number }>(
       `SELECT count(*) AS files FROM documents
        WHERE linked_folder_id = ? AND deleted_at IS NULL AND file_status <> 'missing'`,
       [id],
     );
-    return (had?.files ?? 0) >= FILES_THAT_GO_TOGETHER && (await isEmptyFolder(path));
+    return (had?.files ?? 0) >= FILES_THAT_GO_TOGETHER;
   };
 
   /** Gives the Documents of a Linked folder in the statuses `from` the status `to`. Returns their ids. */
@@ -93,8 +93,10 @@ export function createFolderReach({ db, now }: { db: Database; now(): string }) 
 
   return {
     async probe(row: Row): Promise<Awaited<ReturnType<typeof probeFolder>> | "emptied"> {
+      // Read before anything is waited for: the core may close meanwhile.
+      const had = hadFiles(row);
       const probed = await probeFolder(row.path);
-      if (probed !== "ok" || !(await lostItsFiles(row))) {
+      if (probed !== "ok" || !had || !(await isEmptyFolder(row.path))) {
         emptied.delete(row.id);
         return probed;
       }
@@ -104,7 +106,8 @@ export function createFolderReach({ db, now }: { db: Database; now(): string }) 
 
     /** Whether it went without an event, as a drive unplugged does. */
     async wentAway(row: Row): Promise<boolean> {
-      return !(await isFolder(row.path)) || (await lostItsFiles(row));
+      const had = hadFiles(row);
+      return !(await isFolder(row.path)) || (had && (await isEmptyFolder(row.path)));
     },
 
     isEmptied: (id: string | null): boolean => id !== null && emptied.has(id),
