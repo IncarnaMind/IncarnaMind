@@ -120,7 +120,7 @@ export function resolveOwnCheckOutcome(
   if ((state.landed || state.sharedStillHeld) && state.judgedAll) {
     return { outcome: "landed", problem: null, ...(state.unkept > 0 && { unkept: state.unkept }) };
   }
-  if (state.outOfTime) return { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked };
+  if (state.outOfTime) return { outcome: "failed", problem: "no-new-results", ...marked };
   if (state.failed) {
     const problem = state.offline ? "offline" : PROBLEM_OF[state.failed];
     return { outcome: "failed", problem, ...marked };

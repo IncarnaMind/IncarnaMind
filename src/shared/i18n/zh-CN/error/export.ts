@@ -9,6 +9,7 @@ export const messages = {
   "error.export.restore.changed": "“{name}”写入后又被修改过，因此没有恢复。",
   "error.export.restore.copyGone": "副本已被删除，没有可恢复的内容。",
   "error.export.restore.nothing": "“{name}”没有可以恢复的内容。",
+  "error.export.fileChanged": "“{name}”在核对之后又保存过。请重新核对，然后再导出。",
   "error.export.rewrite.gone": "“{name}”已不在保存的位置。请重新导出这篇笔记。",
   "error.export.rewrite.locked":
     "无法修改“{name}”：可能是只读的，或在其他应用中打开。请关闭它，或重新导出。",

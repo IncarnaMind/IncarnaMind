@@ -11,6 +11,7 @@ import {
   judgedOtherwise,
   type NoteFooting,
 } from "../../../shared/claimChecks";
+import { askedWith } from "../../../shared/raisedWords";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
 import { workbookCellLines } from "../../../shared/workbookCell";
 import {
@@ -37,6 +38,7 @@ import {
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { skippedIn } from "../../referenceChecks/list";
+import { askedIn } from "./checkingMark";
 import { WORDS } from "./earlierCuts";
 import { framesAbove } from "./figureOccurrences";
 import { rowGivenWith } from "./fileTableFrame";
@@ -411,17 +413,11 @@ export const TITLE_FRAMES = false;
 /** What of a Note's title frames its sentences: the whole of it once `TITLE_FRAMES` says so. */
 export const framingTitle = (title: string) => (TITLE_FRAMES ? title.trim() : "");
 
-export type { SentenceFramingParts };
-
 /** Two-part framing reader for one Note as it is now (#4873). */
 export const framingPartsReader = (
   title: string,
 ): ((element: Y.XmlElement) => SentenceFramingParts) =>
   createFramingPartsReader("", framingTitle(title), fingerprintOf);
-
-/** Digest of an opening-lines string matching `SentenceFramingParts.opening` (#4873). */
-export const openingDigest = (opening: string): string =>
-  fingerprintOf({ claim: "opening:v1", context: opening.normalize("NFC") });
 
 /** Legacy combined framing reader (`framing:v1`), kept for frozen in-app checks (#3986, #4873). */
 export function framingReader(title: string): (element: Y.XmlElement) => string {
@@ -482,7 +478,7 @@ export function judgedWithOf(
  * figure whose result kept the framing rows that apply to it, by those rows (#3986); else by the
  * file.
  */
-function fileNow(
+export function fileNow(
   sentence: SelectedSentence,
   recorded: JudgedWith,
   verification: Verification | null,
@@ -614,6 +610,7 @@ export interface Reader {
 /** A stored result's place, as `checkedSentences` gives one. */
 interface MarkedPlace {
   sentence: string;
+  said: string;
   citations: SelectedSentence["citations"];
   noteText?: string;
   place?: RecordCitePlace;
@@ -668,7 +665,7 @@ export function readingOf(
       claimCheckShown(check, {
         ...now,
         figureContexts: figureContextsFor(check),
-        text: sentence.text,
+        ...askedIn(sentence),
         citations: sentence.citations,
         note: note({ blockId: sentence.blockId, from: sentence.from }),
         noteText: () => noteTextOf(sentence),
@@ -684,7 +681,7 @@ export function readingOf(
       claimCheckShown(check, {
         ...now,
         figureContexts: figureContextsFor(check),
-        text: marked.sentence,
+        ...askedWith(marked.sentence, marked.said),
         citations: marked.citations,
         note: note(marked.place),
         ...noteTextOfMarked(marked),

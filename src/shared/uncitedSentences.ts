@@ -4,7 +4,7 @@
  * reads the paragraphs the change is in its own way (the editor's document, the Mind's Yjs
  * document) and hands them here.
  */
-import { INLINE_NODE, isClaim, type SentenceSpan, sentenceSpans } from "./sentences";
+import { INLINE_NODE, isClaim, type SentenceSpan, sentenceSpans, wordsAt } from "./sentences";
 
 /** A paragraph as it reads with the change accepted and the others not. */
 export interface ChangedParagraph {
@@ -36,4 +36,4 @@ export function uncitedSpans(paragraph: ChangedParagraph): SentenceSpan[] {
 
 /** A sentence's words, its inline nodes left out. */
 export const sentenceWords = (paragraph: ChangedParagraph, span: SentenceSpan): string =>
-  paragraph.text.slice(span.from, span.to).replaceAll(INLINE_NODE, "").replace(/\s+/g, " ").trim();
+  wordsAt(paragraph.text, span).replaceAll(INLINE_NODE, "").replace(/\s+/g, " ").trim();

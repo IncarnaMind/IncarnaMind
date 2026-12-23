@@ -1,11 +1,9 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Citation, FigureSchedule, FigureScheduleRow } from "../../../../core/api";
-import {
-  gateFigureScheduleRow,
-  isWallBlocked,
-  withheldDocumentLabel,
-} from "../../../../core/checkRecord/wallGate";
+import { gateFigureScheduleRow } from "../../../../core/checkRecord/figureScheduleWall";
+import { isWallBlocked } from "../../../../core/checkRecord/wallGate";
+import { withheldDocumentLabel } from "../../../../core/checkRecord/withheldLabel";
 import { formatDateTime } from "../../../../shared/dates";
 import {
   checkedByText,
@@ -190,7 +188,7 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
         lineWalled
           ? "withheldDocument" in parent && parent.withheldDocument
             ? parent.withheldDocument
-            : withheldDocumentLabel(blockedOutcome?.walledFolder ?? "", t)
+            : withheldDocumentLabel(t)
           : shows.formula !== null
             ? `${t("figures.calculated")} · ${shows.formula}`
             : shows.citation

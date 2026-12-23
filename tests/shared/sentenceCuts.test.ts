@@ -1,5 +1,7 @@
 /** What an earlier check left on sentences cut the way checks did before #5013 stays on its words. */
 import { describe, expect, test } from "vitest";
+import { resultsInText } from "../../src/shared/claimSentences";
+import { projectInlineText } from "../../src/shared/inlineText";
 import { blockLineKey, sentenceKey } from "../../src/shared/mindCheck";
 import { sentenceSpansWith, sentencesAt } from "../../src/shared/sentenceCuts";
 import { citationSignOffBasis, signOffShown } from "../../src/shared/signOffs";
@@ -49,6 +51,34 @@ describe("sentences with an earlier check's results", () => {
   });
 });
 
+// protects=what an earlier check said of a sentence, and of the source's name it asked about on its own, stays where it was (#5028); fails_when=a checked sentence asks for a new check because a source is named after it
+test.each([
+  ["The ferry ran on 341 days. ", "(City News)"],
+  ["全年运营341天。（", "海港日报）"],
+])("%s keeps its result beside its source's name", (said, source) => {
+  const text = `${said}${source}`;
+  const each = [said.trim(), source];
+  expect(cut(text, [])).toEqual([text]);
+  expect(cut(text, [on(text, said.trim())])).toEqual(each);
+  expect(
+    cut(
+      text,
+      each.map((words) => on(text, words)),
+    ),
+  ).toEqual(each);
+});
+
+test("a result that starts with a character of two code units keeps its first", () => {
+  const text = "收入增长。𠮷野家开业。";
+  const pieces = projectInlineText([{ kind: "text", text, from: 1, to: 1 + text.length }]);
+  const first = { from: 1, to: 6 };
+  const second = { from: 6, to: 1 + text.length };
+  expect(resultsInText(pieces, [first, second])).toEqual([
+    { from: 0, to: 5 },
+    { from: 5, to: text.length },
+  ]);
+});
+
 describe("a line a check left out", () => {
   const recuts = (blockId: string, text: string) => [{ blockId, keys: () => recutKeysOf(text) }];
   const text = "J. K. Rowling opened the pier.";
@@ -91,4 +121,17 @@ test("a person's own check stands on the sentence as it was cut when they made i
   expect(shown("Jones own 40% each.")).toBe("checked");
   expect(shown(WHOLE[1] ?? "")).toBe("checked");
   expect(shown("Jones own 30% each.")).toBe("changed");
+});
+
+test("a person's own check stands on the line of a wrapped sentence it was made on", () => {
+  const text =
+    "The harbour opened its second pier in May 2024 after two years of\nwork, and the city paid for all of it.";
+  const cited = { documentId: "d1", contentHash: "h1", quote: "the city paid" };
+  const bases = sentencesAt(text, text.indexOf("city")).map((each) =>
+    citationSignOffBasis(each, cited),
+  );
+  expect(bases).toEqual([
+    citationSignOffBasis(text.replace("\n", " "), cited),
+    citationSignOffBasis("work, and the city paid for all of it.", cited),
+  ]);
 });

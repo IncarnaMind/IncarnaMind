@@ -365,7 +365,7 @@ export function readFigures(sources: FigureSources): AiUseFigures {
     if (!result) continue;
     const fromAnswer = check.fromAnswer !== undefined;
     (fromAnswer ? carried : sentences)[result === "changed" ? "needsRecheck" : result]++;
-    const quoted = firstWords(comparableSentence(marked.sentence), SENTENCE_WORDS);
+    const quoted = firstWords(comparableSentence(marked.said), SENTENCE_WORDS);
     const ran = result !== "notChecked";
     const model = ran ? sources.modelName(check.providerId, check.modelId, check.agent) : null;
     ownAi.addCheckedSentence(

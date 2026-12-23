@@ -13,13 +13,7 @@ import {
 } from "react";
 import type { Annotation, Document } from "../../../core/api";
 import { readPdfPageText } from "../../../shared/pdfFormText";
-import {
-  findQuote,
-  findQuoteInPages,
-  findQuoteOccurrences,
-  lostLigatures,
-  type TextPiece,
-} from "../../../shared/quoteMatch";
+import { findQuoteInPages, lostLigatures, type TextPiece } from "../../../shared/quoteMatch";
 import { highlightsOf, useAnnotations, useDocumentAnnotations } from "../annotations";
 import { useViewerHandle } from "../commands/handles";
 import { shortcutLabel } from "../commands/keymap";
@@ -36,7 +30,7 @@ import { withKeys } from "../editor/withShortcut";
 import { translateNow, useT } from "../i18n";
 import { useAppStore, type ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
-import { placePdfNoteMarks } from "./annotationMarks";
+import { placedRange, placePdfNoteMarks } from "./annotationMarks";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileCheckMarks } from "./FileCheckMarks";
 import { LockedPdf } from "./LockedPdf";
@@ -423,18 +417,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
               pieces.map((piece) => piece.text + (piece.breakAfter ? "\n" : "")).join(""),
             )
             .join("");
-          const parts = annotation.anchor?.parts ?? [];
-          const before = parts[0]?.before ?? "";
-          const after = parts.at(-1)?.after ?? "";
-          const occurrences = findQuoteOccurrences(text, annotation.quote);
-          const matches =
-            occurrences.length > 0 ? occurrences : (findQuote(text, annotation.quote) ?? []);
-          const range =
-            matches.find(
-              (each) =>
-                (before === "" || text.slice(0, each.start).endsWith(before)) &&
-                (after === "" || text.slice(each.end).startsWith(after)),
-            ) ?? matches[0];
+          const range = placedRange(text, annotation);
           if (!range) continue;
           let offset = 0;
           for (const [pageIndex, pagePieces] of pages.entries()) {

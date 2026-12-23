@@ -110,6 +110,7 @@ import { useNotices } from "./notices";
 import type { ObjectRef } from "./objects";
 import { useRequests } from "./requests";
 import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
+import { saveSpeakers } from "./speakersInNotes";
 import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
@@ -1578,10 +1579,12 @@ export const useAppStore = create<AppState>()((set, get) => {
       const item = { kind: "document", documentId } as const;
       const placed = Object.keys(place).length > 0;
       const at = placed ? { place } : {};
-      const focusViewer = how.focus === true;
-      const origin = focusViewer ? document.activeElement : null;
-      // A merged window shows one group: what opens to the side comes to the front.
+      // A merged window shows one group: what opens to the side comes to the front, and the focus
+      // goes with it, as the place it was in is out of sight.
       const merged = groupsMerged();
+      const toFront = merged && how.as !== "here" && how.as !== "list" && !how.stay;
+      const focusViewer = how.focus === true || toFront;
+      const origin = focusViewer ? document.activeElement : null;
       const keep = how.keep ? { keep: true } : {};
       const change: LayoutChange =
         how.as === "here"
@@ -1608,7 +1611,7 @@ export const useAppStore = create<AppState>()((set, get) => {
                 ...keep,
                 preview: !how.stay,
                 where: { in: "side", ...(how.from && { from: how.from }) },
-                focus: focusViewer || (merged && !how.stay),
+                focus: focusViewer,
               };
       const next = await get().changeLayout(change);
       if (focusViewer && next) {
@@ -1721,7 +1724,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           const was = get().documents.find((each) => each.id === documentId)?.speakers ?? null;
           if (!guard) shown(to);
           try {
-            const document = await core.setTranscriptSpeakers({
+            const document = await saveSpeakers({
               documentId,
               speakers: to ?? { labels: {}, lines: {} },
               ...guard,

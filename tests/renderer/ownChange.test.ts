@@ -326,6 +326,70 @@ describe("Accept writes the change and keeps every Citation and figure where it 
   });
 });
 
+describe("a change to words with a raised digit is written as the AI wrote it (#5040)", () => {
+  const RAISED = { type: "superscript", attrs: {} };
+  /** The Note's words, a raised one as "<2>". */
+  const shownOf = (editor: Editor) => {
+    let words = "";
+    editor.state.doc.descendants((node) => {
+      const raised = node.marks.some((mark) => mark.type.name === "superscript");
+      if (node.isText) words += raised ? `<${node.text}>` : node.text;
+      return true;
+    });
+    return words;
+  };
+
+  // protects=a correction of 10², which the Note holds as "102" with its 2 raised, is offered and written as the AI wrote it, new digits plain unless it wrote them raised, a power it keeps still raised, and one Undo brings the power and its result back, in English and Chinese (#5040); fails_when=the change isn't offered, its new digits come out raised, the sentence keeps the old result, or Undo leaves plain digits
+  test.each([
+    ["10² litres", "102 litres", "The tank held 102 litres of water."],
+    ["10² litres", "10³ litres", "The tank held 10³ litres of water."],
+    ["10² litres", "10^2 litres", "The tank held 10^2 litres of water."],
+    ["10² litres", "10², or 100, litres", "The tank held 10<2>, or 100, litres of water."],
+    ["10² litres of water", "10² litres of oil", "The tank held 10<2> litres of oil."],
+    ["The tank held 10² litres", "A tank held 12 litres", "A tank held 12 litres of water."],
+    ["10²升", "102升", "储罐存有102升水。"],
+    ["10²升水", "10³升水", "储罐存有10³升水。"],
+  ])("%s to %s", (replace, written, shown) => {
+    const zh = replace.includes("升");
+    const [before, after] = zh
+      ? ["储罐存有10", "升水。"]
+      : ["The tank held 10", " litres of water."];
+    const attrs = {
+      ...overstated(`${before}2${after}`, { replace, with: written }),
+      raised: `${before}²${after}`,
+    };
+    const { editor, doc } = editorWith([
+      marked(before, attrs),
+      marked("2", attrs, [RAISED]),
+      marked(after, attrs),
+    ]);
+    const asked = shownOf(editor);
+    expect(claim(editor).shown.state).toBe("unsupported");
+
+    expect(acceptChange(editor, MIND, doc, claim(editor), false)).toBe(true);
+    expect(errors()).toEqual([]);
+    expect(shownOf(editor)).toBe(shown);
+    expect(claim(editor).shown).toEqual({ state: "needs-recheck", why: "edited" });
+
+    yUndoPluginKey.getState(editor.state)?.undoManager.undo();
+    expect(shownOf(editor)).toBe(asked);
+    expect(claim(editor).shown.state).toBe("unsupported");
+    expect(changeToMake(editor, MIND, claim(editor)).ok).toBe(true);
+  });
+
+  // protects=a result asked about "102" offers no change on 10² (#5040); fails_when=its change is written over the power
+  test("a result asked about the plain digits offers nothing on the power", () => {
+    const attrs = overstated("The tank held 102 litres.", { replace: "102", with: "120" });
+    const { editor } = editorWith([
+      marked("The tank held 10", attrs),
+      marked("2", attrs, [RAISED]),
+      marked(" litres.", attrs),
+    ]);
+    expect(claim(editor).shown).toEqual({ state: "needs-recheck", why: "edited" });
+    expect(changeToMake(editor, MIND, claim(editor)).ok).toBe(false);
+  });
+});
+
 describe("Undo of Accept brings back the check where the sentence is then", () => {
   test("after another writer added a paragraph before it: on its words, and nowhere else", () => {
     const text = "The pontoon takes two boats at a time.";

@@ -31,9 +31,10 @@ import {
 import { shouldCountHealthNow } from "../../src/renderer/src/editor/noteHealthTiming";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { KeptMark } from "../../src/shared/claimChecks";
+import { emptyHealth } from "../../src/shared/emptyHealth";
 import { translate } from "../../src/shared/i18n";
 import { sentenceKey } from "../../src/shared/mindCheck";
-import { countSentence, emptyHealth } from "../../src/shared/noteHealth";
+import { countSentence } from "../../src/shared/noteHealth";
 import { leftOutKeys } from "../../src/shared/referenceEntries";
 import type { Verification } from "../../src/shared/verification";
 import {

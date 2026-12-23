@@ -8,7 +8,7 @@ import type {
   WindowLayout,
 } from "../../core/api";
 import { revealExistingTab } from "../../shared/layoutReveal";
-import { isViewerBesideNote, predictViewerBesideNote } from "../../shared/sidebarFold";
+import { isSourceBeside, predictSourceBeside } from "../../shared/sidebarFold";
 import { core } from "./core";
 import { groupsMergedAt } from "./groupWidths";
 import { mergedWhenFolded } from "./stripEnds";
@@ -55,11 +55,11 @@ export interface LayoutSlice {
   /** Null until loaded. */
   layout: WindowLayout | null;
   /**
-   * Optimistic `viewerBesideNote` (D76) applied in the same frame as an open/close click before
+   * Optimistic `sourceBeside` (D76) applied in the same frame as an open/close click before
    * `core.changeLayout` resolves. Kept if the background save fails; cleared once a later layout
    * confirms or after a restart.
    */
-  optimisticViewerBesideNote: boolean | null;
+  optimisticSourceBeside: boolean | null;
   /** The tab whose name is being typed in it, if any. */
   renamingTabId: string | null;
   /** Reads the window's layout from the core, as it was left. */
@@ -138,14 +138,14 @@ export function createLayoutSlice(
   };
   return {
     layout: null,
-    optimisticViewerBesideNote: null,
+    optimisticSourceBeside: null,
     renamingTabId: null,
     async loadLayout() {
       const keep = keepPlacingsSince();
       const seenChange = layoutChanges;
       const layout = keep(await core.getLayout(WINDOW_ID));
       confirmed = layout;
-      if (layoutChanges === seenChange) set({ layout, optimisticViewerBesideNote: null });
+      if (layoutChanges === seenChange) set({ layout, optimisticSourceBeside: null });
     },
     async changeLayout(change, options) {
       const keep = keepPlacingsSince();
@@ -154,10 +154,10 @@ export function createLayoutSlice(
       const merged = previous
         ? mergedWhenFolded(window.innerWidth, previous.groups.length, useCardWidth.getState().trail)
         : false;
-      const currentBeside = previous ? isViewerBesideNote(previous, merged) : false;
-      const predicted = previous ? predictViewerBesideNote(previous, change, merged) : null;
+      const currentBeside = previous ? isSourceBeside(previous, merged) : false;
+      const predicted = previous ? predictSourceBeside(previous, change, merged) : null;
       const foldsNow =
-        predicted !== null && predicted !== (get().optimisticViewerBesideNote ?? currentBeside);
+        predicted !== null && predicted !== (get().optimisticSourceBeside ?? currentBeside);
       const changeId = ++layoutChanges;
       const documentOpenId =
         change.type === "open" && change.item.kind === "document" ? change.item.documentId : null;
@@ -171,7 +171,7 @@ export function createLayoutSlice(
         if (foldsNow) foldShownFor = changeId;
         set({
           ...(immediate && { layout: immediate }),
-          ...(foldsNow && { optimisticViewerBesideNote: predicted }),
+          ...(foldsNow && { optimisticSourceBeside: predicted }),
         });
       }
       try {
@@ -183,7 +183,7 @@ export function createLayoutSlice(
           layoutShownFor = changeId;
           set({
             layout,
-            ...(changeId >= foldShownFor && { optimisticViewerBesideNote: null }),
+            ...(changeId >= foldShownFor && { optimisticSourceBeside: null }),
           });
         }
         return layout;
@@ -275,7 +275,7 @@ export function followLayout(set: Set, report: (error: unknown) => void): void {
         layoutChanges === seenChange &&
         latestDocumentOpen.size === 0
       )
-        set({ layout, optimisticViewerBesideNote: null });
+        set({ layout, optimisticSourceBeside: null });
     }, report);
   });
 }

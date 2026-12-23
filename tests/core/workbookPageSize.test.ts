@@ -5,6 +5,7 @@
  * - A page never splits a row's cells across two pages when the row fits in one.
  * - Sheet framing lines are sent once per page at top level, never per cell.
  * - Non-workbook Notes keep FIRST_DRAW = 3 and NEXT_DRAW = 10 unchanged.
+ * What is fitted at 32,000 bytes runs as Codex, which keeps that bound (#3948).
  */
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -220,8 +221,8 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     await core.assignDocumentGroup(wbDoc.id, folder.id);
     await core.setAgentsEnabled(true);
     await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
+      name: "Codex",
+      client: "codex",
       folderIds: [folder.id],
       propose: true,
     });
@@ -573,8 +574,8 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     await core.assignDocumentGroup(wbDoc.id, folder.id);
     await core.setAgentsEnabled(true);
     await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
+      name: "Codex",
+      client: "codex",
       folderIds: [folder.id],
       propose: true,
     });
@@ -917,8 +918,8 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       await core.assignDocumentGroup(wbDoc.id, folder.id);
       await core.setAgentsEnabled(true);
       await core.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
+        name: "Codex",
+        client: "codex",
         folderIds: [folder.id],
         propose: true,
       });
@@ -1226,8 +1227,8 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     if (!wbDoc) throw new Error("Missing workbook");
     await core.setAgentsEnabled(true);
     await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
+      name: "Codex",
+      client: "codex",
       folderIds: [folder.id],
       propose: true,
     });
@@ -1463,7 +1464,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       const spy =
         customBytes !== undefined
           ? vi
-              .spyOn(resultBound, "resultBoundFor")
+              .spyOn(resultBound, "partBoundFor")
               .mockReturnValue({ bytes: customBytes, tokens: 100_000 })
           : null;
       try {
@@ -1554,8 +1555,8 @@ describe("workbook typed-cell page sizing (#4232)", () => {
         if (!wbDoc) throw new Error("Missing workbook");
         await core.setAgentsEnabled(true);
         await core.connectAgent({
-          name: "Claude Code",
-          client: "claude-code",
+          name: "Codex",
+          client: "codex",
           folderIds: [folder.id],
           propose: true,
         });
@@ -1705,8 +1706,8 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     await core.assignDocumentGroup(wbDoc.id, folder.id);
     await core.setAgentsEnabled(true);
     await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
+      name: "Codex",
+      client: "codex",
       folderIds: [folder.id],
       propose: true,
     });
@@ -1958,8 +1959,8 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       await core.assignDocumentGroup(wbDoc.id, folder.id);
       await core.setAgentsEnabled(true);
       await core.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
+        name: "Codex",
+        client: "codex",
         folderIds: [folder.id],
         propose: true,
       });

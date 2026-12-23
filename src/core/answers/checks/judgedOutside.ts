@@ -20,6 +20,7 @@ import { perNote } from "../../../shared/memo";
 import { blockLineKey, sentenceKey } from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { targetHash } from "../../../shared/proposals";
+import { askedWords } from "../../../shared/raisedWords";
 import type { ReferenceProposal } from "../../../shared/referenceEntries";
 import { rowResultStands } from "../../../shared/rowResults";
 import { isClaim } from "../../../shared/sentences";
@@ -68,7 +69,9 @@ import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
+import type { AskedAgain } from "./askedAgain";
 import { askAgainByChangedRows, drawAgain, rowsReader } from "./changedRows";
+import { askedIn, askedOf } from "./checkingMark";
 import {
   type CheckDraw,
   type CheckNumbering,
@@ -84,6 +87,7 @@ import { inValueCell, type SentenceFrame } from "./figureOccurrences";
 import { rowGivenWith } from "./fileTableFrame";
 import { heldEarlySentences } from "./heldEarly";
 import { contextReader } from "./lineContext";
+import { withoutMailThread } from "./mailThread";
 import {
   createCheckAnywayTracker,
   isLineSkipped,
@@ -111,7 +115,8 @@ import {
   forgetAsked,
   referenceQuestionsOf,
 } from "./referenceQuestions";
-import { rowCovered, rowKeyOf } from "./rowResults";
+import { rowCovered, rowKeyOf, rowKeysSaying } from "./rowResults";
+import { capMap, type TranscriptSearched } from "./searchedTranscripts";
 import { contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
@@ -176,7 +181,7 @@ export type Worked =
 export type { CantCheckCites };
 
 /** One result of a report, with what its `rows` says each row without figures applies to (#3986). */
-export interface JudgedSentence extends WorkbookRowsApplying {
+export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched {
   /** The sentence's number in the task. */
   n: number;
   verdict: JudgedVerdict;
@@ -510,6 +515,8 @@ export interface JudgedOutsideOptions {
   /** The Library's lists as the Note's own Check counts them, for stamping `library-unsettled` (#2525). */
   libraryLists?(mindId: string | null): LibraryLists;
   searched: Searched;
+  /** The results a press asks for again though they stand. */
+  askedAgain?: Pick<AskedAgain, "has">;
   /** Whether the Document is a file an agent cited by its path: evidence for what cites it (#3509). */
   citedOutside(documentId: string): boolean;
   /** Throws unless the Mind exists and this version may write to it. */
@@ -775,7 +782,6 @@ interface GivenTask {
   numbers: readonly number[];
   /** True when the task was created with `again: true` to re-judge already-checked sentences (#3941). */
   every: boolean;
-  conversation: boolean;
   /** Numbers of sentences in this task that have already landed in this pass (#3941). */
   landedNs: Set<number>;
   /** The sentences whose explanation this check asked for again in the Note's language (#3886). */
@@ -797,6 +803,8 @@ interface GivenSentence {
 
 /** A line a check of the Note judges, with the claim it is judged as. */
 interface Line extends SelectedSentence {
+  /** Of the mail thread below the draft, which the whole Note's check leaves out. */
+  inMailThread?: boolean;
   said: string;
   /** Its key in the Note's list of lines a check found nothing to check in. */
   key: string;
@@ -841,12 +849,14 @@ function linesOf(
     return { verification, lines, every: sentences };
   }
   const every = cachedEverySentence(blocks, false);
+  const own = new Set(withoutMailThread(blocks, every));
   const lines = every.map((sentence) => ({
     ...sentence,
     said: claimTextOf(sentence),
     key: sentenceKey(sentence.text),
     // A value cell's figure is checked whatever a check calls it, as the Note counts it (#2447).
     always: inValueCell(sentence.figures),
+    inMailThread: !own.has(sentence),
     inWorkbookCell: false,
   }));
   return { verification: null, lines, every };
@@ -1000,17 +1010,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       if (list) list.push(mark);
       else byElement.set(mark.element, [mark]);
     }
-    return (line: Pick<Line, "element" | "from" | "to" | "text">) => {
+    return (line: Pick<Line, "element" | "from" | "to" | "text" | "projection">) => {
       const list = byElement.get(line.element);
       if (!list) return EMPTY_MARKS;
       if (list.length === 1) {
         const only = list[0];
-        return only && only.from < line.to && only.to > line.from && only.check.text === line.text
+        return only && only.from < line.to && only.to > line.from && askedOf(only.check, line)
           ? list
           : EMPTY_MARKS;
       }
       return list.filter(
-        ({ from, to, check }) => from < line.to && to > line.from && check.text === line.text,
+        ({ from, to, check }) => from < line.to && to > line.from && askedOf(check, line),
       );
     };
   };
@@ -1050,7 +1060,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }
       return !marks.some(
         ({ check }) =>
-          isSettled(check) && read()?.ofSentence(sentence, check).state !== "needs-recheck",
+          isSettled(check) &&
+          !options.askedAgain?.has(check.id) &&
+          read()?.ofSentence(sentence, check).state !== "needs-recheck",
       );
     };
   };
@@ -1179,7 +1191,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
    */
   const hasNewerSettledMark = (
     marks: readonly ReturnType<typeof markedSentences>[number][],
-    sentence: Pick<Line, "element" | "from" | "to" | "text">,
+    sentence: Pick<Line, "element" | "from" | "to" | "text" | "projection">,
     priorMarks: ReadonlyMap<string, string>,
     stands: (check: ClaimCheckAttributes) => boolean = () => true,
   ): boolean =>
@@ -1188,20 +1200,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         element === sentence.element &&
         from < sentence.to &&
         to > sentence.from &&
-        check.text === sentence.text &&
+        askedOf(check, sentence) &&
         isSettled(check) &&
         priorMarks.get(check.id) !== revisionOf(check) &&
         stands(check),
     );
   const unkeptByRun = new Map<string, { mindId: string; ids: Set<string> }>();
   const openingTies = createOpeningTies();
-  const capMap = <V>(map: Map<string, V>) => {
-    while (map.size > TASKS_KEPT) {
-      const oldest = map.keys().next().value;
-      if (oldest === undefined) break;
-      map.delete(oldest);
-    }
-  };
   const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
     task: string,
@@ -1210,7 +1215,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     numbers: readonly number[],
     contextKeys: readonly string[],
     every: boolean,
-    conversation: boolean,
     rawWorkbook?: {
       tables: readonly WorkbookTableInput[];
       activeSkippedItems: ReadonlySet<string>;
@@ -1236,7 +1240,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }),
       numbers,
       every,
-      conversation,
       landedNs: new Set(),
       explainAsked: new Set(),
       ...(workbook && { workbook }),
@@ -1261,7 +1264,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
 
   /**
    * Match a task's original numbers to the sentences as the Note holds them now.
-   * Conversation reports can leave edited or removed sentences out and keep the rest.
+   * A shared check's reports leave edited or removed sentences out and keep the rest.
    */
   const sentencesOf = (
     task: string,
@@ -1500,7 +1503,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             numbers,
             contextKeys,
             allAgain,
-            draw?.numbering !== undefined,
             handoutTables && resolvedBasis
               ? { tables: handoutTables, activeSkippedItems: resolvedBasis.activeSkippedItems }
               : undefined,
@@ -1779,7 +1781,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             id: randomUUID(),
             request,
             agent,
-            text: sentence.text,
+            ...askedIn(sentence),
             scope: scope.check.marked,
             checkedAt: at,
             ...(verification && {
@@ -1949,7 +1951,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             () => (narrow ? narrowLinesOf(lines, narrow) : lines.filter(isOpen)),
             liveResolved,
             (sentence) => contextKeyOf(contextOf(sentence.element)),
-            share !== undefined && kept?.conversation === true && verification === null,
+            share !== undefined && verification === null,
           );
           if (typeof taskLines === "string") return { ok: false, reason: taskLines };
           const { matches, missing } = taskLines;
@@ -2190,7 +2192,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             if (!unkeptRun) {
               unkeptRun = { mindId, ids: new Set() };
               unkeptByRun.set(effectiveRunKey, unkeptRun);
-              capMap(unkeptByRun);
+              capMap(unkeptByRun, TASKS_KEPT);
             }
             unkeptRun.ids.add(id);
             evidenceUnkept.push({ n, cite, reason, ended: true });
@@ -2294,7 +2296,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               request,
               agent,
               modelId: reportedModel,
-              text: sentence.text,
+              ...askedIn(sentence),
               scope: scope.check.marked,
               checkedAt: at,
               judgedWith: verification
@@ -2319,7 +2321,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 givenAt,
                 reach,
               ),
-              sentenceText: sentence.text,
+              sentenceText: askedWords(askedIn(sentence)),
               chart: values !== null,
               worked,
             });
@@ -2346,13 +2348,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 if (!runPrevInvalid) {
                   runPrevInvalid = new Map();
                   prevInvalidByRun.set(effectiveRunKey, runPrevInvalid);
-                  capMap(prevInvalidByRun);
+                  capMap(prevInvalidByRun, TASKS_KEPT);
                 }
                 runPrevInvalid.set(id, badEvidence.reason);
                 if (!unrepaired) {
                   unrepaired = new Map();
                   unrepairedByRun.set(effectiveRunKey, unrepaired);
-                  capMap(unrepairedByRun);
+                  capMap(unrepairedByRun, TASKS_KEPT);
                 }
                 // A new reason restarts the count, not the marks a newer verdict is measured
                 // against: those are the first unrepaired refusal's (#3961).
@@ -2433,8 +2435,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 }
               } else {
                 addSkip(item.sentence.key);
-                const row = verification && rowKeyOf(item.sentence.element);
-                if (row) addSkip(row);
+                if (verification)
+                  for (const row of rowKeysSaying(lines, item.sentence.key)) addSkip(row);
               }
               unmarkSentence(
                 item.sentence.element,
@@ -2678,7 +2680,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 ({ from, to, check }) =>
                   from < sentence.to &&
                   to > sentence.from &&
-                  check.text === sentence.text &&
+                  askedOf(check, sentence) &&
                   check.outside === true &&
                   check.state === "not-checked" &&
                   readingAfter.ofSentence(sentence, check).state !== "needs-recheck",
@@ -2870,7 +2872,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             request,
             agent: entry.agent,
             modelId: entry.modelId,
-            text: sentence.text,
+            ...askedIn(sentence),
             scope: entry.scope,
             checkedAt: at,
             ...(verification && {

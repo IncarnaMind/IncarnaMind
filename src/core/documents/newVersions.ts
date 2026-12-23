@@ -5,7 +5,7 @@ import { isLegacyCopy } from "./files";
 
 export interface NewVersionsDependencies {
   dataDir: string;
-  checkedFiles: Pick<CheckedFiles, "closest">;
+  checkedFiles: Pick<CheckedFiles, "closest" | "checked">;
   /** Settles once every Document's text is fingerprinted. */
   textFingerprinted(): Promise<void>;
   documents: {
@@ -18,9 +18,10 @@ export interface NewVersionsDependencies {
 }
 
 /**
- * A file just added that is the User's corrected draft of one they checked (#5011): the checked
- * Document can take the file as its new version, keeping its id, Folder, Tags and the results of
- * the lines that didn't change, in place of the one the add made. Only when the User asks.
+ * A file just added that is the User's corrected draft of one they checked (#5011), or the newer
+ * version of one a check's results rest on: that Document can take the file as its new version,
+ * keeping its id, Folder, Tags and the results of the lines that didn't change, in place of the
+ * one the add made. Only when the User asks.
  */
 export function createNewVersions(deps: NewVersionsDependencies) {
   const live = (id: unknown): Document | undefined =>
@@ -78,7 +79,12 @@ export function createNewVersions(deps: NewVersionsDependencies) {
       if (!taken) throw new InvalidInputError({ key: "error.document.notNewVersion" });
       const now = live(older.id);
       if (!now) throw new NotFoundError({ key: "error.document.notFound" });
-      return { document: now, addedId: added.id, before: older.path };
+      return {
+        document: now,
+        addedId: added.id,
+        before: older.path,
+        checked: deps.checkedFiles.checked(older.id),
+      };
     },
 
     /** Puts both files back: the Document on the file it was, and the one the add made. */

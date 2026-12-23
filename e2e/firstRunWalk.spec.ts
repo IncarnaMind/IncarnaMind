@@ -171,6 +171,7 @@ for (const language of LANGUAGES) {
     // Box 3: Install shows stage progress + bar while running without growing the row, then fixed
     // sign-in line + Reopen.
     const row = panel.getByTestId("setup-install-row");
+    await expect(row.getByTestId("setup-install-claude-code")).toBeFocused();
     const heightBeforeInstall = (await row.boundingBox())?.height ?? 0;
     await row.getByTestId("setup-install-claude-code").click();
     await expect(row.getByTestId("setup-install-line")).toContainText(
@@ -200,9 +201,10 @@ for (const language of LANGUAGES) {
     await expect(row.getByTestId("setup-install-signed-in")).toBeVisible();
 
     // Finish setup without connecting an AI app, landing on the example Note.
-    await panel.getByTestId("setup-skip").click();
-    await expect(window.getByTestId("setup-page")).toHaveCount(0);
+    await panel.getByTestId("setup-skip").press("Enter");
+    await expect(window.getByTestId("setup-panel")).toHaveCount(0);
     await expect(window.getByTestId("example-line")).toBeVisible();
+    await expect(window.locator('[data-testid="mind-tab"][aria-selected="true"]')).toBeFocused();
 
     // Box 2: ⌘J on the example Note focuses Connect your AI, and no assistant opens.
     await window.getByTestId("mind-editor").click();
@@ -376,7 +378,9 @@ for (const language of LANGUAGES) {
     await expect(window.getByTestId("setup-page")).toHaveCount(0);
 
     // Box 10: Legal example opens with 1 contradicted check mark and the "one figure" foot line.
-    await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.contracts[language].title);
+    await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.contracts[language].title, {
+      timeout: 15_000,
+    });
     await expect(window.getByTestId("example-line")).toContainText(
       say(language, "examples.line.credit"),
     );

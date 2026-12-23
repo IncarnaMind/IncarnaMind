@@ -18,13 +18,15 @@ export const namedUnreadPlaces = ({
 /** This many pages are named one by one; more are counted. */
 const PAGES_NAMED = 5;
 
-/** "page 3", "pages 3 and 7", "12 pages". */
+/** "page 3", "pages iii and 7", "12 pages": each as the PDF names it, as a Citation does. */
 function pageWords(
-  pages: readonly number[],
+  pages: readonly Pick<UnreadPlace, "page" | "printed">[],
   t: (key: MessageKey, params?: MessageParams) => string,
   language: Language,
 ): string {
-  const named = pages.map((page) => new Intl.NumberFormat(language).format(page));
+  const named = pages.map(
+    ({ page = 0, printed }) => printed ?? new Intl.NumberFormat(language).format(page),
+  );
   if (named.length === 1) return t("unreadPlaces.page.one", { page: named[0] ?? "" });
   return named.length <= PAGES_NAMED
     ? t("unreadPlaces.page.some", { pages: listOf(named, language) })
@@ -33,13 +35,13 @@ function pageWords(
 
 /** "page 3, 1 text box and 2 footnotes". */
 export function unreadPlaceWords(
-  places: readonly Pick<UnreadPlace, "kind" | "page">[],
+  places: readonly Pick<UnreadPlace, "kind" | "page" | "printed">[],
   t: (key: MessageKey, params?: MessageParams) => string,
   language: Language,
 ): string {
   const named = UNREAD_KINDS.flatMap((kind) => {
     if (kind === "page") {
-      const pages = places.flatMap(({ page }) => page ?? []);
+      const pages = places.filter(({ page }) => page !== undefined);
       return pages.length > 0 ? [pageWords(pages, t, language)] : [];
     }
     const count = places.filter((place) => place.kind === kind).length;

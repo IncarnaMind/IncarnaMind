@@ -11,9 +11,11 @@
  */
 
 import type * as Y from "yjs";
-import { type ClaimPartPlan, MIND_SETTINGS_FIELD } from "../core/api";
+import { type ClaimPartPlan, MIND_SETTINGS_FIELD, type MindCheckRun } from "../core/api";
 import { readPartPlans } from "./claimParts";
+
 import { isRecord } from "./record";
+import { isPrintedName } from "./units";
 import type { UnreadPlace } from "./unreadPlaces";
 import { wordSourceOf } from "./wordFiles";
 
@@ -94,6 +96,8 @@ export interface UnreadPicture {
 export interface FileUnread {
   /** A PDF's pages with no text to read. */
   pages: readonly number[];
+  /** The names the PDF gives those of them it doesn't name by their number, by page (#5040). */
+  printed?: Readonly<Record<string, string>>;
   pictures: readonly UnreadPicture[];
 }
 
@@ -124,6 +128,11 @@ export interface Verification {
    * check didn't make them again (#3412); none after a check of every line.
    */
   kept?: number;
+  /**
+   * How many results that needed a look stay with what the file read as before (#5047), since its
+   * words there read otherwise now, and when it was read again.
+   */
+  readOtherwise?: { count: number; at: string };
   /** A deck's slides as the file holds them, by slide number, for what its lines are read with (#3455). */
   slides?: Readonly<Record<string, string>>;
   /** A workbook's sheets as the file holds them, by sheet page number, for what its rows are read with (#3506). */
@@ -193,7 +202,13 @@ function unreadFrom(value: unknown): FileUnread | null {
           : [],
       )
     : [];
-  return pages.length + pictures.length > 0 ? { pages, pictures } : null;
+  if (pages.length + pictures.length === 0) return null;
+  const printed = isRecord(value.printed)
+    ? Object.fromEntries(
+        Object.entries(textsOf(value.printed)).filter(([, name]) => isPrintedName(name)),
+      )
+    : {};
+  return { pages, ...(Object.keys(printed).length > 0 && { printed }), pictures };
 }
 
 const strings = (value: unknown): string[] =>
@@ -256,7 +271,10 @@ function readWorkbook(value: unknown): WorkbookCheck | undefined {
 
 /** Its unread pages as places a check doesn't read, the way a card names them. */
 export const unreadPages = (unread: FileUnread | undefined): UnreadPlace[] =>
-  (unread?.pages ?? []).map((page) => ({ kind: "page", at: 0, words: "", page }));
+  (unread?.pages ?? []).map((page) => {
+    const printed = unread?.printed?.[page];
+    return { kind: "page", at: 0, words: "", page, ...(printed !== undefined && { printed }) };
+  });
 
 /** What a Mind's settings say it verifies; null for a Mind that verifies nothing. */
 export function readVerification(settings: Y.Map<unknown>): Verification | null {
@@ -311,6 +329,14 @@ function verificationFrom(
     ...(unread && { unread }),
     ...(Object.keys(overPages).length > 0 && { overPages }),
     ...(count(value.kept) > 0 && { kept: count(value.kept) }),
+    ...(isRecord(value.readOtherwise) &&
+      typeof value.readOtherwise.at === "string" &&
+      count(value.readOtherwise.count) > 0 && {
+        readOtherwise: {
+          count: count(value.readOtherwise.count),
+          at: value.readOtherwise.at,
+        },
+      }),
     ...(isRecord(value.slides) && { slides: textsOf(value.slides) }),
     ...(isRecord(value.sheets) && { sheets: textsOf(value.sheets) }),
     ...(isRecord(value.canvas) && { canvas: { charts: count(value.canvas.charts) } }),
@@ -363,16 +389,27 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
     ...(verification.unread && {
       unread: {
         pages: [...verification.unread.pages],
+        ...(verification.unread.printed && { printed: { ...verification.unread.printed } }),
         pictures: verification.unread.pictures.map((each) => ({ ...each })),
       },
     }),
     ...(verification.overPages && { overPages: { ...verification.overPages } }),
     ...(verification.kept !== undefined && { kept: verification.kept }),
+    ...(verification.readOtherwise && { readOtherwise: { ...verification.readOtherwise } }),
     ...(verification.slides !== undefined && { slides: { ...verification.slides } }),
     ...(verification.sheets !== undefined && { sheets: { ...verification.sheets } }),
     ...(verification.canvas && { canvas: { ...verification.canvas } }),
   });
 }
+
+/** How many results that needed a look are on words that read otherwise now, until a check is run. */
+export const readOtherwiseSince = (
+  verification: Pick<Verification, "readOtherwise"> | null,
+  run: MindCheckRun | null,
+): number => {
+  const since = verification?.readOtherwise;
+  return since && (run === null || run.at < since.at) ? since.count : 0;
+};
 
 /** Calls `listener` whenever what the Mind verifies may have changed. Returns how to stop. */
 export function observeVerification(doc: Y.Doc, listener: () => void): () => void {

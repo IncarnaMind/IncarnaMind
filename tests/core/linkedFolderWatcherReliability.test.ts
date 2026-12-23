@@ -231,7 +231,7 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
     const folder = await createSourceFolder();
     const victim = await writeSourceFile(folder, "Sub/Victim.txt", "Initial victim content.\n");
     const core = startCore(await createTempDataFolder(), {
-      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
     });
     await linkAndProcess(core, folder);
 
@@ -270,7 +270,7 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
 
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir, {
-      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
     });
     const [standaloneDoc] = await addAndProcess(core, [standalone]);
     if (!standaloneDoc) throw new Error("Standalone document was not added.");
@@ -348,7 +348,7 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
     const docPath = await writeSourceFile(root, "Paper.txt", "Stored on an external volume.\n");
 
     const core = startCore(await createTempDataFolder(), {
-      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
     });
     await linkAndProcess(core, root);
 
@@ -428,7 +428,7 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
     );
 
     const core = startCore(await createTempDataFolder(), {
-      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
     });
     await linkAndProcess(core, watched);
 
@@ -459,7 +459,7 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
 
     // Closing mid-scan exits cleanly without throwing.
     const closingCore = startCore(await createTempDataFolder(), {
-      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
     });
     const inFlight = closingCore.addLinkedFolder(bulk).catch(() => undefined);
     await sleep(10);
@@ -480,7 +480,7 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
     );
 
     const core = startCore(await createTempDataFolder(), {
-      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
     });
     const events: { status: string; files: number; indexed: number }[] = [];
     core.on("linkedFolders.changed", (folders) => {
@@ -584,7 +584,7 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
       const lockedDoc = await writeSourceFile(root, "Locked/Secret.txt", "Inside locked dir.\n");
       const dataDir = await createTempDataFolder();
       let core = startCore(dataDir, {
-        linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+        linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
       });
       try {
         const before = await linkAndProcess(core, root);
@@ -601,7 +601,7 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
 
         await core.close();
         core = startCore(dataDir, {
-          linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+          linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
         });
         await sleep(400);
         const reopened = await core.listDocuments();
@@ -893,7 +893,7 @@ console.log("CORE_CLOSED");
       const secondSeed = await writeSourceFile(secondRoot, "SecondSeed.txt", "Second seed.\n");
       const dataDir = await createTempDataFolder();
       const core = startCore(dataDir, {
-        linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+        linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
       });
       try {
         await linkAndProcess(core, firstRoot);
@@ -950,7 +950,7 @@ console.log("CORE_CLOSED");
       const dataDir = await createTempDataFolder();
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const core = startCore(dataDir, {
-        linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+        linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
       });
       try {
         await linkAndProcess(core, firstRoot);
@@ -1017,7 +1017,7 @@ console.log("CORE_CLOSED");
       const beforeDoc = await writeSourceFile(root, "Before.txt", "Before replace.\n");
       const dataDir = await createTempDataFolder();
       const core = startCore(dataDir, {
-        linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+        linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
       });
       try {
         await linkAndProcess(core, root);

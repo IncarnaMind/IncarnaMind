@@ -40,7 +40,7 @@ const LAID_OUT_AT: Record<DocumentKind, number> = {
  */
 export function PeekPage({ document, settled }: { document: Document; settled: boolean }) {
   const t = useT();
-  const fileState = fileStatusLabel(document.fileStatus);
+  const fileState = fileStatusLabel(document);
   const laidOutAt = LAID_OUT_AT[document.kind];
   const scale = PAGE_PX.width / laidOutAt;
   const target = useMemo(() => ({ documentId: document.id, request: 1 }), [document.id]);

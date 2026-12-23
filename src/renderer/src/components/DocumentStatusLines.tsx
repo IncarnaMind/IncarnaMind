@@ -6,7 +6,7 @@ import { fileStatusLabel } from "../linkedFolders";
 /** A Document's status in its details, with what else is true of how it was read (#2338). */
 export function DocumentStatusLines({ document, status }: { document: Document; status: string }) {
   const t = useT();
-  const fileState = fileStatusLabel(document.fileStatus);
+  const fileState = fileStatusLabel(document);
   return (
     <>
       {status}

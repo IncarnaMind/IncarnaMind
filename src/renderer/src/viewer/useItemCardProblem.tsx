@@ -1,10 +1,11 @@
 import type { AgentPairing } from "../../../core/api";
 import { forgetAsked, type useAskedAgent } from "../askedAgent";
+import { checkOnceConnected } from "../checkOnceConnected";
 import { CheckWithOther } from "../components/CheckWithOther";
 import { countItAction } from "../countIt";
 import type { CardNeedsAi, CardProblem } from "../editor/HealthCardBody";
 import type { CheckedItem } from "../fileCheckStore";
-import { fixFirst } from "../fixFirst";
+import { useFixFirst } from "../fixFirst";
 import { useT } from "../i18n";
 import { dismissItemOutcome, type FileCheckOutcome, itemKey } from "../itemCheck";
 import { useOtherCheckers } from "../otherCheckers";
@@ -47,7 +48,7 @@ export function useItemCardProblem({
   const why = refused?.problem ?? asked?.asked.problem?.problem;
   const client = refused?.client ?? asked?.asked.agent.client ?? null;
   const checkers = useOtherCheckers(item, anotherCanCheck(why) ? client : null) ?? [];
-  const before = fixFirst(why, client, "file-check", t);
+  const { before, words, instead } = useFixFirst(why, client, "file-check", asked?.asked.at);
   const other = checkers.length > 0 && (
     <CheckWithOther checkers={checkers} rest={rest} onPress={onCheckWith} testId="file-check" />
   );
@@ -56,12 +57,19 @@ export function useItemCardProblem({
     testId: "file-check-try-again",
     onClick: onTryAgain,
   };
+  const next = instead === undefined ? tryAgain : (instead ?? undefined);
   if (problem) {
     const dismiss = () => {
       dismissItemOutcome(item);
       onClose();
     };
-    if (problem.next === "connect") return { needsAi: true, onLeave: dismiss, onClose: dismiss };
+    if (problem.next === "connect") {
+      const onLeave = () => {
+        dismiss();
+        checkOnceConnected(item, onTryAgain);
+      };
+      return { needsAi: true, onLeave, onClose: dismiss };
+    }
     if (problem.next === "add-documents") {
       const { folderId } = problem;
       return {
@@ -86,11 +94,11 @@ export function useItemCardProblem({
       };
     }
     return {
-      text: problem.words,
+      text: words ?? problem.words,
       ...(before && { before }),
       action:
         problem.next === "again"
-          ? tryAgain
+          ? next
           : {
               label: t("agents.ownCheck.openSettings"),
               testId: "file-check-open-settings",
@@ -107,10 +115,10 @@ export function useItemCardProblem({
     // Nothing here helps until the User changed it in the program: Close brings Check back.
     const orgOff = why === "org-plan-off";
     return {
-      text: asked.words,
+      text: words ?? asked.words,
       ...(asked.said !== null && { said: asked.said }),
       ...(before && { before }),
-      ...(!orgOff && { action: tryAgain }),
+      ...(!orgOff && { action: next }),
       other,
       onClose: () => {
         if (orgOff && targetId) forgetAsked({ kind: "check", mindId: targetId });

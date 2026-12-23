@@ -1,4 +1,5 @@
 /** A text's shingles and their sample, which ./textCopies compares texts by. */
+import { withoutListNumbers } from "../../shared/listNumbers";
 import { CJK, foldRadicals, INVISIBLE } from "../../shared/text";
 
 const SHINGLE_TOKENS = 5;
@@ -35,13 +36,14 @@ const LINE_END_HYPHEN = /(\p{L})[-‐][^\S\n]*\n\s*(?=\p{Ll})/gu;
 /**
  * A text's shingles, as hashes, distinct and ascending. Read as the text normaliser reads it for
  * comparing (NFKC, CJK radicals folded, invisible characters dropped, a word split by a hyphen at a
- * line's end joined) and lowercased, so line wrapping, spacing and punctuation don't count. Not by
+ * line's end joined), without the numbers Word draws (#5023), and lowercased, so line wrapping,
+ * spacing, punctuation and a clause's new number don't count. Not by
  * `normaliseText` itself, which keeps every character's offsets and takes 40 times as long.
  */
 export function shinglesOf(units: readonly { text: string }[]): Uint32Array {
   const text = foldRadicals(
     units
-      .map((unit) => unit.text)
+      .map((unit) => withoutListNumbers(unit.text))
       .join("\n")
       .normalize("NFKC"),
   )

@@ -9,7 +9,11 @@ import * as Y from "yjs";
 import { carriedCheckOf } from "../../src/core/answers/checks/carriedCheck";
 import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { translatorFor } from "../../src/core/checkRecord/labels";
+import { readRecord } from "../../src/core/checkRecord/read";
 import { keepCheckAsView } from "../../src/shared/claimParts";
+import { readMindCheck, writeMindCheck } from "../../src/shared/mindCheck";
+import { isRowSkipKey, rowSkipKey } from "../../src/shared/rowResults";
 import { unreadPlacesIn } from "../../src/shared/unreadPlaces";
 import { readVerification, writeVerification } from "../../src/shared/verification";
 import { buildAgentShim } from "../helpers/agents";
@@ -173,6 +177,151 @@ describe("Edit as a note", () => {
     expect((await core.listMinds()).filter((mind) => mind.title.startsWith("Report"))).toHaveLength(
       1,
     );
+  });
+
+  // protects=a file whose tables have the same heading row, and rows of the same name, is checked whole, in English and Chinese: a row is asked about once, and the card counts none of them as not checked yet, as the Note made from it doesn't (#5040); fails_when=a later table's row stays "not checked yet" though pressing Check again asks about nothing
+  test.each([
+    { language: "en", head: ["Measure", "Trips"], season: "Spring", pier: "Pier N opened early." },
+    { language: "zh-CN", head: ["指标", "班次"], season: "春季", pier: "第N号码头提前开放。" },
+  ])("tables with the same rows leave none of them to check, $language", async (given) => {
+    const { head, season } = given;
+    const { core, files, coast, checked, asked } = await checkedFilesCore(SOURCE, (text) =>
+      text.startsWith(`${season} — `) ? "supported" : "nothing to check",
+    );
+    const between = Array.from({ length: 40 }, (_, at) =>
+      paragraph(given.pier.replace("N", String(at + 1))),
+    );
+    const tables = [
+      [head, [season, "120"]],
+      [head, [season, "120"], ["2025", "–"]],
+      [head, ["2026", "–"], ["2025", "–"]],
+    ].map((rows) => table(rows));
+    const { document, check } = await checked(
+      await writeSourceFile(
+        files,
+        "Tables.docx",
+        wordFile({ body: [tables[0], ...between, tables[1], tables[2]].join("") }),
+      ),
+    );
+    expect(asked.sentences.filter((text) => text === head.join(" — "))).toHaveLength(1);
+    const file = await countsOf(core, check, check.targetId, coast.id);
+    expect(file.health.toCheck).toEqual([]);
+
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const client = await connectToMind(core, made.mind.id);
+    expect((await countsOf(core, client, made.mind.id, coast.id)).health.toCheck).toEqual([]);
+  });
+
+  // protects=a file checked before its rows that say the same were each kept as left out shows none of them as not checked yet, on its card or in its record, without another check, while a row it never settled still counts (#5040); fails_when=an older check's repeated rows stay "not checked yet", or a row no finding speaks for is passed over
+  test.each([
+    { language: "en", head: ["Berth", "Use"], repeated: ["North", "–"], open: ["South", "–"] },
+    { language: "zh-CN", head: ["泊位", "用途"], repeated: ["北侧", "–"], open: ["南侧", "–"] },
+  ])("an older check's repeated rows count as it left them, $language", async (given) => {
+    const { core, files, coast, checked } = await checkedFilesCore(
+      SOURCE,
+      () => "nothing to check",
+    );
+    const { check } = await checked(
+      await writeSourceFile(
+        files,
+        "Berths.docx",
+        wordFile({
+          body: [[given.repeated], [given.repeated, given.open]]
+            .map((rows) => paragraph(VANS) + table([given.head, ...rows]))
+            .join(""),
+        }),
+      ),
+    );
+    const settings = check.doc.getMap(MIND_SETTINGS_FIELD);
+    const run = readMindCheck(settings);
+    if (!run) throw new Error("The file has no check.");
+    const words = (key: string) => key.split("|").at(-1);
+    const said = new Set<string | undefined>();
+    const older = run.skipped.filter((key) => {
+      if (!isRowSkipKey(key)) return true;
+      const first = !said.has(words(key));
+      said.add(words(key));
+      return first;
+    });
+    expect(run.skipped.length - older.length).toBe(2);
+    const toCheck = async (skipped: string[]) => {
+      writeMindCheck(settings, { ...run, skipped });
+      const { health } = await countsOf(core, check, check.targetId, coast.id);
+      const { notChecked } = readRecord({
+        fragment: check.blocks,
+        language: "en",
+        documents: [],
+        kept: [],
+        folderId: coast.id,
+        title: "",
+        t: translatorFor("en"),
+        model: () => null,
+        readQuote: () => null,
+        personId: null,
+      });
+      return {
+        card: health.toCheck.length,
+        record: notChecked,
+      };
+    };
+    expect(await toCheck(older)).toEqual({ card: 0, record: 0 });
+    const open = words(rowSkipKey("", given.open));
+    expect(await toCheck(older.filter((key) => words(key) !== open))).toMatchObject({ card: 1 });
+    expect((await toCheck([])).record).toBeGreaterThan(0);
+  });
+
+  // protects=a digit a Word file sets raised or lowered is checked as such, "10²" and never "102", in a sentence, beside one and in a table row, while the file's own words stay as they were and a line with one that has nothing to check is settled (#5040); fails_when=a check is asked about "102", or such a line or row stays "not checked yet"
+  test("raised and lowered digits are read as such", async () => {
+    const { core, files, coast, checked, asked } = await checkedFilesCore(SOURCE, (text) =>
+      /^(?:See|Area)/u.test(text)
+        ? "nothing to check"
+        : text.startsWith("The tank")
+          ? "not found"
+          : "supported",
+    );
+    const raised = run("2", { vertical: "superscript" });
+    const { document, check } = await checked(
+      await writeSourceFile(
+        files,
+        "Powers.docx",
+        wordFile({
+          footnotes: note("footnote", 2, ["Harbour office, 2026."]),
+          body: [
+            paragraph(
+              `${run("The tank held 10")}${raised}${run(" litres of H")}${run("2", { vertical: "subscript" })}${run("O.")}`,
+            ),
+            paragraph(
+              `${run("Fees came to 1,240.50")}${noteMark("footnote", 2)}${run(" in May.")}`,
+            ),
+            paragraph(`${run("See the plan for the 40 m")}${raised}${run(" yard.")}`),
+            table([
+              ["Berth", paragraph(`${run("Area in m")}${raised}`)],
+              ["North", paragraph(`${run("10")}${raised}`)],
+            ]),
+          ].join(""),
+        }),
+      ),
+    );
+    expect(asked.sentences).toEqual([
+      "The tank held 10² litres of H₂O.",
+      "Fees came to 1,240.50\uFFFC in May.",
+      "Harbour office, 2026.",
+      "See the plan for the 40 m² yard.",
+      "Berth — Area in m²",
+      "North — 10²",
+    ]);
+    const file = await countsOf(core, check, check.targetId, coast.id);
+    expect(file.health.toCheck).toEqual([]);
+    expect(resultsIn(check)[0]?.sentence).toBe("The tank held 102 litres of H2O.");
+    expect(await core.fileCorrections(check.targetId)).toContain(
+      "The tank held 10² litres of H₂O.",
+    );
+
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const client = await connectToMind(core, made.mind.id);
+    expect(await countsOf(core, client, made.mind.id, coast.id)).toEqual(file);
   });
 
   // protects=each sentence of a one-cell box, and of a table with one column, is checked, marked and counted by itself, a wrong figure there is found, an ordinary table's row is still asked whole, and the Note made from the file keeps the results (#4967); fails_when=a box is passed over, asked as one row or left "not checked yet", or its results are lost or counted otherwise in the Note

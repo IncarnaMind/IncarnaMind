@@ -13,7 +13,7 @@ import { citeTag } from "../citations";
 import { allDocumentsOfGrant } from "../conversationFilesSession";
 import { fitCheckTaskPassages } from "../fitWorkbookPassages";
 import { RULES_GIVEN } from "../ownCheck";
-import { resolveCitedForTask } from "../preloadCheckPassages";
+import { attachPreloadOfferPassages, resolveCitedForTask } from "../preloadCheckPassages";
 import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
 import type { SheetFramingPlan } from "../sheetParts";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "../workbookRowPassages";
@@ -65,7 +65,7 @@ export function createCheckSheets(
    * of each quote it cites, with the Passage that shows it. Refused when the agent no longer
    * reaches the Note once the searches end.
    */
-  const withPassages = async (
+  const passagesFor = async (
     mindId: string,
     task: CheckTask,
   ): Promise<WorkbookSentencePassages[]> => {
@@ -91,6 +91,26 @@ export function createCheckSheets(
         };
       },
     });
+  };
+  const searching = (mindId: string, task: CheckTask) =>
+    deps.searching?.(mindId, task.task, new Set(task.drawn?.documentIds));
+  const withPassages = async (mindId: string, task: CheckTask) => {
+    const given = searching(mindId, task);
+    const found = await passagesFor(mindId, task);
+    given?.();
+    return found;
+  };
+  /** An offered page with its Passages; null when it goes without them, as they don't fit or load. */
+  const offerPassages = async (
+    mindId: string,
+    task: CheckTask,
+    params: Omit<Parameters<typeof attachPreloadOfferPassages>[0], "loadEntries">,
+  ) => {
+    const given = searching(mindId, task);
+    const loadEntries = () => passagesFor(mindId, task);
+    const offer = await attachPreloadOfferPassages({ ...params, loadEntries });
+    if (offer) given?.();
+    return offer;
   };
   const fitted: typeof fitCheckTaskPassages = (
     found,
@@ -212,6 +232,7 @@ export function createCheckSheets(
   return {
     citedResolverFor,
     withPassages,
+    offerPassages,
     fitted,
     shareOf,
     omittedSheetLines,

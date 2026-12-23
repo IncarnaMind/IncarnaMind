@@ -25,7 +25,7 @@ describe("A folder watch looks at its whole folder once it has started (#4352)",
     const folder = await createSourceFolder();
     const reported: string[][] = [];
 
-    const watcher = fsWatchFolder(30, 50)(folder, {
+    const watcher = fsWatchFolder(30, { lookMs: 50 })(folder, {
       onChange: (paths) => reported.push(paths),
       onError: () => undefined,
     });
@@ -39,7 +39,7 @@ describe("A folder watch looks at its whole folder once it has started (#4352)",
     const folder = await createSourceFolder();
     const reported: string[][] = [];
 
-    const watcher = fsWatchFolder(30, 1000)(folder, {
+    const watcher = fsWatchFolder(30, { lookMs: 1000 })(folder, {
       onChange: (paths) => reported.push(paths),
       onError: () => undefined,
     });
@@ -60,7 +60,7 @@ describe("A folder watch looks at its whole folder once it has started (#4352)",
       let real: FolderWatcher | undefined;
       let closed = false;
       starts.push(() => {
-        if (!closed) real = fsWatchFolder(30, 50)(root, listener, options);
+        if (!closed) real = fsWatchFolder(30, { lookMs: 50 })(root, listener, options);
       });
       return {
         close() {

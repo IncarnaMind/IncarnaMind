@@ -436,7 +436,7 @@ describe("exporting a Mind", () => {
       "the sample, in Chinese, on a computer in China (A4)",
       "sample",
       { language: "zh-CN", region: "CN" },
-      "def21976594933bb0b06ddc6915bd15e731b8659ba83a8b1fa9db927f5050592",
+      "6ed9552f702817214af27a2e9367e2afb2efbcc9c0c13637b7ad41e22e5e965c",
     ],
     [
       "quotes, rules, links, marks, breaks, tables, images and Locations",

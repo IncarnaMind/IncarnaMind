@@ -153,8 +153,9 @@ import { createWarmClaudePool } from "./warmClaudeSession";
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
 export const LOWEST_CLAUDE_CODE = "2.1.248";
 /**
- * As long as each request may work before it is stopped (ADR-0032, ADR-0034 2026-11-29); the time
- * a question of the AI's waits on the User doesn't count (#3677, #3815).
+ * As long as each request of a Note's conversation may work before it is stopped (ADR-0034
+ * 2026-11-29); the time a question of the AI's waits on the User doesn't count (#3677, #3815). A
+ * check has no limit here: the core ends it once none of its runs gets anywhere (#4232).
  */
 const RUN_MS = 15 * 60_000;
 /**
@@ -418,7 +419,7 @@ export function createOwnAi({
   customAcpCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
-  /** How long each request may take before it is stopped. */
+  /** How long each request of a Note's conversation may take before it is stopped. */
   runMs?: number;
   /** The most of each request IncarnaMind may keep before it is stopped. */
   maxRunBytes?: number;
@@ -864,7 +865,7 @@ export function createOwnAi({
     if (path === null || request.conversation || request.tools === "all") {
       return { kind: "failed", reason: "unsupported" };
     }
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(runMs)]);
+    const { signal } = request;
     try {
       const end = await runCodex({
         path,
@@ -893,7 +894,6 @@ export function createOwnAi({
     } catch (error) {
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
-      if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       request.trace?.current()?.record("error", traceError(error));
       console.warn(
@@ -1871,7 +1871,10 @@ export function createOwnAi({
       // The questions it asked that wait on the User, each stopped by the run's end or its
       // withdrawal: the time they wait isn't the run's.
       const asking = new Map<string, AbortController>();
-      const worked = workingTime(runMs, () => asking.size > 0);
+      const worked = workingTime(
+        conversation ? runMs : Number.POSITIVE_INFINITY,
+        () => asking.size > 0,
+      );
       const signal = AbortSignal.any([request.signal, worked.signal, compactionOver.signal]);
       const kept = keptBytes(maxRunBytes);
       let shorten = (text: string) => text;

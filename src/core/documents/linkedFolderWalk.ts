@@ -1,4 +1,11 @@
-import { errorCodeOf, type FoundFile, isGone, isInside, statFile } from "./files";
+import {
+  errorCodeOf,
+  type FoundFile,
+  isGone,
+  isInside,
+  type OnlineOnlyCheck,
+  statFile,
+} from "./files";
 import { walk } from "./folderWalk";
 import type { WatchedLinkedFolder } from "./libraryWatchers";
 
@@ -15,7 +22,7 @@ export async function walkLinkedFolderParts<
   ctx: {
     ignore: (relative: string) => boolean;
     skip?: (path: string) => boolean;
-    detectDataless: boolean;
+    onlineOnly: OnlineOnlyCheck;
     downloading: boolean;
     isClosed: () => boolean;
     documentsUnder: (part: string) => Doc[];
@@ -55,7 +62,7 @@ export async function walkLinkedFolderParts<
         root: row.path,
         ignore: ctx.ignore,
         ...(ctx.skip && { skip: ctx.skip }),
-        detectDataless: ctx.detectDataless,
+        onlineOnly: ctx.onlineOnly,
       }));
     } catch (error) {
       if (ctx.isClosed()) return;

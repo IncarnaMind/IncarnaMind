@@ -32,6 +32,7 @@ interface FakeCore {
 const DEFAULT_AVAILABILITY: ClaudeCodeInstallAvailability = {
   supported: true,
   installed: false,
+  updatable: false,
   cliAgentPresent: false,
   directory: "~/.local/bin",
 };

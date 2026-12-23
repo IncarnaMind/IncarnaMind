@@ -20,7 +20,6 @@ import { parseLocation } from "../../shared/locations";
 import { mindName, quotedName, quoteOf as shortQuote } from "../../shared/naming";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { agentCitedLocation } from "../../shared/sectionLabels";
-import type { Logger } from "../adapters";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import {
   type AgentAsk,
@@ -38,11 +37,12 @@ import {
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { parseSearchScope } from "../scope";
 import { buildDeckEditRequest } from "./askDeckEdit";
+import { type AskLinkOptions, openedInApp, refuseNotInstalled } from "./askLink";
 import { type Say, verdictOf, type WhereOf, whereWords, withNotFound } from "./askWhere";
 import { frontLinkFor, promptLinkFor } from "./clients";
 import type { RequestFixQuote, RequestNamed } from "./requests";
 
-export interface AgentAskOptions {
+export interface AgentAskOptions extends AskLinkOptions {
   /** The agents the User can ask about this Note now (`createAgents().askable`). */
   askable(mindId: string | null, documentId?: string): AgentPairing[];
   /** Of these Folders and Documents, those the pairing can read asked in `mindId` now (`createAgents().reads`). */
@@ -73,10 +73,7 @@ export interface AgentAskOptions {
   handedFile(mindId: string): HandedFileAsked | null;
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
-  /** Opens a link in the agent's app; null where this copy of IncarnaMind can't. */
-  openLink: ((url: string) => Promise<void>) | null;
   say: Say;
-  log: Logger;
 }
 
 interface Ids {
@@ -835,6 +832,8 @@ export function createAgentAsk(options: AgentAskOptions) {
                 looking,
                 note && gatedAsk.kind === "fix" ? options.whereIn(note.mindId) : undefined,
               );
+      const link = openChat ? null : promptLinkFor(pairing.client, line);
+      await refuseNotInstalled(options, pairing, link);
       // Kept before the link opens: the User can send the line the moment the agent's app shows it.
       if (request !== null || named !== undefined) {
         options.keepRequest({
@@ -854,19 +853,7 @@ export function createAgentAsk(options: AgentAskOptions) {
       const fallback = templateFallback ? { templateFallback: true as const } : {};
       // For the chat the User has open: copied, never typed into a new chat (#3588).
       if (openChat) return { kind: "copy", text: line, ...fallback };
-      const link = promptLinkFor(pairing.client, line);
-      if (link && options.openLink) {
-        try {
-          await options.openLink(link);
-          return { kind: "opened", ...fallback };
-        } catch (error) {
-          // No app on this computer took the link, as before the agent's first session: copied.
-          options.log.warn("agents.askLinkUnopened", {
-            client: pairing.client ?? "other",
-            error: error instanceof Error ? error.name : "unknown",
-          });
-        }
-      }
+      if (await openedInApp(options, pairing, link)) return { kind: "opened", ...fallback };
       return { kind: "copy", text: line, ...fallback };
     },
     /** See `CoreApi.frontAgent`. */

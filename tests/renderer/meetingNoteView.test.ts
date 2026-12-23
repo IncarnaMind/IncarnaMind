@@ -916,9 +916,80 @@ describe("the meeting's control and sheet after #3762's review", () => {
     },
   );
 
+  // protects=a stopped call whose Note no AI could read, moved into a Folder the User's AI reads, offers Write notes at once and no longer says it wasn't given the note; fails_when=the old line stays, or Write notes waits for another press
+  test.each(["en", "zh-CN"] as const)(
+    "Write notes shows once the User's AI can read the stopped call's Note (%s)",
+    async (language) => {
+      const { MeetingFillLine } = await import("../../src/renderer/src/components/MeetingFillLine");
+      const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
+      actions.language = language;
+      useAppStore.setState({ chatReadiness: { ready: false, reason: "no-provider" } });
+      const claude = {
+        id: "claude-moved",
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: ["calls"],
+      } as unknown as AgentPairing;
+      const mindId = `moved-${language}`;
+      const meeting = ownAiCall({
+        id: mindId,
+        mindId,
+        fill: {
+          state: "off",
+          mode: null,
+          local: false,
+          problem: { kind: "no-model", agent: claude.name, message: "" },
+        } as unknown as Meeting["fill"],
+      });
+      useMeetings.setState({ meetings: [meeting] });
+      const { MeetingFoot } = await import(
+        "../../src/renderer/src/components/meetings/MeetingFoot"
+      );
+      const both = () =>
+        act(async () =>
+          root?.render(
+            createElement(
+              "div",
+              null,
+              createElement(MeetingFillLine, { meeting }),
+              createElement(MeetingFoot, { mindId }),
+            ),
+          ),
+        );
+      actions.core.listAgentsToAsk = async () => [];
+      await preloadAgentsToAsk(mindId);
+      await both();
+      expect(find("meeting-fill-line").textContent).toContain(
+        translate(language, "meetings.fill.problem.agentUnreached", { agent: claude.name }),
+      );
+      expect(container.querySelector('[data-testid="meeting-write-notes"]')).toBeNull();
+
+      actions.core.listAgentsToAsk = async () => [claude];
+      await act(async () => {
+        await preloadAgentsToAsk(mindId);
+      });
+      expect(container.querySelector('[data-testid="meeting-fill-line"]')).toBeNull();
+
+      const went: string[] = [];
+      actions.core.fillMeetingNotes = async () => {
+        went.push("routed");
+        return meeting;
+      };
+      actions.core.askInNote = async () => {
+        went.push("asked");
+        return { kind: "started", turnId: "moved-turn", pairing: claude };
+      };
+      await click("meeting-write-notes");
+      expect(went).toEqual(["routed", "asked"]);
+    },
+  );
+
+  // protects=Write notes asks the AI chosen for the notes in the Note's conversation though no agent is let in from outside (#5036); fails_when=the press is refused as if that AI couldn't be asked
   test("Write notes goes at once when pressed, passes the meeting's agentId and purpose, and stays gone across a reopen while its request runs", async () => {
     const stoppedAt = "2026-11-25T11:00:00.000Z";
     const askedInputs: unknown[] = [];
+    actions.core.listAgentsToAsk = async () => [];
+    actions.core.listNoteAgents = async () => [{ id: "codex-foot", name: "Codex" }];
     actions.core.askInNote = async (input: unknown) => {
       askedInputs.push(input);
       return {

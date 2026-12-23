@@ -22,6 +22,8 @@ export interface CorrectionsDependencies {
   build(targetId: string): Promise<CheckRecord>;
   read<T>(targetId: string, look: (blocks: Y.XmlFragment) => T): T;
   kindOf(targetId: string): DocumentKind | undefined;
+  /** The names a PDF prints for its pages, where they aren't their numbers. */
+  printedPagesOf(targetId: string): ReadonlyMap<number, string>;
 }
 
 interface Entry {
@@ -35,10 +37,10 @@ interface Entry {
 const oneLine = (text: string): string =>
   text.replaceAll(INLINE_NODE, "").replace(/\s+/gu, " ").trim();
 
-function placeText(place: FilePlace, t: Translator): string {
+function placeText(place: FilePlace, printed: ReadonlyMap<number, string>, t: Translator): string {
   switch (place.kind) {
     case "page":
-      return t("corrections.place.page", { page: place.page });
+      return t("corrections.place.page", { page: printed.get(place.page) ?? place.page });
     case "slide":
       return t("corrections.place.slide", { slide: place.slide });
     case "heading":
@@ -98,13 +100,14 @@ function sourceLines(item: SentenceItem, t: Translator): string[] {
 }
 
 export async function fileCorrections(
-  { build, read, kindOf }: CorrectionsDependencies,
+  { build, read, kindOf, printedPagesOf }: CorrectionsDependencies,
   targetId: string,
 ): Promise<string> {
   const record = await build(targetId);
   const { language } = record;
   const t = translatorFor(language);
   const wrong = record.sentences.filter(({ row }) => row === "look");
+  const printed = printedPagesOf(targetId);
   const entries = read(targetId, (blocks): Entry[] => {
     const verification = blocks.doc ? verificationOf(blocks.doc) : null;
     const workbook = workbookCellsOf(verification);
@@ -160,7 +163,7 @@ export async function fileCorrections(
   return [
     t("corrections.title", { name: record.mind }),
     ...entries.map(({ place, lines }, index) => {
-      const [first = "", ...rest] = place ? [placeText(place, t), ...lines] : lines;
+      const [first = "", ...rest] = place ? [placeText(place, printed, t), ...lines] : lines;
       return [`${index + 1}. ${first}`, ...rest].join("\n");
     }),
     ...uncheckedLine(record, t),

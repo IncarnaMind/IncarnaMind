@@ -149,6 +149,8 @@ if (modeFile !== "") {
   const what = args[0] === "-p" ? "run" : args.slice(0, 2).join(" ");
   const asked = args.includes("--model") ? ` --model ${args[args.indexOf("--model") + 1]}` : "";
   appendFileSync(`${modeFile}.starts`, `${what}${asked}\n`);
+  const { HTTPS_PROXY = "none", NO_PROXY = "none" } = process.env;
+  appendFileSync(`${modeFile}.proxies`, `${what} ${HTTPS_PROXY} ${NO_PROXY}\n`);
   // Each conversation a run continues ("resume <id>") or begins ("new <id>"): one begun remembers
   // nothing of an earlier one.
   for (const [flag, kind] of [

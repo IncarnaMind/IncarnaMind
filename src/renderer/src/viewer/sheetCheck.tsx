@@ -181,7 +181,7 @@ export function SheetClaim({
     },
     [cells, file, hidden, t],
   );
-  const card = useFileCard(document, tab, results, placeOf);
+  const card = useFileCard(document, tab, file, results, placeOf);
   return (
     <FileCardContext.Provider value={card}>
       <InReplyContext.Provider value={true}>

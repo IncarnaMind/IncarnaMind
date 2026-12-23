@@ -1,6 +1,8 @@
 export const messages = {
   "error.document.fileCantOpen": "The Document’s file can’t be opened.",
   "error.document.fileGone": "The Document’s file isn’t there to read.",
+  "error.document.fileHeld":
+    "Another app is using “{name}”. Close it there or wait a moment, then try again.",
   "error.document.fileMissing": "The Document’s file is missing.",
   "error.document.fileUnavailable": "The Document’s file can’t be reached right now.",
   "error.document.gone": "That Document no longer exists.",

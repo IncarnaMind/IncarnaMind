@@ -8,6 +8,7 @@ import type { OwnAiConversations } from "../agents/ownAiConversations";
 import type { createOwnAiChecks } from "../agents/ownRun";
 import type { createAnswers } from "../answers";
 import type { createChecks } from "../answers/checks";
+import type { CheckedFileNow } from "../answers/checks/checkedFileNow";
 import type { createCheckItems } from "../answers/checks/checkItems";
 import type { createDecisionChoice } from "../answers/checks/decisionChoice";
 import type { createReplyContent } from "../answers/checks/replyContent";
@@ -50,6 +51,7 @@ export interface CoreLate {
   chat: ReturnType<typeof createChat>;
   chatGptChanged: () => void;
   chatGptLimitsChanged: () => void;
+  checkedFileNow: CheckedFileNow;
   checkItems: ReturnType<typeof createCheckItems>;
   checkpoints: ReturnType<typeof createCheckpoints>;
   checks: ReturnType<typeof createChecks>;
@@ -74,6 +76,7 @@ export interface CoreLate {
   ) => Omit<HandedMarks, "needLook" | "left"> & {
     needLook: (FoundClaim & { checkId: string })[];
     supportedIds: string[];
+    outdated: { all: number; look: number };
   };
   isExampleDocument: (documentId: string) => boolean;
   isLive: (meeting: Meeting) => boolean;

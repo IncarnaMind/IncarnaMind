@@ -761,3 +761,53 @@ describe("Matches the page on a Check card (#4346)", () => {
     },
   );
 });
+
+describe("a quote of a scanner's own hidden text (#5038)", () => {
+  const evidence: CitationAttributes = {
+    passageId: "p-survey",
+    documentId: "doc-survey",
+    documentName: "Energy survey",
+    contentHash: "hash-survey-1",
+    pageFrom: 1,
+    pageTo: 1,
+    location: { kind: "page", from: 1, to: 1 },
+    quote: "The energy survey counted 472 units.",
+    check: "found",
+    checkReason: null,
+  };
+  const show = (language: Language) =>
+    renderCard({
+      language,
+      reason: "unsure-word",
+      detail: null,
+      sentence: "The survey counted 472 units.",
+      evidence,
+      documents: [{ id: "doc-survey", name: "Energy survey", contentHash: "hash-survey-1" }],
+      check: { state: "supported", reason: null },
+      shown: { state: "supported" },
+    });
+
+  // protects=a quote whose words are the scanner's own is said to be that, with the page to compare it with, and its verdict stays (#5038); fails_when=a figure the scanner misread is quoted without a hint; no_claim=how the page is told to be a scanner's.
+  test.each([
+    ["en", "The scanner’s own text. Compare it with the page.", "Open the page"],
+    ["zh-CN", "这是扫描仪自带的文字，请对照原页核对。", "打开该页"],
+  ] as const)(
+    "says so under the quote in %s, with its page to open",
+    async (language, line, open) => {
+      bridgeAnswers.isScannersText = () => Promise.resolve(true);
+      await show(language);
+      const shown = container.querySelector('[data-testid="scanners-text"]');
+      expect(shown?.textContent).toContain(line);
+      expect(shown?.querySelector('[data-testid="scanners-text-open"]')?.textContent).toBe(open);
+      expect(container.querySelector('[data-testid="claim-quote"]')?.textContent).toContain("472");
+    },
+  );
+
+  // protects=the line stays off every other quote (#5038); fails_when=a PDF a program made is called a scanner's; no_claim=which pages are one.
+  test("says nothing of any other quote", async () => {
+    bridgeAnswers.isScannersText = () => Promise.resolve(false);
+    await show("en");
+    expect(container.querySelector('[data-testid="claim-quote"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="scanners-text"]')).toBeNull();
+  });
+});

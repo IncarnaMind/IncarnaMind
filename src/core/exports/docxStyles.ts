@@ -1,6 +1,6 @@
 /** Word style definitions for fresh and patched `.docx` exports. */
 import { INDENT } from "./docxNumbering";
-import { escapeXml, W_NAMESPACE } from "./wordml";
+import { escapeXml, fontsXml, W_NAMESPACE } from "./wordml";
 
 const XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const CODE_FONT = '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>';
@@ -168,14 +168,19 @@ export const NEW_DOCUMENT_STYLE_IDS: Readonly<Record<StyleRole, string>> = {
 const COMMENT_ROLES: ReadonlySet<StyleRole> = new Set(["commentText", "commentReference"]);
 
 const DEFAULT_BODY_FONT = "Calibri";
+/** Word's own Chinese face beside Calibri: with none named, each program picks its own, often a serif. */
+const DEFAULT_CHINESE_FONT = "等线";
 
 export function stylesPart(
-  language: string,
+  chinese: boolean,
   comments: boolean,
   font: string | null,
   lineSpacing: number | null,
 ): string {
-  const family = escapeXml(font ?? DEFAULT_BODY_FONT);
+  const fonts =
+    font === null
+      ? `<w:rFonts w:ascii="${DEFAULT_BODY_FONT}" w:hAnsi="${DEFAULT_BODY_FONT}"${chinese ? ` w:eastAsia="${DEFAULT_CHINESE_FONT}"` : ""} w:cs="${DEFAULT_BODY_FONT}"/>`
+      : fontsXml(font);
   const bases: StyleBases = {
     paragraph: "Normal",
     character: "DefaultParagraphFont",
@@ -187,7 +192,7 @@ export function stylesPart(
     .join("");
   return (
     `${XML_DECLARATION}<w:styles xmlns:w="${W_NAMESPACE}">` +
-    `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:cs="${family}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="${language}"/></w:rPr></w:rPrDefault>` +
+    `<w:docDefaults><w:rPrDefault><w:rPr>${fonts}<w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US"${chinese ? ' w:eastAsia="zh-CN"' : ""}/></w:rPr></w:rPrDefault>` +
     `<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="${lineSpacing === null ? 259 : Math.round(lineSpacing * 240)}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
     '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' +
     '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/><w:unhideWhenUsed/></w:style>' +

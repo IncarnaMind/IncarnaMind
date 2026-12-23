@@ -9,30 +9,21 @@
  *   the window asks the connected AI. A Note's and a reply's run with IncarnaMind's model is the
  *   window's to start, with its questions before a paid run.
  */
-import { randomUUID } from "node:crypto";
 import { replyTargetId } from "../../agents/askedChecks";
 import type {
-  ChatModelChoice,
   CheckDoc,
   CheckItem,
-  CheckItemInput,
   CheckItemStart,
   CheckItemState,
   FixedSince,
   OwnAiCheckStart,
 } from "../../api";
-import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
+import { InvalidInputError, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
-import { optionalText, parseItem, parseModel } from "./checkItemInput";
+import { type PressedCheck, parseItem, parsePress } from "./checkItemInput";
 import type { CheckItemsOptions } from "./checkItemsOptions";
+import type { RunningChecks, RunProgress } from "./itemTypes";
 import { publicFileCheckMade } from "./verifyUnits";
-
-interface PressedCheck {
-  requestId: string;
-  allDocuments: boolean;
-  model: ChatModelChoice | null;
-  again: boolean;
-}
 
 export function createCheckItems(options: CheckItemsOptions) {
   const { fileChecks } = options;
@@ -60,7 +51,10 @@ export function createCheckItems(options: CheckItemsOptions) {
     return targetOfVersion(item.documentId, versionOf(item));
   };
 
-  /** A version seen without a check starts on what it keeps of the one before: "checkDoc.changed" says when. */
+  /**
+   * A version seen without a check, or read again since its own, starts on what it keeps:
+   * "checkDoc.changed" says when.
+   */
   const keepResults = (item: Extract<CheckItem, { kind: "file" }>): void =>
     void options.keepResults(item.documentId, versionOf(item));
 
@@ -75,23 +69,23 @@ export function createCheckItems(options: CheckItemsOptions) {
   ): Promise<CheckItemStart> {
     let item = shown;
     const shownHash = versionOf(shown);
-    const readAgain =
-      shownHash === options.document(shown.documentId).contentHash
-        ? options.readAgain(shown.documentId)
-        : null;
-    if (readAgain) {
-      await readAgain;
+    if (shownHash === options.document(shown.documentId).contentHash) {
+      const shownTarget = targetOfVersion(shown.documentId, shownHash);
+      const refused = await options.readAgain(shown.documentId, stop);
+      // The core may be closing: nothing more is read.
+      if (stop.aborted && shownTarget !== null) {
+        return { kind: "app", targetId: shownTarget, result: { kind: "cancelled" } };
+      }
+      if (refused) return { kind: "refused", made: refused };
       item = { kind: "file", documentId: shown.documentId };
       const press = presses.get(input.requestId);
       if (press) press.key = keyOf(item);
     }
     const document = options.document(item.documentId);
     const hash = versionOf(item);
+    const keeping = options.keepResults(document.id, hash);
+    if (keeping) await keeping;
     let targetId = targetOfVersion(document.id, hash);
-    if (targetId === null) {
-      await options.keepResults(document.id, hash);
-      targetId = targetOfVersion(document.id, hash);
-    }
     if (targetId === null) {
       // Only the version the Library holds now has its text to make a check of.
       if (hash !== document.contentHash) {
@@ -141,6 +135,22 @@ export function createCheckItems(options: CheckItemsOptions) {
     return checkWhole(targetId, input, pairingId, stop);
   }
 
+  const runningInApp = (): string[] => [
+    ...appRuns.keys(),
+    ...options.runningBuiltIn().map((run) => run.mindId),
+    ...(options.inConversation()?.runningWhole() ?? []).map((run) => run.mindId),
+  ];
+
+  /** Whether a run of the target goes on, not one being stopped, or an earlier press is still starting one. */
+  const goesOn = (targetId: string, requestId: string): boolean => {
+    if (options.ownAi.checkInProgress(targetId) || runningInApp().includes(targetId)) return true;
+    const pressed = [...presses.values()];
+    const own = presses.get(requestId);
+    return pressed
+      .slice(0, own ? pressed.indexOf(own) : 0)
+      .some((earlier) => earlier.key === own?.key && !earlier.stop.signal.aborted);
+  };
+
   /** A file's check, in its own document or a Note made for it before: one press, every claim. */
   async function checkWhole(
     targetId: string,
@@ -148,6 +158,8 @@ export function createCheckItems(options: CheckItemsOptions) {
     pairingId: string | undefined,
     stop: AbortSignal,
   ): Promise<CheckItemStart> {
+    // A press beside a run that goes on starts nothing, so it leaves what that run was asked for.
+    if (!goesOn(targetId, input.requestId)) options.askAgainForAdded(targetId, input.added);
     if (pairingId === undefined && !(await options.noModelSetUp())) {
       if (stop.aborted) return { kind: "app", targetId, result: { kind: "cancelled" } };
       if (appRuns.has(targetId)) {
@@ -192,21 +204,21 @@ export function createCheckItems(options: CheckItemsOptions) {
     }
   }
 
-  const stateOf = (item: CheckItem, running: ReadonlySet<string>): CheckItemState => {
+  const stateOf = (item: CheckItem, running: RunningChecks): CheckItemState => {
     const targetId = targetOf(item);
     if (targetId === null && item.kind === "file") keepResults(item);
     const marks = targetId === null ? null : options.marksOf(targetId);
+    if (targetId !== null && item.kind === "file" && !running.has(targetId)) keepResults(item);
     const base = { item, targetId, done: 0, total: 0, look: 0, checkedAt: null };
     if (targetId === null || marks === null) return { ...base, kind: "not-checked" };
     const look = marks.look;
     if (running.has(targetId) || marks.checking > 0) {
-      return {
-        ...base,
-        kind: "checking",
+      // Lines no program has been handed yet hold no mark: the run knows them, the marks don't.
+      const { done, total } = running.get(targetId) ?? {
         done: marks.judged,
         total: marks.judged + marks.checking,
-        look,
       };
+      return { ...base, kind: "checking", done, total, look };
     }
     if (marks.judged === 0) return { ...base, kind: "not-checked" };
     return {
@@ -217,6 +229,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       look,
       checkedAt: marks.at,
       ...(marks.partly && { partly: true as const }),
+      ...(marks.outdated > 0 && { outdated: marks.outdated }),
     };
   };
 
@@ -230,31 +243,20 @@ export function createCheckItems(options: CheckItemsOptions) {
 
     /** The one Check of an item: who checks it, and where its result is kept. */
     async checkItem(given: unknown): Promise<CheckItemStart> {
-      const input = isRecord(given) ? (given as Partial<CheckItemInput>) : {};
-      const item = parseItem(input.item);
-      const pairingId = optionalText(input.pairingId);
-      const requestId = optionalText(input.requestId) ?? randomUUID();
-      const allDocuments = input.allDocuments === true;
-      const again = input.again === true;
-      const model = parseModel(input.model);
+      const { item, page, pairingId, press } = parsePress(given);
+      const { requestId, allDocuments, again } = press;
       if (item.kind === "file") {
-        return pressed(item, requestId, (stop) =>
-          checkFile(item, { requestId, allDocuments, model, again }, pairingId, stop),
-        );
+        return pressed(item, requestId, (stop) => checkFile(item, press, pairingId, stop));
       }
       if (item.kind === "canvas") {
-        return pressed(item, requestId, (stop) =>
-          checkCanvas(item, input.page, { requestId, allDocuments, model, again }, pairingId, stop),
-        );
+        return pressed(item, requestId, (stop) => checkCanvas(item, page, press, pairingId, stop));
       }
       if (item.kind === "reply") {
         const targetId = replyTargetId(item.turnId);
         return withOwnAi(targetId, await options.ownAi.checkReply(item.turnId, pairingId));
       }
       if (options.checksFile(item.mindId)) {
-        return pressed(item, requestId, (stop) =>
-          checkWhole(item.mindId, { requestId, allDocuments, model, again }, pairingId, stop),
-        );
+        return pressed(item, requestId, (stop) => checkWhole(item.mindId, press, pairingId, stop));
       }
       return pressed(item, requestId, async (stop) => {
         if (pairingId === undefined && !(await options.noModelSetUp())) {
@@ -314,11 +316,12 @@ export function createCheckItems(options: CheckItemsOptions) {
     /** Where each item's check stands, the one count every list shows. */
     checkStates(given: unknown): CheckItemState[] {
       if (!Array.isArray(given)) throw new InvalidInputError({ key: "error.check.item" });
-      const running = new Set([
-        ...appRuns.keys(),
-        ...options.runningBuiltIn().map((run) => run.mindId),
-        ...options.ownAi.running().map((run) => run.mindId),
-        ...(options.inConversation()?.runningWhole() ?? []).map((run) => run.mindId),
+      const running = new Map<string, RunProgress | undefined>([
+        ...runningInApp().map((targetId) => [targetId, undefined] as const),
+        ...[
+          ...options.ownAi.runningChecks(),
+          ...(options.inConversation()?.runningWhole() ?? []),
+        ].map(({ mindId, progress }) => [mindId, progress] as const),
       ]);
       return given.map((each) => stateOf(parseItem(each), running));
     },
@@ -336,7 +339,10 @@ export function createCheckItems(options: CheckItemsOptions) {
       const contentHash = versionOf(item);
       const of = { kind: "file", documentId: item.documentId, contentHash } as const;
       const check = fileChecks.find(item.documentId, contentHash);
-      if (check) return { targetId: check.targetId, of, state: fileChecks.state(check.targetId) };
+      if (check) {
+        keepResults(item);
+        return { targetId: check.targetId, of, state: fileChecks.state(check.targetId) };
+      }
       const note = options.noteOfVersion(item.documentId, contentHash);
       if (note === null) keepResults(item);
       return note === null ? null : { targetId: note, of, state: options.noteState(note) };

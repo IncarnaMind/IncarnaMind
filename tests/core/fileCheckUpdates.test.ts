@@ -28,7 +28,7 @@ import { verificationOf, writeVerification } from "../../src/shared/verification
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, type Plan } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, savedLongAgo, writeSourceFile } from "../helpers/documents";
 import { appResult, checkFile, connectToFileCheck } from "../helpers/fileChecks";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { scriptedModels } from "../helpers/models";
@@ -90,6 +90,7 @@ function makeMark(
 async function seedText30MB(dataDir: string, sourceDir: string) {
   const path = join(sourceDir, "large-report.txt");
   await writeFile(path, "Large report placeholder.\n");
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const contentHash = "scale-text-30mb-v1";
@@ -141,6 +142,7 @@ async function seedText30MB(dataDir: string, sourceDir: string) {
 async function seedWorkbook30MB(dataDir: string, sourceDir: string) {
   const path = join(sourceDir, "large-model.xlsx");
   await writeFile(path, "placeholder xlsx");
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const contentHash = "scale-xlsx-30mb-v1";
@@ -385,7 +387,11 @@ describe("which check a new version keeps its results from (#4972)", () => {
       const made: (string | undefined)[] = [];
       const keepResults = createKeptResults({
         fileChecks,
-        document: () => ({ contentHash: "v4", kind: "docx" }),
+        document: () => ({ contentHash: "v4", kind: "docx", status: "ready" }),
+        lastReadAt: () => null,
+        running: () => false,
+        needLook: () => [],
+        now: () => new Date().toISOString(),
         checks: {
           makeCheck: async ({ contentHash }) => {
             made.push(contentHash);

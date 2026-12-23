@@ -4,10 +4,12 @@
  * All supported and when, only with nothing left. The rows the head, its line or its foot already
  * count are not drawn again.
  */
+
 import { describe, expect, test } from "vitest";
 import type { MindCheckRun } from "../../src/core/api";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import {
+  askedAgain,
   cardHeadWords,
   cardStageOf,
   checkAgainOffer,
@@ -16,12 +18,14 @@ import {
   wholeCheckStands,
 } from "../../src/renderer/src/editor/checkCardStage";
 import type { NoteHealth } from "../../src/renderer/src/editor/healthCounts";
+import { allOutdated } from "../../src/renderer/src/notCheckedWords";
 import { noteStateOf } from "../../src/renderer/src/noteState";
 import { formatDateTime } from "../../src/shared/dates";
 import { withoutTitles } from "../../src/shared/deckTitles";
+import { emptyHealth } from "../../src/shared/emptyHealth";
 import { translate } from "../../src/shared/i18n";
 import { CHECK_READS } from "../../src/shared/mindCheck";
-import { checkRows, countSentence, emptyHealth } from "../../src/shared/noteHealth";
+import { checkRows, countSentence } from "../../src/shared/noteHealth";
 import type { Verification } from "../../src/shared/verification";
 
 const CHECKED_AT = "2026-11-02T21:00:00.000Z";
@@ -541,4 +545,58 @@ describe("where the card says the Note's check stands", () => {
       expect(rowShownAt(done, "toCheck", readLess(last))).toBe(reads === undefined);
     },
   );
+});
+
+describe("What the card's press asks where every result out of date already needs a look (#5027)", () => {
+  const button = (state: ReturnType<typeof noteStateOf>) =>
+    checkButtonOf(
+      {
+        state,
+        running: null,
+        asked: null,
+        waiting: false,
+        justChecked: false,
+        wholeCheck: true,
+        ranToEnd: true,
+      },
+      (key) => translate("en", key),
+      "en",
+    );
+  const offered = (parts: Partial<NoteHealth>) => {
+    const left = health({ checkable: 4, supportedAt: [9], supported: 1, ...parts });
+    const state = noteStateOf(left);
+    const view = button(state);
+    const again = askedAgain(state);
+    const done = { kind: "done", at: CHECKED_AT } as const;
+    return {
+      again,
+      checks: view?.kind === "check",
+      offer: checkAgainOffer(done, view?.kind === "check", state?.notChecked ?? 0, run(), again),
+      allOutdated: state !== null && allOutdated(state),
+    };
+  };
+
+  // protects=Check again on the card asks what is out of date; fails_when=it asks every sentence of the Note because the one out of date is counted among those that need a look
+  test("the header's Check again asks it, and the card offers nothing that asks everything", () => {
+    expect(
+      offered({ lookClaims: [1], outdated: [1], outdatedLook: [1], toCheck: [1], recheck: [1] }),
+    ).toEqual({ again: 1, checks: true, offer: null, allOutdated: false });
+  });
+
+  // protects=the card's count is what its press asks; fails_when=a result out of date whose Citation isn't found either is left out of it
+  test("one whose Citation isn't found either is counted, beside another out of date", () => {
+    const cited = { lookClaims: [1], notFound: [1], lookNotFound: [1] };
+    expect(offered({ ...cited, outdated: [1], toCheck: [1], recheck: [1] })).toEqual({
+      again: 1,
+      checks: false,
+      offer: { again: 1 },
+      allOutdated: false,
+    });
+    expect(offered({ ...cited, outdated: [1, 5], toCheck: [1, 5], recheck: [1, 5] })).toEqual({
+      again: 2,
+      checks: false,
+      offer: { again: 2 },
+      allOutdated: true,
+    });
+  });
 });

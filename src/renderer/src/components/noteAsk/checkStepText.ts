@@ -26,27 +26,22 @@ export function checkStepStatus(check: NoteCheckStep): StepStatus | undefined {
 /** Plain localized text for a whole-Note `check_this_note` step (#4138). */
 export function checkStepText(check: NoteCheckStep, t: Translate): string {
   if (check.state === "checking") {
-    return check.checkedBy
-      ? t("noteAsk.doing.check_mind.by", { agent: check.checkedBy })
-      : t("noteAsk.doing.check_mind");
+    const key = check.joined ? "noteAsk.doing.check_mind.joined" : "noteAsk.doing.check_mind";
+    return check.checkedBy ? t(`${key}.by`, { agent: check.checkedBy }) : t(key);
   }
   if (check.state === "checked") {
-    return check.checkedBy
-      ? t("noteAsk.did.check_mind.by", { agent: check.checkedBy })
-      : t("noteAsk.did.check_mind");
+    const key = check.partly ? "noteAsk.did.check_mind.partly" : "noteAsk.did.check_mind";
+    return check.checkedBy ? t(`${key}.by`, { agent: check.checkedBy }) : t(key);
   }
   if (check.state === "unavailable") {
     return t("agents.check.conversationUnavailable");
   }
-  const checker = check.agent ?? check.checkedBy ?? "";
-  if (check.state === "stopped") {
-    if (!check.problem || check.problem === "user" || check.problem === "app-closed") {
-      return t("noteColumn.saved.notChecked.cancelled");
-    }
-    return problemMessage(check.problem, checker, check.versions, t);
+  const { problem } = check;
+  const kept = (why: string) => (check.partly ? t("agents.ownCheck.marksStay", { why }) : why);
+  if (problem && problem !== "user" && problem !== "app-closed") {
+    const checker = check.agent ?? check.checkedBy ?? "";
+    return kept(problemMessage(problem, checker, check.versions, t));
   }
-  if (check.problem && check.problem !== "user" && check.problem !== "app-closed") {
-    return problemMessage(check.problem, checker, check.versions, t);
-  }
-  return t("noteColumn.failed.step");
+  if (check.state === "failed") return t("noteColumn.failed.step");
+  return check.partly ? kept(t("noteAsk.stopped")) : t("noteColumn.saved.notChecked.cancelled");
 }

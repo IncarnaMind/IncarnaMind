@@ -19,6 +19,7 @@ import {
 } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import type { CanvasFiles, NamedFile } from "../core/adapters";
+import { isHeldToRead } from "../core/heldFile";
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const UNREADABLE: NamedFile = { kind: "unreadable" };
@@ -94,8 +95,8 @@ export function createCanvasFiles(
           path: real,
           file: `${opened.dev}:${opened.ino}`,
         };
-      } catch {
-        return UNREADABLE;
+      } catch (error) {
+        return isHeldToRead(error) ? { kind: "unreadable", held: true } : UNREADABLE;
       } finally {
         await handle?.close().catch(() => undefined);
       }

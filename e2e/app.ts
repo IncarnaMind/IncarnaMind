@@ -52,6 +52,7 @@ import {
   openFolderInAll,
   sidebarFolder,
 } from "./all";
+import { guardClipboard } from "./clipboardGuard";
 import { type Engine, launchEnvironment, standIns } from "./launchEnvironment";
 import { assertPackagedMain, mainExecutable } from "./lifecycle";
 import { assertTestBuild } from "./testBuild";
@@ -573,6 +574,7 @@ export async function launchApp(
     )
     .first()
     .waitFor();
+  await guardClipboard(app);
   await waitUntilLive(app, window);
   if (citationNumbers) {
     await window.evaluate(() =>
@@ -597,7 +599,9 @@ export async function launchApp(
  * install file, which the User's own copy of Claude received.
  */
 async function recordOpens(app: ElectronApplication): Promise<void> {
-  await app.evaluate(({ shell }) => {
+  await app.evaluate(({ shell, app: electron }) => {
+    // Each app a test opens a link in counts as installed, whatever is on the computer it runs on.
+    electron.getApplicationNameForProtocol = () => "Stand-in";
     const kept = globalThis as {
       pathsOpened?: string[];
       urlsOpened?: string[];

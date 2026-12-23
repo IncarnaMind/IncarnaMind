@@ -424,14 +424,14 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         expect(walledCsv).not.toContain("£2.4 million");
         expect(walledCsv).not.toContain(reason);
         expect(walledRows.filter((r) => r.Result === "Replaced")).toHaveLength(0);
-        // ADR-0012 / #4376 item 4: keeps the "Passage | | Kept inside Secret" row matching Contradicted.
+        // ADR-0012 / #4376 item 4: keeps the "Passage | | Kept inside its Folder" row matching Contradicted.
         expect(
           walledRows.some(
             (r) =>
               r.Kind === "Passage" &&
               r.Sentence === sReplaced &&
               r.Result === "" &&
-              r.Document === "Kept inside Secret",
+              r.Document === "Kept inside its Folder",
           ),
         ).toBe(true);
 
@@ -439,7 +439,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         expect(walledHtml).not.toContain("2025-Estimate");
         expect(walledHtml).not.toContain("£2.4 million");
         expect(walledHtml).not.toContain(reason);
-        expect(walledHtml).toContain("Kept inside Secret");
+        expect(walledHtml).toContain("Kept inside its Folder");
 
         // 5. Out-of-reach replaced Document via check_mind (agent only given amendDoc's folder).
         const mindCheck = structured<{
@@ -454,7 +454,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         expect(serialized).not.toContain("2025-Estimate");
         expect(serialized).not.toContain("£2.4 million");
         expect(serialized).not.toContain(reason);
-        expect(serialized).not.toContain("Kept inside Secret");
+        expect(serialized).not.toContain("Kept inside");
       } finally {
         client.doc.destroy();
       }
@@ -922,7 +922,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         (r) => r.Kind === "Sentence" && r.Sentence === sSup,
       );
       expect(walledSupSentence?.Result).toBe("Supported");
-      expect(walledSupSentence?.Document).toBe("Kept inside Secret");
+      expect(walledSupSentence?.Document).toBe("Kept inside its Folder");
       expect(walledSupSentence?.Quote).toBe("");
       expect(walledSupSentence?.["What it says"]).toBe("");
       expect(walledSupCsv).not.toContain("June-2026-Amendment");

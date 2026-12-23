@@ -37,6 +37,7 @@ import {
   useMindCheck,
   useMindCheckRun,
 } from "../mindCheck";
+import { checkAgainWords } from "../notCheckedWords";
 import { noteStateOf } from "../noteState";
 import { isGoing, useNoteAsks } from "../ownAiInNote";
 import { useAppStore } from "../store";
@@ -62,7 +63,7 @@ import {
   SETTLE_AT_MOST_MS,
   SETTLE_MS,
 } from "./checkCardHold";
-import { cardStageOf, checkAgainOffer, wholeCheckStands } from "./checkCardStage";
+import { askedAgain, cardStageOf, checkAgainOffer, wholeCheckStands } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
 import { EveryResultSwitch } from "./EveryResultSwitch";
 import { MindCheckAsk, MindUnchanged, useRunningCheck } from "./MindCheckLine";
@@ -157,8 +158,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     running !== undefined || asked !== null || writing,
   );
   const everyResult = useEveryCheckResult(doc);
-  const unread = useCheckUnread(editor, doc);
-  const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
+  const { unread, narrowUnread } = useCheckUnread(editor, doc);
   useWatchAddedDocuments(editor, mindId);
   const justChecked = useJustChecked(editor, running !== undefined || backgroundRun);
   const chatReadiness = useAppStore((state) => state.chatReadiness);
@@ -238,7 +238,13 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   // A question, a problem's line or the User's own AI's line holds the next step instead.
   const again =
     !shownAsked && !problem && state !== null
-      ? checkAgainOffer(stage, view.kind === "check", state.notChecked, checkedAll)
+      ? checkAgainOffer(
+          stage,
+          view.kind === "check",
+          state.notChecked,
+          checkedAll,
+          askedAgain(state),
+        )
       : null;
   const checkNote = () =>
     void (verification
@@ -317,9 +323,10 @@ export function CheckActions({
   planned: Planned | null;
   /**
    * What the quiet press checks once the Note was checked: null, nothing offered; 0, whatever
-   * changed; "rest", what the check left; else the sentences new or edited since.
+   * changed; "rest", what the check left; `again`, those with some out of date among them; else
+   * the sentences new or edited since.
    */
-  again: number | "rest" | null;
+  again: number | "rest" | { again: number } | null;
   onCheckAgain?: () => void;
 }) {
   const t = useT();
@@ -424,9 +431,11 @@ export function CheckActions({
                 ? t("claim.checkAgain")
                 : offer === "rest"
                   ? t("steps.check.checkTheRest")
-                  : t(offer === 1 ? "checks.checkNew.one" : "checks.checkNew", {
-                      count: new Intl.NumberFormat(language).format(offer),
-                    })}
+                  : typeof offer === "object"
+                    ? checkAgainWords(offer.again, t, language)
+                    : t(offer === 1 ? "checks.checkNew.one" : "checks.checkNew", {
+                        count: new Intl.NumberFormat(language).format(offer),
+                      })}
             </button>
           )}
         </div>
@@ -595,6 +604,11 @@ function BadgeFrame({
     },
     [place, mindId],
   );
+  // Opened as a sentence's card closes, after the last place that needed a look: the focus that card
+  // had stays by the check instead of falling to the page (#5040).
+  useEffect(() => {
+    if (open && document.activeElement === document.body) anchor?.querySelector("button")?.focus();
+  }, [open, anchor]);
   const close = (how: "escape" | "outside") => {
     // Closed from inside, the card would leave the focus nowhere: it goes back to the button.
     if (how === "escape" && document.activeElement?.closest(".check-card")) {

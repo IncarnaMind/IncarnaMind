@@ -130,17 +130,26 @@ export function rowShownAt(stage: CardStage | null, row: CheckRow, rest = false)
   }
 }
 
+/** The sentences a press on Check asks about where some are out of date; 0 where none is. */
+export const askedAgain = (state: Pick<NoteState, "notChecked" | "outdated"> | null): number =>
+  state?.outdated ? state.notChecked + state.outdated.look + (state.outdated.cited ?? 0) : 0;
+
 /**
  * What the card's quiet press offers: the new and edited sentences by their number once the check
  * is done, 0 for Check again, or the rest: what a check left, where the button says what it found
- * and so isn't the Check itself, or what one that read less may never have seen (#5003).
+ * and so isn't the Check itself, or what one that read less may never have seen (#5003). With
+ * something out of date it is always counted, as All counts it; nothing beside a button that asks
+ * those itself, since Check again would ask everything.
  */
 export function checkAgainOffer(
   stage: CardStage | null,
   buttonChecks: boolean,
   notChecked: number,
   run: MindCheckRun | null,
-): number | "rest" | null {
+  again = 0,
+): number | "rest" | { again: number } | null {
+  if (again > 0 && stage !== null && stage.kind !== "checking")
+    return buttonChecks ? null : { again };
   if (stage?.kind === "done" || stage?.kind === "clean")
     return notChecked > 0 && readLess(run) ? "rest" : notChecked;
   return stage?.kind === "partly-checked" && !buttonChecks ? "rest" : null;

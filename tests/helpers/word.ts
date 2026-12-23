@@ -44,6 +44,7 @@ export function run(
     strike?: boolean;
     highlight?: boolean;
     font?: string;
+    vertical?: "superscript" | "subscript";
   } = {},
 ): string {
   const rPr = [
@@ -53,6 +54,7 @@ export function run(
     format.strike ? "<w:strike/>" : "",
     format.highlight ? '<w:highlight w:val="yellow"/>' : "",
     format.u ? '<w:u w:val="single"/>' : "",
+    format.vertical ? `<w:vertAlign w:val="${format.vertical}"/>` : "",
   ].join("");
   return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}<w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
 }
@@ -121,6 +123,8 @@ export interface WordFileInput {
   media?: Record<string, { name: string; data: Buffer }>;
   /** More of the document's relationships, as <Relationship> elements. */
   rels?: string;
+  /** More of the package's own relationships, such as its properties'. */
+  packageRels?: string;
   /** The main part's content type, if not a .docx's. */
   contentType?: string;
   /** false: no content type of their own for the other parts, as files made before Word was shown them had. */
@@ -214,7 +218,7 @@ export function wordFile(input: WordFileInput): Buffer {
     },
     {
       name: "_rels/.rels",
-      data: `${DECLARATION}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`,
+      data: `${DECLARATION}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/>${input.packageRels ?? ""}</Relationships>`,
     },
     {
       name: "word/document.xml",

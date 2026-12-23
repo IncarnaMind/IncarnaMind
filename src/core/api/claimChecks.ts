@@ -300,13 +300,19 @@ export interface ClaimCheckBasis {
   agent?: string | null;
   /** The sentence as checked; part ranges index this exact text. */
   text: string;
+  /**
+   * `text` with its raised and lowered digits as such, as the check was asked it, where it has any
+   * (#5040): 10² is "102" in `text`. A result without it was asked about the plain digits.
+   */
+  raised?: string;
   /** "supported" and "contradicted": the Passage that decides it, as a Citation found. */
   evidence: CitationAttributes | null;
   /** A confirmed contradiction's correction; absent for every other result. */
   correction?: ClaimCorrection;
   /**
    * The change the User's own AI gave with a verdict that needs a look (#3715): its words in place
-   * of `replace`, which occurs exactly once in `text`. Absent for every other result.
+   * of `replace`, which occurs exactly once in the sentence as asked (`raised`, else `text`).
+   * Absent for every other result.
    */
   change?: ClaimChange;
   /**

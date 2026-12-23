@@ -54,6 +54,7 @@ import {
   SheetTableHead,
   Spacer,
 } from "./SheetGridParts";
+import { SheetTabs } from "./SheetTabs";
 import { addRangeToNote, askAboutRange, copyRange } from "./selectionActions";
 import { fullFont } from "./sheetAutoFit";
 import {
@@ -501,33 +502,7 @@ function Sheets({
         )}
         <DamagedSheetsNotice names={workbook.damagedSheets ?? []} />
         <WorkedValuesNotice worked={sheet ? worked?.get(sheet.name) : undefined} />
-        <div
-          role="tablist"
-          aria-label={t("viewer.sheet.tabs")}
-          data-testid="viewer-sheet-tabs"
-          className="viewer-sheet-tabs"
-        >
-          {sheets.map((each, index) => (
-            <button
-              key={each.name || index}
-              type="button"
-              role="tab"
-              aria-selected={index === active}
-              data-testid="viewer-sheet-tab"
-              onClick={() => setActive(index)}
-              className="viewer-sheet-tab"
-              data-hidden={each.hidden}
-              title={each.hidden ? t("viewer.sheet.hidden") : undefined}
-              style={
-                each.layout?.tabColor
-                  ? ({ "--sheet-tab-color": each.layout.tabColor } as CSSProperties)
-                  : undefined
-              }
-            >
-              {each.name || name || t("viewer.sheet.csv")}
-            </button>
-          ))}
-        </div>
+        <SheetTabs sheets={sheets} active={active} fileName={name} onPick={setActive} />
       </div>
     </QuoteStepContext.Provider>
   );

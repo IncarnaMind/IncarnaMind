@@ -1,7 +1,9 @@
 /** The one Check's public types (#4170), apart from ../../api for its length. */
+import type { UnreadPicture } from "../../../shared/verification";
 import type {
   AgentPairing,
   ChatModelChoice,
+  CitationAttributes,
   FindClaimsResult,
   Mind,
   OwnAiCheckStart,
@@ -47,6 +49,29 @@ export interface CheckItemInput {
   pairingId?: string;
   /** Check every sentence again, even those that already hold a result. */
   again?: boolean;
+  /**
+   * For a file or a Canvas: besides what is out of date or was never checked, check again the
+   * results a Document added or changed since could change (`documentsAddedSinceChecks`).
+   */
+  added?: boolean;
+}
+
+export interface ConfirmCheckQuoteInput {
+  /** The file's check, as its check document names it. */
+  targetId: string;
+  /** The sentence's result in it. */
+  checkId: string;
+  quote: CitationAttributes;
+  /** False takes the User's word back. */
+  matches: boolean;
+}
+
+/** A large picture that a check which found nothing didn't look at (#5038). */
+export interface PictureNotRead extends UnreadPicture {
+  documentId: string;
+  contentHash: string;
+  name: string;
+  kind: "pdf" | "pptx" | "docx";
 }
 
 /** What making a file's check document did (#4170). */
@@ -58,7 +83,17 @@ export type FileCheckMade =
   /** The range isn't one ("B2:M40"), or the sheet isn't in the workbook (#3278). */
   | { ok: false; reason: "range" }
   /** The file can't be read, needs a password, or holds no text (a scan nothing could read, a deck of pictures). */
-  | { ok: false; reason: "unreadable" | "password-protected" | "no-text" };
+  | { ok: false; reason: "unreadable" | "password-protected" | "no-text" }
+  /**
+   * The file was saved again since it was read, and what it holds now couldn't be read: another
+   * program holds it, it is online-only, or it can't be opened.
+   */
+  | {
+      ok: false;
+      reason: "saved-again";
+      name: string;
+      why: "held" | "online-only" | "refused";
+    };
 
 /** What a file's check run did: its claims checked, or why it didn't run. */
 export type FileCheckResult =
@@ -88,6 +123,15 @@ export type OwnAiNoteCheckStart = (
   allDocuments?: boolean,
 ) => Promise<OwnAiCheckStart>;
 
+/** How far a run in progress is, over all it was given. */
+export interface RunProgress {
+  done: number;
+  total: number;
+}
+
+/** The checks that run now, by target, with how far each says it is. */
+export type RunningChecks = ReadonlyMap<string, RunProgress | undefined>;
+
 /** The Check in a Note's conversation, where no program of the User's runs a background Check. */
 export interface ConversationChecks {
   /** After the background Check's answer `before`; null when that answer stands. */
@@ -99,7 +143,7 @@ export interface ConversationChecks {
     allDocuments?: boolean,
   ): Promise<OwnAiCheckStart | null>;
   stopWhole(mindId: string): void;
-  runningWhole(): readonly { mindId: string }[];
+  runningWhole(): readonly { mindId: string; progress?: RunProgress }[];
   /** The installed programs that can check the Note this way. */
   checkers(mindId: string): Promise<AgentPairing[]>;
   conversationOnly(targetId: string, pairingId?: string): Promise<ConversationOnly | null>;
@@ -145,6 +189,8 @@ export interface CheckItemState {
   checkedAt: string | null;
   /** Checked in part: sentences still wait for a check that reads them all (#4995). */
   partly?: true;
+  /** The results out of date since, by a change to what they rest on; those in `look` not among them. */
+  outdated?: number;
 }
 
 /** Of the lines that needed a look in the last checked version of a file, what became by this one. */

@@ -1,5 +1,5 @@
 import type { Editor } from "@tiptap/core";
-import { NodeSelection, type Selection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import { useEffect, useId, useRef, useState } from "react";
 import type * as Y from "yjs";
@@ -9,7 +9,6 @@ import {
   checkSentences,
   dismissCheckProblem,
   setCheckCardOpen,
-  setOpenClaim,
   useChecks,
 } from "../checks";
 import { type ProblemAction, ProblemLine } from "../components/ProblemLine";
@@ -17,31 +16,32 @@ import { UnreadFilesLine } from "../components/UnreadFilesLine";
 import { useContradictionLine } from "../contradictions";
 import { countItAction } from "../countIt";
 import { errorMessage } from "../errors";
-import { openFigureSchedule } from "../figures";
 import { useLanguage, useT } from "../i18n";
 import { focusNoteScope } from "../keptScope";
 import { turnOffLocalMode } from "../localMode";
 import { startMindCheck, useMindCheck, useMindCheckRun } from "../mindCheck";
-import { type NoteState, unreadForCard } from "../noteState";
+import { allOutdated } from "../notCheckedWords";
+import type { NoteState } from "../noteState";
 import { useLocalModelSaved } from "../savedProviders";
 import { useEmptyScopeLine } from "../scopeDocuments";
 import { useAppStore } from "../store";
 import { useCheckUnread } from "../unreadFiles";
+import { unreadForCard } from "../unreadInChecks";
 import { AddedDocumentsLine } from "./AddedDocumentsLine";
 import { AnswerError } from "./AnswerView";
 import { AskedCheckLine } from "./AskedCheckLine";
 import { CheckCardHead, checkedByOf } from "./CheckCardHead";
 import { CheckNotReady } from "./CheckNotReady";
 import { Counted } from "./Counted";
-import { roomBeside, textUnder } from "./checkCardHold";
-import { type CardStage, readLess, rowShownAt } from "./checkCardStage";
+import { askedAgain, type CardStage, readLess, rowShownAt } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
-import { coverageOf, markKeyOf, sameCoverage, shownClaims } from "./claimChecks";
-import { ROW_WORDS, RowMark } from "./HealthCardBody";
+import { coverageOf, sameCoverage, shownClaims } from "./claimChecks";
+import { OUTDATED_WORDS, ROW_WORDS, RowMark } from "./HealthCardBody";
 import { type CheckRow, checkRows, type NoteHealth as Health } from "./healthCounts";
+import { goToSentence, scrollToPlace } from "./lookWalk";
+import { MailThreadLine } from "./MailThreadLine";
 import { CheckedMore } from "./MindCheckLine";
 import { useRunModel } from "./ModelChip";
-import { footnoteMarkerAt } from "./marginMarks";
 import { NotYetCitedRow } from "./NotYetCitedRow";
 import { OpinionsLine } from "./OpinionsLine";
 import { useOpinionChecks } from "./opinionChecks";
@@ -80,8 +80,7 @@ export function HealthCard({
   const place = useCardPlace(mindId);
   const checkedAll = useMindCheckRun(doc);
   const opinions = useOpinionChecks(editor, doc);
-  const unread = useCheckUnread(editor, doc);
-  const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
+  const { unread, narrowUnread } = useCheckUnread(editor, doc);
   const asking = useMindCheck((state) => state.asking[mindId] !== undefined);
   const coverage = useEditorState({
     editor,
@@ -120,8 +119,11 @@ export function HealthCard({
   ].filter((words): words is string => typeof words === "string");
   const signedOff = useSignOffCounts(editor);
 
-  const rowText = (row: CheckRow, count: number) =>
-    t(count === 1 ? `${ROW_WORDS[row]}.one` : ROW_WORDS[row], { count: format(count) });
+  const outdated = state !== null && allOutdated(state);
+  const rowText = (row: CheckRow, count: number) => {
+    const key = row === "toCheck" && outdated ? OUTDATED_WORDS[ROW_WORDS[row]] : ROW_WORDS[row];
+    return t(count === 1 ? `${key}.one` : key, { count: format(count) });
+  };
   const rows = checkRows(health);
   const placesOf = (row: CheckRow): readonly number[] =>
     rows.find((each) => each.row === row)?.places ?? [];
@@ -139,43 +141,26 @@ export function HealthCard({
     if (waitingShown) notYetCitedRow.current?.scrollIntoView({ block: "nearest" });
   }, [waitingShown]);
 
-  /**
-   * Puts the cursor at the next such sentence after it, round to the first. It is centred by its
-   * own position, not its paragraph's, which can be taller than the page, and clear of the fade and
-   * the badge at the page's foot.
-   */
   const rowsRef = useRef<HTMLDivElement>(null);
-  const goTo = (selection: Selection, at: number) => {
-    editor.view.dispatch(editor.state.tr.setSelection(selection));
-    editor.view.focus();
-    const scroller = editor.view.dom.closest(".mind-scroller");
-    const card = rowsRef.current?.closest(".check-card") ?? null;
-    if (scroller) {
-      const caret = editor.view.coordsAtPos(at);
-      const { top, bottom } = roomBeside(
-        scroller.getBoundingClientRect(),
-        card?.getBoundingClientRect() ?? null,
-        editor.view.dom.getBoundingClientRect(),
-      );
-      scroller.scrollTop += (caret.top + caret.bottom) / 2 - (top + bottom) / 2;
-    }
-    return card;
-  };
+  const cardOver = () => rowsRef.current?.closest(".check-card") ?? null;
   const goToUnread = ({ at }: Pick<UnreadPlace, "at">) => {
     if (editor.isDestroyed) return;
     const { doc } = editor.state;
     const node = at < doc.content.size ? doc.nodeAt(at) : null;
     if (!node) return;
-    goTo(
+    scrollToPlace(
+      editor,
       NodeSelection.isSelectable(node)
         ? NodeSelection.create(doc, at)
         : TextSelection.near(doc.resolve(at)),
       at,
+      cardOver(),
     );
     setCheckCardOpen(place, false);
   };
   const lastNext = useRef(-1);
-  const goToNext = (row: CheckRow) => {
+  /** Goes to the next such sentence after the cursor, round to the first. */
+  const goToNext = (row: CheckRow, byKeyboard = false) => {
     if (editor.isDestroyed) return;
     // Under All supported the line counts every supported sentence, those that can still be cited
     // among them, which no supported row lists: its Next goes to each (#3840).
@@ -183,34 +168,17 @@ export function HealthCard({
       row === "supported" && stage?.kind === "clean"
         ? [...placesOf("supported"), ...health.citable].sort((a, b) => a - b)
         : placesOf(row);
-    const { doc, selection } = editor.state;
+    const { selection } = editor.state;
     // A footnote's number is selected whole: the walk goes on from the sentence of it last gone to.
     const walked = lastNext.current;
     const head = walked > selection.from && walked < selection.to ? walked : selection.head;
     const next = targets.find((pos) => pos > head) ?? targets[0];
     if (next === undefined) return;
     lastNext.current = next;
-    const at = Math.min(next, doc.content.size);
-    const marker = footnoteMarkerAt(editor, at);
-    const card = marker
-      ? goTo(NodeSelection.create(doc, marker.at), marker.at)
-      : goTo(TextSelection.near(doc.resolve(at)), at);
-    const claim = shownClaims(editor.state).findLast(
-      (each) => each.sentence.from <= at && at < each.sentence.to,
-    );
-    if (!claim) {
-      // In the Note's first lines, or a pane the card nearly fills, no scroll clears the sentence:
-      // the card makes way, and the caret stays at the sentence, where the walk goes on (#3677).
-      if (card && textUnder(editor.view.domAtPos(at).node, card.getBoundingClientRect()))
-        setCheckCardOpen(place, false);
-      return;
-    }
-    setCheckCardOpen(place, false);
-    if (claim.kind === "chart") {
-      void openFigureSchedule(mindId).catch(useAppStore.getState().reportError);
-      return;
-    }
-    setOpenClaim(place, markKeyOf(editor.state, claim));
+    goToSentence({ editor, mindId, place }, next, {
+      card: cardOver(),
+      ...(row === "look" && { walk: byKeyboard ? "card" : "note" }),
+    });
   };
 
   const close = {
@@ -249,10 +217,10 @@ export function HealthCard({
         }
         aria-label={t("health.next", { part: text })}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => goToNext(part)}
+        onClick={(event) => goToNext(part, event.detail === 0)}
       >
         <span className="check-row-mark">
-          <RowMark row={part} />
+          <RowMark row={part} outdated={outdated} />
         </span>
         <span className="check-row-text">
           <Counted text={text} count={format(count)} />
@@ -309,6 +277,7 @@ export function HealthCard({
           {t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting")}
         </ProblemLine>
       )}
+      <MailThreadLine editor={editor} doc={doc} mindId={mindId} running={running !== undefined} />
       <AddedDocumentsLine doc={doc} mindId={mindId} />
       <div ref={rowsRef} className="check-rows" data-testid="mind-health">
         {rows
@@ -369,7 +338,11 @@ export function HealthCard({
         <AskedCheckLine
           mindId={mindId}
           waiting={
-            stage?.kind === "partly-checked" ? "rest" : state?.notChecked === 0 ? "none" : null
+            stage?.kind === "partly-checked"
+              ? "rest"
+              : state?.notChecked === 0 && askedAgain(state) === 0
+                ? "none"
+                : null
           }
         />
       )}

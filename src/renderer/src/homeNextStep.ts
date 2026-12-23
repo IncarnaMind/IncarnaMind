@@ -1,5 +1,6 @@
 import type { CheckItemState, Mind } from "../../core/api";
 import type { NoteHealth } from "./editor/healthCounts";
+import { allOutdated } from "./notCheckedWords";
 import type { NoteState } from "./noteState";
 
 export interface HomeNote {
@@ -15,6 +16,8 @@ export interface HomeNote {
 export interface HomeFile {
   documentId: string;
   name: string;
+  /** Its results are of cells, not sentences. */
+  workbook?: true;
   /** When it came or was last checked, ISO 8601 UTC. */
   at: string;
   state: CheckItemState;
@@ -29,16 +32,17 @@ export interface HomeSavedWord {
 }
 
 export type HomeNextStep =
-  | { kind: "check" | "look" | "export"; note: HomeNote; count: number }
-  | { kind: "check" | "look"; file: HomeFile; count: number }
+  | { kind: "check" | "look" | "export"; note: HomeNote; count: number; again?: true }
+  | { kind: "check" | "look"; file: HomeFile; count: number; again?: true }
   | { kind: "exported"; saved: HomeSavedWord };
 
-/** A file's step: look at what its check found, or Check it or the lines changed since; none while it runs. */
+/** A file's step: look at what its check found, or Check it, what is out of date or left of it; none while it runs. */
 function fileStepOf(file: HomeFile): HomeNextStep | null {
   const { state } = file;
   if (state.kind === "not-checked") return { kind: "check", file, count: 0 };
   if (state.kind !== "checked") return null;
   if (state.look > 0) return { kind: "look", file, count: state.look };
+  if (state.outdated) return { kind: "check", file, count: state.outdated, again: true };
   if (state.partly) return { kind: "check", file, count: 0 };
   return null;
 }
@@ -72,7 +76,10 @@ export function chooseHomeNextStep({
   if (note.state.kind === "needs-look") return { kind: "look", note, count: note.state.look };
   if (note.state.kind === "not-checked") {
     const count = note.health.toCheck.length;
-    return count > 0 ? { kind: "check", note, count } : null;
+    if (count === 0) return null;
+    return allOutdated(note.state)
+      ? { kind: "check", note, count: note.state.notChecked, again: true }
+      : { kind: "check", note, count };
   }
   // A sentence a change left to check keeps the note from being ready to send, and the count is
   // that one: a sentence a check cannot settle is the badge's caveat, not work Check can do (#2313).

@@ -5,7 +5,17 @@ import type { OwnAiRefusal } from "./ownAiRefusals";
 import { useAppStore } from "./store";
 
 /** A file's check that ended with something to say: why it gave nothing, or what it checked. */
-export type FileCheckOutcome = Exclude<FileCheckResult, { kind: "cancelled" }> | OwnAiRefusal;
+export type FileCheckOutcome =
+  | Exclude<FileCheckResult, { kind: "cancelled" }>
+  | OwnAiRefusal
+  | FileSavedAgain;
+
+/** The file was saved again since it was read, and what it holds now couldn't be read. */
+export interface FileSavedAgain {
+  kind: "saved-again";
+  name: string;
+  why: "held" | "online-only" | "refused";
+}
 
 /** How the window names an item's check while its target may not exist yet. */
 export const itemKey = (item: CheckItem): string => {

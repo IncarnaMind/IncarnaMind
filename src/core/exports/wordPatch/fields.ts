@@ -24,6 +24,7 @@
  * they are.
  */
 import {
+  deletedMark,
   levelText,
   type ParagraphNumber,
   paragraphNumbers,
@@ -230,16 +231,6 @@ function sharedLevels(target: ParagraphNumber | null, from: ParagraphNumber | nu
   let at = 0;
   while (at < target.numbers.length && target.numbers[at] === from.numbers[at]) at++;
   return at;
-}
-
-/** A paragraph whose mark is deleted as a tracked change: with it accepted, the paragraph is gone. */
-function deletedMark(p: XmlElement): boolean {
-  const pPr = child(p, "w:pPr");
-  const rPr = pPr && child(pPr, "w:rPr");
-  return (
-    rPr !== undefined &&
-    (child(rPr, "w:del") !== undefined || child(rPr, "w:moveFrom") !== undefined)
-  );
 }
 
 /**
@@ -575,7 +566,7 @@ function markDirty(text: string, begin: XmlElement): Splice[] {
  * A result's text written again: all of it in its first text, in that run's formatting, its
  * spaces kept; the others emptied.
  */
-function rewritten(text: string, result: readonly XmlElement[], written: string): Splice[] {
+export function rewritten(text: string, result: readonly XmlElement[], written: string): Splice[] {
   if (result.length === 0 || result.some(selfClosing)) return [];
   return result.flatMap((element, at) => {
     const open = element.openEnd ?? startOf(element);

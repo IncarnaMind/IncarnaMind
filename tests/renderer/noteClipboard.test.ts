@@ -17,7 +17,7 @@ vi.mock("../../src/renderer/src/store", () => ({
       documents: [{ id: "doc-lease", name: "Lease agreement", contentHash: "hash-lease" }],
       minds: [],
       keptCitationTexts: [],
-      settings: { language: "en" },
+      settings: { language: "en", user: { authorName: null } },
       reportError: vi.fn(),
     }),
   },

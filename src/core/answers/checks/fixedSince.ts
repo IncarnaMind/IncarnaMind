@@ -5,12 +5,12 @@
  * in neither count.
  */
 import type * as Y from "yjs";
+import { foldRadicals } from "../../../shared/text";
 import { verificationOf } from "../../../shared/verification";
 import type { FixedSince } from "../../api";
 import { diffSteps, splitWords } from "../../proposals/diff";
-import { markOn, marksByElement } from "./carryChecks";
 import type { FileChecks } from "./fileChecks";
-import { everySentence } from "./sentences";
+import { everySentence, markOn, marksByElement } from "./sentences";
 import { fileCheckLines, isPerCellWorkbook, workbookCellsOf } from "./standing";
 import { createTableCache, workbookCellHeadings } from "./verifyTables";
 import { cellBlockIdOf } from "./workbookCellTree";
@@ -175,7 +175,8 @@ function linesOf(
   const { workbook } = verification;
   if (!workbook || !isPerCellWorkbook(verification)) {
     return fileCheckLines(blocks, verification, tableCache).map((line) => ({
-      text: line.said,
+      // A PDF's check made before #5023 holds its radicals, which are no change of the file's.
+      text: foldRadicals(line.said),
       state: stateOf(line),
     }));
   }

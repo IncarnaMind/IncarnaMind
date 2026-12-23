@@ -21,6 +21,7 @@ const CHECK_STEP_PROBLEMS = new Set<string>([
   "billing",
   "org-plan-off",
   "timeout",
+  "no-new-results",
   "stalled",
   "compaction",
   "no-marks",
@@ -74,6 +75,8 @@ export function parseCheckStep(raw: unknown): NoteCheckStep | undefined {
   return {
     state: raw.state as NoteCheckStep["state"],
     ...(checkedBy && { checkedBy }),
+    ...(raw.joined === true && { joined: true as const }),
+    ...(raw.partly === true && { partly: true as const }),
     ...(problem && { problem }),
     ...(agent && { agent }),
     ...(versions && { versions }),
@@ -101,7 +104,8 @@ export function checkingStepOf(
 export function checkStepFromOutcome(
   outcome: OwnAiNoteCheckEnd,
   conversationPairing: Pick<AgentPairing, "id" | "name">,
-  fallbackChecker?: AgentPairing,
+  fallbackChecker: AgentPairing | undefined,
+  { landed, left }: { landed: boolean; left(): number },
 ): NoteCheckStep {
   if (
     outcome.kind === "link" ||
@@ -131,7 +135,11 @@ export function checkStepFromOutcome(
   }
   const checkedBy = checkedByOf(outcome.pairing, conversationPairing);
   if (outcome.end.outcome === "landed") {
-    return { state: "checked", ...(checkedBy && { checkedBy }) };
+    return {
+      state: "checked",
+      ...(checkedBy && { checkedBy }),
+      ...(left() > 0 && { partly: true as const }),
+    };
   }
   if (outcome.end.outcome === "stopped") {
     return {
@@ -139,6 +147,7 @@ export function checkStepFromOutcome(
       problem: outcome.end.problem ?? "user",
       agent: outcome.pairing.name,
       ...(checkedBy && { checkedBy }),
+      ...((landed || outcome.end.marked) && { partly: true as const }),
     };
   }
   return {
@@ -146,6 +155,7 @@ export function checkStepFromOutcome(
     problem: outcome.end.problem ?? "failed",
     agent: outcome.pairing.name,
     ...(checkedBy && { checkedBy }),
+    ...(outcome.end.marked && { partly: true as const }),
   };
 }
 
@@ -224,7 +234,8 @@ export function settleCheckingStepsOnStartup(db: Database, now: string): void {
         step.tool === "check_this_note" &&
         step.check?.state === "checking"
       ) {
-        applyCheckStep(step, { ...step.check, state: "stopped", problem: "app-closed" });
+        const { joined: _joined, ...check } = step.check;
+        applyCheckStep(step, { ...check, state: "stopped", problem: "app-closed" });
         changed = true;
       }
     }

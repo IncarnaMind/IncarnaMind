@@ -7,11 +7,13 @@ import {
   checkComments,
   earlierCommentsPart,
   fileCommentsPart,
+  leftFiguresLine,
   myCommentsPart,
   stillTracked,
   suggestedLeftOut,
   trackedChanges,
   unmarkedChecks,
+  unnamedSourcesPart,
 } from "../exportChecks";
 import { useExportDialog } from "../exportDialog";
 import { includeMyComments } from "../exportRewrites";
@@ -71,6 +73,7 @@ const isPlainSaved = (result: SavedResult, t: ReturnType<typeof useT>): boolean 
   result.needsDetails.length === 0 &&
   result.kept.length === 0 &&
   result.notKept.length === 0 &&
+  !result.leftFigures &&
   result.failures.length === 0 &&
   result.sentKept &&
   result.myCommentsLeftOut === 0 &&
@@ -131,6 +134,7 @@ function ResultBody({
 }) {
   const t = useT();
   const dismiss = useExports((state) => state.dismiss);
+  const language = useLanguage();
   const { problem: error, run } = useSavedFileActions(t);
   const held = useHeld(line, { focusHolds: true });
   // Someone else's Word file with no comments says so quietly, before Change, not as a warning (#110).
@@ -150,6 +154,10 @@ function ResultBody({
                       : "export.hiddenColumns.other",
                     { count: result.hiddenColumns },
                   ),
+          },
+          {
+            testId: "export-unnamed-sources",
+            text: unnamedSourcesPart(result.unnamedSources, t, language),
           },
           { testId: "export-edits-tracked", text: result.editsTracked && t("export.editsTracked") },
           {
@@ -183,7 +191,7 @@ function ResultBody({
           ? t("checkRecord.saving")
           : t("export.saving.line", { format: t(FORMAT_LABELS[result.format]) });
   const fix = (): ProblemAction | undefined => {
-    if (result.state === "failed") {
+    if (result.state === "failed" && !result.sourceHeld) {
       return {
         label: t("export.changeLocation"),
         testId: "export-change-location",
@@ -191,7 +199,7 @@ function ResultBody({
           void exportAgain(result, async () => (await chooseOutputLocation()) !== null),
       };
     }
-    if (result.state === "not-laid-out") {
+    if (result.state === "not-laid-out" || result.state === "failed") {
       return {
         label: t("export.tryAgain"),
         testId: "export-try-again",
@@ -319,6 +327,12 @@ function ResultBody({
                 {unmarked}
               </ProblemLine>
             )}
+            {result.leftFigures && (
+              <ProblemLine role="status" testId="export-left-figures">
+                <AttentionDot />
+                {leftFiguresLine(result.leftFigures, t, language)}
+              </ProblemLine>
+            )}
             {result.kept.length > 0 && (
               <ProblemLine role="status" testId="export-kept">
                 {result.kept.length > 1
@@ -378,6 +392,13 @@ function ResultBody({
   );
 }
 
+const AttentionDot = () => (
+  <span
+    aria-hidden="true"
+    className="mr-2 inline-block size-1.5 rounded-full bg-attention align-[2px]"
+  />
+);
+
 /**
  * The Documents whose reference records lack authors or a date, as one count and the way to fill
  * them in: "2 Documents lack authors or dates · Add details", which opens the first one's
@@ -396,10 +417,7 @@ function NeedsDetailsLine({ mindId, documentIds }: { mindId: string; documentIds
         onClick: () => revealNeedsDetails(mindId),
       }}
     >
-      <span
-        aria-hidden="true"
-        className="mr-2 inline-block size-1.5 rounded-full bg-attention align-[2px]"
-      />
+      <AttentionDot />
       {documentIds.length === 1
         ? t("export.needsDetails.line.one")
         : t("export.needsDetails.line.other", { count: documentIds.length })}

@@ -1,6 +1,14 @@
-import type { ExportMindOptions, ExportPreferences, SentenceChecksExported } from "../../core/api";
+import type {
+  ExportMindOptions,
+  ExportPreferences,
+  LeftFigures,
+  SentenceChecksExported,
+  UnnamedSources,
+} from "../../core/api";
+import type { Language } from "../../core/language";
 import { optionsFor } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
+import { listOf, unitsOf } from "../../shared/i18n/join";
 import type { Translate } from "../../shared/locations";
 
 /** A Word file with choices of its own: a checked file with its check comments (#4170), or a clean copy. */
@@ -138,6 +146,64 @@ export function myCommentsPart(count: number, shown: boolean, t: Translate): str
 export function fileCommentsPart(count: number, t: Translate): string | null {
   if (count === 0) return null;
   return count === 1 ? t("export.fileComments.one") : t("export.fileComments.other", { count });
+}
+
+/** The Saved line's part on the sources the file doesn't name, with the Folders they are kept inside. */
+export function unnamedSourcesPart(
+  sources: UnnamedSources | undefined,
+  t: Translate,
+  language: Language,
+): string | null {
+  if (!sources) return null;
+  const folders =
+    sources.folders.length === 0
+      ? t("export.unnamedSources.someFolder")
+      : unitsOf(
+          sources.folders.map((folder) => t("export.unnamedSources.folder", { folder })),
+          language,
+        );
+  return sources.count === 1
+    ? t("export.unnamedSources.one", { folders })
+    : t("export.unnamedSources.other", { count: sources.count, folders });
+}
+
+/** In the order a reader comes to them. */
+const LEFT_IN = [
+  "header",
+  "footer",
+  "textBox",
+  "control",
+  "table",
+  "chart",
+  "diagram",
+  "description",
+  "footnote",
+  "endnote",
+  "title",
+] as const satisfies readonly LeftFigures["places"][number][];
+
+/** How many figures, and how many places, the line names one by one. */
+const NAMED = 3;
+
+/** "4.2 million is still in the page header and a text box. Change it in Word." */
+export function leftFiguresLine(
+  { figures, places }: LeftFigures,
+  t: Translate,
+  language: Language,
+): string {
+  const named = LEFT_IN.filter((each) => places.includes(each)).map((each) =>
+    t(`export.leftFigures.${each}`),
+  );
+  const where = listOf(
+    named.length > NAMED ? [...named.slice(0, NAMED - 1), t("export.leftFigures.places")] : named,
+    language,
+  );
+  if (figures.length > NAMED)
+    return t("export.leftFigures.count", { count: figures.length, places: where });
+  return t(figures.length === 1 ? "export.leftFigures.one" : "export.leftFigures.other", {
+    figures: listOf(figures, language),
+    places: where,
+  });
 }
 
 /** The Saved line's part on the comments from an earlier check a Word file was written without. */

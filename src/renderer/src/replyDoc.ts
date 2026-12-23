@@ -15,6 +15,7 @@ import {
   MIND_SETTINGS_FIELD,
   type MindCheckRun,
   type NoteCitation,
+  type UnreadFile,
 } from "../../core/api";
 import { citationNode, type MarkJSON, type NodeJSON } from "../../shared/blockJson";
 import { placeCitationsInBlocks } from "../../shared/citationStop";
@@ -22,6 +23,7 @@ import { citationState, type LiveDocument } from "../../shared/citations";
 import type { KeptMark, NoteFooting } from "../../shared/claimChecks";
 import { withoutTitles } from "../../shared/deckTitles";
 import { readMindCheck } from "../../shared/mindCheck";
+import { versionsNow } from "../../shared/readAlike";
 import { replyBlocks } from "../../shared/replyBlocks";
 import { unreadPages, type Verification } from "../../shared/verification";
 import { wholeCheckStands } from "./editor/checkCardStage";
@@ -29,6 +31,7 @@ import { claimsOf, type ShownClaim } from "./editor/claimChecks";
 import { type NoteHealth, noteHealth } from "./editor/healthCounts";
 import { noteExtensions } from "./editor/noteSchema";
 import { differsOf, type NoteState, noteStateOf } from "./noteState";
+import { unreadForCard, unreadInChecks } from "./unreadInChecks";
 
 const NO_FOOTING: NoteFooting = new Map();
 
@@ -144,6 +147,8 @@ export function parseReplyContent(
 export interface ReplyCheckEvaluation {
   health: NoteHealth;
   state: NoteState | null;
+  /** The files its checks couldn't read that its card names; none for a reply. */
+  unread: readonly UnreadFile[];
   wholeCheck: boolean;
   claims: readonly ShownClaim[];
   checkRun: MindCheckRun | null;
@@ -168,7 +173,7 @@ const nothingToCite = (health: NoteHealth): NoteHealth => ({
 
 /** Evaluates a check document's health and NoteState by the Note's exact rules (#4170). */
 export function evaluateCheck(
-  parsed: Pick<ParsedReply, "root" | "checkRun">,
+  parsed: Pick<ParsedReply, "root" | "checkRun"> & { doc?: Y.Doc },
   {
     documents,
     keptCitationTexts,
@@ -183,10 +188,7 @@ export function evaluateCheck(
     omitted?: readonly KeptMark[];
   },
 ): ReplyCheckEvaluation {
-  const versions =
-    documents === null
-      ? null
-      : new Map(documents.map((document) => [document.id, document.contentHash]));
+  const versions = documents === null ? null : versionsNow(documents);
   const { claims, kept } = claimsOf(parsed.root, {
     footing: NO_FOOTING,
     versions,
@@ -212,9 +214,14 @@ export function evaluateCheck(
     ...read,
     unreadPlaces: [...unreadPages(verification?.unread), ...(read.unreadPlaces ?? [])],
   };
+  const { unread, narrowUnread } = parsed.doc
+    ? unreadInChecks(parsed.doc, claims)
+    : { unread: [], narrowUnread: [] };
+  const state = noteStateOf(health, unread.length, narrowUnread.length, differsOf(verification));
   return {
     health,
-    state: noteStateOf(health, 0, 0, differsOf(verification)),
+    state,
+    unread: unreadForCard(unread, narrowUnread, state),
     wholeCheck: wholeCheckStands(parsed.checkRun, health),
     claims,
     checkRun: parsed.checkRun,

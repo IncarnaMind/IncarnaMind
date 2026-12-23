@@ -1,16 +1,19 @@
 import type { Editor } from "@tiptap/core";
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
 import type * as Y from "yjs";
+import { isSearchable } from "../../../shared/documentStatus";
 import { hasSearchScope, mindSearchScope } from "../../../shared/searchScope";
+import { useConnectedAgentsRead } from "../askYourAi";
 import { useLanguage, useT } from "../i18n";
 import { useMindScope } from "../keptScope";
+import { noModelSetUp } from "../noModelSetUp";
 import {
   useCheckReach,
   useFolderHoldsDocuments,
   useScopeDocumentCount,
   useScopeName,
 } from "../scopeDocuments";
-import { useAppStore } from "../store";
+import { allExamples, exampleMindIds, isExampleDocument, useAppStore } from "../store";
 import { Counted } from "./Counted";
 import { type CardStage, cardHeadWords } from "./checkCardStage";
 import { type ShownClaim, shownClaims } from "./claimChecks";
@@ -197,13 +200,24 @@ function useCheckedAgainst(
     everyDocument: shown,
   });
   const reach = useCheckReach(mindId, toCheck && !hasSearchScope(scope));
+  const agents = useConnectedAgentsRead(mindId);
+  // With no AI yet, the example's own files are no sources for the User's text: an AI isn't lent them.
+  const examples = useAppStore((state) => {
+    if (agents?.length !== 0 || !noModelSetUp(state.chatReadiness)) return 0;
+    if (exampleMindIds(state).includes(mindId)) return 0;
+    const made = allExamples(state);
+    return state.documents.filter(
+      (each) => isSearchable(each.status) && isExampleDocument(each, made),
+    ).length;
+  });
   return {
     scope: named
       ? named.more > 0
         ? t("steps.scope.more", { scope: named.name, count: named.more, total: named.more + 1 })
         : named.name
       : null,
-    documents,
+    documents:
+      documents === null || hasSearchScope(scope) ? documents : Math.max(0, documents - examples),
     reach,
   };
 }
@@ -214,7 +228,8 @@ function againstWords(
   format: (value: number) => string,
 ): string {
   const count = documents === null ? "" : format(documents);
-  if (scope === null && reach !== null && reach.documents > 0) {
+  if (scope === null && reach?.documents === 0) return t("checks.head.against.all.none");
+  if (scope === null && reach !== null) {
     const key =
       reach.documents === 1 ? "checks.head.against.reach.one" : "checks.head.against.reach";
     return t(key, { agent: reach.agent, count: format(reach.documents) });

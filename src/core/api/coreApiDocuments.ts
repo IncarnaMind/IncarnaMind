@@ -92,7 +92,8 @@ export interface DocumentsCoreApi {
   renameDocument(id: string, name: string): Promise<Document>;
   /**
    * Sets who's who in a Meeting's Transcript (#138), whole: what Undo sets back too. Its file
-   * isn't touched. Returns the Document, which "documents.speakersChanged" carries as well.
+   * isn't touched. Returns the Document, which "documents.speakersChanged" carries as well, with
+   * `notesUnnamed` when the notes written from it couldn't take the names: set again, they do (#5036).
    * InvalidInputError for a Document that isn't a Meeting's Transcript, or names "Me".
    */
   setTranscriptSpeakers(input: {
@@ -100,7 +101,7 @@ export interface DocumentsCoreApi {
     expectedSpeakers?: TranscriptSpeakers | null;
     expectedContentHash?: string;
     speakers: TranscriptSpeakers;
-  }): Promise<Document>;
+  }): Promise<Document & { notesUnnamed?: true }>;
   /**
    * Removes a Document from the index: soft-deletes it, its Passages and its
    * Tags, so search ignores them. The file isn't touched. A Document in a
@@ -181,6 +182,11 @@ export interface DocumentsCoreApi {
    * scanned, or its quote isn't in them.
    */
   readScannedQuote(input: ScannedQuoteInput): Promise<ScannedQuote | null>;
+  /**
+   * Whether a Citation's quote is text a scanner laid, unseen, behind the page's picture (#5038):
+   * a PDF's own text, which may not say what the page shows. False when its file can't be read.
+   */
+  isScannersText(input: ScannedQuoteInput): Promise<boolean>;
   /**
    * A Citation's quote as its Document's text reads it (#905): a word a PDF split at a line end
    * whole again, and a quote that stops at one run to the end of its word. The line breaks the
@@ -542,7 +548,7 @@ export interface DocumentsCoreApi {
   makeNewVersion(input: { documentId: string; addedId: string }): Promise<NewVersionMade>;
   /** Undoes `makeNewVersion`: both Documents are back on their own files. InvalidInputError when the older file is gone. */
   takeBackNewVersion(
-    made: Omit<NewVersionMade, "document"> & { documentId: string },
+    made: Omit<NewVersionMade, "document" | "checked"> & { documentId: string },
   ): Promise<void>;
   /**
    * Keeps a Document as the User's own workings, or with false cites it as any
@@ -653,6 +659,7 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   readCitedPage: true,
   readScannedText: true,
   readScannedQuote: true,
+  isScannersText: true,
   readableQuote: true,
   resolveVaultLinks: true,
   getTextRecognitionModel: true,

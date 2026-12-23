@@ -41,7 +41,7 @@ const WORDS = {
     ],
     tableRow: ["1. Now: North pier — 421; 7\nNot found", "1 not checked yet"],
     notRead: "Not read: page 3",
-    kept: "Corrections: Report\n\n1. Now: The ferry carried 421,000 passengers in 2025.\nContradicted\nSource: Kept inside Private",
+    kept: "Corrections: Report\n\n1. Now: The ferry carried 421,000 passengers in 2025.\nContradicted\nSource: Kept inside its Folder",
   },
   "zh-CN": {
     wrong: "2025年渡轮共运送旅客42.1万人次。",
@@ -71,7 +71,7 @@ const WORDS = {
     ],
     tableRow: ["1. 原文：北码头 — 421; 7\n未找到", "1 句未核对"],
     notRead: "未读取：第 3 页",
-    kept: "更正：Report\n\n1. 原文：2025年渡轮共运送旅客42.1万人次。\n与文档矛盾\n来源：仅在“Private”内使用",
+    kept: "更正：Report\n\n1. 原文：2025年渡轮共运送旅客42.1万人次。\n与文档矛盾\n来源：仅在所在文件夹内使用",
   },
 } as const;
 
@@ -115,6 +115,38 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
     );
     const [first, second] = words.places.pdf;
     expect(text).toBe(words.corrections([first, second], words.notRead));
+  });
+
+  // protects=a PDF that names its own pages is quoted by those names, as a Citation to it is (#5040); fails_when=the corrections give the page's place in the file
+  test("a page is named as the PDF prints it", async () => {
+    const lines = (each: string) =>
+      language === "en" ? { lines: [each] } : { chineseLines: [each] };
+    const text = await correctionsOf(
+      "Report.pdf",
+      buildPdf([lines(words.wrong), lines(words.missing)], {
+        pageLabels: [
+          { page: 1, style: "r" },
+          { page: 2, style: "D", start: 1 },
+        ],
+      }),
+    );
+    const named = language === "en" ? ["Page i", "Page 1"] : ["第 i 页", "第 1 页"];
+    expect(text).toBe(words.corrections(named));
+  });
+
+  // protects=a page without text is named as the PDF prints it, and by its place in the file where the PDF names none (#5040); fails_when=the line gives a printed page's place in the file, or a page of that name is another
+  test("a page that wasn't read is named as the PDF prints it", async () => {
+    const line = language === "en" ? { lines: [words.missing] } : { chineseLines: [words.missing] };
+    const text = await correctionsOf(
+      "Report.pdf",
+      buildPdf([{ image: true }, line, { image: true }], {
+        pageLabels: [
+          { page: 1, style: "r" },
+          { page: 2, style: "D", start: 1 },
+        ],
+      }),
+    );
+    expect(text).toContain(language === "en" ? "Not read: pages i and 2" : "未读取：第 i 和 2 页");
   });
 
   // protects=#4992: a sentence that runs over a page's end is copied whole, with the page it begins on; fails_when=half of it is copied, or the next page is named

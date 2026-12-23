@@ -32,6 +32,7 @@ import {
 import { type Figure, readFigures } from "../shared/figures";
 import { englishLocation } from "../shared/locations";
 import { memoized, perBlock } from "../shared/memo";
+import { askedWith } from "../shared/raisedWords";
 import {
   figureSignOffBasis,
   figureSignOffSources,
@@ -810,7 +811,11 @@ function findingsFrom(
     const contexts = repeated.has(occurrence.id)
       ? new Map([...figureContexts, [occurrence.id, occurrence.context]])
       : figureContexts;
-    const now = { ...input, text: owner?.sentence ?? "", figureContexts: contexts };
+    const now = {
+      ...input,
+      ...askedWith(owner?.sentence ?? "", owner?.said),
+      figureContexts: contexts,
+    };
     const current =
       child !== null &&
       sameOccurrence(occurrence, child) &&

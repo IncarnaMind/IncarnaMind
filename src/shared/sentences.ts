@@ -8,7 +8,15 @@
 
 import { recordCiteSpans } from "../core/recordCites/parser";
 import { citedCases } from "./caseCitations";
-import { NAME_REACH, SOURCE_NUMBER, segmentsOf, startsAName, stopGoesOn } from "./sentenceStops";
+import {
+  NAME_REACH,
+  ONLY_IN_BRACKETS,
+  SOURCE_NUMBER,
+  segmentsOf,
+  startsAName,
+  stopGoesOn,
+} from "./sentenceStops";
+import { onOneLine, wrapsAsSpaces } from "./wrappedLines";
 
 /** An inline node in a paragraph's text. */
 export const INLINE_NODE = "￼";
@@ -235,12 +243,17 @@ function enclosedQuotations(text: string): Enclosed[] {
  * space follows ends it, as “…six weeks.” 我们同意… does (#3009). An English
  * sentence that quotes two sentences, in quotation marks or brackets, is one
  * sentence too: a stop inside a closed quotation ends nothing, and the one
- * that is its last character ends it when a space comes next (#3019).
+ * that is its last character ends it when a space comes next (#3019). A line
+ * wrapped by hand goes on in the next (#5021). A source named in brackets after
+ * the stop, "(City News)", belongs to the sentence before it (#5028).
  */
 export const sentenceSpans = (written: string, figures: readonly number[] = []): SentenceSpan[] =>
-  spansOf(written, figures, false);
+  spansOf(wrapsAsSpaces(written), figures, false);
 
-/** `sentenceSpans` as checks cut before #5013: where the results they left are. */
+/** `sentenceSpans` of a Document's own text, a PDF's say, whose line breaks its reader has judged. */
+export const sentenceSpansByLine = (written: string): SentenceSpan[] => spansOf(written, [], false);
+
+/** `sentenceSpans` as checks cut before #5013, #5021 and #5028: where the results they left are. */
 export const earlierSentenceSpans = (
   written: string,
   figures: readonly number[] = [],
@@ -330,7 +343,12 @@ function spansOf(written: string, figures: readonly number[], earlier: boolean):
     }
     recordAt = after ?? scan;
     const previous = kept.at(-1);
-    if (previous && onlyRecordCites(text, span.from, span.to, inside)) previous.to = span.to;
+    const namesASource =
+      !earlier &&
+      ONLY_IN_BRACKETS.test(text.slice(span.from, span.to)) &&
+      !text.slice(previous?.to, span.from).includes("\n");
+    if (previous && (namesASource || onlyRecordCites(text, span.from, span.to, inside)))
+      previous.to = span.to;
     else kept.push(span);
   }
   return kept;
@@ -356,24 +374,9 @@ export function onlyNamesItsTable(text: string): boolean {
 export const comparableSentence = (text: string): string =>
   text.replaceAll(INLINE_NODE, "").replace(/\s+/gu, " ").trim();
 
-/** The longest sentence Cite… starts with: a paragraph without a full stop gives its last words. */
-const LONGEST_START = 400;
-
-/**
- * The sentence being written (#281): the last of the text before the caret,
- * which may not have its full stop yet; empty when nothing is written. Inline
- * nodes are left out, as the words around them are what is searched.
- */
-export function lastSentence(text: string): string {
-  const spans = sentenceSpans(text);
-  const last = spans.at(-1);
-  if (!last) return "";
-  const sentence = text.slice(last.from, last.to).replaceAll(INLINE_NODE, "").trim();
-  if (sentence.length <= LONGEST_START) return sentence;
-  const tail = sentence.slice(-LONGEST_START);
-  const word = tail.search(/\s/u);
-  return word === -1 ? tail : tail.slice(word + 1).trim();
-}
+/** The words of the sentence at `span` of a paragraph's text, on one line. */
+export const wordsAt = (text: string, { from, to }: SentenceSpan): string =>
+  onOneLine(text.slice(from, to));
 
 /**
  * A sentence as a check's own "edited" comparison reads it. Tidy's changes alone — a space

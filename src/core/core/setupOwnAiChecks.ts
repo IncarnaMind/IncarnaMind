@@ -122,6 +122,8 @@ export function setupOwnAiChecks(ctx: Stage33) {
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: agents.replyCheckGrant,
     ensureReachable: () => agents.ensureReachable(),
+    documentsCurrent: (stop, mindId, allDocuments) =>
+      documents.savedAgain.settled(stop, () => checks.searchedDocuments(mindId, allDocuments)),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hosted.checkHeldBack,
     mindReadOnly: (mindId) =>
@@ -130,6 +132,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
       content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
     ...ownCheckCoreFeedback(events, checks, hosted.checkReach),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
+    mostPrograms: adapters.checkProgramsAtOnce,
     onReachChange: hosted.onReachChange,
     started: (event) => {
       activeOwnChecks.add(event.mindId);
@@ -163,33 +166,28 @@ export function setupOwnAiChecks(ctx: Stage33) {
     const readiness = await chat.readiness(undefined, "checks");
     return !readiness.ready && readiness.reason === "no-provider";
   };
-  const document = (documentId: string) => documents.get(documentId);
   const checkItems = createCheckItems({
     fileChecks,
-    document,
-    readAgain: (documentId) =>
-      ctx.handedFiles.holding(documentId).length === 0
-        ? null
-        : ctx.handedOnDisk.readAgain(documentId).then(() => ctx.lifetime.signal.throwIfAborted()),
+    document: (documentId) => documents.get(documentId),
+    readAgain: ctx.checkedFileNow.readAgain,
     makeCheck: (input) => checks.makeCheck(input),
     keepResults,
     canvas: (canvasId) => canvases.get(canvasId),
     checkTarget: holdWhileChecked(fileChecks, events.on, (request, signal, keep) =>
       withWholeTableRelease(() => checks.checkTarget(request, { signal, keep })),
     ),
+    askAgainForAdded: (targetId, added) => checks.askAgainForAdded(targetId, added),
     noModelSetUp: noModelForChecks,
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
+      ...ownAiChecks,
       check: (targetId, pairingId, again, allDocuments) =>
         agents.oneOffUses.press(targetId, pairingId, () =>
           ownAiChecks.check(targetId, pairingId, again, allDocuments),
         ),
       checkReply: async (turnId, pairingId) =>
         ownAiChecks.checkReply(late.replyToCheck(turnId), pairingId),
-      stop: (targetId) => ownAiChecks.stop(targetId),
-      stopReply: (turnId) => ownAiChecks.stopReply(turnId),
-      running: () => ownAiChecks.runningChecks(),
     },
     inConversation: () => late.acpNarrowChecks,
     checkers: createItemCheckers({

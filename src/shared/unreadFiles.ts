@@ -19,25 +19,10 @@ import {
 } from "../core/api";
 import { isRecord } from "../core/errors";
 import type { MessageKey, MessageParams } from "./i18n";
+import { UNREAD_REASON_KEYS, unreadReasonText } from "./unreadReasons";
+import { verificationOf } from "./verification";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
-
-export const UNREAD_REASON_KEYS: Record<UnreadReason, MessageKey> = {
-  format: "unread.reason.format",
-  scan: "unread.reason.scan",
-  picture: "unread.reason.picture",
-  password: "unread.reason.password",
-  damaged: "unread.reason.damaged",
-  "too-large": "unread.reason.too-large",
-  pages: "unread.reason.pages",
-  parts: "unread.reason.parts",
-  binary: "unread.reason.binary",
-  misnamed: "unread.reason.misnamed",
-  "older-office": "unread.reason.olderOffice",
-  empty: "unread.reason.empty",
-  "empty-pictures": "unread.reason.emptyPictures",
-  "empty-sheets": "unread.reason.emptySheets",
-};
 
 /**
  * Why a Document of `kind` with no text has none (#4032): a PDF is a scan, a picture has no text
@@ -230,7 +215,7 @@ export function unreadFileText(
   t: Translate,
 ): string {
   const parts = file.parts ? unreadPartsText(file.parts, t, { linked: file.linked }) : "";
-  const why = t(UNREAD_REASON_KEYS[file.reason], { extension: file.extension ?? "" });
+  const why = unreadReasonText(file, t);
   const reason =
     file.reason === "parts" && parts
       ? parts
@@ -426,14 +411,17 @@ export function recordCheckUnread(
 /**
  * The files that couldn't be read when these requests' checks started, each
  * once: a Document by its id, any other file by its name (two of one name in
- * one request stay two).
+ * one request stay two). The file a check checks is never one of its sources,
+ * so it isn't among them (#5038).
  */
 export function checkUnreadOf(doc: Y.Doc, requests: Iterable<string>): UnreadFile[] {
   const unread = unreadOf(doc);
+  const checked = verificationOf(doc)?.documentId;
   const found = new Map<string, UnreadFile>();
   for (const request of new Set(requests)) {
     const seen = new Map<string, number>();
     for (const file of keptFiles(unread.get(request))) {
+      if (file.documentId !== null && file.documentId === checked) continue;
       const key = file.documentId ?? file.name;
       const nth = seen.get(key) ?? 0;
       seen.set(key, nth + 1);
@@ -453,7 +441,9 @@ export function observeCheckUnread(doc: Y.Doc, listener: () => void): () => void
 /**
  * What could change the files a Search scope couldn't read, for the window to ask the core again
  * when it changes (#740): each Document that failed, has no text or was read in part, and where it
- * is filed; each Linked folder's count of files in a format not read; the count of Documents; where
+ * is filed; each whose file is held, and whether any is being read, as one saved again is unread
+ * until then; each Linked folder's counts of files in a format not read and online-only; the count of
+ * Documents; where
  * the Documents of a Linked folder holding such files are filed; and the Folders' places in each
  * other. A Folder of the Library names those files from the folders on disk its filed Documents are
  * in, so filing a Document beside one, or moving it, changes what a Folder's line names (#2789).
@@ -465,11 +455,12 @@ export function unreadAskKey(
     | "status"
     | "failure"
     | "fileStatus"
+    | "fileBlocked"
     | "unreadParts"
     | "unreadPartsUnknown"
     | "linkedFolderId"
   >[],
-  linkedFolders: readonly Pick<LinkedFolder, "id" | "unsupportedFiles">[],
+  linkedFolders: readonly Pick<LinkedFolder, "id" | "unsupportedFiles" | "onlineOnly">[],
   library: Pick<LibrarySnapshot, "groups" | "assignments"> | null,
 ): string {
   const holding = new Set(linkedFolders.filter((f) => f.unsupportedFiles > 0).map((f) => f.id));
@@ -493,7 +484,9 @@ export function unreadAskKey(
       (d) =>
         `${d.id}:${d.status}:${d.failure?.reason ?? ""}:${d.fileStatus}:${d.unreadParts ? JSON.stringify(d.unreadParts) : d.unreadPartsUnknown ? "?" : ""}:${filedIn.get(d.id) ?? ""}`,
     ),
-    ...linkedFolders.map((f) => `${f.id}:${f.unsupportedFiles}`),
+    ...documents.flatMap((d) => (d.fileBlocked ? [`${d.id}:${d.fileBlocked}`] : [])),
+    documents.some((d) => d.status === "queued" || d.status === "extracting"),
+    ...linkedFolders.map((f) => `${f.id}:${f.unsupportedFiles}:${f.onlineOnly.files}`),
     documents.length,
     ...beside.map((d) => `${d.id}>${filedIn.get(d.id) ?? ""}`),
     ...(library?.groups.map(

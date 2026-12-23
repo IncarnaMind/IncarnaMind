@@ -6,7 +6,7 @@ import { CheckWithOther, useCheckWithWords } from "../components/CheckWithOther"
 import { MetaLine } from "../components/MetaLine";
 import { LineAction } from "../components/ProblemLine";
 import { countItAction } from "../countIt";
-import { fixFirst } from "../fixFirst";
+import { useFixFirst } from "../fixFirst";
 import { useT } from "../i18n";
 import { checkInBackground } from "../itemCheck";
 import { noModelSetUp } from "../noModelSetUp";
@@ -22,6 +22,7 @@ const TRIES_AGAIN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "partly-checked",
   "changed",
   "timeout",
+  "no-new-results",
   "bad-config",
   "settings-invalid",
   "settings-unreadable",
@@ -64,6 +65,14 @@ export function AskedCheckLine({
   );
   const rest = waiting === "rest";
   const checkWith = useCheckWithWords(rest);
+  const failed =
+    asked?.asked.background === true && asked.asked.state === "failed" ? asked.asked : null;
+  const fixFirst = useFixFirst(
+    failed?.problem?.problem,
+    failed?.agent.client,
+    "checks-asked",
+    failed?.at,
+  );
   if (!asked || !noModelSetUp(readiness)) return null;
   const { agent, background, state } = asked.asked;
   // While it runs in the background, the one thing to do is stop it (#3606): the Note's button says
@@ -110,28 +119,38 @@ export function AskedCheckLine({
   const sharedText = state === "failed" ? asked.asked.problem?.sharedText : undefined;
   const before = sharedText
     ? countItAction(sharedText, t, () => void ask(agent))
-    : background === true
-      ? fixFirst(problem, agent.client, "checks-asked", t)
-      : undefined;
+    : problem === "no-documents"
+      ? {
+          label: t("checks.addFiles"),
+          testId: "checks-asked-add-files",
+          onClick: () => void useAppStore.getState().pickDocuments(),
+        }
+      : fixFirst.before;
   const orgOff = problem === "org-plan-off";
-  const again = !orgOff && !sharedText && (
-    <LineAction
-      action={{
-        label: byLink
-          ? t("agents.ask.action", { agent: agent.name })
-          : problem !== undefined && TRIES_AGAIN.has(problem)
-            ? t("agents.asked.tryAgain")
-            : t(background ? "agents.asked.checkAgain" : "agents.asked.again"),
-        testId: "checks-asked-line-ask",
-        onClick: () => void ask(agent),
-      }}
-    />
+  const again = fixFirst.instead ? (
+    <LineAction action={fixFirst.instead} />
+  ) : (
+    fixFirst.instead !== null &&
+    !orgOff &&
+    !sharedText && (
+      <LineAction
+        action={{
+          label: byLink
+            ? t("agents.ask.action", { agent: agent.name })
+            : problem !== undefined && TRIES_AGAIN.has(problem)
+              ? t("agents.asked.tryAgain")
+              : t(background ? "agents.asked.checkAgain" : "agents.asked.again"),
+          testId: "checks-asked-line-ask",
+          onClick: () => void ask(agent),
+        }}
+      />
+    )
   );
   const others = [...can, ...byApp];
   return (
     <div className="mind-health-line">
       <p role="status" data-testid="checks-asked" data-state={state}>
-        {asked.words}
+        {fixFirst.words ?? asked.words}
       </p>
       {asked.said && <p data-testid="checks-asked-said">{asked.said}</p>}
       <div

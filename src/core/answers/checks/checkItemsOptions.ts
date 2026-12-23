@@ -6,8 +6,9 @@ import type {
   OwnAiCheckStart,
   RunningNoteCheck,
 } from "../../api";
+import type { CheckedFileNow } from "./checkedFileNow";
 import type { FileChecks } from "./fileChecks";
-import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
+import type { ConversationChecks, OwnAiNoteCheckStart, RunProgress } from "./itemTypes";
 import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
 
 /** What the marks of a check's document count. */
@@ -19,19 +20,21 @@ export interface CheckMarks {
   at: string | null;
   /** No check read it all, and sentences still wait (#4995). */
   partly: boolean;
+  /** Out of date since, and not in `look`. */
+  outdated: number;
 }
 
 export interface CheckItemsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content" | "used">;
   document(documentId: string): Document;
   /**
-   * Reads a file an agent handed over again where the agent keeps it: a change is its next version
-   * (#5002). Null for any other file; rejects once the core closes.
+   * Reads the file again, where the agent that handed it over keeps it too: a change is its next
+   * version (#5002). Resolves with why that couldn't be done; rejects once the core closes.
    */
-  readAgain(documentId: string): Promise<unknown> | null;
+  readAgain: CheckedFileNow["readAgain"];
   makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   /** Resolves once a new version of a checked file holds the results that still speak for it. */
-  keepResults(documentId: string, contentHash: string): Promise<void>;
+  keepResults(documentId: string, contentHash: string): Promise<void> | undefined;
   /** A Canvas's title and newest version; null once it is removed. */
   canvas(canvasId: string): { title: string; version: number } | null;
   /**
@@ -43,6 +46,8 @@ export interface CheckItemsOptions {
     stop: AbortSignal,
     keep: boolean,
   ): Promise<FileCheckResult>;
+  /** Says which results a press on a target asks for again though they stand. */
+  askAgainForAdded(targetId: string, added: boolean): void;
   /** Whether no model is set up in IncarnaMind, so the User's own AI checks. */
   noModelSetUp(): Promise<boolean>;
   cancel(requestId: string): void;
@@ -52,7 +57,9 @@ export interface CheckItemsOptions {
     checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
     stop(targetId: string): void;
     stopReply(turnId: string): void;
-    running(): readonly { mindId: string }[];
+    runningChecks(): readonly { mindId: string; progress?: RunProgress }[];
+    /** The check of the whole target that goes on or is starting; none for one being stopped. */
+    checkInProgress(targetId: string): object | undefined;
   };
   /** Where no program of the User's runs a background Check: the Note's conversation (#4343). */
   inConversation(): ConversationChecks | undefined;

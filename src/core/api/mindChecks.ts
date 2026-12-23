@@ -218,14 +218,16 @@ export interface ContradictionWatchRun {
 export type CheckMindMode = "all" | "changed" | "added";
 
 /**
- * A sentence's check that Documents added since could change (#993): one
- * found unsupported or not checked, and the Documents added to the scope it
- * used after it was made. Supported and contradicted checks already have
- * their evidence, and contradiction watch checks its own marks.
+ * A sentence's check that Documents added or changed since could change (#993): one found
+ * unsupported or not checked, by any in the scope it used, and one supported or contradicted by a
+ * Document added that shares the text of one it rests on. Contradiction watch checks its own marks.
  */
 export interface DocumentsAddedSince {
   checkId: string;
+  /** Those added to that scope since. */
   documentIds: string[];
+  /** Those there before that have a newer version since, with none of it read by the check. */
+  changed?: string[];
 }
 
 export interface CheckMindInput {

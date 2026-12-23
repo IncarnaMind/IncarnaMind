@@ -5,12 +5,14 @@ import {
   EXPORT_FORMATS,
   type ExportFormat,
   type ExportPreferences,
+  type LeftFigures,
   type MarkAiTextChoice,
   type SavedCheckRecord,
   type SavedComparisonExport,
   type SavedExport,
   type SavedMindExport,
   type SentenceChecksExported,
+  type UnnamedSources,
   type WordExportLoss,
 } from "../../core/api";
 import {
@@ -114,6 +116,8 @@ export type ExportResult = { tableId?: string } & (
       unverified: number;
       /** The comparison-table columns the file leaves out, for the line to say. */
       hiddenColumns: number;
+      /** The Documents the file leaves unnamed, kept inside a Folder, which only the line names. */
+      unnamedSources?: UnnamedSources;
       /** Made by Verify from someone else's file: its comments have their own choice (#110). */
       othersFile: boolean;
       /** Written again beside this file, which the User had changed (#110); null otherwise. */
@@ -128,6 +132,8 @@ export type ExportResult = { tableId?: string } & (
       kept: ("header" | "footer")[];
       /** What a Word file couldn't keep (#105), which the line lists. */
       notKept: WordExportLoss[];
+      /** Figures the User corrected that the Word file still says where the Note doesn't show them. */
+      leftFigures?: LeftFigures;
       /** The Documents whose entries are too thin to cite, marked so in the file. */
       needsDetails: string[];
       /** Whether History kept the Note as it was sent (#1933): false says it couldn't. */
@@ -157,7 +163,14 @@ export type ExportResult = { tableId?: string } & (
       /** Open: the choices that made this file, to change and export again (#1945). */
       changing?: ExportChanging;
     }
-  | { mindId: string; state: "failed"; format: ExportKind; message: string }
+  /** `sourceHeld`: the file it is made from can't be read now, so another folder wouldn't help. */
+  | {
+      mindId: string;
+      state: "failed";
+      format: ExportKind;
+      message: string;
+      sourceHeld?: true;
+    }
   /** A PDF that couldn't be laid out: nothing was saved, and the Output location is fine. */
   | { mindId: string; state: "not-laid-out"; format: ExportKind }
   /** A source pack of a Mind with no Citations: nothing to make, and nothing went wrong. */
@@ -303,6 +316,12 @@ export async function answerCitationPlace(
   );
 }
 
+const SOURCE_HELD: readonly MessageKey[] = [
+  "error.document.fileHeld",
+  "error.document.fileUnavailable",
+  "error.document.fileMissing",
+];
+
 /** What a failed export says: a PDF that couldn't be laid out is tried again, anything else says why. */
 function failedResult(
   mindId: string,
@@ -310,7 +329,8 @@ function failedResult(
   failure: unknown,
   tableId?: string,
 ): ExportResult {
-  return describeError(failure).wording?.key === "error.pdf.notLaidOut"
+  const key = describeError(failure).wording?.key;
+  return key === "error.pdf.notLaidOut"
     ? { mindId, state: "not-laid-out", format }
     : {
         mindId,
@@ -318,6 +338,7 @@ function failedResult(
         format,
         ...(tableId && { tableId }),
         message: saveErrorMessage(failure, translateNow),
+        ...(key && SOURCE_HELD.includes(key) && { sourceHeld: true }),
       };
 }
 
@@ -357,6 +378,7 @@ export function savedResult(
       at: Date.now(),
       unverified: "unverifiedCitations" in saved ? saved.unverifiedCitations : 0,
       hiddenColumns: "hiddenColumns" in saved ? saved.hiddenColumns : 0,
+      ...(saved.unnamedSources && { unnamedSources: saved.unnamedSources }),
       othersFile: "othersFile" in saved && saved.othersFile,
       changedFile: ("changedFile" in saved && saved.changedFile) || null,
       checks: "sentenceChecks" in saved ? saved.sentenceChecks : NO_CHECKS,
@@ -364,6 +386,7 @@ export function savedResult(
       editsTracked: "word" in saved && saved.word?.editsTracked === true,
       kept: "word" in saved ? (saved.word?.keptFurniture ?? []) : [],
       notKept: "word" in saved ? (saved.word?.notKept ?? []) : [],
+      ...("word" in saved && saved.word?.leftFigures && { leftFigures: saved.word.leftFigures }),
       needsDetails: "needsDetails" in saved ? saved.needsDetails : [],
       sentKept: "sentKept" in saved ? saved.sentKept : true,
       defaulted: saved.file.defaulted,

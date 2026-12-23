@@ -161,7 +161,7 @@ export interface UnsupportedFile {
 
 /**
  * Why a file in a search's scope wasn't read, and what the User can do:
- * - "format": a format not read yet (.doc, .xls, .ppt, .wps, .caj…): convert it;
+ * - "format": a format not read yet (.doc, .xls, .ppt, .wps, .caj, .eml…): convert it;
  * - "scan": a scan in which text recognition found no text (handwriting, a picture);
  * - "password": password-protected: a PDF is unlocked with its password
  *   (`unlockDocument`, #763); another kind needs its password removed;
@@ -177,7 +177,9 @@ export interface UnsupportedFile {
  *   (`extension` is its own: ".doc", ".xls", ".ppt"): save it in the newer format;
  * - "empty": a file with no text in it, of a kind whose text is all there is;
  * - "empty-pictures": a Word file or slides with no text, whose pictures' text isn't read;
- * - "empty-sheets": a workbook none of whose cells has anything in it.
+ * - "empty-sheets": a workbook none of whose cells has anything in it;
+ * - "changed-held", "changed-online", "changed": saved since it was last read, so the text used is
+ *   an older one: another program holds it, it is online-only, or it couldn't be read yet.
  */
 export type UnreadReason =
   | "format"
@@ -193,7 +195,10 @@ export type UnreadReason =
   | "older-office"
   | "empty"
   | "empty-pictures"
-  | "empty-sheets";
+  | "empty-sheets"
+  | "changed-held"
+  | "changed-online"
+  | "changed";
 
 /** What of a Document wasn't read when the rest was (#740). */
 export interface UnreadParts {
@@ -267,6 +272,7 @@ export interface LinkedFolderPreview {
 export type SkipReason =
   | "unsupported-type"
   | "unreadable"
+  | "in-use"
   | "broken-link"
   | "no-extension"
   | "extension-spaces";
@@ -275,7 +281,7 @@ export interface SkippedFile {
   path: string;
   /**
    * "unsupported-type": a kind IncarnaMind doesn't read yet. "unreadable": missing, a folder, or
-   * not readable. "broken-link": a link to a file that isn't there. "no-extension": a name with
+   * not readable. "in-use": another program holds it, so nobody else can read it (Windows). "broken-link": a link to a file that isn't there. "no-extension": a name with
    * no ending to tell its kind. "extension-spaces": a name with spaces after its ending (#4032).
    */
   reason: SkipReason;

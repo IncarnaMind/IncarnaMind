@@ -3,6 +3,7 @@ import { link, lstat, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { cutAtWord } from "../shared/naming";
+import { isHeldToReplace } from "./heldFile";
 
 /** Longest a file name made from a title gets, before its extension. */
 const MAX_NAME_LENGTH = 120;
@@ -191,9 +192,6 @@ export const replaceStageOf = (error: unknown): ReplaceFileStage | undefined =>
     ? replaceStages.get(error)
     : undefined;
 
-/** What Windows answers while another reader, our own window too, holds the file to replace. */
-const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
-
 /** How long a reader (the window after the last write, a virus scan) gets to finish with the file. */
 const HELD_WAIT_MS = 2_000;
 const HELD_AGAIN_MS = 50;
@@ -235,9 +233,8 @@ export async function replaceFile(
         await rename(temporary, path);
         return true;
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code ?? "";
         refused = markReplaceStage(error, "rename");
-        if (!HELD.has(code) || Date.now() >= until) throw refused;
+        if (!isHeldToReplace(error) || Date.now() >= until) throw refused;
       }
       await sleep(HELD_AGAIN_MS);
     }

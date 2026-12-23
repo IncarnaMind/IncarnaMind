@@ -9,7 +9,7 @@ import { claimSentenceFrame } from "./claimSentences";
 import { type InlineTextPiece, nodePiece, SAYS } from "./inlineText";
 import { isOnlyASource, readNote } from "./noteSources";
 import { saidIn } from "./saidIn";
-import { INLINE_NODE, sentenceSpans } from "./sentences";
+import { INLINE_NODE, sentenceSpans, wordsAt } from "./sentences";
 import { type UnreadPlaceKind, unreadKindOf } from "./unreadKinds";
 import { changeForChecks, changeOf, changesOnNode, changesOnText } from "./wordChanges";
 import { readWordAtom, showsPrompt, wordAtomInSentence } from "./wordFiles";
@@ -22,6 +22,8 @@ export interface UnreadPlace {
   words: string;
   /** A PDF's page with no text to read (#4992), which has no words. */
   page?: number;
+  /** The name the PDF gives that page, where it isn't its number. */
+  printed?: string;
 }
 
 /** A node of either document: a text node is a stretch of text of the same tracked change, or of none. */
@@ -136,7 +138,7 @@ function readInSentences(
       node,
       whole
         .filter((span) => span.from < end && span.to > start)
-        .map((span) => projection.text.slice(span.from, span.to))
+        .map((span) => wordsAt(projection.text, span))
         .join("\n"),
     );
   }

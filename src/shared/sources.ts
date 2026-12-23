@@ -11,6 +11,7 @@ import { formatLongDate } from "./dates";
 import { titleWithoutSite } from "./documentNames";
 import { translate } from "./i18n";
 import type { Translate } from "./locations";
+import { sentWords } from "./sentWords";
 
 /** What a source needs of a live Document: whether a Citation still has one, its name and its web page. */
 export type SourceDocument = Pick<Document, "id" | "contentHash"> &
@@ -22,6 +23,8 @@ export interface SourceContext {
   documents: readonly SourceDocument[] | null;
   /** The text kept of Documents unlinked with their folder: their Citations' checks still stand. */
   kept?: readonly KeptCitationText[];
+  /** Set for a file or copied text: whom "Me" is there (`sentWords`). */
+  sentBy?: { userName: string | null };
 }
 
 /** A web page as it is cited. */
@@ -48,6 +51,9 @@ const translator =
   (language: Language): Translate =>
   (key, params) =>
     translate(language, key, params);
+
+const wordsOf = ({ language, sentBy }: SourceContext): Translate =>
+  sentBy ? sentWords(language, sentBy.userName) : translator(language);
 
 type Cited = Partial<CitationAttributes>;
 
@@ -87,7 +93,7 @@ export function sourceParts(
   attributes: Cited,
   context: SourceContext,
 ): { name: string; location: string | null } {
-  const t = translator(context.language);
+  const t = wordsOf(context);
   return {
     name: nameOf(attributes, context, t),
     location: citedLocation(attributes, t, context.documents, true),
@@ -103,7 +109,7 @@ export function sourceText(
   attributes: Cited,
   context: SourceContext,
 ): { text: string; link: string | null } {
-  const t = translator(context.language);
+  const t = wordsOf(context);
   const { name, location } = sourceParts(attributes, context);
   const found = webOf(attributes, context);
   if (!found) {
@@ -126,7 +132,7 @@ export function sourceText(
 /** What a Citation's Document is listed under: the live Document's id, else its name. */
 export function sourceKeyOf(attributes: Cited, context: SourceContext): string {
   const live = context.documents ? liveIdOf(attributes, context.documents) : null;
-  return live ?? `name:${nameOf(attributes, context, translator(context.language))}`;
+  return live ?? `name:${nameOf(attributes, context, wordsOf(context))}`;
 }
 
 /**
@@ -139,7 +145,7 @@ export function sourcesOf(
   context: SourceContext,
   order: "name" | "cited" = "name",
 ): Source[] {
-  const t = translator(context.language);
+  const t = wordsOf(context);
   const found = new Map<string, Source & { fetched: Set<string> }>();
   for (const attributes of citations) {
     const live = context.documents ? liveIdOf(attributes, context.documents) : null;

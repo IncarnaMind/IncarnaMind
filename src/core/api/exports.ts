@@ -211,6 +211,13 @@ export interface MindExportPreview {
   fileComments: number;
 }
 
+/** The Documents a file leaves unnamed, kept inside a Folder the Note isn't in, for its Saved line. */
+export interface UnnamedSources {
+  count: number;
+  /** Those Folders' names, which are in no file. */
+  folders: string[];
+}
+
 /** The sentences an export holds whose check isn't good, by result (`MindExport.sentenceChecks`). */
 export interface SentenceChecksExported {
   contradicted: number;
@@ -405,7 +412,7 @@ export interface SavedFile {
 
 /** What saving an export did: a Skill's zip (`saveSkillExport`), and the base of a Mind's. */
 export type SavedExport =
-  | { status: "saved"; file: SavedFile }
+  | { status: "saved"; file: SavedFile; unnamedSources?: UnnamedSources }
   /** The User didn't choose where new files go, so nothing was saved. */
   | { status: "cancelled" }
   /** The Output location is inside a Linked folder the User said IncarnaMind may not add files to. */
@@ -417,5 +424,11 @@ export type SavedExport =
  * When neither could be saved, it throws the first failure.
  */
 export type SavedCheckRecord =
-  | { status: "saved"; file: SavedFile; withCsv: boolean; failures: CheckRecordFailure[] }
+  | {
+      status: "saved";
+      file: SavedFile;
+      withCsv: boolean;
+      failures: CheckRecordFailure[];
+      unnamedSources?: UnnamedSources;
+    }
   | Exclude<SavedExport, { status: "saved" }>;

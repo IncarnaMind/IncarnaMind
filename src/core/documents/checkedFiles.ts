@@ -54,9 +54,23 @@ export function createCheckedFiles(
       return textCopies.sharing(texts(), others, new Set(), importedFiles).filter(checked);
     },
 
-    /** The one of them, of the ones `among` takes, that holds the most of `text`; null for none. */
+    checked,
+
+    /**
+     * The one of them, or of the Documents a check's results rest on, of those `among` takes, that
+     * holds the most of `text`; null for none.
+     */
     closest(text: TextVersion, among: (documentId: string) => boolean): string | null {
-      return textCopies.closest(text, candidates().filter(among)).find(checked) ?? null;
+      const sources = new Set(
+        db
+          .all<{ document_id: string }>(
+            `SELECT DISTINCT document_id FROM retained_versions
+             WHERE kind = 'check-result' AND deleted_at IS NULL`,
+          )
+          .map((row) => row.document_id),
+      );
+      const either = [...new Set([...candidates(), ...sources])].filter(among);
+      return textCopies.closest(text, either).find((id) => sources.has(id) || checked(id)) ?? null;
     },
   };
 }

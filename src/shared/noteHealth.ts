@@ -17,8 +17,10 @@ import {
   supportedByOwnNotesOnly,
 } from "./claimChecks";
 import { onlyNamesASlide } from "./deckTitles";
+import { emptyHealth } from "./emptyHealth";
 import { ANALYSIS_REASONS } from "./figureChecks";
 import { sentenceKey } from "./mindCheck";
+import { countOutOfDate } from "./outOfDate";
 import { isClaim } from "./sentences";
 import type { UnreadPlace } from "./unreadPlaces";
 
@@ -64,6 +66,10 @@ export interface NoteHealth {
   recheck: number[];
   /** The rechecks a change to their sentence made, which a check of it can settle. */
   edited: number[];
+  /** The rechecks a change to what they rest on made, with no edit of theirs (`isOutOfDate`). */
+  outdated?: number[];
+  /** Those of them that needed a look and still count so, among `lookClaims`. */
+  outdatedLook?: number[];
   checking: number[];
   kept: number[];
   keptCharts: number[];
@@ -135,38 +141,6 @@ export interface CountedSentence {
   skippedByCheck?: boolean;
 }
 
-export const emptyHealth = (): NoteHealth => ({
-  found: [],
-  notFound: [],
-  lookClaims: [],
-  lookNotFound: [],
-  unsupported: [],
-  contradicted: [],
-  toCheck: [],
-  failed: [],
-  uncheckable: [],
-  notRecalculated: [],
-  recheck: [],
-  edited: [],
-  checking: [],
-  kept: [],
-  keptCharts: [],
-  tableCells: [],
-  noCitation: [],
-  ownNotes: [],
-  supportedAt: [],
-  notYetCited: [],
-  citable: [],
-  ownViews: [],
-  checkable: 0,
-  supported: 0,
-  checkedAt: null,
-  lastCheckedAt: null,
-  unexamined: [],
-  unchecked: [],
-  skipped: 0,
-});
-
 /** Adds a sentence to the health: what its check found and where it counts. */
 export function countSentence(
   health: NoteHealth,
@@ -227,7 +201,7 @@ export function countSentence(
   }
   if (state.kind === "to-check") {
     health.checkable++;
-    lookFor(true);
+    const looked = lookFor(true);
     health.toCheck.push(from);
     if (heading && onlyNamesASlide(state, text)) health.titles = [...(health.titles ?? []), from];
     const cantSettle =
@@ -240,6 +214,7 @@ export function countSentence(
         health.notRecalculated.push(from);
     } else if (state.why === "recheck") {
       health.recheck.push(from);
+      if (claim) countOutOfDate(health, from, claim, looked);
       if (claim && RAN.has(claim.check.state)) recordCheckedTime(claim.check.checkedAt, false);
       // An edit marks a check that ran and would still hold with its own words; one that never
       // ran, or whose Document changed since, stays Not checked in the headline (#2313).
@@ -392,6 +367,8 @@ export function checkRows(health: NoteHealth): { row: CheckRow; places: readonly
 export function checkRowOf(sentence: CountedSentence): CheckRow | null {
   const health = emptyHealth();
   countSentence(health, sentence);
+  // One out of date is told as not checked, whatever its result was: nothing of it is passed on.
+  if (health.outdatedLook) health.lookClaims = [];
   // `ownNotes` lists a supported sentence a second time, under `supported`.
   return checkRows(health).find(({ row }) => row !== "ownNotes")?.row ?? null;
 }

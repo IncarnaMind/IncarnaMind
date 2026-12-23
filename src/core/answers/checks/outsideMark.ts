@@ -16,6 +16,7 @@ export interface OutsidePendingMarkInput {
   agent: string;
   modelId?: string | null;
   text: string;
+  raised: string | undefined;
   scope: ClaimCheckScope;
   checkedAt: string;
   judgedWith?: JudgedWith;
@@ -36,6 +37,7 @@ export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAt
     modelId: cleanModel,
     agent: input.agent,
     text: input.text,
+    raised: input.raised,
     scope: input.scope,
     checkedAt: input.checkedAt,
     outside: true,

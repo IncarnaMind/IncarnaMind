@@ -52,13 +52,15 @@ import {
   inlineRange,
   nodePiece,
   projectInlineText,
+  sentenceIn,
+  sliceInlineText,
   wholeInlineRange,
 } from "../../../shared/inlineText";
 import { ySyncOf } from "../../../shared/markKeys";
 import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
 import { sentenceSpansWith } from "../../../shared/sentenceCuts";
-import { numbersItsLine } from "../../../shared/sentences";
+import { numbersItsLine, wordsAt } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
@@ -66,6 +68,7 @@ import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCh
 import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
 import { readPlaces, type Skip } from "./paragraphPlaces";
 import { resultsOn } from "./placedResults";
+import { raisedReader, saidOf, wordsNow } from "./saidWords";
 import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
 
 /** The room a sentence's check mark takes at the end of its sentence when the Mind's margin folds. */
@@ -106,6 +109,7 @@ export const ClaimCheck = Mark.create({
 
 function computeClaimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
   const raw = readPlaces(block, pos, skip);
+  const read = raisedReader(block, pos);
   const pieces: InlineTextPiece[] = [];
   let at = 0;
   const addText = (to: number) => {
@@ -113,8 +117,9 @@ function computeClaimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
       do next++;
       while (next < to && raw.starts[next] === raw.ends[next - 1]);
       const [from, end] = [raw.starts[at], raw.ends[next - 1]];
-      if (from !== undefined && end !== undefined)
-        pieces.push({ kind: "text", text: raw.text.slice(at, next), from, to: end });
+      if (from === undefined || end === undefined) continue;
+      const text = raw.text.slice(at, next);
+      pieces.push({ kind: "text", text, ...(read && { said: read(text, from) }), from, to: end });
     }
   };
   for (const each of raw.inline) {
@@ -135,9 +140,9 @@ function computeClaimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
     const to = citations
       .filter((cite) => cite.from >= end && cite.to <= next)
       .reduce((last, cite) => Math.max(last, cite.to), end);
-    return [
-      { start: span.from, end: span.to, from, to, text: projection.text.slice(span.from, span.to) },
-    ];
+    const text = wordsAt(projection.text, span);
+    const said = read && { said: wordsAt(projection.said, span) };
+    return [{ start: span.from, end: span.to, from, to, text, ...said }];
   });
   const inline = raw.inline.map((each) => {
     const at = projection.rawStarts.findIndex((start) => start !== null && start >= each.at);
@@ -175,9 +180,11 @@ export function placeInSentence(
   if (!$start.parent.inlineContent) return null;
   const places = claimPlaces($start.parent, $start.start() - 1);
   const at = places.starts.indexOf(claim.sentence.from);
-  if (at < 0 || places.text.slice(at, at + claim.sentence.text.length) !== claim.sentence.text)
-    return null;
-  return wholeInlineRange(places, at + from, at + to);
+  const whole = places.sentences.find((each) => each.start === at && each.to === claim.sentence.to);
+  const read = whole
+    ? sentenceIn(places, whole.start, whole.end)
+    : sliceInlineText(places, at, at + claim.sentence.text.length);
+  return read?.text === claim.sentence.text ? wholeInlineRange(read, from, to) : null;
 }
 
 /** A check where it is in the editor now. */
@@ -188,7 +195,7 @@ export interface ClaimSpan {
   from: number;
   to: number;
   /** The whole sentences the marked text is in, as they read now. */
-  sentence: { from: number; to: number; text: string };
+  sentence: { from: number; to: number; text: string; said?: string };
   /** A paragraph's sentences: its Block and where they are in its text, as the core places figures. */
   place?: { blockId: string; from: number; to: number };
   /** Where the footnote's marker is that the sentence is the text of: all the Note draws of it. */
@@ -346,7 +353,9 @@ function ownChecksOf(block: ProseMirrorNode): readonly BlockCheck[] {
           sentence: {
             from: sentenceFrom,
             to: sentenceTo,
-            text: text.slice(start, end),
+            ...(touched.length === 1 && touched[0]
+              ? { text: touched[0].text, ...(touched[0].said && { said: touched[0].said }) }
+              : { text: text.slice(start, end), said: places.said.slice(start, end) }),
           },
           ...(typeof blockId === "string" &&
             typeof placeFrom === "number" &&
@@ -690,7 +699,7 @@ function shownClaim(
 ): Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown {
   let shown = shownNow(span.check, {
     ...context,
-    text: span.sentence.text,
+    ...wordsNow(span.sentence),
     citations,
     ...note(span, onRead),
   });
@@ -699,6 +708,7 @@ function shownClaim(
       ? shownNow(span.check, {
           ...context,
           text: span.check.text,
+          raised: span.check.raised,
           citations,
           ...note(span, onRead),
         })
@@ -753,7 +763,7 @@ function readingOf(
   if (
     before &&
     !before.readNote &&
-    before.text === span.sentence.text &&
+    before.text === saidOf(span) &&
     heldSame &&
     readsAlike(span.check, before.context, context)
   )
@@ -777,7 +787,7 @@ function readingOf(
   ) {
     shown = prevShown;
   }
-  const reading: Reading = { text: span.sentence.text, held, context, readNote, shown };
+  const reading: Reading = { text: saidOf(span), held, context, readNote, shown };
   readings.set(span.check, reading);
   return reading;
 }
@@ -1240,7 +1250,7 @@ export const readsTheSame = (a: ShownClaim | null, b: ShownClaim | null): boolea
     a.shown === b.shown &&
     a.citations === b.citations &&
     a.holdsWithItsText === b.holdsWithItsText &&
-    a.sentence.text === b.sentence.text);
+    saidOf(a) === saidOf(b));
 
 /** The table row a position is in, as the Note's check reads a row's figures together; null outside a table. */
 function rowAround(doc: ProseMirrorNode, at: number): { from: number; to: number } | null {
@@ -1281,7 +1291,7 @@ export function figureShownIn(
       continue;
     const now = {
       ...context,
-      text: span.sentence.text,
+      ...wordsNow(span.sentence),
       citations: span.kind === "chart" ? [] : citationsWithin(state.doc, span.sentence),
     };
     const child = span.check.figures?.find((figure) => figure.id === id);

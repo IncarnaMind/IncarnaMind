@@ -354,6 +354,38 @@ describe("file check counts at start and end (#4374)", () => {
     };
   }
 
+  // protects=Try again asks what the press that failed asked, not everything (#5027); fails_when=it asks every sentence after Check again on the added file's line, or after a plain press
+  test.each([
+    { pressed: { added: true }, tries: { added: true }, verdicts: 6 },
+    { pressed: {}, tries: {}, verdicts: 6 },
+    { pressed: { again: true }, tries: { again: true }, verdicts: 6 },
+    { pressed: { again: true }, tries: {}, verdicts: 4 },
+  ])("Try again after $pressed with $verdicts of 6 judged asks $tries", async (each) => {
+    const doc = docxDocument("doc-again", "hash-again");
+    const targetId = "file:again";
+    const verdicts = Array.from({ length: each.verdicts }, () => "supported" as const);
+    readCheckDocImpl = async () =>
+      makeCheckDoc(doc.id, doc.contentHash, targetId, verdicts, each.verdicts === 6);
+    const asked: { again?: boolean; added?: boolean }[] = [];
+    checkItemImpl = async ({ item: _item, ...more }) => {
+      asked.push(more);
+      const error = { kind: "other", message: "Broke." } as never;
+      return { kind: "app", targetId, result: { kind: "failed", error } };
+    };
+    const ui = await mountButton("en", doc);
+    const { pressCheck } = await import("../../src/renderer/src/itemCheck");
+    await act(async () => {
+      await pressCheck({ kind: "file", documentId: doc.id }, undefined, undefined, each.pressed);
+    });
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    const again = document.querySelector<HTMLButtonElement>('[data-testid="file-check-try-again"]');
+    expect(again).not.toBeNull();
+    await act(() => again?.click());
+    await flushMicrotasks();
+    expect(asked).toEqual([each.pressed, each.tries]);
+  });
+
   for (const language of ["en", "zh-CN"] as const) {
     // protects=first own-AI file Check never flashes Check after press and shows final counts at once when reports arrive faster than READ_AGAIN_MS (#4374); fails_when=button flashes check state or opens card with mid-run/unchecked counts
     test(`first own-AI file Check shows final counts at once without Check flash (${language})`, async () => {

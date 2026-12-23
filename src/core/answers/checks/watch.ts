@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { writeContradictionWatch } from "../../../shared/contradictionWatch";
 import { mindModelOf } from "../../../shared/mindModel";
+import { askedWith } from "../../../shared/raisedWords";
 import { comparableSentence, isClaim } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
 import type { Logger } from "../../adapters";
@@ -49,8 +50,9 @@ import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { currentTask } from "../../runs/current";
-import { checkingMark } from "./checkingMark";
+import { askedOf, checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
+import { sentencesToWatch } from "./mailThread";
 import {
   type CheckOutcome,
   type CheckRuns,
@@ -65,7 +67,6 @@ import { claimsAtOnce } from "./runChecks";
 import {
   checkText,
   everySentence,
-  keptAsView,
   markedSentences,
   markSentence,
   recordReadingOf,
@@ -113,7 +114,7 @@ export interface WatchOptions extends CheckRuns {
   ): EvidenceScope;
   searchableCount(documentIds: readonly string[] | null): number;
   /** Settles once `evidenceScope` can tell every copy of a cited Document by its text, or `stop` aborts (#2216). */
-  evidenceReady(stop: AbortSignal, mindId: string): Promise<void>;
+  evidenceReady(stop: AbortSignal, mindId: string, allDocuments: boolean): Promise<void>;
   /** Every live Document's current version, for telling a new one when it arrives. */
   documentVersions(): ReadonlyMap<string, string>;
   /** The Documents usable while their scanned pages are still read (#3289). */
@@ -256,13 +257,9 @@ export function createContradictionWatch(options: WatchOptions) {
     const folderId = options.mindFolder(mindId);
     const title = options.mindTitle?.(mindId) ?? "";
     const read = content.read(mindId, (blocks) => {
-      const marks = stretches ? [] : markedSentences(blocks);
       const found = stretches
         ? selectedSentences(blocks, stretches)
-        : {
-            ok: true as const,
-            sentences: everySentence(blocks).filter((each) => !keptAsView(marks, each)),
-          };
+        : { ok: true as const, sentences: sentencesToWatch(blocks) };
       if (!found.ok) return found;
       const framing = framingReader(title);
       const cited = found.sentences.filter(
@@ -293,7 +290,7 @@ export function createContradictionWatch(options: WatchOptions) {
           context: sentence.context,
           scope,
           ...checkedFigures(sentence),
-          ...(sentence.projection && { said: sentence.projection.text }),
+          ...(sentence.projection && { said: sentence.projection.said }),
           framing: read.framings.get(sentence),
         },
       ];
@@ -319,12 +316,13 @@ export function createContradictionWatch(options: WatchOptions) {
     since: number,
   ) {
     const asked = askedAt(claim);
+    const asWords = askedWith(claim.text, claim.said);
     const key = JSON.stringify([mindId, claim.blockId, claim.text]);
     if ((landed.get(key) ?? -1) > (asked ?? since)) return false;
     const at = options.now().toISOString();
     const kept = content.edit(mindId, (blocks) => {
       const sentence = everySentence(blocks).find(
-        (each) => each.blockId === claim.blockId && each.text === claim.text,
+        (each) => each.blockId === claim.blockId && askedOf(asWords, each),
       );
       if (!sentence) return false;
       if (result.verdict === "not-checked") {
@@ -351,7 +349,7 @@ export function createContradictionWatch(options: WatchOptions) {
         action: ACTION,
         providerId: prepared.provider.id,
         modelId: prepared.modelId,
-        text: sentence.text,
+        ...asWords,
         scope: { folderId, widened: false },
         checkedAt: at,
         ...(claim.framing !== undefined && { judgedWith: { framing: claim.framing } }),
@@ -619,7 +617,7 @@ export function createContradictionWatch(options: WatchOptions) {
       const { requestId, mindId } = input;
       const tracked = options.track(requestId, mindId, "contradiction-watch");
       try {
-        await options.evidenceReady(tracked.signal, mindId);
+        await options.evidenceReady(tracked.signal, mindId, false);
         if (tracked.signal.aborted) return { kind: "cancelled" };
         const ready = plan(mindId);
         if (ready.kind !== "ready") return ready;
@@ -692,6 +690,7 @@ export function createContradictionWatch(options: WatchOptions) {
       if (before === undefined && document.status !== "ready") return;
       versions.set(document.id, document.contentHash);
       if (before === document.contentHash) return;
+      if (before !== undefined && document.readAlike?.includes(before)) return;
       // An added Document changed nothing, so the run names none.
       const documentName = before === undefined ? null : document.name;
       const folders = new Set(

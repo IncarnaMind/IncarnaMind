@@ -23,6 +23,7 @@ import { isRecord } from "../core/errors";
 import type { NodeJSON } from "./blockJson";
 import { parseLocation } from "./locations";
 import { readProposalAttribute, targetHash } from "./proposals";
+import { type Quoted, quotedReadsOtherwise } from "./readAlike";
 import { comparableSentence } from "./sentences";
 
 export type { SignOffTarget };
@@ -498,13 +499,12 @@ export const figureSignOffSources = (
 export function signOffShown(
   record: SignOffRecord,
   basisNow: string | readonly string[],
-  sources: readonly { documentId?: string | null; contentHash?: string | null }[],
+  sources: readonly Quoted[],
   versions: ReadonlyMap<string, string> | null,
 ): SignOffShown {
-  const newer = sources.some(({ documentId, contentHash }) => {
-    const now = typeof documentId === "string" ? versions?.get(documentId) : undefined;
-    if (!documentId || now === undefined) return false;
-    return now !== (record.versions?.[documentId] ?? contentHash);
+  const newer = sources.some((source) => {
+    const read = record.versions?.[source.documentId ?? ""] ?? source.contentHash ?? "";
+    return quotedReadsOtherwise(versions, { ...source, contentHash: read });
   });
   return [basisNow].flat().includes(record.contentHash) && !newer
     ? { state: "checked", record }
@@ -516,7 +516,7 @@ export function citationMarksNow(
   records: readonly SignOffRecord[],
   id: string,
   sentences: readonly string[],
-  cited: { documentId: string | null; contentHash: string | null; quote: string | null },
+  cited: Parameters<typeof citationSignOffBasis>[1] & Quoted,
   versions: ReadonlyMap<string, string> | null,
   personId: string | null,
 ): SignOffNow[] {

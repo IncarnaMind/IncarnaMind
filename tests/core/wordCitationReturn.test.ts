@@ -885,7 +885,8 @@ describe("Word export Citation round-trip (#109)", () => {
     const bytes = Buffer.from((await exportDocx(core, mind.id)).data);
     const [footnote] = Object.values(footnotesOf(part(unzip(bytes), "word/footnotes.xml")));
     expect(footnote).toContain("Survey");
-    expect(footnote).toContain("Vault");
+    expect(footnote).toContain("Kept inside Its Folder");
+    expect(footnote).not.toContain("Vault");
     const again = await reopened(bytes, null);
     expect(collectNodes(again.client, CITATION_NODE)).toHaveLength(0);
     expect(collectNodes(again.client, FOOTNOTE_NODE).map((n) => plainText(n.content))).toEqual([

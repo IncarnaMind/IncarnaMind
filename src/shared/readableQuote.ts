@@ -2,12 +2,14 @@
  * A quote as a person reads it (#905). The Citation check matches a quote against a PDF's text
  * with its line breaks and the hyphens that split words at them; a card shows the words: a
  * hyphen that split a word at a line end is gone ("em-\nploy" reads "employ"), a quote that stops
- * at one runs to the end of the word, and a real hyphen stays. Shown only; matching is unchanged.
+ * at one runs to the end of the word, and a real hyphen stays. A browser's PDF that says ⽐ for 比
+ * reads 比 (#5023). Shown only; matching is unchanged.
  */
+import { LIST_NUMBER_END } from "./listNumbers";
 import { type Inline, parseInlineMarkdown } from "./markdownParse";
 import { vaultShownSlice } from "./obsidianQuote";
 import type { TextRange } from "./quoteMatch";
-import { isCjk } from "./text";
+import { foldRadicals, isCjk } from "./text";
 import type { UnitTable } from "./units";
 
 const SOFT_HYPHEN = "\u00ad";
@@ -113,10 +115,10 @@ function read(raw: string, evidence: string, lines: QuoteLines = "join"): string
   });
   // Chinese and Japanese put no space between words, so a line break between them leaves none;
   // a space the writer typed (before a Latin word or a figure) stays.
-  return joined
+  return foldRadicals(joined)
     .replace(WHITESPACE_RUN, (run, offset: number) => {
       if (run.includes(ROW_END)) return "\n";
-      if (!run.includes("\n")) return " ";
+      if (!run.includes("\n")) return run === LIST_NUMBER_END ? run : " ";
       if (lines === "keep") return run.replace(/[^\S\n]+/gu, "");
       const before = joined.charAt(offset - 1);
       const after = joined.charAt(offset + run.length);

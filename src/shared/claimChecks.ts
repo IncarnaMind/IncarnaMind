@@ -52,18 +52,16 @@ import {
 } from "./claimParts";
 import { aggregateFigureStates, figureProblem, readFigureFinding } from "./figureChecks";
 import type { MessageKey } from "./i18n";
-import {
-  GRANT_LIBRARY_FACTS,
-  isLibraryDocumentId,
-  LIBRARY_FACTS,
-  readLibraryVersion,
-} from "./libraryFacts";
+import { GRANT_LIBRARY_FACTS, isLibraryDocumentId, LIBRARY_FACTS } from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { missesOfItsOwn } from "./ownMisses";
+import { comparableWords, readRaisedWords, sameWords } from "./raisedWords";
+import { quotedReadsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
-import { comparableCheckSentence, comparableSentence, hasWords, isClaim } from "./sentences";
+import { comparableSentence, hasWords, isClaim } from "./sentences";
+import { staleVersions } from "./staleVersions";
 
 /**
  * The most sentences with Citations one write of the assistant's had checked before its reply
@@ -293,6 +291,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     modelId: text(value.modelId),
     ...(agent !== null && { agent }),
     text: text(value.text) ?? "",
+    ...readRaisedWords(value),
     evidence: isRecord(value.evidence) ? (value.evidence as unknown as CitationAttributes) : null,
     ...(state === "contradicted" && correction && { correction }),
     ...(change && { change }),
@@ -492,6 +491,8 @@ export interface ClaimCheckNow {
   figureContexts?: ReadonlyMap<string, string> | null;
   /** The sentence as it reads now: all of the sentences its marked text is in. */
   text: string;
+  /** `text` with its raised and lowered digits as such, where it has any (`raisedWords`, #5040). */
+  raised?: string | undefined;
   /**
    * The sentence's Citations as the Note holds them now: a ✓ resting on a Passage the check found
    * shows only once that Passage is one of them (`asCitedNow`, #3019). Every reading of a sentence
@@ -581,6 +582,11 @@ function saysUnsupported(check: ClaimCheckBasis): boolean {
     (check.parts ?? []).some((part) => part.verdict === "unsupported")
   );
 }
+
+const isBacked = (state: string | null) => state === "supported" || state === "contradicted";
+
+const quotesAllItSays = (check: ClaimCheckBasis): boolean =>
+  isBacked(check.state) && !saysUnsupported(check) && !readWholeFolder(check);
 
 /** Whether a sentence's `Id.` or `supra` refers back through other cites now than when it was checked. */
 function referentsMoved(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">): boolean {
@@ -753,69 +759,25 @@ export function restsOn(check: ClaimCheckAttributes): (CitationAttributes | Cita
   ].filter((each): each is CitationAttributes | Citation => each !== null);
 }
 
-/**
- * Why a result read at `versions` needs checking again with the Documents as they are now; null
- * when none it depends on changed. `relied`: what it rests on, which it can't do without.
- */
-function staleVersions(
-  versions: ClaimCheckBasis["versions"],
-  relied: () => readonly { documentId: string | null }[],
-  now: Pick<ClaimCheckNow, "versions" | "reach">,
-  fromAnswer: boolean,
-  grantLibrary = false,
-): RecheckReason | null {
-  if (!now.versions) return null;
-  const restsOnIds = new Set(relied().map((each) => each.documentId));
-  const useGrantLibrary =
-    now.reach != null &&
-    grantLibrary &&
-    versions.some((version) => version.documentId === GRANT_LIBRARY_FACTS);
-  for (const version of versions) {
-    if (version.documentId === GRANT_LIBRARY_FACTS) {
-      if (useGrantLibrary) {
-        const current = now.versions.get(LIBRARY_FACTS);
-        if (current !== undefined && current !== version.contentHash) return "library";
-      }
-      continue;
-    }
-    // The Library's own lists a check counted (#2525) are no Document: they are compared once
-    // their version now is known.
-    if (version.documentId === LIBRARY_FACTS) {
-      if (useGrantLibrary) continue;
-      const current = now.versions.get(LIBRARY_FACTS);
-      if (current !== undefined && current !== version.contentHash) return "library";
-      continue;
-    }
-    // A fact of the Library as an earlier check kept it can't be compared now.
-    if (readLibraryVersion(version.documentId)) return "library";
-    const current = now.versions.get(version.documentId);
-    // A Document only read, gone, takes nothing from the result: an example's, swapped for the interface language, among them (#962).
-    // A carried check relied on every Citation its Answer judged, not only the one that decided.
-    if (current === undefined && (restsOnIds.has(version.documentId) || fromAnswer))
-      return "document-removed";
-    if (current !== undefined && current !== version.contentHash) return "new-version";
-  }
-  return null;
-}
-
 /** How a check shows, given the sentence, the Documents and the Mind's Folder and scope as they are now. */
 function basisShown(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">): ClaimCheckShown {
   if (check.state === "checking") return { state: "checking" };
-  if (
-    check.parts !== undefined
-      ? now.text !== check.text
-      : comparableCheckSentence(now.text) !== comparableCheckSentence(check.text)
-  ) {
-    return { state: "needs-recheck", why: "edited" };
-  }
+  const asked = check.parts !== undefined ? sameWords(now, check) : comparableWords(now, check);
+  if (!asked) return { state: "needs-recheck", why: "edited" };
   if (referentsMoved(check, now)) return { state: "needs-recheck", why: "referent" };
   if (check.kept) return { state: "kept" };
   const stale = staleVersions(
     check.versions,
     () => [...restsOn(check), ...(check.readDocuments ?? [])],
     now,
-    check.fromAnswer !== undefined,
-    check.outside === true && check.state === "not-checked" && check.reason === "library-unsettled",
+    {
+      quoted: quotesAllItSays(check),
+      fromAnswer: check.fromAnswer !== undefined,
+      grantLibrary:
+        check.outside === true &&
+        check.state === "not-checked" &&
+        check.reason === "library-unsettled",
+    },
   );
   if (stale) return { state: "needs-recheck", why: stale };
   // A landed result searched the Folder it was in: filed elsewhere with Documents never read, a
@@ -1105,10 +1067,7 @@ function shownNow(check: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckSh
   if (!check.figures?.length || check.kept) {
     return basisShown(asCitedNow(withPageConfirmed(check), now.citations ?? [], now.text), now);
   }
-  if (
-    comparableCheckSentence(now.text) === comparableCheckSentence(check.text) &&
-    referentsMoved(check, now)
-  ) {
+  if (comparableWords(now, check) && referentsMoved(check, now)) {
     return { state: "needs-recheck", why: "referent" };
   }
   // Its figures each have their own check, and its remainder holds only its facts: an opinion
@@ -1146,7 +1105,11 @@ function opinionShown(
     part.versions,
     () => [...partCitations(part), ...(part.readDocuments ?? [])],
     now,
-    false,
+    {
+      quoted: isBacked(verdict) && !part.readDocuments?.length,
+      fromAnswer: false,
+      grantLibrary: false,
+    },
   );
   if (stale) return { state: "needs-recheck", why: stale };
   if (verdict === "not-checked") return { state: "not-checked", reason: part.reason ?? "failed" };
@@ -1195,7 +1158,7 @@ export function analysisFigureShown(
     const current = figure.versions?.get(citation.documentId);
     if (figure.versions && current === undefined)
       return { state: "needs-recheck", why: "document-removed" };
-    if (current !== undefined && citation.contentHash !== null && current !== citation.contentHash)
+    if (quotedReadsOtherwise(figure.versions, citation))
       return { state: "needs-recheck", why: "new-version" };
   }
   if (shown.state === "needs-recheck" || shown.state === "checking") return shown;
@@ -1262,28 +1225,6 @@ export function figureCheckShown(
     ? { state: "unsupported" }
     : shown;
 }
-
-/**
- * Whether Documents added to its scope since could change a check (#993): one
- * found unsupported or not checked. A supported or contradicted one already
- * has its evidence, as have one whose ✓ waits on the Passage it found becoming
- * a Citation and one beside the assistant's own conclusion (#3019), unless an
- * absence read whole backs it, which a new Document can still disprove;
- * contradiction watch makes its own checks again, and a whole read covered
- * only the User's pick.
- */
-export const addedCouldChange = (check: ClaimCheckAttributes, shown: ClaimCheckShown): boolean =>
-  check.action !== "contradiction-watch" &&
-  check.action !== "check-against-document" &&
-  check.checkedAt !== "" &&
-  (shown.state === "unsupported" ||
-    (shown.state === "not-checked" &&
-      shown.reason !== "found-elsewhere" &&
-      shown.reason !== "assistant-conclusion" &&
-      shown.reason !== "library-unsettled") ||
-    ((shown.state === "supported" ||
-      (shown.state === "not-checked" && shown.reason === "assistant-conclusion")) &&
-      (check.readDocuments?.length ?? 0) > 0));
 
 /**
  * A sentence as every surface counts it (#1909): a claim no check covers now

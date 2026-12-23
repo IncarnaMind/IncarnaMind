@@ -600,7 +600,7 @@ describe("a check run on the User's own Claude Code", () => {
     const [start, whole] = bare("report_check", "b1");
     useClaude({ run: `${session([init(), start, whole])}; setInterval(() => undefined, 1000);` });
     await expect(
-      createOwnAi({ stallMs: 500, runMs: 8_000 }).run({
+      createOwnAi({ stallMs: 500 }).run({
         client: "claude-code",
         server: SERVER,
         tools: TOOLS,
@@ -609,6 +609,27 @@ describe("a check run on the User's own Claude Code", () => {
         signal: new AbortController().signal,
       }),
     ).resolves.toEqual({ kind: "failed", reason: "stalled" });
+  });
+
+  // protects=a check's run still at work goes on past the limit of a conversation's request: the check's own clock ends it, once none of its runs finds anything new (#4232); fails_when=a run of a long check is cut off fifteen minutes after it began, however well it goes
+  it("leaves a check's run to the check's own clock", async () => {
+    useClaude({
+      run: session(
+        [init()],
+        false,
+        `setTimeout(() => console.log(${JSON.stringify(JSON.stringify(done))}), 1_500);`,
+      ),
+    });
+    await expect(
+      createOwnAi({ runMs: 500 }).run({
+        client: "claude-code",
+        server: SERVER,
+        tools: TOOLS,
+        instructions: INSTRUCTIONS,
+        prompt: "Check my note “Tides” in IncarnaMind (mindId: m1).",
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({ kind: "finished", reply: "Checked." });
   });
 
   // protects=every stop for a tool a sealed run may not have or call writes the tool's or server's name, never a call's input, into the run's own record and the log, so one stop is enough to know what it was (#4348); fails_when=a stop says only that it was a tool of its own

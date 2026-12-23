@@ -60,8 +60,8 @@ export function setupExports(ctx: Stage12) {
     language: () => settings.get().language,
     scopeItemName,
     citationStyle: (mindId) => {
-      const { style, textLanguage } = mindStyleAndText(mindId, notes);
-      return { style: citationStyles.resolve(style.style, textLanguage), textLanguage };
+      const { style, ...text } = mindStyleAndText(mindId, notes);
+      return { style: citationStyles.resolve(style.style, text.textLanguage), ...text };
     },
     font: (mindId) => exportedFamily(notes.readSettings(mindId, mindStyleOf).font),
     lineSpacing: (mindId) => {
@@ -97,6 +97,7 @@ export function setupExports(ctx: Stage12) {
     ...(adapters.pictures && { pictures: adapters.pictures }),
     wordPackage: (mindId) => notes.wordPackage?.(mindId) ?? late.wordImports.packageOf(mindId),
     author: () => settings.get().author,
+    userName: () => settings.get().user.authorName,
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
     hasWall: (mindId) => hasWallOutside(mindId),
@@ -145,6 +146,7 @@ export function setupExports(ctx: Stage12) {
     scopeItemName,
     localMode: () => embedding.localOnly(),
     language: () => settings.get().language,
+    userName: () => settings.get().user.authorName,
     printer: adapters.printer ?? null,
     paper: systemPaper,
     now,

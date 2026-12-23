@@ -9,6 +9,7 @@ export const messages = {
   "undo.openAdded": "Open {name}",
   "undo.showAdded": "Show added files",
   "undo.documentsAdded": "Added {count} Documents",
+  "undo.addedUnread": "{count} couldn’t be read",
   "undo.documentsRemoved": "Removed {count} Documents",
   "undo.editedComment": "Edited a comment",
   "undo.examplesRemoved": "Removed the examples",

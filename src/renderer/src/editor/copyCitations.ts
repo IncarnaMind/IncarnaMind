@@ -56,6 +56,7 @@ import {
   type InternalCopyRecord,
   setLastInternalCopy,
 } from "./lastInternalCopy";
+import { withListText } from "./listText";
 import { NOTE_HTML_TYPE } from "./noteClipboard";
 import { titlePaste } from "./titleLine";
 import { wordFootnoteHtml } from "./wordFootnoteMarks";
@@ -63,8 +64,13 @@ import { wordFootnoteHtml } from "./wordFootnoteMarks";
 export { clearLastInternalCopy, INTERNAL_COPY_MARK_ATTRIBUTE };
 
 export function sourceContext(): SourceContext {
-  const { documents, keptCitationTexts } = useAppStore.getState();
-  return { language: languageNow(), documents, kept: keptCitationTexts };
+  const { documents, keptCitationTexts, settings } = useAppStore.getState();
+  return {
+    language: languageNow(),
+    documents,
+    kept: keptCitationTexts,
+    sentBy: { userName: settings?.user.authorName ?? null },
+  };
 }
 
 export const FIGURE_RUNS_ATTRIBUTE = "data-incarnamind-figure-runs";
@@ -272,7 +278,6 @@ function sanitizeContext(
   gate: ReturnType<typeof rendererWallGate>;
   libraryLoaded: boolean;
   documents: ReturnType<typeof useAppStore.getState>["documents"];
-  walledFolderNames: ReadonlySet<string>;
   walledFolderIds: ReadonlySet<string>;
   language: ReturnType<typeof languageNow>;
   figureRuns: CopyCitationsOptions["figureRuns"];
@@ -285,7 +290,6 @@ function sanitizeContext(
   const folderId = options.folderId?.() ?? null;
   const gate = rendererWallGate(library, state.documents, folderId);
   const walledGroups = (library?.groups ?? []).filter((group) => group.keepInside);
-  const walledFolderNames = new Set(walledGroups.map((group) => group.name));
   const walledFolderIds = new Set(walledGroups.map((group) => group.id));
   const { selection } = editorState;
   return {
@@ -293,7 +297,6 @@ function sanitizeContext(
     gate,
     libraryLoaded,
     documents: state.documents,
-    walledFolderNames,
     walledFolderIds,
     language: languageNow(),
     figureRuns: options.figureRuns,
@@ -571,7 +574,6 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                   fragment.eq(this.editor.state.doc.slice(sel.from, sel.to).content));
               const ctx = sanitizeContext(this.editor.state, this.options, matchesSel);
               const { gate, libraryLoaded } = ctx;
-              const walledFolderNames = libraryLoaded ? ctx.walledFolderNames : undefined;
               const working = sanitizeCopiedFragment(fragment, ctx);
               if (pendingCopy && !working.eq(fragment)) pendingCopy.modified = true;
 
@@ -639,13 +641,10 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                 marker.hidden = true;
                 out.appendChild(marker);
               }
-              if (
-                gateCopiedCitations(out, left, gate, ctx.language, walledFolderNames) &&
-                pendingCopy
-              ) {
+              if (gateCopiedCitations(out, left, gate, ctx.language) && pendingCopy) {
                 pendingCopy.modified = true;
               }
-              addFootnotes(out, left, sourceContext(), gate, walledFolderNames);
+              addFootnotes(out, left, sourceContext(), gate);
               return out;
             };
             return serializer;
@@ -658,13 +657,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             const ctx = sanitizeContext(view.state, this.options, matchesSel);
             const restricted = !ctx.libraryLoaded || !ctx.gate.seesAllDocuments;
             const content = restricted ? sanitizeCopiedFragment(slice.content, ctx) : slice.content;
-            const text = copiedText(
-              content,
-              view.state.schema,
-              sourceContext(),
-              ctx.gate,
-              ctx.libraryLoaded ? ctx.walledFolderNames : undefined,
-            );
+            const text = copiedText(content, view.state.schema, sourceContext(), ctx.gate);
             if (text !== "") {
               lastRestrictedPlain = restricted ? text : null;
               return text;
@@ -679,7 +672,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             const plain = getTextBetween(
               copied,
               { from, to },
-              { textSerializers: getTextSerializersFromSchema(schema) },
+              { textSerializers: withListText(copied, getTextSerializersFromSchema(schema)) },
             );
             lastRestrictedPlain = restricted ? plain : null;
             return plain;

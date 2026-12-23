@@ -130,7 +130,7 @@ test("two paragraphs pasted into a new Mind keep their formatting: the first isn
     .poll(() => linesOf(window))
     .toEqual(["P Spring tides come at new moon.", "P Neap tides come between."]);
 
-  // One line pasted over the empty title is the title: plain text, a line with its newline,
+  // One line pasted over the empty title that reads as one is the title: plain text, a line with its newline,
   // or a sentence copied from a web page, which has no paragraph around it.
   const pasteOverTitle = async (data: { html?: string; plain: string }) => {
     await newMind(window, { title: true });
@@ -152,5 +152,8 @@ test("two paragraphs pasted into a new Mind keep their formatting: the first isn
     plain: "Spring tides at new moon",
   });
   await expect.poll(() => linesOf(window)).toEqual(["H1 Spring tides at new moon"]);
+  // One that ends as a sentence is text to check.
+  await pasteOverTitle({ plain: "Spring tides come at new moon." });
+  await expect.poll(() => linesOf(window)).toEqual(["P Spring tides come at new moon."]);
   await app.close();
 });

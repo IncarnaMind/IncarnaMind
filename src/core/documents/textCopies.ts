@@ -19,6 +19,7 @@
  * the checked text, then decides each by the exact share, from both stored texts.
  */
 import type { Database } from "../storage";
+import { earliestReadAlike } from "./readAlike";
 import { heldShare, sampleBytes, sampleFrom, sampleOf, shinglesOf } from "./textShingles";
 
 /** #2216's measured pairs: copies hold 94.7% of the checked text and more, other Documents 84.7% and less. */
@@ -147,6 +148,7 @@ export function createTextCopies(db: Database, now: () => string) {
     version: TextVersion,
     units: readonly { text: string }[],
     precomputed?: Uint32Array,
+    digest: string | null = null,
   ): Fingerprint {
     answers.clear();
     const shingles = keep(version, precomputed ?? shinglesOf(units));
@@ -154,10 +156,11 @@ export function createTextCopies(db: Database, now: () => string) {
     const at = now();
     db.run(
       `INSERT INTO text_fingerprints (id, document_id, content_hash, shingles, sample,
-         created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+         read_digest, read_as, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (document_id, content_hash) WHERE deleted_at IS NULL
        DO UPDATE SET shingles = excluded.shingles, sample = excluded.sample,
+         read_digest = excluded.read_digest, read_as = COALESCE(read_as, excluded.read_as),
          updated_at = excluded.updated_at`,
       [
         crypto.randomUUID(),
@@ -165,6 +168,8 @@ export function createTextCopies(db: Database, now: () => string) {
         version.contentHash,
         BigInt(shingles.length),
         sampleBytes(sample),
+        digest,
+        digest === null ? null : earliestReadAlike(db, version, digest),
         at,
         at,
       ],

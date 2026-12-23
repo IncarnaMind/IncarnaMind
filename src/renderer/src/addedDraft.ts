@@ -8,6 +8,11 @@ export interface BroughtIn {
   linkedFolderId?(): string;
 }
 
+export const stillBeingRead = (documents: readonly Document[], ids: ReadonlySet<string>): boolean =>
+  documents.some(
+    ({ id, status }) => ids.has(id) && (status === "queued" || status === "extracting"),
+  );
+
 const DRAFT_KINDS = ["docx", "pptx", "xlsx"] as const;
 
 /** PDFs beside one workbook: as often the sources as what is to be checked (#4992). */
@@ -38,13 +43,19 @@ export function addedDraft(
   return drafts.length === 1 ? drafts[0] : undefined;
 }
 
-/** The files of an add the User picks the one to check from, when either of two kinds may be it. */
+const hasSeveralWordFiles = (added: readonly Document[]): boolean =>
+  added.filter((file) => file.kind === "docx").length > 1;
+
+/**
+ * The files of an add the User picks the one to check from: PDFs beside a workbook, or several Word
+ * files, whose sources are as often Word files too (#5023).
+ */
 export function addedToPick(
   documents: readonly Document[],
   ids: ReadonlySet<string>,
 ): readonly Document[] {
   const added = documents.filter((each) => ids.has(each.id));
-  return isPdfsAndWorkbook(added) ? added.filter(checksFile) : [];
+  return isPdfsAndWorkbook(added) || hasSeveralWordFiles(added) ? added.filter(checksFile) : [];
 }
 
 /**

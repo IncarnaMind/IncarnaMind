@@ -7,10 +7,12 @@ import {
   dialogActionsClass,
   dialogBodyClass,
   dialogClass,
+  dialogTextClass,
   dialogTitleClass,
   primaryButtonClass,
 } from "../ui";
 import { useModal } from "../useModal";
+import { appToGet, GetTheApp } from "./AppNotHere";
 import { type AgentChoice, ConnectAgentFields } from "./ConnectAgentFields";
 
 /**
@@ -35,6 +37,7 @@ export function ConnectAgentDialog({
   const t = useT();
   const dialog = useModal(client !== null, { focusDialog: true });
   const titleId = useId();
+  const getApp = client && appToGet(client);
   return (
     <dialog
       ref={dialog}
@@ -53,6 +56,11 @@ export function ConnectAgentDialog({
           <h2 id={titleId} className={dialogTitleClass}>
             {t("agents.connect.title", { agent: clientInSentence(client, t) })}
           </h2>
+          {getApp && (
+            <p data-testid="connect-agent-not-installed" className={dialogTextClass}>
+              {t("error.agent.notInstalled", { agent: clientInSentence(client, t) })}
+            </p>
+          )}
           <ConnectAgentFields
             client={client}
             problem={problem}
@@ -61,15 +69,25 @@ export function ConnectAgentDialog({
                 <button type="button" onClick={onClose} className={buttonClass}>
                   {t("agents.connect.cancel")}
                 </button>
-                <button
-                  type="button"
-                  data-testid="connect-agent-allow"
-                  disabled={disabled || busy}
-                  onClick={() => onAllow(choice)}
-                  className={primaryButtonClass}
-                >
-                  {t("agents.connect.allow")}
-                </button>
+                {getApp ? (
+                  <GetTheApp
+                    url={getApp}
+                    size="md"
+                    disabled={disabled || busy}
+                    testId="connect-agent-allow"
+                    onConnect={() => onAllow(choice)}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="connect-agent-allow"
+                    disabled={disabled || busy}
+                    onClick={() => onAllow(choice)}
+                    className={primaryButtonClass}
+                  >
+                    {t("agents.connect.allow")}
+                  </button>
+                )}
               </div>
             )}
           />

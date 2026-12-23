@@ -276,7 +276,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(view.card).toMatchObject({ kind: "partly-checked", sentences: 54 });
   });
 
-  // protects=one clock for the whole check: its runs side by side stop together when it runs out, the check fails as timed out, and the Note counts what is left; fails_when=each run keeps its own clock, the check reads stopped or Checked
+  // protects=one clock for the whole check: its runs side by side stop together when it runs out, the check fails for want of a new result, and the Note counts what is left; fails_when=each run keeps its own clock, the check reads stopped or Checked
   it("stops every run when the check's one clock runs out, and counts what is left", async () => {
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -292,7 +292,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
 
     await core.checkWithOwnAi(mindId);
     expect(await ended()).toEqual([
-      expect.objectContaining({ outcome: "failed", problem: "timeout" }),
+      expect.objectContaining({ outcome: "failed", problem: "no-new-results" }),
     ]);
     expect(run.runs).toHaveLength(2);
     const view = await noteCheckView(core, mindId);
@@ -322,12 +322,12 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
 
     await core.checkWithOwnAi(mindId);
     expect(await ended()).toEqual([
-      expect.objectContaining({ outcome: "failed", problem: "timeout" }),
+      expect.objectContaining({ outcome: "failed", problem: "no-new-results" }),
     ]);
     expect(told).toEqual(run.runs.map(() => translate("en", "agents.problem.checkTimedOut")));
   });
 
-  // protects=a check that judged every sentence before its one clock ran out is done, not timed out; fails_when=it reads "took longer than 15 minutes… Try again" with every sentence marked (#3955)
+  // protects=a check that judged every sentence before its one clock ran out is done, not timed out; fails_when=it reads "gave no new result for 15 minutes… Try again" with every sentence marked (#3955)
   it("lands a check that judged every sentence when its clock runs out", async () => {
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -580,44 +580,33 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
     expect(await marks()).toEqual(lines.map((line) => [line, "supported"]));
   });
 
-  // protects=a report refused because its sentence changed gives back only what its task still holds, once, so a sentence another run has drawn since stays with that run alone; fails_when=asking again after the refusal gives back sentences another run holds, and two runs judge one sentence
-  it("keeps each sentence with one run after a report refused as changed", async () => {
+  // protects=a sentence edited while a run judges it is drawn again by one run, and the results of the others in its report stay (#4138); fails_when=the report is refused whole, a sentence is judged twice, or two runs judge one sentence
+  it("asks an edited sentence alone again, and keeps each sentence with one run", async () => {
     const lines = LOG.slice(0, 20);
     const edited = "Station 1 logged 99 high tides in March.";
     let editing: (() => void) | null = null;
     const aDrew = gate();
     const bDrew = gate();
-    const aRefused = gate();
-    const bDrewMore = gate();
-    const aDrewAgain = gate();
-    let held: string[] = [];
-    let againDrawn: string[] = [];
+    const aReported = gate();
+    const drawn: string[] = [];
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
-      if (request === run.runs[0]) {
-        const { given } = await called(agent, "check_mind_yourself", { mindId });
-        aDrew.open();
+      const first = request === run.runs[0];
+      if (!first) await aDrew.shut;
+      let { given } = await called(agent, "check_mind_yourself", { mindId });
+      const drew = first ? aDrew : bDrew;
+      drew.open();
+      if (first) {
         await bDrew.shut;
         editing?.();
-        expect((await report(agent, mindId, given)).refused).toBe(true);
-        aRefused.open();
-        await bDrewMore.shut;
-        const again = (await called(agent, "check_mind_yourself", { mindId })).given;
-        againDrawn = (again.sentences ?? []).map((each) => each.text);
-        aDrewAgain.open();
-        let next = (await report(agent, mindId, again)).given;
-        while ((next.sentences ?? []).length > 0) next = (await report(agent, mindId, next)).given;
-        return { kind: "finished", reply: "" };
+      } else await aReported.shut;
+      while ((given.sentences ?? []).length > 0) {
+        drawn.push(...(given.sentences ?? []).map((each) => each.text));
+        const reported = await report(agent, mindId, given);
+        expect(reported.refused).toBe(false);
+        given = reported.given;
+        if (first) aReported.open();
       }
-      await aDrew.shut;
-      const { given } = await called(agent, "check_mind_yourself", { mindId });
-      bDrew.open();
-      await aRefused.shut;
-      let next = (await report(agent, mindId, given)).given;
-      held = (next.sentences ?? []).map((each) => each.text);
-      bDrewMore.open();
-      await aDrewAgain.shut;
-      while ((next.sentences ?? []).length > 0) next = (await report(agent, mindId, next)).given;
       return { kind: "finished", reply: "" };
     });
     const { core, client, mindId, ended, marks } = await written(run.adapter, lines);
@@ -629,9 +618,7 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
 
     await core.checkWithOwnAi(mindId);
     expect((await ended())[0]?.outcome).toBe("landed");
-    expect(held).toContain(edited);
-    expect(againDrawn.length).toBeGreaterThan(0);
-    expect(againDrawn.filter((text) => held.includes(text))).toEqual([]);
+    expect([...drawn].sort()).toEqual([...lines, edited].sort());
     expect(await marks()).toEqual([
       [edited, "unsupported"],
       ...lines.slice(1).map((line) => [line, "supported"]),
@@ -649,7 +636,11 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
     const lines = log.slice(0, 15);
     const drawn = { drawn: [] as string[][], bytes: [] as number[] };
     const run = runner(judging(drawn));
-    const { core, mindId, ended, marks } = await written(run.adapter, lines, { log, cited: true });
+    const { core, mindId, ended, marks } = await written(run.adapter, lines, {
+      log,
+      cited: true,
+      program: "codex",
+    });
 
     await core.checkWithOwnAi(mindId);
     expect((await ended())[0]?.outcome).toBe("landed");
@@ -674,6 +665,7 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
     const { core, mindId, ended } = await written(run.adapter, [long], {
       cited: true,
       quoting: () => COPY_OF_FIRST,
+      program: "codex",
     });
 
     await core.checkWithOwnAi(mindId);

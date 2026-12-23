@@ -52,6 +52,8 @@ export const messages = {
   "agents.ownCheck.problem.newer-version.item":
     "较新版本的 IncarnaMind 修改过这份内容。更新后即可编辑。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
+  "agents.ownCheck.problem.no-new-results":
+    "{agent} 已有 15 分钟没有给出新结果，核对已停止。再试一次。",
   "agents.ownCheck.problem.no-marks":
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",
   "agents.ownCheck.problem.no-marks.item":

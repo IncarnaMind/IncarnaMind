@@ -34,7 +34,7 @@ export function readMind(client: Pick<MindClient, "blocks">): ProseMirrorNode {
 }
 
 /** Writes a whole Mind, as JSON, into its Yjs document the way the editor's binding does. */
-export function writeMind(client: MindClient, blocks: JSONContent[]): void {
+export function writeMind(client: Pick<MindClient, "doc" | "blocks">, blocks: JSONContent[]): void {
   const doc = mindSchema.nodeFromJSON({ type: "doc", content: blocks });
   client.doc.transact(() =>
     updateYFragment(client.doc, client.blocks, doc, { mapping: new Map(), isOMark: new Map() }),

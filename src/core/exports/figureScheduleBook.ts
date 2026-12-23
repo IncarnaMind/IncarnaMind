@@ -19,14 +19,11 @@ import {
   workbookFormulaText,
 } from "../../shared/figureSchedule";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
+import { sentWords } from "../../shared/sentWords";
 import type { Citation, FigureSchedule, FigureScheduleModel, FigureScheduleRow } from "../api";
+import { gateFigureScheduleRow, type RecordFigureRow } from "../checkRecord/figureScheduleWall";
 import { personCheck } from "../checkRecord/labels";
-import {
-  gateFigureScheduleRow,
-  isWallBlocked,
-  type RecordFigureRow,
-  type WallGate,
-} from "../checkRecord/wallGate";
+import { isWallBlocked, type WallGate } from "../checkRecord/wallGate";
 import type { Language } from "../language";
 import { figureCell } from "./figureCells";
 import type { SheetBook, SheetCell, SheetRow } from "./sheets";
@@ -36,6 +33,8 @@ export interface FigureScheduleBookOptions {
   modelName(model: FigureScheduleModel): string;
   /** The live Documents, so a Citation of a Transcript names its Speaker as now (#138). */
   documents?: readonly LiveDocument[];
+  /** The name the User gave themselves, which stands for "Me". */
+  userName?: string | null;
   gate?: WallGate;
 }
 
@@ -97,6 +96,7 @@ export function figureScheduleBook(
 ): SheetBook {
   const { language } = options;
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
+  const sent = sentWords(language, options.userName ?? null);
   const text = (column: string, value: string, wrap = false): SheetCell => ({
     column,
     value: value === "" ? { kind: "empty" } : { kind: "text", text: value },
@@ -137,7 +137,7 @@ export function figureScheduleBook(
       cells: [
         { ...text("figure", figure, true), link: { sheet: SCHEDULE, row, column: "figure" } },
         text("document", citation.documentName, true),
-        text("location", citedLocation(citation, t, options.documents ?? null) ?? ""),
+        text("location", citedLocation(citation, sent, options.documents ?? null) ?? ""),
         text("quote", citation.quote, true),
         text("result", t(CHECK_WORDS[citation.check])),
       ],
@@ -175,7 +175,7 @@ export function figureScheduleBook(
         },
         text(
           "location",
-          citation ? (citedLocation(citation, t, options.documents ?? null) ?? "") : "",
+          citation ? (citedLocation(citation, sent, options.documents ?? null) ?? "") : "",
         ),
         text("quote", citation?.quote ?? "", true),
         text("difference", hideSource ? "" : (differenceText(row, language) ?? "")),
@@ -216,7 +216,7 @@ export function figureScheduleBook(
             },
             text(
               "location",
-              cited ? (citedLocation(cited, t, options.documents ?? null) ?? "") : "",
+              cited ? (citedLocation(cited, sent, options.documents ?? null) ?? "") : "",
             ),
             text("quote", cited?.quote ?? "", true),
             text("status", shows.status ? t(shows.status.word) : ""),

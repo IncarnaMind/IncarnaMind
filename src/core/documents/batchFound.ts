@@ -162,7 +162,7 @@ export async function processFreshInBatches<F extends { path: string }>(
     shouldSkip: (file: F) => boolean;
     hashFile: (path: string) => Promise<{ contentHash: string; size: number }>;
     identify: (path: string) => Promise<FileIdentity | null>;
-    markUnreadable: (path: string) => void;
+    markUnreadable: (path: string, error: unknown) => void;
     clearUnreadable: (path: string) => void;
     tryRelocate: (
       file: F,
@@ -197,7 +197,7 @@ export async function processFreshInBatches<F extends { path: string }>(
       if (ops.isClosed()) return;
       if (!item) continue;
       if (item.error !== undefined) {
-        if (!isGone(item.error)) ops.markUnreadable(item.file.path);
+        if (!isGone(item.error)) ops.markUnreadable(item.file.path, item.error);
         continue;
       }
       if (!item.hashed) continue;

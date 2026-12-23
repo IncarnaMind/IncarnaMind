@@ -13,6 +13,7 @@
  * own once the agent takes it (#3765).
  */
 
+import { awakeClock } from "../../shared/awakeClock";
 import { translate } from "../../shared/i18n";
 import { swallowOwnToolDescriptionRead } from "../../shared/ownToolDescriptionRead";
 import type {
@@ -2072,8 +2073,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       pendingAt = targetAt;
       pending = setTimeout(flushWorking, delay);
     };
-    // A clock that stands still while the computer sleeps: a sleep isn't the AI gone quiet.
-    let heardAt = performance.now();
+    const quietMs = options.quietMs ?? QUIET_MS;
+    const quietWatchMs = Math.min(1_000, quietMs / 4);
+    const awake = awakeClock(quietWatchMs);
+    let heardAt = awake();
     let calls = 0;
     let compacting = false;
     let quiet = false;
@@ -2083,31 +2086,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     });
     const heard = () => {
       startLimit.alive();
-      heardAt = performance.now();
+      heardAt = awake();
       if (!quiet) return;
       quiet = false;
       tellWorking();
     };
-    const quietMs = options.quietMs ?? QUIET_MS;
     const listen = () =>
-      setInterval(
-        () => {
-          if (
-            quiet ||
-            over ||
-            signal.aborted ||
-            calls > 0 ||
-            compacting ||
-            waitingOn.size > 0 ||
-            current?.doing?.kind === "background"
-          )
-            return;
-          if (performance.now() - heardAt < quietMs) return;
-          quiet = true;
-          if (current) tell(event(current, { state: "working" }));
-        },
-        Math.min(1_000, quietMs / 4),
-      );
+      setInterval(() => {
+        const now = awake();
+        if (
+          quiet ||
+          over ||
+          signal.aborted ||
+          calls > 0 ||
+          compacting ||
+          waitingOn.size > 0 ||
+          current?.doing?.kind === "background"
+        )
+          return;
+        if (now - heardAt < quietMs) return;
+        quiet = true;
+        if (current) tell(event(current, { state: "working" }));
+      }, quietWatchMs);
     const uiLanguage = () =>
       options.language?.() === LANGUAGE_NAMES["zh-CN"] ? ("zh-CN" as const) : ("en" as const);
     /**
@@ -2137,7 +2137,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     const activeWholeCheck = (of: Taken): NoteDoing | null => {
       const p = of.wholeCheck?.pending ? of.wholeCheck.check.progress() : undefined;
-      return p ? { kind: "checking", ...p } : null;
+      const joined = of.wholeCheck?.step.check?.joined;
+      return p ? { kind: "checking", ...p, ...(joined && { joined }) } : null;
     };
     const wholeChecks = createWholeCheckController({
       db,
@@ -2148,6 +2149,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       lifetime: options.lifetime,
       now: options.now,
       ...(options.toJudge && { toJudge: options.toJudge }),
+      ...(options.checkInProgress && { checkInProgress: options.checkInProgress }),
       isCurrent: (of) => current === of,
       isDeleting,
       heard,

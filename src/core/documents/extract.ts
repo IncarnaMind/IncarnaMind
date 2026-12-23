@@ -5,6 +5,7 @@
  * from their pictures (#397), when reading is given.
  */
 import type { PDFPageProxy, TextItem } from "pdfjs-dist/types/src/display/api";
+import { pageTextContent } from "../../shared/drawnRadicals";
 import { readPdfPageText } from "../../shared/pdfFormText";
 import { CJK } from "../../shared/text";
 import type { Anchor, TextUnit, UnitTable } from "../../shared/units";
@@ -33,6 +34,7 @@ import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
 import { passwordProblem } from "./pdfPasswords";
 import { printedPageNames } from "./printedPages";
 import { scannedUnit } from "./scan/layout";
+import { lossOf } from "./scan/lostText";
 import { invisibleText, isScanned, MIN_PICTURE_SHARE, pictureShare } from "./scan/pages";
 import { ReadingUnavailable, readScannedPages } from "./scan/readScanned";
 import { shiftedDigits } from "./tableCells";
@@ -62,6 +64,8 @@ export interface PageReading {
   reader: string;
   /** Pages of this version read already, used as they are, by page number. */
   keep: ReadonlyMap<number, TextUnit>;
+  /** Pages of this version an older reader read: their text until, and unless, they are read again. */
+  older: ReadonlyMap<number, TextUnit>;
   /** The lines on a page's picture. Rejects with `ReadingUnavailable` when no page can be read now. */
   read(page: number, picture: PagePicture): Promise<RecognizedLine[]>;
   /** As `read`, for a picture file, decoded where the model runs; a refusal when it must not be read. */
@@ -257,8 +261,8 @@ function partsWith(
 /**
  * A picture Document (#762) as a scanned page is: its one page is its picture,
  * read on this computer. Without a reader, or while the model can't be had,
- * the page is left unread so Retry reads it; a file that isn't a picture is
- * unreadable.
+ * the page is left unread so Retry reads it, and a version read before stays
+ * the one searched; a file that isn't a picture is unreadable.
  */
 async function extractImage(
   bytes: Uint8Array,
@@ -281,6 +285,8 @@ async function extractImage(
     );
   }
   reading.progress(0, 1, null);
+  const kept = reading.keep.get(1);
+  if (kept) return { pageCount: 1, units: [kept], unread: null, parts: null };
   try {
     const picture = await reading.readFile(1, bytes);
     if ("refused" in picture) {
@@ -555,6 +561,7 @@ export async function pdfMetadata(
     ...(password !== undefined && { password }),
     ...pdfjsDataUrls(),
     cMapPacked: true,
+    fontExtraProperties: true,
     verbosity: 0,
   });
   try {
@@ -570,7 +577,7 @@ export async function pdfMetadata(
     let firstPageLines: PageLine[] = [];
     for (let number = 1; number <= Math.min(Math.max(pages, 1), document.numPages); number++) {
       const page = await document.getPage(number);
-      const { items } = await page.getTextContent();
+      const { items } = await pageTextContent(page);
       if (number <= pages) firstPages.push(pageText(items));
       if (number === 1) firstPageLines = pageLines(items, page.getViewport({ scale: 1 }).height);
       page.cleanup();
@@ -656,6 +663,7 @@ export async function pdfTablePages(
     ...(password !== undefined && { password }),
     ...pdfjsDataUrls(),
     cMapPacked: true,
+    fontExtraProperties: true,
     verbosity: 0,
   });
   try {
@@ -663,7 +671,7 @@ export async function pdfTablePages(
     const pages = new Map<number, PagePart[]>();
     for (let number = 1; number <= document.numPages; number++) {
       const page = await document.getPage(number);
-      const parts = textLayerParts((await page.getTextContent()).items);
+      const parts = textLayerParts((await pageTextContent(page)).items);
       page.cleanup();
       if (parts) pages.set(number, parts);
     }
@@ -730,6 +738,7 @@ async function extractPdf(
     disableFontFace: true,
     useSystemFonts: false,
     maxImageSize: MAX_PICTURE_PIXELS,
+    fontExtraProperties: true,
     verbosity: 0, // errors only
   });
   try {
@@ -738,6 +747,7 @@ async function extractPdf(
     const keptBreaks = new Map<number, ReadonlySet<number>>();
     const fileAnnotations: FileAnnotation[] = [];
     const scanned: number[] = [];
+    const lost = new Map<number, "lost" | "maybe">();
     const scanFields = new Map<number, { text: string; anchors: Anchor[] }>();
     const unreadForms: number[] = [];
     const layouts = new Map<number, PageTables>();
@@ -783,7 +793,11 @@ async function extractPdf(
         layout.tables = layout.tables.map((table) => ({ ...table, overPicture: true }));
       }
       layouts.set(number, layout);
-      if (reading && (await isScanned(page, pageText(source.items), OPS))) {
+      const own = reading ? pageText(source.items) : "";
+      const isScan = reading !== null && (await isScanned(page, own, OPS));
+      const loss = isScan ? null : lossOf(own);
+      if (loss) lost.set(number, loss);
+      if (isScan || loss) {
         scanned.push(number);
         if (fields.length > 0) scanFields.set(number, scannedFormFields(page, fields));
       }
@@ -809,7 +823,7 @@ async function extractPdf(
       const laid = new Map(layouts);
       for (const unit of read) {
         const scan = unit.label?.scan;
-        if (unit.label?.pending) laid.set(unit.page, pageTables([]));
+        if (unit.label?.pending && unit.text === "") laid.set(unit.page, pageTables([]));
         // An unread scan keeps its text layer but no anchors, so it has no rows to find a table in.
         else if (scan) {
           laid.set(unit.page, pageTables(scannedRows(unit.text, unit.anchors ?? [], scan.turn)));
@@ -835,6 +849,7 @@ async function extractPdf(
             document,
             pages,
             scanned,
+            lost,
             reading,
             scanFields,
             early && ((snapshot) => early(finish(snapshot, null))),

@@ -7,10 +7,12 @@ import { dropTakenBackCopies } from "../agentFiles/kept";
 import { createOwnChanges } from "../agents/ownChanges";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { createKeptResults } from "../answers/checks/keptResults";
+import { isRead } from "../answers/checks/readAgain";
 import { keepsAView } from "../answers/checks/sentences";
 import { createKeptDecks } from "../decks/kept";
 import { createNodeDeckFiles } from "../decks/places";
 import { hashBytes } from "../documents/files";
+import { lastReadAt } from "../documents/lastRead";
 import { contentWithoutChecks } from "../mindText";
 import { inFlow } from "../timing/flows";
 import type { Stage27 } from "./setupMeetingOffers";
@@ -26,6 +28,7 @@ export function setupHandOver(ctx: Stage27) {
     dataDir,
     db,
     documents,
+    events,
     fileChecks,
     handedFiles,
     late,
@@ -56,7 +59,24 @@ export function setupHandOver(ctx: Stage27) {
     fileChecks,
     checks,
     document: (documentId) => documents.get(documentId),
+    lastReadAt: (documentId, contentHash) => lastReadAt(db, documentId, contentHash),
+    running: (targetId) =>
+      [
+        ...checks.runningChecks(),
+        ...late.ownAiChecks.runningChecks(),
+        ...(late.acpNarrowChecks?.runningWhole() ?? []),
+      ].some(({ mindId }) => mindId === targetId),
+    needLook: (targetId) =>
+      late
+        .handedMarks(targetId, null)
+        .needLook.filter(({ result }) => result !== "not-checked")
+        .map(({ checkId }) => checkId),
+    now,
     log,
+  });
+  events.on("document.status", (document) => {
+    if (isRead(document) && fileChecks.find(document.id, document.contentHash))
+      void keepResults(document.id, document.contentHash);
   });
   const handOver = createHandOver({
     store: handedFiles,
@@ -188,7 +208,12 @@ export function setupHandOver(ctx: Stage27) {
       if (!lifetime.signal.aborted) mindsChanged();
     },
     marks: (mindId, reach) => {
-      const { needLook, supportedIds: _, ...marks } = late.handedMarks(mindId, reach);
+      const {
+        needLook,
+        supportedIds: _,
+        outdated: _outdated,
+        ...marks
+      } = late.handedMarks(mindId, reach);
       return {
         ...marks,
         left: checks.toJudgeOutside(mindId, true) > 0,
