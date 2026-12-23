@@ -4,6 +4,7 @@ import type {
   CheckTask,
   SheetDeliveryRecord,
 } from "../../answers/checks/judgedOutside";
+import { narrowOf } from "../../answers/checks/narrowCheck";
 import type { Mind } from "../../api";
 import { keywordTerms } from "../../documents/keywords";
 import { notReadSummary } from "../../documents/notRead";
@@ -212,8 +213,7 @@ export function createCheckSheets(
         : scopeOf(pairing, undefined);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
     const notRead = notReadSummary(partials);
-    const oneSentence = grant?.kind === "check" && grant.narrow !== undefined;
-    const textEnds = oneSentence ? null : deps.textEnds?.(mind.id);
+    const textEnds = narrowOf(grant) ? null : deps.textEnds?.(mind.id);
     return {
       aside: { ...(notRead !== null && { notRead }), ...(textEnds && { textEnds }) },
       notReadIds: partials.map((each) => each.id),

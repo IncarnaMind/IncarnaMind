@@ -1,7 +1,10 @@
 /** A Chinese PDF's table keeps a line for each row, and its running text stays joined. */
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
+import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
 import { buildPdf, type PdfPage, widthOf } from "../helpers/pdf";
 
 type Placed = NonNullable<PdfPage["placed"]>[number];
@@ -76,6 +79,32 @@ describe("a Chinese PDF's page", { timeout: 30_000 }, () => {
 
   test("a table that ends the page keeps its last row", async () => {
     expect(await read(rows(CUSTOMERS, [78, 216, 316, 416]))).toEqual(joined(CUSTOMERS));
+  });
+
+  test("a PDF read before this keeps its rows after an update", async () => {
+    const dataDir = await createTempDataFolder();
+    const placed = rows(CUSTOMERS, [78, 216, 316, 416]);
+    const path = await writeSourceFile(
+      await createTempDataFolder(),
+      "审计摘要.pdf",
+      buildPdf([{ placed }]),
+    );
+    const first = startCore(dataDir);
+    const [document] = await addAndProcess(first, [path]);
+    if (!document) throw new Error("The file wasn't added.");
+    await first.close();
+
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    const before = joined(CUSTOMERS).join("");
+    db.run("UPDATE documents SET processing_version = 41 WHERE id = ?", [document.id]);
+    db.run("UPDATE document_pages SET text = ? WHERE document_id = ?", [before, document.id]);
+    db.close();
+
+    const second = startCore(dataDir);
+    await waitForProcessing(second, [document.id]);
+    const { pages } = await second.readDocumentText(document.id);
+    expect(pages.map((page) => page.text)).toEqual([joined(CUSTOMERS).join("\n")]);
+    await second.close();
   });
 
   test("a contents list keeps a line for each entry", async () => {

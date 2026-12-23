@@ -207,9 +207,10 @@ export const PROCESSING_VERSION = 42;
  * Version 40 Word files' with numbered paragraphs, which gain the numbers, their Units and the
  * quotes in them where they were, and PDFs' whose Mac font writes a radical for an ideograph or
  * whose lines are set apart (#3702); the others' text, Passages and embeddings come out as they were (#5023).
+ * Version 42 only PDFs' with rows beside CJK text, which keep their breaks (#5038).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 40,
+  pdf: 42,
   text: 34,
   markdown: 34,
   docx: 40,

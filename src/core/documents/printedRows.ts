@@ -11,7 +11,7 @@ const COLUMN_GAP = 0.9;
 /** This many lines in a row, empty at one place, are rows: text the page wrapped leaves none. */
 const SEVERAL = 3;
 /** A contents entry's dots, which lead to its page number. */
-const LEADER = /(?:[.．·…‥]\s?){6,}\s*[\divxlc]+\s*$/iu;
+const LEADER = /(?<![.．·…‥]\s?)(?:[.．·…‥]\s?){6,}\s*[\divxlc]+\s*$/iu;
 
 const wide = ({ from, to }: Gap, size: number) => to - from >= COLUMN_GAP * size;
 
