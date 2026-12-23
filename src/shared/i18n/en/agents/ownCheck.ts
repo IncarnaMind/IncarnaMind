@@ -55,6 +55,8 @@ export const messages = {
     "A newer IncarnaMind wrote this. Update to edit it.",
   "agents.ownCheck.problem.no-answer":
     "{agent} didn’t answer on this computer, so the check didn’t start. Try again.",
+  "agents.ownCheck.problem.no-new-results":
+    "{agent} gave no new result for 15 minutes, so the check stopped. Try again.",
   "agents.ownCheck.problem.no-marks":
     "{agent} finished without marking this note. Try again, or ask it in {agent}.",
   "agents.ownCheck.problem.no-marks.item":
