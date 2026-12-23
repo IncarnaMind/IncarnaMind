@@ -51,7 +51,7 @@ New to IncarnaMind? Start with [Quick start](docs/quick-start.md), [Connect your
 <summary>If your system won't open it</summary>
 
 - **Windows** says “Windows protected your PC”: click **More info**, then **Run anyway**.
-- **macOS** says it cannot verify IncarnaMind: open it once and click **Done**, then open **System Settings › Privacy & Security** and click **Open Anyway**. Confirm the second warning too. Until the app is notarized, it can't update itself, so it tells you when a new version is out.
+- **macOS** says it cannot verify IncarnaMind: open it once and click **Done**, not **Move to Trash**. Then open **System Settings › Privacy & Security**, scroll down, click **Open Anyway** there and again in the next warning, and enter your Mac's password. Until the app is notarized, it can't update itself, so it tells you when a new version is out.
 - **Linux**: for the AppImage, run `chmod +x IncarnaMind-*.AppImage`. On Ubuntu 22.04 or later, also `sudo apt install libfuse2` (`libfuse2t64` on 24.04 and later). On 24.04 and later, the AppImage runs without the app's sandbox.
 
 </details>

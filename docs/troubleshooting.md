@@ -8,7 +8,7 @@ Each entry below starts with what you see in IncarnaMind or your operating syste
 
 Test builds are not yet signed on every platform (see the [code signing policy](code-signing-policy.md)).
 
-- **macOS says it cannot verify IncarnaMind:** open it once and click **Done**, then open **System Settings › Privacy & Security** and click **Open Anyway**. Confirm the second warning too.
+- **macOS says it cannot verify IncarnaMind:** open it once and click **Done**, not **Move to Trash**. Then open **System Settings › Privacy & Security**, scroll down, click **Open Anyway** there and again in the next warning, and enter your Mac's password.
 - **Windows says “Windows protected your PC”:** click **More info**, then **Run anyway**.
 - **Linux says the app is running without its sandbox:** install the .deb package instead of the .AppImage, or see [Turning the sandbox back on, on Linux](linux-sandbox.md).
 
