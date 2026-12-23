@@ -3,15 +3,24 @@
  */
 import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
 import type { Anchor, TextUnit } from "../../../shared/units";
+import type { PagePicture } from "../../adapters";
 import type { ExtractedText, PageReading } from "../extract";
 import { scannedUnit } from "./layout";
+import { picturesWordsWin } from "./lostText";
 import { type CanvasFactory, pagePicture } from "./pages";
-import { anchorsBack, readWithQuarterTurn } from "./rotation";
+import { readTwice } from "./redInk";
+import { anchorsBack, readWithQuarterTurn, turnPicture } from "./rotation";
 
 /** No scanned page can be read now: the text recognition model can't be downloaded or started. */
 export class ReadingUnavailable extends Error {
   override name = "ReadingUnavailable";
 }
+
+/** The processing worker transfers what it reads: a picture still needed is read from a copy. */
+const copyOf = (picture: PagePicture): PagePicture => ({
+  ...picture,
+  pixels: new Uint8Array(picture.pixels),
+});
 
 /** The PDF whose pages are read, as pdf.js opened it. */
 interface ScannedPdf {
@@ -25,12 +34,14 @@ interface ScannedPdf {
  * its text layer, marked unread; once the model can't be had, neither can
  * the pages after. Throws the signal's reason when the job is stopped.
  * `sayEarly` is given the pages before the first picture not kept is read, those still to read
- * marked pending, so the rest of the Document can be used meanwhile (#3289).
+ * marked pending, so the rest of the Document can be used meanwhile (#3289). A page of `lost` has
+ * text of its own that may be no use, and keeps it unless its picture gives clearly more words.
  */
 export async function readScannedPages(
   document: ScannedPdf,
   pages: TextUnit[],
   scanned: readonly number[],
+  lost: ReadonlySet<number>,
   reading: PageReading,
   fields: ReadonlyMap<number, { text: string; anchors: Anchor[] }>,
   sayEarly?: (pages: TextUnit[]) => Promise<void>,
@@ -67,23 +78,26 @@ export async function readScannedPages(
     if (!unit && !unavailable) {
       const page = await document.getPage(number);
       try {
-        const picture = await pagePicture(page, factory);
-        const oriented = await readWithQuarterTurn(picture, page.rotate, async (readingPicture) => {
+        const { picture, redInk } = await pagePicture(page, factory);
+        const read = async (readingPicture: PagePicture) => {
           // The core answers no read for a job it has told to stop, so a read asked for now would wait for ever.
           reading.signal.throwIfAborted();
           return reading.read(number, readingPicture);
-        });
-        const scanned = scannedUnit(
-          number,
-          oriented.lines,
-          oriented.picture,
-          reading.reader,
-          oriented.turn,
-        );
+        };
+        const oriented = await readWithQuarterTurn(picture, page.rotate, read);
+        const turnedInk = redInk && {
+          without: turnPicture(redInk.without, oriented.turn),
+          ink: turnPicture(redInk.ink, oriented.turn),
+        };
+        const lines = turnedInk
+          ? readTwice(oriented.lines, await read(copyOf(turnedInk.without)), turnedInk)
+          : oriented.lines;
+        const scanned = scannedUnit(number, lines, oriented.picture, reading.reader, oriented.turn);
         unit = {
           ...scanned,
           anchors: scanned.anchors ? anchorsBack(scanned.anchors, oriented.turn) : null,
         };
+        if (lost.has(number) && !picturesWordsWin(layer.text, unit)) unit = layer;
       } catch (error) {
         reading.signal.throwIfAborted();
         message ??= error instanceof Error ? error.message : String(error);
@@ -92,8 +106,8 @@ export async function readScannedPages(
         page.cleanup();
       }
     }
-    if (unit) unit = withFormFields(unit, fields.get(number));
-    else {
+    if (unit && unit !== layer) unit = withFormFields(unit, fields.get(number));
+    else if (!unit) {
       unread.push(number);
       unit = { ...layer, label: { scan: { reader: reading.reader, unread: true } } };
     }

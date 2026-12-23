@@ -2489,13 +2489,13 @@ export function createDocuments(options: DocumentsOptions) {
          AND processing_version < coalesce(json_extract(?, '$.' || kind), ?)`,
       [now(), JSON.stringify(CURRENT_SINCE), BigInt(PROCESSING_VERSION)],
     );
-    // PDFs with a page of little or no text, or one read from its picture by an older
-    // reader, are processed again, so their scanned pages are read (#397): only when there is
-    // a model to read them. A page of text comes out as it was (see `samePassages`).
+    // Pictures, and PDFs with a page of little or no text, or one read from its picture by an
+    // older reader, are processed again, so their scanned pages are read (#397): only when there
+    // is a model to read them. A page of text comes out as it was (see `samePassages`).
     if (textRecognition) {
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
-         WHERE deleted_at IS NULL AND kind = 'pdf' AND processing_version < ?
+         WHERE deleted_at IS NULL AND kind IN ('pdf', 'image') AND processing_version < ?
            AND status IN ('ready', 'embedding', 'waiting-for-model', 'no-text')
            AND (status = 'no-text' OR EXISTS (
              SELECT 1 FROM document_pages dp

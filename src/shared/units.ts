@@ -203,7 +203,7 @@ export type QuarterTurn = 0 | 90 | 180 | 270;
  */
 export interface UnitScan {
   /**
-   * What read it, and which version of how it reads ("PP-OCRv5 mobile/2"):
+   * What read it, and which version of how it reads ("PP-OCRv5 mobile/3"):
    * a page read by an older one is read again, unless a Citation quotes it.
    */
   reader: string;

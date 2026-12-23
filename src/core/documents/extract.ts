@@ -34,6 +34,7 @@ import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
 import { passwordProblem } from "./pdfPasswords";
 import { printedPageNames } from "./printedPages";
 import { scannedUnit } from "./scan/layout";
+import { mayBeLost } from "./scan/lostText";
 import { invisibleText, isScanned, MIN_PICTURE_SHARE, pictureShare } from "./scan/pages";
 import { ReadingUnavailable, readScannedPages } from "./scan/readScanned";
 import { shiftedDigits } from "./tableCells";
@@ -742,6 +743,7 @@ async function extractPdf(
     const keptBreaks = new Map<number, ReadonlySet<number>>();
     const fileAnnotations: FileAnnotation[] = [];
     const scanned: number[] = [];
+    const lost = new Set<number>();
     const scanFields = new Map<number, { text: string; anchors: Anchor[] }>();
     const unreadForms: number[] = [];
     const layouts = new Map<number, PageTables>();
@@ -787,7 +789,10 @@ async function extractPdf(
         layout.tables = layout.tables.map((table) => ({ ...table, overPicture: true }));
       }
       layouts.set(number, layout);
-      if (reading && (await isScanned(page, pageText(source.items), OPS))) {
+      const own = reading ? pageText(source.items) : "";
+      const isScan = reading !== null && (await isScanned(page, own, OPS));
+      if (reading && !isScan && mayBeLost(own)) lost.add(number);
+      if (isScan || lost.has(number)) {
         scanned.push(number);
         if (fields.length > 0) scanFields.set(number, scannedFormFields(page, fields));
       }
@@ -839,6 +844,7 @@ async function extractPdf(
             document,
             pages,
             scanned,
+            lost,
             reading,
             scanFields,
             early && ((snapshot) => early(finish(snapshot, null))),
