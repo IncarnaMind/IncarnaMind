@@ -54,9 +54,14 @@ function evidenceDetails(
         .filter((part) => part !== null)
         .map(escapeHtml)
     : [];
+  const hashCode = (sha256: string) =>
+    `<code class="record-hash">${escapeHtml(fullHash ? sha256 : shortHash(sha256))}</code>`;
   const hash = evidence?.sha256
     ? [
-        `SHA-256 <code class="record-hash">${escapeHtml(fullHash ? evidence.sha256 : shortHash(evidence.sha256))}</code>`,
+        `SHA-256 ${hashCode(evidence.sha256)}`,
+        ...(evidence.sha256Now
+          ? [`${escapeHtml(t("checkRecord.readsTheSame"))} ${hashCode(evidence.sha256Now)}`]
+          : []),
       ]
     : [];
   return {

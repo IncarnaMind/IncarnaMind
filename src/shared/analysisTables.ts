@@ -36,6 +36,7 @@ import { labelRole } from "./figureFooting";
 import { figureRunId, figureRunsFor, readTableBinding, sameBinding } from "./figureRuns";
 import { figureCellText, figureText, rawColumn } from "./figures";
 import { translate } from "./i18n";
+import { quotedReadsOtherwise, versionsNow } from "./readAlike";
 
 /** An Analysis, and the Answer it ran in, whose tables a Note can hold. */
 export interface AnalysisTableRun {
@@ -449,7 +450,7 @@ export function analysisTableShown(
     const current = versions?.get(citation.documentId);
     if (versions && current === undefined)
       return { state: { kind: "needs-recheck", why: "document-removed" }, columns, missing };
-    if (current !== undefined && citation.contentHash !== null && current !== citation.contentHash)
+    if (quotedReadsOtherwise(versions, citation))
       return { state: { kind: "needs-recheck", why: "new-version" }, columns, missing };
   }
   const held = [...headings, ...rows.map((row) => row[0] ?? "")].join(" ");
@@ -607,8 +608,7 @@ export const tableNeedsLook = (shown: AnalysisTableShown): boolean =>
 /** Each live Document's version, by id, as an Analysis table's state reads them; null while unknown. */
 export const liveVersions = (
   documents: readonly { id: string; contentHash: string }[] | null,
-): ReadonlyMap<string, string> | null =>
-  documents === null ? null : new Map(documents.map((each) => [each.id, each.contentHash]));
+): ReadonlyMap<string, string> | null => (documents === null ? null : versionsNow(documents));
 
 /**
  * An Analysis table's footnote in Word, PDF and Markdown (#2378): the Analysis, and the rows of

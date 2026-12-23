@@ -5,6 +5,7 @@
  * marks and Citations and the Documents as they are now don't hold is left
  * empty, never guessed.
  */
+
 import * as Y from "yjs";
 import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
@@ -29,6 +30,7 @@ import {
   sentenceReasonText,
 } from "../../shared/claimReason";
 import { withoutTitles } from "../../shared/deckTitles";
+import { emptyHealth } from "../../shared/emptyHealth";
 import { keptBinding } from "../../shared/figureRuns";
 import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
@@ -36,7 +38,7 @@ import { versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
 import { isSkippedLine, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
-import { type CheckRow, checkRowOf, emptyHealth } from "../../shared/noteHealth";
+import { type CheckRow, checkRowOf } from "../../shared/noteHealth";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { comparableSentence, INLINE_NODE, sentenceSpans, wordsAt } from "../../shared/sentences";
@@ -126,6 +128,8 @@ export interface RecordDocument {
   size: number | null;
   /** The SHA-256 of the file's bytes, in hex. */
   sha256: string | null;
+  /** The file's version now, where it reads the same as the one checked, which the result stands on too. */
+  sha256Now?: string;
   location: string | null;
   quote: string | null;
 }

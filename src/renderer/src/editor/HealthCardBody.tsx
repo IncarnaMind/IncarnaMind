@@ -39,7 +39,25 @@ export const ITEM_ROW_WORDS = {
   cantCheck: "checks.row.item.cantCheck",
 } as const satisfies Record<CheckRow, MessageKey>;
 
-export function RowMark({ row }: { row: CheckRow }) {
+/** Check again: `count`, the sentences it asks about; 0, all of them. */
+export const checkAgainWords = (
+  count: number,
+  t: ReturnType<typeof useT>,
+  language: ReturnType<typeof useLanguage>,
+): string =>
+  count === 0
+    ? t("claim.checkAgain")
+    : t(count === 1 ? "claim.checkAgain.count.one" : "claim.checkAgain.count", {
+        count: new Intl.NumberFormat(language).format(count),
+      });
+
+/** The not-checked row's words where every result in it is out of date. */
+export const OUTDATED_WORDS = {
+  "checks.row.notChecked": "checks.row.outdated",
+  "checks.row.item.notChecked": "checks.row.item.outdated",
+} as const satisfies Partial<Record<MessageKey, MessageKey>>;
+
+export function RowMark({ row, outdated = false }: { row: CheckRow; outdated?: boolean }) {
   switch (row) {
     case "look":
       return <ClaimMarkIcon state="unsupported" className="mind-health-icon" />;
@@ -54,6 +72,12 @@ export function RowMark({ row }: { row: CheckRow }) {
     case "checking":
       return <ClaimMarkIcon state="checking" className="mind-health-icon" />;
     case "toCheck":
+      return (
+        <ClaimMarkIcon
+          state={outdated ? "needs-recheck" : "not-checked"}
+          className="mind-health-icon"
+        />
+      );
     case "cantCheck":
       return <ClaimMarkIcon state="not-checked" className="mind-health-icon" />;
   }
@@ -132,6 +156,8 @@ export function HealthCardBody({
   problem,
   silent = null,
   everyResult,
+  outdated = false,
+  again = 0,
   onAgain,
   children,
 }: {
@@ -154,6 +180,10 @@ export function HealthCardBody({
   silent?: string | null | undefined;
   /** Where the every-result switch is kept; null: no switch. */
   everyResult: Y.Doc | string | null;
+  /** Whether the not-checked row counts only results out of date (`allOutdated`). */
+  outdated?: boolean;
+  /** How many Check again asks about; 0, all of them. */
+  again?: number;
   /** Check again; null while a check runs, or a problem holds the next step. */
   onAgain: (() => void) | null;
   /** What the check lists below its rows. */
@@ -201,7 +231,8 @@ export function HealthCardBody({
           {rows.map(({ row, places }) => {
             const count = places.length + (row === "look" ? formulasToLook : 0);
             const table = neutralCount ? ITEM_ROW_WORDS : ROW_WORDS;
-            const words = t(count === 1 ? `${table[row]}.one` : table[row], {
+            const key = row === "toCheck" && outdated ? OUTDATED_WORDS[table[row]] : table[row];
+            const words = t(count === 1 ? `${key}.one` : key, {
               count: format(count),
             });
             return (
@@ -215,7 +246,7 @@ export function HealthCardBody({
                 onClick={() => onRow?.(row, places)}
               >
                 <span className="check-row-mark">
-                  <RowMark row={row} />
+                  <RowMark row={row} outdated={outdated} />
                 </span>
                 <span className="check-row-text">
                   <Counted text={words} count={format(count)} />
@@ -237,7 +268,7 @@ export function HealthCardBody({
             className="check-card-again"
             onClick={onAgain}
           >
-            {t("claim.checkAgain")}
+            {checkAgainWords(again, t, language)}
           </button>
         </div>
       )}

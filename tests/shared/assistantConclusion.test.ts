@@ -14,12 +14,7 @@ import type {
 } from "../../src/core";
 import { runFailureOf } from "../../src/core/answers/checks/checkResults";
 import { asCitedNow, type HeldCitation } from "../../src/shared/citedNow";
-import {
-  addedCouldChange,
-  checkedSentence,
-  claimCheckShown,
-  readClaimCheck,
-} from "../../src/shared/claimChecks";
+import { checkedSentence, claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
 import {
   checkWithParts,
   leftOutByAssistant,
@@ -27,6 +22,7 @@ import {
   resultFromParts,
 } from "../../src/shared/claimParts";
 import { readFigures } from "../../src/shared/figures";
+import { addedCouldChange } from "../../src/shared/outOfDate";
 
 const CASES = {
   en: {

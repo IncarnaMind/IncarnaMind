@@ -38,9 +38,10 @@ const RANK: Readonly<Record<FileMarkState, number>> = {
   contradicted: 0,
   look: 1,
   checking: 2,
-  "not-checked": 3,
-  "own-view": 4,
-  supported: 5,
+  recheck: 3,
+  "not-checked": 4,
+  "own-view": 5,
+  supported: 6,
 };
 
 /**
@@ -56,7 +57,7 @@ export function cellMarksOf(
   marks: CellMarks;
   cells: ReadonlyMap<string, CellPlace>;
   results: readonly ({ checkId: string; state: FileMarkState } & Partial<
-    Pick<FileCheckMark, "text" | "row">
+    Pick<FileCheckMark, "text" | "row" | "outdatedLook">
   >)[];
 } {
   const marks = new Map<string, Map<number, CellMark>>();
@@ -93,11 +94,12 @@ export function cellMarksOf(
       label: text,
     });
   }
-  const lines = file.marks.map(({ checkId, state, page, text, row }) => ({
+  const lines = file.marks.map(({ checkId, state, page, text, row, outdatedLook }) => ({
     checkId,
     state,
     page,
     text,
+    ...(outdatedLook && { outdatedLook }),
     ...(row && { row }),
   }));
   const results = [

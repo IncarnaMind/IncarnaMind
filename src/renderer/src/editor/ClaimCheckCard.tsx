@@ -527,7 +527,9 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
     !readOnly && (state === "supported" || awaiting)
       ? citationDecision(editor.state, claim, onPage)
       : NO_DECISION;
-  const added = useAddedDocuments((store) => store.byMind[mindId]?.[claim.check.id]?.length ?? 0);
+  const added = useAddedDocuments(
+    (store) => store.byMind[mindId]?.[claim.check.id]?.added.length ?? 0,
+  );
   const heading = t(checkStateKey(editor, claim));
   const editing = useEdits((store) => store.pending[mindId] !== undefined);
   const noModel = useNoModel();

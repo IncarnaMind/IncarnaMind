@@ -9,30 +9,20 @@
  *   the window asks the connected AI. A Note's and a reply's run with IncarnaMind's model is the
  *   window's to start, with its questions before a paid run.
  */
-import { randomUUID } from "node:crypto";
 import { replyTargetId } from "../../agents/askedChecks";
 import type {
-  ChatModelChoice,
   CheckDoc,
   CheckItem,
-  CheckItemInput,
   CheckItemStart,
   CheckItemState,
   FixedSince,
   OwnAiCheckStart,
 } from "../../api";
-import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
+import { InvalidInputError, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
-import { optionalText, parseItem, parseModel } from "./checkItemInput";
+import { type PressedCheck, parseItem, parsePress } from "./checkItemInput";
 import type { CheckItemsOptions } from "./checkItemsOptions";
 import { publicFileCheckMade } from "./verifyUnits";
-
-interface PressedCheck {
-  requestId: string;
-  allDocuments: boolean;
-  model: ChatModelChoice | null;
-  again: boolean;
-}
 
 export function createCheckItems(options: CheckItemsOptions) {
   const { fileChecks } = options;
@@ -148,6 +138,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     pairingId: string | undefined,
     stop: AbortSignal,
   ): Promise<CheckItemStart> {
+    options.askAgainForAdded(targetId, input.added);
     if (pairingId === undefined && !(await options.noModelSetUp())) {
       if (stop.aborted) return { kind: "app", targetId, result: { kind: "cancelled" } };
       if (appRuns.has(targetId)) {
@@ -217,6 +208,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       look,
       checkedAt: marks.at,
       ...(marks.partly && { partly: true as const }),
+      ...(marks.outdated > 0 && { outdated: marks.outdated }),
     };
   };
 
@@ -230,31 +222,20 @@ export function createCheckItems(options: CheckItemsOptions) {
 
     /** The one Check of an item: who checks it, and where its result is kept. */
     async checkItem(given: unknown): Promise<CheckItemStart> {
-      const input = isRecord(given) ? (given as Partial<CheckItemInput>) : {};
-      const item = parseItem(input.item);
-      const pairingId = optionalText(input.pairingId);
-      const requestId = optionalText(input.requestId) ?? randomUUID();
-      const allDocuments = input.allDocuments === true;
-      const again = input.again === true;
-      const model = parseModel(input.model);
+      const { item, page, pairingId, press } = parsePress(given);
+      const { requestId, allDocuments, again } = press;
       if (item.kind === "file") {
-        return pressed(item, requestId, (stop) =>
-          checkFile(item, { requestId, allDocuments, model, again }, pairingId, stop),
-        );
+        return pressed(item, requestId, (stop) => checkFile(item, press, pairingId, stop));
       }
       if (item.kind === "canvas") {
-        return pressed(item, requestId, (stop) =>
-          checkCanvas(item, input.page, { requestId, allDocuments, model, again }, pairingId, stop),
-        );
+        return pressed(item, requestId, (stop) => checkCanvas(item, page, press, pairingId, stop));
       }
       if (item.kind === "reply") {
         const targetId = replyTargetId(item.turnId);
         return withOwnAi(targetId, await options.ownAi.checkReply(item.turnId, pairingId));
       }
       if (options.checksFile(item.mindId)) {
-        return pressed(item, requestId, (stop) =>
-          checkWhole(item.mindId, { requestId, allDocuments, model, again }, pairingId, stop),
-        );
+        return pressed(item, requestId, (stop) => checkWhole(item.mindId, press, pairingId, stop));
       }
       return pressed(item, requestId, async (stop) => {
         if (pairingId === undefined && !(await options.noModelSetUp())) {

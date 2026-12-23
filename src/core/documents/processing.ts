@@ -47,6 +47,7 @@ import { ownText, processedOf } from "./laidOut";
 import { keywordRows } from "./ownText";
 import type { BuiltPassage } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
+import { withReadDigest } from "./readDigest";
 import { finishReadStamp, refuseTooLarge, startReadStamp } from "./readFreshness";
 import { documentTitle } from "./title";
 import type { PictureProblem } from "./web/pictures";
@@ -427,6 +428,8 @@ export type Processed =
       textEncoding?: string | null;
       /** PDFs: the highlights and notes the file itself holds (#327). */
       fileAnnotations?: FileAnnotation[];
+      /** Everything read of it as one value (see ./readDigest); null where that can't be told. */
+      readDigest?: string | null;
       /** Precomputed text-copy shingles built in the processing worker (#231). */
       shingles?: Uint32Array;
     }
@@ -910,7 +913,7 @@ async function processBytes(
       readPicture,
       readHiddenSheets,
     );
-    return processedOf(kind, extracted);
+    return await withReadDigest(kind, bytes, processedOf(kind, extracted));
   } catch (error) {
     const processed: Processed =
       error instanceof ExtractionError

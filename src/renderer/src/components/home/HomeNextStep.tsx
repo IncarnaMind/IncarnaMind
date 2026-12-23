@@ -40,6 +40,15 @@ function nextStepParts(
     const [before = "", after = ""] = template.split(NAME_MARK);
     return { before, name, after };
   };
+  if (step.kind === "check" && step.again) {
+    return split(
+      t(step.count === 1 ? "home.next.checkAgain.one" : "home.next.checkAgain", {
+        mind: NAME_MARK,
+        count: new Intl.NumberFormat(language).format(step.count),
+      }),
+      "file" in step ? step.file.name : mindName(step.note.mind) || t("mind.untitled"),
+    );
+  }
   if ("file" in step) {
     return step.kind === "check"
       ? split(t("home.next.check", { mind: NAME_MARK }), step.file.name)
