@@ -144,6 +144,76 @@ for (const l of LANGS) {
     } finally { await end(); await app.close(); }
   });
 
+  test(`choices ${l}`, async () => {
+    test.setTimeout(300_000);
+    begin(`C-${l}`);
+    const { app, window: w, scenario } = await open(l);
+    const out = await folder();
+    const editor = () => frontMind(w).getByTestId("mind-editor");
+    const say = l === "en"
+      ? { lead: "- Speaker 2 sends the list of depot managers by Wednesday.", named: "Marta Olsen", find: "15 January" }
+      : { lead: "- 发言人 2 周三之前发站长名单。", named: "何思远", find: "1 月 15 日" };
+    try {
+      const { paths, at } = await files(l);
+      await addDocuments(w, paths);
+      await core(w, async (c) => { await c.updateSettings({ user: { authorName: "Dana Whitfield" } }); });
+      await connectOwnAiStandIn(w);
+      await useOutputLocation(w, out);
+      await recordMeeting(w);
+      await firstTranscriptLine(w); await wait(9000);
+      await stopMeeting(w); await transcriptSaved(w); await wait(1200);
+      const notes = NOTES[l].replace(/^- (Pria|林若西).*$/m, say.lead);
+      await writeOwnAiScenario(scenario, { mode: "propose-existing", changes: [{ paragraph: "¶end+", text: notes }], reply: "Done." });
+      await writeOwnAiCheckConfig(scenario, { mode: "normal", truth: TRUTH[l] } as any);
+      await step(w, "written", async () => { await pointAndClick(w, w.getByTestId("meeting-write-notes")); await editor().getByText(say.lead.slice(2, 10)).first().waitFor({ timeout: 40_000 }); });
+      await step(w, "checked", async () => { await noteCheck(w).and(w.locator('[data-state="look"],[data-state="checked"]')).waitFor({ timeout: 60_000 }); await wait(800); });
+      const marks = frontMind(w).getByTestId("claim-mark");
+      await step(w, "not-found-card", async () => {
+        const box = await editor().getByText(say.find).first().boundingBox();
+        let best = 0; let off = 1e9;
+        for (let i = 0; i < (await marks.count()); i++) { const m = await marks.nth(i).boundingBox(); if (m && box && Math.abs(m.y - box.y) < off) { off = Math.abs(m.y - box.y); best = i; } }
+        await pointAndClick(w, marks.nth(best)); await w.getByTestId("claim-card").waitFor({ timeout: 5000 }); await wait(600);
+        await save("not-found.txt", await w.getByTestId("claim-card").innerText());
+      });
+      await w.keyboard.press("Escape"); await wait(300);
+      await step(w, "named", async () => {
+        await core(w, async (c, name) => {
+          const id = (await c.listMeetings())[0]?.transcript?.documentId ?? "";
+          await c.setTranscriptSpeakers({ documentId: id, speakers: { labels: { "Speaker 2": name }, lines: {} } });
+        }, say.named);
+        await editor().getByText(say.named).first().waitFor({ timeout: 8000 }); await wait(3000);
+      });
+      await step(w, "check-after-name", async () => { await checkCard(w); });
+      await w.keyboard.press("Escape"); await wait(300);
+      const clip = await stubClipboard(w);
+      await step(w, "copy-all", async () => {
+        await editor().click(); await w.keyboard.press("ControlOrMeta+a"); await wait(200);
+        const got = await w.evaluate(() => { const d = new DataTransfer(); document.activeElement?.dispatchEvent(new ClipboardEvent("copy", { clipboardData: d, bubbles: true, cancelable: true })); return Object.fromEntries([...d.types].map((t) => [t, d.getData(t)])); });
+        await save("copied.json", { got, clip: await clip() });
+      });
+      await w.keyboard.press("ArrowRight");
+      for (const f of ["docx", "pdf", "markdown"] as const) await step(w, `exported-${f}`, async () => {
+        await exportFromMenu(w, f as any);
+        const done = w.getByTestId("export-result").getByTestId("export-done");
+        await done.waitFor({ timeout: 30_000 }); await wait(500);
+        const file = await done.getAttribute("title");
+        if (file) await copyFile(file, join(shotsFolder() ?? out, `${prefix}-notes.${f === "markdown" ? "md" : f}`));
+      });
+      await step(w, "recording-skipped", async () => {
+        const sound = join(at, l === "en" ? "Halden call.m4a" : "海登通话.m4a");
+        await writeFile(sound, "not sound");
+        await w.getByTestId("add-documents-input").first().setInputFiles([sound]);
+        const skipped = w.getByTestId("sidebar").getByTestId("skipped-files");
+        await skipped.waitFor({ timeout: 8000 });
+        await still(w, "skipped-line");
+        const show = skipped.getByTestId("skipped-files-show");
+        if (await show.count()) await show.click();
+        await wait(500);
+        await save("skipped.txt", await skipped.innerText());
+      });
+    } finally { await end(); await app.close(); }
+  });
+
   test(`main ${l}`, async () => {
     test.setTimeout(420_000);
     begin(`B-${l}`);
