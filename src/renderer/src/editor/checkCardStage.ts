@@ -2,6 +2,7 @@ import type { MindCheckRun } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import { formatDateTime } from "../../../shared/dates";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
+import { CHECK_READS } from "../../../shared/mindCheck";
 import type { NoteState } from "../noteState";
 import { type CheckRow, checkRows, healthSummary, type NoteHealth } from "./healthCounts";
 
@@ -104,11 +105,15 @@ function allSupported(health: NoteHealth, state: NoteState, problem: boolean): b
   );
 }
 
+/** Whether the last check read less of a Note than a check does now (#5003). */
+export const readLess = (run: MindCheckRun | null): boolean => run?.reads !== CHECK_READS;
+
 /**
  * Whether the card shows a row at this stage: never one its head, its line or its foot already
- * counts — the sentences being checked or waiting, or every one supported.
+ * counts — the sentences being checked or waiting, or every one supported. `rest`: the foot offers
+ * to check the rest, uncounted.
  */
-export function rowShownAt(stage: CardStage | null, row: CheckRow): boolean {
+export function rowShownAt(stage: CardStage | null, row: CheckRow, rest = false): boolean {
   switch (stage?.kind) {
     case "checking":
       return row !== "checking" && row !== "toCheck";
@@ -117,7 +122,7 @@ export function rowShownAt(stage: CardStage | null, row: CheckRow): boolean {
     case "partly-checked":
       return row !== "toCheck" || stage.edited === 0 || stage.edited < stage.sentences;
     case "done":
-      return row !== "toCheck";
+      return row !== "toCheck" || rest;
     case "clean":
       return row !== "supported";
     default:
@@ -127,15 +132,17 @@ export function rowShownAt(stage: CardStage | null, row: CheckRow): boolean {
 
 /**
  * What the card's quiet press offers: the new and edited sentences by their number once the check
- * is done, 0 for Check again, or the rest of a check that left some, where the button says what it
- * found and so isn't the Check itself (#5003).
+ * is done, 0 for Check again, or the rest: what a check left, where the button says what it found
+ * and so isn't the Check itself, or what one that read less may never have seen (#5003).
  */
 export function checkAgainOffer(
   stage: CardStage | null,
   buttonChecks: boolean,
   notChecked: number,
+  run: MindCheckRun | null,
 ): number | "rest" | null {
-  if (stage?.kind === "done" || stage?.kind === "clean") return notChecked;
+  if (stage?.kind === "done" || stage?.kind === "clean")
+    return notChecked > 0 && readLess(run) ? "rest" : notChecked;
   return stage?.kind === "partly-checked" && !buttonChecks ? "rest" : null;
 }
 

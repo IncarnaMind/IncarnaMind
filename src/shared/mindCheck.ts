@@ -84,6 +84,12 @@ export const isSkippedLine = (
   key: string,
 ): boolean => skipped.has(key) || (blockId !== "" && skipped.has(blockLineKey(blockId, key)));
 
+/**
+ * What a check reads of a Note, raised when it begins to read more (form controls and waiting
+ * tracked changes, #4978). A check that read less says nothing of whether a sentence is new.
+ */
+export const CHECK_READS = 1;
+
 /** The last whole-Mind check, or null for none (or one this version can't read). */
 export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {
   const value = settings.get(KEY);
@@ -104,6 +110,7 @@ export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {
       : { skipped: [], unexamined: keysOf(value.skipped) }),
     ...(unchecked.length > 0 && { unchecked }),
     ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
+    ...(typeof value.reads === "number" && { reads: value.reads }),
   };
 }
 
@@ -121,10 +128,13 @@ export const readWhole = (run: MindCheckRun | null): boolean =>
 export const mindCheckOf = (doc: Y.Doc): MindCheckRun | null =>
   readMindCheck(doc.getMap(MIND_SETTINGS_FIELD));
 
+/** Records a check; one that doesn't say what it `reads` keeps what the last one did. */
 export function writeMindCheck(settings: Y.Map<unknown>, run: MindCheckRun): void {
   const { unchecked, uncheckedBlocks, ...base } = run;
+  const reads = run.reads ?? readMindCheck(settings)?.reads;
   settings.set(KEY, {
     ...base,
+    ...(reads !== undefined && { reads }),
     stop: run.stop && { ...run.stop },
     skipped: [...run.skipped],
     unexamined: [...run.unexamined],
@@ -132,6 +142,13 @@ export function writeMindCheck(settings: Y.Map<unknown>, run: MindCheckRun): voi
     ...(uncheckedBlocks && uncheckedBlocks.length > 0 && { uncheckedBlocks: [...uncheckedBlocks] }),
   });
 }
+
+/** Records a finished check. `whole`: it went through all a check of this version reads. */
+export const recordMindCheck = (
+  settings: Y.Map<unknown>,
+  whole: boolean,
+  run: MindCheckRun,
+): void => writeMindCheck(settings, whole ? { ...run, reads: CHECK_READS } : run);
 
 /**
  * Adds `blockIds` to an existing complete `MindCheckRun`'s `uncheckedBlocks` list without

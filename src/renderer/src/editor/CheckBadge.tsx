@@ -238,7 +238,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   // A question, a problem's line or the User's own AI's line holds the next step instead.
   const again =
     !shownAsked && !problem && state !== null
-      ? checkAgainOffer(stage, view.kind === "check", state.notChecked)
+      ? checkAgainOffer(stage, view.kind === "check", state.notChecked, checkedAll)
       : null;
   const checkNote = () =>
     void (verification

@@ -29,7 +29,7 @@ import { addedCouldChange, checkedSentence } from "../../../shared/claimChecks";
 import { partsToCheck } from "../../../shared/claimParts";
 import { ANALYSIS_REASONS } from "../../../shared/figureChecks";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
-import { lineKeys, readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
+import { lineKeys, readMindCheck, recordMindCheck, sentenceKey } from "../../../shared/mindCheck";
 import { mindModelOf } from "../../../shared/mindModel";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
@@ -1109,7 +1109,7 @@ export function createMindCheck(options: MindCheckOptions) {
     const sentences = content.read(mindId, (blocks) => markedSentences(blocks).length);
     if (input.figureIds === null && input.blockIds === null)
       content.editSettings(mindId, (settings) =>
-        writeMindCheck(settings, {
+        recordMindCheck(settings, input.mode !== "added", {
           at: options.now().toISOString(),
           sentences,
           stop: ran.stop,
