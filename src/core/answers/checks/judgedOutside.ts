@@ -113,7 +113,7 @@ import { outsidePendingMark } from "./outsideMark";
 import { finishOutsideMark, type OutsidePlannedAction } from "./outsideReplaced";
 import { resolveOutsideSentenceResult } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
-import type { OfferedEntry } from "./referenceEntries";
+import type { DirectRefs, OfferedEntry } from "./referenceEntries";
 import {
   besideReferences,
   countedLines,
@@ -302,7 +302,7 @@ export function releaseUnlanded(share: CheckShare, onlyTasks?: ReadonlySet<strin
     if (share.landed.has(line) || share.refused.has(line)) continue;
     share.held.delete(line);
     share.left += 1;
-    forgetAsked(share, task);
+    forgetAsked(share.references, task);
     const entry = share.tasks.get(task);
     if (entry) entry.givenBack = true;
   }
@@ -1369,6 +1369,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       peek = false,
       runKey?: string,
       apart?: string,
+      direct?: DirectRefs,
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const narrow = draw?.narrow;
@@ -1443,10 +1444,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const notHeld = draw?.onlyIds
           ? ordered.filter((each) => draw.onlyIds?.has(lineId(each)))
           : ordered;
-        const beside =
-          draw && !narrow && draw.taskSuffix === undefined
-            ? besideReferences(note.references(), draw.share, open, unheld, notHeld, lineId)
-            : { lines: notHeld, offer: null };
+        const lists = { open, unheld, notHeld };
+        const beside = besideReferences(note.references(), draw, direct, lists, lineId);
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
         const takeCount = draw
@@ -1461,7 +1460,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ? beside.lines.length
               : draw.most
           : beside.lines.length;
-        const sentences = draw ? beside.lines.slice(0, takeCount) : open;
+        const sentences = draw ? beside.lines.slice(0, takeCount) : beside.lines;
         const offer = sentences.length > 0 ? beside.offer : null;
         const sentenceContexts = sentences.map((sentence) => contextOf(sentence.element));
         const contextKeys = sentenceContexts.map(contextKeyOf);
@@ -1480,6 +1479,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (!draw && allAgain && sentences.length > 0) {
           task = taskName(`${task}\u0000again${apart === undefined ? "" : `\u0000${apart}`}`);
         }
+        if (beside.asks) task = taskName(`${task}\u0001${beside.asks}`);
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
           const { share, numbering } = draw;
@@ -1669,7 +1669,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const entry = share.tasks.get(task);
       if (!entry || entry.givenBack) return;
       entry.givenBack = true;
-      forgetAsked(share, task);
+      forgetAsked(share.references, task);
       if (redoIds && redoIds.size > 0) {
         for (const id of redoIds) {
           if (share.refused.has(id)) continue;

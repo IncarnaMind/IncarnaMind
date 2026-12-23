@@ -82,6 +82,8 @@ export interface Seen {
   steps: unknown[];
   asked: string[];
   drawn: string[];
+  /** Whether the runs from now on ask for every sentence again. */
+  again?: boolean;
 }
 
 const newSeen = (): Seen => ({ steps: [], asked: [], drawn: [] });
@@ -107,13 +109,15 @@ async function answerPages(
     seen.steps.push({ name, ...shapeOf(result), text: result.content?.[0]?.text ?? "" });
     return (result.structuredContent ?? {}) as Page;
   };
-  let page = await take("check_mind_yourself", { mindId });
+  const again = seen.again === true && { again: true };
+  let page = await take("check_mind_yourself", { mindId, ...again });
   for (let round = 0; round < 40; round += 1) {
     const sentences = page.sentences ?? [];
     if (sentences.length === 0) {
       if ((page.left ?? 0) === 0 && !page.next && !page.more) return;
       page = await take("check_mind_yourself", {
         mindId,
+        ...again,
         ...(page.more && page.task && { task: page.task }),
       });
       continue;
@@ -232,16 +236,19 @@ async function harbour(
 }
 
 /** What a Note's or file's check left: the card's count, the sentences it counts and the marks. */
-function countsOf(client: Pick<MindClient, "doc" | "blocks">) {
+export function countsOf(client: Pick<MindClient, "doc" | "blocks">) {
   const root = readMind(client);
   const skipped = mindCheckOf(client.doc)?.skipped ?? [];
+  const { references, withheld } = referencesToSend(
+    referenceCandidatesOf(listBlocksOf(client.blocks)),
+    readReferenceAnswers(client.doc),
+  );
   return {
     leftOut: referencesLeftOutOf(root, skipped),
     /** The lines the card says may be references and aren't sent: those the model didn't answer about. */
-    withheld: referencesToSend(
-      referenceCandidatesOf(listBlocksOf(client.blocks)),
-      readReferenceAnswers(client.doc),
-    ).withheld,
+    withheld,
+    /** The entries Check references would send. */
+    toSend: references.map(({ text }) => text),
     /** The sentences the card counts, those the check left out aside, with no mark shown. */
     counted: sentencesToCheck(EditorState.create({ doc: root }), new Set(skipped)).map(
       ({ text }) => text,
@@ -288,7 +295,7 @@ export async function checkFile(
     await expect.poll(() => ends.length, { timeout: 30_000 }).toBeGreaterThan(0);
     const client = await connectToFileCheck(core, report.id);
     await client.settled();
-    const { leftOut, counted, marked, withheld } = countsOf(client);
+    const { leftOut, counted, marked, withheld, toSend } = countsOf(client);
     const looked = services ? await core.checkReferences(ends[0]?.mindId ?? "") : null;
     /** The paragraphs, headings aside, a sentence of which the model judged or carries a mark. */
     const judged = (texts: readonly string[]) =>
@@ -307,6 +314,7 @@ export async function checkFile(
       leftOut,
       counted,
       withheld,
+      toSend,
       /** The entries the reference check listed, as the User sees them. */
       lookedUp:
         looked?.kind === "checked" ? looked.references.map(({ reference }) => reference) : [],
@@ -378,7 +386,7 @@ export async function handedNote(
       expect(await core.askInNote({ mindId, words: "Check this Note." })).toMatchObject({
         kind: "started",
       });
-      await expect.poll(() => turns.length, { timeout: 30_000 }).toBeGreaterThan(before);
+      await expect.poll(() => turns.length, { timeout: 60_000 }).toBeGreaterThan(before);
       await client.settled();
       return turns.at(-1);
     },

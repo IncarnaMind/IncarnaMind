@@ -1,6 +1,6 @@
 import type { PartVerdictWord } from "../../../shared/claimReason";
 import type { OutsideCheck } from "../../answers/checks/mindCheck";
-import type { ReferenceAsked } from "../../answers/checks/referenceEntries";
+import type { ReferenceAsked, ReferenceQuestions } from "../../answers/checks/referenceEntries";
 import type { ClaimChange } from "../../api";
 import type { CheckRecord } from "../../checkRecord";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
@@ -395,6 +395,8 @@ export interface DirectCheck {
   began: number;
   /** When each of its tasks was last given, in `CheckRuns.order`. */
   givenAt: Map<string, number>;
+  /** Reference-list Blocks asked about on this check's pages (#4244). */
+  references?: ReferenceQuestions;
   /**
    * The checks of this Note by this AI that came before it, the latest first, so a report of one
    * heard late is still known as its own (#3948); past `DIRECT_CHECKS_BEFORE`, its report is
