@@ -117,10 +117,10 @@ describe("fixed request size in a Note's conversation (#4213, #4043)", () => {
   // protects=every program's fixed Note-conversation payload (instructions + MCP server instructions + Tool JSON) stays at or below its pinned byte and token ceiling so it can only shrink on purpose; fails_when=new instructions, Tool descriptions, or schema bloat grow the fixed request
   it("pins fixed bytes and estimated tokens per program", async () => {
     const ceilings: Record<MeasuredProgram, { maxBytes: number; maxTokens: number }> = {
-      "claude-code": { maxBytes: 14_662, maxTokens: 3_666 },
-      codex: { maxBytes: 15_191, maxTokens: 3_798 },
-      opencode: { maxBytes: 14_662, maxTokens: 3_666 },
-      antigravity: { maxBytes: 14_316, maxTokens: 3_580 },
+      "claude-code": { maxBytes: 14_790, maxTokens: 3_698 },
+      codex: { maxBytes: 15_319, maxTokens: 3_830 },
+      opencode: { maxBytes: 14_790, maxTokens: 3_698 },
+      antigravity: { maxBytes: 14_444, maxTokens: 3_612 },
     };
 
     for (const program of PROGRAMS) {

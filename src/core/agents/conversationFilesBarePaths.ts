@@ -239,18 +239,27 @@ export function sanitizeBarePaths(
       if (found) break;
       segSearchTo = libPos;
     }
-    if (!found) continue;
+    const copy = found
+      ? { start: found.start, shown: displayNameOf(found.hit) }
+      : resolver.names?.endingAt(segment, searchFrom, tokenStart + ".txt".length);
+    if (!copy) continue;
     // While streaming, hold a bare path at the buffer edge so a split `#L…` or `:line` stays attached.
     if (atEndOfStream && PENDING_LINE_SUFFIX.test(segment.slice(tokenEnd))) {
-      return { out: out + segment.slice(pos, found.start), held: true };
+      return { out: out + segment.slice(pos, copy.start), held: true };
     }
-    out += segment.slice(pos, found.start) + displayNameOf(found.hit);
+    out += segment.slice(pos, copy.start) + copy.shown;
     pos = tokenEnd;
   }
   const rest = segment.slice(pos);
   if (atEndOfStream) {
-    const holdAt = couldExtendBarePath(rest, resolver);
-    if (holdAt !== -1) return { out: out + rest.slice(0, holdAt), held: true };
+    const lineFrom = rest.lastIndexOf("\n") + 1;
+    const named = resolver.names?.begunAt(rest.slice(lineFrom)) ?? -1;
+    const starts = [
+      couldExtendBarePath(rest, resolver),
+      named === -1 ? -1 : lineFrom + named,
+    ].filter((at) => at !== -1);
+    const holdAt = Math.min(...starts);
+    if (starts.length > 0) return { out: out + rest.slice(0, holdAt), held: true };
   }
   return { out: out + rest, held: false };
 }

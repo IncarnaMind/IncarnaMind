@@ -47,6 +47,8 @@ export type AccessCall = <T>(
 ) => Promise<T>;
 
 export interface AccessStage1 {
+  /** Text the AI writes, as it goes into a Note or file; `mindId` for one that is there already. */
+  cleanWritten(text: string, mindId?: string): string;
   readonly pairingId: string;
   readonly grant: RunGrant | undefined;
   readonly askedIn: string | null;

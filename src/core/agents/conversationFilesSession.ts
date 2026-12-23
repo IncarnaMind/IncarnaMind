@@ -3,6 +3,7 @@ import type { SearchScope } from "../api";
 import type { RunGrant } from "./askedChecks";
 import type { ClosestPlacesTurnHandle } from "./closestPlacesTurn";
 import { startSentClosestPlaces } from "./closestPlacesWiring";
+import { cleanConversationText } from "./conversationFilesLinks";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
 import {
@@ -22,6 +23,8 @@ export interface ConversationFilesGrantHears {
   allDocuments?: boolean;
   lookupFile?(rawPath: string): ConversationFileLookup | null;
   libraryDir?(): string | null;
+  /** Text the AI writes into `mindId`, or a new Note, without the copies' paths and names (#5080). */
+  cleanWritten?(text: string, mindId?: string): string;
   /**
    * Lays the conversation's files out again for the request now running, as its send did, and
    * gives where each of `documentIds` now is (#4392).
@@ -108,20 +111,22 @@ export function sentFilesHooks<E extends SentFilesEntry>(
   };
 }
 
-/** Builds the `lookupFile`, `libraryDir` and `layOutAgain` grant hooks for a conversation turn. */
+/** Builds the `lookupFile`, `libraryDir`, `cleanWritten` and `layOutAgain` grant hooks for a conversation turn. */
 export function filesTurnHears(
   filesHooks: ConversationFilesTurnHooks | undefined,
   conversationId: string,
   laidOutFor?: () => LaidOutFor,
 ): Pick<
   ConversationFilesGrantHears,
-  "lookupFile" | "libraryDir" | "layOutAgain" | "documentsLaidOut"
+  "lookupFile" | "libraryDir" | "cleanWritten" | "layOutAgain" | "documentsLaidOut"
 > {
   if (!filesHooks) return {};
   return {
     lookupFile: (rawPath) =>
       filesHooks.lookup(conversationId, rawPath, { includeHistorical: true }),
     libraryDir: () => filesHooks.libraryDir(conversationId),
+    cleanWritten: (text, mindId) =>
+      cleanConversationText(filesHooks, conversationId, mindId)?.(text, true) ?? text,
     documentsLaidOut: () => filesHooks.documentsLaidOut?.(conversationId) ?? [],
     ...(laidOutFor && {
       layOutAgain: async (documentIds: readonly string[]) => {
