@@ -81,6 +81,9 @@ interface Reported {
   unconfirmed: number[];
   unreported: number[];
   next: string | null;
+  task?: string;
+  how?: string;
+  sentences?: { text: string }[];
 }
 
 function structured<T>(result: unknown): T {
@@ -140,6 +143,12 @@ async function cited(agent: Agent, query: string, quote: string): Promise<string
   return found;
 }
 
+/** Looks in both languages of the Folder, as a "not found" waits for (#5036). */
+async function lookedInBoth(agent: Agent) {
+  for (const query of ["潮汐 企鹅 海鸥", "tides penguins gulls"])
+    await agent.callTool({ name: "search", arguments: { query } });
+}
+
 /** Each marked sentence's state and the explanation its card shows: one mark to a sentence. */
 async function cards(core: Awaited<ReturnType<typeof paired>>["core"], mindId: string) {
   const client = await connectToMind(core, mindId);
@@ -176,6 +185,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     const quote =
       "文档写的是“Spring tides happen twice a month, at new moon and full moon”，没有提到 5 mg/mL 或企鹅。";
 
+    await lookedInBoth(agent);
     const first = await report(agent, mindId, given.task, [
       {
         n: 1,
@@ -219,6 +229,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     const twice = await cited(agent, "大潮 每月 两次", "大潮每月出现两次");
     const english = "The Document says spring tides come twice a month.";
 
+    await lookedInBoth(agent);
     const first = await report(agent, mindId, given.task, [
       { n: 1, verdict: "supported", cites: [twice], explanation: english },
       { n: 2, verdict: "not found", explanation: "文档没有提到小潮。" },
@@ -252,6 +263,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: nOf(given, SPRING_ZH), verdict: "supported", cites: [twice], explanation: ENGLISH },
       { n: nOf(given, NEAP_ZH), verdict: "not found", explanation: "文档没有提到小潮。" },
     ];
+    await lookedInBoth(agent);
     expect(await report(agent, mindId, given.task, results)).toMatchObject({
       next: inChinese(1, SPRING_ZH),
     });
@@ -260,6 +272,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again: true } }),
     );
     expect(later.sentences.map(({ text }) => text)).toEqual([SPRING_ZH, NEAP_ZH]);
+    await lookedInBoth(agent);
     expect(await report(agent, mindId, later.task, results)).toMatchObject({
       marked: 2,
       next: inChinese(1, SPRING_ZH),
@@ -280,6 +293,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     await core.updateSettings({ user: { language: "zh-CN" } });
     const twice = await cited(agent, "大潮 每月 两次", "大潮每月出现两次");
 
+    await lookedInBoth(agent);
     const first = await report(agent, mindId, given.task, [
       { n: 1, verdict: "supported", cites: [twice], explanation: "It says twice a month." },
       { n: 2, verdict: "not found", explanation: "The Documents say nothing of neap tides." },
@@ -302,6 +316,34 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     });
   });
 
+  // protects=a result not looked for in every language and explained in the wrong one comes back once, with both reasons, and its next answer stands (#5036, #3886); fails_when=the second reason comes only after the first is met, or the next answer is sent back again
+  it("gives every reason a result comes back for in one answer, and sends it back once", async () => {
+    const { core, agent, mindId, given } = await paired([SPRING_ZH, PENGUINS_ZH].join("\n\n"));
+    const twice = await cited(agent, "大潮 每月 两次", "大潮每月出现两次");
+    const spring = { n: 1, verdict: "supported", cites: [twice] };
+    const penguins = {
+      n: 2,
+      verdict: "not found",
+      explanation: "The Documents say nothing of penguins.",
+    };
+    const first = await report(agent, mindId, given.task, [spring, penguins]);
+    expect(first).toMatchObject({ marked: 1, unreported: [2] });
+    expect(first.sentences?.map(({ text }) => text)).toEqual([PENGUINS_ZH]);
+    expect(first.how).toContain(
+      `${translate("en", "agents.check.otherLanguage", { languages: "English" })} ${translate("en", "agents.check.explainInChineseToo")}`,
+    );
+    expect(first.next).not.toContain("Marked with an explanation");
+
+    const second = await report(agent, mindId, first.task ?? "", [{ ...penguins, n: 1 }]);
+    expect(second).toMatchObject({ marked: 1, unreported: [] });
+    expect(second.next).toContain(COUNTED);
+    expect(second.next).not.toContain("Marked with an explanation");
+    expect((await cards(core, mindId)).get(PENGUINS_ZH)).toEqual({
+      state: "unsupported",
+      explains: penguins.explanation,
+    });
+  });
+
   // protects=an English User can read why their AI marked a sentence; fails_when=a Chinese explanation on an English Note's card isn't asked for again, or an English one quoting Chinese words is
   it("in an English Note, asks again for a Chinese explanation by name, and not for English ones that quote Chinese", async () => {
     const { core, agent, mindId, given } = await paired([SPRING, NEAP, PENGUINS].join("\n\n"));
@@ -313,6 +355,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     );
     const quoted = "The Documents call them “大潮” and say they come twice a month.";
 
+    await lookedInBoth(agent);
     const first = await report(agent, mindId, given.task, [
       { n: 1, verdict: "supported", cites: [twice], explanation: quoted },
       {
@@ -344,6 +387,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       }));
 
     const zh = await paired([SPRING_ZH, NEAP_ZH, PENGUINS_ZH, GULLS_ZH, SPRING].join("\n\n"));
+    await lookedInBoth(zh.agent);
     const reportedZh = await report(
       zh.agent,
       zh.mindId,
@@ -356,6 +400,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     expect(reportedZh.next).toBe(inChinese(nOf(zh.given, SPRING), SPRING));
 
     const en = await paired([SPRING, NEAP, PENGUINS, GULLS_ZH].join("\n\n"));
+    await lookedInBoth(en.agent);
     const reportedEn = await report(
       en.agent,
       en.mindId,
@@ -376,6 +421,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     const twice = await cited(agent, "大潮 每月 两次", "大潮每月出现两次");
     const onlyQuote = "“The range of a spring tide is the largest of the month.”";
 
+    await lookedInBoth(agent);
     const reported = await report(agent, mindId, given.task, [
       { n: 1, verdict: "supported", cites: [twice] },
       { n: 2, verdict: "not found", explanation: "  " },

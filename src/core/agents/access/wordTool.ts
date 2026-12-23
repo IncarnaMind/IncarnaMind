@@ -43,7 +43,17 @@ export function createAccessWordTool(
     disclosed: string[];
   },
 ) {
-  const { conversationFiles, deps, fitWhile, grant, opened, pairingId, resultFits, t } = base;
+  const {
+    cleanWritten,
+    conversationFiles,
+    deps,
+    fitWhile,
+    grant,
+    opened,
+    pairingId,
+    resultFits,
+    t,
+  } = base;
   const { leftOut, tellCitations, visualsFor } = citationTellMod;
   const { fitResult } = callFormatMod;
   const { scopeOf, stillReaching } = scopeMod;
@@ -83,7 +93,7 @@ export function createAccessWordTool(
           : deps.admit(pairingId);
       const inScope = new Set(scopeOf(pairing, undefined));
       const inline = resolveInlineCitations(pairing, inScope, [written], inlineFiles, true);
-      const resolved = inline.texts[0] ?? "";
+      const resolved = cleanWritten(inline.texts[0] ?? "");
       const tokens = tokensIn(pairing, inScope, [resolved], true);
       const made = draftBlocks(resolved, tokens, visuals);
       const cited = [...tokens.values()];

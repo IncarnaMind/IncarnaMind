@@ -90,6 +90,10 @@ export const messages = {
     "Sentence {n} was marked not checked because {cite} couldn’t be kept; continue with any remaining sentences.",
   "agents.check.explainInChinese":
     "Marked with an explanation in English, and the note is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
+  "agents.check.explainInChineseToo":
+    "Its explanation is in English: write it as one plain sentence in Chinese, the language of the text checked.",
+  "agents.check.explainInEnglishToo":
+    "Its explanation is in Chinese: write it as one plain sentence in English, the language of the text checked.",
   "agents.check.explainInEnglish":
     "Marked with an explanation in Chinese, and the note is in English: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in English; a quote, title or name can stay as its Document writes it.",
   "agents.check.failed": "IncarnaMind couldn’t check the note: {message}",
@@ -163,6 +167,10 @@ export const messages = {
     "Only a note this agent wrote with create_mind can be checked. It didn’t write this one.",
   "agents.check.nothingLeft":
     "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
+  "agents.check.otherLanguage":
+    "Documents here are also in {languages}, and a search finds only the language it is in: search with query, giving several words in {languages} for what this sentence says, not with phrases, which finds only those exact words. Then report it again.",
+  "agents.check.restOfSource":
+    "The lines given are only part of {documents}: read all of it with read_passages (cited: true) before you say what it leaves out, then report this sentence again.",
   "agents.check.offLatestPage":
     "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
   "agents.check.offLatestPage.one":

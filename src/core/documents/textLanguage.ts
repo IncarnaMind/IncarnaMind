@@ -83,6 +83,42 @@ export function detectLanguage(text: string, minimumWords = MIN_COMMON_WORDS): T
   return bestCount >= minimumWords ? best : null;
 }
 
+/** A language holds a fair part of a text from this share of it: two halves of a call, not a quotation. */
+const FAIR_PART = 0.25;
+/** About a paragraph, so each half of a text that changes language is told by itself. */
+const PIECE = 500;
+/** How many words a CJK character says, so an hour of each language weighs about the same. */
+const CJK_WORDS = 0.6;
+
+/**
+ * The languages a fair part of `text` is written in, the most of it first: both of a call that
+ * changes language halfway or of a contract in two (#5036), and one of a Chinese text with
+ * English names in it.
+ */
+export function detectLanguages(text: string): TextLanguage[] {
+  const parts = new Map<TextLanguage | null, number>();
+  const add = (language: TextLanguage | null, amount: number) => {
+    if (amount > 0) parts.set(language, (parts.get(language) ?? 0) + amount);
+  };
+  for (let at = 0; at < text.length; at += PIECE) {
+    const piece = text.slice(at, at + PIECE);
+    // Each script by itself: a paragraph and its translation can stand in one piece.
+    const latin = piece.match(/\p{Script=Latin}+/gu) ?? [];
+    const cjk = piece.match(
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu,
+    );
+    add(detectLanguage(latin.join(" ")), latin.length);
+    if (cjk) add(detectLanguage(cjk.join("")), cjk.length * CJK_WORDS);
+  }
+  const whole = [...parts.values()].reduce((sum, amount) => sum + amount, 0);
+  const fair = [...parts]
+    .sort(([, a], [, b]) => b - a)
+    .flatMap(([language, amount]) => (language && amount >= whole * FAIR_PART ? [language] : []));
+  if (fair.length > 0) return fair;
+  const mostly = detectLanguage(text);
+  return mostly ? [mostly] : [];
+}
+
 /** How much of a text its language is told from: the start of a long Mind says it as well as all of it. */
 export const LANGUAGE_SAMPLE = 4000;
 
@@ -93,14 +129,12 @@ const CJK_LANGUAGES: ReadonlySet<TextLanguage | null> = new Set(["Chinese", "Jap
 
 export const writtenInCjk = (text: string): boolean => CJK_LANGUAGES.has(detectLanguage(text));
 
-/** How many Documents are in each language: the most common first, then by name. */
+/** How many Documents are in each language, one in two counted for both: the most common first, then by name. */
 export function languageList(
-  languages: Iterable<TextLanguage | null>,
+  languages: Iterable<TextLanguage>,
 ): { language: TextLanguage; documents: number }[] {
   const counts = new Map<TextLanguage, number>();
-  for (const language of languages) {
-    if (language) counts.set(language, (counts.get(language) ?? 0) + 1);
-  }
+  for (const language of languages) counts.set(language, (counts.get(language) ?? 0) + 1);
   return [...counts]
     .map(([language, documents]) => ({ language, documents }))
     .sort((a, b) => b.documents - a.documents || a.language.localeCompare(b.language));

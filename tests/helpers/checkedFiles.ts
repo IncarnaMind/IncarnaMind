@@ -29,6 +29,7 @@ const checkingBy =
   (verdict: Verdict, asked: Asked) => async (agent: Agent, request: RunRequest) => {
     const mindId = mindIdOf(request);
     let { given } = await called(agent, "check_mind_yourself", { mindId });
+    const inBoth = String((given as { how?: string }).how).includes("The Documents are in");
     while (given.task && (given.sentences ?? []).length > 0) {
       asked.sentences.push(...(given.sentences ?? []).map(({ text }) => text));
       asked.passages.push(...(given.passages ?? []).map(({ text }) => text));
@@ -37,6 +38,9 @@ const checkingBy =
           .filter(({ ref }) => refs.includes(ref))
           .flatMap(({ text }) => text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]\s]+\]/gu) ?? [])
           .slice(0, 1);
+      // A "not found" waits for a search in each language of the Documents (#5036).
+      for (const query of inBoth ? ["harbour ferry", "港口 渡轮"] : [])
+        await called(agent, "search", { query });
       const reported = await called(agent, "report_check", {
         mindId,
         task: given.task,
