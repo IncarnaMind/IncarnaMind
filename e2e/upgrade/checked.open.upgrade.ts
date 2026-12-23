@@ -17,7 +17,7 @@ import {
   writeOwnAiScenario,
 } from "../ownAiStandIn";
 import { openNote } from "./agents";
-import { betterScanScript, CHECKED_PROFILES, truthOf, WORDS } from "./checkedLibrary";
+import { betterScanScript, CHECKED_PROFILES, drawnLines, truthOf, WORDS } from "./checkedLibrary";
 import { manifestPath, profileDirs, SNAPSHOTS, UPGRADE_ROOT, viaCore } from "./layout";
 import { type Manifest, takeManifest } from "./manifest";
 import { copyTree, restore } from "./restore";
@@ -159,6 +159,24 @@ for (const language of ["en", "zh-CN"] as const) {
       const mac = items.find(({ name }) => name === w.files.pdf);
       expect(mac?.state).toMatchObject({ kind: "checked" });
       expect(mac?.state?.partly ?? false).toBe(false);
+
+      // What an update reads of a deck for the first time waits; the rest stands as it was (#5099).
+      const drawn = items.find(({ name }) => name === w.files.drawn);
+      const said = drawn?.read?.text ?? "";
+      const added = [w.drawn.equation.join("2^22"), w.drawn.diagram];
+      for (const line of [...drawnLines(language, true), ...added]) expect(said).toContain(line);
+      const judged = drawn?.read?.marks.map((mark) => String(mark.on)) ?? [];
+      for (const line of added) expect(judged.join("\n")).not.toContain(line);
+      expect(drawn?.state).toMatchObject({ partly: true });
+      await openNote(window, w.notes.cited);
+      await window
+        .getByTestId("mind-pane")
+        .locator(`[data-testid="citation-chip"][aria-label*="${w.files.drawn}"]`)
+        .click();
+      await expect(
+        window.getByTestId("viewer").locator('[data-slide="1"] [data-quote-highlight]').first(),
+      ).toHaveText(w.drawn.cited);
+      await still("drawn-cited");
 
       // What is typed and not sent is there after the next start (#5047).
       await openNote(window, w.notes.late);

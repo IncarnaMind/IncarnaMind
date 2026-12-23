@@ -29,6 +29,7 @@ import {
   type CheckedLanguage,
   claimsOf,
   deckOf,
+  drawnLines,
   reportFiles,
   reportPage,
   scanScript,
@@ -225,6 +226,39 @@ for (const language of ["en", "zh-CN"] as const satisfies readonly CheckedLangua
         items.push({ name, kind: "file", id: await idOf(window, name) });
       }
 
+      // A deck checked, its wrong line put right by hand on the slide, and checked again.
+      await openFile(window, w.files.drawn);
+      await pressCheck(window, "file");
+      const drawn = await idOf(window, w.files.drawn);
+      await viaCore(
+        window,
+        async (core, { documentId, lines }) => {
+          const now = (await core.listDocuments()).find(({ id }) => id === documentId);
+          const { sittingId } = await core.editDeck({
+            documentId,
+            sittingId: null,
+            shown: now?.contentHash ?? "",
+            edits: [
+              {
+                kind: "text",
+                slide: 1,
+                shape: "3",
+                paragraphs: lines.map((text, paragraph) => ({
+                  source: paragraph,
+                  runs: [{ source: { paragraph, run: 0 }, text }],
+                })),
+              },
+            ],
+          });
+          await core.closeDeckSitting(sittingId);
+        },
+        { documentId: drawn, lines: drawnLines(language, true) },
+      );
+      await settled(window, 1);
+      await openFile(window, w.files.drawn);
+      await pressCheck(window, "file");
+      items.push({ name: w.files.drawn, kind: "file", id: drawn });
+
       const claims = claimsOf(language).map((text) => ({ runs: [{ text }] }));
       const corpus = [...added, ...linkedA, ...linkedB].filter(
         (file: CorpusFile) => file.lines.length > 0,
@@ -310,6 +344,7 @@ for (const language of ["en", "zh-CN"] as const satisfies readonly CheckedLangua
         w.web[0]?.line ?? "",
         w.market.lines[0] ?? "",
         w.contract.clauses[1]?.[1][0] ?? "",
+        w.drawn.cited,
         ...linesOf(10, 12),
       ]);
       expect(cited.length).toBeGreaterThan(14);
