@@ -57,6 +57,8 @@ export interface CheckItemsOptions {
     stop(targetId: string): void;
     stopReply(turnId: string): void;
     running(): readonly { mindId: string }[];
+    /** Whether a check of the whole target goes on or is starting; false for one being stopped. */
+    isRunning(targetId: string): boolean;
   };
   /** Where no program of the User's runs a background Check: the Note's conversation (#4343). */
   inConversation(): ConversationChecks | undefined;

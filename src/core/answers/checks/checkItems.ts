@@ -131,23 +131,20 @@ export function createCheckItems(options: CheckItemsOptions) {
     return checkWhole(targetId, input, pairingId, stop);
   }
 
-  const runningNow = (): Set<string> =>
-    new Set([
-      ...appRuns.keys(),
-      ...options.runningBuiltIn().map((run) => run.mindId),
-      ...options.ownAi.running().map((run) => run.mindId),
-      ...(options.inConversation()?.runningWhole() ?? []).map((run) => run.mindId),
-    ]);
+  const runningInApp = (): string[] => [
+    ...appRuns.keys(),
+    ...options.runningBuiltIn().map((run) => run.mindId),
+    ...(options.inConversation()?.runningWhole() ?? []).map((run) => run.mindId),
+  ];
 
-  /** Whether the target is being checked, or another press on the same item is still starting its check. */
+  /** Whether a run of the target goes on, not one being stopped, or an earlier press is still starting one. */
   const goesOn = (targetId: string, requestId: string): boolean => {
-    const key = presses.get(requestId)?.key;
-    return (
-      runningNow().has(targetId) ||
-      [...presses].some(
-        ([id, press]) => id !== requestId && press.key === key && !press.stop.signal.aborted,
-      )
-    );
+    if (options.ownAi.isRunning(targetId) || runningInApp().includes(targetId)) return true;
+    const pressed = [...presses.values()];
+    const own = presses.get(requestId);
+    return pressed
+      .slice(0, own ? pressed.indexOf(own) : 0)
+      .some((earlier) => earlier.key === own?.key && !earlier.stop.signal.aborted);
   };
 
   /** A file's check, in its own document or a Note made for it before: one press, every claim. */
@@ -315,7 +312,10 @@ export function createCheckItems(options: CheckItemsOptions) {
     /** Where each item's check stands, the one count every list shows. */
     checkStates(given: unknown): CheckItemState[] {
       if (!Array.isArray(given)) throw new InvalidInputError({ key: "error.check.item" });
-      const running = runningNow();
+      const running = new Set([
+        ...runningInApp(),
+        ...options.ownAi.running().map((run) => run.mindId),
+      ]);
       return given.map((each) => stateOf(parseItem(each), running));
     },
 

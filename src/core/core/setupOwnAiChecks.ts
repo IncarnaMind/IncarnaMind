@@ -191,6 +191,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
       stop: (targetId) => ownAiChecks.stop(targetId),
       stopReply: (turnId) => ownAiChecks.stopReply(turnId),
       running: () => ownAiChecks.runningChecks(),
+      isRunning: (targetId) => ownAiChecks.checkInProgress(targetId) !== undefined,
     },
     inConversation: () => late.acpNarrowChecks,
     checkers: createItemCheckers({

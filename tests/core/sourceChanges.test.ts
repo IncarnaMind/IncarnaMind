@@ -158,6 +158,16 @@ describe.each(LANGUAGES)("A report checked before its price list changed (%s)", 
     expect([...(await run)].sort()).toEqual([shop.lamp, shop.rope, shop.opening].sort());
   });
 
+  test("Check again on the line asks all of it also right after a check was stopped", async () => {
+    const { shop, save, core, file, since } = await checkedReport(language);
+    await save(shop.newer, wordOf(shop.list(118)));
+    const item = await file(REPORT);
+    await core.checkItem({ item });
+    await core.stopItemCheck(item);
+    await core.checkItem({ item, added: true });
+    await expect.poll(since, { timeout: 30_000 }).toEqual({});
+  });
+
   test("a line not found is asked again once a source's new version may say it", async () => {
     const { shop, save, shown, press, file, since } = await checkedReport(language);
     await save("Terms.docx", wordOf([...shop.terms, shop.opening]));
