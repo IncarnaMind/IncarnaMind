@@ -29,7 +29,15 @@ import { corePropertiesXml, docxOf, xlsxOf, xlsxPackage } from "../helpers/offic
 import { buildPdf } from "../helpers/pdf";
 import { gradientPng } from "../helpers/png";
 import { para, pptxOf, rel, sp, txBody } from "../helpers/pptx";
-import { escapeXml, paragraph, run, table, type WordFileInput, wordFile } from "../helpers/word";
+import {
+  escapeXml,
+  paragraph,
+  run,
+  STYLES,
+  table,
+  type WordFileInput,
+  wordFile,
+} from "../helpers/word";
 
 beforeAll(buildAgentShim, 60_000);
 
@@ -59,14 +67,28 @@ const swapped = (first: string, second: string) =>
     },
   });
 
+const oldStyle = (marks: string) =>
+  `${STYLES}<w:style w:type="paragraph" w:styleId="Old"><w:name w:val="Old"/><w:rPr>${marks}</w:rPr></w:style>`;
+
 const cell = (at: string, value: string | number, formula?: string) =>
   typeof value === "number"
     ? `<c r="${at}">${formula ? `<f>${formula}</f>` : ""}<v>${value}</v></c>`
     : `<c r="${at}" t="inlineStr"><is><t>${escapeXml(value)}</t></is></c>`;
 const sheet = (
-  given: { lamp?: number; formula?: string; footer?: string; style?: string; parts?: string } = {},
+  given: {
+    lamp?: number;
+    formula?: string;
+    footer?: string;
+    style?: string;
+    parts?: string;
+    format?: string;
+    struck?: boolean;
+  } = {},
 ) =>
   xlsxPackage({
+    ...(given.format && {
+      styles: `<numFmts count="1"><numFmt numFmtId="164" formatCode="${escapeXml(given.format)}"/></numFmts><fonts count="2"><font/><font>${given.struck ? "<strike/>" : ""}</font></fonts><cellXfs count="2"><xf/><xf numFmtId="164" fontId="1"/></cellXfs>`,
+    }),
     sheets: [
       {
         name: "Prices",
@@ -150,6 +172,18 @@ const CHANGED: Record<string, [string | Buffer, string | Buffer]> = {
   ],
   "a cell.xlsx": [sheet(), sheet({ lamp: 118 })],
   "a formula with the same result.xlsx": [sheet({ formula: "100+20" }), sheet({ formula: "60*2" })],
+  "元到万元.xlsx": [
+    sheet({ style: 's="1"', format: '0"元"' }),
+    sheet({ style: 's="1"', format: '0"万元"' }),
+  ],
+  "a price struck out.xlsx": [
+    sheet({ style: 's="1"', format: "0" }),
+    sheet({ style: 's="1"', format: "0", struck: true }),
+  ],
+  "a price struck out by its style.docx": [
+    word({ body: paragraph(LINE, { style: "Old" }), styles: oldStyle("") }),
+    word({ body: paragraph(LINE, { style: "Old" }), styles: oldStyle("<w:strike/>") }),
+  ],
   "a drawing on a sheet.xlsx": [sheet({ parts: "<a/>" }), sheet({ parts: "<b/>" })],
   "a sheet added.xlsx": [
     xlsxOf([{ name: "A", rows: [["Lamp", 120]] }]),

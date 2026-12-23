@@ -6,6 +6,8 @@
  */
 import { createHash } from "node:crypto";
 import type { DocumentKind } from "../api";
+import { struckStyles } from "./formats/xlsxStyles";
+import { parseXml } from "./formats/xml";
 import { isPackageKind, openPackage, type ZipArchive } from "./formats/zip";
 import type { PageText } from "./passages";
 import type { Processed } from "./processing";
@@ -48,8 +50,16 @@ const slideText = (xml: string) =>
     /<p:ph\b[^>]*\btype="(?:dt|ftr|sldNum)"/.test(shape) ? "" : shape,
   );
 
-/** Each cell's place, formula and value; a shared string's number moves with others, and its words are in the Units. */
-function sheetCells(xml: string): string {
+/** What a style or a shared string strikes out or hides: its words are in the Units all the same. */
+const struckBlocks = (xml: string, name: string) =>
+  [...xml.matchAll(new RegExp(`<((?:\\w+:)?${name})\\b[^>]*>[\\s\\S]*?</\\1>`, "g"))]
+    .map(([block]) => block)
+    .filter((block) => /<(?:\w+:)?(?:d?strike|vanish)\b/.test(block))
+    .sort()
+    .join("\n");
+
+/** Each cell's place, formula and value, and whether it is struck out; a shared string's number moves with others, and its words are in the Units. */
+function sheetCells(xml: string, struck: ReadonlySet<number>): string {
   const cells: string[] = [];
   for (const [, attributes = "", content = ""] of xml.matchAll(
     /<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g,
@@ -58,7 +68,8 @@ function sheetCells(xml: string): string {
     const at = /\br="([^"]*)"/.exec(attributes)?.[1] ?? "";
     const type = /\bt="([^"]*)"/.exec(attributes)?.[1] ?? "";
     const value = type === "s" ? content.replace(/<(?:\w+:)?v>[^<]*<\/(?:\w+:)?v>/g, "") : content;
-    cells.push(`${at} ${type} ${value}`);
+    const style = Number(/\bs="([^"]*)"/.exec(attributes)?.[1] ?? 0);
+    cells.push(`${at} ${type} ${struck.has(style) ? "struck out " : ""}${value}`);
   }
   return cells.join("\n");
 }
@@ -70,7 +81,7 @@ const relationships = (xml: string) =>
     .sort()
     .join("\n");
 
-const readerOf = (name: string): ((xml: string) => string) | null =>
+const readerOf = (name: string, struck: ReadonlySet<number>): ((xml: string) => string) | null =>
   RELATIONSHIPS.test(name)
     ? relationships
     : WORD_TEXT.test(name)
@@ -78,14 +89,20 @@ const readerOf = (name: string): ((xml: string) => string) | null =>
       : SLIDE.test(name)
         ? slideText
         : SHEET.test(name)
-          ? sheetCells
+          ? (xml) => sheetCells(xml, struck)
           : null;
 
 async function packageParts(zip: ZipArchive): Promise<string[]> {
-  const parts: string[] = [];
+  const textOf = async (name: string) => (zip.has(name) && (await zip.readText(name))) || "";
+  const cellStyles = await textOf("xl/styles.xml");
+  const struck = struckStyles(cellStyles ? parseXml(cellStyles) : undefined);
+  const parts = [
+    struckBlocks(await textOf("word/styles.xml"), "style"),
+    struckBlocks(await textOf("xl/sharedStrings.xml"), "si"),
+  ];
   for (const name of zip.names().sort()) {
     if (name.endsWith("/") || LEFT_OUT.some((each) => each.test(name))) continue;
-    const read = readerOf(name);
+    const read = readerOf(name, struck);
     if (read) parts.push(name, read((await zip.readText(name)) ?? ""));
     else {
       const raw = zip.raw(name);
