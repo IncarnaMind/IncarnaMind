@@ -8,6 +8,7 @@ import { plainDeck } from "../tests/helpers/pptx";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
+  clickEditItem,
   createDataFolder,
   dismissChatSetup,
   exportFromMenu,
@@ -261,6 +262,63 @@ test("files added after a draft with nothing to check against are offered for it
     await app.close();
   }
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a corrected draft added beside the file it corrects is offered as that file's new version, and one press gives the checked file its text and name, keeps the results of the lines that didn't change and offers the check of what is left, with Undo (#5011); fails_when=the line only offers to check the draft as a file of its own, the results are lost, both files stay after the press, or Undo leaves one of them out
+  test(`a corrected draft becomes the checked file's new version, and Undo puts both back (${language})`, async () => {
+    const same = [
+      COST,
+      VANS,
+      "The harbour office opens at eight and closes at six on every working day of the year.",
+      "Visitors pay their fee there before they leave the pier, in cash or by card.",
+      "The pilot boats are painted each spring, before the first cruise ship of the season calls.",
+    ];
+    const draft = (first: string) =>
+      wordFile({ body: [first, ...same].map((text) => paragraph(text)).join("") });
+    await writeFile(join(sources, "Harbour report.docx"), draft(TRIPS));
+    await writeFile(
+      join(sources, "Harbour report v2.docx"),
+      draft("The boats took 214,000 people across in 2025."),
+    );
+    const { app, window } = await launched(language);
+    try {
+      await added(window, files("Harbour facts.md", "Ramps.md", "Harbour report.docx"));
+      await pointAndClick(window, window.getByTestId("check-added-document"));
+      const button = window.getByTestId("file-check").getByTestId("note-check");
+      await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+      await expect(button).toContainText("2");
+      await window.keyboard.press("Escape");
+
+      await added(window, files("Harbour report v2.docx"));
+      const line = window.getByTestId("undo-line");
+      const offer = line.getByTestId("make-new-version");
+      const name = "Harbour report";
+      await expect(offer).toHaveText(translate(language, "undo.newVersionOf", { name }));
+      await pointAndClick(window, offer);
+      await expect(line.getByTestId("undo-message")).toHaveText(
+        translate(language, "undo.newVersion.renamed", { name, document: "Harbour report v2" }),
+      );
+      const tabs = window.getByRole("tab");
+      await expect(tabs).toHaveText(["Harbour report v2"]);
+      await expect(button).toContainText("1");
+
+      await pointAndClick(window, line.getByTestId("check-new-version"));
+      const card = window.getByTestId("file-check-card");
+      await expect(card).toBeVisible({ timeout: 60_000 });
+      await expect(card.getByTestId("file-health-supported")).toContainText("1");
+      await expect(button).toHaveAttribute("data-state", "look");
+      await expect(button).toContainText("1");
+      await window.keyboard.press("Escape");
+
+      await clickEditItem(app, "edit.undo");
+      await expect(tabs).toHaveText(["Harbour report"]);
+      await expect(button).toContainText("2");
+      await openDocumentFromAll(window, "Harbour report v2");
+    } finally {
+      await app.close();
+    }
+  });
+}
 
 for (const language of ["en", "zh-CN"] as const) {
   // protects=a folder linked with one draft in it offers that draft's check on its own line, before Undo, and the check runs against the folder's files; fails_when=the line offers only Undo, names a source, or the check can't start
