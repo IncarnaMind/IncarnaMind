@@ -19,6 +19,7 @@ export const messages = {
     "IncarnaMind 可读取 PDF、Word、Excel、PowerPoint、CSV、Markdown、图片、RTF、HTML 和文本文件",
   "skipped.next.pages": "请从 Pages 导出为 PDF，然后再添加",
   "skipped.next.pptx": "请在 PowerPoint 中另存为 .pptx，然后再添加",
+  "skipped.next.recording": "暂时无法添加录音或录像，可以添加转写稿（.vtt）。",
   "skipped.next.unreadable": "无法打开此文件：请确认它能打开，然后再添加",
   "skipped.next.wps.docx": "在 WPS Office 中另存为 .docx 后再添加",
   "skipped.next.wps.pptx": "在 WPS Office 中另存为 .pptx 后再添加",

@@ -12,6 +12,7 @@ import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { readableQuoteText } from "../../shared/readableQuote";
 import { SCOPE_KINDS, type ScopeKind, scopeIds } from "../../shared/searchScope";
+import { sentWords } from "../../shared/sentWords";
 import type { UnreadPlace } from "../../shared/unreadPlaces";
 import type { Printer } from "../adapters";
 import type {
@@ -63,6 +64,8 @@ export interface CheckRecordDependencies {
   scopeItemName(kind: ScopeKind, id: string): string | null;
   localMode(): boolean;
   language(): Language;
+  /** The name the User gave themselves, which stands for "Me" in what somebody else reads. */
+  userName?(): string | null;
   printer: Printer | null;
   paper(): PrintPaper;
   now(): string;
@@ -131,18 +134,18 @@ export interface CheckRecordMaker {
 export function createCheckRecord(deps: CheckRecordDependencies) {
   /**
    * `reach`: the Documents an outside agent the record is for reaches; null for the User.
-   * `listKept`: see `RecordSources`.
+   * `listKept`: see `RecordSources`. `sent`: worded for somebody else to read (`sentWords`).
    */
   async function build(
     mindId: unknown,
     reach: ReadonlySet<string> | null = null,
     libraryVersion: string | null = null,
-    listKept = false,
+    { listKept = false, sent = false }: { listKept?: boolean; sent?: boolean } = {},
   ): Promise<CheckRecord> {
     const mind = deps.mind(mindId);
     const language = deps.language();
     const providers = await deps.providers();
-    const t = translatorFor(language);
+    const t = sent ? sentWords(language, deps.userName?.() ?? null) : translatorFor(language);
     const keptInside = deps.keptInside
       ? (documentId: string) => deps.keptInside?.(mind.id, documentId) ?? null
       : null;
@@ -299,7 +302,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
 
     /** The record's files, the PDF first, each made when asked so that one failing leaves the other. */
     async files(mindId: unknown): Promise<CheckRecordMaker[]> {
-      const record = await build(mindId, null, null, true);
+      const record = await build(mindId, null, null, { listKept: true, sent: true });
       const { language } = record;
       const t = translatorFor(language);
       const base = t("checkRecord.fileName", { name: safeFileName(record.mind, "Note") });
@@ -312,7 +315,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
               language,
               paper: deps.paper(),
               title: base,
-              body: renderRecordHtml(record),
+              body: renderRecordHtml(record, deps.userName?.() ?? null),
               notes: [],
               footer: t("checkRecord.note"),
             });
