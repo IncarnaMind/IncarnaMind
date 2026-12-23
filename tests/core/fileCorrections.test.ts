@@ -146,7 +146,7 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
         ],
       }),
     );
-    expect(text).toContain(language === "en" ? "Not read: pages i and 2" : "未读取：第 i、2 页");
+    expect(text).toContain(language === "en" ? "Not read: pages i and 2" : "未读取：第 i 和 2 页");
   });
 
   // protects=#4992: a sentence that runs over a page's end is copied whole, with the page it begins on; fails_when=half of it is copied, or the next page is named

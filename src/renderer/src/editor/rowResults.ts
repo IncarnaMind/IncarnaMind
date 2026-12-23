@@ -123,8 +123,8 @@ export function rowLeftOut(row: ProseMirrorNode, skipped: ReadonlySet<string>): 
 }
 
 /**
- * Where the rows stand that a file's own check left out. It asks about the same cells under the same
- * headings once, and until #5040 it kept its finding by the first of the rows that say them. A table
+ * Where the rows stand that a file's own check left out. It asks once about rows that say the same,
+ * their marked headings included, and until #5040 it kept its finding by the first of them. A table
  * whose cells span rows is taken row by row: such a cell moves the headings of those below it.
  */
 export function rowsLeftOutIn(doc: ProseMirrorNode, skipped: ReadonlySet<string>): Set<number> {

@@ -1,6 +1,8 @@
 import { type ElectronApplication, type Page, test } from "@playwright/test";
 
-const CLIPBOARD_KEYS = /^(ControlOrMeta|Control|Meta)\+((Key)?[cx]|(Shift\+)?(Key)?v)$/i;
+const CLIPBOARD_KEYS =
+  /^(?:(?:ControlOrMeta|Control|Meta)\+(?:(?:Key)?[cx]|(?:Shift\+)?(?:Key)?v|Insert)|Shift\+(?:Insert|Delete))$/i;
+const CLIPBOARD_CALLS = /\bclipboard\b|\.(?:copy|cut|paste|pasteAndMatchStyle)\(/;
 
 /**
  * Whether specs may use this computer's clipboard: on GitHub's machines, and where
@@ -21,7 +23,7 @@ export async function guardClipboard(
   if (!guarded) return;
   const evaluate = app.evaluate.bind(app) as (run: unknown, argument?: unknown) => Promise<unknown>;
   app.evaluate = ((run: unknown, argument?: unknown) => {
-    if (/\bclipboard\b/.test(String(run))) skipForClipboard();
+    if (CLIPBOARD_CALLS.test(String(run))) skipForClipboard();
     return evaluate(run, argument);
   }) as typeof app.evaluate;
   app.on("window", guardKeys);
@@ -61,8 +63,10 @@ function sealPage(): void {
   window.addEventListener(
     "keydown",
     (event) => {
-      if (!event.isTrusted || event.altKey || !(event.metaKey || event.ctrlKey)) return;
-      if (!/^(c|x|v)$/i.test(event.key)) return;
+      if (!event.isTrusted || event.altKey) return;
+      const command = event.metaKey || event.ctrlKey;
+      if (!command && !event.shiftKey) return;
+      if (!(command ? /^(c|x|v|insert)$/i : /^(insert|delete)$/i).test(event.key)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     },

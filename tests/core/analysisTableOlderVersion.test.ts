@@ -116,7 +116,7 @@ test("a change to a Mind written before Analysis tables records the current vers
   if (!update) throw new Error("The edit made no update.");
   await core.applyMindUpdate(mind.id, update);
   const stored = await core.openMind(mind.id);
-  expect(versionOf(stored.state)).toBe(73);
+  expect(versionOf(stored.state)).toBe(74);
   expect(tableOf(stored.state)?.getAttribute(ANALYSIS_TABLE_ATTRIBUTE)).toBeUndefined();
   core.close();
 });

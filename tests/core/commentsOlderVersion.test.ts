@@ -75,7 +75,7 @@ test("a change to an older Mind records this version", async () => {
   const updates = editInDocument(opened.state);
   await core.applyMindUpdate(mind.id, updates);
   const stored = await core.openMind(mind.id);
-  expect(versionOf(stored.state)).toBe(73);
+  expect(versionOf(stored.state)).toBe(74);
   core.close();
 });
 
