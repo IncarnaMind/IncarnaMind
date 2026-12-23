@@ -9,6 +9,7 @@
 import { recordCiteSpans } from "../core/recordCites/parser";
 import { citedCases } from "./caseCitations";
 import { NAME_REACH, SOURCE_NUMBER, segmentsOf, startsAName, stopGoesOn } from "./sentenceStops";
+import { onOneLine, wrapsAsSpaces } from "./wrappedLines";
 
 /** An inline node in a paragraph's text. */
 export const INLINE_NODE = "￼";
@@ -235,12 +236,16 @@ function enclosedQuotations(text: string): Enclosed[] {
  * space follows ends it, as “…six weeks.” 我们同意… does (#3009). An English
  * sentence that quotes two sentences, in quotation marks or brackets, is one
  * sentence too: a stop inside a closed quotation ends nothing, and the one
- * that is its last character ends it when a space comes next (#3019).
+ * that is its last character ends it when a space comes next (#3019). A line
+ * wrapped by hand goes on in the next (#5021).
  */
 export const sentenceSpans = (written: string, figures: readonly number[] = []): SentenceSpan[] =>
-  spansOf(written, figures, false);
+  spansOf(wrapsAsSpaces(written), figures, false);
 
-/** `sentenceSpans` as checks cut before #5013: where the results they left are. */
+/** `sentenceSpans` of a Document's own text, a PDF's say, whose line breaks its reader has judged. */
+export const sentenceSpansByLine = (written: string): SentenceSpan[] => spansOf(written, [], false);
+
+/** `sentenceSpans` as checks cut before #5013 and #5021: where the results they left are. */
 export const earlierSentenceSpans = (
   written: string,
   figures: readonly number[] = [],
@@ -356,6 +361,10 @@ export function onlyNamesItsTable(text: string): boolean {
 export const comparableSentence = (text: string): string =>
   text.replaceAll(INLINE_NODE, "").replace(/\s+/gu, " ").trim();
 
+/** The words of the sentence at `span` of a paragraph's text, on one line. */
+export const wordsAt = (text: string, { from, to }: SentenceSpan): string =>
+  onOneLine(text.slice(from, to));
+
 /** The longest sentence Cite… starts with: a paragraph without a full stop gives its last words. */
 const LONGEST_START = 400;
 
@@ -368,7 +377,7 @@ export function lastSentence(text: string): string {
   const spans = sentenceSpans(text);
   const last = spans.at(-1);
   if (!last) return "";
-  const sentence = text.slice(last.from, last.to).replaceAll(INLINE_NODE, "").trim();
+  const sentence = wordsAt(text, last).replaceAll(INLINE_NODE, "").trim();
   if (sentence.length <= LONGEST_START) return sentence;
   const tail = sentence.slice(-LONGEST_START);
   const word = tail.search(/\s/u);

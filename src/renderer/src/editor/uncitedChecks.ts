@@ -10,7 +10,12 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { UncitedCheck } from "../../../core/api";
 import { sentenceSpansKeeping } from "../../../shared/sentenceCuts";
-import { comparableSentence, INLINE_NODE, type SentenceSpan } from "../../../shared/sentences";
+import {
+  comparableSentence,
+  INLINE_NODE,
+  type SentenceSpan,
+  wordsAt,
+} from "../../../shared/sentences";
 import { translateNow } from "../i18n";
 import { hideMarkCard, showMarkCard } from "./markCards";
 
@@ -124,8 +129,7 @@ export function uncitedCheckDecorations(
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
     const text = textOf(node);
-    const checkOn = ({ from, to }: SentenceSpan) =>
-      bySentence.get(comparableSentence(text.slice(from, to).replaceAll(INLINE_NODE, "")));
+    const checkOn = (span: SentenceSpan) => bySentence.get(comparableSentence(wordsAt(text, span)));
     for (const span of sentenceSpansKeeping(text, ({ earlier }) => earlier.some(checkOn))) {
       const words = text.slice(span.from, span.to);
       const check = checkOn(span);

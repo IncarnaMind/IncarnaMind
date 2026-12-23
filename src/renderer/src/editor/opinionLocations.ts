@@ -6,6 +6,7 @@ import {
   CLAIM_CHECK_MARK,
   MIND_SETTINGS_FIELD,
 } from "../../../core/api";
+import { sentenceIn } from "../../../shared/inlineText";
 import { omittedOpinions, readOpinionSentences } from "../../../shared/opinions";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
 import { claimPlaces, claimSpans } from "./claimChecks";
@@ -28,6 +29,7 @@ function sentencesOf(block: ProseMirrorNode): BlockSentence[] {
   const places = claimPlaces(block, 0);
   const occurrences = new Map<string, number>();
   const found = places.sentences.map((span) => {
+    const read = sentenceIn(places, span.start, span.end);
     const occurrence = occurrences.get(span.text) ?? 0;
     occurrences.set(span.text, occurrence + 1);
     return {
@@ -35,8 +37,8 @@ function sentencesOf(block: ProseMirrorNode): BlockSentence[] {
       occurrence,
       from: span.from,
       to: span.to,
-      starts: places.starts.slice(span.start, span.end),
-      ends: places.ends.slice(span.start, span.end),
+      starts: read?.starts ?? [],
+      ends: read?.ends ?? [],
     };
   });
   blockSentences.set(block, found);
