@@ -511,7 +511,11 @@ export function createAgentAccess(
 
   const deps: AgentAccessDeps = { ...reach, lent };
 
-  const bound = deps.resultBound?.(pairingId) ?? DEFAULT_RESULT_BOUND;
+  // What a background check is given is parts of one text, as a long read's are (#4232).
+  const bound =
+    (grant?.kind === "check" ? deps.partBound?.(pairingId, false) : undefined) ??
+    deps.resultBound?.(pairingId) ??
+    DEFAULT_RESULT_BOUND;
 
   const currentPartBound = () =>
     deps.partBound?.(

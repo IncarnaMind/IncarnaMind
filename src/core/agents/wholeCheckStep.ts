@@ -21,6 +21,7 @@ const CHECK_STEP_PROBLEMS = new Set<string>([
   "billing",
   "org-plan-off",
   "timeout",
+  "no-new-results",
   "stalled",
   "compaction",
   "no-marks",

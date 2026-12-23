@@ -1502,8 +1502,8 @@ export interface CoreAdapters {
    */
   ownAiTellMs?: number;
   /**
-   * How long a Note's check on the User's own AI may take, all its runs side by side together
-   * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.
+   * How long a check on the User's own AI may go without a new result from any of its runs side by
+   * side (#3946, #4232). Defaults to 15 minutes; tests shorten it.
    */
   ownAiCheckMs?: number;
   /** Test-only: shorten `CHECK_WAIT_MS` before `check_this_note` returns `running` (#4138). */

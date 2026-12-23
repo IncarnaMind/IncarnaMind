@@ -101,6 +101,7 @@ export type NoteTurnProblem =
   | Exclude<
       OwnAiCheckProblem,
       | OwnAiScopeProblem
+      | "no-new-results"
       | "partly-checked"
       | "changed"
       | "evidence-unkept"

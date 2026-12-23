@@ -22,6 +22,7 @@ const TRIES_AGAIN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "partly-checked",
   "changed",
   "timeout",
+  "no-new-results",
   "bad-config",
   "settings-invalid",
   "settings-unreadable",

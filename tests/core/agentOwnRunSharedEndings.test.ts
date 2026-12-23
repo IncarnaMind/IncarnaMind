@@ -276,7 +276,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(view.card).toMatchObject({ kind: "partly-checked", sentences: 54 });
   });
 
-  // protects=one clock for the whole check: its runs side by side stop together when it runs out, the check fails as timed out, and the Note counts what is left; fails_when=each run keeps its own clock, the check reads stopped or Checked
+  // protects=one clock for the whole check: its runs side by side stop together when it runs out, the check fails for want of a new result, and the Note counts what is left; fails_when=each run keeps its own clock, the check reads stopped or Checked
   it("stops every run when the check's one clock runs out, and counts what is left", async () => {
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -292,7 +292,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
 
     await core.checkWithOwnAi(mindId);
     expect(await ended()).toEqual([
-      expect.objectContaining({ outcome: "failed", problem: "timeout" }),
+      expect.objectContaining({ outcome: "failed", problem: "no-new-results" }),
     ]);
     expect(run.runs).toHaveLength(2);
     const view = await noteCheckView(core, mindId);
@@ -322,12 +322,12 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
 
     await core.checkWithOwnAi(mindId);
     expect(await ended()).toEqual([
-      expect.objectContaining({ outcome: "failed", problem: "timeout" }),
+      expect.objectContaining({ outcome: "failed", problem: "no-new-results" }),
     ]);
     expect(told).toEqual(run.runs.map(() => translate("en", "agents.problem.checkTimedOut")));
   });
 
-  // protects=a check that judged every sentence before its one clock ran out is done, not timed out; fails_when=it reads "took longer than 15 minutes… Try again" with every sentence marked (#3955)
+  // protects=a check that judged every sentence before its one clock ran out is done, not timed out; fails_when=it reads "gave no new result for 15 minutes… Try again" with every sentence marked (#3955)
   it("lands a check that judged every sentence when its clock runs out", async () => {
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -636,7 +636,11 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
     const lines = log.slice(0, 15);
     const drawn = { drawn: [] as string[][], bytes: [] as number[] };
     const run = runner(judging(drawn));
-    const { core, mindId, ended, marks } = await written(run.adapter, lines, { log, cited: true });
+    const { core, mindId, ended, marks } = await written(run.adapter, lines, {
+      log,
+      cited: true,
+      program: "codex",
+    });
 
     await core.checkWithOwnAi(mindId);
     expect((await ended())[0]?.outcome).toBe("landed");
@@ -661,6 +665,7 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
     const { core, mindId, ended } = await written(run.adapter, [long], {
       cited: true,
       quoting: () => COPY_OF_FIRST,
+      program: "codex",
     });
 
     await core.checkWithOwnAi(mindId);

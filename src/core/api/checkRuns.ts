@@ -25,7 +25,10 @@ export type OwnAiCheckProblem =
   | "billing"
   /** The User's organization has switched off its plans in the program (#4995). */
   | "org-plan-off"
+  /** A request of a Note's conversation, or a check asked by its link, ran out of its time. */
   | "timeout"
+  /** None of a background check's runs judged anything new for 15 minutes (#4232). */
+  | "no-new-results"
   /** It got nowhere for three minutes, sending nothing or only that it was alive, and was stopped. */
   | "stalled"
   /** Condensing its conversation so far didn't finish in ten minutes. */
