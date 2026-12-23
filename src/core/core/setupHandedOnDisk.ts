@@ -4,6 +4,7 @@ import { translate } from "../../shared/i18n";
 import { silentLogger } from "../activityLog";
 import { createHandedOnDisk } from "../agentFiles/onDisk";
 import { createVersionRead } from "../agentFiles/versionRead";
+import { createCheckedFileNow } from "../answers/checks/checkedFileNow";
 import { isInside } from "../documents/files";
 import { writeWholeFile } from "../documents/writeWhole";
 import type { Stage31 } from "./setupAgents";
@@ -20,10 +21,12 @@ export function setupHandedOnDisk(ctx: Stage31) {
   const {
     adapters,
     agents,
+    bind,
     dataDir,
     deckFiles,
     documents,
     events,
+    fileChecks,
     handOver,
     handedFiles,
     late,
@@ -81,7 +84,18 @@ export function setupHandedOnDisk(ctx: Stage31) {
     signal: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
-  return { handedOnDisk };
+  const checkedFileNow = createCheckedFileNow({
+    fileChecks,
+    document,
+    isLive: (documentId) => documents.getMany([documentId]).length > 0,
+    handed: (documentId) => (handedFiles.holding(documentId).length > 0 ? handedOnDisk : null),
+    savedAgain: documents.savedAgain,
+    say: (key, values) => translate(settings.get().language, key, values),
+    sleep,
+    signal: lifetime.signal,
+  });
+  bind({ checkedFileNow });
+  return { checkedFileNow, handedOnDisk };
 }
 
 export type StageOnDisk = Stage31 & ReturnType<typeof setupHandedOnDisk>;

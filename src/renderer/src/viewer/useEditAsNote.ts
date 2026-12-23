@@ -10,6 +10,7 @@ import { core } from "../core";
 import { translateNow } from "../i18n";
 import { openCardOf } from "../itemCard";
 import { itemKey } from "../itemCheck";
+import { useNotices } from "../notices";
 import { useAppStore } from "../store";
 import { refusalKey } from "../wordImport";
 
@@ -35,18 +36,25 @@ export function useEditAsNote(
     item.kind === "file" && version !== null ? { ...item, contentHash: version } : null;
   const latest = useRef({ file, item, name, onOpened });
   latest.current = { file, item, name, onOpened };
+  /** The notice the last try left, which the next one answers. */
+  const said = useRef<number | undefined>(undefined);
 
   const run = useCallback(() => {
     const now = latest.current;
     const { file: checked } = now;
     if (!checked) return;
     setWorking(true);
+    if (said.current !== undefined) useNotices.getState().dismissError(said.current);
+    const report = (error: unknown) => {
+      useNotices.getState().showError(error);
+      said.current = useNotices.getState().errors.at(-1)?.id;
+    };
     void (async () => {
       const store = useAppStore.getState();
       try {
         const made = await core.editFileAsNote(checked);
         if (made.kind === "refused") {
-          store.reportError(new Error(translateNow(refusalKey(made.refusal), { name: now.name })));
+          report(new Error(translateNow(refusalKey(made.refusal), { name: now.name })));
         } else if (made.kind === "changed") {
           useChangedFiles.setState({ [itemKey(now.item)]: true });
           openCardOf(now.item);
@@ -55,7 +63,7 @@ export function useEditAsNote(
           await store.showNewMind(made.mind);
         }
       } catch (error) {
-        store.reportError(error);
+        report(error);
       } finally {
         setWorking(false);
       }

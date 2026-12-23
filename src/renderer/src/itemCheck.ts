@@ -43,6 +43,8 @@ export type { CheckItem };
 /** The words for a file whose check couldn't be made. */
 export function refusalWords(made: Exclude<FileCheckMade, { ok: true }>): string {
   switch (made.reason) {
+    case "saved-again":
+      return translateNow(`error.check.savedAgain.${made.why}`, { name: made.name });
     case "too-many":
       return translateNow(
         made.kind === "items" ? "verify.refused.tooManyItems" : "verify.refused.tooMany",
@@ -120,6 +122,11 @@ async function follow(
 ): Promise<boolean> {
   switch (start.kind) {
     case "refused":
+      if (start.made.reason === "saved-again") {
+        const { name, why } = start.made;
+        recordOutcome(item, { kind: "saved-again", name, why }, startHash);
+        return true;
+      }
       useAppStore.getState().reportError(new Error(refusalWords(start.made)));
       return false;
     case "app":
@@ -284,7 +291,7 @@ export async function checkInBackground(
   const startHash = currentHashOf(item);
   const start = await core.checkItem({ item, pairingId, ...(again && { again: true }) });
   if (start.kind === "refused") {
-    useAppStore.getState().reportError(new Error(refusalWords(start.made)));
+    await follow(item, start, undefined, startHash);
     return true;
   }
   if (start.kind === "own-ai" && (item.kind === "file" || item.kind === "canvas")) {

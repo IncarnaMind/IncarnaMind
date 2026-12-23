@@ -245,7 +245,8 @@ export type NamedFile =
    * `file`: the file itself, the same by every path to it, a hard link's among them.
    */
   | { kind: "read"; bytes: Uint8Array; path: string; file?: string }
-  | { kind: "unreadable" }
+  /** `held`: another program has it open and lets nobody read it. */
+  | { kind: "unreadable"; held?: true }
   | { kind: "too-large" };
 
 /**

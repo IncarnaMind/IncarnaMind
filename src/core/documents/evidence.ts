@@ -88,6 +88,8 @@ export interface EvidenceDependencies {
   db: Database;
   textCopies: Pick<TextCopies, "holding" | "importedRead" | "rememberImported">;
   checkedFiles: Pick<CheckedFiles, "sharing">;
+  /** Settles once the files saved again are read, or waited for long enough (./savedAgain). */
+  documentsCurrent(stop?: AbortSignal): Promise<void>;
   /** Settles once every Document's text is fingerprinted (`fillTextFingerprints`). */
   textFingerprinted(): Promise<void>;
   /**
@@ -257,8 +259,8 @@ export function createEvidence(deps: EvidenceDependencies) {
 
   return {
     /**
-     * Settles once `scope` can tell every copy of a checked file by its text. A check waits for
-     * it before taking its scope: Documents without a fingerprint (those an older version
+     * Settles once the files saved again are read (./savedAgain), and `scope` can tell every copy
+     * of a checked file by its text. A check waits for it before taking its scope: Documents without a fingerprint (those an older version
      * stored, one restored since) are fingerprinted one a turn, not all at once on this thread,
      * and the file a checked Note was imported from is read on a worker when no Document holds
      * its text (#2216). It also settles when `stop` aborts, so a stopped check ends at once;
@@ -267,8 +269,8 @@ export function createEvidence(deps: EvidenceDependencies) {
      * reads the closed database.
      */
     ready(stop?: AbortSignal, checked?: () => CheckedDocument): Promise<void> {
-      const filled = deps
-        .textFingerprinted()
+      const filled = Promise.resolve(deps.documentsCurrent(stop))
+        .then(() => deps.textFingerprinted())
         .then(() => Promise.all(checked ? importedReads(checked()) : []))
         .then(() => {});
       if (!stop) return filled;

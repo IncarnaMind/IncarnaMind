@@ -162,6 +162,7 @@ import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
 import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
+import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
 import { MIN_PAGE_TEXT } from "./scan/pages";
@@ -204,7 +205,7 @@ import {
   type UnitsReadPace,
   versionNow,
 } from "./unitsInPages";
-import { changedUnread, findUnreadDocuments } from "./unread";
+import { findUnreadDocuments, withChangedUnread } from "./unread";
 import { unreadMessage } from "./unreadMessage";
 import { createVectorIndex } from "./vectors";
 import type { SnapshotFile } from "./web";
@@ -2364,6 +2365,7 @@ export function createDocuments(options: DocumentsOptions) {
     readsTimedByWriter: options.readsTimedByWriter,
     hooks: {
       process: (id, changed, contentHash) => {
+        if (changed) savedAgain.changed(id);
         const row = changed ? find(id) : undefined;
         const ownTranscript =
           row?.kind === "transcript" &&
@@ -2444,6 +2446,7 @@ export function createDocuments(options: DocumentsOptions) {
     },
   });
   isPaused = (id) => library.isPaused(find(id)?.linked_folder_id ?? null);
+  const savedAgain = createSavedAgain({ db, library, row: find, isPaused, isClosed: () => closed });
   progressed = (linkedFolderId) => library.progressed(linkedFolderId);
   checkFile = (path) => {
     library.check([path]).catch(reportError);
@@ -3803,14 +3806,14 @@ export function createDocuments(options: DocumentsOptions) {
             (doc.failure?.reason === "pages-unread" || doc.failure?.reason === "forms-unread"),
         )
         .map((doc) => doc.id);
-      const unread = findUnreadDocuments(docs, documentIdsWithPassages(pdfIds));
-      const changed = library.changedUnread(documentIds).flatMap(({ id, why }) => {
-        const row = find(id);
-        return row ? [changedUnread(toDocument(row), why)] : [];
-      });
-      const ids = new Set(changed.map((file) => file.id));
-      return [...changed, ...unread.filter((file) => !ids.has(file.id))];
+      return withChangedUnread(
+        findUnreadDocuments(docs, documentIdsWithPassages(pdfIds)),
+        savedAgain.unread(documentIds),
+        find,
+      );
     },
+
+    savedAgain,
 
     /** The Documents whose text is stored while their scanned pages are still read (#3289). */
     stillReadingIds(): string[] {

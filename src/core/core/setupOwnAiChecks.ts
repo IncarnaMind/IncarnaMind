@@ -122,6 +122,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: agents.replyCheckGrant,
     ensureReachable: () => agents.ensureReachable(),
+    documentsCurrent: documents.savedAgain.settled,
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hosted.checkHeldBack,
     mindReadOnly: (mindId) =>
@@ -167,10 +168,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
   const checkItems = createCheckItems({
     fileChecks,
     document,
-    readAgain: (documentId) =>
-      ctx.handedFiles.holding(documentId).length === 0
-        ? null
-        : ctx.handedOnDisk.readAgain(documentId).then(() => ctx.lifetime.signal.throwIfAborted()),
+    readAgain: ctx.checkedFileNow.readAgain,
     makeCheck: (input) => checks.makeCheck(input),
     keepResults,
     canvas: (canvasId) => canvases.get(canvasId),

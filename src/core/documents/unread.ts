@@ -35,19 +35,32 @@ const CHANGED: Record<BlockedWhy, UnreadReason> = {
   refused: "changed",
 };
 
-/** A Document saved since its text was read, its file not readable since: the text is an older one. */
-export const changedUnread = (
-  document: Pick<Document, "id" | "name" | "path" | "linkedFolderId">,
-  why: BlockedWhy,
-): UnreadFile => ({
-  id: document.id,
-  name: basename(document.path) || document.name,
-  reason: CHANGED[why],
-  extension: null,
-  documentId: document.id,
-  pages: [],
-  ...(document.linkedFolderId != null && { linked: true as const }),
-});
+/** `unread`, after the Documents saved since their text was read: theirs is an older one. */
+export function withChangedUnread(
+  unread: readonly UnreadFile[],
+  changed: readonly { id: string; why: BlockedWhy }[],
+  rowOf: (
+    id: string,
+  ) => { name: string; path: string; linked_folder_id: string | null } | undefined,
+): UnreadFile[] {
+  const files = changed.flatMap(({ id, why }): UnreadFile[] => {
+    const row = rowOf(id);
+    if (!row) return [];
+    return [
+      {
+        id,
+        name: basename(row.path) || row.name,
+        reason: CHANGED[why],
+        extension: null,
+        documentId: id,
+        pages: [],
+        ...(row.linked_folder_id !== null && { linked: true as const }),
+      },
+    ];
+  });
+  const ids = new Set(files.map((file) => file.id));
+  return [...files, ...unread.filter((file) => !ids.has(file.id))];
+}
 
 /**
  * The Documents among `documents` that couldn't be read, and why: scans with no

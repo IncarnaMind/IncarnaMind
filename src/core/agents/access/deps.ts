@@ -185,6 +185,11 @@ export interface AgentAccessDeps
   fileCheckTarget?(targetId: string): Mind | undefined;
   /** Whether `targetId` is a file's check (`file:<id>`), not a Canvas's. */
   checksAFile?(targetId: string): boolean;
+  /**
+   * Settles once the files saved again are read, before an outside AI starts a check. Resolves
+   * with what it is told when the checked file itself was saved again.
+   */
+  savedAgain?(targetId: string, stop?: AbortSignal): Promise<string | null>;
   /** The pairing that handed over the file a file's check (`file:<id>`) is of; null for any other. */
   handedPairing?(targetId: string): string | null;
   /** The examples' Minds: never the User's, so no share of everything reaches one in no Folder. */

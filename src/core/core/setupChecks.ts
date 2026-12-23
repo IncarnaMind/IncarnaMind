@@ -173,6 +173,7 @@ export function setupChecks(ctx: Stage10) {
     scopeDocuments,
     unread: unreadIn,
     evidence,
+    checkedFileNow: (targetId, stop) => late.checkedFileNow.require(targetId, stop),
     ...(adapters.analysisRuntime && { analysisRuntime: adapters.analysisRuntime }),
     libraryLists: libraryListsOf,
     documents: {

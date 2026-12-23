@@ -331,6 +331,8 @@ export interface ChecksOptions
   /** The Documents a Search scope covers; with none, the User's own (`scopeDocuments`). */
   scopeDocuments(scope: SearchScope | null, mindId: string | null): string[] | null;
   evidence: Pick<Evidence, "ready" | "scope" | "search" | "best">;
+  /** Throws when a file's check would be of an older text than the file's (`CheckedFileNow`). */
+  checkedFileNow(targetId: string, stop: AbortSignal): Promise<void>;
   documents: ClaimCheckDependencies["documents"] &
     DocumentsSinceOptions["documents"] &
     Pick<RecordCiteSource, "batesHolders"> & {
@@ -1816,6 +1818,7 @@ export function createChecks(given: ChecksOptions) {
           : parsed.action;
       const tracked = track(parsed.requestId, parsed.mindId, action);
       try {
+        await options.checkedFileNow(parsed.mindId, tracked.signal);
         await options.evidence.ready(tracked.signal, () => leftOutOf(parsed.mindId));
         if (tracked.signal.aborted) return { kind: "cancelled" };
         return parsed.action === "contradiction-watch"

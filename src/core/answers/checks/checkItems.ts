@@ -65,12 +65,9 @@ export function createCheckItems(options: CheckItemsOptions) {
   ): Promise<CheckItemStart> {
     let item = shown;
     const shownHash = versionOf(shown);
-    const readAgain =
-      shownHash === options.document(shown.documentId).contentHash
-        ? options.readAgain(shown.documentId)
-        : null;
-    if (readAgain) {
-      await readAgain;
+    if (shownHash === options.document(shown.documentId).contentHash) {
+      const refused = await options.readAgain(shown.documentId, stop);
+      if (refused) return { kind: "refused", made: refused };
       item = { kind: "file", documentId: shown.documentId };
       const press = presses.get(input.requestId);
       if (press) press.key = keyOf(item);
