@@ -42,6 +42,50 @@ const tables = (items: readonly object[]) =>
   );
 
 describe("tables on a page", () => {
+  describe("under a page's running header set in pieces over the columns", () => {
+    const small = (items: ReturnType<typeof line>) =>
+      items.map((each) => ({
+        ...each,
+        transform: [7, 0, 0, 7, ...each.transform.slice(4)],
+        height: 7,
+      }));
+    const rows = [
+      ["Rank", "Port", "Tonnes"],
+      ["10", "Harwick", "11,840"],
+      ["11", "Longmere", "10,930"],
+      ["12", "Overby", "9,870"],
+    ];
+    const set = (from: number, header: ReturnType<typeof line>) => [
+      ...header,
+      ...rows.slice(from).flatMap((row, index) =>
+        line(700 - index * 20, [
+          [row[0] ?? "", 72],
+          [row[1] ?? "", 180],
+          [row[2] ?? "", 340, "right"],
+        ]),
+      ),
+    ];
+
+    test("the headings printed again on the page are the table's own", () => {
+      const header = line(745, [
+        ["Port Authority", 160],
+        ["Bulletin No. 18", 270],
+      ]);
+      expect(tables(set(0, header))).toEqual([{ headings: rows[0], rows: rows.slice(1) }]);
+    });
+
+    test("rows that go on without headings have none", () => {
+      const header = small(
+        line(745, [
+          ["Bulletin", 72],
+          ["Port Authority", 170],
+          ["Page 2", 300],
+        ]),
+      );
+      expect(tables(set(1, header))).toEqual([{ headings: ["", "", ""], rows: rows.slice(1) }]);
+    });
+  });
+
   test("figures a few points apart stay in their own columns", () => {
     // Columns 6 points apart: under one font size, where a rule by the gap would join them.
     const rows = [

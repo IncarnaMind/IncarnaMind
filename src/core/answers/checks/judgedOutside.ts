@@ -87,6 +87,7 @@ import {
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
+import { fileLineContext, rowGivenWith } from "./fileTableFrame";
 import { heldEarlySentences } from "./heldEarly";
 import { withoutMailThread } from "./mailThread";
 import {
@@ -804,7 +805,7 @@ function contextReader(
       : verification === null
         ? sentenceContext(element, grids, true, title, read)
         : !verification.sheets
-          ? sentenceContext(element, grids, false, title, read)
+          ? fileLineContext(element, grids, title, read, tableCache)
           : {};
 }
 
@@ -2321,6 +2322,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     file:
                       workbookBasisHash ??
                       judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
+                    ...(!verification.sheets && rowGivenWith(sentence.element, tableCache)),
                     ...(readBy !== undefined && { rows: readBy }),
                   }
                 : { frame: framing(sentence.element).frame },

@@ -117,8 +117,10 @@ import type { PictureProblem } from "./web/pictures";
  * a damaged sheet is cut after the last row read whole). 38: #4908 (a deck's
  * chart text writes its dates as dates, gives a line without its own categories
  * its columns' ones, and names what the outer level of its categories covers).
+ * 39: #5023 (a PDF's running header is no longer read into the headings of a
+ * table that goes on under it).
  */
-export const PROCESSING_VERSION = 38;
+export const PROCESSING_VERSION = 39;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -194,6 +196,8 @@ export const PROCESSING_VERSION = 38;
  * ends inside a row is named as not read whole, and a damaged sheet keeps every row read whole
  * before the damage, formulas with no saved value among them (#3963). Version 38 only decks', whose
  * charts' text changes (#4908); a deck without charts comes out as it was, embeddings too.
+ * Version 39 only PDFs' whose table goes on under a running header set over its columns; one read
+ * before keeps its headings until it is next read, so none is read again for it (#5023).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   pdf: 32,

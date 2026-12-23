@@ -675,7 +675,7 @@ export const sectionsRead = (): SectionsRead => ({
 });
 
 /** Whether the User left the Block out of what a model is sent. */
-const leftOut = (block: Y.XmlElement) =>
+export const leftOut = (block: Y.XmlElement) =>
   (block.getAttributes() as Record<string, unknown>)[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false;
 
 /**
@@ -1044,7 +1044,7 @@ export function figuresInSentence(sentence: SelectedSentence): FigureOccurrence[
 const MAX_OUTSIDE_LABEL = 200;
 const CONTEXT_SEP = " › ";
 
-function clipLabel(text: string, max = MAX_OUTSIDE_LABEL): string {
+export function clipLabel(text: string, max = MAX_OUTSIDE_LABEL): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (flat.length <= max) return flat;
   return max <= 1 ? "…" : `${flat.slice(0, max - 1).trimEnd()}…`;
