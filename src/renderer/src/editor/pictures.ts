@@ -30,10 +30,6 @@ function holdsForeignPicture(html: string): boolean {
 const FROM_A_SHEET =
   /urn:schemas-microsoft-com:office:(?:excel|spreadsheet)|<google-sheets-html-origin/i;
 
-/** Whether a picture was copied with the words, one the Note leaves out. */
-const leavesPictureOut = (html: string, data: DataTransfer): boolean =>
-  holdsForeignPicture(html) || (pictureFilesOf(data).length > 0 && !FROM_A_SHEET.test(html));
-
 /**
  * A picture the web engine can't read (a HEIC), as a PNG: this computer's own decoder,
  * through the main process, which has none on Windows. Null where it can't be read.
@@ -227,11 +223,12 @@ export const Pictures = Extension.create({
             // Words copied with a picture that isn't the Note's own (a page's paragraph and its
             // chart, Word's text and a picture): the words paste as they are and the picture
             // isn't added, said once. Copied alone (Chrome's Copy image), a picture pastes.
-            if (words !== "" && leavesPictureOut(html, data)) {
-              useNotices.getState().confirm("editor.picture.pastedAsText");
+            const files = pictureFilesOf(data);
+            if (words !== "" && (holdsForeignPicture(html) || files.length > 0)) {
+              if (holdsForeignPicture(html) || !FROM_A_SHEET.test(html))
+                useNotices.getState().confirm("editor.picture.pastedAsText");
               return false;
             }
-            const files = pictureFilesOf(data);
             if (files.length === 0) return false;
             event.preventDefault();
             void insertPictures(editor, files, { onProblem });
