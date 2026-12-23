@@ -141,6 +141,7 @@ describe("The sentences of a paragraph", () => {
     ["全年运营341天。（海港日报）。", ["全年运营341天。（海港日报）。"]],
     ["Fares rose. (No boat ran in May.)", ["Fares rose.", "(No boat ran in May.)"]],
     ["票价上涨。\n（海港日报）", ["票价上涨。", "（海港日报）"]],
+    ["票价上涨。(五月停航。)", ["票价上涨。", "(五月停航。)"]],
     ["(City News)", ["(City News)"]],
     ["（海港日报）", ["（海港日报）"]],
   ])("a source's name in brackets goes with its sentence: %j", (text, found) => {

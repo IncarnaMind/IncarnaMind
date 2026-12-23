@@ -45,7 +45,7 @@ export function paragraphsOf(text: string): string[][] {
     // "Best regards," and an empty line: the name and what is under it still sign.
     const together = belongTogether(run) || (closed && run.length > 1 && run.length <= MOST_LINES);
     if (together) paragraphs.push(run);
-    else paragraphs.push(...run.map((line) => [line]));
+    else for (const line of run) paragraphs.push([line]);
     closed = CLOSING.test(run.at(-1)?.trim() ?? "");
     run = [];
   };

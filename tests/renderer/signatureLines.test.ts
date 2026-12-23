@@ -60,4 +60,5 @@ test("no line is lost, and an empty line stands for none", () => {
   expect(paragraphsOf("One.\n\n\nTwo.")).toEqual([["One."], ["Two."]]);
   expect(paragraphsOf("\nOne.")).toEqual([[""], ["One."]]);
   expect(paragraphsOf("")).toEqual([[""]]);
+  expect(paragraphsOf("A\n".repeat(200_000))).toHaveLength(200_000);
 });
