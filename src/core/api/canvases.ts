@@ -1,3 +1,5 @@
+import type { LeftFigures } from "./webSources";
+
 export interface Canvas {
   id: string;
   title: string;
@@ -128,6 +130,8 @@ export type DeckEdit =
       saved: DeckSaved;
       /** The slides that differ from the deck as the sitting began, and those kept exactly. */
       slides: { changed: number; kept: number };
+      /** Figures corrected in the sitting that the deck still says off its slides; absent for none. */
+      leftFigures?: LeftFigures;
     }
   | DeckUnwritable;
 

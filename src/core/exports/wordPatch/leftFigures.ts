@@ -1,9 +1,9 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import type { LeftFigures } from "../../api";
-import { elements, local, textOf, walk, type XmlElement } from "../../documents/formats/xml";
+import { walk, type XmlElement } from "../../documents/formats/xml";
 import { leftFigures, NOT_WORDS, type PlaceText } from "../packagePatch/leftFigures";
+import { descriptionsIn, drawnPlaces, titlePlaces } from "../packagePatch/leftPlaces";
 import type { PackageWriter, PartRelationships } from "../packagePatch/package";
-import { CORE_PROPERTIES } from "../packagePatch/properties";
 import { parentsOf } from "../packagePatch/text";
 import { readFields, textIn } from "./readFields";
 import { paragraphsIn } from "./repeatedTitles";
@@ -63,37 +63,6 @@ function wordPlaces(root: XmlElement, kindOf: (paragraph: XmlElement) => Kind | 
   });
 }
 
-/** The descriptions of a Word part's pictures and shapes, which a screen reader reads out. */
-const descriptionsIn = (root: XmlElement): PlaceText[] =>
-  [...walk(root)].flatMap((each) =>
-    each.name === "wp:docPr" && each.attrs.descr
-      ? [{ kind: "description" as const, text: each.attrs.descr }]
-      : [],
-  );
-
-/** A drawing part's own words, a paragraph at a time, and the numbers a chart draws. */
-function drawnPlaces(root: XmlElement, kind: Kind): PlaceText[] {
-  const places: PlaceText[] = [];
-  for (const element of walk(root)) {
-    if (element.name === "a:p")
-      places.push({
-        kind,
-        text: [...walk(element)]
-          .flatMap((each) => (each.name === "a:t" ? textIn(each) : []))
-          .join(""),
-      });
-    if (local(element.name) !== "numCache" && local(element.name) !== "strCache") continue;
-    for (const each of walk(element))
-      if (local(each.name) === "v")
-        places.push({
-          kind,
-          text: textIn(each),
-          ...(local(element.name) === "numCache" && { plotted: true as const }),
-        });
-  }
-  return places;
-}
-
 const PARTS: readonly (readonly [RegExp, Kind])[] = [
   [/\/header$/, "header"],
   [/\/footer$/, "footer"],
@@ -127,7 +96,7 @@ export async function leftFiguresOf(
     const parents = parentsOf(main.root);
     places.push(
       ...wordPlaces(main.root, (paragraph) => closedIn(paragraph, parents)),
-      ...descriptionsIn(main.root),
+      ...descriptionsIn(main.root, "wp:docPr"),
     );
   }
   for (const { type, external, target } of relationships.existing) {
@@ -141,12 +110,6 @@ export async function leftFiguresOf(
         : wordPlaces(part.root, () => kind)),
     );
   }
-  const properties = (await writer.relationshipsOf("")).existing.find(
-    (each) => !each.external && each.type.endsWith(CORE_PROPERTIES),
-  );
-  const core = properties && (await writer.part(properties.target).catch(() => null));
-  if (core)
-    for (const each of elements(core.root))
-      if (local(each.name) === "title") places.push({ kind: "title", text: textOf(each) });
+  places.push(...(await titlePlaces(writer)));
   return leftFigures(changed, () => now.map(wordsOf), places);
 }

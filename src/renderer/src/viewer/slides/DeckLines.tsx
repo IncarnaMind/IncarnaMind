@@ -1,9 +1,16 @@
-import type { DeckUnwritable } from "../../../../core/api";
-import { type ProblemAction, ProblemLine, ProblemMark } from "../../components/ProblemLine";
+import type { DeckUnwritable, Document } from "../../../../core/api";
+import {
+  AttentionDot,
+  type ProblemAction,
+  ProblemLine,
+  ProblemMark,
+} from "../../components/ProblemLine";
 import { Tip } from "../../components/Tip";
-import { useT } from "../../i18n";
+import { leftFiguresLine } from "../../exportChecks";
+import { useLanguage, useT } from "../../i18n";
 import { closeTip, useFeatureTip } from "../../tips";
 import type { DeckEditing } from "./deckEditing";
+import { useLeftInDeck } from "./leftInDeck";
 
 /** The longest file name the line shows whole; a longer one keeps its start and its end. */
 const NAME_FITS = 32;
@@ -33,14 +40,16 @@ function unwritableActions(
 /**
  * The lines over a deck edited by hand, each where the problem is: the file that couldn't take an
  * edit, which waits to be written again or saved as a copy beside it; a text box that runs
- * past its shape; and once, the first time a deck of the User's own is changed, the tip that the
+ * past its shape; a corrected figure the deck still says off its slides; and once, the first time a deck of the User's own is changed, the tip that the
  * file itself is written and how to put it back.
  */
 export function DeckLines({
+  document,
   editing,
   waitingOnly = false,
   fileGone = false,
 }: {
+  document: Document;
   editing: DeckEditing;
   /** Only the line of a change that waits: the deck can't be edited, so nothing else applies. */
   waitingOnly?: boolean;
@@ -48,6 +57,8 @@ export function DeckLines({
   fileGone?: boolean;
 }) {
   const t = useT();
+  const language = useLanguage();
+  const left = useLeftInDeck(document);
   const { waiting } = editing;
   const why = fileGone ? "gone" : waiting?.why;
   const overflow = waitingOnly ? null : editing.overflow;
@@ -98,6 +109,12 @@ export function DeckLines({
           }}
         >
           {t("viewer.deck.overflow", { slide: overflow.slide })}
+        </ProblemLine>
+      )}
+      {left && !waitingOnly && (
+        <ProblemLine role="status" testId="viewer-deck-left-figures">
+          <AttentionDot />
+          {leftFiguresLine(left, t, language, "PowerPoint")}
         </ProblemLine>
       )}
       {tip && (
