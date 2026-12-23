@@ -5,14 +5,14 @@
  */
 import { type CSSProperties, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { FormulaResult } from "../../../shared/formulaResults";
 import { setClaimFocus, setOpenClaim, useChecks } from "../checks";
 import { ClaimMarkIcon } from "../components/icons";
 import { CardButtons } from "../editor/ClaimCardActions";
 import { claimCardPlace } from "../editor/claimCardPlace";
-import { FileCardContext, fileCardActions } from "../editor/fileCardContext";
+import { FileCardContext, fileCardActions, NEXT_RESULT } from "../editor/fileCardContext";
 import { Popover } from "../editor/Popover";
 import { useT } from "../i18n";
-import type { FormulaResult } from "./formulaResults";
 
 export function FormulaCellCard({
   tab,
@@ -34,7 +34,9 @@ export function FormulaCellCard({
     () => ({
       current: {
         focus: () => {
-          root.current?.querySelector("button")?.focus();
+          const buttons = root.current;
+          const next = buttons?.querySelector<HTMLElement>(`[data-testid="${NEXT_RESULT}"]`);
+          (next ?? buttons?.querySelector("button"))?.focus();
           setClaimFocus(tab, null);
         },
       },

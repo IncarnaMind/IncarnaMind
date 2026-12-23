@@ -1,0 +1,16 @@
+export const messages = {
+  "corrections.copy": "Copy corrections",
+  "corrections.now": "Now: {sentence}",
+  "corrections.part": "{result}, “{part}”",
+  "corrections.place.cell": "Sheet “{sheet}”, cell {cell}",
+  "corrections.place.heading": "Under “{heading}”",
+  "corrections.place.page": "Page {page}",
+  "corrections.place.sheet": "Sheet “{sheet}”",
+  "corrections.place.slide": "Slide {slide}",
+  "corrections.replace": "Write: “{new}” for “{old}”",
+  "corrections.says": "{result}: {says}",
+  "corrections.source": "Source: {source}",
+  "corrections.takeOut": "Take out: “{old}”",
+  "corrections.title": "Corrections: {name}",
+  "corrections.write": "Write: {sentence}",
+} as const satisfies Record<string, string>;

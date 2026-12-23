@@ -3,4 +3,5 @@ export const messages = {
   "badge.command.keywords":
     "checks citations health contradicted unsupported claims sentences badge claims and citations",
   "badge.next": "Next",
+  "badge.previous": "Previous",
 } as const satisfies Record<string, string>;
