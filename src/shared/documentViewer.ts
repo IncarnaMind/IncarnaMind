@@ -60,7 +60,10 @@ export interface DocumentLocation extends DocumentPlace {
 }
 
 /** What the viewer knows of the Citation it was opened from. */
-export type ViewerCitation = TabCitation;
+export type ViewerCitation = TabCitation & {
+  /** The line of a checked file it was opened for was put right since: nothing is marked (#5002). */
+  settled?: true;
+};
 
 /** The most quotes one opening of a Document marks: those of the Citations one chip stands for. */
 export const MOST_QUOTES_AT_ONCE = 50;

@@ -22,6 +22,7 @@ import { ProblemLine } from "../components/ProblemLine";
 import { useVersionView } from "../components/versions/useVersions";
 import { VersionChip, VersionsMenuItem } from "../components/versions/VersionChip";
 import { useLeftOutOfEvidence } from "../evidence";
+import { useHandedOnDisk } from "../handedOnDisk";
 import { useGap, useLanguage, useT } from "../i18n";
 import { isListedDocument } from "../meetingTranscript";
 import { moveFromMenu } from "../sidebarMoves";
@@ -204,6 +205,7 @@ function Toolbar({
         document.web.fetchedAt)
       : (document?.web?.fetchedAt ?? null);
   const { open: openExternally, problem } = useOpenExternally(document);
+  useHandedOnDisk((state) => state.byDocument[document?.id ?? ""]);
   const leftOut = useLeftOutOfEvidence(document);
   const objectMenu = useObjectMenu({ kind: "document", id: document?.id ?? "" });
   const listInPlace = useAnnotations((state) => state.listInPlace[tabId] === true);

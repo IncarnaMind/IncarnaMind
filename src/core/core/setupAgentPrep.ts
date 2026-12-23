@@ -72,7 +72,10 @@ export function setupAgentPrep(ctx: Stage29) {
   function handedMarks(
     mindId: string,
     reach: ReadonlySet<string> | null,
-  ): Omit<HandedMarks, "needLook" | "left"> & { needLook: (FoundClaim & { checkId: string })[] } {
+  ): Omit<HandedMarks, "needLook" | "left"> & {
+    needLook: (FoundClaim & { checkId: string })[];
+    supportedIds: string[];
+  } {
     const say = (key: MessageKey, params?: MessageParams) =>
       translate(settings.get().language, key, params);
     const handed = handedFiles.ofMind(mindId)?.file.kind;
@@ -105,7 +108,7 @@ export function setupAgentPrep(ctx: Stage29) {
         rowTexts.set(row, text);
         return text;
       };
-      let supported = 0;
+      const supportedIds: string[] = [];
       let checking = 0;
       let judged = 0;
       const stale: string[] = [];
@@ -124,7 +127,7 @@ export function setupAgentPrep(ctx: Stage29) {
         // The writer's own view, and what the User keeps as theirs: the check doesn't rule on it.
         if (shown.state === "own-view" || shown.state === "kept") continue;
         if (shown.state === "supported" || foundElsewhere({ shown, check })) {
-          supported++;
+          supportedIds.push(check.id);
           continue;
         }
         if (shown.state === "not-checked" && shown.reason === "assistant-conclusion") continue;
@@ -163,7 +166,8 @@ export function setupAgentPrep(ctx: Stage29) {
       }
       const workbook = verification?.workbook;
       return {
-        supported,
+        supported: supportedIds.length,
+        supportedIds,
         checking,
         stale,
         judged,

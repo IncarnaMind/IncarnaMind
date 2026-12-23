@@ -1,10 +1,12 @@
-import type { Document, Mind } from "../../../core/api";
+import type { CoreApi, Document, Mind } from "../../../core/api";
 import { useVersionView } from "../components/versions/useVersions";
 import { currentTabOf } from "../layoutSlice";
 import type { ObjectKind, ObjectRef } from "../objects";
 import { useAppStore } from "../store";
 import { findTab } from "../tabs";
 import type { CommandContext } from "./registry";
+
+type VersionShown = NonNullable<Parameters<CoreApi["saveHandedFileCopy"]>[0]["version"]>;
 
 export const targetsOf = (ctx: CommandContext): readonly ObjectRef[] =>
   ctx.selection.length > 0 ? ctx.selection : ctx.focus ? [ctx.focus] : [];
@@ -18,6 +20,24 @@ export const idsOf = (ctx: CommandContext, kind: ObjectKind): string[] =>
 export function documentsOf(ctx: CommandContext): Document[] {
   const ids = new Set(idsOf(ctx, "document"));
   return ids.size > 0 ? useAppStore.getState().documents.filter((each) => ids.has(each.id)) : [];
+}
+
+/**
+ * The version of `document` the tab a command came from shows, when it isn't the current one: one
+ * opened from Versions, or the one its Citation quotes; null for the current one.
+ */
+export function versionShownOf(
+  ctx: CommandContext,
+  document: Pick<Document, "id" | "contentHash">,
+): VersionShown | null {
+  if (!ctx.tabId) return null;
+  const viewing = useVersionView.getState().byTab[ctx.tabId];
+  if (viewing?.target.kind === "document" && viewing.target.id === document.id) {
+    return viewing.version.number === null ? null : { number: viewing.version.number };
+  }
+  const place = findTab(useAppStore.getState().layout, ctx.tabId)?.place;
+  const cited = place?.currentVersion === true ? null : (place?.citation?.contentHash ?? null);
+  return cited === null || cited === document.contentHash ? null : { contentHash: cited };
 }
 
 /** Only while every target is a Document that passes `test`. */

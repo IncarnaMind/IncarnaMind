@@ -51,6 +51,7 @@ export type {
   CheckItemState,
   FileCheckMade,
   FileCheckResult,
+  FixedSince,
 } from "./answers/checks/itemTypes";
 export type {
   ClaimChange,

@@ -188,11 +188,11 @@ export function setupHandOver(ctx: Stage27) {
       if (!lifetime.signal.aborted) mindsChanged();
     },
     marks: (mindId, reach) => {
-      const { needLook, ...marks } = late.handedMarks(mindId, reach);
+      const { needLook, supportedIds: _, ...marks } = late.handedMarks(mindId, reach);
       return {
         ...marks,
         left: checks.toJudgeOutside(mindId, true) > 0,
-        needLook: needLook.map(({ checkId: _, ...claim }) => claim),
+        needLook: needLook.map(({ checkId: __, ...claim }) => claim),
       };
     },
     say: (key, params) => translate(languageNow(), key, params),

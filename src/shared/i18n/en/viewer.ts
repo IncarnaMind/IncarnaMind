@@ -89,6 +89,8 @@ export const messages = {
   "viewer.file.locateFailed": "Couldn’t use that file: {reason}",
   "viewer.file.missing": "The file for {name} is missing from its folder.",
   "viewer.file.notThis": "Not the file for “{name}”: added as a new Document",
+  "viewer.file.openInPowerPoint": "Open in PowerPoint",
+  "viewer.file.openInWord": "Open in Word",
   "viewer.file.openFailed": "Couldn’t open {name} in its app: {reason}",
   "viewer.file.unavailable": "Can’t reach “{name}” right now (drive unplugged?).",
   "viewer.find.label": "Find in Document",
@@ -144,6 +146,8 @@ export const messages = {
   "viewer.removed.quote": "The quoted text:",
   "viewer.removed.unlinked":
     "Its Linked folder was unlinked; the text your Citation quotes is kept.",
+  "viewer.replacedEdit": "This file changed on your computer. Your edits here are in Version {n}",
+  "viewer.replacedEdit.open": "Open Version {n}, with your edits",
   "viewer.selection.addToNote": "Add to note",
   "viewer.selection.added": "Added a quote to “{mind}”",
   "viewer.selection.addedNew": "Added a quote to a new note",

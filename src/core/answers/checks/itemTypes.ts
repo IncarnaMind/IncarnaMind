@@ -142,6 +142,16 @@ export interface CheckItemState {
   partly?: true;
 }
 
+/** Of the lines that needed a look in the last checked version of a file, what became by this one. */
+export interface FixedSince {
+  /** Read otherwise now, and supported. */
+  fixed: number;
+  /** Not in the file any more, with nothing in their place. */
+  removed: number;
+  /** All that needed a look. */
+  of: number;
+}
+
 /** A file's or a Canvas's version's check document (#4170). */
 export interface CheckDoc {
   targetId: string;

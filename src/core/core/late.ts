@@ -71,7 +71,10 @@ export interface CoreLate {
   handedMarks: (
     mindId: string,
     reach: ReadonlySet<string> | null,
-  ) => Omit<HandedMarks, "needLook" | "left"> & { needLook: (FoundClaim & { checkId: string })[] };
+  ) => Omit<HandedMarks, "needLook" | "left"> & {
+    needLook: (FoundClaim & { checkId: string })[];
+    supportedIds: string[];
+  };
   isExampleDocument: (documentId: string) => boolean;
   isLive: (meeting: Meeting) => boolean;
   layouts: ReturnType<typeof createLayouts>;

@@ -626,5 +626,28 @@ describe("files an outside agent hands over", () => {
     expect(read.request).toBe(
       `In IncarnaMind, the check of the file you handed over, “Harbour review” (version 1, from ${path}), says this is contradicted by my Documents:\n\nOn slide 2: “${SOUTH}”\n\nMy Documents say: “the south quay holds 19 boats”\nRewrite it to say what that quote says and no more: add no figure, name or claim it doesn’t give.\n\nFix it in the file from my Documents, change nothing else, and hand the file over again with hand_over_file.`,
     );
+
+    // Of several, those found nowhere are named: they aren't wrong, and no source is made up (#5002).
+    const lost = "The harbour was dredged in 1931.";
+    await core.askAgent({
+      pairingId: writer.pairing.id,
+      mindId,
+      ask: {
+        kind: "fix",
+        sentences: [
+          { sentence: SOUTH, verdict: "contradicted", checkId: flagged.check.id },
+          { sentence: lost, verdict: "not-found" },
+        ],
+      },
+    });
+    const both = structured<{ request: string }>(
+      await agent.callTool({ name: "read_request", arguments: {} }),
+    );
+    expect(both.request).toContain(
+      `says these 2 need a look:\n\n1. On slide 2: This is contradicted by my Documents: “${SOUTH}”\n2. This isn’t found in my Documents: “${lost}”\n\nFix each of them`,
+    );
+    expect(both.request).toMatch(
+      /hand_over_file\.\n\nNot found in my Documents: 2\. For each of these, find it there, or tell me it isn’t there\. Don’t make up a source\.$/,
+    );
   });
 });

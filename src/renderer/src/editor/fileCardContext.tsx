@@ -14,6 +14,8 @@ export interface FileCard {
   beside(checkId: string): { next(): void; previous(): void } | null;
   /** The file in the app it is changed in; null where it can't be opened. */
   openIn: { label: string; run(): void } | null;
+  /** A Document is opened at what the result on this sentence says of it. */
+  opened(checkId: string, sourceId: string, quote: string | null): void;
   /** The Folder a Document is kept inside; null when the card may show what it says. */
   keptInside(documentId: string | null): string | null;
 }

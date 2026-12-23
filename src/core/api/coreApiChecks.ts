@@ -5,6 +5,7 @@ import type {
   CheckItemStart,
   CheckItemState,
   EditFileAsNoteResult,
+  FixedSince,
 } from "../answers/checks/itemTypes";
 import type { ConsentRequest, DataFlowStatus, RegisteredDataFlow } from "../dataFlowTypes";
 import type { UiUsageEvent } from "../usageEvents";
@@ -229,6 +230,11 @@ export interface ChecksCoreApi {
   checkStates(items: readonly CheckItem[]): Promise<CheckItemState[]>;
   /** A file's or a Canvas's version's check document, a file's current one when no hash is given; null when it has none. */
   readCheckDoc(item: Extract<CheckItem, { kind: "file" | "canvas" }>): Promise<CheckDoc | null>;
+  /**
+   * What a checked version of a file fixed of the lines that needed a look in the one checked
+   * before it (#5002); null when either wasn't checked, or none needed one.
+   */
+  fixedSince(item: Extract<CheckItem, { kind: "file" }>): Promise<FixedSince | null>;
   /**
    * Edit as a note (#4956): a checked Word file's version as a Note in the file's Folder, every
    * result on its sentence, or the Note already made of that check. Sends nothing.
@@ -519,6 +525,7 @@ export const checksCoreApiMethods: Record<keyof ChecksCoreApi, true> = {
   listItemCheckers: true,
   checkStates: true,
   readCheckDoc: true,
+  fixedSince: true,
   editFileAsNote: true,
   planContradictionCheck: true,
   checkContradictions: true,
