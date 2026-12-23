@@ -2624,8 +2624,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (!current || signal.aborted || over) return;
         replyWriting.onOwnProgress(current, step);
         if (mirroredSteps.handleOwn(current, step)) {
-          tellWorking();
-          return;
+          return tellWorking();
         }
         if (step.state === "dropped") {
           const entry = ownSteps.get(step.id);
@@ -2652,8 +2651,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "heard" || step.kind === "outside") return;
       if (step.kind === "unreached") {
         quiet = step.now && "unreached";
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (step.kind === "taken") {
         take(step.id);
@@ -2715,8 +2713,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           current.doing = compacting ? { kind: "compacting" } : remainingDoing(current);
         }
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (step.kind === "models") {
         modelsChecked.add(client);
@@ -2765,8 +2762,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         refusedModes.set(conversation.id, step.reason);
         modeAnswers.get(conversation.id)?.();
         options.moded(conversation.id, mindId);
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (step.kind === "mode") {
         const recordOwnMode = (next: string) => {
