@@ -827,7 +827,6 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
       changed: 0,
       waiting: [],
       made: [],
-      fresh: false,
       quiet: false,
       documentsFound: 0,
       questions: [],

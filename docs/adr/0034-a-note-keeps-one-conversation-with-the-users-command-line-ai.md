@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-12-05), amended 2026-12-13 (#4369); proposed 2026-11-22
+status: accepted (2026-12-05), amended 2026-12-13 (#4369), 2026-12-23 (#5092); proposed 2026-11-22
 ---
 
 # A Note keeps one conversation with the User's own command-line AI
@@ -73,7 +73,7 @@ The assistant panel hosting a whole conversation stays ADR-0026's; this conversa
 - **The models, from the run itself** (#3677). Before the prompt goes, the run asks Claude Code which models it offers, in the same process: an `initialize` control request after the settings request, which Claude Code answers itself with no model call and nothing of the Note (measured on Claude Code 2.1.331 with a run's flags, three runs each way on Claude Haiku 5.5: the answer came 5 to 10 ms after the settings answer; the start message gave the same model, permission mode (`dontAsk`) and no tools with the question and without; a marker word the system prompt file asked for ended every reply both ways, so the system prompt still held; and the first word came no later, 678 to 711 ms with the question against 719 to 875 ms without). The answer is heard only once the settings check has passed, so a Claude Code with a managed hook or plugin gives no list. IncarnaMind holds the list in memory until it quits and keeps none of it; nothing of Claude Code starts to look for it. The box shows the model choice once a request's run has given the list, and only while a request from that Note could run (a Claude Code connection that runs here, the consent given, not Local mode); until then it shows none, and the request runs on Claude Code's default.
 
   IncarnaMind's instructions are the same text for every request of a conversation, since Claude Code keeps the first.
-- **A conversation that can't be continued,** removed by Claude Code's own 30-day sweep or by the User, gives way to a new one, and the label says so once ("Started a new conversation: the earlier one was cleared").
+- **A conversation that can't be continued,** removed by Claude Code's own 30-day sweep or by the User, gives way to a new one. Its first request carries the conversation's earlier requests and replies from IncarnaMind's record as data, the newest first, up to about 12,000 characters; when some were left out, one line above the reply says so (amended 2026-12-23, #5092; before, the label said that the earlier conversation was cleared).
 - **Proven on this computer before it ships.** In the real run, ten requests across Notes leave the User's `claude --resume` picker and `claude --continue` showing none of them, with the picker widened to every project too (Ctrl+A). If any shows, the conversation is not kept, and the request carries the Note's earlier requests and replies instead (see Considered options).
 
 ### 4. What the conversation has: the connection's reach, none of the command line's own tools

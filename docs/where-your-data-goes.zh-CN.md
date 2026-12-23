@@ -34,7 +34,7 @@ IncarnaMind 在本机读取、搜索和索引文件。它没有账号，也没�
 
 **它能改什么。** 对你提问所在笔记的修改会立即生效，可以撤销。对其他笔记的修改要等你确认。
 
-**它也保留对话。** 在 IncarnaMind 中删除对话时，Claude Code、Codex 和 OpenCode 保留的那份会一并删除。Qwen Code、Kimi Code、Antigravity、Gemini CLI、Goose 和你自己添加的程序会把对话留在这台电脑上，要到那个程序里删除，位置见 [privacy.md](privacy.md)（英文）。程序背后的服务会保留什么，以该服务的条款为准。
+**它也保留对话。** 如果程序那边的对话没有了，你下次提问时，IncarnaMind 会把自己记录中较近的消息再发给这个程序。在 IncarnaMind 中删除对话时，Claude Code、Codex 和 OpenCode 保留的那份会一并删除。Qwen Code、Kimi Code、Antigravity、Gemini CLI、Goose 和你自己添加的程序会把对话留在这台电脑上，要到那个程序里删除，位置见 [privacy.md](privacy.md)（英文）。程序背后的服务会保留什么，以该服务的条款为准。
 
 ## 没有你的选择，不会有你的内容离开
 

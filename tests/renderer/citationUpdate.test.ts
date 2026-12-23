@@ -859,7 +859,6 @@ describe("patchDiscardedTurn & promote-instant discard race (#4285 B2)", () => {
       changed: 0,
       waiting: [],
       made: [],
-      fresh: false,
       quiet: false,
       documentsFound: 0,
       questions: [],

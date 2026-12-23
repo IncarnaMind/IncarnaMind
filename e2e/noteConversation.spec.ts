@@ -1,6 +1,6 @@
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import { AGENT_FLOW_SENDS, HOSTED_FLOW_SENDS } from "../src/core/agents";
 import {
@@ -1694,6 +1694,89 @@ test("New conversation, from the conversation's name: clears to a fresh blank co
     await setLanguage(window, "zh-CN");
     await fromConversationMenu(window, panel, "conversation-new");
     await expect(panel.getByTestId("conversation-name")).toHaveText("新对话");
+  } finally {
+    await app.close();
+  }
+});
+
+test("a conversation Claude Code no longer has goes on with its earlier messages, and one line above the reply says when only the later ones went with it, the same after a restart, in English and Chinese (#5092)", async () => {
+  const ask = async (window: Page, words: string, count: number) => {
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type(words);
+    await window.keyboard.press("Enter");
+    await expect
+      .poll(async () => (await outcomesOf(window, mindId)).filter((each) => each === "landed"), {
+        timeout: 20_000,
+      })
+      .toHaveLength(count);
+  };
+  const lastPrompt = async () => {
+    const prompts = (await readFile(join(bin, "mode.prompts"), "utf8")).split("\n").filter(Boolean);
+    return JSON.parse(prompts.at(-1) ?? '""') as string;
+  };
+  const openConversation = async (app: ElectronApplication, window: Page) => {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await open(window, mindId);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    return group.getByTestId("note-ask-panel").getByTestId("note-column-turn");
+  };
+  let mindId = "";
+  let { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    mindId = await harbourNote(window);
+    await nextRun("explain");
+    await ask(window, "We call this project Heron", 1);
+  } finally {
+    await app.close();
+  }
+  await nextRun("lost");
+  ({ app, window } = await launched());
+  try {
+    const turns = await openConversation(app, window);
+    await ask(window, "What is it called?", 2);
+    expect(await lastPrompt()).toContain("<question>\nWe call this project Heron\n</question>");
+    await expect(turns).toHaveCount(2);
+    await expect(window.getByTestId("note-column-later-only")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+  const db = openDatabase(join(dataDir, "incarnamind.db"));
+  try {
+    db.run("UPDATE own_ai_turns SET reply = ? WHERE request = 'What is it called?'", [
+      "The early crossing leaves late. ".repeat(600),
+    ]);
+  } finally {
+    db.close();
+  }
+  ({ app, window } = await launched());
+  try {
+    const turns = await openConversation(app, window);
+    await ask(window, "And who runs it?", 3);
+    const line = turns.last().getByTestId("note-column-later-only");
+    await expect(line).toHaveText("Claude Code has only the later messages of this conversation.");
+    expect(await lastPrompt()).not.toContain("We call this project Heron");
+    const [said, reply] = await Promise.all([
+      line.boundingBox(),
+      turns.last().getByTestId("note-column-reply").boundingBox(),
+    ]);
+    expect((said?.y ?? 0) + (said?.height ?? 0)).toBeLessThanOrEqual(reply?.y ?? 0);
+    await capture(window, "later-messages-only");
+  } finally {
+    await app.close();
+  }
+  ({ app, window } = await launched());
+  try {
+    await setLanguage(window, "zh-CN");
+    const turns = await openConversation(app, window);
+    await expect(window.getByTestId("note-column-later-only")).toHaveCount(1);
+    await expect(turns.last().getByTestId("note-column-later-only")).toHaveText(
+      "Claude Code 只拿到了这个对话较近的消息。",
+    );
+    await capture(window, "later-messages-only-zh");
   } finally {
     await app.close();
   }

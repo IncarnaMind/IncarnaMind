@@ -8,9 +8,10 @@ import {
 } from "./figureOccurrences";
 import { fileLineContext } from "./fileTableFrame";
 import { clausesOfBlock } from "./namedClauses";
+import { textOf } from "./readText";
 import { isPerCellWorkbook, workbookCellsOf } from "./standing";
 import { type LineSums, lineSumsReader } from "./tableTotals";
-import { type TableCache, workbookCellHeadings } from "./verifyTables";
+import { type TableCache, wholeRowOf, workbookCellHeadings } from "./verifyTables";
 
 export interface LineContext extends SentenceContext {
   cell?: string;
@@ -40,6 +41,8 @@ export function contextReader(
           : {};
   return (element) => {
     const sums = sumsOf(element);
-    return { ...framed(element), ...(sums && { sums }), ...clausesOfBlock(element) };
+    const row =
+      verification && wholeRowOf({ element, text: textOf(element) }, verification, tableCache);
+    return { ...framed(element), ...(sums && { sums }), ...clausesOfBlock(element, row) };
   };
 }
