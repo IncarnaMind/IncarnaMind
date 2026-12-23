@@ -1,4 +1,5 @@
 import type { LiveDocument } from "../../shared/citations";
+import { ownPart } from "../../shared/pictureText";
 import type { UnitText } from "../../shared/units";
 import type { EvidenceScope } from "../documents/evidence";
 import type { RecordCiteDocument } from "./resolver";
@@ -41,7 +42,7 @@ export function recordCiteLibrary(
         contentHash: document.contentHash,
         speakers: document.speakers ?? null,
         get units() {
-          units ??= source.pageTexts(document.id, document.contentHash, null, null);
+          units ??= source.pageTexts(document.id, document.contentHash, null, null).map(ownPart);
           return units;
         },
       };

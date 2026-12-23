@@ -63,7 +63,7 @@ export function createReadState(
         timedShown = formatCitedTimedText(timedShown, indexed);
       }
     }
-    if (reading.sheetRows) textShown = reading.sheetRows(textShown, window.start);
+    if (reading.marked) textShown = reading.marked(textShown, window.start);
     return {
       passageId: passage.passageId,
       location: reading.location,

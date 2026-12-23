@@ -3,20 +3,14 @@
  * pictures are stored whole or not at all, in one transaction, after its own text and in Passages
  * of their own: the Passages, vectors and Citations it had stay as they are.
  */
-import { hasPictureText, ownPart } from "../../../shared/pictureText";
+import { hasPictureText, isOfPictures, ownPart } from "../../../shared/pictureText";
 import type { UnitKind, UnitText } from "../../../shared/units";
 import type { CitedUnits } from "../../answers/citedVersions";
 import type { Database } from "../../storage";
 import type { ProcessedPassage, ProcessingResult } from "../processing";
 import { USABLE_STATUSES } from "../stillReading";
 import { PICTURED_KINDS, type PicturedKind } from "./found";
-import {
-  isOfPictures,
-  type PictureWords,
-  picturePassages,
-  picturesOf,
-  withPictures,
-} from "./pictureWords";
+import { type PictureWords, picturePassages, picturesOf, withPictures } from "./pictureWords";
 
 /**
  * In `pictures_read` while a Document's are read, the first time and the second: one that stopped

@@ -1,5 +1,5 @@
 /** The words read on a Document's pictures, as its Units and Passages hold them (#5038). Pure. */
-import { hasPictureText, ownPart, pictureTextOf } from "../../../shared/pictureText";
+import { ownPart, pictureTextOf } from "../../../shared/pictureText";
 import type { Anchor, UnitFigure } from "../../../shared/units";
 import type { RecognizedLine } from "../../adapters";
 import type { PictureCrop } from "../formats/drawnPicture";
@@ -163,15 +163,3 @@ export function picturePassages(unit: PageText, position: number): ProcessedPass
     windowTo: position + passage.windowTo,
   }));
 }
-
-/** Whether a Passage is of its Unit's pictures, not of the text its file has. */
-export const isOfPictures = (
-  passage: { text: string; pageFrom: number | null; pageTo: number | null },
-  unit: PageText | undefined,
-): boolean =>
-  unit !== undefined &&
-  hasPictureText(unit) &&
-  passage.pageFrom === unit.page &&
-  passage.pageTo === unit.page &&
-  pictureTextOf(unit).includes(passage.text) &&
-  !ownPart(unit).text.includes(passage.text);

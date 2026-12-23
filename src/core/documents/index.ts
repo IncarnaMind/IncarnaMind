@@ -27,6 +27,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import type { LiveDocument } from "../../shared/citations";
 import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
 import { joinUnits, locationOf, quoteInUnits } from "../../shared/locations";
+import { hasPictureText, ownPart, picturePart } from "../../shared/pictureText";
 import { readableQuote } from "../../shared/readableQuote";
 import {
   type FileLine,
@@ -1968,8 +1969,8 @@ export function createDocuments(options: DocumentsOptions) {
       [BigInt(METADATA_VERSION), JSON.stringify([...metadataSkipped])],
     );
     if (!row) return;
-    const firstUnit = db.get<{ text: string }>(
-      `SELECT text FROM document_pages
+    const firstUnit = db.get<UnitRow>(
+      `SELECT page, text, kind, label, anchors FROM document_pages
        WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
        ORDER BY page LIMIT 1`,
       [row.id, row.content_hash],
@@ -1981,7 +1982,7 @@ export function createDocuments(options: DocumentsOptions) {
       kind: row.kind as DocumentKind,
       file: row.path,
       contentHash: row.content_hash,
-      firstUnit: firstUnit?.text ?? null,
+      firstUnit: firstUnit ? ownPart(toUnitText(firstUnit)).text : null,
     });
   }
 
@@ -3286,7 +3287,7 @@ export function createDocuments(options: DocumentsOptions) {
       };
     },
 
-    /** The scanned pages of a live Document's current version (see `CoreApi.readScannedText`). */
+    /** What was read from pictures in a live Document's current version (see `CoreApi.readScannedText`). */
     readScannedText(idInput: unknown): ScannedText {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
@@ -3296,7 +3297,8 @@ export function createDocuments(options: DocumentsOptions) {
         .all<UnitRow>(
           `SELECT page, text, kind, label, anchors FROM document_pages
            WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
-             AND json_extract(label, '$.scan.reader') IS NOT NULL
+             AND (json_extract(label, '$.scan.reader') IS NOT NULL
+                  OR json_extract(label, '$.picturesFrom') IS NOT NULL)
            ORDER BY page`,
           [row.id, row.content_hash],
         )
@@ -3304,13 +3306,18 @@ export function createDocuments(options: DocumentsOptions) {
       return {
         documentId: row.id,
         contentHash: row.content_hash,
-        pages: units.map((unit) => ({
-          page: unit.page ?? 1,
-          text: unit.text,
-          label: unit.label ?? null,
-          anchors: unit.anchors ?? [],
-          unsure: unsureSpansIn(unit),
-        })),
+        pages: units.flatMap((unit) => {
+          const read = hasPictureText(unit) ? picturePart(unit)?.unit : unit;
+          if (!read) return [];
+          const { text, label = null, anchors } = read;
+          return {
+            page: unit.page ?? 1,
+            text,
+            label,
+            anchors: anchors ?? [],
+            unsure: unsureSpansIn(read),
+          };
+        }),
       };
     },
 
@@ -3380,7 +3387,7 @@ export function createDocuments(options: DocumentsOptions) {
             continue;
           }
           pictured = true;
-          for (const [from, to] of figure.unsure ?? []) {
+          for (const [from, to] of hasPictureText(unit) ? [] : (figure.unsure ?? [])) {
             if (covers(start + from, start + to)) unsure.push(unit.text.slice(from, to));
           }
         }

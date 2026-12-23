@@ -4,12 +4,11 @@ import { NotFoundError } from "../errors";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
 import {
   type CachedDocumentText,
-  joinedTextOf,
-  judged,
   parseReportFileQuote,
   type ReportFilePassage,
   type ReportFileQuoteRef,
 } from "./reportFileQuoteMatch";
+import { joinedTextOf, judged } from "./reportFileText";
 
 /** About how many characters of a Document's text one count of its ligatures takes. */
 const COUNT_STRETCH = 1_000_000;
@@ -91,7 +90,7 @@ async function readInParts(
   if (read.contentHash !== contentHash) return "changed";
   const text = joinedTextOf(read.units, () => deps.passagesOf(documentId));
   const counts = { before: 0, ligatures: 0 };
-  const { length } = text.joinedText;
+  const { ownLength: length } = text;
   for (let from = 0; from < length; from += COUNT_STRETCH) {
     if (from > 0) {
       await pace.yieldNow();

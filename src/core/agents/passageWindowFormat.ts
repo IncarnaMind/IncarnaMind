@@ -77,15 +77,15 @@ export function excerpt(text: string, quote: string | null, at?: number): string
   return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
 }
 
-/** A Passage as an agent reads it: its place, a Transcript's text with times, a sheet's rows marked. */
+/** A Passage as an agent reads it: its place, a Transcript's text with times, its text marked. */
 export interface PassageReading {
   location: string | null;
   timedText?: string;
   /**
-   * Marks the rows of `shown`, the part of a sheet's Passage from `start` on, centred on its
-   * offset `focus` where a search centred it (#3963).
+   * Marks `shown`, the part of a Passage from `start` on, centred on its offset `focus` where a
+   * search centred it: a sheet's rows (#3963), and words read from a picture (#5038).
    */
-  sheetRows?: (shown: string, start: number, focus?: number) => string;
+  marked?: (shown: string, start: number, focus?: number) => string;
 }
 
 export interface PassageWindowFormatterDeps {
@@ -136,7 +136,7 @@ export function formatAgentPassageWindow(
       timedShown = formatCitedTimedText(timedShown, indexed);
     }
   }
-  if (reading.sheetRows) textShown = reading.sheetRows(textShown, window.start, focus);
+  if (reading.marked) textShown = reading.marked(textShown, window.start, focus);
   return {
     passageId: passage.passageId,
     documentId: passage.documentId,

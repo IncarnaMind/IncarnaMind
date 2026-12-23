@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { FORMATS_SET, loadEvaluationSet } from "../../eval/lib/evaluationSet";
-import { joinedTextOf } from "../../src/core/agents/reportFileQuoteMatch";
+import { joinedTextOf } from "../../src/core/agents/reportFileText";
 import { kindOf } from "../../src/core/documents/files";
 import type { PageText } from "../../src/core/documents/passages";
 import { processFile } from "../../src/core/documents/processing";
