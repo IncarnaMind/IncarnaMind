@@ -97,6 +97,13 @@ describe("a workbook's check on its cells (#4972)", () => {
       "left-out:sum",
       "next sheet",
     ]);
+    // The line a source is opened for is known by its words; a formula cell opens none.
+    expect(results.map(({ text }) => typeof text)).toEqual([
+      "undefined",
+      "string",
+      "undefined",
+      "string",
+    ]);
   });
 
   const axes = { rows: axis([20, 20, 0, 20, 20, 20]), columns: axis([50, 50, 50, 50]) };
