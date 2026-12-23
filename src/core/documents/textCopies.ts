@@ -37,6 +37,8 @@ interface HoldingRule {
   share: number;
   /** The fewest shingles of a checked text the rule applies to. */
   shortest: number;
+  /** The most times as long as the checked text the Document may be. */
+  longest: number;
   /** The least share of the sample, of `sampled` hashes, that has the exact share worked out. */
   sampleShare(sampled: number): number;
 }
@@ -44,6 +46,7 @@ interface HoldingRule {
 const COPIES: HoldingRule = {
   share: SAME_TEXT_SHARE,
   shortest: SAME_TEXT_SHORTEST,
+  longest: Number.POSITIVE_INFINITY,
   sampleShare: () => SAMPLE_SHARE,
 };
 
@@ -56,9 +59,13 @@ export const SHARED_TEXT_SHARE = 1 / 3;
 
 export const SHARED_TEXT_SHORTEST = 50;
 
+/** A file longer than this many times the checked text is what it quotes from: the contract of a short email. */
+const SHARED_TEXT_LONGEST = 4;
+
 const SHARED: HoldingRule = {
   share: SHARED_TEXT_SHARE,
   shortest: SHARED_TEXT_SHORTEST,
+  longest: SHARED_TEXT_LONGEST,
   // Five standard deviations of a sample that size under the bar: it never passes one over.
   sampleShare: (sampled) =>
     SHARED_TEXT_SHARE -
@@ -265,6 +272,7 @@ export function createTextCopies(db: Database, now: () => string) {
         ({ key, fingerprint, whole }) =>
           key !== keyOf(other) &&
           Number(row.shingles) >= enough(fingerprint) &&
+          Number(row.shingles) <= fingerprint.shingles * rule.longest &&
           heldShare(fingerprint.sample, sample) >= rule.sampleShare(fingerprint.sample.length) &&
           holdsText(whole(), wholeText(other), rule),
       );

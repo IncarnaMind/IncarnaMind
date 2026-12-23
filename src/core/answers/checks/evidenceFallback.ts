@@ -55,13 +55,14 @@ const RESTS_ON_QUOTES: ReadonlySet<JudgedVerdict> = new Set([
 /** What says a sentence only because it is, or shares, the text being checked. */
 const SAYS_IT_AGAIN: ReadonlySet<EvidenceExclusion | undefined> = new Set([
   "checked-document",
+  "same-text",
   "shared-text",
 ]);
 
 /**
- * A verdict whose quotes are all from the document being checked, or from files the User checked
- * before that share its text (#5011): they don't count, so its sentence is Not found and names
- * those files, with Count it.
+ * A verdict whose quotes are all from the document being checked, its copies, or files the User
+ * checked before that share its text (#5011): they don't count, so its sentence is Not found and
+ * names those files.
  */
 export function withoutSharedText(
   item: JudgedSentence,
@@ -78,12 +79,12 @@ export function withoutSharedText(
     return { item, leftOut: [] };
   const leftOut = [
     ...new Map(
-      cited
-        .filter(({ documentId }) => excluded.get(documentId) === "shared-text")
-        .map(({ documentId, documentName }): [string, LeftOutDocument] => [
-          documentId,
-          { documentId, documentName, reason: "shared-text" },
-        ]),
+      cited.flatMap(({ documentId, documentName }): [string, LeftOutDocument][] => {
+        const reason = excluded.get(documentId);
+        return reason === "same-text" || reason === "shared-text"
+          ? [[documentId, { documentId, documentName, reason }]]
+          : [];
+      }),
     ).values(),
   ];
   return {
