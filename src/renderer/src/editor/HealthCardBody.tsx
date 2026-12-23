@@ -254,11 +254,11 @@ export function HealthCardBody({
         <EveryResultSwitch source={everyResult} testId={`${testId}-every-result`} />
       )}
       {onAgain && (
-        <div className="check-card-foot">
+        <div className={rest ? "check-card-actions" : "check-card-foot"}>
           <button
             type="button"
             data-testid={`${testId}-check-again`}
-            className={rest ? buttonStyle("primary", "sm") : "check-card-again"}
+            className={rest ? `${buttonStyle("primary", "sm")} ms-auto` : "check-card-again"}
             onClick={onAgain}
           >
             {rest
