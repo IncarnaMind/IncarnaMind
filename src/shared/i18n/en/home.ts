@@ -11,6 +11,7 @@ export const messages = {
   "home.greeting.morning": "Good morning",
   "home.minds": "{count} notes",
   "home.minds.one": "1 note",
+  "home.paste": "Or paste text to check it.",
   "home.newMind.more": "More ways to start",
   "home.next.check": "Check “{mind}”",
   "home.next.command": "Do the next step on Home",

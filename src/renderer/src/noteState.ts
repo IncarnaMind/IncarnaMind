@@ -38,6 +38,7 @@ import { type Verification, verificationOf } from "../../shared/verification";
 import { type WordFileState, wordFileState } from "../../shared/wordFileState";
 import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
+import { countedLinesOf } from "./editor/healthInput";
 import { noteExtensions } from "./editor/noteSchema";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { keptInsideName } from "./walls";
@@ -501,8 +502,7 @@ function readingFromClaims(
     tableShown: (table) =>
       tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
     tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-    verification: parsed.verification,
-    headings: parsed.verification !== null,
+    ...countedLinesOf(parsed.doc),
   });
   const requests = new Set(claims.flatMap(({ check }) => check.request || []));
   const unread = checkUnreadOf(parsed.doc, requests).length;

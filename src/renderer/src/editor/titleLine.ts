@@ -1,8 +1,8 @@
 import { Extension } from "@tiptap/core";
 import { type Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
-import { widthOf } from "../../../core/answers/checks/claims";
 import { sentenceSpans } from "../../../shared/sentences";
+import { widthOf } from "../../../shared/wrappedLines";
 
 /** The line a new Mind starts with: an empty Heading 1, its title to be typed. */
 export const isTitleLine = (node: ProseMirrorNode | null) =>
