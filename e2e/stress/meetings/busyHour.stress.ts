@@ -865,15 +865,23 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
 
     await writeFile(hold, "");
     await configure(stage, { holdFile: hold });
+    const askedAwake = askedLines(stage).length;
     for (const which of ["report", "deck"] as const) {
       await evaluateCore(opened.window, "checkItem", {
         item: { kind: "file", documentId: stage.documents[which].id },
         again: true,
       });
     }
-    await expect
-      .poll(() => runningPrograms(reopened, "check").length, { timeout: 90_000 })
-      .toBeGreaterThanOrEqual(2);
+    const checksAtWork = () =>
+      new Set(
+        askedLines(stage)
+          .slice(askedAwake)
+          .map((line) => (JSON.parse(line) as { mindId: string }).mindId),
+      ).size;
+    await expect.poll(checksAtWork, { timeout: 90_000 }).toBe(2);
+    // The other programs of each check have connected by then: asleep in the middle of that, one
+    // gives up, and the check says so with Try again.
+    await pause(3_000);
     await app.evaluate(({ powerMonitor }) => void powerMonitor.emit("suspend"));
     const asleep = [
       ...(await appProcesses(app)).map((each) => each.pid),
