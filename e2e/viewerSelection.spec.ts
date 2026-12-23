@@ -210,7 +210,7 @@ test("across a page break, the quote leaves out the footer and header, and copie
 });
 
 test("a Citation comes back from the computer's clipboard, copied from a file or a Note with the keys or a menu, and other apps get no quote or id", async () => {
-  const { app, window, layer } = await paperBesideMind();
+  const { app, window, viewer, layer } = await paperBesideMind();
   const words = "Margins recover within two quarters.";
   const editor = frontMindOrAny(window).getByTestId("mind-editor");
   const chips = editor.locator('[data-testid="citation-chip"][data-check="found"]');
@@ -232,6 +232,7 @@ test("a Citation comes back from the computer's clipboard, copied from a file or
   };
 
   await nothingCopied();
+  await pointAndClick(window, viewer.getByTestId("pdf-next-page"));
   await dragOver(window, layer(2), words);
   await expect(menuOf(window)).toBeVisible();
   await pointAndClick(window, window.getByTestId("viewer-selection-copy"));
