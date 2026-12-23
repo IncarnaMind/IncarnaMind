@@ -32,9 +32,33 @@ vi.mock("../../src/core/documents/savedAgain", async (original) => {
   };
 });
 
+/** What the next checks asked in a Note's conversation wait for as they start, and then fail. */
+const failingStarts = vi.hoisted((): Promise<void>[] => []);
+vi.mock("../../src/core/agents/conversationNoteCheck", async (original) => {
+  const actual = await original<typeof import("../../src/core/agents/conversationNoteCheck")>();
+  return {
+    ...actual,
+    createConversationNoteChecks: (
+      options: Parameters<typeof actual.createConversationNoteChecks>[0],
+    ) =>
+      actual.createConversationNoteChecks({
+        ...options,
+        candidates: async (mindId) => {
+          const until = failingStarts.shift();
+          if (until) {
+            await until;
+            throw new Error("The programs couldn't be read.");
+          }
+          return options.candidates(mindId);
+        },
+      }),
+  };
+});
+
 beforeAll(buildAgentShim, 60_000);
 beforeEach(() => {
   reads.length = 0;
+  failingStarts.length = 0;
 });
 
 const SECONDS = { timeout: 30_000 };
@@ -190,5 +214,23 @@ describe("a Note's Check beside the one in its conversation", () => {
       { kind: "check" },
       { kind: "check", again: true },
     ]);
+  }, 90_000);
+
+  test("Check again starts its own when the plain one there couldn't start", async () => {
+    const run = makeRunner(checkEvery);
+    const { core, mindId, ends } = await setup(run.adapter);
+    const item = { kind: "note", mindId } as const;
+    const starting = gate();
+    failingStarts.push(starting.opened);
+    const plain = core.checkItem({ item });
+    await expect.poll(() => failingStarts.length, SECONDS).toBe(0);
+    const again = core.checkItem({ item, again: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    starting.open();
+    await expect(plain).rejects.toThrow("The programs couldn't be read.");
+    startedIn(await again);
+    await expect.poll(() => ends.length, SECONDS).toBe(1);
+    const turns = await core.noteTurnsForMind(mindId);
+    expect(turns.map(({ purpose }) => purpose)).toEqual([{ kind: "check", again: true }]);
   }, 90_000);
 });

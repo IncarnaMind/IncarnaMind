@@ -51,7 +51,8 @@ export function createChecksGoingOn(
         const going = stop.aborted ? undefined : goingOn(targetId);
         if (!going) return false;
         if (!going.isStopping?.() && covers(going.asked, asked)) return true;
-        await Promise.race([going.ended, abortOf(stop)]);
+        // One that couldn't start is over too; the press that asked for it says why.
+        await Promise.race([going.ended.catch(() => undefined), abortOf(stop)]);
         await earlierOver();
       }
     },
