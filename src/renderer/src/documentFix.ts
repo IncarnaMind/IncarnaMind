@@ -1,7 +1,8 @@
-import type { Document, UnreadReason } from "../../core/api";
+import type { Document, DocumentFailure, UnreadReason } from "../../core/api";
 import { formatLimit } from "../../shared/bytes";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { olderOfficeStep } from "../../shared/skippedFiles";
+import { systemReason } from "../../shared/systemReasons";
 import {
   CONTENT_KIND_NAMES,
   encodingDisplayName,
@@ -28,6 +29,10 @@ export interface DocumentFix {
   /** The reading limit the file is over, in megabytes, for `reason` to name. */
   limit?: number;
 }
+
+/** Whether its text couldn't be kept because the disk was full. */
+export const diskWasFull = (failure: Pick<DocumentFailure, "reason" | "message">): boolean =>
+  failure.reason === "processing-error" && systemReason(failure.message) === "error.system.full";
 
 /** What a Document with no text says, by why it has none (#4032). */
 const NO_TEXT: Readonly<Partial<Record<UnreadReason, MessageKey>>> = {
@@ -135,7 +140,11 @@ export function documentFix(doc: Document): DocumentFix | null {
     case "forms-unread":
       return { reason: "library.fix.forms", open: here, retry: here ? "print" : null };
     case "processing-error":
-      return { reason: "library.fix.processing", open: false, retry: here ? "retry" : null };
+      return {
+        reason: diskWasFull(doc.failure) ? "library.fix.diskFull" : "library.fix.processing",
+        open: false,
+        retry: here ? "retry" : null,
+      };
     case "app-stopped":
       return { reason: "library.fix.appStopped", open: false, retry: here ? "retry" : null };
     default:

@@ -13,7 +13,9 @@ export const keptInsideLabel = (folder: string, t: Translate): string =>
   folder.trim() !== "" ? t("citation.reason.kept-inside", { folder }) : withheldDocumentLabel(t);
 
 /** What a file's Saved line says of the sources `gate` left unnamed in it; nothing for none. */
-export const unnamedSourcesOf = ({ walled }: WallGate): { unnamedSources?: UnnamedSources } =>
+export const unnamedSourcesOf = ({
+  walled,
+}: Pick<WallGate, "walled">): { unnamedSources?: UnnamedSources } =>
   walled.size === 0
     ? {}
     : {

@@ -145,6 +145,7 @@ export function keptBytes(max: number): KeptBytes {
           }
           return;
         case "heard":
+        case "unreached":
         case "compacting":
         case "compacted":
         case "writing":

@@ -24,6 +24,8 @@ export const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   unreadable: "unreadable",
   service: "service",
   offline: "offline",
+  certificate: "certificate",
+  safety: "safety",
   update: "failed",
   "bad-config": "bad-config",
   "tools-unavailable": "tools-unavailable",
@@ -63,6 +65,16 @@ export const checkCameBack = (call: RunCall): boolean =>
   ((call.tool === "report_check" && call.summary !== "unread-sheet-parts") ||
     (call.tool === "check_mind_yourself" && call.nothingLeft === true));
 
+/** Why a check can't go on after this call, if it can't. */
+export function haltOf(call: RunCall): "beyond-reach" | "disk-full" | null {
+  if (call.checkReport?.diskFull) return "disk-full";
+  return call.tool === "check_mind_yourself" &&
+    call.outcome === "refused" &&
+    call.problem === "outside-scope"
+    ? "beyond-reach"
+    : null;
+}
+
 /** What a check says of a Note conversation turn that ended without its marks. */
 export function toCheckProblem(problem: NoteTurnProblem | null | undefined): OwnAiCheckProblem {
   switch (problem) {
@@ -82,6 +94,8 @@ export function toCheckProblem(problem: NoteTurnProblem | null | undefined): Own
     case "no-marks":
     case "newer-version":
     case "offline":
+    case "certificate":
+    case "safety":
       return problem;
     default:
       return "failed";

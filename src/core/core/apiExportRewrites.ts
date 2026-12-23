@@ -39,6 +39,7 @@ export function apiExportRewrites(
           data,
           word,
           files,
+          unnamedDocuments: _walled,
           ...counts
         } = await mindExports.export(
           known.mindId,

@@ -18,6 +18,7 @@ import type {
   OwnAiCheckQuiet,
   OwnAiCheckStart,
   OwnAiCheckStarted,
+  ProgramQuiet,
 } from "../api";
 import { QUIET_MS } from "./ownAiConversations/constants";
 import { toCheckProblem } from "./ownCheckProblems";
@@ -58,7 +59,7 @@ interface Asked {
   end(): void;
   /** Its request waits behind another of the conversation's, which still runs. */
   queued: boolean;
-  quiet: boolean;
+  quiet: ProgramQuiet;
   quietTimer?: ReturnType<typeof setTimeout>;
   unfollow(): void;
 }
@@ -154,15 +155,16 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     before?.end();
     running.set(mindId, asked);
     options.started(toldOf(mindId, asked));
-    const tellQuiet = (quiet: boolean) =>
+    const tellQuiet = (quiet: ProgramQuiet) =>
       options.quiet({ mindId, pairingId: asked.pairing.id, quiet });
     /** The conversation says so sooner: the Check waits out its own minute (#4995). */
-    const hush = (each: Asked, quiet: boolean) => {
+    const hush = (each: Asked, quiet: ProgramQuiet) => {
       if (quiet === each.quiet) return;
       each.quiet = quiet;
       clearTimeout(each.quietTimer);
-      if (quiet) each.quietTimer = setTimeout(() => tellQuiet(true), CHECK_QUIET_MS - QUIET_MS);
-      else tellQuiet(false);
+      if (quiet === true)
+        each.quietTimer = setTimeout(() => tellQuiet(true), CHECK_QUIET_MS - QUIET_MS);
+      else tellQuiet(quiet);
     };
     const heard = (event: NoteTurnEvent) => {
       if (event.turnId !== asked.turnId) return;

@@ -27,6 +27,18 @@ describe("matching names", () => {
     expect(marked("报表 2026", "2026 财务报表")).toEqual(["2026", "报表"]);
   });
 
+  // protects=a Chinese name is found as it is remembered: a month in characters or digits, with or without 的; fails_when=十月合同 misses 10月的合同, or 一月 finds 11月.
+  test("a Chinese name is found by its month in characters or digits, with or without 的", () => {
+    expect(marked("十月合同", "10月的合同")).toEqual(["10月的合同"]);
+    expect(marked("10月合同", "十月的合同（终稿）")).toEqual(["十月的合同"]);
+    expect(marked("十二月报表", "2025年12月报表")).toEqual(["12月报表"]);
+    expect(marked("二〇二五年预算", "2025年的预算")).toEqual(["2025年的预算"]);
+    expect(marked("五月二十一日", "5月21日 会议")).toEqual(["5月21日"]);
+    expect(matchName(queryWords("一月合同"), "11月的合同")).toBeNull();
+    expect(matchName(queryWords("十月合同"), "10月的预算")).toBeNull();
+    expect(matchName(queryWords("的"), "10月合同")).toBeNull();
+  });
+
   test("the name that is the words comes first, then one that starts with them, then one with them at a word's start", () => {
     expect(
       ranked("contract", ["Subcontractors", "Master contract", "Contracts register", "Contract"]),

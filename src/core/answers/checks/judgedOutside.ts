@@ -284,13 +284,13 @@ export { type CheckDraw, type CheckNumbering, type CheckShare, newCheckNumbering
 
 /**
  * Records the sentences belonging to a run's repeated refusal so orphan recovery never loops on
- * them while still recovering unrelated leftovers from other runs (#3961).
+ * them while still recovering unrelated leftovers from other runs (#3961). True when there are any.
  */
 export function markRefused(
   share: CheckShare,
   tasks: readonly string[],
   numbers: readonly number[],
-): void {
+): boolean {
   const matched = new Set<string>();
   const want = new Set(numbers);
   for (const task of tasks) {
@@ -312,6 +312,7 @@ export function markRefused(
     share.refused.add(line);
     if (!share.held.has(line) && share.left > 0) share.left -= 1;
   }
+  return matched.size > 0;
 }
 
 /**
@@ -1892,7 +1893,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         for (const line of countedLines(note.references(), share, lines, lineId)) {
           const id = lineId(line);
           total += 1;
-          if (share.landed.has(id)) done += 1;
+          // Where the same words had nothing to check elsewhere, no page gives this copy any more.
+          if (share.landed.has(id) || isLineSkipped(line, skipped, resolvedBasis)) done += 1;
           else if (!share.refused.has(id) && !share.held.has(id)) pending += 1;
         }
         return { done, total, pending };

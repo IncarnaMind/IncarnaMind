@@ -46,7 +46,6 @@ import { sentWords } from "../../shared/sentWords";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
 import { type SourceContext, type SourceDocument, sourcesOf } from "../../shared/sources";
 import type { UnitText } from "../../shared/units";
-import { unreadInWord } from "../../shared/unreadWords";
 import { verificationOf } from "../../shared/verification";
 import { wordFileOf, wordImportProgressOf, wordOriginOf } from "../../shared/wordFiles";
 import type { Logger, Pictures, Printer } from "../adapters";
@@ -115,6 +114,7 @@ import { addSources, listCitations, styleCitations, withFigureNotes } from "./ci
 import { checksCounted, eachWithoutSources, nameTold, sourcesTold } from "./commentsTell";
 import { gatedFigureText, withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
+import { leftUncheckedComment } from "./leftUnchecked";
 import { picturesBeside } from "./markdown";
 import { encodeMarkdownExport, resolvedCitedWork } from "./markdownFootnotes";
 import { commentsForWord, myCommentsIncluded } from "./noteComments";
@@ -206,6 +206,8 @@ export interface ExportsDependencies {
   hasWall?(mindId: string): boolean;
   /** Whether it is a checked file that nothing in IncarnaMind wrote: it has no AI text to mark. */
   isOthersText?(mindId: string): boolean;
+  /** How many sentences have no result and no comment that says so (#5062). */
+  notChecked?(mindId: string): Promise<number>;
   /** Local bookmark tracker for Word Citation round-trip (#109). */
   wordCitationTracker?(mindId: string, reserved?: Iterable<string>): WordCitationTracker | null;
   log: Logger;
@@ -964,7 +966,8 @@ export function createExports(deps: ExportsDependencies) {
     ): Promise<MindExport> {
       const prepared = prepare(mindId, options, othersComments, named);
       const file = await write(prepared, named !== undefined);
-      return { ...file, ...unnamedSourcesOf(prepared.gate) };
+      const { gate } = prepared;
+      return { ...file, ...unnamedSourcesOf(gate), unnamedDocuments: gate.walled };
     },
   };
 
@@ -1016,7 +1019,7 @@ export function createExports(deps: ExportsDependencies) {
           chinese: prepared.chineseFonts,
           paper: deps.paper(),
           created: deps.now(),
-          review: reviewChoices(prepared, false),
+          review: await reviewChoices(prepared, false),
           comments: prepared.comments,
           font: prepared.font,
           lineSpacing: prepared.lineSpacing,
@@ -1097,19 +1100,13 @@ export function createExports(deps: ExportsDependencies) {
   }
 
   /** What a Word file says for review (#107): the User's edits are tracked only in a file of theirs. */
-  function reviewChoices(prepared: Prepared, imported: boolean): ReviewChoices {
+  async function reviewChoices(prepared: Prepared, imported: boolean): Promise<ReviewChoices> {
     const { options } = prepared;
     return {
       trackAs: imported && options.trackChanges ? deps.author() : null,
       markAiText: options.markAiText,
       commentFailedChecks: options.commentFailedChecks,
-      unread: options.commentFailedChecks
-        ? unreadInWord(
-            prepared.unread,
-            (key, params) => translate(prepared.language, key, params),
-            prepared.language,
-          )
-        : null,
+      unread: await leftUncheckedComment(prepared, deps.notChecked),
       now: deps.now(),
       intoWordFile: imported,
       authorName: deps.author(),
@@ -1148,7 +1145,7 @@ export function createExports(deps: ExportsDependencies) {
           formatCitations: thin.format,
           figures: figureWritingOf(prepared),
           withPictures: (blocks) => withPictures(blocks, language, deps),
-          review: reviewChoices(prepared, true),
+          review: await reviewChoices(prepared, true),
           comments: prepared.comments,
           takeOut: prepared.options.cleanCopy
             ? "all"
@@ -1194,17 +1191,17 @@ function reviewOf(
   commented: readonly FailedSentence[],
   comments: number,
   takenOut = prepared.earlierCheckComments.length,
-): Pick<MindExport, "sentenceChecks" | "trackedChanges" | "earlierCheckComments"> {
+): Pick<MindExport, "sentenceChecks" | "commentsTell" | "trackedChanges" | "earlierCheckComments"> {
   const asComments = prepared.format === "docx" && prepared.options.commentFailedChecks;
+  const { tells } = asComments ? sourcesTold(commented, prepared.language) : {};
   return {
     sentenceChecks: {
       ...checksCounted(asComments ? commented : prepared.failedSentences),
       commented: asComments,
       comments: asComments ? comments : 0,
-      ...(asComments &&
-        isFileCheckTarget(prepared.mindId) &&
-        sourcesTold(commented, prepared.language)),
+      ...(tells && isFileCheckTarget(prepared.mindId) && { tells }),
     },
+    ...(tells && { commentsTell: tells }),
     trackedChanges: prepared.trackedChanges,
     ...(prepared.format === "docx" && takenOut > 0 && { earlierCheckComments: takenOut }),
   };

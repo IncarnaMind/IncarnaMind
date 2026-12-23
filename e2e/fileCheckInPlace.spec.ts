@@ -548,7 +548,9 @@ test("a deck edited here keeps the results of its other lines", async () => {
     await window.keyboard.press("ControlOrMeta+A");
     await window.keyboard.type("The grouped crane is new.");
     await window.keyboard.press("Escape");
-    await expect(window.getByTestId("file-check")).toContainText("3 need a look");
+    const button = window.getByTestId("file-check").getByTestId("note-check");
+    await expect(button).toContainText("Partly checked");
+    await expect(button).toHaveAttribute("title", /^Partly checked · 3 need a look/);
     await expect(slide(2).locator(".claim-wash--unsupported")).toHaveText([TWICE, TWICE]);
     await expect(slide(3).getByTestId("claim-mark")).toHaveCount(0);
     await expect(slide(3).locator(".claim-wash--unsupported")).toHaveCount(0);

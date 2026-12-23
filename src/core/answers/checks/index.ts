@@ -108,6 +108,7 @@ import { recordCiteChoiceAlias, resolveChosenRecordCite } from "../../recordCite
 import type { RepliesOut } from "../../runs/replies";
 import { parseSearchScope } from "../../scope";
 import { realTimers } from "../../sources/pace";
+import { unsavedReason } from "../../unsavedChanges";
 import type { AnswerEngine } from "../engine";
 import { type AnswerCheckInput, createAnswerCheck } from "./answerCheck";
 import { lookResult } from "./answerLook";
@@ -1036,6 +1037,7 @@ export function createChecks(given: ChecksOptions) {
       options.watch.log.warn("checks.keepEvidence.failed", {
         mindId: ownerId,
         error: error instanceof Error ? error.name : "unknown",
+        storage: unsavedReason(error),
       });
       return { ok: false, reason };
     }

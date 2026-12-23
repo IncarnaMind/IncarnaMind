@@ -284,7 +284,7 @@ export function renderSharePage(page: SharePage): string {
   );
   const foot = [
     `<p>${withDate(status ? `${t("share.page.made")} · ${status}` : t("share.page.made"), date)}</p>`,
-    page.checkedLine
+    page.checkedLine && written.length > 0
       ? `<p><a href="${escapeHtml(HOW_CHECKS_WORK[language])}" rel="noreferrer">${escapeHtml(t("share.page.checkedLine"))}</a></p>`
       : "",
   ].join("");

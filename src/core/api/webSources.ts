@@ -5,6 +5,7 @@ import type {
   SavedExport,
   SavedFile,
   SentenceChecksExported,
+  SourcesTold,
   UnnamedSources,
 } from "./exports";
 import type { ExternalService } from "./providers";
@@ -138,6 +139,10 @@ export interface MindExport extends MindExportPreview {
    */
   footnotes: number;
   unnamedSources?: UnnamedSources;
+  /** What the check comments tell of the User's Documents, a Note's too; `sentenceChecks` has a file's alone. */
+  commentsTell?: SourcesTold;
+  /** The Documents `unnamedSources` counts, by id, each with the Folder that keeps it. */
+  unnamedDocuments?: ReadonlyMap<string, string>;
   /** The comments from an earlier check it was exported without, that the Mind's Word file holds; absent for none. */
   earlierCheckComments?: number;
 }
@@ -169,6 +174,7 @@ export type SavedMindExport =
         | "footnotes"
         | "earlierCheckComments"
         | "unnamedSources"
+        | "commentsTell"
       >)
   | Exclude<SavedExport, { status: "saved" }>;
 

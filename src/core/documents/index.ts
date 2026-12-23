@@ -163,6 +163,7 @@ import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
 import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
+import { createRefusedReads } from "./refusedReads";
 import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
@@ -191,6 +192,7 @@ import {
 } from "./search";
 import { createDocumentReadCache } from "./searchableCache";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
+import { excludedIds, MAX_SEARCH_LIMIT, parseSearchOptions, searchLimit } from "./searchOptions";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
 import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables";
 import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
@@ -213,11 +215,7 @@ import type { SnapshotFile } from "./web";
 import { pictureProblem } from "./web/pictures";
 import { currentLookHash, lookName, showsPicture } from "./web/store";
 
-const DEFAULT_SEARCH_LIMIT = 20;
-const MAX_SEARCH_LIMIT = 200;
-
 export const MAX_NAME_LENGTH = MAX_DOCUMENT_NAME_LENGTH;
-const SEARCH_MODES: readonly SearchMode[] = ["hybrid", "keyword", "vector"];
 
 /**
  * A GLOB for text with a Han character in it: CJK Unified Ideographs and
@@ -439,56 +437,6 @@ const failedNow = (row: Pick<DocumentRow, "status" | "failure_reason">) =>
   row.status === "failed" ||
   (row.failure_reason !== null &&
     (row.status === "ready" || row.status === "embedding" || row.status === "waiting-for-model"));
-
-/** `searchPassages` options, checked and with their defaults. */
-function parseSearchOptions(options: unknown): {
-  mode: SearchMode;
-  limit: number;
-  documentIds: string[] | undefined;
-} {
-  if (options === undefined) {
-    return { mode: "hybrid", limit: DEFAULT_SEARCH_LIMIT, documentIds: undefined };
-  }
-  if (!isRecord(options)) throw new InvalidInputError("searchPassages expects an object.");
-  const { mode = "hybrid", limit = DEFAULT_SEARCH_LIMIT, documentIds } = options;
-  if (!SEARCH_MODES.includes(mode as SearchMode)) {
-    throw new InvalidInputError(`The search mode must be one of ${SEARCH_MODES.join(", ")}.`);
-  }
-  const checked = searchLimit(limit);
-  if (
-    documentIds !== undefined &&
-    (!Array.isArray(documentIds) || !documentIds.every((id) => typeof id === "string" && id !== ""))
-  ) {
-    throw new InvalidInputError("documentIds must be a list of Document ids.");
-  }
-  return {
-    mode: mode as SearchMode,
-    limit: checked,
-    documentIds: documentIds as string[] | undefined,
-  };
-}
-
-/** A search's `limit`, checked: a whole number from 1 to 200, 20 when not given. */
-/** Documents a text search leaves out, as the core asks (the examples', see #1942). */
-function excludedIds(value: unknown): string[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || !value.every((id) => typeof id === "string" && id !== "")) {
-    throw new InvalidInputError({ key: "error.search.options" });
-  }
-  return value as string[];
-}
-
-function searchLimit(limit: unknown = DEFAULT_SEARCH_LIMIT): number {
-  if (
-    typeof limit !== "number" ||
-    !Number.isInteger(limit) ||
-    limit < 1 ||
-    limit > MAX_SEARCH_LIMIT
-  ) {
-    throw new InvalidInputError({ key: "error.search.limit", values: { max: MAX_SEARCH_LIMIT } });
-  }
-  return limit;
-}
 
 /** A Passage a Citation names, with its Document: what the Citation check needs. */
 export interface CitationSource {
@@ -768,6 +716,7 @@ export function createDocuments(options: DocumentsOptions) {
     unreadPages,
     ownFileOf,
     blockedAt: (path) => library.blocked(path),
+    shown: (row) => refusedReads.shown(row),
   });
 
   const find = (id: string) =>
@@ -1885,7 +1834,14 @@ export function createDocuments(options: DocumentsOptions) {
     onEarly(job, result) {
       if (underWay(find(job.documentId))) settle(job, result, true);
     },
-    onResult: (job, result) => settle(job, result, false),
+    onResult(job, result) {
+      try {
+        settle(job, result, false);
+      } catch (error) {
+        scanProgress.delete(job.documentId);
+        refusedReads.add(job.documentId, error);
+      }
+    },
     onMetadata(job, result) {
       metadataQueued = false;
       if (result.outcome === "read") {
@@ -1943,7 +1899,7 @@ export function createDocuments(options: DocumentsOptions) {
     onDiscard: (documentId, contentHash) => textCopies.forget({ documentId, contentHash }),
     onFailed: (documentId, contentHash, error) =>
       handleStagedFailure(
-        { db, now, forget: textCopies.forget, announce, reportError },
+        { db, now, forget: textCopies.forget, announce, reportError, refuse: refusedReads.add },
         documentId,
         contentHash,
         error,
@@ -1959,6 +1915,7 @@ export function createDocuments(options: DocumentsOptions) {
     const scanned = early ? scanProgress.has(job.documentId) : scanProgress.delete(job.documentId);
     const recorded = record(job, result, staged);
     if (recorded === undefined) return; // deleted, or queued again, while processing
+    refusedReads.stored(job.documentId);
     const { status, replaced } = recorded;
     // Any vectors from an earlier processing went with the old Passages.
     if (replaced) vectors.removeDocument(job.documentId);
@@ -2090,6 +2047,7 @@ export function createDocuments(options: DocumentsOptions) {
       return writeQueued(db, now, id);
     });
     return () => {
+      refusedReads.forget(id);
       if (!keepObserved) observedVersions.forget(id);
       chunkedRecorder.cancel(id);
       processor.cancel(id);
@@ -2101,6 +2059,21 @@ export function createDocuments(options: DocumentsOptions) {
 
   const process = (id: string, priority = false, keepObserved = false): void =>
     toProcess(id, priority, keepObserved)();
+
+  const refusedReads = createRefusedReads({
+    db,
+    now,
+    keptStatus: (id) => {
+      const row = find(id);
+      return row ? indexedStatus(row) : null;
+    },
+    announce,
+    readAgain(id) {
+      if (find(id)) process(id);
+      else refusedReads.forget(id);
+    },
+    reportError,
+  });
 
   /**
    * The stored Units (`document_pages` ids) Citations' checks read, as
@@ -4262,7 +4235,7 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
       // A scan with no text is read again too (#763): its text recognition may now be ready.
-      if (!failedNow(row) && row.status !== "no-text") {
+      if (!failedNow(refusedReads.shown(row)) && row.status !== "no-text") {
         throw new InvalidInputError({ key: "error.document.notFailed" });
       }
       if (row.file_status !== "available") {
@@ -4571,6 +4544,7 @@ export function createDocuments(options: DocumentsOptions) {
       coordinator.close();
       embedding.close();
       processor.close();
+      refusedReads.close();
       reading.close();
       // Closed in good order, a Document being read is read again at the next start; one
       // still "extracting" then is one whose reading stopped the app (see `unfinished`).

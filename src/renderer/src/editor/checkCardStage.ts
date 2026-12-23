@@ -159,6 +159,10 @@ export function checkAgainOffer(
 export const onlyEdited = (stage: Extract<CardStage, { kind: "partly-checked" }>): boolean =>
   stage.edited > 0 && stage.edited === stage.sentences;
 
+/** Whether the check left sentences no result covers yet: the button and the card say Partly checked. */
+export const leftUnchecked = (stage: CardStage | null): boolean =>
+  stage?.kind === "partly-checked" && !onlyEdited(stage);
+
 /** The head's words, and what stands at its right end: how far a run has got, or when it ended. */
 export function cardHeadWords(
   stage: CardStage,

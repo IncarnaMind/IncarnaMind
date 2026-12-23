@@ -100,6 +100,8 @@ export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   unreadPages(row: TRow): number[];
   ownFileOf(row: TRow): Document["ownFile"];
   blockedAt(path: string): BlockedFile | undefined;
+  /** The row as it is told, where storage refused what its last reading came to. */
+  shown(row: TRow): TRow;
 }
 
 export function createDocumentMapper<TRow extends DocumentMapperRow>(
@@ -125,7 +127,8 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
   const loggedUnreadParts = new Set<string>();
   const loggedSpeakers = new Set<string>();
 
-  const toDocument = (row: TRow, sides?: DocumentSideTables): Document => {
+  const toDocument = (stored: TRow, sides?: DocumentSideTables): Document => {
+    const row = deps.shown(stored);
     const unreadParts = deps.parseUnreadParts(row.unread_parts);
     const unreadPartsUnknown = row.unread_parts !== null && unreadParts === null;
     if (unreadPartsUnknown && !loggedUnreadParts.has(row.id)) {

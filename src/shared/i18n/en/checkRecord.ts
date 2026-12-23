@@ -43,8 +43,8 @@ export const messages = {
   "checkRecord.origin.ai": "AI text",
   "checkRecord.origin.other": "Someone else’s text",
   "checkRecord.readsTheSame": "the file reads the same now, SHA-256",
-  "checkRecord.result.kept": "{result}, kept by you",
-  "checkRecord.origin.user": "Your text",
+  "checkRecord.result.kept": "{result}, kept by the author",
+  "checkRecord.origin.user": "The author’s own text",
   "checkRecord.person": "{name} · {time}",
   "checkRecord.person.changed": "{name} · {time} · changed since",
   "checkRecord.personNote":
