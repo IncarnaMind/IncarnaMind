@@ -66,6 +66,8 @@ export function createHandedOnDisk(deps: OnDiskDeps) {
   const seen = new Map<string, { stamp: string; contentHash: string }>();
   /** Bytes the Library couldn't read, by item and hash: not tried again until the file changes. */
   const unreadable = new Set<string>();
+  /** The items whose file was saved again and is held by a program that lets nobody read it. */
+  const held = new Set<string>();
   const turns = new Map<string, Promise<unknown>>();
   const waiting = new Set<string>();
 
@@ -85,12 +87,14 @@ export function createHandedOnDisk(deps: OnDiskDeps) {
   async function look(
     file: StoredHandedFile,
   ): Promise<{ contentHash: string; bytes: Uint8Array | null } | null> {
+    held.delete(file.id);
     const now = await files?.lookNamed(file.path);
     if (!files || !now) return null;
     const before = seen.get(file.id);
     if (before?.stamp === now.stamp) return { contentHash: before.contentHash, bytes: null };
     if (await deps.onlineOnly(file.path)) return null;
     const read = await files.readNamed(file.path, MAX_HANDED_BYTES);
+    if (before && read.kind === "unreadable" && read.held) held.add(file.id);
     // Under another path now, a folder above it is a link since: another file than was handed over.
     if (read.kind !== "read" || read.path !== file.path) return null;
     const contentHash = hashBytes(read.bytes);
@@ -213,6 +217,12 @@ export function createHandedOnDisk(deps: OnDiskDeps) {
 
   return {
     readAgain,
+
+    /** Whether the item's file was saved again and couldn't be read then: another program holds it. */
+    held(documentId: string): boolean {
+      const file = store.holding(documentId).at(-1);
+      return file !== undefined && held.has(file.id);
+    },
 
     /** Where the item's file is, while it is there to open or show; null once it isn't. */
     async place(documentId: string): Promise<string | null> {

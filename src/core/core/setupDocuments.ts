@@ -18,7 +18,7 @@ import {
 import { createBackgroundQueue } from "../backgroundQueue";
 import { type CitedPages, createCitedPages } from "../citedPages";
 import { createDocuments } from "../documents";
-import { statIdentity } from "../documents/files";
+import { type OnlineOnlyCheck, statIdentity } from "../documents/files";
 import { READING_SPEED } from "../documents/readingSpeed";
 import { fsWatchFolder } from "../documents/watcher";
 import { createWebPages } from "../documents/web";
@@ -58,6 +58,10 @@ export function setupDocuments(ctx: Stage3) {
   // Background work (the watch's checks, saving cited pages): one job at a time, giving way to
   // Answers.
   const background = createBackgroundQueue({ reportError: (error) => console.error(error) });
+  const onlineOnly: OnlineOnlyCheck = {
+    detectDataless: adapters.linkedFolders?.detectDatalessFiles ?? platform === "darwin",
+    isCloudPlaceholder: adapters.linkedFolders?.isCloudPlaceholder,
+  };
   let documents: ReturnType<typeof createDocuments>;
   let citedPages: CitedPages;
   let annotations: ReturnType<typeof createAnnotations>;
@@ -149,11 +153,12 @@ export function setupDocuments(ctx: Stage3) {
         },
       }),
       linkedFolders: {
+        ...onlineOnly,
         watch:
-          adapters.linkedFolders?.watch ?? fsWatchFolder(adapters.linkedFolders?.settleMs ?? 300),
+          adapters.linkedFolders?.watch ??
+          fsWatchFolder(adapters.linkedFolders?.settleMs ?? 300, { onlineOnly }),
         stat: adapters.linkedFolders?.stat ?? statIdentity,
         retryMs: adapters.linkedFolders?.retryMs ?? 30_000,
-        detectDataless: adapters.linkedFolders?.detectDatalessFiles ?? platform === "darwin",
       },
     });
     citedPages = createCitedPages({

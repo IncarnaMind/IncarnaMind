@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, ftruncateSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { errorCodeOf } from "../errors";
-
-/** What Windows answers when the file to replace is open in any program, this one too. */
-const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
+import { isHeldToReplace } from "../heldFile";
 
 /**
  * Writes a file whole or not at all, by a rename over it. Windows refuses that while the file is
@@ -15,7 +12,7 @@ export function replaceFile(path: string, bytes: Uint8Array, rename = renameSync
     writeFileSync(partial, bytes);
     rename(partial, path);
   } catch (error) {
-    if (!HELD.has(errorCodeOf(error) ?? "")) throw error;
+    if (!isHeldToReplace(error)) throw error;
     writeOver(path, bytes);
   } finally {
     rmSync(partial, { force: true });

@@ -7,6 +7,7 @@ import {
   unreadOfParts,
 } from "../../shared/unreadFiles";
 import type { Document, UnreadFile, UnreadReason } from "../api";
+import type { BlockedWhy } from "./blockedFiles";
 
 /** Why a Document that failed couldn't be read (#740): "damaged" for a broken file or anything else. */
 const FAILED: Record<string, UnreadReason> = {
@@ -25,6 +26,40 @@ function failedReason(document: Document): UnreadReason {
     return isOlderOffice(failure.contentKind) ? "older-office" : "misnamed";
   }
   return FAILED[failure?.reason ?? ""] ?? "damaged";
+}
+
+const CHANGED: Record<BlockedWhy, UnreadReason> = {
+  held: "changed-held",
+  "online-only": "changed-online",
+  saving: "changed",
+  refused: "changed",
+};
+
+/** `unread`, after the Documents saved since their text was read: theirs is an older one. */
+export function withChangedUnread(
+  unread: readonly UnreadFile[],
+  changed: readonly { id: string; why: BlockedWhy }[],
+  rowOf: (
+    id: string,
+  ) => { name: string; path: string; linked_folder_id: string | null } | undefined,
+): UnreadFile[] {
+  const files = changed.flatMap(({ id, why }): UnreadFile[] => {
+    const row = rowOf(id);
+    if (!row) return [];
+    return [
+      {
+        id,
+        name: basename(row.path) || row.name,
+        reason: CHANGED[why],
+        extension: null,
+        documentId: id,
+        pages: [],
+        ...(row.linked_folder_id !== null && { linked: true as const }),
+      },
+    ];
+  });
+  const ids = new Set(files.map((file) => file.id));
+  return [...files, ...unread.filter((file) => !ids.has(file.id))];
 }
 
 /**

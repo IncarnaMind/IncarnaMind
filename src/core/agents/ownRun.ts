@@ -7,7 +7,6 @@
  * all, leaves the check to the link.
  */
 import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
-import type { ScopeRefusal } from "../answers/checks/chosenScopeReach";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { type CheckShare, markRefused } from "../answers/checks/judgedOutside";
 import type {
@@ -33,6 +32,7 @@ import {
   type SingleSentenceCheckScope,
 } from "./askedChecks";
 import { clientWaitsForToolsListed } from "./clients";
+import type { DocumentsToCheckAgainst } from "./documentsToCheckAgainst";
 import { isNewerVersionCheckStop } from "./newerVersionCheck";
 import { type NoteCheckShareLease, standaloneNoteCheckShare } from "./noteCheckShares";
 import { emptyScopeRefusal } from "./ownAiCheckStarted";
@@ -95,7 +95,7 @@ interface CheckRunGrant {
   end(): Promise<void>;
 }
 
-export interface OwnAiChecksOptions {
+export interface OwnAiChecksOptions extends DocumentsToCheckAgainst {
   runner: OwnAiRunner | undefined;
   requestTraces?: RequestTraceStore;
   /**
@@ -140,11 +140,6 @@ export interface OwnAiChecksOptions {
   consented(pairing: AgentPairing): Promise<boolean>;
   /** Why a run of the agent for the Note may no longer go on, or null while it may. */
   heldBack(pairing: AgentPairing, target: CheckTarget): HeldBack | null;
-  /**
-   * Why the Note's check would search no Document (#4244), or reach past what the AI may read
-   * (#4292), told before any request is spent.
-   */
-  emptyScope(mindId: string, allDocuments: boolean, pairing: AgentPairing): ScopeRefusal | null;
   /** True when the Note was written by a newer IncarnaMind and cannot be edited (#4392). */
   mindReadOnly?(mindId: string): boolean;
   /** About how many of the Note's sentences hold no result yet. */
@@ -305,6 +300,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     if (target.kind === "reply" && !options.replyCheckGrant) return { kind: "link" };
     const tried = new Set<string>();
     let checkUnsupported: OwnAiCheckStart | null = null;
+    await options.documentsCurrent?.(canceled, target.scopeMindId, widensToAllDocuments(target));
     for (;;) {
       if (canceled.aborted) return { kind: "stopped" };
       const picked = await pick(runner, target, pairingId, tried);

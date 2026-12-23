@@ -1,13 +1,13 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type * as Y from "yjs";
 import type { SearchScope, UnreadFile } from "../../core/api";
-import { checkSearchedNarrowerThanAll } from "../../shared/claimChecks";
 import { checkUnreadOf, observeCheckUnread, unreadAskKey } from "../../shared/unreadFiles";
 import { core } from "./core";
 import { claimChecksToken, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { useAppStore } from "./store";
+import { keepAmber, requestsOf, restOn } from "./unreadInChecks";
 
 const EMPTY_UNREAD: UnreadFile[] = [];
 
@@ -45,50 +45,47 @@ export function useUnreadFiles(scope: SearchScope | null | "none"): UnreadFile[]
   return wanted !== "none" && loaded?.wanted === wanted ? loaded.files : EMPTY_UNREAD;
 }
 
-const allRequestsCache = new WeakMap<object, string>();
-const narrowRequestsCache = new WeakMap<object, string>();
+interface CheckedWith {
+  requests: string;
+  narrow: string;
+  sources: string;
+}
+const checkedWithCache = new WeakMap<object, CheckedWith>();
 
-function requestsOfClaims(
-  token: object,
-  claims: readonly ShownClaim[],
-  narrowerThanAll: boolean,
-): string {
-  const cache = narrowerThanAll ? narrowRequestsCache : allRequestsCache;
-  const known = cache.get(token);
+/** What the checks of the shown sentences go by, each list as one string, so a change shows as one. */
+function checkedWith(token: object, claims: readonly ShownClaim[]): CheckedWith {
+  const known = checkedWithCache.get(token);
   if (known !== undefined) return known;
-  const requests = [
-    ...new Set(
-      claims
-        .filter((claim) => !narrowerThanAll || checkSearchedNarrowerThanAll(claim.check.scope))
-        .map((claim) => claim.check.request),
-    ),
-  ]
-    .filter((request) => request !== "")
-    .sort()
-    .join(" ");
-  cache.set(token, requests);
-  return requests;
+  const joined = (ids: string[]) => ids.sort().join(" ");
+  const read = {
+    requests: joined(requestsOf(claims)),
+    narrow: joined(requestsOf(claims, true)),
+    sources: joined(restOn(claims)),
+  };
+  checkedWithCache.set(token, read);
+  return read;
 }
 
 /**
- * What was unread when the checks the Mind's marks name started, not what is unread now.
- * `narrowerThanAll`: only the checks that looked in a scope narrower than all Documents.
+ * What was unread when the checks the Mind's marks name started, not what is unread now, and of
+ * it the files that keep the Mind amber (`keepAmber`).
  */
 export function useCheckUnread(
   editor: Editor,
   doc: Y.Doc,
-  { narrowerThanAll = false }: { narrowerThanAll?: boolean } = {},
-): UnreadFile[] {
-  const requests = useEditorState({
+): { unread: UnreadFile[]; narrowUnread: UnreadFile[] } {
+  const { requests, narrow, sources } = useEditorState({
     editor,
     selector: ({ editor: current }) =>
-      requestsOfClaims(
-        claimChecksToken(current.state),
-        shownClaims(current.state),
-        narrowerThanAll,
-      ),
+      checkedWith(claimChecksToken(current.state), shownClaims(current.state)),
   });
-  return useUnreadOf(doc, requests);
+  const unread = useUnreadOf(doc, requests);
+  const inNarrow = useUnreadOf(doc, narrow);
+  const narrowUnread = useMemo(
+    () => keepAmber(unread, inNarrow, new Set(sources.split(" "))),
+    [unread, inNarrow, sources],
+  );
+  return { unread, narrowUnread };
 }
 
 /** What was unread when the checks of these requests started: their ids, apart by a space. */

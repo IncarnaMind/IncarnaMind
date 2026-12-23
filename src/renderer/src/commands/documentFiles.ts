@@ -12,7 +12,7 @@ import { documentsOf, everyDocument, idsOf, onlyOne, versionShownOf } from "./ta
 /** Why a Document's file can't be opened or shown now, if it can't. */
 const fileReason = (ctx: CommandContext) => {
   for (const document of documentsOf(ctx)) {
-    const state = fileStatusLabel(document.fileStatus);
+    const state = fileStatusLabel(document);
     if (state) return { reason: state.reason };
   }
   return true as const;

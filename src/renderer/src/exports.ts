@@ -157,7 +157,14 @@ export type ExportResult = { tableId?: string } & (
       /** Open: the choices that made this file, to change and export again (#1945). */
       changing?: ExportChanging;
     }
-  | { mindId: string; state: "failed"; format: ExportKind; message: string }
+  /** `sourceHeld`: the file it is made from can't be read now, so another folder wouldn't help. */
+  | {
+      mindId: string;
+      state: "failed";
+      format: ExportKind;
+      message: string;
+      sourceHeld?: true;
+    }
   /** A PDF that couldn't be laid out: nothing was saved, and the Output location is fine. */
   | { mindId: string; state: "not-laid-out"; format: ExportKind }
   /** A source pack of a Mind with no Citations: nothing to make, and nothing went wrong. */
@@ -303,6 +310,12 @@ export async function answerCitationPlace(
   );
 }
 
+const SOURCE_HELD: readonly MessageKey[] = [
+  "error.document.fileHeld",
+  "error.document.fileUnavailable",
+  "error.document.fileMissing",
+];
+
 /** What a failed export says: a PDF that couldn't be laid out is tried again, anything else says why. */
 function failedResult(
   mindId: string,
@@ -310,7 +323,8 @@ function failedResult(
   failure: unknown,
   tableId?: string,
 ): ExportResult {
-  return describeError(failure).wording?.key === "error.pdf.notLaidOut"
+  const key = describeError(failure).wording?.key;
+  return key === "error.pdf.notLaidOut"
     ? { mindId, state: "not-laid-out", format }
     : {
         mindId,
@@ -318,6 +332,7 @@ function failedResult(
         format,
         ...(tableId && { tableId }),
         message: saveErrorMessage(failure, translateNow),
+        ...(key && SOURCE_HELD.includes(key) && { sourceHeld: true }),
       };
 }
 

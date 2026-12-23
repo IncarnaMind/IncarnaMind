@@ -332,6 +332,8 @@ export interface ChecksOptions
   /** The Documents a Search scope covers; with none, the User's own (`scopeDocuments`). */
   scopeDocuments(scope: SearchScope | null, mindId: string | null): string[] | null;
   evidence: Pick<Evidence, "ready" | "scope" | "search" | "best">;
+  /** Throws when a file's check would be of an older text than the file's (`CheckedFileNow`). */
+  checkedFileNow(targetId: string, stop: AbortSignal): Promise<void>;
   documents: ClaimCheckDependencies["documents"] &
     DocumentsSinceOptions["documents"] &
     Pick<RecordCiteSource, "batesHolders"> & {
@@ -1483,8 +1485,14 @@ export function createChecks(given: ChecksOptions) {
     return (await prepareQuietly(choice)) ?? "not-ready";
   }
 
-  const evidenceReady = (stop: AbortSignal, mindId: string) =>
-    options.evidence.ready(stop, () => leftOutOf(mindId));
+  const searchedDocuments = (mindId: string, allDocuments: boolean) =>
+    scopeOf(mindId, allDocuments).check.scope.documentIds;
+  const evidenceReady = (stop: AbortSignal, mindId: string, allDocuments: boolean) =>
+    options.evidence.ready(
+      stop,
+      () => leftOutOf(mindId),
+      () => searchedDocuments(mindId, allDocuments),
+    );
 
   /**
    * Settles once none of the Documents a Mind's check takes is still being read for the first
@@ -1818,7 +1826,8 @@ export function createChecks(given: ChecksOptions) {
           : parsed.action;
       const tracked = track(parsed.requestId, parsed.mindId, action);
       try {
-        await options.evidence.ready(tracked.signal, () => leftOutOf(parsed.mindId));
+        await options.checkedFileNow(parsed.mindId, tracked.signal);
+        await evidenceReady(tracked.signal, parsed.mindId, parsed.allDocuments);
         if (tracked.signal.aborted) return { kind: "cancelled" };
         return parsed.action === "contradiction-watch"
           ? await watch.checkSentences(parsed, tracked.signal)
@@ -1925,12 +1934,9 @@ export function createChecks(given: ChecksOptions) {
           key: result.kind === "local-mode" ? "error.check.localMode" : "error.check.declined",
         });
       }
-      await options.evidence.ready(undefined, () => parsed.checked);
-      const scope = options.evidence.scope(
-        parsed.mindId,
-        options.scopeDocuments(parsed.scope, parsed.mindId),
-        parsed.checked,
-      );
+      const wanted = () => options.scopeDocuments(parsed.scope, parsed.mindId);
+      await options.evidence.ready(undefined, () => parsed.checked, wanted);
+      const scope = options.evidence.scope(parsed.mindId, wanted(), parsed.checked);
       // Nothing to check against: nothing backs it, and nothing is sent.
       if (options.documents.searchableCount(scope.documentIds) === 0) {
         const result: ClaimCheckResult = {
@@ -1993,14 +1999,11 @@ export function createChecks(given: ChecksOptions) {
       const wanted =
         stored.check.scope.chosen ??
         (stored.check.scope.widened ? null : folderScope(stored.check.scope.folderId));
-      await options.evidence.ready(undefined, () => leftOutOf(input.mindId));
+      const searchedNow = () => options.scopeDocuments(wanted, input.mindId);
+      await options.evidence.ready(undefined, () => leftOutOf(input.mindId), searchedNow);
       // Resolved as the Mind's checks resolve theirs, so its wall bounds what a choice reads.
       const leftOut = leftOutOf(input.mindId);
-      const scope = options.evidence.scope(
-        input.mindId,
-        options.scopeDocuments(wanted, input.mindId),
-        leftOut,
-      );
+      const scope = options.evidence.scope(input.mindId, searchedNow(), leftOut);
       const document = recordCiteLibrary(options.documents, scope).documents.find(
         (each) => each.id === input.documentId,
       );
@@ -2101,6 +2104,8 @@ export function createChecks(given: ChecksOptions) {
 
     /** Updates retained Document versions for any ClaimCheck marks currently in `mindId` (#3889). */
     retainEvidence,
+
+    searchedDocuments,
 
     /**
      * Why the Note's Check would search no Document, a file's copies left out; null if it has one.
