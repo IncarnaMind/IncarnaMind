@@ -109,6 +109,12 @@ const markEditor = (editor: Locator) =>
 const sameEditor = (editor: Locator) =>
   editor.evaluate((element) => (element as HTMLElement & { kept?: boolean }).kept === true);
 const selected = (window: Page) => window.evaluate(() => getSelection()?.toString() ?? "");
+/** How many characters the caret is from the end of its paragraph. */
+const caretToEnd = (editor: Locator) =>
+  editor.evaluate((dom) => {
+    const { $head } = (dom as unknown as { editor: Editor }).editor.state.selection;
+    return $head.parent.content.size - $head.parentOffset;
+  });
 
 /** Ends the Note's last Undo step, as a pause in typing longer than its capture time does. */
 const endUndoStep = (window: Page) =>
@@ -182,7 +188,11 @@ test("a Document that fails beside a Note being typed in leaves the Note's edito
     // A composition open in the Note when the Document fails, this time from an effect, is
     // committed where it was.
     await editor.locator("p").first().click();
-    await window.keyboard.press("End");
+    // The group the click brings forward can put the caret back where it was clicked (#1741).
+    await expect(async () => {
+      await window.keyboard.press("End");
+      expect(await caretToEnd(editor)).toBe(0);
+    }).toPass({ timeout: 10_000 });
     const cdp = await window.context().newCDPSession(window);
     try {
       await cdp.send("Input.imeSetComposition", {

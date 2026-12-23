@@ -80,6 +80,7 @@ export function resultsInText(
     let to = from;
     for (; at < ends.length && (ends[at] ?? -1) <= result.to; at++)
       if (ends[at] !== null) to = at + 1;
+    at = to;
     return to > from ? [{ ...result, from, to }] : [];
   });
 }

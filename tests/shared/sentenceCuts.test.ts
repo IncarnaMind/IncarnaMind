@@ -1,5 +1,7 @@
 /** What an earlier check left on sentences cut the way checks did before #5013 stays on its words. */
 import { describe, expect, test } from "vitest";
+import { resultsInText } from "../../src/shared/claimSentences";
+import { projectInlineText } from "../../src/shared/inlineText";
 import { blockLineKey, sentenceKey } from "../../src/shared/mindCheck";
 import { sentenceSpansWith, sentencesAt } from "../../src/shared/sentenceCuts";
 import { citationSignOffBasis, signOffShown } from "../../src/shared/signOffs";
@@ -47,6 +49,17 @@ describe("sentences with an earlier check's results", () => {
     expect(cut(text, [])).toHaveLength(2);
     expect(cut(text, [on(text, text)])).toEqual([text]);
   });
+});
+
+test("a result that starts with a character of two code units keeps its first", () => {
+  const text = "收入增长。𠮷野家开业。";
+  const pieces = projectInlineText([{ kind: "text", text, from: 1, to: 1 + text.length }]);
+  const first = { from: 1, to: 6 };
+  const second = { from: 6, to: 1 + text.length };
+  expect(resultsInText(pieces, [first, second])).toEqual([
+    { from: 0, to: 5 },
+    { from: 5, to: text.length },
+  ]);
 });
 
 describe("a line a check left out", () => {
