@@ -810,20 +810,23 @@ test("a sent request shows when it was sent, Send again, Edit and Copy while it 
     await ended(window, mindId, before);
     await expect(panel.locator(".note-column-bubble")).toHaveText([asked, asked]);
     // The turns overflow the box: the new request starts 8px under the top row, the one before
-    // scrolled away above it, rather than its tail left between them.
-    const placed = await panel.evaluate((element) => {
-      const head = element.querySelector('[data-testid="note-ask-panel-head"]');
-      const turns = Array.from(element.querySelectorAll('[data-testid="note-column-turn"]'));
-      const [older, newest] = [turns.at(-2), turns.at(-1)];
-      if (!head || !older || !newest) return null;
-      const under = head.getBoundingClientRect().bottom;
-      return {
-        newest: newest.getBoundingClientRect().top - under,
-        older: older.getBoundingClientRect().bottom - under,
-      };
-    });
-    expect(Math.abs((placed?.newest ?? 0) - 8)).toBeLessThanOrEqual(1);
-    expect(placed?.older ?? 1).toBeLessThanOrEqual(0);
+    // scrolled away above it, rather than its tail left between them. Read again until it holds:
+    // the box grows with the reply, and scrolls to it before the next frame is drawn.
+    await expect(async () => {
+      const placed = await panel.evaluate((element) => {
+        const head = element.querySelector('[data-testid="note-ask-panel-head"]');
+        const turns = Array.from(element.querySelectorAll('[data-testid="note-column-turn"]'));
+        const [older, newest] = [turns.at(-2), turns.at(-1)];
+        if (!head || !older || !newest) return null;
+        const under = head.getBoundingClientRect().bottom;
+        return {
+          newest: newest.getBoundingClientRect().top - under,
+          older: older.getBoundingClientRect().bottom - under,
+        };
+      });
+      expect(Math.abs((placed?.newest ?? 0) - 8)).toBeLessThanOrEqual(1);
+      expect(placed?.older ?? 1).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
 
     await setLanguage(window, "zh-CN");
     await pointAt();
