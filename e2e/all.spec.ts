@@ -634,7 +634,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(allItem(window, "Tides").getByTestId("all-check")).toHaveCount(0);
         await expect(allItem(window, "Draft memo").getByTestId("all-check")).toHaveCount(0);
         const liveChip = allItem(window, "Live check memo").getByTestId("all-check");
-        await expect(liveChip).toHaveText(t("all.check.checking.uncounted"));
+        await expect(liveChip).toHaveText(t("all.check.checking", { done: 0, total: 2 }));
         await expect(liveChip).toHaveAttribute("data-tone", "checking");
         const verifiedChip = allItem(window, "Verified memo").getByTestId("all-check");
         await expect(verifiedChip).toHaveText(t("all.check.checked"));
