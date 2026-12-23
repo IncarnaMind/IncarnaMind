@@ -5,6 +5,7 @@ import { core, files } from "../core";
 import { useDismissOnEscape } from "../escapeDismiss";
 import {
   checkComments,
+  earlierCommentsPart,
   fileCommentsPart,
   myCommentsPart,
   trackedChanges,
@@ -447,6 +448,7 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
   const mine =
     result.format === "docx" ? myCommentsPart(result.myComments, result.myCommentsShown, t) : null;
   const fromFile = result.format === "docx" ? fileCommentsPart(result.fileComments, t) : null;
+  const earlier = earlierCommentsPart(result.earlierComments, t);
   const parts: SavedWithFile = [
     ...chosen.map((text) => ({ testId: "export-chosen", text })),
     ...withFile,
@@ -482,6 +484,7 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
         ]
       : []),
     ...(fromFile ? [{ testId: "export-file-comments", text: fromFile }] : []),
+    ...(earlier ? [{ testId: "export-earlier-comments", text: earlier }] : []),
   ];
   const canChange =
     canChangeExport(result.format, result.mindId) &&

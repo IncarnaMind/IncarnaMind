@@ -14,7 +14,7 @@ import { type LabelledQuote, readChecksSet, type SetDocument } from "../../eval/
 import { kindOf } from "../../src/core/documents/files";
 import type { PageText } from "../../src/core/documents/passages";
 import { processFile } from "../../src/core/documents/processing";
-import { heldShare, shinglesOf } from "../../src/core/documents/textCopies";
+import { heldShare, shinglesOf } from "../../src/core/documents/textShingles";
 import { snapshotOf } from "../../src/core/documents/web/snapshot";
 import { englishLocation, locationOf, quoteInUnits } from "../../src/shared/locations";
 

@@ -63,6 +63,8 @@ export const messages = {
   "checks.problem.no-documents.all": "没有可核对的文档：请先添加文档。",
   "checks.problem.no-documents.folder": "没有可核对的文档：“{folder}”中还没有文档。",
   "checks.problem.no-documents.reading": "还没有可核对的文档：文档仍在读取中。",
+  "checks.problem.no-documents.sharedText":
+    "没有可核对的文档：“{name}”你核对过，且与这份文档有大量相同文字，未计为依据。",
   "checks.problem.no-documents.unreadable": "没有可核对的文档：无法读取这些文档。",
   "checks.problem.no-folder": "没有可对照的文档：这篇笔记不在文件夹中。",
   "checks.problem.no-provider": "核对需要连接你的 AI",

@@ -3,6 +3,7 @@ import type { SentenceChecksExported } from "../../src/core/api";
 import {
   checkComments,
   commentsHint,
+  earlierCommentsPart,
   fileCommentsHint,
   fileCommentsPart,
   hasCheckComments,
@@ -205,4 +206,11 @@ describe("The line after saving, for what a file says of its checked sentences",
     expect(trackedChanges(1, t("zh-CN"))).toBe("1 处待确认修改，已作为修订");
     expect(trackedChanges(0, t("en"))).toBeNull();
   });
+});
+
+test("says how many of an earlier check's comments an export took out", () => {
+  expect(earlierCommentsPart(undefined, t("en"))).toBeNull();
+  expect(earlierCommentsPart(1, t("en"))).toBe("Took out 1 comment from an earlier check");
+  expect(earlierCommentsPart(5, t("en"))).toBe("Took out 5 comments from an earlier check");
+  expect(earlierCommentsPart(5, t("zh-CN"))).toBe("已移除之前核对留下的 5 条批注");
 });

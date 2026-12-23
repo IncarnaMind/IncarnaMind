@@ -33,11 +33,13 @@ export type HomeNextStep =
   | { kind: "check" | "look"; file: HomeFile; count: number }
   | { kind: "exported"; saved: HomeSavedWord };
 
-/** A file's step: Check it, or look at what its check found; none while it runs. */
+/** A file's step: look at what its check found, or Check it or the lines changed since; none while it runs. */
 function fileStepOf(file: HomeFile): HomeNextStep | null {
   const { state } = file;
   if (state.kind === "not-checked") return { kind: "check", file, count: 0 };
-  if (state.kind === "checked" && state.look > 0) return { kind: "look", file, count: state.look };
+  if (state.kind !== "checked") return null;
+  if (state.look > 0) return { kind: "look", file, count: state.look };
+  if (state.partly) return { kind: "check", file, count: 0 };
   return null;
 }
 

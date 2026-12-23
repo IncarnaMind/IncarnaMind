@@ -2295,6 +2295,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               worked,
               scopeDocumentIds: scope.documentIds,
               scopeAllDocumentIds: scope.scopeAllDocumentIds,
+              excluded: scope.check.scope.excluded,
               citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
               citedOutside: options.citedOutside,
               length: sentence.said.length,

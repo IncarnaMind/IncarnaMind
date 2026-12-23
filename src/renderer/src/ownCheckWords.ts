@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { OwnAiCheckProblem, OwnAiCheckSaid } from "../../core/api";
+import type { OwnAiCheckProblem, OwnAiCheckSaid, SharedTextDocument } from "../../core/api";
 import type { Language } from "../../core/language";
 import { daysAfter } from "../../shared/dates";
 import type { Translate } from "../../shared/locations";
@@ -10,6 +10,8 @@ export interface OwnCheckFailure extends OwnAiCheckSaid {
   problem: OwnAiCheckProblem;
   versions?: { found: string; lowest: string };
   count?: number;
+  /** For "no-documents": a Document left out that the User can count (#5011). */
+  sharedText?: SharedTextDocument;
 }
 
 /** The latest a timer can be set for: a later one fires at once. */
@@ -33,12 +35,15 @@ export function useResetPassing(resetsAt: string | undefined): void {
 
 /** Why a Check on the User's own AI ended, with when a limit resets while that is still to come (#4995). */
 export function ownCheckWords(
-  { problem, versions, count, limit }: OwnCheckFailure,
+  { problem, versions, count, limit, sharedText }: OwnCheckFailure,
   { agent, client }: { agent: string; client: string | null },
   options: { background: boolean; item: boolean },
   t: Translate,
   language: Language,
 ): string {
+  if (sharedText) {
+    return t("checks.problem.no-documents.sharedText", { name: sharedText.documentName });
+  }
   const why =
     problem === "plan-limit" && limit?.kind === "plan"
       ? t("agents.ownCheck.problem.plan-limit.plan", {

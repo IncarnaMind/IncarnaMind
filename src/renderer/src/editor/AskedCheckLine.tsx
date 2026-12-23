@@ -5,6 +5,7 @@ import { OtherAgents } from "../components/AskAgentLine";
 import { CheckWithOther, useCheckWithWords } from "../components/CheckWithOther";
 import { MetaLine } from "../components/MetaLine";
 import { LineAction } from "../components/ProblemLine";
+import { countItAction } from "../countIt";
 import { fixFirst } from "../fixFirst";
 import { useT } from "../i18n";
 import { checkInBackground } from "../itemCheck";
@@ -106,10 +107,14 @@ export function AskedCheckLine({
   );
   const offered = background === true && anotherCanCheck(problem) && can.length > 0;
   const onContinue = inNote ? undefined : () => inItsApp(agent, true);
-  const before =
-    background === true ? fixFirst(problem, agent.client, "checks-asked", t) : undefined;
+  const sharedText = state === "failed" ? asked.asked.problem?.sharedText : undefined;
+  const before = sharedText
+    ? countItAction(sharedText, t, () => void ask(agent))
+    : background === true
+      ? fixFirst(problem, agent.client, "checks-asked", t)
+      : undefined;
   const orgOff = problem === "org-plan-off";
-  const again = !orgOff && (
+  const again = !orgOff && !sharedText && (
     <LineAction
       action={{
         label: byLink
