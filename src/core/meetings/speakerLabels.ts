@@ -10,7 +10,7 @@ import { INLINE_NODE } from "../../shared/sentences";
 import { nameOf, numberedVoice } from "../../shared/speakers";
 import { type Run, waitingChangesIn } from "../answers/checks/inlinePieces";
 import { readTextOf, sentenceSpansIn, textOf } from "../answers/checks/readText";
-import { writtenByAssistant } from "../answers/checks/sentences";
+import { allAiText } from "../answers/checks/sentences";
 import { CLAIM_CHECK_MARK, type TranscriptSpeakers } from "../api";
 import { layout, textBlocksOf } from "../proposals/write";
 
@@ -73,7 +73,10 @@ export function labelledSentences(block: Y.XmlElement): LabelledSentence[] {
     return sentencesOf(element).flatMap(({ from, to }): LabelledSentence[] => {
       const sentence = text.slice(from, to);
       const places = [...sentence.matchAll(LABEL)]
-        .filter(({ index }) => !quoted.some(({ start, end }) => from + index >= start && from + index < end))
+        .filter(
+          ({ index }) =>
+            !quoted.some(({ start, end }) => from + index >= start && from + index < end),
+        )
         .map(({ 0: wrote, 1: number, index }) => ({
           label: numberedVoice(Number(number)),
           wrote,
@@ -158,7 +161,6 @@ function findSentence(block: Y.XmlElement, sentence: LabelledSentence, taken: Se
  * again where a name was taken back; `sentences` itself when nothing was written.
  */
 export function nameSpeakersIn(
-  blocks: Y.XmlFragment,
   block: Y.XmlElement,
   sentences: LabelledSentence[],
   speakers: TranscriptSpeakers | null,
@@ -172,7 +174,7 @@ export function nameSpeakersIn(
     const { element, at, to } = found;
     const from = at[0] ?? 0;
     if (
-      !writtenByAssistant(blocks, { element, from, to }) ||
+      !allAiText(element, from, to) ||
       waitingChangesIn(element, from, to).length > 0 ||
       restsOnOtherCall(element, from, to, transcriptId)
     )

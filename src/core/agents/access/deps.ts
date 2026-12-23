@@ -34,7 +34,6 @@ import type {
   RecordAiUseInput,
   SearchScope,
 } from "../../api";
-import type { CheckRecord } from "../../checkRecord";
 import type { CitedPlace } from "../../citedPages";
 import type { CitationSource } from "../../documents";
 import type { SearchPage, WindowedPassage } from "../../documents/search";
@@ -59,7 +58,7 @@ import type { ResultBound } from "../resultBound";
 import type * as revise from "../reviseProposal";
 import type { SheetFramingInput } from "../sheetParts";
 import type { AgentReach, AgentWorkings } from "../workings";
-import type { CheckRuns } from "./checkTypes";
+import type { AgentCheckRecord, CheckRuns } from "./checkTypes";
 import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
 
@@ -329,7 +328,7 @@ export interface AgentAccessDeps
     mindId: string,
     reach: ReadonlySet<string>,
     libraryVersion?: string | null,
-  ): Promise<Pick<CheckRecord, "models" | "sentences"> & Partial<Pick<CheckRecord, "notChecked">>>;
+  ): Promise<AgentCheckRecord>;
   /** The Checks agents started, shared by every connection (`createCheckRuns`). */
   checkRuns: CheckRuns;
   /** What IncarnaMind worked out for agents, shared by every connection (`createAgentWorkings`). */

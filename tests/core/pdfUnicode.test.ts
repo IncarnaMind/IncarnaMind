@@ -1,69 +1,7 @@
-import { deflateSync } from "node:zlib";
 import { describe, expect, test } from "vitest";
 import { extractText } from "../../src/core/documents/extract";
 import { unifyIdeographs } from "../../src/core/exports/pdfUnicode";
-
-/**
- * A one-page PDF laid out as Chromium writes one: compressed streams, its font's text in a
- * ToUnicode map, one cross-reference table. Its page draws the codes in `drawn`.
- */
-function chromiumLikePdf(cmapBody: string, drawn: string, font = "Helvetica"): Uint8Array {
-  const cmap = `/CIDInit /ProcSet findresource begin
-12 dict begin
-begincmap
-/CMapName /Adobe-Identity-UCS def
-/CMapType 2 def
-1 begincodespacerange
-<00> <FF>
-endcodespacerange
-${cmapBody}endcmap
-CMapName currentdict /CMap defineresource pop
-end
-end`;
-  const stream = (data: Buffer) => [
-    Buffer.from(`<</Filter /FlateDecode\n/Length ${data.length}>> stream\n`, "latin1"),
-    data,
-    Buffer.from("\nendstream", "latin1"),
-  ];
-  const objects: Buffer[][] = [
-    [Buffer.from("<</Type /Catalog /Pages 2 0 R>>")],
-    [Buffer.from("<</Type /Pages /Kids [3 0 R] /Count 1>>")],
-    [
-      Buffer.from(
-        "<</Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources <</Font <</F1 5 0 R>>>>>>",
-      ),
-    ],
-    stream(deflateSync(Buffer.from(`BT /F1 24 Tf 20 100 Td (${drawn}) Tj ET`, "latin1"))),
-    [Buffer.from(`<</Type /Font /Subtype /Type1 /BaseFont /${font} /ToUnicode 6 0 R>>`)],
-    stream(deflateSync(Buffer.from(cmap, "latin1"))),
-  ];
-  const parts: Buffer[] = [Buffer.from("%PDF-1.4\n")];
-  const offsets: number[] = [];
-  let length = parts[0]?.length ?? 0;
-  objects.forEach((body, index) => {
-    offsets.push(length);
-    const object = Buffer.concat([
-      Buffer.from(`${index + 1} 0 obj\n`),
-      ...body,
-      Buffer.from("\nendobj\n"),
-    ]);
-    parts.push(object);
-    length += object.length;
-  });
-  const xref = [
-    "xref",
-    `0 ${objects.length + 1}`,
-    "0000000000 65535 f\r",
-    ...offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n\r`),
-    "trailer",
-    `<</Size ${objects.length + 1}\n/Root 1 0 R>>`,
-    "startxref",
-    String(length),
-    "%%EOF",
-  ].join("\n");
-  parts.push(Buffer.from(xref));
-  return new Uint8Array(Buffer.concat(parts));
-}
+import { chromiumLikePdf } from "../helpers/chromiumPdf";
 
 const textOf = async (pdf: Uint8Array) => (await extractText("pdf", pdf)).units[0]?.text;
 
@@ -99,6 +37,14 @@ describe("Chinese text in a printed PDF", () => {
     expect(await textOf(unifyIdeographs(songti))).toBe("港口又");
     const other = chromiumLikePdf(cmap, "ABC", "AAAAAA+PingFangSC-Regular");
     expect(await textOf(unifyIdeographs(other))).toBe("港又又");
+  });
+
+  test("口 is read as 口 from a PDF printed with Songti, and a radical in another font as it is", async () => {
+    const cmap = "3 beginbfchar\n<41> <6E2F>\n<42> <2F1C>\n<43> <53C8>\nendbfchar\n";
+    expect(await textOf(chromiumLikePdf(cmap, "ABC", "AAAAAA+STSongti-SC-Regular"))).toBe("港口又");
+    expect(await textOf(chromiumLikePdf(cmap, "ABC", "AAAAAA+PingFangSC-Regular"))).toBe("港⼜又");
+    const heiti = "2 beginbfchar\n<41> <2F32>\n<42> <4E1C>\nendbfchar\n";
+    expect(await textOf(chromiumLikePdf(heiti, "AB", "BAAAAA+STHeitiSC-Light"))).toBe("广东");
   });
 
   test("a PDF with no radicals, or one not laid out as expected, comes back as it was", async () => {

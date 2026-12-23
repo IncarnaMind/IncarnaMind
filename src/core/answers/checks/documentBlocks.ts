@@ -1,5 +1,6 @@
 /** The Blocks a PDF's text makes in its check's document: its paragraphs, and its tables (#1368). */
 import type * as Y from "yjs";
+import { foldRadicals } from "../../../shared/text";
 import { BLOCK_ID_ATTRIBUTE, type ScannedText } from "../../api";
 import type { PagePart } from "../../documents/extract";
 import { findTables, scannedRows, type TableGrid } from "../../documents/tables";
@@ -104,7 +105,7 @@ export function documentBlocks(
     else if (followsOn(pages[at - 1], unit)) joinOverPage(blocks, startsAt, unit.page, linesRunOn);
   }
   return blocks.map(({ grid, text, first, pages: shown }) => ({
-    node: grid ? tableNode(grid) : paragraphNode(text),
+    node: grid ? tableNode(withIdeographs(grid)) : paragraphNode(text),
     pages: shown,
     ...(first !== undefined && { first }),
   }));
@@ -132,10 +133,17 @@ function joinOverPage(
   else after.text = { ...after.text, text: over.rest };
 }
 
+// A browser's PDF writes ⽐ for 比 (#5023); folded one character for one, so `first` holds.
+const withIdeographs = (grid: TableGrid): TableGrid => ({
+  ...grid,
+  headings: grid.headings.map(foldRadicals),
+  rows: grid.rows.map((row) => ({ ...row, cells: row.cells.map(foldRadicals) })),
+});
+
 const paragraphNode = (paragraph: PageParagraph | undefined): NodeJSON => ({
   type: paragraph?.heading ? "heading" : "paragraph",
   ...(paragraph?.heading && { attrs: { level: 2 } }),
-  content: [{ type: "text", text: paragraph?.text ?? "" }],
+  content: [{ type: "text", text: foldRadicals(paragraph?.text ?? "") }],
 });
 
 /** How much of each paragraph that runs over its page's end is on that page, by its Block's id. */

@@ -1,4 +1,5 @@
 import { quoteInUnits } from "../../shared/locations";
+import { numberedWords } from "../../shared/numberedQuotes";
 import { quoteInVaultUnits } from "../../shared/obsidianQuote";
 import type { MatchOptions } from "../../shared/quoteMatch";
 import type { PageText } from "../documents/passages";
@@ -25,7 +26,10 @@ export function quoteAsIn(
     withoutCellLabels(written, units),
     withoutCellLabels(decoded, units),
   ]);
-  for (const quote of readings) if (quoteInUnits(units, quote, matching)) return quote;
+  for (const quote of readings) {
+    const found = quoteInUnits(units, quote, matching);
+    if (found) return numberedWords(units, quote, found) ?? quote;
+  }
   for (const quote of readings) {
     const stored = quoteWithoutWorkedValues(units, quote, matching);
     if (stored) return stored;

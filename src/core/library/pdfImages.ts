@@ -78,6 +78,7 @@ async function withPdf<T>(
       standardFontDataUrl: `${join(packageDir, "standard_fonts")}/`,
       wasmUrl: `${join(packageDir, "wasm")}/`,
       useSystemFonts: false,
+      fontExtraProperties: true,
       maxImageSize: PDF_IMAGE_LIMITS.imagePixels,
       // PDF.js otherwise silently drops oversized images, turning scans into blank pages.
       stopAtErrors: true,

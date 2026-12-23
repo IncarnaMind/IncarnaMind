@@ -9,6 +9,7 @@ import * as Y from "yjs";
 import type { OwnAiCheckEnd, TranscriptSpeakers } from "../../src/core/api";
 import { buildAgentShim } from "../helpers/agents";
 import {
+  acceptWaiting,
   editNote,
   type MeetingCore,
   nameOf,
@@ -29,14 +30,15 @@ const linesOf = (xml: string) =>
     .split("\n")
     .filter((line) => line.trim() !== "");
 
-async function written(text: string) {
+async function written(text: string, accepted = false) {
   const ai = scriptedAi();
   const { core, meeting } = await stoppedOwnAiMeeting(ai.runner.adapter, [
     "The launch is on Friday.",
   ]);
   const { mindId } = meeting;
   ai.next.push((propose) => propose([{ paragraph: "¶end+", text }]));
-  await press(core, mindId);
+  await press(core, mindId, accepted);
+  if (accepted) await acceptWaiting(core, mindId);
   const transcript = (await core.listMeetings())[0]?.transcript?.documentId;
   if (!transcript) throw new Error("No Transcript.");
   return {
@@ -136,6 +138,17 @@ describe("a Speaker's name in the notes written from the call (#5036)", { timeou
         "Maybe Dr. Tom Becker asks Priya Raman for the list.",
         "Speaker 2 reads the contract. And signs it",
       ]);
+    } finally {
+      note.core.close();
+    }
+  });
+
+  // protects=the name also reaches notes the window Accepted, whose Blocks it marks as an outside agent's text (#5036); fails_when=naming a Speaker changes nothing in notes accepted in the window
+  test("the name reaches notes accepted in the window", async () => {
+    const note = await written("## Actions\n\n- Speaker 2 sends the list.", true);
+    try {
+      await note.name({ "Speaker 2": "Marta Olsen" });
+      expect((await note.lines()).slice(1)).toEqual(["Marta Olsen sends the list."]);
     } finally {
       note.core.close();
     }
