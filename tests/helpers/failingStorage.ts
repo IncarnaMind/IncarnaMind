@@ -70,6 +70,25 @@ export function refuseChangesOf(dataDir: string, table: string, column: string, 
 }
 
 /**
+ * Makes the commit of a transaction that moves a Document fail, as `failMindDeleteCommits` does,
+ * until the returned function is called.
+ */
+export function failDocumentMoveCommits(dataDir: string) {
+  const db = databaseOf(dataDir);
+  db.exec(
+    "CREATE TABLE commit_probe (document_id TEXT REFERENCES documents(id) DEFERRABLE INITIALLY DEFERRED)",
+  );
+  db.exec(
+    "CREATE TRIGGER commit_probe_on_move AFTER UPDATE OF path ON documents WHEN NEW.path <> OLD.path BEGIN INSERT INTO commit_probe VALUES ('no such Document'); END",
+  );
+  return () => {
+    db.exec("DROP TRIGGER commit_probe_on_move");
+    db.exec("DROP TABLE commit_probe");
+    db.close();
+  };
+}
+
+/**
  * Makes the commit of a transaction that deletes a Mind fail, as a full disk can at COMMIT,
  * until the returned function is called: the deletion leaves a row that breaks a deferred
  * foreign key, which SQLite checks only when it commits.

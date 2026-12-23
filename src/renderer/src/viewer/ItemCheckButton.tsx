@@ -255,6 +255,8 @@ export function ItemCheckButton({
       : null;
   const cardProblem = useItemCardProblem({
     item,
+    version,
+    wordFile,
     targetId,
     outcome,
     problem,

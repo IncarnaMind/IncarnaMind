@@ -1,7 +1,11 @@
-import { MAY_HOLD_FIGURE } from "../../../shared/figures";
 import type { LeftFigures } from "../../api";
 import { child, elements, local, type XmlElement } from "../../documents/formats/xml";
-import { type ChangedText, leftFigures, type PlaceText } from "../packagePatch/leftFigures";
+import {
+  type ChangedText,
+  leftFigures,
+  mayHoldFigure,
+  type PlaceText,
+} from "../packagePatch/leftFigures";
 import { descriptionsIn, drawnPlaces, titlePlaces } from "../packagePatch/leftPlaces";
 import { Deck, type DeckSlide, paragraphsOf } from "./deck";
 import { notesBody } from "./notes";
@@ -58,35 +62,43 @@ async function placesOf(deck: Deck, slide: DeckSlide, corrected: boolean): Promi
   return places;
 }
 
-/**
- * The figures corrected on a deck's slides, from `before` to `now`, that the deck still says where
- * the User can't correct them on a slide. Null for none, and where it couldn't be told.
- */
-export async function leftInDeck(before: Uint8Array, now: Uint8Array): Promise<LeftFigures | null> {
-  try {
-    const was = Deck.open(before);
-    const deck = Deck.open(now);
-    const stood = new Set((await was.slides()).map((each) => each.part));
-    const slides = await deck.slides();
-    const changed: ChangedText[] = [];
-    const corrected = new Set<string>();
-    for (const slide of slides) {
-      if (!stood.has(slide.part)) continue;
-      if ((await was.pkg.text(slide.part)) === (await deck.pkg.text(slide.part))) continue;
-      const here = changedIn(await slideBodies(was, slide), await slideBodies(deck, slide));
-      if (here.length > 0) corrected.add(slide.part);
-      changed.push(...here);
-    }
-    if (!changed.some((each) => MAY_HOLD_FIGURE.test(each.before))) return null;
-    const texts: string[] = [];
-    const places = await titlePlaces(deck.pkg);
-    for (const slide of slides) {
-      texts.push(...(await slideBodies(deck, slide)).flat());
-      places.push(...(await placesOf(deck, slide, corrected.has(slide.part))));
-    }
-    return leftFigures(changed, () => texts, places);
-  } catch (error) {
-    console.error("The figures left in a corrected deck couldn't be looked for.", error);
-    return null;
+/** Words changed on a slide of a deck, which may hold a figure corrected. */
+export interface SlideChange extends ChangedText {
+  /** The slide's part in the file. */
+  slide: string;
+}
+
+/** The words of its slides that `now` says otherwise than `before`, a slide added or taken out apart. */
+export async function slideChanges(before: Uint8Array, now: Uint8Array): Promise<SlideChange[]> {
+  const was = Deck.open(before);
+  const deck = Deck.open(now);
+  const stood = new Set((await was.slides()).map((each) => each.part));
+  const changes: SlideChange[] = [];
+  for (const slide of await deck.slides()) {
+    if (!stood.has(slide.part)) continue;
+    if ((await was.pkg.text(slide.part)) === (await deck.pkg.text(slide.part))) continue;
+    for (const each of changedIn(await slideBodies(was, slide), await slideBodies(deck, slide)))
+      if (mayHoldFigure(each.before)) changes.push({ ...each, slide: slide.part });
   }
+  return changes;
+}
+
+/**
+ * The figures corrected by `changes` that the deck still says where the User can't correct them on
+ * a slide. Null for none.
+ */
+export async function leftInDeck(
+  changes: readonly SlideChange[],
+  now: Uint8Array,
+): Promise<LeftFigures | null> {
+  if (changes.length === 0) return null;
+  const deck = Deck.open(now);
+  const corrected = new Set(changes.map((each) => each.slide));
+  const texts: string[] = [];
+  const places = await titlePlaces(deck.pkg);
+  for (const slide of await deck.slides()) {
+    texts.push(...(await slideBodies(deck, slide)).flat());
+    places.push(...(await placesOf(deck, slide, corrected.has(slide.part))));
+  }
+  return leftFigures(changes, () => texts, places);
 }

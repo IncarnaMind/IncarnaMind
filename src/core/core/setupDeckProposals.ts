@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { silentLogger } from "../activityLog";
+import { createDeckCorrections } from "../decks/corrections";
 import {
   copyBeside,
   type DeckPlaceDeps,
@@ -95,7 +96,9 @@ export function setupDeckProposals(ctx: Stage28) {
     }
     return await deckFiles.readFile(await documents.filePath(documentId));
   };
+  const deckCorrections = createDeckCorrections();
   const deckSittings = createDeckSittings({
+    corrections: deckCorrections,
     read: readDeck,
     placeFor: (documentId, bytes) => deckPlaceFor(deckPlaces, documentId, bytes),
     copyBeside: async (documentId, bytes, unasked) => {
@@ -156,6 +159,7 @@ export function setupDeckProposals(ctx: Stage28) {
     return { documentId: written.documentId, saved: written.saved };
   };
   const deckProposals = createDeckProposals({
+    corrections: deckCorrections,
     read: (documentId) => readDeck(documentId),
     inDocumentTurn: (documentId, run) => deckSittings.inDocumentTurn(documentId, run),
     isAppOwnChange: isAppOwnDeckChange,

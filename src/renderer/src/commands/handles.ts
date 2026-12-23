@@ -183,6 +183,8 @@ interface ViewerActions {
   markdown: { documentId: string; source: boolean; toggle(): void };
   /** A checked Word file that can be edited as a Note (#4956). */
   editAsNote: { run(): void };
+  /** A Word file the User's AI can check only as a Note (#4343). */
+  checkAsNote: { run(): void };
 }
 
 const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]> } = {
@@ -197,6 +199,7 @@ const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]>
   find: new Map(),
   markdown: new Map(),
   editAsNote: new Map(),
+  checkAsNote: new Map(),
 };
 
 /** The tab a viewer is drawn in: what the handle it lends the commands is filed under. */

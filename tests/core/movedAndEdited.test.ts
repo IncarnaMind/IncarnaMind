@@ -15,6 +15,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
+import { failDocumentMoveCommits } from "../helpers/failingStorage";
 import { docxOf } from "../helpers/office";
 import { seedDocumentTag, seedTag } from "../helpers/tags";
 
@@ -126,6 +127,40 @@ describe("A file moved and edited where IncarnaMind didn't see it", { timeout: 6
         await core.searchPassages("grows", { mode: "keyword", documentIds: [id as string] }),
       ).toHaveLength(1);
     }
+  });
+
+  test("while its move can't be saved, nothing is read from the path the Library didn't store (#4961)", async () => {
+    const library = await createSourceFolder();
+    const path = await writeSourceFile(library, "A/notes.md", NOTES);
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const [notes] = await linkAndProcess(core, library);
+    const found = () =>
+      core.searchPassages("grows", { mode: "keyword", documentIds: [notes?.id as string] });
+
+    const moved = join(library, "B", "notes.md");
+    await mkdir(join(library, "B"));
+    await rename(path, moved);
+    await writeFile(moved, `${NOTES}${EDIT}`);
+    // Its turn to be read hadn't come yet: a Document already read keeps its text either way.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run("UPDATE documents SET status = 'queued' WHERE id = ?", [notes?.id as string]);
+    db.close();
+    const saveAgain = failDocumentMoveCommits(dataDir);
+    await core.reconcileDocuments().catch(() => {});
+    saveAgain();
+
+    // A file added now is read after whatever was queued before it.
+    const desk = await createSourceFolder();
+    await addAndProcess(core, [await writeSourceFile(desk, "desk.md", OTHER)]);
+    expect(byId(await core.listDocuments(), notes?.id).path).toBe(path);
+    expect(await found()).toEqual([]);
+
+    await core.reconcileDocuments();
+    await waitForDocuments(core, (current) =>
+      expect(byId(current, notes?.id)).toMatchObject({ path: moved, status: "ready" }),
+    );
+    expect(await found()).toHaveLength(1);
   });
 
   test("indexed before IncarnaMind knew files on their disks, a Document is known by its file once it is seen again", async () => {

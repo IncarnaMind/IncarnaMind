@@ -12,8 +12,8 @@ import { InvalidInputError, NotFoundError, TranslatableError } from "../errors";
 import { PackagePartError } from "../exports/packagePatch/package";
 import { assessTextFit } from "../exports/pptxPatch/autofit";
 import { applyDeckChanges } from "../exports/pptxPatch/deckChanges";
-import { leftInDeck } from "../exports/pptxPatch/leftFigures";
 import type { TextFit } from "../exports/pptxPatch/shapeEdit";
+import type { DeckCorrections } from "./corrections";
 import { inspectTarget } from "./proposalTargets";
 import type {
   DeckChange,
@@ -70,6 +70,7 @@ export interface DeckProposalDeps {
   hasWaitingEdit?(documentId: string): boolean;
   /** Bounded on-disk store for Undo rollback bytes (#149 S11). */
   undoStore?: DeckProposalUndoStore;
+  corrections: DeckCorrections;
   onChanged?(documentId: string, proposals: DeckProposal[]): void;
   newId(): string;
   now(): string;
@@ -413,7 +414,7 @@ export function createDeckProposals(deps: DeckProposalDeps) {
 
         waiting.delete(proposal.id);
         notify(proposal.documentId);
-        const leftFigures = await leftInDeck(currentBytes, applied.bytes);
+        const leftFigures = await deps.corrections.wrote(currentBytes, applied.bytes);
 
         return {
           proposalId: proposal.id,
@@ -462,11 +463,13 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         }
         await deps.writeDeck(record.documentId, nowBytes, beforeBytes, { keepOriginal: false });
         await removeUndo(undoId);
+        const leftFigures = await deps.corrections.wentBack(record.beforeHash, beforeBytes);
         return {
           undoId,
           documentId: record.documentId,
           bytes: beforeBytes,
           contentHash: record.beforeHash,
+          ...(leftFigures && { leftFigures }),
         };
       });
     },
