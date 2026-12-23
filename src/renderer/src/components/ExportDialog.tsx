@@ -4,7 +4,6 @@ import type {
   ExportPreferences,
   Mind,
   MindCitationStyle,
-  OutputSettings,
   TheirChangesShown,
 } from "../../../core/api";
 import {
@@ -24,12 +23,12 @@ import { core } from "../core";
 import { errorMessage } from "../errors";
 import { exportPreferences } from "../exports";
 import { useT } from "../i18n";
-import { chooseOutputLocation, outputFolderLabel } from "../outputFiles";
 import { useAppStore } from "../store";
 import { CitationPlaceRow } from "./CitationPlace";
-import { ExportSheetBody, FormatField, SelectArrow } from "./ExportSheet";
+import { ExportSheetBody, exportRowClass, FormatField, SelectArrow } from "./ExportSheet";
 import { ChevronDownLineIcon, CloseLineIcon } from "./icons";
 import { ProblemLine } from "./ProblemLine";
+import { SaveToRow } from "./SaveToRow";
 import { Switch } from "./Switch";
 import { SwitchRow } from "./SwitchRow";
 import {
@@ -52,9 +51,6 @@ const FORMAT_NOTES: Readonly<Record<ExportFormat, MessageKey>> = {
   "share-page": "export.options.share-page",
   markdown: "export.options.markdown",
 };
-
-/** A ruled row of the sheet: its words on the left, its control on the right. */
-const rowClass = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2";
 
 /**
  * How a PDF, an HTML file or Markdown shows someone's changes from a Word file
@@ -146,7 +142,7 @@ function MarksRows({
         testId="export-page-numbers"
       />
       <div className="flex flex-col py-2">
-        <div className={rowClass}>
+        <div className={exportRowClass}>
           <label htmlFor={id} className="text-ui text-ink">
             {t("export.watermark")}
           </label>
@@ -224,7 +220,7 @@ function CitationStyleRow({ mindId }: { mindId: string }) {
   const byDefault = style !== null && !style.chosen && style.style !== "numbered";
   const label = useStyleLabel(style?.style);
   return (
-    <div className={rowClass}>
+    <div className={exportRowClass}>
       <div className="flex min-w-0 flex-col">
         <span id="export-citation-style" className="text-ui text-ink">
           {t("export.citationStyle")}
@@ -251,66 +247,6 @@ function CitationStyleRow({ mindId }: { mindId: string }) {
         </span>
         <ChevronDownLineIcon className="shrink-0 text-ink-meta" />
       </button>
-    </div>
-  );
-}
-
-/** Where exports go: the Output location, Documents › IncarnaMind until the User picks another, and how to change it. */
-function SaveToRow() {
-  const t = useT();
-  const [output, setOutput] = useState<OutputSettings | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    core.getOutputSettings().then(
-      (found) => {
-        if (current) setOutput(found);
-      },
-      (error: unknown) => useAppStore.getState().reportError(error),
-    );
-    return () => {
-      current = false;
-    };
-  }, []);
-  const change = async () => {
-    setProblem(null);
-    try {
-      const next = await chooseOutputLocation();
-      if (next) setOutput(next);
-    } catch (failure) {
-      setProblem(errorMessage(failure, t));
-    }
-  };
-  const location = output ? (output.location ?? output.suggested) : null;
-  return (
-    <div className="flex flex-col gap-1 py-2">
-      <div className={rowClass}>
-        <div className="flex min-w-0 flex-col">
-          <span className="text-ui text-ink">{t("export.saveTo")}</span>
-          <span
-            data-testid="export-save-to"
-            title={location ?? undefined}
-            className="truncate text-ui leading-5 text-ink-meta"
-          >
-            {output === null || location === null
-              ? "…"
-              : outputFolderLabel(location, output.suggested, t)}
-          </span>
-        </div>
-        <button
-          type="button"
-          data-testid="export-save-to-change"
-          onClick={() => void change()}
-          className={buttonClass}
-        >
-          {t("outputLocation.change")}
-        </button>
-      </div>
-      {problem && (
-        <ProblemLine testId="export-save-to-problem">
-          {t("outputLocation.failed", { reason: problem })}
-        </ProblemLine>
-      )}
     </div>
   );
 }
@@ -468,7 +404,7 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
 
       <ExportSheetBody testId="export-options-body">
         <div>
-          <div className={rowClass}>
+          <div className={exportRowClass}>
             <label htmlFor={formatId} className="text-ui text-ink">
               {t("export.format")}
             </label>
@@ -500,7 +436,7 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
         </div>
         {hasQuestionsOption(format) && (counts?.questions ?? 0) > 0 && (
           <div>
-            <div className={rowClass}>
+            <div className={exportRowClass}>
               <label htmlFor={questionsId} className="text-ui text-ink">
                 {t("export.includeQuestions")}
               </label>

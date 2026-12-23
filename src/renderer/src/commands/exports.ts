@@ -11,11 +11,14 @@ import {
   FORMAT_LABELS,
   useExports,
 } from "../exports";
+import { languageNow } from "../i18n";
 import { focusedGroupOf, groupOfTab } from "../layoutSlice";
+import { formatCount } from "../linkedFolders";
+import { notesOf, useNotesExport } from "../notesExport";
 import { useShareDialog } from "../shareDialog";
 import { useAppStore } from "../store";
 import type { Command } from "./registry";
-import { mindOf, onlyOne } from "./targets";
+import { idsOf, mindOf, onlyOne, targetsOf } from "./targets";
 
 /**
  * Exporting a Mind (#100): ⇧⌘E exports in the last format, as the tab strip's Export does; each
@@ -53,6 +56,28 @@ export const exportCommands: readonly Command[] = [
       const groupId =
         shown?.item.kind === "mind" && shown.item.mindId === mindId ? focused?.id : undefined;
       requestExportMenu(mindId, groupId);
+    },
+  },
+  {
+    // Several Notes, a selection with other things in it, or a Folder's: one file for each (#5078).
+    id: "notes.export",
+    label: (ctx, t) => {
+      const count = notesOf(targetsOf(ctx)).length;
+      return t(count === 1 ? "export.notes.menu.one" : "export.notes.menu.other", {
+        count: formatCount(count, languageNow()),
+      });
+    },
+    keywords: ["export.keywords"],
+    group: "main",
+    appliesTo: ["mind", "document", "folder", "canvas"],
+    reversible: true,
+    assistant: false,
+    when: (ctx) =>
+      (!onlyOne(ctx) || idsOf(ctx, "folder").length > 0) && notesOf(targetsOf(ctx)).length > 0,
+    run: (ctx) => {
+      const targets = targetsOf(ctx);
+      const [folder] = onlyOne(ctx) ? idsOf(ctx, "folder") : [];
+      useNotesExport.getState().open(notesOf(targets), folder);
     },
   },
   {
