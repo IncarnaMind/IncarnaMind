@@ -218,6 +218,21 @@ const captionOf = (table: Y.XmlElement): string => {
     : "";
 };
 
+/** The table a file's row is in, and what of its place the row's result stands on (`rowClaim`). */
+export function tableRowFrame(element: Y.XmlElement, tableCache?: TableCache) {
+  const found = tableOf(element, undefined, tableCache);
+  if (!found || found.cell.nodeName === "tableHeader" || inTextBox(element)) return null;
+  const { cached, rows, row, table } = found;
+  const before = table.prevSibling;
+  return {
+    table,
+    rowIndex: rows.indexOf(row),
+    captionBlock: before instanceof Y.XmlElement ? before : null,
+    caption: cached ? cached.caption : captionOf(table),
+    section: (cached ? cached.sections.get(row) : sectionAbove(rows, row)) ?? "",
+  };
+}
+
 type TableSentence = Pick<SelectedSentence, "element" | "text">;
 
 function rowClaim(

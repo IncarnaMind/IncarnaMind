@@ -8,7 +8,7 @@ export interface TableGridHeadings {
   cellColumns: Map<Y.XmlElement, readonly number[]>;
 }
 
-const spanOf = (cell: Y.XmlElement, attr: "colspan" | "rowspan"): number => {
+export const spanOf = (cell: Y.XmlElement, attr: "colspan" | "rowspan"): number => {
   const value = Number(cell.getAttribute(attr));
   return Number.isInteger(value) && value > 1 ? value : 1;
 };
