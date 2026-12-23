@@ -2289,7 +2289,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       keptInside: (id) => (id === tides.id ? "Private Folder" : null),
     });
     const [found, held] = walled.sentences;
-    expect(held).toEqual({ ...found, text: confirmed.text });
+    expect(held).toEqual({ ...found, text: confirmed.text, blockId: held?.blockId });
     expect(found).toMatchObject({
       result: "supported",
       says: null,

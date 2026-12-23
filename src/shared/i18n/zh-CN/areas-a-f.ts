@@ -41,6 +41,7 @@ import { messages as consentMessages } from "./consent";
 import { messages as contradictionsMessages } from "./contradictions";
 import { messages as conversationMessages } from "./conversation";
 import { messages as copilotMessages } from "./copilot";
+import { messages as correctionsMessages } from "./corrections";
 import { messages as costMessages } from "./cost";
 import { messages as dateMessages } from "./date";
 import { messages as decisionsMessages } from "./decisions";
@@ -112,6 +113,7 @@ export const messages = {
   ...contradictionsMessages,
   ...conversationMessages,
   ...copilotMessages,
+  ...correctionsMessages,
   ...costMessages,
   ...dateMessages,
   ...decisionsMessages,

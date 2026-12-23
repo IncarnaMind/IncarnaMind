@@ -280,7 +280,8 @@
       "unchecked": [
         "12v0fsw",
         "1491dgg"
-      ]
+      ],
+      "reads": 1
     },
     "ended": []
   },
@@ -506,7 +507,8 @@
       "unchecked": [
         "12v0fsw",
         "1491dgg"
-      ]
+      ],
+      "reads": 1
     },
     "ended": []
   },
@@ -879,7 +881,8 @@
       "skipped": [
         "3r0rt2"
       ],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     },
     "ended": []
   },
@@ -1265,7 +1268,8 @@
       "skipped": [
         "3r0rt2"
       ],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     },
     "ended": [
       {

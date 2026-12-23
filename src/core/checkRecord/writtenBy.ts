@@ -9,13 +9,13 @@ interface Run {
   attributes?: Record<string, unknown>;
 }
 
-const idOf = (element: Y.XmlElement): string | null => {
+export const blockIdOf = (element: Y.XmlElement): string | null => {
   const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
   return typeof id === "string" && id !== "" ? id : null;
 };
 
 export function blockOrigin(fragment: Y.XmlFragment, top: Y.XmlElement): TextOrigin | null {
-  const id = idOf(top);
+  const id = blockIdOf(top);
   if (fragment.doc && id !== null && textOriginOf(fragment.doc, id) !== null) return "other";
   return top.nodeName === ANSWER_BLOCK ? "ai" : null;
 }

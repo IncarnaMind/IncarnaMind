@@ -290,6 +290,11 @@ export interface MindCheckRun {
    * removed, while User edits in other Blocks stay under `#3840`.
    */
   uncheckedBlocks?: string[];
+  /**
+   * How much of a Note the check read (`CHECK_READS`); absent for one by an older release, which
+   * read less: a sentence it left may be one the User wrote long before (#5003).
+   */
+  reads?: number;
 }
 
 export interface TextStretch {
