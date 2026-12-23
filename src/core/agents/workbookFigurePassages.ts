@@ -27,7 +27,7 @@ function wordStart(text: string, at: number): number {
 }
 
 /** About `SHORTENED_CHARS` of `text` around `middle`, or all of it. */
-function around(text: string, middle: number): Span {
+export function around(text: string, middle: number): Span {
   const from = Math.min(middle - SHORTENED_CHARS / 2, text.length - SHORTENED_CHARS);
   const start = Math.max(0, Math.floor(from));
   return { start: wordStart(text, start), end: wordStart(text, start + SHORTENED_CHARS) };

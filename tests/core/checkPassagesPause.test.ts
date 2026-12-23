@@ -2,6 +2,7 @@
 import { expect, test } from "vitest";
 import type { AgentCheckSentence } from "../../src/core/agents/access/checkTypes";
 import type { AgentPassage } from "../../src/core/agents/access/readTypes";
+import { PassageStatements } from "../../src/core/agents/passageStatements";
 import { resolveCheckTaskPassages } from "../../src/core/agents/workbookRowPassages";
 
 const found = ["ledger", "salaries"].map((documentId, index) => ({
@@ -36,6 +37,9 @@ test("a part's Passages are made with pauses, and by what the agent may read aft
       busyFor(12);
       return { start: 0, end: passage.text.length };
     },
+    locationOf: () => null,
+    passagesOf: () => [],
+    statements: new PassageStatements<(typeof found)[number]>(),
     refreshScope: () => ({
       inScope: mayRead,
       formatWindow: ({ passageId, documentId, text }) =>
