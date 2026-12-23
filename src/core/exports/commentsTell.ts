@@ -13,7 +13,10 @@ export function checksCounted(
 ): Pick<SentenceChecksExported, "contradicted" | "notFound" | "unsupported" | "needsRecheck"> {
   const count = (check: FailedSentence["check"]) =>
     failed.filter((each) => each.check === check).length;
-  const notFound = failed.filter((each) => each.check === "unsupported" && each.notFound).length;
+  // One with a word of its own, such as Partly supported, is headed by it and not by Not found.
+  const notFound = failed.filter(
+    (each) => each.check === "unsupported" && each.notFound && !each.named,
+  ).length;
   return {
     contradicted: count("contradicted"),
     notFound,
