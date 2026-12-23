@@ -5,7 +5,7 @@
 import { countMatchedTerms, isKeywordHitClose } from "./documents/closestSearch";
 import { keywordQueryFromTerms, keywordTerms } from "./documents/keywords";
 import type { Database } from "./storage";
-import { termQuery } from "./wordSearch";
+import { phraseTerm, termQuery } from "./wordSearch";
 
 const IN = "IN (SELECT value FROM json_each(?))";
 
@@ -77,6 +77,41 @@ export function mindsWithEveryTerm(db: Database, terms: readonly (readonly strin
     common = common.filter((id) => ids.has(id));
   }
   return common;
+}
+
+/**
+ * Each Mind's best Block for the words typed, with the words to mark in it: first the Minds where
+ * they stand one after another as typed, then those with a Block that holds them all, then those
+ * that hold them in different Blocks.
+ */
+export function mindBlocksWith(
+  db: Database,
+  query: string,
+  terms: string[][],
+  limit: number,
+): { row: MindBlockRow; words: string[][] }[] {
+  const found: { row: MindBlockRow; words: string[][] }[] = [];
+  const held = new Set<string>();
+  const add = (rows: readonly MindBlockRow[], words: string[][]) => {
+    for (const row of rows) {
+      if (found.length === limit || held.has(row.mind_id)) continue;
+      held.add(row.mind_id);
+      found.push({ row, words });
+    }
+  };
+  const phrase = phraseTerm(query);
+  if (phrase) add(bestMindBlocks(db, termQuery(phrase), null, limit), [phrase]);
+  if (found.length < limit) {
+    add(bestMindBlocks(db, terms.map(termQuery).join(" AND "), null, limit), terms);
+  }
+  if (terms.length > 1 && found.length < limit) {
+    const others = mindsWithEveryTerm(db, terms).filter((id) => !held.has(id));
+    if (others.length > 0) {
+      const any = terms.map(termQuery).join(" OR ");
+      add(bestMindBlocks(db, any, others, limit - found.length), terms);
+    }
+  }
+  return found;
 }
 
 export function headingAboveBlock(db: Database, mindId: string, position: number): string {

@@ -162,7 +162,7 @@ test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and aga
   await money.getByTestId("folder-menu").click();
   await window.getByTestId("folder-actions").getByTestId("folder.delete").click();
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
-    "Moved “Money” to Recently deleted",
+    "Moved “Money” to Recently deleted. Its 1 note stays in All.",
   );
   await expect.poll(folderNames).toEqual([]);
   expect(await mindFolder(window, "Vendors")).toBeNull();

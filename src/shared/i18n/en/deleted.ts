@@ -1,6 +1,7 @@
 export const messages = {
   "deleted.clear": "Clear selection",
   "deleted.command": "Show Recently deleted",
+  "deleted.command.keywords": "trash bin recycle bin deleted files restore undelete",
   "deleted.confirm.cancel": "Cancel",
   "deleted.confirm.delete": "Delete Permanently",
   "deleted.confirm.empty": "Empty Recently deleted",

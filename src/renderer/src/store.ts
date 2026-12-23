@@ -1099,7 +1099,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       const folder = get().library?.groups.some((group) => group.id === filter) ?? false;
       if (filter !== undefined && folder) showAllOf(filter);
       if (filter === "all") showAllOf(null);
-      if (filter === LIBRARY_DELETED) useAllView.setState({ deletedOpen: true });
+      if (filter === LIBRARY_DELETED) {
+        useAllView.setState({ deletedOpen: true, deletedAsked: true });
+      }
       void get().changeLayout({
         type: "open",
         item: { kind: "library" },

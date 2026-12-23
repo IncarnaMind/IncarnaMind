@@ -38,6 +38,8 @@ interface AllView extends Saved {
   kinds: ReadonlySet<AllKind>;
   /** Recently deleted's rows, shown under its line at the foot. */
   deletedOpen: boolean;
+  /** Asks for Recently deleted to be scrolled to: its command, or the filter menu. */
+  deletedAsked: boolean;
   /** Asks the search field for the focus: `/`, or ⌘K's Search All. */
   searchAsked: number;
   setShown(shown: Shown): void;
@@ -64,6 +66,7 @@ export const useAllView = create<AllView>()((set, get) => ({
   folderIds: NONE,
   kinds: NONE,
   deletedOpen: false,
+  deletedAsked: false,
   searchAsked: 0,
   setShown: (shown) => {
     set({ shown });

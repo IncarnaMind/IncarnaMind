@@ -28,4 +28,6 @@ export const messages = {
   "palette.placeholder": "Search notes, conversations, Documents, Folders and actions…",
   "palette.results": "Results",
   "palette.searching": "Searching your text and Documents…",
+  "palette.showAll": "Show all {count}",
+  "palette.showFirst": "Show the first {count}",
 } as const satisfies Record<string, string>;
