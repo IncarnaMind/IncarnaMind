@@ -179,6 +179,7 @@ const ICONS: Partial<Record<CommandId, CommandIcon>> = {
   "document.citeAs": BookLineIcon,
   "document.retry": RetryLineIcon,
   "document.showAnnotations": HighlightIcon,
+  "document.saveCopy": ExportLineIcon,
   "document.showInFolder": FolderOpenIcon,
   "document.startMind": MindLineIcon,
   "document.unlock": UnlockIcon,

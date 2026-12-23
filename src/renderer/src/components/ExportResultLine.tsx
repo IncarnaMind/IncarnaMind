@@ -12,6 +12,7 @@ import {
   unmarkedChecks,
 } from "../exportChecks";
 import { useExportDialog } from "../exportDialog";
+import { includeMyComments } from "../exportRewrites";
 import {
   COMPARISON_CSV,
   COMPARISON_EXCEL,
@@ -23,7 +24,6 @@ import {
   exportMind,
   FIGURE_SCHEDULE_EXCEL,
   FORMAT_LABELS,
-  includeMyComments,
   isCheckRecord,
   revealNeedsDetails,
   revealUnverified,

@@ -6,6 +6,7 @@ import { useViewerHandle, ViewerTabContext } from "../../commands/handles";
 import { AnnotationsPanel } from "../../components/AnnotationsPanel";
 import { ReadOnlyVersionView } from "../../components/versions/ReadOnlyVersionView";
 import { useVersionView } from "../../components/versions/useVersions";
+import { useHandedReadAgain } from "../../handedOnDisk";
 import { useT } from "../../i18n";
 import { useNoAiConnected } from "../../ownAiPanel";
 import { useAppStore, type ViewerTarget } from "../../store";
@@ -16,7 +17,9 @@ import { AreaModeContext, AreaOverlay, RegionHighlight } from "../../viewer/area
 import { CitationPickLine } from "../../viewer/CitationPickLine";
 import { CitedVersionView } from "../../viewer/CitedVersionView";
 import { DocumentView } from "../../viewer/DocumentView";
+import { useSettledTarget } from "../../viewer/openedForLine";
 import { type PlaceMemory, PlaceMemoryContext, type ViewPlace } from "../../viewer/place";
+import { ReplacedEditLine } from "../../viewer/ReplacedEditLine";
 import { SelectionMenu } from "../../viewer/SelectionMenu";
 import { type SelectionReader, SelectionReaderContext } from "../../viewer/selectedText";
 import { steadyVersion, useHandVersions, wroteByHand } from "../../viewer/slides/handVersions";
@@ -156,9 +159,11 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
   const documentId = tab.item.kind === "document" ? tab.item.documentId : "";
   // The same target until the tab is opened at another place: each new layout is a new object.
   const placeKey = JSON.stringify(tab.place ?? {});
-  const target = useMemo<ViewerTarget>(
-    () => ({ documentId, ...(JSON.parse(placeKey) as DocumentPlace), request: tab.opened }),
-    [documentId, placeKey, tab.opened],
+  const target = useSettledTarget(
+    useMemo<ViewerTarget>(
+      () => ({ documentId, ...(JSON.parse(placeKey) as DocumentPlace), request: tab.opened }),
+      [documentId, placeKey, tab.opened],
+    ),
   );
   /** The version the Citation this tab was opened from quotes, when it is another one (#2159). */
   const citedVersion =
@@ -185,6 +190,7 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
       state.keptCitationTexts,
     );
   });
+  useHandedReadAgain(document);
   const preview = tab.preview;
   const tabId = tab.id;
   const frame = useMemo<ViewerFrame>(
@@ -331,6 +337,9 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                 >
                   <DocumentToolbar key={documentId} showingCited={showingCited}>
                     <ActionProblemLine place="viewer" className="px-4 py-1.5" />
+                    {document && !viewingVersion && !showingCited && (
+                      <ReplacedEditLine document={document} tabId={tab.id} />
+                    )}
                     {!document ? (
                       <DocumentRemoved quote={target.quote} unlinked={unlinked} />
                     ) : viewingVersion ? (

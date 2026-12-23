@@ -1,5 +1,11 @@
 /** What the one Check is made with (#4170): its adapters, for `createCheckItems`. */
-import type { Document, FileCheckResult, OwnAiCheckStart, RunningNoteCheck } from "../../api";
+import type {
+  Document,
+  FileCheckResult,
+  FixedSince,
+  OwnAiCheckStart,
+  RunningNoteCheck,
+} from "../../api";
 import type { FileChecks } from "./fileChecks";
 import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
 import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
@@ -18,6 +24,11 @@ export interface CheckMarks {
 export interface CheckItemsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content" | "used">;
   document(documentId: string): Document;
+  /**
+   * Reads a file an agent handed over again where the agent keeps it: a change is its next version
+   * (#5002). Null for any other file; rejects once the core closes.
+   */
+  readAgain(documentId: string): Promise<unknown> | null;
   makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   /** Resolves once a new version of a checked file holds the results that still speak for it. */
   keepResults(documentId: string, contentHash: string): Promise<void>;
@@ -49,6 +60,8 @@ export interface CheckItemsOptions {
   checkers: ConversationChecks["checkers"];
   /** The marks of a check's document, a Note's or a file's; null when there is none. */
   marksOf(targetId: string): CheckMarks | null;
+  /** What became of the last checked version's lines that needed a look (`createFixedSince`). */
+  fixedSince(documentId: string, contentHash: string): FixedSince | null;
   /** The Note a version an agent handed over was checked in, before checks were kept with files. */
   noteOfVersion(documentId: string, contentHash: string): string | null;
   /** A Note's whole document, as one update. */

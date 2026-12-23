@@ -33,7 +33,7 @@ export interface CarryOptions {
 
 type Mark = ReturnType<typeof markedSentences>[number];
 
-function marksByElement(blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, Mark[]> {
+export function marksByElement(blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, Mark[]> {
   const byElement = new Map<Y.XmlElement, Mark[]>();
   for (const mark of markedSentences(blocks)) {
     const marks = byElement.get(mark.element);
@@ -43,7 +43,7 @@ function marksByElement(blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, Mark[]
   return byElement;
 }
 
-const markOn = (marks: ReadonlyMap<Y.XmlElement, Mark[]>, line: SelectedSentence) =>
+export const markOn = (marks: ReadonlyMap<Y.XmlElement, Mark[]>, line: SelectedSentence) =>
   marks.get(line.element)?.find((mark) => mark.from < line.to && mark.to > line.from);
 
 /** Whether what reads the same was found the same: else which line had which is not known for sure. */

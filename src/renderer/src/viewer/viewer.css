@@ -281,6 +281,10 @@
     --quote-wash: var(--color-chip);
     --quote-edge: var(--color-ink-secondary);
   }
+  [data-quote-tone="none"] {
+    --quote-wash: transparent;
+    --quote-edge: transparent;
+  }
   /* Contradicted is never green: no fill, the words outlined in red. */
   [data-quote-tone="contradicted"] {
     --quote-wash: transparent;

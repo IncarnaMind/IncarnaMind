@@ -827,4 +827,71 @@ describe("results a checked file keeps (#4972)", () => {
     await new Promise(setImmediate);
     expect(await core.readCheckDoc(item)).toBeNull();
   }, 60_000);
+
+  // protects=#5002: after a check of a next version, what it fixed of the one checked before is counted, a version nobody checked in between left out; fails_when=results only kept count as a check, or a line the sources don't support is fixed
+  test("a checked version says what it fixed of the one checked before", async () => {
+    await begin("Plan.xlsx", sheets({ Plan: [...ROWS.slice(0, 2), ["Dunlin", 999], ["Teal", 7]] }));
+    const { id } = await fileNamed("Plan.xlsx");
+    const item = { kind: "file", documentId: id } as const;
+    expect(await core.fixedSince(item)).toBeNull();
+    await save("Plan.xlsx", sheets({ Plan: [...ROWS.slice(0, 2), ["Dunlin", 998], ["Teal", 7]] }));
+    expect(await core.fixedSince(item)).toBeNull();
+    await save("Plan.xlsx", sheets({ Plan: [...ROWS.slice(0, 2), ["Dunlin", 300], ["Teal", 7]] }));
+    await check("Plan.xlsx");
+    expect(await core.fixedSince(item)).toEqual({ fixed: 1, removed: 0, of: 2 });
+    await save("Plan.xlsx", sheets({ Plan: [...ROWS.slice(0, 2), ["Dunlin", 300]] }));
+    await check("Plan.xlsx");
+    expect(await core.fixedSince(item)).toEqual({ fixed: 0, removed: 1, of: 1 });
+  }, 60_000);
+
+  // protects=#5002: a Word file's sentences and table rows, and a deck's lines, are followed too; fails_when=only a sheet's cells say what was fixed
+  test.each([
+    {
+      name: "Report.docx",
+      before: wordFile({
+        body:
+          paragraph("Kestrel made 100 trips.") +
+          paragraph("Heron made 250 trips.") +
+          table([
+            ["Ferry", "Trips"],
+            ["Dunlin", "999"],
+            ["Kestrel", "100"],
+          ]) +
+          paragraph("Dunlin made 77 trips in all."),
+      }),
+      after: wordFile({
+        body:
+          paragraph("Kestrel made 100 trips.") +
+          paragraph("Heron made 200 trips.") +
+          table([
+            ["Ferry", "Trips"],
+            ["Dunlin", "300"],
+            ["Kestrel", "100"],
+          ]),
+      }),
+      since: { fixed: 2, removed: 1, of: 3 },
+    },
+    {
+      name: "Deck.pptx",
+      before: plainDeck([
+        { title: "Ferries", lines: ["Kestrel made 100 trips.", "Heron made 250 trips."] },
+        { title: "Birds", lines: ["Dunlin made 999 trips."] },
+      ]),
+      after: plainDeck([
+        { title: "Ferries", lines: ["Kestrel made 100 trips.", "Heron made 200 trips."] },
+        { title: "Birds", lines: ["Dunlin made 998 trips."] },
+      ]),
+      since: { fixed: 1, removed: 0, of: 2 },
+    },
+  ])(
+    "$name says what it fixed",
+    async ({ name, before, after, since }) => {
+      await begin(name, before);
+      await save(name, after);
+      await check(name);
+      const { id } = await fileNamed(name);
+      expect(await core.fixedSince({ kind: "file", documentId: id })).toEqual(since);
+    },
+    60_000,
+  );
 });

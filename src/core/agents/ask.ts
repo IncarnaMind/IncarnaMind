@@ -38,7 +38,7 @@ import {
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { parseSearchScope } from "../scope";
 import { buildDeckEditRequest } from "./askDeckEdit";
-import { type Say, verdictOf, type WhereOf, whereWords } from "./askWhere";
+import { type Say, verdictOf, type WhereOf, whereWords, withNotFound } from "./askWhere";
 import { frontLinkFor, promptLinkFor } from "./clients";
 import type { RequestFixQuote, RequestNamed } from "./requests";
 
@@ -188,7 +188,7 @@ export function agentRequest(
   const title = quotedName(note.title);
   const named = { title, mindId: note.mindId };
   if (file && (ask.kind === "fix" || ask.kind === "note" || ask.kind === "question")) {
-    return fileRequest(file, note.mindId, ask, whereOf, say);
+    return withNotFound(fileRequest(file, note.mindId, ask, whereOf, say), ask, say);
   }
   const ofFile = fileCheckIdOf(note.mindId) !== null;
   switch (ask.kind) {

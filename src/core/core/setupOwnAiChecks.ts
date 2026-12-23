@@ -22,6 +22,7 @@ import { createOwnAiChecks } from "../agents/ownRun";
 import { createCheckItems } from "../answers/checks/checkItems";
 import { createCheckMarks } from "../answers/checks/checkMarks";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
+import { createFixedSince } from "../answers/checks/fixedSince";
 import { holdWhileChecked } from "../answers/checks/heldWhileChecked";
 import { type AgentPairing, CONTENT_SCHEMA_VERSION } from "../api";
 import { meetingRecord } from "../meetings";
@@ -166,6 +167,10 @@ export function setupOwnAiChecks(ctx: Stage33) {
   const checkItems = createCheckItems({
     fileChecks,
     document,
+    readAgain: (documentId) =>
+      ctx.handedFiles.holding(documentId).length === 0
+        ? null
+        : ctx.handedOnDisk.readAgain(documentId).then(() => ctx.lifetime.signal.throwIfAborted()),
     makeCheck: (input) => checks.makeCheck(input),
     keepResults,
     canvas: (canvasId) => canvases.get(canvasId),
@@ -197,6 +202,10 @@ export function setupOwnAiChecks(ctx: Stage33) {
       marked: (targetId) => handedMarks(targetId, null),
       peek: checkTargets.peek,
       unmarked: (targetId) => checks.toJudgeOutside(targetId, true),
+    }),
+    fixedSince: createFixedSince({
+      fileChecks,
+      marked: (targetId) => handedMarks(targetId, null),
     }),
     noteOfVersion: (documentId, contentHash) => {
       const mindId = checkNoteOfVersion(db, documentId, contentHash);

@@ -83,7 +83,14 @@ export function apiDecksCanvases(
         versions: handedFiles
           .versions(found.file.id)
           .map(
-            ({ id: _id, file: _file, unread: _unread, checkedAt: _checked, ...version }) => version,
+            ({
+              id: _id,
+              file: _file,
+              unread: _unread,
+              checkedAt: _checked,
+              fromDisk: _fromDisk,
+              ...version
+            }) => version,
           ),
       };
     },
