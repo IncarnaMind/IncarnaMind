@@ -50,6 +50,8 @@ export async function readScannedPages(
   const factory = document.canvasFactory as CanvasFactory;
   const unread: number[] = [];
   let message: string | null = null;
+  let failure = "";
+  const stood = new Map<string, number[]>();
   let unavailable = false;
   // Said only when scanned pages follow them: otherwise the whole read is a moment away.
   const head = scanned.some((number) => number > (reading.head?.pages ?? Infinity))
@@ -105,13 +107,17 @@ export async function readScannedPages(
         if (lost.has(number) && !picturesWordsWin(layer.text, unit)) unit = layer;
       } catch (error) {
         reading.signal.throwIfAborted();
-        message ??= error instanceof Error ? error.message : String(error);
+        failure = error instanceof Error ? error.message : String(error);
+        message ??= failure;
         if (error instanceof ReadingUnavailable) unavailable = true;
       } finally {
         page.cleanup();
       }
     }
-    unit ??= reading.older.get(number) ?? (lost.get(number) === "maybe" ? layer : null);
+    if (!unit) {
+      unit = reading.older.get(number) ?? (lost.get(number) === "maybe" ? layer : null);
+      if (unit) stood.set(failure, [...(stood.get(failure) ?? []), number]);
+    }
     if (unit && unit !== layer) unit = withFormFields(unit, fields.get(number));
     else if (!unit) {
       unread.push(number);
@@ -120,6 +126,9 @@ export async function readScannedPages(
     pages[at] = unit;
     reading.progress(index + 1, scanned.length, unit);
     if (index + 1 === headScans) sayHead();
+  }
+  for (const [why, pages] of stood) {
+    reading.log("documents.pagesKeptAsRead", { pages: pages.join(", "), message: why });
   }
   return unread.length > 0 ? { pages: unread, message: message ?? "" } : null;
 }

@@ -11,6 +11,7 @@ import { createFakeTextRecognizer, type FakeScanLine } from "../../src/core/docu
 import { lossOf } from "../../src/core/documents/scan/lostText";
 import { openDatabase } from "../../src/core/storage";
 import type { UnitLabel } from "../../src/shared/units";
+import { captureLog } from "../helpers/agents";
 import { createTempDataFolder, NO_MODEL_FILES, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -409,22 +410,28 @@ test("a scanned page among pages of text is searched while it is read again, and
   during.close();
   release();
 
-  const { core: after } = await open(offline(looking(HIDDEN)), dataDir);
+  const log = captureLog();
+  const { core: after } = await open({ ...offline(looking(HIDDEN)), log }, dataDir);
   await settled(after, id);
   expect((await after.listDocuments())[0]).toMatchObject({ status: "ready", failure: null });
   expect(await after.searchPassages("reviewed", { mode: "keyword" })).toHaveLength(1);
+  expect(log.lines.join("\n")).toMatch(/documents\.pagesKeptAsRead.*Couldn't reach/);
 });
 
-test("a photo whose second reading a quit stopped is read again at the next start, with no failure", async () => {
+test("a scan whose second reading a quit stopped is read again at the next start, with no failure", async () => {
   const { core, dataDir } = await open(looking(HIDDEN).options);
-  const id = await add(core, "Lease.jpg", sheet(LEASE));
+  const id = await add(core, "Lease.pdf", buildPdf([{ scan: sheet(LEASE) }]));
   readBefore(core, dataDir);
-  const db = openDatabase(join(dataDir, DATABASE_FILE));
-  db.run("UPDATE documents SET status = 'extracting'");
-  db.close();
 
-  const model = looking(HIDDEN, [at(2, RENT)]);
-  const { core: after } = await open(model.options, dataDir);
+  const waiting = looking(HIDDEN);
+  const release = waiting.hold();
+  const { core: during } = await open(waiting.options, dataDir);
+  const status = async () => (await during.listDocuments())[0]?.status;
+  await expect.poll(status, { timeout: 20_000 }).toBe("extracting");
+  during.close();
+  release();
+
+  const { core: after } = await open(looking(HIDDEN, [at(2, RENT)]).options, dataDir);
   await expect.poll(() => pageOf(dataDir, id).text, { timeout: 20_000 }).toContain("The rent");
   await settled(after, id);
   expect((await after.listDocuments())[0]).toMatchObject({ status: "ready", failure: null });

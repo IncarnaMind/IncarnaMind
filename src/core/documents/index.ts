@@ -2565,12 +2565,10 @@ export function createDocuments(options: DocumentsOptions) {
     citedAtStart = byDocument;
   }
   // A Document read well before, being read again for a newer pipeline, isn't what stopped the app.
-  const rereadForNewerPipeline = (row: DocumentRow) => {
-    const kindSince = Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1];
-    const scans = textRecognition && (row.kind === "pdf" || row.kind === "image");
-    const since = Math.max(kindSince ?? PROCESSING_VERSION, scans ? SCAN_CURRENT_SINCE : 0);
-    return row.processing_version < since && indexedStatus(row) !== null;
-  };
+  const rereadForNewerPipeline = (row: DocumentRow) =>
+    row.processing_version <
+      (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
+        PROCESSING_VERSION) && indexedStatus(row) !== null;
   for (const row of unfinished) {
     if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
     if (row.status === "extracting") {
