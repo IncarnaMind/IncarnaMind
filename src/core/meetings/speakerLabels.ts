@@ -17,7 +17,7 @@ import { layout, textBlocksOf } from "../proposals/write";
 export interface LabelPlace {
   /** The Speaker's label in the Transcript. */
   label: string;
-  /** The label as the notes wrote it: "Speaker 2", "发言人 2". */
+  /** The label as the notes wrote it, "Speaker 2", with the space before Chinese words: "发言人 2 ". */
   wrote: string;
   /** The name the notes hold in its place now. */
   name?: string;
@@ -36,7 +36,7 @@ const LATIN_OR_DIGIT = String.raw`[\p{Script=Latin}\p{N}]`;
 /** "Speaker 2 and 3", "Speaker 2–4" and "Speaker 2.5" name no one Speaker. */
 const MORE_NUMBERS = String.raw`[.,]\d|\s*(?:[-–—/&,、]|and|or|和|与|及|或|到|至)\s*\d`;
 const LABEL = new RegExp(
-  `(?:(?<!${LATIN_OR_DIGIT})Speaker |(?:发言人|说话人) ?)(\\d{1,3})(?!${LATIN_OR_DIGIT}|${MORE_NUMBERS})`,
+  `(?:(?<!${LATIN_OR_DIGIT})Speaker |(?:发言人|说话人) ?)(\\d{1,3})(?!${LATIN_OR_DIGIT}|${MORE_NUMBERS})(?: (?=\\p{Script=Han}))?`,
   "gu",
 );
 
@@ -120,6 +120,14 @@ function restsOnOtherCall(
   });
 }
 
+/** What the notes say in a label's place: a Chinese name takes no space before Chinese words. */
+const shownAt = ({ wrote }: LabelPlace, name: string | undefined) =>
+  name === undefined
+    ? wrote
+    : wrote.endsWith(" ") && !/\p{Script=Han}$/u.test(name)
+      ? `${name} `
+      : name;
+
 /** Writes `words` over `from`..`to` with the marks its first character has; false when it isn't one stretch of text. */
 function writeOver(element: Y.XmlElement, from: number, to: number, words: string): boolean {
   for (const { node, start, size } of layout(element)) {
@@ -184,13 +192,12 @@ export function nameSpeakersIn(
     let places = sentence.places;
     for (const place of [...sentence.places].reverse()) {
       const name = nameOf(speakers, place.label) ?? undefined;
-      const [shown, wanted] = [place.name ?? place.wrote, name ?? place.wrote];
+      const [shown, wanted] = [shownAt(place, place.name), shownAt(place, name)];
       const [before, after] = [compact(shown).words, compact(wanted).words];
       const start = at[place.at];
-      const last = at[place.at + before.length - 1];
-      if (shown === wanted || start === undefined || last === undefined) continue;
-      if (text.slice(start, last + 1) !== shown) continue;
-      if (!writeOver(element, start, last + 1, wanted)) continue;
+      if (shown === wanted || start === undefined) continue;
+      if (text.slice(start, start + shown.length) !== shown) continue;
+      if (!writeOver(element, start, start + shown.length, wanted)) continue;
       written = true;
       words = words.slice(0, place.at) + after + words.slice(place.at + before.length);
       const moved = after.length - before.length;

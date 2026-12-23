@@ -6,7 +6,13 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import type { OwnAiCheckEnd, TranscriptSpeakers } from "../../src/core/api";
+import {
+  MIND_CONTENT_FIELD,
+  type OwnAiCheckEnd,
+  type TranscriptSpeakers,
+} from "../../src/core/api";
+import { canExactRevertBlocks } from "../../src/shared/appliedBlockRevert";
+import { appliedChangeRecordOf } from "../../src/shared/appliedChangeRecord";
 import { buildAgentShim } from "../helpers/agents";
 import {
   acceptWaiting,
@@ -69,7 +75,7 @@ describe("a Speaker's name in the notes written from the call (#5036)", { timeou
     await buildAgentShim();
   }, 60_000);
 
-  // protects=naming a Speaker puts the name in the sentences the AI wrote with their exact label, in English and Chinese, and only there: not in "Speaker 21", "Speaker 2 and 3", a quote or a line the User typed (#5036); fails_when=the notes keep "Speaker 2" after the User names them, or a quote or the User's own words change
+  // protects=the applied change keeps its Undo, and naming a Speaker puts the name in the sentences the AI wrote with their exact label, in English and Chinese, and only there: not in "Speaker 21", "Speaker 2 and 3", a quote or a line the User typed (#5036); fails_when=the notes keep "Speaker 2" after the User names them, or a quote or the User's own words change
   test.each([
     {
       name: "Marta Olsen",
@@ -88,7 +94,7 @@ describe("a Speaker's name in the notes written from the call (#5036)", { timeou
       notes:
         "## 待办\n\n- 发言人 2 周三之前发名单。请说话人2确认。\n- 发言人 21 订会议室。\n- 周成安说“发言人 2 先签”。",
       said: [
-        "何思远 周三之前发名单。请何思远确认。",
+        "何思远周三之前发名单。请何思远确认。",
         "发言人 21 订会议室。",
         "周成安说“发言人 2 先签”。",
       ],
@@ -101,6 +107,11 @@ describe("a Speaker's name in the notes written from the call (#5036)", { timeou
       const before = await note.lines();
       await note.name({ "Speaker 2": name });
       expect((await note.lines()).slice(1)).toEqual([...said, typed]);
+      const [snapshot] = await note.core.readMindContents([note.mindId]);
+      const doc = new Y.Doc();
+      if (snapshot) Y.applyUpdate(doc, snapshot.state);
+      const revert = appliedChangeRecordOf(doc)?.revert ?? [];
+      expect(canExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), revert)).toBe(true);
       await note.unname();
       expect(await note.lines()).toEqual(before);
     } finally {
@@ -143,12 +154,17 @@ describe("a Speaker's name in the notes written from the call (#5036)", { timeou
     }
   });
 
-  // protects=the name also reaches notes the window Accepted, whose Blocks it marks as an outside agent's text (#5036); fails_when=naming a Speaker changes nothing in notes accepted in the window
+  // protects=the name also reaches notes the window Accepted, whose Blocks it marks as an outside agent's text, a Chinese name with no space left before Chinese words (#5036); fails_when=naming a Speaker changes nothing in notes accepted in the window, or a space is left or lost
   test("the name reaches notes accepted in the window", async () => {
-    const note = await written("## Actions\n\n- Speaker 2 sends the list.", true);
+    const note = await written("## 待办\n\n- 发言人 2 周三之前发名单。", true);
+    const line = async () => (await note.lines()).at(-1);
     try {
+      await note.name({ "Speaker 2": "何思远" });
+      expect(await line()).toBe("何思远周三之前发名单。");
       await note.name({ "Speaker 2": "Marta Olsen" });
-      expect((await note.lines()).slice(1)).toEqual(["Marta Olsen sends the list."]);
+      expect(await line()).toBe("Marta Olsen 周三之前发名单。");
+      await note.unname();
+      expect(await line()).toBe("发言人 2 周三之前发名单。");
     } finally {
       note.core.close();
     }
