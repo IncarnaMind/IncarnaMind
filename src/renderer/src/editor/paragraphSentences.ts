@@ -18,6 +18,7 @@ import { sentenceKey } from "../../../shared/mindCheck";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import { changeOf } from "../../../shared/wordChanges";
+import { resultsOn } from "./placedResults";
 
 /** Whether a sentence holds a figure, read once while its words stay the same: the health is counted again after every change. */
 const holdsFiguresOnce = memoized(20_000, (words: string) => words, holdsFigures);
@@ -81,6 +82,7 @@ function readParagraphSentences(
     waitingProposals,
     workbookCell: inWorkbookCell,
     footnote: paragraph.type.name === FOOTNOTE_NODE,
+    results: resultsOn(paragraph, 0),
   });
   return checkableSentenceSpans(frame).flatMap((span) => {
     const cited = citations.filter((each) => each.pos >= span.from && each.pos < span.extent);

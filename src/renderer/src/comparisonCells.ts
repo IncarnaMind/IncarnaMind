@@ -24,7 +24,7 @@ import {
   signOffsOf,
 } from "../../shared/signOffs";
 import { sourceText } from "../../shared/sources";
-import { writeClipboardHtml } from "./clipboard";
+import { writeClipboardNote } from "./clipboard";
 import type { ComparisonCellHandle, ComparisonCellTarget } from "./comparisonCellHandle";
 import { comparisonCellKey, comparisonCellRef } from "./comparisonCellHandle";
 import { useComparisonCells } from "./comparisonCellState";
@@ -33,7 +33,7 @@ import type { ComparisonTableHandle } from "./comparisonTableState";
 import { core } from "./core";
 import { comparisonCellInRow, comparisonTableIn } from "./editor/comparisonCommands";
 import { reportCopyNotice, sourceContext, takeCopyNotice } from "./editor/copyCitations";
-import { citationsIn, wordFootnoteHtml } from "./editor/copyNotes";
+import { citationsIn } from "./editor/copyNotes";
 import { asOneStep, offerEditorUndo, undoStackOf } from "./editor/editorUndo";
 import {
   currentSigner,
@@ -417,7 +417,7 @@ export async function copyComparisonCells(
   const plain = text.trim();
   const noticed = takeCopyNotice(dom);
   try {
-    await writeClipboardHtml(wordFootnoteHtml(dom.innerHTML), plain, { fallbackToText: true });
+    await writeClipboardNote(dom.innerHTML, plain, { fallbackToText: true });
     if (noticed) reportCopyNotice();
   } catch (error) {
     console.warn("Comparison cell copy failed.", error);

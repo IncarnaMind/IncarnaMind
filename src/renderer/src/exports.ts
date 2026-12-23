@@ -408,9 +408,9 @@ export async function exportMind(
 ): Promise<void> {
   const preferences = exportPreferences();
   const chosen = format ?? preferences.format;
-  exportChecks.markWordVariant(mindId, variant);
   const options = exportChecks.exportOptionsFor(mindId, chosen, preferences, variant);
   const settle = begin(mindId, chosen);
+  if (settle) exportChecks.markWordVariant(mindId, variant);
   if (exportChecks.savesExportFormat(mindId, chosen, preferences.format, variant)) {
     void useAppStore
       .getState()

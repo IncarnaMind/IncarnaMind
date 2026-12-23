@@ -47,6 +47,7 @@ import {
 } from "../../../shared/noteHealth";
 import { isLabelAlone } from "../../../shared/rowResults";
 import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
+import { withRecuts } from "../../../shared/skippedRecuts";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
 import { changeOf } from "../../../shared/wordChanges";
@@ -67,7 +68,7 @@ import { footnotePlaces } from "./footnotePlaces";
 import type { KeptPlace } from "./keptMarks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { sentencesOf } from "./paragraphSentences";
-import { skippedOn } from "./referenceBlocks";
+import { recutKeysOn, skippedOn } from "./referenceBlocks";
 import {
   cellsOfCheckedRow,
   claimInCell,
@@ -227,6 +228,10 @@ function eachSentence(
   };
   const disjointClaims = claimsDisjoint(input.claims);
   const skipped = skippedOn(doc, input.skipped ?? []);
+  const appRecordLines =
+    input.appRecordLines && input.appRecordLines.size > 0
+      ? withRecuts(input.appRecordLines, recutKeysOn(doc))
+      : undefined;
   const uncheckedBlocks = input.uncheckedBlocks ?? new Set<string>();
   const kept = input.kept ?? [];
   const verification = input.verification ?? null;
@@ -479,7 +484,7 @@ function eachSentence(
       if (
         claim === null &&
         sentence.cited.length === 0 &&
-        isAppRecordLine(input.appRecordLines, lineBlock, sentence.key)
+        isAppRecordLine(appRecordLines, lineBlock, sentence.key)
       ) {
         continue;
       }

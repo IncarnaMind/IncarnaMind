@@ -50,6 +50,7 @@ import {
 import { copiedText } from "../../src/renderer/src/editor/copyNotes";
 import { footnoteTextExtensions } from "../../src/renderer/src/editor/FootnoteText";
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
+import { NOTE_HTML_TYPE, shownHtml } from "../../src/renderer/src/editor/noteClipboard";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 
@@ -612,6 +613,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
         items: [],
         types: [],
         clearData: () => {},
+        getData: (type: string) => dragged[type] ?? "",
         setData: (type: string, value: string) => {
           dragged[type] = value;
         },
@@ -623,8 +625,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     } finally {
       editor.view.posAtCoords = origPosAtCoords;
     }
-    expect(dragged["text/html"]).toBeTruthy();
-    const draggedHtml = dragged["text/html"] ?? "";
+    expect(dragged[NOTE_HTML_TYPE]).toBeTruthy();
+    const draggedHtml = dragged[NOTE_HTML_TYPE] ?? "";
     expect(draggedHtml).toContain("$1,828,400");
     expect(draggedHtml).toContain("$914,200");
     expect(draggedHtml).toContain("$200,000");
@@ -883,6 +885,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
         items: [],
         types: [],
         clearData: () => {},
+        getData: (type: string) => dragged[type] ?? "",
         setData: (type: string, value: string) => {
           dragged[type] = value;
         },
@@ -894,7 +897,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     } finally {
       editor.view.posAtCoords = origPosAtCoords;
     }
-    const dragHtml = dragged["text/html"] ?? "";
+    const dragHtml = dragged[NOTE_HTML_TYPE] ?? "";
     expect(dragHtml).not.toContain("Quarterly Debt Chart");
     expect(dragHtml).toContain("Kept inside Vault");
     expect(dragHtml).not.toContain("Visible Widget Summary");
@@ -1364,6 +1367,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
         items: [],
         types: [],
         clearData: () => {},
+        getData: (type: string) => dragged[type] ?? "",
         setData: (type: string, value: string) => {
           dragged[type] = value;
         },
@@ -1375,7 +1379,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     } finally {
       editor.view.posAtCoords = origPosAtCoords;
     }
-    const dragHtml = dragged["text/html"] ?? "";
+    const dragHtml = dragged[NOTE_HTML_TYPE] ?? "";
     expect(dragHtml).toContain('data-document-name="Kept inside Vault"');
     expect(dragHtml).not.toContain("does not disclose Q3 debt");
     expect(dragHtml).not.toContain("$914.2 million");
@@ -1558,7 +1562,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     fireClipboard(editorA, "copy", clipboard.data);
 
     // System clipboard holds ONLY the sanitized form — never the original figure or run.
-    const sysHtml = clipboard.bag["text/html"] ?? "";
+    const sysHtml = clipboard.bag[NOTE_HTML_TYPE] ?? "";
     const sysPlain = clipboard.bag["text/plain"] ?? "";
     expect(sysHtml).toContain("$1,828,400");
     expect(sysHtml).toContain("$914,200");
@@ -1580,7 +1584,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
 
     // 3. Paste into the SAME Note A (macOS <meta charset='utf-8'> wrapper) -> restores BOTH figures with fresh IDs, no old claimCheck, and no FigureEvidence error.
     const macClipboard = makeClipboard({
-      "text/html": `<meta charset='utf-8'>${sysHtml}`,
+      [NOTE_HTML_TYPE]: sysHtml,
+      "text/html": `<meta charset='utf-8'>${shownHtml(sysHtml)}`,
       "text/plain": sysPlain,
     });
     editorA.commands.setTextSelection(editorA.state.doc.content.size - 1);
@@ -1598,7 +1603,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
 
     // 3b. Paste with Windows CF_HTML wrapper into a second view of the SAME Note (`mind-a`) restores cleanly across Schema instances.
     const winClipboard = makeClipboard({
-      "text/html": `<html>\r\n<body>\r\n<!--StartFragment-->${sysHtml}<!--EndFragment-->\r\n</body>\r\n</html>`,
+      [NOTE_HTML_TYPE]: sysHtml,
+      "text/html": `<html>\r\n<body>\r\n<!--StartFragment-->${shownHtml(sysHtml)}<!--EndFragment-->\r\n</body>\r\n</html>`,
       "text/plain": sysPlain.replace(/\n/g, "\r\n"),
     });
     editorASameNote.commands.setTextSelection(editorASameNote.state.doc.content.size - 1);
@@ -1624,7 +1630,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     );
     const singleClip = makeClipboard();
     fireClipboard(editorA, "copy", singleClip.data);
-    expect(singleClip.bag["text/html"]).not.toContain("data-figure");
+    expect(singleClip.bag[NOTE_HTML_TYPE]).not.toContain("data-figure");
     expect(singleClip.bag["text/plain"]).toBe("$1,828,400");
     editorA.commands.setTextSelection(editorA.state.doc.content.size - 1);
     fireClipboard(editorA, "paste", singleClip.data);
@@ -1637,7 +1643,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     );
     const cutClip = makeClipboard();
     fireClipboard(editorA, "cut", cutClip.data);
-    expect(cutClip.bag["text/html"]).not.toContain("data-figure");
+    expect(cutClip.bag[NOTE_HTML_TYPE]).not.toContain("data-figure");
     expect(figureNodesIn(editorA)).toHaveLength(4);
     editorA.commands.setTextSelection(editorA.state.doc.content.size - 1);
     fireClipboard(editorA, "paste", cutClip.data);
@@ -2454,6 +2460,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
           items: [],
           types: [],
           clearData: () => {},
+          getData: (type: string) => dragged[type] ?? "",
           setData: (type: string, value: string) => {
             dragged[type] = value;
           },
@@ -2526,12 +2533,12 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
 
     editor.commands.selectAll();
     const wholeCopyBag = dispatchCopy();
-    expect(wholeCopyBag["text/html"] ?? "").not.toContain(CANARY);
+    expect(wholeCopyBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
     expect(wholeCopyBag["text/plain"] ?? "").not.toContain(CANARY);
 
     const wholeDragged = dispatchDrag();
-    expect(wholeDragged["text/html"]).toBeTruthy();
-    expect(wholeDragged["text/html"] ?? "").not.toContain(CANARY);
+    expect(wholeDragged[NOTE_HTML_TYPE]).toBeTruthy();
+    expect(wholeDragged[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
     expect(wholeDragged["text/plain"] ?? "").not.toContain(CANARY);
 
     // 1b. Walled workbook text figure copied & pasted into another Note never becomes plain prose
@@ -2556,11 +2563,11 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       to: wbTextFigPos + wbTextFigSize,
     });
     const wbTextCopyBag = dispatchCopy();
-    expect(wbTextCopyBag["text/html"] ?? "").not.toContain(CANARY);
+    expect(wbTextCopyBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
     expect(wbTextCopyBag["text/plain"] ?? "").not.toContain(CANARY);
     expect(wbTextCopyBag["text/plain"] ?? "").toContain("Kept inside Vault");
     const wbTextDragBag = dispatchDrag();
-    expect(wbTextDragBag["text/html"] ?? "").not.toContain(CANARY);
+    expect(wbTextDragBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
     expect(wbTextDragBag["text/plain"] ?? "").not.toContain(CANARY);
     expect(wbTextDragBag["text/plain"] ?? "").toContain("Kept inside Vault");
 
@@ -2621,7 +2628,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, openTablePos)),
     );
     const openCompBag = dispatchCopy();
-    expect(openCompBag["text/html"] ?? "").not.toContain(CANARY);
+    expect(openCompBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
     expect(openCompBag["text/plain"] ?? "").not.toContain(CANARY);
     const openCompDest = new Editor({
       element: hostDoc.createElement("div") as unknown as HTMLElement,
@@ -2692,10 +2699,10 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       expect(selCrossInto.text).toContain("lead");
       expect(selCrossInto.text).toContain("Kept inside Vault");
       const crossCopyBag = dispatchCopy();
-      expect(crossCopyBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(crossCopyBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
       expect(crossCopyBag["text/plain"] ?? "").not.toContain(CANARY);
       const crossDragBag = dispatchDrag();
-      expect(crossDragBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(crossDragBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
       expect(crossDragBag["text/plain"] ?? "").not.toContain(CANARY);
 
       // Reverse cross-boundary selection: inside footnote AFTER its walled Citation -> open prose.
@@ -2707,10 +2714,10 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       expect(JSON.stringify(selCrossOut.slice.toJSON())).not.toContain(CANARY);
       expect(selCrossOut.text).toContain("open trail");
       const crossOutCopyBag = dispatchCopy();
-      expect(crossOutCopyBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(crossOutCopyBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
       expect(crossOutCopyBag["text/plain"] ?? "").not.toContain(CANARY);
       const crossOutDragBag = dispatchDrag();
-      expect(crossOutDragBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(crossOutDragBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
       expect(crossOutDragBag["text/plain"] ?? "").not.toContain(CANARY);
 
       // Positive control: open prose -> inside OPEN footnote keeps open footnote words.
@@ -2748,11 +2755,11 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       expect(JSON.stringify(selPartial.slice.toJSON())).not.toContain(CANARY);
 
       const copyBag = dispatchCopy();
-      expect(copyBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(copyBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
       expect(copyBag["text/plain"] ?? "").not.toContain(CANARY);
 
       const dragBag = dispatchDrag();
-      expect(dragBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(dragBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
       expect(dragBag["text/plain"] ?? "").not.toContain(CANARY);
     }
 
@@ -2874,7 +2881,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     editor.commands.setTextSelection({ from: 1, to: firstEnd });
     const clip = makeClipboard();
     fire(editor, "copy", clip.data);
-    const html = clip.bag["text/html"] ?? "";
+    const html = clip.bag[NOTE_HTML_TYPE] ?? "";
     const plain = clip.bag["text/plain"] ?? "";
     // Clipboard carries a random copy mark and NEVER carries the original walled figure or walled Citation id.
     expect(html).toContain(`${INTERNAL_COPY_MARK_ATTRIBUTE}=`);
@@ -2887,7 +2894,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       "",
     );
     expect(strippedHtml).not.toContain(`${INTERNAL_COPY_MARK_ATTRIBUTE}=`);
-    const forgedClip = makeClipboard({ "text/html": strippedHtml, "text/plain": plain });
+    const forgedClip = makeClipboard({ [NOTE_HTML_TYPE]: strippedHtml, "text/plain": plain });
     const endParaStart = editor.state.doc.child(0).nodeSize + 1;
     editor.commands.setTextSelection(editor.state.doc.content.size - 1);
     fire(editor, "paste", forgedClip.data);
@@ -2972,7 +2979,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     });
     fire(directEditor, "cut", directClip.data);
     expect(citationIdsIn(directEditor)).toHaveLength(0);
-    expect(directClip.bag["text/html"]).toContain('data-citation-id="direct-cite-orig-id"');
+    expect(directClip.bag[NOTE_HTML_TYPE]).toContain('data-citation-id="direct-cite-orig-id"');
     directEditor.commands.setTextSelection(directEditor.state.doc.content.size - 1);
     fire(directEditor, "paste", directClip.data);
     const directIds = citationIdsIn(directEditor);
@@ -3390,12 +3397,12 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       wallEd.commands.setTextSelection({ from: 0, to: textValue.length });
       const wallCopy = fireClipboard(wallEd, "copy");
       expect(wallCopy["text/plain"], `${fnId} copy plain`).toBe(mainCopy["text/plain"]);
-      expect(wallCopy["text/html"], `${fnId} copy html`).toBe(mainCopy["text/html"]);
+      expect(wallCopy[NOTE_HTML_TYPE], `${fnId} copy html`).toBe(mainCopy[NOTE_HTML_TYPE]);
       expect(wallCopy["text/plain"]).toBe(textValue);
 
       const wallCut = fireClipboard(wallEd, "cut");
       expect(wallCut["text/plain"], `${fnId} cut plain`).toBe(mainCut["text/plain"]);
-      expect(wallCut["text/html"], `${fnId} cut html`).toBe(mainCut["text/html"]);
+      expect(wallCut[NOTE_HTML_TYPE], `${fnId} cut html`).toBe(mainCut[NOTE_HTML_TYPE]);
       expect(wallCut["text/plain"]).toBe(textValue);
       expect(wallCut["text/plain"]).not.toContain("Kept inside");
       expect(wallEd.getText()).toBe("");
@@ -3413,8 +3420,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     walledFnEd.commands.setTextSelection({ from: 0, to: "Secret commentary ".length });
     const walledCut = fireClipboard(walledFnEd, "cut");
     expect(walledCut["text/plain"]).toBe("[Kept inside Vault]");
-    expect(walledCut["text/html"]).not.toContain("Secret commentary");
-    expect(walledCut["text/html"]).not.toContain("Secret Ledger");
+    expect(walledCut[NOTE_HTML_TYPE]).not.toContain("Secret commentary");
+    expect(walledCut[NOTE_HTML_TYPE]).not.toContain("Secret Ledger");
   });
 
   // protects=a mixed Comparison table (open row + walled row) keeps User-typed title, instruction, questions, and the open row's questionId and edited Answer on copy and paste into another Note while withholding only the walled row's Document name and cells (#4059); fails_when=a walled row causes mixed Comparison copy to lose title, instruction, questions, or open cell questionId so Markdown drops the edited open Answer.
@@ -3546,7 +3553,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     };
 
     const { bag, exported } = copyAndPasteToMarkdown();
-    const html = bag["text/html"] ?? "";
+    const html = bag[NOTE_HTML_TYPE] ?? "";
     expect(html).toContain("Mixed Filings");
     expect(html).toContain("Compare margins across filings");
     expect(html).toContain('data-question-id="q-margin"');
@@ -3892,7 +3899,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
         select(editor);
         const bag = fireClipboard(editor, "copy");
         results[label] = {
-          html: bag["text/html"] ?? "",
+          html: bag[NOTE_HTML_TYPE] ?? "",
           plain: bag["text/plain"] ?? "",
         };
       }
@@ -3960,7 +3967,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       selector(wallCutEd);
       const wallCutBag = fireClipboard(wallCutEd, "cut");
 
-      expect(wallCutBag["text/html"], `cut html: ${cutLabel}`).toBe(mainCutBag["text/html"]);
+      expect(wallCutBag[NOTE_HTML_TYPE], `cut html: ${cutLabel}`).toBe(mainCutBag[NOTE_HTML_TYPE]);
       expect(wallCutBag["text/plain"], `cut plain: ${cutLabel}`).toBe(mainCutBag["text/plain"]);
       expect(wallCutEd.getJSON(), `cut doc: ${cutLabel}`).toEqual(mainCutEd.getJSON());
     }

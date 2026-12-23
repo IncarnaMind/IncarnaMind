@@ -7,6 +7,7 @@ import {
   resolveBasesWithActiveSkips,
   type WorkbookBases,
 } from "../../../shared/workbookTable";
+import { perNoteAsCut } from "./earlierCuts";
 
 const NO_RECORD = {};
 const BASIS_CACHE_SIZE = 4;
@@ -74,11 +75,11 @@ export function createBasisCache(basesOf: () => WorkbookBases | undefined) {
   };
 }
 
-/** Memoizes a per-Note read keyed by boolean mode (e.g. `headings`) across check-only transactions (#4094). */
+/** Memoizes a read of a Note's sentences keyed by boolean mode (e.g. `headings`) across check-only transactions (#4094). */
 export function cachedPerNoteByFlag<T>(
   compute: (blocks: Y.XmlFragment, flag: boolean) => T,
 ): (blocks: Y.XmlFragment, flag?: boolean) => T {
-  const perDoc = perNote((_blocks) => new Map<boolean, T>());
+  const perDoc = perNoteAsCut((_blocks) => new Map<boolean, T>());
   return (blocks, flag = false) => {
     const known = perDoc(blocks);
     const hit = known.get(flag);

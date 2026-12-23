@@ -42,7 +42,7 @@ import { useAppStore } from "../store";
 import { rendererWallGate } from "../walls";
 import { withoutTableBindings } from "./analysisTableCommands";
 import { withoutCitationIds } from "./citationSchema";
-import { addFootnotes, copiedText, gateCopiedCitations, wordFootnoteHtml } from "./copyNotes";
+import { addFootnotes, copiedText, gateCopiedCitations } from "./copyNotes";
 import {
   blockedSelectionLabel,
   isRunWallBlocked,
@@ -56,7 +56,9 @@ import {
   type InternalCopyRecord,
   setLastInternalCopy,
 } from "./lastInternalCopy";
+import { NOTE_HTML_TYPE } from "./noteClipboard";
 import { titlePaste } from "./titleLine";
+import { wordFootnoteHtml } from "./wordFootnoteMarks";
 
 export { clearLastInternalCopy, INTERNAL_COPY_MARK_ATTRIBUTE };
 
@@ -155,44 +157,14 @@ const UNPASTEABLE_MARKS: ReadonlySet<string> = new Set([
 
 const normalizeNewlines = (value: string): string => value.replace(/\r\n?/g, "\n");
 
-function normalizeClipboardHtml(html: string): string {
-  let normalized = normalizeNewlines(html).trim();
-  const startMarker = "<!--StartFragment-->";
-  const endMarker = "<!--EndFragment-->";
-  const start = normalized.indexOf(startMarker);
-  const end = normalized.lastIndexOf(endMarker);
-  if (start >= 0 && end > start) {
-    normalized = normalized.slice(start + startMarker.length, end).trim();
-  } else {
-    const body = normalized.match(
-      /^<html\b[^>]*>[\s\S]*?<body\b[^>]*>([\s\S]*)<\/body>[\s\S]*<\/html>$/i,
-    );
-    if (body?.[1] !== undefined) normalized = body[1].trim();
-  }
-  normalized = normalized.replace(/^\s*<meta\b[^>]*charset[^>]*>\s*/i, "");
-  return normalized.trim();
-}
-
-const INTERNAL_COPY_MARK_PATTERN = new RegExp(
-  `${INTERNAL_COPY_MARK_ATTRIBUTE}=(?:"([^"]+)"|'([^']+)')`,
-  "i",
-);
-
-function extractInternalCopyMark(html: string): string | null {
-  const match = html.match(INTERNAL_COPY_MARK_PATTERN);
-  const value = match?.[1] ?? match?.[2] ?? "";
-  return value !== "" ? value : null;
-}
-
 function matchesClipboard(
   record: InternalCopyRecord,
   data: DataTransfer | null | undefined,
 ): boolean {
-  if (!data) return false;
-  const pastedHtml = normalizeClipboardHtml(data.getData("text/html") ?? "");
-  const pastedPlain = normalizeNewlines(data.getData("text/plain") ?? "");
-  if (pastedHtml === "" || extractInternalCopyMark(pastedHtml) !== record.mark) return false;
-  return pastedHtml === record.html && pastedPlain === record.plain;
+  return (
+    data?.getData(NOTE_HTML_TYPE) === record.html &&
+    normalizeNewlines(data.getData("text/plain") ?? "") === record.plain
+  );
 }
 
 function noteKeyOf(view: EditorView, options: CopyCitationsOptions): string | object {
@@ -427,8 +399,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                 noteKey: captured.noteKey,
                 folderId: captured.folderId,
                 sliceJson: stripUnpasteableFromSlice(captured.slice).toJSON(),
-                mark,
-                html: normalizeClipboardHtml(markedHtml),
+                html: markedHtml,
                 plain: normalizeNewlines(finalPlain),
               });
             } else {

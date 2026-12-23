@@ -61,18 +61,33 @@ const checkingBy =
     return { kind: "finished", reply: "" } as const;
   };
 
+/** A core whose Claude Code answers each line by `verdict`, on the data an earlier one left. */
+export async function checkingCore(verdict: Verdict, dataDir?: string) {
+  const asked: Asked = { sentences: [], passages: [] };
+  const own = runner(checkingBy(verdict, asked));
+  const started = await startAgentsCore(
+    checkingModel({}, []),
+    { ownAi: own.adapter },
+    { modelSetUp: false, ...(dataDir !== undefined && { dataDir }) },
+  );
+  const { core } = started;
+  const ends: OwnAiCheckEnd[] = [];
+  core.on("agents.ownCheck", (end) => ends.push(end));
+  const press = async (item: CheckItem) => {
+    const before = ends.length;
+    const start = await core.checkItem({ item });
+    if (start.kind !== "own-ai") throw new Error(JSON.stringify(start));
+    await expect.poll(() => ends.length, { timeout: 30_000 }).toBeGreaterThan(before);
+  };
+  return { core, dataDir: started.dataDir, own, press, asked };
+}
+
 /**
  * A core with a Folder that holds `facts` and Claude Code connected, answering each line by `verdict`:
  * `checked` adds a file and checks it, `press` presses Check.
  */
 export async function checkedFilesCore(facts: string, verdict: Verdict) {
-  const asked: Asked = { sentences: [], passages: [] };
-  const own = runner(checkingBy(verdict, asked));
-  const { core } = await startAgentsCore(
-    checkingModel({}, []),
-    { ownAi: own.adapter },
-    { modelSetUp: false },
-  );
+  const { core, dataDir, own, press, asked } = await checkingCore(verdict);
   const files = await createSourceFolder();
   const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
   const [source] = await addAndProcess(core, [
@@ -87,14 +102,6 @@ export async function checkedFilesCore(facts: string, verdict: Verdict) {
     folderIds: [coast.id],
     propose: false,
   });
-  const ends: OwnAiCheckEnd[] = [];
-  core.on("agents.ownCheck", (end) => ends.push(end));
-  const press = async (item: CheckItem) => {
-    const before = ends.length;
-    const start = await core.checkItem({ item });
-    if (start.kind !== "own-ai") throw new Error(JSON.stringify(start));
-    await expect.poll(() => ends.length, { timeout: 30_000 }).toBeGreaterThan(before);
-  };
   const checked = async (path: string) => {
     const [document] = await addAndProcess(core, [path]);
     if (!document) throw new Error("The file wasn't added.");
@@ -106,7 +113,7 @@ export async function checkedFilesCore(facts: string, verdict: Verdict) {
       folderId: coast.id,
     };
   };
-  return { core, files, coast, own, checked, press, asked };
+  return { core, dataDir, files, coast, own, checked, press, asked };
 }
 
 /** Each checked sentence with its result. */

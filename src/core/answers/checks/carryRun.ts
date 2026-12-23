@@ -15,6 +15,8 @@ import {
   MIND_SETTINGS_FIELD,
 } from "../../api";
 import { plainText } from "../../mindText";
+import { withRecutsIn } from "../../referenceChecks/list";
+import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
 import { rowKeyOf } from "./rowResults";
 import { everySentence, markedSentences, type SelectedSentence } from "./sentences";
@@ -84,6 +86,11 @@ function readWith(
     const known = new Set(
       [sentenceKey(line.text), sentenceKey(line.said)].filter((key) => keys.has(key)),
     );
+    // One cut from pieces that were each left out is left out as they were (#5013).
+    const pieces = recutsIn(line.element)
+      .filter(({ now }) => now.some(({ from }) => from === line.from))
+      .flatMap(({ earlier }) => earlier.map(({ text }) => sentenceKey(text)));
+    if (pieces.every((key) => keys.has(key))) for (const key of pieces) known.add(key);
     if (known.size === 0) continue;
     const frame = frameOf(line);
     for (const key of known) found.set(key, (found.get(key) ?? new Set()).add(frame));
@@ -155,7 +162,7 @@ export function carryRun(content: CheckContent, from: string, to: string): void 
       ...(own?.skipped ?? []),
       ...run.skipped.filter((key) => standing.has(key)),
     ]);
-    const { rows, ...rest } = withoutResult(blocks, verification, skipped);
+    const { rows, ...rest } = withoutResult(blocks, verification, withRecutsIn(blocks, skipped));
     const left = asLeft(rest.left);
     writeMindCheck(settings, {
       ...run,

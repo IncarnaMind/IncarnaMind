@@ -138,6 +138,86 @@ describe("The sentences of a paragraph", () => {
     ]);
   });
 
+  test.each([
+    // A name's initials, and an abbreviation written with spaces.
+    "A. Smith and B. Jones own 40% each.",
+    "J. K. Rowling wrote it.",
+    "James D. Taiclet signed the 2023 report.",
+    "The report was signed by Kenneth R. Possenriede and James D. Taiclet.",
+    "The court followed 573 U. S., at 324, in May.",
+    "The J. M. Smucker Company paid 3% more.",
+    "张伟引用了 J. K. Rowling 的说法。",
+    "业主 A. Smith 与 B. Jones 各持有 40%。",
+    "报告由James D. Taiclet签署。",
+    // An abbreviation with stops inside.
+    "The U.S. Government paid 3% more.",
+    "Sales to J.P. Morgan grew by 4%.",
+    "Several laws (e.g. Regulation 5) apply.",
+    "公司向 U.S. Steel 出售了 12% 的股份。",
+    // An abbreviation before a number or a bracket.
+    "NIST SP 800-53 Rev. 4 lists the controls.",
+    "Zhang et al. (2010) found a 12% drop.",
+    "Zhang 等人 (Li et al. 2016) 发现下降了 12%。",
+    "The duty is in Sec. 3502 and Art. 5 of the Act.",
+    "The cost is approx. 40 million.",
+    "The filing is due on Sept. 30 each year.",
+    // One party against another.
+    "The court followed Smith v. Jones in May.",
+  ])("a stop inside a name or an abbreviation ends no sentence: %j", (text) => {
+    expect(sentences(text)).toEqual([text]);
+  });
+
+  test.each([
+    ["The payments are set out in Schedule A.", "Rent is due in May."],
+    ["The rates are in Appendix A.", "Costs rose by 3%."],
+    ["Riders took vitamin D.", "Trips rose by 3%."],
+    ["The slowest was growth D.", "Trips rose by 3%."],
+    ["It was signed by James D.", "The company then paid 3%."],
+    ["The report is in Section V.", "In addition, costs rose."],
+    ["The office moved to the U.S.", "It opened again in May."],
+    ["It opened at 9 a.m.", "Riders came at noon."],
+    ["The deal closed in Sept.", "Riders came back in May."],
+    ["董事会选择了方案 A.", "Costs rose by 3%."],
+    ["Он приехал с Алексеем Ю.", "Впрочем, поезд опоздал."],
+    // Joined before #5013.
+    ["The buyer was Acme Inc.", "The price was $3 million."],
+    ["It covers rent, power, etc.", "However, food is extra."],
+    ["The pause lasted 300 ms.", "It ended at once."],
+    ["Did sales rise? No.", "They fell by 3%."],
+    ["买方是 Acme Ltd.", "However, the seller was not."],
+  ])("two sentences stay two: %j", (first, second) => {
+    const all = sentences(`${first} ${second}`);
+    expect(all.at(-1)).toBe(second);
+    expect(all.slice(0, -1).join(" ")).toBe(first);
+  });
+
+  test("a company's name goes on after its abbreviation", () => {
+    const text = "Acme Inc. Holdings and Baker Co. Ltd. paid $3 million.";
+    expect(sentences(text)).toEqual([text]);
+  });
+
+  test("an opening mark belongs to the sentence it opens", () => {
+    expect(sentences("研发投入增长2.3%。“十五五”时期继续提高。")).toEqual([
+      "研发投入增长2.3%。",
+      "“十五五”时期继续提高。",
+    ]);
+    expect(sentences("成本下降了 3%。（其中不含税费。）")).toEqual([
+      "成本下降了 3%。",
+      "（其中不含税费。）",
+    ]);
+  });
+
+  test("a source's number after a full stop belongs to the sentence it supports", () => {
+    expect(sentences("冻结编码器可以提高稳定性。[77] 最大的模型更贵。")).toEqual([
+      "冻结编码器可以提高稳定性。[77]",
+      "最大的模型更贵。",
+    ]);
+    expect(sentences("Costs fell by 3%.[12][13] Riders came back.")).toEqual([
+      "Costs fell by 3%.[12][13]",
+      "Riders came back.",
+    ]);
+  });
+
   test("a court decision's citation sentence stays a sentence of its own", () => {
     expect(
       sentences("The rule is settled. Hallmark v. Rio Grande, 512 S.W.3d 101 (Tex. 2017)."),

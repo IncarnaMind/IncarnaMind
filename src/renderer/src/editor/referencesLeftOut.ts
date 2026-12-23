@@ -1,5 +1,6 @@
 /** How many entries of a file's reference list its check leaves out, as the file is now (#4244). */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { isWordsKey } from "../../../shared/mindCheck";
 import { entriesLeftOut } from "../../../shared/referenceEntries";
 import { sentencesOf } from "./paragraphSentences";
 import { proposalIn, skippedOn } from "./referenceBlocks";
@@ -23,5 +24,6 @@ export function referencesLeftOutOf(root: ProseMirrorNode, skipped: Iterable<str
       );
     return false;
   });
-  return entriesLeftOut(proposal, skippedOn(root, skipped), (id) => keys.get(id) ?? []);
+  const byBlock = [...skipped].filter((key) => !isWordsKey(key));
+  return entriesLeftOut(proposal, skippedOn(root, byBlock), (id) => keys.get(id) ?? []);
 }

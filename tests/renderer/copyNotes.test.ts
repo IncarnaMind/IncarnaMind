@@ -10,9 +10,9 @@ import {
   copiedText,
   gateCopiedCitations,
   noteNumbers,
-  wordFootnoteHtml,
 } from "../../src/renderer/src/editor/copyNotes";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { wordFootnoteHtml } from "../../src/renderer/src/editor/wordFootnoteMarks";
 
 const schema = getSchema(noteExtensions());
 const context = { language: "en" as const, documents: [{ id: "tides", contentHash: "h1" }] };
