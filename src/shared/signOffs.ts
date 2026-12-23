@@ -492,11 +492,12 @@ export const figureSignOffSources = (
 /**
  * How a sign-off shows: checked while what it rests on is as it was, else changed. `versions`
  * are each live Document's version now: one newer than when the person checked it changes it
- * (than the version quoted, where the mark kept none), and one not known yet doesn't.
+ * (than the version quoted, where the mark kept none), and one not known yet doesn't. Of several
+ * `basisNow`, the mark may rest on any.
  */
 export function signOffShown(
   record: SignOffRecord,
-  basisNow: string,
+  basisNow: string | readonly string[],
   sources: readonly { documentId?: string | null; contentHash?: string | null }[],
   versions: ReadonlyMap<string, string> | null,
 ): SignOffShown {
@@ -505,7 +506,7 @@ export function signOffShown(
     if (!documentId || now === undefined) return false;
     return now !== (record.versions?.[documentId] ?? contentHash);
   });
-  return record.contentHash === basisNow && !newer
+  return [basisNow].flat().includes(record.contentHash) && !newer
     ? { state: "checked", record }
     : { state: "changed", record };
 }
@@ -514,12 +515,12 @@ export function signOffShown(
 export function citationMarksNow(
   records: readonly SignOffRecord[],
   id: string,
-  sentence: string,
+  sentences: readonly string[],
   cited: { documentId: string | null; contentHash: string | null; quote: string | null },
   versions: ReadonlyMap<string, string> | null,
   personId: string | null,
 ): SignOffNow[] {
-  const basis = citationSignOffBasis(sentence, cited);
+  const basis = sentences.map((sentence) => citationSignOffBasis(sentence, cited));
   return records
     .filter(({ target }) => target.kind === "citation" && target.id === id)
     .map((record) => signOffNow(signOffShown(record, basis, [cited], versions), personId));

@@ -400,26 +400,25 @@ test("copying a range escapes its cells and pastes back as a Citation", async ()
     expect(html).not.toContain("<b>x</b>");
     expect(html).toContain("Cells");
 
+    expect(html).toContain("border: 1px solid");
+    expect(html).not.toContain("data-");
+
     // Pasted into a Note, it comes back as a table with its Citation: the schema and footnotes, as
     // Copy with citation does for words.
     const editor = window.locator('[data-testid="mind-pane"]:visible').getByTestId("mind-editor");
     await editor.click();
-    await window.evaluate(
-      ({ html, text }) => {
-        const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="mind-pane"]')].find(
-          (each) => each.getBoundingClientRect().width > 0,
-        );
-        const target = pane?.querySelector<HTMLElement>('[data-testid="mind-editor"]');
-        if (!target) throw new Error("The Note isn't open.");
-        const data = new DataTransfer();
-        data.setData("text/html", html);
-        data.setData("text/plain", text);
-        (document.activeElement ?? target).dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
-        );
-      },
-      { html, text: stored["text/plain"] ?? "" },
-    );
+    await window.evaluate((parts) => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="mind-pane"]')].find(
+        (each) => each.getBoundingClientRect().width > 0,
+      );
+      const target = pane?.querySelector<HTMLElement>('[data-testid="mind-editor"]');
+      if (!target) throw new Error("The Note isn't open.");
+      const data = new DataTransfer();
+      for (const [type, value] of Object.entries(parts)) data.setData(type, value);
+      (document.activeElement ?? target).dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    }, stored);
 
     const note = window.locator('[data-testid="mind-pane"]:visible');
     await expect(note.locator(".mind-editor table").first()).toContainText("<b>x</b>");
