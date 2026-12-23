@@ -94,7 +94,8 @@ export function YourAiStep({ place }: { place: StepPlace }) {
     return () => window.removeEventListener("keydown", leave);
   }, [away]);
 
-  const loading = clients.state === "loading" || pairingsRead.state === "loading";
+  const loading =
+    clients.state === "loading" || pairingsRead.state === "loading" || availability === null;
   const pairingsProblem =
     pairingsRead.state === "failed" ? (
       <ReadProblem
