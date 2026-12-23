@@ -95,8 +95,9 @@ function readingsOf(blocks: Y.XmlFragment, verification: Verification) {
  * again. Whether each result still stands is the check's to decide (`readingOf`), as it decides
  * for Check this Note. A line that has a result keeps its own. A workbook's figure whose row has
  * moved takes its result by how it reads (`readsAs`, #4972), and then stands on the sheet as the new
- * version has it; one in its own place, by the rows its report said it was read by (#3986). Lines that read the same with different results keep them only where they are,
- * all of them still there. Returns how many took one.
+ * version has it; one in its own place, by the rows its report said it was read by (#3986). Lines
+ * that read the same with different results keep them only where they are, all of them still there.
+ * Returns how many took one.
  */
 export function carryChecks(
   { content, now }: CarryOptions,
