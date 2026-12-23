@@ -2,7 +2,7 @@
  * A text file's paragraphs (#5021). Its blank lines and short lines are its author's own, where a
  * PDF's are its page's: only a line broken at the file's width goes on in the next.
  */
-import { goesOnIn, widthOf } from "../../../shared/wrappedLines";
+import { goesOnIn, goesOnInItem, widthOf } from "../../../shared/wrappedLines";
 import { type DocumentPage, HEADING, joinLines, type PageParagraph, SHORT } from "./claims";
 
 export const isPlainText = (unit: DocumentPage): boolean =>
@@ -45,7 +45,9 @@ export function textParagraphs({ page, text }: DocumentPage, width: number): Pag
     const line = each.trim();
     const isRule = RULE.test(line);
     const last = current.at(-1);
-    if (line === "" || isRule || (last !== undefined && !lineRunsOn(last, line, width))) end();
+    const inItem = goesOnInItem(current[0] ?? "", each);
+    if (line === "" || isRule || (last !== undefined && !inItem && !lineRunsOn(last, line, width)))
+      end();
     if (line !== "" && !isRule) current.push(line);
   }
   end();

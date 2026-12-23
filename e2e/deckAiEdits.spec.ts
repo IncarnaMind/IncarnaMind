@@ -5,6 +5,8 @@
  * - An agent's `propose_deck_changes` waits in the deck viewer with before/after preview (nothing
  *   written before Confirm), confirms in one press writing the file itself with unchanged-slides
  *   receipt, kept original, and Undo restoring the original bytes on disk.
+ * - A corrected figure the speaker notes still say is named over the deck, not once the AI has
+ *   changed the notes, and again after that change's Undo (#5062).
  * - Text too long for its box shows the overflow warning with Shrink to fit / Ask AI to shorten.
  * Set INCARNAMIND_SCREENSHOTS to a folder to capture full-window EN & ZH stills at 1440 and 900.
  */
@@ -16,7 +18,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
-import { para, pptxOf, sp, txBody, xfrm } from "../tests/helpers/pptx";
+import { para, pptxOf, rel, sp, txBody, xfrm } from "../tests/helpers/pptx";
 import {
   acceptPlainTextKeys,
   agentsToConnect,
@@ -42,6 +44,8 @@ const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 const ROOT_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>`;
 const run = (text: string) => `<a:r><a:rPr lang="en-GB" sz="2000"/><a:t>${text}</a:t></a:r>`;
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+const NOTES_NS = `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`;
 
 const DECK = pptxOf({
   slides: [
@@ -73,6 +77,7 @@ const DECK = pptxOf({
             `<a:bodyPr wrap="square"><a:noAutofit/></a:bodyPr>`,
           ),
         }),
+      rels: rel("rNotes", "notesSlide", "../notesSlides/notesSlide1.xml"),
     },
     {
       shapes: sp({
@@ -91,7 +96,13 @@ const DECK = pptxOf({
       }),
     },
   ],
-  parts: [{ name: "_rels/.rels", data: ROOT_RELS }],
+  parts: [
+    { name: "_rels/.rels", data: ROOT_RELS },
+    {
+      name: "ppt/notesSlides/notesSlide1.xml",
+      data: `<p:notes ${NOTES_NS}><p:cSld><p:spTree>${sp({ id: 2, name: "Notes", ph: '<p:ph type="body" idx="1"/>', body: txBody(para([run("Say that 17 boats is a record.")])) })}</p:spTree></p:cSld></p:notes>`,
+    },
+  ],
 });
 
 async function shot(window: Page, name: string) {
@@ -290,6 +301,31 @@ for (const lang of ["en", "zh-CN"] as const) {
         await expect(receipt).toBeHidden();
         await expect(window.getByText(/Closed.*Document viewer|已关闭/)).toHaveCount(0);
         expect(sha256(new Uint8Array(await readFile(deckPath)))).toBe(originalHash);
+
+        const stillSaid = window.getByTestId("viewer-deck-left-figures");
+        await expect(stillSaid).toHaveCount(0);
+        const confirmed = async (change: Record<string, unknown>) => {
+          const read = await agent.callTool({ name: "read_deck", arguments: { documentId } });
+          const { version } = read.structuredContent as { version: string };
+          await agent.callTool({
+            name: "propose_deck_changes",
+            arguments: { documentId, version, summary: "One change", changes: [change] },
+          });
+          await card.getByTestId("viewer-deck-proposal-confirm").click();
+          await expect(receipt).toBeVisible();
+        };
+        const boats = ["South quay holds 19 boats."];
+        await confirmed({ kind: "text", slide: 1, shape: "3", paragraphs: boats });
+        await expect(stillSaid).toContainText("17");
+        await confirmed({
+          kind: "notes",
+          slide: 1,
+          paragraphs: ["Say that 19 boats is a record."],
+        });
+        await expect(stillSaid).toHaveCount(0);
+        await receipt.getByTestId("viewer-deck-receipt-undo").click();
+        await expect(stillSaid).toContainText("17");
+        await shot(window, `deck-ai-notes-undone-1440-${lang}`);
 
         // Now test overflow on the tight box (shape "4") on the currently open deck.
         const currentDocId = await window.evaluate(async () => {

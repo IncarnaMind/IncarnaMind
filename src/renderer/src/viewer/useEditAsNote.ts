@@ -1,6 +1,7 @@
 /**
  * Edit as a note (#4956), from a checked Word file's card and from ⌘K: opens the Note that holds
  * the file's text with every result on its sentence, or says in the card that the file has changed.
+ * Check it as a note does the same where the User's AI checks only Notes, and then checks the Note.
  */
 import { useCallback, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
@@ -10,6 +11,7 @@ import { core } from "../core";
 import { translateNow } from "../i18n";
 import { openCardOf } from "../itemCard";
 import { itemKey } from "../itemCheck";
+import { startCheckAsking } from "../mindCheck";
 import { useNotices } from "../notices";
 import { useAppStore } from "../store";
 import { refusalKey } from "../wordImport";
@@ -28,17 +30,25 @@ export const forgetFileChanged = (key: string): void =>
 /** The notice a file's last try left, by `itemKey`: the next try answers it, from a tab opened anew too. */
 const noticeOf = new Map<string, number>();
 
+/** Checks a Note made from a file, or leaves it to say how its own check stands. */
+async function checkIfWaiting(mindId: string): Promise<void> {
+  const [state] = await core.checkStates([{ kind: "note", mindId }]);
+  if (state?.kind === "not-checked" || (state?.kind === "checked" && state.partly)) {
+    await startCheckAsking(mindId);
+  }
+}
+
 /** `item`: the file as its tab shows it; `version`: the version its check read; null, not offered. */
 export function useEditAsNote(
   item: CheckItem,
   version: string | null,
-  { name, onOpened }: { name: string; onOpened(): void },
+  { name, onOpened, check = false }: { name: string; onOpened(): void; check?: boolean },
 ): { run(): void; working: boolean } | null {
   const [working, setWorking] = useState(false);
   const file: FileItem | null =
     item.kind === "file" && version !== null ? { ...item, contentHash: version } : null;
-  const latest = useRef({ file, item, name, onOpened });
-  latest.current = { file, item, name, onOpened };
+  const latest = useRef({ file, item, name, onOpened, check });
+  latest.current = { file, item, name, onOpened, check };
 
   const run = useCallback(() => {
     const now = latest.current;
@@ -65,7 +75,8 @@ export function useEditAsNote(
           openCardOf(now.item);
         } else {
           now.onOpened();
-          await store.showNewMind(made.mind);
+          const shown = await store.showNewMind(made.mind);
+          if (shown && now.check) await checkIfWaiting(made.mind.id);
         }
       } catch (error) {
         report(error);
@@ -77,7 +88,7 @@ export function useEditAsNote(
 
   const offered = file !== null;
   useViewerHandle(
-    "editAsNote",
+    check ? "checkAsNote" : "editAsNote",
     useMemo(() => (offered && !working ? { run } : null), [offered, working, run]),
   );
   return offered ? { run, working } : null;

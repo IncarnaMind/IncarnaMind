@@ -41,6 +41,13 @@ You can also start from IncarnaMind. On the card of a sentence that needs a look
 
 **What it makes opens.** A Note your agent writes, the Note a file it hands over lives in, and a Canvas it publishes open in a tab in IncarnaMind: behind the one you are in while you are working in IncarnaMind, and in front when you are in another app, so it is what you see when you come back. When you asked that agent from IncarnaMind and it read your request in that connection, it opens in front and IncarnaMind comes to the front with it; an agent you work with on its own never takes the front by itself. To get back to it later, ask your agent to open it again: it shows the Note, file or Canvas in IncarnaMind, in front, as it shows a Citation.
 
+<a id="checking-files"></a>
+## Which programs check files
+
+Every program you can ask in a Note checks that Note. Claude Code, ChatGPT (with Codex), OpenCode and Qwen Code also check a file where it is.
+
+With only another program, such as Antigravity, Gemini CLI, Kimi Code or Goose, press **Check** on a Word file, then **Check it as a note**. The check runs in a note made from the file, in the same Folder, and the file stays as it is. A PDF, a deck or a workbook needs one of the four. If an AI model set up in an earlier version of IncarnaMind runs your checks, it checks files too.
+
 ## Your agent, step by step
 
 Menu names can differ a little between versions of each app.
@@ -87,14 +94,14 @@ Click **Connect**: IncarnaMind copies one line, `openclaw mcp add incarnamind --
 
 The way in for Google AI Pro and Ultra subscribers. Click **Connect**: IncarnaMind adds itself to Antigravity's MCP settings, `~/.gemini/config/mcp_config.json` (Google's [MCP page](https://www.antigravity.google/docs/mcp/) gives this path), and shows you first what it adds. In Antigravity, open the agent panel's **MCP Servers** menu to check that IncarnaMind is listed, and start a new conversation.
 
-When Antigravity's command-line program (`agy` 1.5.20 or later) is installed on this computer, you can also ask Antigravity directly at the foot of a Note. IncarnaMind runs `agy acp` in the conversation's own folder with a per-session server (suppressing any standing `incarnamind` entry during the run) and shows Antigravity's asks before it acts outside your Notes and Library. Antigravity IDE alone, without the `agy` CLI, connects from its own window and is not offered in Notes. Sealed background Checks are not offered on Antigravity; pressing **Check** asks in the Note's conversation instead.
+When Antigravity's command-line program (`agy` 1.5.20 or later) is installed on this computer, you can also ask Antigravity directly at the foot of a Note. IncarnaMind runs `agy acp` in the conversation's own folder with a per-session server (suppressing any standing `incarnamind` entry during the run) and shows Antigravity's asks before it acts outside your Notes and Library. Antigravity IDE alone, without the `agy` CLI, connects from its own window and is not offered in Notes. Sealed background Checks are not offered on Antigravity; pressing **Check** asks in the Note's conversation instead. A Word file is checked the same way, with **Check it as a note** on its card.
 
 <a id="gemini-cli"></a>
 ### Gemini CLI
 
 For Gemini Code Assist Standard and Enterprise; Google AI Pro and Ultra subscribers use Antigravity, above. Click **Connect**: IncarnaMind copies one line, `gemini mcp add -s user …` ([docs](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)). Paste it into Terminal and press Return, then start Gemini CLI again; `/mcp` lists IncarnaMind.
 
-With Gemini CLI `0.71.1` or later installed, you can also ask Gemini CLI directly at the foot of a Note. IncarnaMind runs `gemini --acp` in the conversation's own folder with `--allowed-mcp-server-names incarnamind_note` (and `INCARNAMIND_HOSTED_RUN=1`) so only IncarnaMind's per-session server starts without writing a workspace `.gemini/settings.json`, attaches that per-session server (`incarnamind_note`), and shows Gemini CLI's asks before it acts outside your Notes and Library. Sealed background Checks are not offered on Gemini CLI; pressing **Check** asks in the Note's conversation instead.
+With Gemini CLI `0.71.1` or later installed, you can also ask Gemini CLI directly at the foot of a Note. IncarnaMind runs `gemini --acp` in the conversation's own folder with `--allowed-mcp-server-names incarnamind_note` (and `INCARNAMIND_HOSTED_RUN=1`) so only IncarnaMind's per-session server starts without writing a workspace `.gemini/settings.json`, attaches that per-session server (`incarnamind_note`), and shows Gemini CLI's asks before it acts outside your Notes and Library. Sealed background Checks are not offered on Gemini CLI; pressing **Check** asks in the Note's conversation instead. A Word file is checked the same way, with **Check it as a note** on its card.
 
 <a id="devin"></a>
 ### Devin Desktop (formerly Windsurf)

@@ -1,5 +1,5 @@
 import { isSpaceless } from "../../../shared/text";
-import { goesOnIn, widthOf } from "../../../shared/wrappedLines";
+import { goesOnIn, goesOnInItem, stopsInSentence, widthOf } from "../../../shared/wrappedLines";
 
 const QUOTED = /^(?:>\s?)+/u;
 const quoting = (line: string): string => QUOTED.exec(line)?.[0].replace(/\s/gu, "") ?? "";
@@ -8,10 +8,6 @@ const quoting = (line: string): string => QUOTED.exec(line)?.[0].replace(/\s/gu,
 const NARROWEST = 60;
 /** How much of the width a line fills at least to go on: "Dear Ada," doesn't. */
 const HALF = 0.5;
-
-const LIST_ITEM = /^\s*(?:[-*•–]|\d{1,3}[.)])\s/u;
-/** An item's next line, set in under its words; not a setting of its own ("  run: build"). */
-const GOES_ON_INDENTED = /^\s+(?![\w.-]+:)[\p{Ll}\p{Script=Han}]/u;
 
 /** The width a text's lines are broken at: nine in ten of those another follows are no wider. */
 function wrapWidth(lines: readonly string[]): number {
@@ -34,9 +30,9 @@ export function withoutWraps(text: string): string {
   for (const line of lines) {
     const own = line.replace(QUOTED, "").trimStart();
     const before = read.at(-1);
-    const inItem = LIST_ITEM.test(last) && GOES_ON_INDENTED.test(line);
+    const inItem = goesOnInItem(before ?? "", line);
     const wrapped =
-      width >= NARROWEST &&
+      (width >= NARROWEST || stopsInSentence(last, own)) &&
       !/^\s/u.test(line) &&
       !/^\s/u.test(last) &&
       quoting(last) === quoting(line) &&

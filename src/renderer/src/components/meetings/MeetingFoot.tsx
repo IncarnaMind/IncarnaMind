@@ -111,7 +111,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const open = useSheetOpen(tabId, mindId);
   const stack = useRef<HTMLDivElement>(null);
   const [handed, setHanded] = useState(0);
-  const refocus = useSheet((state) => state.refocus[tabId] ?? 0) + handed;
+  const refocus = useSheet((state) => state.refocus[tabId] ?? 0);
   useFocusKept(stack, () => setHanded((count) => count + 1));
   const live = isLive(meeting);
   const paused = meeting.status === "paused";
@@ -337,6 +337,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
               testId="meeting-foot-transcript"
               expanded={open}
               focusOn={refocus}
+              handedOn={handed}
               tip={t(open ? "meetings.foot.hide" : "meetings.foot.show", { keys })}
               onClick={() => setSheet(tabId, mindId, !open)}
             >
@@ -356,6 +357,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
             wide
             expanded={open}
             focusOn={refocus}
+            handedOn={handed}
             tip={t(open ? "meetings.foot.hide" : "meetings.foot.show", { keys })}
             onClick={() => setSheet(tabId, mindId, !open)}
           >
@@ -380,6 +382,16 @@ function SlotLevel({ tip, children }: { tip: string; children: ReactNode }) {
   );
 }
 
+/** Runs `then` each time `count` grows while the component is shown. */
+function useGrown(count: number, then: () => void): void {
+  const seen = useRef(count);
+  useEffect(() => {
+    if (count <= seen.current) return;
+    seen.current = count;
+    then();
+  });
+}
+
 /**
  * One of the control's icon slots: its name is its tip, the app's shared one, and its accessible
  * name. Its press does what it does and puts the tip away, and so does the focus put back on it.
@@ -390,6 +402,7 @@ function SlotButton({
   expanded,
   wide = false,
   focusOn = 0,
+  handedOn = 0,
   onClick,
   children,
 }: {
@@ -397,21 +410,24 @@ function SlotButton({
   tip: string;
   expanded?: boolean;
   wide?: boolean;
-  /** Each time it grows while the button is shown, the button takes the focus. */
+  /** Each time it grows while the button is shown, the button gets its focus back. */
   focusOn?: number;
+  /** The same, for the focus of another button that went away: a key press then opens the name. */
+  handedOn?: number;
   onClick(): void;
   children: ReactNode;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const named = useTip(trigger);
   const { quiet } = named;
-  const seen = useRef(focusOn);
-  useEffect(() => {
-    if (focusOn <= seen.current) return;
-    seen.current = focusOn;
+  useGrown(focusOn, () => {
     quiet();
     trigger.current?.focus();
-  }, [focusOn, quiet]);
+  });
+  useGrown(handedOn, () => {
+    trigger.current?.focus();
+    if (!trigger.current?.matches(":focus-visible")) quiet();
+  });
   return (
     <>
       <button

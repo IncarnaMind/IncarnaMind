@@ -10,10 +10,11 @@ import type * as Y from "yjs";
 import type { Logger } from "./adapters";
 import { nodeOf, topLevelBlocks } from "./answers/blocks";
 import { carriedCheckOf, carryCheck } from "./answers/checks/carriedCheck";
-import type { CheckItem, EditFileAsNoteResult } from "./answers/checks/itemTypes";
+import type { CheckItem, CheckItemStart, EditFileAsNoteResult } from "./answers/checks/itemTypes";
+import { markedSentences } from "./answers/checks/sentences";
 import { type Document, MIND_SETTINGS_FIELD, type Mind } from "./api";
 import { hashBytes } from "./documents/files";
-import { InvalidInputError } from "./errors";
+import { InvalidInputError, NotFoundError } from "./errors";
 import type { MindContent } from "./mindContent";
 import type { Database } from "./storage";
 import type { createWordImports } from "./wordImports";
@@ -23,7 +24,7 @@ const MADE_FROM_KEY = "madeFromCheck";
 
 export interface FileNotesOptions {
   db: Database;
-  content: Pick<MindContent, "edit" | "readSettings">;
+  content: Pick<MindContent, "edit" | "peek" | "readSettings">;
   wordImports: Pick<ReturnType<typeof createWordImports>, "check" | "import" | "written">;
   /** Where the check of the file's version is kept; null when it was never checked. */
   targetOf(item: CheckItem): string | null;
@@ -61,13 +62,37 @@ export function createFileNotes(options: FileNotesOptions) {
     db.get("SELECT 1 FROM word_packages WHERE mind_id = ? AND sha256 = ?", [mindId, version]) !==
     undefined;
 
+  /** A Note made before its file was checked, and not checked itself, takes the file's results now. */
+  const carryLater = (made: Mind, targetId: string): number => {
+    const check = options.peek(targetId, carriedCheckOf);
+    const isChecked = content.peek(made.id, (fragment) => markedSentences(fragment).length > 0);
+    if (check.results.length === 0 || isChecked) return 0;
+    return content.edit(made.id, (fragment) => carryCheck(fragment, check, made.title));
+  };
+
+  /** Whether `edit` can open a Note of the version: one made before, or the file as it can be imported. */
+  async function becomesNote(documentId: string, version: string): Promise<boolean> {
+    const document = options.document(documentId);
+    if (document.kind !== "docx") return false;
+    const targetId = options.targetOf({ kind: "file", documentId, contentHash: version });
+    if (targetId === null) return false;
+    if (madeBefore(documentId, version, targetId)) return true;
+    if (version !== document.contentHash) return false;
+    try {
+      return (await wordImports.check(await options.filePath(documentId))).refusal === null;
+    } catch (error) {
+      if (error instanceof NotFoundError) return false;
+      throw error;
+    }
+  }
+
   async function make(
     document: Document,
     version: string,
     targetId: string,
   ): Promise<EditFileAsNoteResult> {
     const made = madeBefore(document.id, version, targetId);
-    if (made) return { kind: "opened", mind: made, unplaced: 0 };
+    if (made) return { kind: "opened", mind: made, unplaced: carryLater(made, targetId) };
     const path = await options.filePath(document.id);
     if (hashBytes(await readFile(path)) !== version) {
       await options.readAgain(path);
@@ -103,6 +128,16 @@ export function createFileNotes(options: FileNotesOptions) {
   }
 
   return {
+    /** Says of a file no program of the User's can check whether it can be checked as a Note. */
+    async offeredAsNote(item: CheckItem, start: CheckItemStart): Promise<CheckItemStart> {
+      if (item.kind !== "file" || start.kind !== "ask" || !start.conversationOnly) return start;
+      const { documentId } = item;
+      const version =
+        start.contentHash ?? item.contentHash ?? options.document(documentId).contentHash;
+      if (!(await becomesNote(documentId, version))) return start;
+      return { ...start, conversationOnly: { ...start.conversationOnly, asNote: true } };
+    },
+
     /** See `CoreApi.editFileAsNote`. */
     async edit(item: Extract<CheckItem, { kind: "file" }>): Promise<EditFileAsNoteResult> {
       const document = options.document(item.documentId);
