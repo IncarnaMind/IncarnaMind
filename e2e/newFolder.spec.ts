@@ -449,7 +449,7 @@ test("a selection of Documents in All makes one Folder with all of them by the r
     );
     expect(mindFolders).toEqual([null]);
 
-    // With a Mind in the selection too, its kinds mixed, the menu holds Export, Move to… and Delete only.
+    // With a Mind in the selection too, its kinds mixed, the menu holds Export (of the Mind), Move to… and Delete only.
     await selectInAll(window, "Alpha", "Beta", "Plan");
     await expect(window.getByTestId("all-selection")).toContainText("3 selected");
     await pointAndClick(window, opener("Beta"), { button: "right" });

@@ -8,7 +8,7 @@ import { wideRowLabels } from "../answers/wideRows";
 import { looksLikeFigure } from "../documents/formats/grid";
 import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckSentence, AgentPassage } from "./access";
-import { byRank } from "./diversePassages";
+import { byRank, type SheetOf } from "./diversePassages";
 import { PASSAGE_CHARS } from "./passageWindowFormat";
 import { namesPeriod, type Period, periodOfCell, periodsIn, wordsOfPeriod } from "./statedPeriods";
 import { FIGURE_SEARCH_PARAMETERS } from "./workbookFigurePassages";
@@ -196,6 +196,7 @@ function spanOf({ row, column }: Answer, line: string, at: number): Span {
 export interface PeriodSheets<P> {
   /** Those of `documentIds` that are sheets. */
   among(documentIds: readonly string[]): readonly string[];
+  readonly sheetOf: SheetOf<P>;
   nameOf(passage: P): string;
   unitsOf(passage: P): readonly UnitText[];
 }
