@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { delimiter, join, resolve } from "node:path";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
 import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
@@ -20,7 +20,6 @@ import {
   paletteFound,
   pointAndClick,
   recordMeeting,
-  setWindowSize,
   showSettingsPage,
   slideSelect,
   stopMeeting,
@@ -30,9 +29,14 @@ import {
 import {
   copyModelsIn,
   copyModelsOut,
+  ensureLanguage,
+  installStandInClaude,
+  launchArgsForLanguage,
   launchPackaged,
+  localeEnvForLanguage,
   packagedExecutable,
   packagedLogLines,
+  sizeWindow,
 } from "./app";
 import { createJourneyCorpus, type JourneyCorpus, type JourneyLanguage } from "./firstHourFixtures";
 
@@ -133,64 +137,6 @@ async function makeWorkspaceDir(prefix: string): Promise<string> {
   return dir;
 }
 
-async function installStandInClaude(
-  home: string,
-  bin: string,
-  modeFile: string,
-  language: JourneyLanguage,
-): Promise<Record<string, string>> {
-  const script = join(__dirname, "firstHourClaude.mjs");
-  if (process.platform === "win32") {
-    await writeFile(
-      join(bin, "claude.cmd"),
-      `@set "INCARNAMIND_TEST_OWN_AI_MODE_FILE=${modeFile}"\r\n@set "INCARNAMIND_TEST_OWN_AI_LANG=${language}"\r\n@"${process.execPath}" "${script}" %*\r\n`,
-    );
-  } else {
-    const wrapper = `#!/bin/sh\nexport INCARNAMIND_TEST_OWN_AI_MODE_FILE="${modeFile}"\nexport INCARNAMIND_TEST_OWN_AI_LANG="${language}"\nexec "${process.execPath}" "${script}" "$@"\n`;
-    await writeFile(join(bin, "claude"), wrapper);
-    await chmod(join(bin, "claude"), 0o755);
-    // Ensure login-shell PATH resolution puts our stand-in first before any system install.
-    const profileLine = `export PATH="${bin}:$PATH"\n`;
-    await writeFile(join(home, ".zshrc"), profileLine);
-    await writeFile(join(home, ".zprofile"), profileLine);
-    await writeFile(join(home, ".profile"), profileLine);
-  }
-  await writeFile(join(home, ".claude.json"), "{}\n");
-  await mkdir(join(home, ".claude"), { recursive: true });
-  return {
-    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-    INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile,
-    INCARNAMIND_TEST_OWN_AI_LANG: language,
-  };
-}
-
-function launchArgsForLanguage(language: JourneyLanguage): string[] {
-  if (process.platform === "darwin") {
-    return ["-AppleLanguages", language === "zh-CN" ? "(zh-Hans)" : "(en)"];
-  }
-  return language === "zh-CN" ? ["--lang=zh-CN"] : ["--lang=en-US"];
-}
-
-function localeEnvForLanguage(language: JourneyLanguage): Record<string, string> {
-  if (language === "zh-CN") {
-    return { LANG: "zh_CN.UTF-8", LC_ALL: "zh_CN.UTF-8", LANGUAGE: "zh_CN" };
-  }
-  return { LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", LANGUAGE: "en_US" };
-}
-
-async function sizeWindow(
-  app: ElectronApplication,
-  window: Page,
-  width: number,
-  height: number,
-): Promise<{ width: number; height: number }> {
-  const workArea = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize);
-  const targetWidth = Math.min(width, workArea.width);
-  const targetHeight = Math.min(height, workArea.height);
-  await setWindowSize(app, window, targetWidth, targetHeight);
-  return { width: targetWidth, height: targetHeight };
-}
-
 async function waitForWebAnimations(window: Page): Promise<void> {
   await expect
     .poll(
@@ -251,22 +197,25 @@ async function dropFilesOnWindow(window: Page, paths: readonly string[]): Promis
     document.body.append(input);
   });
   await window.getByTestId("journey-drop-source").setInputFiles([...paths]);
-  await window.evaluate(() => {
-    const input = document.querySelector<HTMLInputElement>('[data-testid="journey-drop-source"]');
-    const target = document.querySelector('[data-testid="tab-groups"]');
-    if (!input?.files || !target) throw new Error("Missing drop source or tab-groups target.");
-    const transfer = new DataTransfer();
-    for (const file of Array.from(input.files)) transfer.items.add(file);
-    const box = target.getBoundingClientRect();
-    const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
-    for (const type of ["dragenter", "dragover"]) {
-      target.dispatchEvent(
-        new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer, ...at }),
-      );
-    }
-    (globalThis as { __journeyDrop?: DataTransfer }).__journeyDrop = transfer;
-  });
-  await expect(window.getByTestId("drop-overlay")).toBeVisible();
+  // The overlay goes at the first pointer move, or when another window comes to the front.
+  await expect(async () => {
+    await window.evaluate(() => {
+      const input = document.querySelector<HTMLInputElement>('[data-testid="journey-drop-source"]');
+      const target = document.querySelector('[data-testid="tab-groups"]');
+      if (!input?.files || !target) throw new Error("Missing drop source or tab-groups target.");
+      const transfer = new DataTransfer();
+      for (const file of Array.from(input.files)) transfer.items.add(file);
+      const box = target.getBoundingClientRect();
+      const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+      for (const type of ["dragenter", "dragover"]) {
+        target.dispatchEvent(
+          new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer, ...at }),
+        );
+      }
+      (globalThis as { __journeyDrop?: DataTransfer }).__journeyDrop = transfer;
+    });
+    await expect(window.getByTestId("drop-overlay")).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
   await window.evaluate(() => {
     const input = document.querySelector<HTMLInputElement>('[data-testid="journey-drop-source"]');
     const target = document.querySelector('[data-testid="tab-groups"]');
@@ -313,19 +262,6 @@ async function waitForDocumentsReady(window: Page, names: readonly string[]): Pr
     .toEqual(names.map(() => "ready"));
 }
 
-async function ensureLanguage(window: Page, language: JourneyLanguage): Promise<void> {
-  const current = await window.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    return (await bridge.getSettings()).language;
-  });
-  if (current !== language) {
-    await window.evaluate(async (chosen) => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.updateSettings({ user: { language: chosen } });
-    }, language);
-  }
-}
-
 async function runFullJourney(
   language: JourneyLanguage,
   width: number,
@@ -348,7 +284,10 @@ async function runFullJourney(
   const corpus: JourneyCorpus = await createJourneyCorpus(sources, language);
   const modeFile = join(bin, "mode");
   await writeFile(modeFile, "check");
-  const claudeEnv = await installStandInClaude(home, bin, modeFile, language);
+  const claudeEnv = await installStandInClaude(home, bin, join(__dirname, "firstHourClaude.mjs"), {
+    INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile,
+    INCARNAMIND_TEST_OWN_AI_LANG: language,
+  });
   const commonLaunchOptions = {
     speech: corpus.meetingWavPath,
     skipFirstRun: false,
@@ -1168,7 +1107,12 @@ for (const [language, width, height] of [
     await copyModelsIn(data);
     const modeFile = join(bin, "mode");
     await writeFile(modeFile, "check");
-    const claudeEnv = await installStandInClaude(home, bin, modeFile, language);
+    const claudeEnv = await installStandInClaude(
+      home,
+      bin,
+      join(__dirname, "firstHourClaude.mjs"),
+      { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile, INCARNAMIND_TEST_OWN_AI_LANG: language },
+    );
 
     const app = await launchPackaged(home, data, {
       skipFirstRun: false,
