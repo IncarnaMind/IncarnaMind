@@ -560,7 +560,7 @@ describe("short Citation handles (#4065)", () => {
                 verdict: "overstated",
                 cites: [legacyRange, shortNeap],
                 otherwise: [shortNeap],
-                explanation: `The range is given by ${legacyRange} and ${shortNeap} (${shortNeap}).`,
+                explanation: `The range is given by ${legacyRange}, ${shortNeap}.`,
               },
             ],
           },
@@ -570,7 +570,7 @@ describe("short Citation handles (#4065)", () => {
       const { blocks } = await connectToMind(core2, created.mindId);
       const reasons = markedSentences(blocks).at(-1)?.check.parts ?? [];
       expect(reasons.map(({ unsupported }) => unsupported?.reason)).toEqual([
-        "The range is given by “Tides”.",
+        "The range is given by (“Tides”).",
       ]);
 
       // save_as_word and propose_deck_changes accept both legacy and short handles.
