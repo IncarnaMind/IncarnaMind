@@ -85,11 +85,12 @@ export const drawnAlike = (text: string): string =>
   text.replace(EITHER, (char) => READ_AS.get(char) ?? char);
 
 /**
- * A text as it was read before: a Citation or highlight made then quotes 出又 where the page shows
- * 出口. Null for a text that isn't from such a PDF, whose other radicals show it (⽐ for 比).
+ * A text as it was read before: a Citation or highlight made then quotes 出又 or 出⼜ where the page
+ * shows 出口. Null for a text that isn't from such a PDF: its other radicals show it (⽐ for 比), or
+ * the quote's own.
  */
-export function asReadBefore(text: string): string | null {
-  if (!RADICAL.test(text)) return null;
+export function asReadBefore(text: string, quote: string): string | null {
+  if (!RADICAL.test(text) && !holdsRedrawn(quote)) return null;
   const before = drawnAlike(text);
   return before === text ? null : before;
 }

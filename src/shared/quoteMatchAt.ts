@@ -14,6 +14,7 @@ export type Units = readonly Readonly<MatchUnit>[];
 export type Inspect = (index: number) => void;
 
 const DIGIT = /^[0-9]$/;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
 /**
  * Whether the text's `unit` is the `wanted` character: a footnote's mark in the
@@ -23,6 +24,17 @@ const DIGIT = /^[0-9]$/;
 export const matches = (unit: string, wanted: string): boolean =>
   unit === wanted || (wanted === FOOTNOTE_MARK_CHAR && DIGIT.test(unit));
 
+/** Whether `first` is past the start of a paragraph's number: "5.2" is no quote of clause 15.2. */
+function cutsNumber(units: Units, first: number, inspect?: Inspect): boolean {
+  if (!units[first]?.listNumber || units[first]?.char === " ") return false;
+  for (let at = first - 1; ; at--) {
+    inspect?.(at);
+    const unit = units[at];
+    if (!unit?.listNumber) return false;
+    if (LETTER_OR_DIGIT.test(unit.char)) return true;
+  }
+}
+
 /**
  * The index of the last unit of a match of `needle` starting at `first`, or -1. `inspect` is told
  * each unit index read, and `units.length` when the units end first.
@@ -31,9 +43,12 @@ export const matches = (unit: string, wanted: string): boolean =>
  * where that fails, passed over with the spaces around it.
  */
 export function matchAt(units: Units, needle: string, first: number, inspect?: Inspect): number {
+  if (matches(units[first]?.char ?? "", needle[0] ?? "") && cutsNumber(units, first, inspect))
+    return -1;
   let at = first;
   let last = -1;
   let index = 0;
+  const passed = new Set<string>();
   const without: { at: number; index: number; last: number }[] = [];
   const mayPassNumber = () => {
     let from = at;
@@ -44,7 +59,10 @@ export function matchAt(units: Units, needle: string, first: number, inspect?: I
     if (units[from]?.char === " " && !units[from]?.listNumber) step();
     if (!units[from]?.listNumber || units[from - 1]?.listNumber) return;
     while (units[from]?.listNumber) step();
-    without.push({ at: from, index: needle[index] === " " ? index + 1 : index, last });
+    const next = needle[index] === " " ? index + 1 : index;
+    if (passed.has(`${from} ${next}`)) return;
+    passed.add(`${from} ${next}`);
+    without.push({ at: from, index: next, last });
   };
   while (index < needle.length) {
     inspect?.(at);

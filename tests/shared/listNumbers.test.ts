@@ -4,11 +4,19 @@
  * figures.
  */
 import { describe, expect, test } from "vitest";
+import { quoteAsIn } from "../../src/core/answers/quoteAsIn";
 import { shinglesOf } from "../../src/core/documents/textShingles";
 import { comparePlainTextVersions } from "../../src/core/versions/textCompare";
 import { readFigures } from "../../src/shared/figures";
 import { withListNumber, withoutListNumbers } from "../../src/shared/listNumbers";
-import { findQuote, findQuoteInPages, type TextPiece } from "../../src/shared/quoteMatch";
+import { quoteAsDrawn } from "../../src/shared/numberedQuotes";
+import {
+  findQuote,
+  findQuoteInPages,
+  matchAt,
+  matchUnits,
+  type TextPiece,
+} from "../../src/shared/quoteMatch";
 import { quoteInText } from "../../src/shared/quoteWindows";
 import { sectionMatches } from "../../src/shared/sectionNames";
 
@@ -28,7 +36,7 @@ const found = (text: string, quote: string) => {
   const ranges = findQuote(text, quote);
   return ranges?.map(({ start, end }) => text.slice(start, end)) ?? null;
 };
-const shown = (text: string) => text.replaceAll("\u2005", " ");
+const shown = (text: string) => text.replaceAll("\u205f", " ");
 
 describe("a quote of numbered clauses", () => {
   test.each([
@@ -62,7 +70,7 @@ describe("a quote of numbered clauses", () => {
     const words = found(ENGLISH, quote);
     expect(words).toHaveLength(1);
     expect(words?.[0]).toMatch(
-      /invoice within 30 days\.\n5\.2\u2005The Supplier may charge interest$/,
+      /invoice within 30 days\.\n5\.2\u205fThe Supplier may charge interest$/,
     );
   });
 
@@ -84,6 +92,9 @@ describe("a quote of numbered clauses", () => {
     [ENGLISH, "The Supplier may charge interest at 5.2% a year."],
     [CHINESE, "第六条 付款方式"],
     [CHINESE, "支付合同总价的60%。（三）余款于质保期满后支付。"],
+    [withListNumber("15.2", "Terms apply."), "5.2 Terms apply."],
+    [withListNumber("5.2", "Terms apply."), "2 Terms apply."],
+    [withListNumber("第十五条", "付款方式"), "五条 付款方式"],
   ])("with another number is not found: %#", (text, quote) => {
     expect(findQuote(text, quote)).toBeNull();
   });
@@ -95,9 +106,33 @@ describe("a quote of numbered clauses", () => {
     for (const number of ["", "5.2 "]) {
       const quote = `within 30 days. ${number}The Supplier may charge interest`;
       expect(findQuoteInPages(pages, quote)).not.toBeNull();
-      const [range] = quoteInText(long, quote, {}) ?? [];
-      expect(long.slice(range?.start, range?.end)).toContain("5.2\u2005The Supplier");
+      const ranges = quoteInText(long, quote, {});
+      expect(ranges?.map(({ start, end }) => long.slice(start, end)).join()).toContain(
+        "5.2\u205fThe Supplier",
+      );
     }
+  });
+
+  test("that leaves words out between them holds each number as a number", () => {
+    const quote = "5.1 The Customer shall pay each invoice … 5.2 The Supplier may charge interest";
+    const units = [{ page: 1, text: ENGLISH, kind: "section" as const, label: null }];
+    const stored = quoteAsIn(units, quote, {});
+    expect(shown(stored)).toBe(quote);
+    expect(readFigures(stored)).toEqual([]);
+    expect(quoteAsDrawn(units, stored)).toBe(
+      "The Customer shall pay each invoice … The Supplier may charge interest",
+    );
+  });
+
+  // protects=a quote that isn't there is told at once however many clauses repeat its words; fails_when=each number passed over doubles the search
+  test("that isn't there is refused without trying each way past the numbers again", () => {
+    const text = Array.from({ length: 60 }, () => withListNumber("1", "1")).join("\n");
+    let read = 0;
+    const units = matchUnits(text);
+    expect(
+      matchAt(units, `${Array(60).fill("1 1").join(" ")}X`.toLowerCase(), 0, () => read++),
+    ).toBe(-1);
+    expect(read).toBeLessThan(1_000_000);
   });
 });
 
@@ -126,7 +161,7 @@ describe("a file read with its numbers", () => {
     expect(comparePlainTextVersions(pagesOf(before), pagesOf(ENGLISH)).changes).toBe(0);
     const later = ENGLISH.replace("4%", "5%");
     expect(comparePlainTextVersions(pagesOf(before), pagesOf(later)).changes).toBe(1);
-    const renumbered = ENGLISH.replace("5.2\u2005", "5.3\u2005");
+    const renumbered = ENGLISH.replace("5.2\u205f", "5.3\u205f");
     expect(comparePlainTextVersions(pagesOf(ENGLISH), pagesOf(renumbered)).changes).toBe(0);
   });
 
@@ -179,9 +214,9 @@ describe("a file read with its numbers", () => {
   });
 
   test.each([
-    [["5.2\u2005Interest"], ["5.2 Interest", "Interest", "5.2"], ["5", "5.3", "5.3 Interest"]],
+    [["5.2\u205fInterest"], ["5.2 Interest", "Interest", "5.2"], ["5", "5.3", "5.3 Interest"]],
     [
-      ["第五条\u2005付款方式", "（一）\u2005首期款"],
+      ["第五条\u205f付款方式", "（一）\u205f首期款"],
       ["（一） 首期款", "首期款", "第五条 付款方式 › （一） 首期款", "付款方式 › 首期款"],
       ["付款方式", "（二） 首期款"],
     ],

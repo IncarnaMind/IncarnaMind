@@ -93,7 +93,7 @@ test.each(REPORTS)(
       list === 1 ? [["2.", "2.1"], clauses[1]] : [["第二条", "（一）"], clauses[1]];
     const lines = given.split("\n").filter((line) => words.some((each) => line.endsWith(each)));
     expect(
-      lines.map((line) => line.replace(/\[[^\]]+\]/u, "[]").replaceAll("\u2005", " ")),
+      lines.map((line) => line.replace(/\[[^\]]+\]/u, "[]").replaceAll("\u205f", " ")),
     ).toEqual(words.map((each, at) => `${numbers[at]} [] ${each}`));
     core.close();
   },
@@ -102,12 +102,12 @@ test.each(REPORTS)(
 
 test("a quote across two clauses holds its numbers only when it gives them", () => {
   const unit = (text: string) => [{ page: 1, text, kind: "section" as const, label: null }];
-  const now = unit("1.1\u2005Pay within 30 days.\n1.2\u2005Interest is 4% a year.");
-  const later = unit("2.1\u2005Pay within 30 days.\n2.2\u2005Interest is 4% a year.");
+  const now = unit("1.1\u205fPay within 30 days.\n1.2\u205fInterest is 4% a year.");
+  const later = unit("2.1\u205fPay within 30 days.\n2.2\u205fInterest is 4% a year.");
   const words = quoteAsIn(now, "Pay within 30 days. Interest is 4%", {});
   expect(words).toBe("Pay within 30 days. Interest is 4%");
   expect(quoteInUnits(later, words)).not.toBeNull();
   const numbered = quoteAsIn(now, "Pay within 30 days. 1.2 Interest is 4%", {});
-  expect(numbered).toBe("Pay within 30 days.\n1.2\u2005Interest is 4%");
+  expect(numbered).toBe("Pay within 30 days.\n1.2\u205fInterest is 4%");
   expect(quoteInUnits(later, numbered)).toBeNull();
 });

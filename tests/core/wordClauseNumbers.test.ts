@@ -45,7 +45,7 @@ function withoutNumbers(dataDir: string): void {
       );
       db.run("UPDATE document_pages SET text = ?, label = ?, anchors = ? WHERE id = ?", [
         withoutListNumbers(text),
-        label.replace(/"[^"]*\u2005/gu, '"'),
+        label.replace(/"[^"]*\u205f/gu, '"'),
         JSON.stringify(moved),
         id,
       ]);
@@ -66,7 +66,7 @@ const pagesOf = (dataDir: string, id: string) =>
     dataDir,
     "SELECT text FROM document_pages WHERE document_id = ? AND deleted_at IS NULL ORDER BY page",
     [id],
-  ).map((row) => row.text.replaceAll("\u2005", " "));
+  ).map((row) => row.text.replaceAll("\u205f", " "));
 
 async function read(body: readonly string[]) {
   const dataDir = await createTempDataFolder();
@@ -172,7 +172,7 @@ const CASES: Case[] = [
     across: ["each invoice within 30 days.", "The Supplier may charge interest"],
     quoteBefore: "The Supplier may charge interest at 4% a year.",
     quoteWithNumber: "1.2 The Supplier may charge interest at 4% a year.",
-    numberedWords: "1.2\u2005The Supplier may charge interest at 4% a year.",
+    numberedWords: "1.2\u205fThe Supplier may charge interest at 4% a year.",
     wrongNumber: "1.3 The Supplier may charge interest at 4% a year.",
     claim: "Late invoices bear interest at 4% a year.",
     plan: {
@@ -194,7 +194,7 @@ const CASES: Case[] = [
     across: ["支付合同总价的60%。", "逾期付款的"],
     quoteBefore: "逾期付款的，按年利率4%计收利息。",
     quoteWithNumber: "（二）逾期付款的，按年利率4%计收利息。",
-    numberedWords: "（二）\u2005逾期付款的，按年利率4%计收利息。",
+    numberedWords: "（二）\u205f逾期付款的，按年利率4%计收利息。",
     wrongNumber: "（三）逾期付款的，按年利率4%计收利息。",
     claim: "逾期付款按年利率4%计收利息。",
     plan: {
@@ -269,8 +269,8 @@ describe.each(CASES)("a Library read before the numbers were ($language)", (each
     await waitForProcessing(core, [contract.id, report.id]);
     const pages = pagesOf(dataDir, contract.id);
     expect(pages).toHaveLength(oldPages.length);
-    expect(pages[0]).toContain(each.numberedWords.replace("\u2005", " "));
-    expect(oldPages[0]).not.toContain(each.numberedWords.replace("\u2005", " "));
+    expect(pages[0]).toContain(each.numberedWords.replace("\u205f", " "));
+    expect(oldPages[0]).not.toContain(each.numberedWords.replace("\u205f", " "));
 
     expect(await core.listAnnotations(contract.id)).toEqual(
       expect.arrayContaining([

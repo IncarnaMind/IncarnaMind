@@ -446,7 +446,7 @@ export function quoteInUnits(
   const { text } = joinUnits(units);
   const matching = { ...options, numbers: numbersIn(units) };
   const found = quoteInText(text, quote, matching);
-  const before = found ? null : asReadBefore(text);
+  const before = found ? null : asReadBefore(text, quote);
   return before === null ? found : quoteInText(before, quote, matching);
 }
 

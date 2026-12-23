@@ -31,13 +31,17 @@ export function placedRange(
   const matches = occurrences.length > 0 ? occurrences : (findQuote(text, quote) ?? []);
   if (matches.length <= 1) return matches[0] ?? null;
   const parts = anchor?.parts ?? [];
-  const before = drawnAlike(parts[0]?.before ?? "");
-  const after = drawnAlike(parts.at(-1)?.after ?? "");
-  const around = drawnAlike(text);
-  const fits = (range: TextRange) =>
-    (before === "" || around.slice(0, range.start).endsWith(before)) &&
-    (after === "" || around.slice(range.end).startsWith(after));
-  return matches.find(fits) ?? matches[0] ?? null;
+  const fitting = (read: (text: string) => string) => {
+    const before = read(parts[0]?.before ?? "");
+    const after = read(parts.at(-1)?.after ?? "");
+    const around = read(text);
+    return matches.find(
+      ({ start, end }) =>
+        (before === "" || around.slice(0, start).endsWith(before)) &&
+        (after === "" || around.slice(end).startsWith(after)),
+    );
+  };
+  return fitting((each) => each) ?? fitting(drawnAlike) ?? matches[0] ?? null;
 }
 
 /** Where each highlight's quote is in `text`, in order; one whose words aren't there is left out. */

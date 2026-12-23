@@ -5,13 +5,14 @@
  * out, and it is never a figure.
  */
 
-/** A quarter of an em: about the gap Word leaves, read as a space, and not one that files hold here. */
-export const LIST_NUMBER_END = "\u2005";
+/** The space between the parts of a formula, about the gap Word leaves: read as a space, and one that no text sets after a number. */
+export const LIST_NUMBER_END = "\u205f";
 
 const LONGEST = 30;
-const WRITTEN = `[^\\n\\r\\t,%$€£¥${LIST_NUMBER_END}]{1,${LONGEST}}`;
+const WRITTEN = `[^\\n\\r\\t…,%$€£¥${LIST_NUMBER_END}]{1,${LONGEST}}`;
 const NUMBER = new RegExp(`^${WRITTEN}$`, "u");
-const AT_LINE_START = new RegExp(`(?<=^|[\\n\\r])${WRITTEN}${LIST_NUMBER_END}`, "gu");
+/** At a line's start, or where a quote goes on after what it leaves out. */
+const AT_START = new RegExp(`(?<=^|[\\n\\r]|… )${WRITTEN}${LIST_NUMBER_END}`, "gu");
 
 /** A paragraph as it is read with its number; the paragraph alone when the number isn't one to be told again. */
 export const withListNumber = (number: string, paragraph: string): string =>
@@ -20,7 +21,7 @@ export const withListNumber = (number: string, paragraph: string): string =>
 /** Where `text` holds a paragraph's number, with the space after it. */
 export const listNumberSpans = (text: string): { start: number; end: number }[] =>
   text.includes(LIST_NUMBER_END)
-    ? [...text.matchAll(AT_LINE_START)].map(({ index, 0: number }) => ({
+    ? [...text.matchAll(AT_START)].map(({ index, 0: number }) => ({
         start: index,
         end: index + number.length,
       }))
@@ -29,4 +30,4 @@ export const listNumberSpans = (text: string): { start: number; end: number }[] 
 export const holdsListNumber = (text: string): boolean => listNumberSpans(text).length > 0;
 
 export const withoutListNumbers = (text: string): string =>
-  text.includes(LIST_NUMBER_END) ? text.replace(AT_LINE_START, "") : text;
+  text.includes(LIST_NUMBER_END) ? text.replace(AT_START, "") : text;

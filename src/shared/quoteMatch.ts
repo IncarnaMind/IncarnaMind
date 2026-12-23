@@ -538,7 +538,7 @@ export function findQuote(
 }
 
 function findAsReadBefore(text: string, quote: string, options: MatchOptions): TextRange[] | null {
-  const before = asReadBefore(text);
+  const before = asReadBefore(text, quote);
   return before === null ? null : findQuote(before, quote, options);
 }
 
@@ -573,8 +573,9 @@ export function findQuoteOccurrences(text: string, quote: string): TextRange[] {
     found.push({ start: first.start, end: last.end });
     from = match.last + 1;
   }
-  const before = found.length > 0 ? null : asReadBefore(text);
-  return before === null ? found : findQuoteOccurrences(before, quote);
+  const before = asReadBefore(text, quote);
+  const then = before === null ? [] : findQuoteOccurrences(before, quote);
+  return then.length > found.length ? then : found;
 }
 
 /**

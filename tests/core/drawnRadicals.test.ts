@@ -5,7 +5,9 @@
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
+import type { Annotation } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
+import { placedRange } from "../../src/renderer/src/viewer/annotationMarks";
 import { findQuote, findQuoteInPieces, findQuoteOccurrences } from "../../src/shared/quoteMatch";
 import { chinesePdf } from "../helpers/chromiumPdf";
 import { checkedResult } from "../helpers/citations";
@@ -84,5 +86,20 @@ test("a quote from before is marked where it is in the page's text, and 又 stay
     { piece: 0, start, end: start + 4 },
   ]);
   expect(findQuoteOccurrences("港口出口货值", "出又货值")).toEqual([]);
+  expect(findQuoteOccurrences("港口出口货值", "出⼜货值")).toEqual([{ start: 2, end: 6 }]);
   expect(findQuote("又创新高", "口创新高")).toBeNull();
+});
+
+test("a highlight is drawn where the words around it are, and one from before where they were", () => {
+  const text = "对外又增，出口又增；⽐上年出又又增，进口又增。";
+  const at = (quote: string, before: string, after: string) => {
+    const place = placedRange(text, {
+      quote,
+      anchor: { parts: [{ unit: 1, text: quote, before, after }] } as Annotation["anchor"],
+    });
+    return place && text.slice(0, place.start);
+  };
+  expect(at("又增", "出口", "；")).toBe("对外又增，出口");
+  expect(at("又增", "出又", "，")).toBe("对外又增，出口又增；⽐上年出又");
+  expect(at("又又增", "进", "。")).toBe("对外又增，出口又增；⽐上年出又又增，进");
 });
