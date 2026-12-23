@@ -47,16 +47,28 @@ export function apiHandedFiles(
 
   return {
     askAgent: async (input) => {
-      const { mindId } = input;
-      const documentId = mindId === null ? null : handedFiles.ofMind(mindId)?.file.documentId;
-      if (documentId) {
-        const shown = documents.get(documentId).contentHash;
-        await handedOnDisk.readAgain(documentId);
-        // The lines asked about are of the version before: the User looks at the new one first.
-        if (input.ask.kind === "fix" && documents.get(documentId).contentHash !== shown) {
+      const { mindId, ask } = input;
+      const checked = mindId === null ? null : handedFiles.ofMind(mindId)?.file.documentId;
+      const about = new Set([
+        ...(checked ? [checked] : []),
+        ...("documentId" in ask && ask.documentId ? [ask.documentId] : []),
+        ...(input.onScreen ?? []),
+        ...(input.scope?.documentIds ?? []),
+      ]);
+      /** What the ask points into: its lines or its slide are of the version in view. */
+      const pointsInto =
+        ask.kind === "deck-edit" ? ask.documentId : ask.kind === "fix" ? checked : null;
+      const hashOf = (documentId: string) => documents.getMany([documentId]).at(0)?.contentHash;
+      const readFirst = async (documentId: string) => {
+        const shown = hashOf(documentId);
+        const onDisk = await handedOnDisk.readAgain(documentId);
+        const now = hashOf(documentId);
+        // An edit made here may be saved meanwhile: only the file's own change is news to the User.
+        if (documentId === pointsInto && now !== shown && now === onDisk) {
           throw new InvalidInputError({ key: "error.handedFile.changed" });
         }
-      }
+      };
+      await Promise.all([...about].map(readFirst));
       return agentAsk.ask(input);
     },
     readHandedFile: async (documentId) => {

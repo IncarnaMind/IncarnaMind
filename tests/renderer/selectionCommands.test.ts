@@ -322,6 +322,10 @@ test("an AI's own file is opened, shown and saved as a copy, by where it stands"
   const { useAppStore } = await import("../../src/renderer/src/store");
   const { useHandedOnDisk } = await import("../../src/renderer/src/handedOnDisk");
   const { useVersionView } = await import("../../src/renderer/src/components/versions/useVersions");
+  const { versionShownOf } = await import("../../src/renderer/src/commands/targets");
+  const { beginWrite, useHandVersions } = await import(
+    "../../src/renderer/src/viewer/slides/handVersions"
+  );
   const before = useAppStore.getState();
   const one = selectionOf([doc("a")], "viewer");
   const FILE_ROWS = ["document.openExternally", "document.showInFolder", "document.saveCopy"];
@@ -384,11 +388,38 @@ test("an AI's own file is opened, shown and saved as a copy, by where it stands"
     );
     expect(rows({ ...one, tabId: "tab-1" })).toEqual(["document.saveCopy"]);
     expect(rows()).toEqual(FILE_ROWS);
+    // Opened from a Citation of another version, unless this window's own edits took it on from there.
+    useVersionView.getState().close("tab-1");
+    useAppStore.setState({
+      layout: {
+        focusedGroupId: "group",
+        groups: [
+          {
+            id: "group",
+            activeTabId: "tab-1",
+            tabs: [
+              {
+                id: "tab-1",
+                item: { kind: "document", documentId: "a" },
+                place: { citation: { check: "found", contentHash: "cited" } },
+              },
+            ],
+          },
+        ],
+      } as never,
+    });
+    const inTab = { ...one, tabId: "tab-1" };
+    expect(versionShownOf(inTab, { id: "a", contentHash: "now" })).toEqual({
+      contentHash: "cited",
+    });
+    beginWrite("a", "cited")("now");
+    expect(versionShownOf(inTab, { id: "a", contentHash: "now" })).toBeNull();
     // A file of the User's own keeps the two it has, wherever it came from.
     show({ keptByApp: false, linkedFolderId: "linked" });
     expect(rows()).toEqual(FILE_ROWS.slice(0, 2));
   } finally {
     useVersionView.getState().close("tab-1");
+    useHandVersions.setState({ byDocument: {} });
     useHandedOnDisk.setState({ byDocument: {} });
     useAppStore.setState(before);
   }
