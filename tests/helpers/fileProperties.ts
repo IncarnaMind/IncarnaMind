@@ -5,12 +5,12 @@ const DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const PACKAGE = "http://schemas.openxmlformats.org/package/2006";
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006";
 
-/** What Office saves about a file beside its pages: its title, its headings and a picture of page one. */
-export function fileProperties(title: string, titles: readonly string[]) {
+/** What Office saves about a file beside its pages: its title, its headings and a picture of page one; `written`, its subject, keywords and comments. */
+export function fileProperties(title: string, titles: readonly string[], written = "") {
   const parts: ZipInput[] = [
     {
       name: "docProps/core.xml",
-      data: `${DECLARATION}<cp:coreProperties xmlns:cp="${PACKAGE}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${escapeXml(title)}</dc:title><dc:creator>Dana Kim</dc:creator></cp:coreProperties>`,
+      data: `${DECLARATION}<cp:coreProperties xmlns:cp="${PACKAGE}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${escapeXml(title)}</dc:title><dc:creator>Dana Kim</dc:creator>${written && `<dc:subject>${escapeXml(written)}</dc:subject><cp:keywords>${escapeXml(written)}</cp:keywords><dc:description>${escapeXml(written)}</dc:description>`}</cp:coreProperties>`,
     },
     {
       name: "docProps/app.xml",

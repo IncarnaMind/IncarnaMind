@@ -597,9 +597,6 @@ function inSentence(
   return found.sort((a, b) => a.reading.start - b.reading.start);
 }
 
-/** How much of a run's code the claim judge reads as its rule: a long run's first lines hold its inputs. */
-const JUDGED_CODE = 3000;
-
 function topBlockOf(node: Y.XmlElement): Y.XmlElement {
   let block: Y.XmlElement = node;
   while (block.parent instanceof Y.XmlElement) block = block.parent;
@@ -1027,7 +1024,6 @@ function recordOf(node: Y.XmlElement): CheckFigure["analysisRecord"] {
         ...(value.of ? [value.of.input, ...value.of.columns] : []),
         ...(value.unit ? [value.unit] : []),
       ],
-      code: run.code.slice(0, JUDGED_CODE),
       unit: value.unit ?? null,
       ...headingAbove(topBlockOf(node)),
     };

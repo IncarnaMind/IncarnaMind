@@ -6,6 +6,8 @@ import { buildAgentShim } from "../helpers/agents";
 import { checkedFilesCore } from "../helpers/checkedFiles";
 import { writeSourceFile } from "../helpers/documents";
 import { textOf, unzip } from "../helpers/docx";
+import { connectToMind } from "../helpers/mindClient";
+import { editMind, note, writeMind } from "../helpers/minds";
 import { paragraph, wordFile } from "../helpers/word";
 
 beforeAll(buildAgentShim, 60_000);
@@ -62,7 +64,8 @@ describe.each(["en", "zh-CN"] as const)("a colleague's file sent back, %s", (lan
     expect(comments).toContain(SOURCE);
     expect(comments).toContain(words.notFound);
     expect(comments).not.toContain("Coast");
-    expect(exported.sentenceChecks).toMatchObject({ comments: 2, tells: { names: [SOURCE] } });
+    expect(exported.sentenceChecks.comments).toBe(2);
+    expect(exported.commentsTell).toEqual({ names: [SOURCE] });
     expect(exported.markAiText).toBeNull();
     const list = await core.fileCorrections(targetId);
     expect(list.text).toContain(words.notFound);
@@ -84,7 +87,7 @@ describe.each(["en", "zh-CN"] as const)("a colleague's file sent back, %s", (lan
     if (again.status !== "saved") throw new Error(again.status);
     expect(again.file.path).toBe(path);
     expect(again.sentenceChecks).toMatchObject({ comments: 2, commented: true });
-    expect(again.sentenceChecks.tells).toBeUndefined();
+    expect(again.commentsTell).toBeUndefined();
     const comments = commentsIn(readFileSync(path));
     const list = await core.fileCorrections(targetId, true);
     expect(list.tells).toBeUndefined();
@@ -110,16 +113,62 @@ describe.each(["en", "zh-CN"] as const)("a colleague's file sent back, %s", (lan
       keepInside: true,
     });
     await core.assignDocumentGroup(source.id, folder.id);
-    const { data, sentenceChecks } = await core.exportMind(targetId, OPTIONS);
+    const { data, commentsTell } = await core.exportMind(targetId, OPTIONS);
     expect(commentsIn(data)).not.toContain(SOURCE);
-    expect(sentenceChecks.tells).toBeUndefined();
+    expect(commentsTell).toBeUndefined();
     expect((await core.fileCorrections(targetId)).tells).toBeUndefined();
   });
 });
 
-// protects=a Note is never thought to be sent without names when its Citations still give them; fails_when=the option is taken for a Note
-test("only a checked file is written without quotes and names", async () => {
-  const { core } = await checkedFilesCore(WORDS.en.facts, () => "supported");
-  const note = await core.createMind({ title: "Tides" });
-  await expect(core.exportMind(note.id, { ...OPTIONS, withoutSources: true })).rejects.toThrow();
+// protects=the User's own Note goes out without quotes and names as a checked file does, and is never thought to while its Citations still give them (#5062); fails_when=a comment still names a Document, or a Note with a Citation takes the option
+test("a Note is written without quotes and names, unless it has Citations", async () => {
+  const words = WORDS.en;
+  const { core, coast, press } = await checkedFilesCore(words.facts, () => ({
+    verdict: "contradicted",
+    change: words.change,
+  }));
+  const { id } = await core.createMind({ title: "Memo" });
+  const client = await connectToMind(core, id);
+  writeMind(client, [note(words.wrong)]);
+  await core.moveToFolder({ mindIds: [id], documentIds: [], folderId: coast.id });
+  await client.settled();
+  await press({ kind: "note", mindId: id });
+  const exported = async (withoutSources: boolean) =>
+    core.exportMind(id, { ...OPTIONS, withoutSources });
+  const named = await exported(false);
+  expect(commentsIn(named.data)).toContain(SOURCE);
+  expect(named.commentsTell).toEqual({ names: [SOURCE] });
+  const bare = await exported(true);
+  expect(commentsIn(bare.data)).toContain(words.write);
+  expect(commentsIn(bare.data)).not.toContain(SOURCE);
+  expect(bare.commentsTell).toBeUndefined();
+
+  const [source] = await core.listDocuments();
+  if (!source) throw new Error("The source is gone.");
+  editMind(client, (blocks) => [
+    ...blocks,
+    {
+      type: "paragraph",
+      content: [
+        { type: "text", text: "The harbour has 42 moorings." },
+        {
+          type: "citation",
+          attrs: {
+            passageId: "p",
+            documentId: source.id,
+            documentName: source.name,
+            contentHash: source.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            quote: "The harbour has 42 moorings.",
+            check: "found",
+            checkReason: null,
+          },
+        },
+      ],
+    },
+  ]);
+  await client.settled();
+  await expect(exported(true)).rejects.toThrow("Citations");
+  core.close();
 });

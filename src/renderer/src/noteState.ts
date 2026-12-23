@@ -268,7 +268,7 @@ export type NoteReading = ReturnType<typeof readNoteState>;
 export const differsOf = (verification: Verification | null): number =>
   (verification?.workbook?.differs.length ?? 0) + (verification?.workbook?.leftOut?.length ?? 0);
 
-/** The state's words, part by part: "Checked 14:25", "3 files couldn't be read" (#740, D261). */
+/** The state's words, part by part: "Checked 14:25", "3 files couldn't be read" (#740). */
 export function noteStateParts(
   state: NoteState,
   t: Translate,
@@ -365,7 +365,7 @@ export function noteStateParts(
 }
 
 /**
- * The Export menu's line for a Note (D266), never a block on the export: nothing for a Note that
+ * The Export menu's line for a Note, never a block on the export: nothing for a Note that
  * reads Checked, caveats or not; the state's words with Show where the card has rows to open;
  * the sentences still to check, or "Not checked since your last edit", with Check first
  * (#3212). `action` says what its press does.

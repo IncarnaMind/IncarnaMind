@@ -74,7 +74,7 @@ export const messages = {
   "editor.hint.empty": "Start writing, or {ask}",
   "editor.hint.empty.ask": "press {shortcut} to ask your AI…",
   "editor.hint.empty.plain": "Start writing…",
-  "editor.hint.first": "A note: write here and ask your Documents, every quote checked. {ask}",
+  "editor.hint.first": "A note: write here, ask your Documents, and check it against them. {ask}",
   "editor.hint.first.ask": "Press {shortcut} to ask.",
   "editor.link.edit": "Edit",
   "editor.link.hint": "Enter to add · Esc to cancel",

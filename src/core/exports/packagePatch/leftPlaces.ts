@@ -47,14 +47,22 @@ export function drawnPlaces(root: XmlElement, kind: PlaceText["kind"]): PlaceTex
   return places;
 }
 
-/** The title in the file's properties. */
-export async function titlePlaces(writer: PackageWriter): Promise<PlaceText[]> {
+const PROPERTY_KINDS: Readonly<Record<string, PlaceText["kind"]>> = {
+  title: "title",
+  subject: "subject",
+  keywords: "keywords",
+  description: "comments",
+};
+
+/** What the author wrote in the file's properties. */
+export async function propertyPlaces(writer: PackageWriter): Promise<PlaceText[]> {
   const properties = (await writer.relationshipsOf("")).existing.find(
     (each) => !each.external && each.type.endsWith(CORE_PROPERTIES),
   );
   const core = properties && (await writer.part(properties.target).catch(() => null));
   if (!core) return [];
-  return elements(core.root).flatMap((each) =>
-    local(each.name) === "title" ? [{ kind: "title" as const, text: textOf(each) }] : [],
-  );
+  return elements(core.root).flatMap((each) => {
+    const kind = PROPERTY_KINDS[local(each.name)];
+    return kind ? [{ kind, text: textOf(each) }] : [];
+  });
 }

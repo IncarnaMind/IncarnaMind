@@ -35,7 +35,7 @@ export const messages = {
   "agents.programs.consent.kimi":
     "Note requests run Kimi Code in the note’s conversation; ask for a check there. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to Kimi Code’s AI model.",
   "agents.programs.consent.opencode":
-    "Note requests run OpenCode in the note’s conversation. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to OpenCode’s AI model; with no model set up in OpenCode, they go to OpenCode’s own servers (opencode.ai).",
+    "Checks and note requests run OpenCode in the background. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to OpenCode’s AI model; with no model set up in OpenCode, they go to OpenCode’s own servers (opencode.ai).",
   "agents.programs.consent.qwen":
     "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to Qwen Code’s AI model.",
   "agents.programs.external.configured": "Set up",

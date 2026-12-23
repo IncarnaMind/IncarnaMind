@@ -10,22 +10,19 @@ import { EditorContent } from "@tiptap/react";
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Document } from "../../../core/api";
-import { ClaimMark } from "../editor/ClaimCheckCard";
 import { useCardPlace } from "../editor/checkPlace";
-import { markOf, markShown, type ShownClaim, shownClaims } from "../editor/claimChecks";
-import { FileCardContext } from "../editor/fileCardContext";
+import { markShown, type ShownClaim, shownClaims } from "../editor/claimChecks";
 import { layoutFileMarks, MARK_HEIGHT } from "../editor/marginMarks";
-import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { checkedRowCells } from "../editor/rowResults";
 import { type FileCheckMark, useFileCheck } from "../fileCheck";
+import { fileItem } from "../itemOutcomes";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
 import { markChecksInDom, type SentenceStand, unmarkChecksInDom } from "./checkMarksInDom";
+import { FileCheckCards, MARK_ROOM, type PlacedMark, PlacedMarks } from "./FileCheckCards";
 import { placeShown, useAskedPlaces, useFileCard } from "./fileClaims";
 import { columnLeft, type RunBox } from "./pageColumn";
 import { useVersionContentHash } from "./useDocumentFile";
 
-/** How far left of its line a mark stands, and how far apart two on one line stand. */
-const MARK_ROOM = 22;
 /**
  * What a mark stands left of: the sentence's paragraph, or a PDF's page, whose runs are loose; in a
  * page's second column, that column.
@@ -59,13 +56,6 @@ function missingOf(
       .filter((mark) => !first.has(mark.checkId) && drawn(mark.page))
       .map((mark) => mark.checkId),
   );
-}
-
-interface PlacedMark {
-  claim: ShownClaim;
-  shown: boolean;
-  top: number;
-  left: number;
 }
 
 /** Where a claim's sentence stands in the document the check read. */
@@ -158,14 +148,9 @@ export function FileCheckMarks({
   const documentId = document.id;
   const versionHash = useVersionContentHash();
   const activeHash = contentHash === undefined ? versionHash : contentHash;
-  const item = {
-    kind: "file" as const,
-    documentId,
-    ...(activeHash !== null && { contentHash: activeHash }),
-  };
   const file = useFileCheck(documentId, activeHash);
   const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(file, {
-    item,
+    item: fileItem(documentId, activeHash),
     folderId: useDocumentFolder(documentId),
   });
   const pages = file?.verification?.pages;
@@ -239,34 +224,17 @@ export function FileCheckMarks({
   if (!doc || !targetId) return null;
   const box = layer.current;
   return (
-    <FileCardContext.Provider value={card}>
-      <InReplyContext.Provider value={true}>
-        <MindIdContext.Provider value={targetId}>
-          <div hidden>
-            <EditorContent editor={editor} />
-          </div>
-          {box &&
-            createPortal(
-              <div data-testid="file-check-marks" className="file-check-marks">
-                {marks.map((mark) => (
-                  <ClaimMark
-                    key={`${mark.claim.check.id}:${markOf(mark.claim)}`}
-                    claim={mark.claim}
-                    editor={editor}
-                    mindId={targetId}
-                    doc={doc}
-                    inline
-                    shown={mark.shown}
-                    reveal={false}
-                    onRevealed={() => undefined}
-                    style={{ top: mark.top, left: mark.left }}
-                  />
-                ))}
-              </div>,
-              box,
-            )}
-        </MindIdContext.Provider>
-      </InReplyContext.Provider>
-    </FileCardContext.Provider>
+    <FileCheckCards card={card} targetId={targetId}>
+      <div hidden>
+        <EditorContent editor={editor} />
+      </div>
+      {box &&
+        createPortal(
+          <div data-testid="file-check-marks" className="file-check-marks">
+            <PlacedMarks marks={marks} editor={editor} mindId={targetId} doc={doc} />
+          </div>,
+          box,
+        )}
+    </FileCheckCards>
   );
 }

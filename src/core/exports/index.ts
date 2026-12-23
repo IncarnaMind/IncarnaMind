@@ -305,8 +305,6 @@ export function createExports(deps: ExportsDependencies) {
     const parsed = parseExportOptions(input);
     const { format, includeQuestions, cleanCopy } = parsed;
     const mind = deps.mind(mindId);
-    if (parsed.withoutSources && !isFileCheckTarget(mind.id))
-      throw new InvalidInputError({ key: "error.export.withoutSources" });
     const language = deps.language();
     const { style, textLanguage, chineseFonts } = deps.citationStyle(mind.id);
     const documents = deps.liveDocuments();
@@ -531,6 +529,9 @@ export function createExports(deps: ExportsDependencies) {
       format === "source-pack"
         ? numberCitations(blocks, style.form, attributesOf).map((each) => each.footnote)
         : footnotesIn(blocks);
+    // Its Citations would still quote and name them.
+    if (parsed.withoutSources && !isFileCheckTarget(mind.id) && footnotes.length > 0)
+      throw new InvalidInputError({ key: "error.export.withoutSources" });
     const fileStem = safeFileName(name || translate(language, "mind.untitled"), "Note");
     const listedPlace: CitationPlace | null =
       (format === "docx" || format === "pdf") && style.form === "numbered" && footnotes.length > 0
@@ -1193,15 +1194,14 @@ function reviewOf(
   takenOut = prepared.earlierCheckComments.length,
 ): Pick<MindExport, "sentenceChecks" | "commentsTell" | "trackedChanges" | "earlierCheckComments"> {
   const asComments = prepared.format === "docx" && prepared.options.commentFailedChecks;
-  const { tells } = asComments ? sourcesTold(commented, prepared.language) : {};
+  const commentsTell = asComments ? sourcesTold(commented, prepared.language) : null;
   return {
     sentenceChecks: {
       ...checksCounted(asComments ? commented : prepared.failedSentences),
       commented: asComments,
       comments: asComments ? comments : 0,
-      ...(tells && isFileCheckTarget(prepared.mindId) && { tells }),
     },
-    ...(tells && { commentsTell: tells }),
+    ...(commentsTell && { commentsTell }),
     trackedChanges: prepared.trackedChanges,
     ...(prepared.format === "docx" && takenOut > 0 && { earlierCheckComments: takenOut }),
   };

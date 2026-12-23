@@ -3,7 +3,7 @@
  * renames update the store immediately, coordinate with Undo/Redo, and roll back with an
  * in-place problem line when the core refuses.
  */
-import type { Document, LibraryGroupInput } from "../../core/api";
+import type { Document } from "../../core/api";
 import { displayName } from "../../shared/documentNames";
 import { mindName } from "../../shared/naming";
 import { core } from "./core";
@@ -14,8 +14,8 @@ import {
   mutationProblem,
   reapplyPendingOverlays,
   startOf,
-  withOverlay,
 } from "./mutate";
+import { changeStep } from "./mutationSteps";
 import type { AppState } from "./store";
 import { type Undoable, useUndo } from "./undo";
 
@@ -67,72 +67,42 @@ export async function optimisticRenameDocument(
   const control = createMutationControl();
   const before = startOf(`document.name:${id}`, shown, control);
 
-  const applyToCore = async (target: string, from: string) => {
-    host.flushDocumentUpdates();
-    const overlay = () => setDocName(host, id, target);
-    overlay();
-    try {
-      const document = await withOverlay(overlay, () => core.renameDocument(id, target));
-      host.flushDocumentUpdates();
-      host.set((state) => ({ documents: upsertDoc(state.documents, document) }));
-      reapplyPendingOverlays();
-    } catch (error) {
-      setDocName(host, id, from);
-      reapplyPendingOverlays();
-      throw error;
-    }
-  };
-
   let after = trimmed;
-  const step: Undoable = {
+  const showAfter = () => {
+    host.flushDocumentUpdates();
+    setDocName(host, id, after);
+  };
+  const showBefore = () => setDocName(host, id, before());
+  const landed = (document: Document) => {
+    host.flushDocumentUpdates();
+    host.set((state) => ({ documents: upsertDoc(state.documents, document) }));
+    reapplyPendingOverlays();
+  };
+  const step = changeStep(control, {
     said: (t) => t("object.renamed", { name: displayName({ name: after }) }),
     name: (t) => t("undo.name.rename"),
-    undo: async () => {
-      control.undone = true;
-      control.stopOverlay();
-      const overlay = () => setDocName(host, id, before());
-      overlay();
-      await withOverlay(overlay, async () => {
-        if (!(await control.settled)) {
-          useUndo.getState().withdraw(step);
-          return;
-        }
-        try {
-          const document = await core.renameDocument(id, before());
-          host.flushDocumentUpdates();
-          host.set((state) => ({ documents: upsertDoc(state.documents, document) }));
-        } catch (error) {
-          setDocName(host, id, after);
-          throw error;
-        }
-      });
-      reapplyPendingOverlays();
-    },
-    redo: () => applyToCore(after, before()),
-  };
-  control.onRefused = () => useUndo.getState().withdraw(step);
+    showBefore,
+    showAfter,
+    sendBefore: async () => landed(await core.renameDocument(id, before())),
+    sendAfter: async () => landed(await core.renameDocument(id, after)),
+  });
 
   const result = await mutate({
     place,
     control,
     apply: () => {
-      host.flushDocumentUpdates();
-      setDocName(host, id, trimmed);
+      showAfter();
       useUndo.getState().push(step);
     },
-    overlay: () => setDocName(host, id, trimmed),
-    revert: () => setDocName(host, id, before()),
+    overlay: showAfter,
+    revert: showBefore,
     call: () => core.renameDocument(id, name),
     problem: (error) =>
       mutationProblem(place, error, () => optimisticRenameDocument(host, id, name)),
   });
   if (result.ok) {
     after = result.value.name;
-    if (!control.undone) {
-      host.flushDocumentUpdates();
-      host.set((state) => ({ documents: upsertDoc(state.documents, result.value) }));
-      reapplyPendingOverlays();
-    }
+    if (!control.undone) landed(result.value);
   }
 }
 
@@ -151,54 +121,29 @@ export async function optimisticRenameMind(
   const before = startOf(`mind.title:${id}`, existing.title, control);
   let after = trimmed;
 
-  const step: Undoable = {
+  const showBefore = () => setMindTitle(host, id, before());
+  const showAfter = () => setMindTitle(host, id, after);
+  const step = changeStep(control, {
     said: (t) =>
       t("object.renamed", {
         name: mindName({ ...existing, title: after }) || t("mind.untitled"),
       }),
     name: (t) => t("undo.name.rename"),
-    undo: async () => {
-      control.undone = true;
-      control.stopOverlay();
-      const overlay = () => setMindTitle(host, id, before());
-      overlay();
-      await withOverlay(overlay, async () => {
-        if (!(await control.settled)) {
-          useUndo.getState().withdraw(step);
-          return;
-        }
-        try {
-          await core.renameMind(id, before());
-        } catch (error) {
-          setMindTitle(host, id, after);
-          throw error;
-        }
-      });
-      reapplyPendingOverlays();
-    },
-    redo: async () => {
-      const overlay = () => setMindTitle(host, id, after);
-      overlay();
-      try {
-        await withOverlay(overlay, () => core.renameMind(id, after));
-      } catch (error) {
-        setMindTitle(host, id, before());
-        reapplyPendingOverlays();
-        throw error;
-      }
-    },
-  };
-  control.onRefused = () => useUndo.getState().withdraw(step);
+    showBefore,
+    showAfter,
+    sendBefore: () => core.renameMind(id, before()),
+    sendAfter: () => core.renameMind(id, after),
+  });
 
   const result = await mutate({
     place,
     control,
     apply: () => {
-      setMindTitle(host, id, trimmed);
+      showAfter();
       useUndo.getState().push(step);
     },
-    overlay: () => setMindTitle(host, id, trimmed),
-    revert: () => setMindTitle(host, id, before()),
+    overlay: showAfter,
+    revert: showBefore,
     call: () => core.renameMind(id, title),
     problem: (error) => mutationProblem(place, error, () => optimisticRenameMind(host, id, title)),
   });
@@ -222,52 +167,24 @@ export async function optimisticRenameFolder(
   const folder = host.get().library?.groups.find((group) => group.id === folderId);
   const trimmed = name.trim();
   if (!folder || !trimmed || trimmed === folder.name) return;
-  const input: LibraryGroupInput = { name: trimmed, description: folder.description };
   const place = activeActionPlace("library");
   const control = createMutationControl();
   const before = startOf(`folder.name:${folderId}`, folder.name, control);
 
-  const renameStep: Undoable = {
+  const showBefore = () => setFolderName(host, folderId, before());
+  const showAfter = () => setFolderName(host, folderId, trimmed);
+  const send = async (to: string) => {
+    await core.updateLibraryGroup(folderId, { name: to, description: folder.description });
+    await host.get().refreshLibrary();
+  };
+  const renameStep = changeStep(control, {
     said: (t) => t("object.renamed", { name: trimmed }),
     name: (t) => t("undo.name.rename"),
-    undo: async () => {
-      control.undone = true;
-      control.stopOverlay();
-      const overlay = () => setFolderName(host, folderId, before());
-      overlay();
-      await withOverlay(overlay, async () => {
-        if (!(await control.settled)) {
-          useUndo.getState().withdraw(renameStep);
-          return;
-        }
-        try {
-          await core.updateLibraryGroup(folderId, {
-            name: before(),
-            description: folder.description,
-          });
-          await host.get().refreshLibrary();
-        } catch (error) {
-          setFolderName(host, folderId, trimmed);
-          throw error;
-        }
-      });
-      reapplyPendingOverlays();
-    },
-    redo: async () => {
-      const overlay = () => setFolderName(host, folderId, trimmed);
-      overlay();
-      try {
-        await withOverlay(overlay, async () => {
-          await core.updateLibraryGroup(folderId, input);
-          await host.get().refreshLibrary();
-        });
-      } catch (error) {
-        setFolderName(host, folderId, before());
-        reapplyPendingOverlays();
-        throw error;
-      }
-    },
-  };
+    showBefore,
+    showAfter,
+    sendBefore: () => send(before()),
+    sendAfter: () => send(trimmed),
+  });
 
   // Its Undo takes the new Folder away: the core has it named, or refused the name, by then.
   const named = replaceStep && {
@@ -294,7 +211,7 @@ export async function optimisticRenameFolder(
     place,
     control,
     apply: () => {
-      setFolderName(host, folderId, trimmed);
+      showAfter();
       if (replaceStep && named) {
         replaceStep.onApply();
         useUndo.getState().withdraw(replaceStep.previous);
@@ -303,9 +220,10 @@ export async function optimisticRenameFolder(
         useUndo.getState().push(renameStep);
       }
     },
-    overlay: () => setFolderName(host, folderId, trimmed),
-    revert: () => setFolderName(host, folderId, before()),
-    call: () => core.updateLibraryGroup(folderId, input),
+    overlay: showAfter,
+    revert: showBefore,
+    call: () =>
+      core.updateLibraryGroup(folderId, { name: trimmed, description: folder.description }),
     problem: (error) =>
       mutationProblem(place, error, () => optimisticRenameFolder(host, folderId, name)),
   });

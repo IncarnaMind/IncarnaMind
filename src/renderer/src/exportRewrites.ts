@@ -168,10 +168,10 @@ export async function includeMyComments(mindId: string): Promise<void> {
   });
 }
 
-/** Writes a checked file's comments again with nothing of the User's Documents in them (#110). */
+/** Writes the check comments again with nothing of the User's Documents in them (#110). */
 export async function saveWithoutSources(mindId: string): Promise<void> {
   const result = savedWord(mindId);
-  if (!result?.checks.tells) return;
+  if (!result?.commentsTell) return;
   await rewrite(result, {
     write: () =>
       core.rewriteMindExport(mindId, { ...optionsNow(mindId), withoutSources: true }, result.path),

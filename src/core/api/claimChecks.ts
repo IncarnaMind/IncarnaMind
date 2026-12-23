@@ -76,8 +76,6 @@ export interface CheckFigure {
     of?: AnalysisFigureRows | null;
     /** The Analysis's own words for its input, its columns and the figure's unit. */
     vocabulary?: string[];
-    /** The run's code, cut to a few thousand characters: the claim judge's evidence of its rule. */
-    code?: string;
     /** The figure's own unit as the Analysis gave it; null for a plain number. */
     unit?: string | null;
     /** The heading above the sentence, which may state a scale or unit for its numbers. */

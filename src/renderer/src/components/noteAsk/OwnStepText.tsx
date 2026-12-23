@@ -45,39 +45,19 @@ export function OwnStepText({
   const tense = by && NOT_RUN.has(by) ? "didnt" : going ? "doing" : "did";
   const wordTense = tense === "did" && failed ? (by ? "failed" : "didnt") : tense;
   const answered = by ? t(`ownAsk.by.${by}` as MessageKey) : null;
-  if (liveAction.library) {
-    const text = libraryLookText(liveAction.library, wordTense, t);
-    return (
-      <span
-        data-testid="own-step"
-        data-by={by}
-        className={`${className} own-step-parts`}
-        title={`${text}${answered ? ` · ${answered}` : ""}`}
-      >
-        <span className="own-step-fixed">{text}</span>
-        {answered && <span className="own-step-fixed own-step-by">{` · ${answered}`}</span>}
-      </span>
-    );
-  }
-  if (liveAction.kind === "tool" && liveAction.ourTool) {
-    const text = ourToolStepText(t, liveAction.ourTool, wordTense, resolvedFront);
-    return (
-      <span
-        data-testid="own-step"
-        data-by={by}
-        className={`${className} own-step-parts`}
-        title={`${text}${answered ? ` · ${answered}` : ""}`}
-      >
-        <span className="own-step-fixed">{text}</span>
-        {answered && <span className="own-step-fixed own-step-by">{` · ${answered}`}</span>}
-      </span>
-    );
-  }
-  const value = visible(liveAction.value).trim() === "" ? "" : visible(liveAction.value);
-  const [before = "", after = ""] = t(
-    `ownAsk.${wordTense}.${liveAction.kind}${value ? "" : ".any"}` as MessageKey,
-    { value: SLOT, server: visible(liveAction.server ?? "") },
-  ).split(SLOT);
+  const ours = liveAction.library
+    ? libraryLookText(liveAction.library, wordTense, t)
+    : liveAction.kind === "tool" && liveAction.ourTool
+      ? ourToolStepText(t, liveAction.ourTool, wordTense, resolvedFront)
+      : null;
+  const value = ours === null && visible(liveAction.value).trim() ? visible(liveAction.value) : "";
+  const [before = "", after = ""] =
+    ours !== null
+      ? [ours]
+      : t(`ownAsk.${wordTense}.${liveAction.kind}${value ? "" : ".any"}` as MessageKey, {
+          value: SLOT,
+          server: visible(liveAction.server ?? ""),
+        }).split(SLOT);
   return (
     <span
       data-testid="own-step"
