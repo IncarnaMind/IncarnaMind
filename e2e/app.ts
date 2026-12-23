@@ -599,7 +599,9 @@ export async function launchApp(
  * install file, which the User's own copy of Claude received.
  */
 async function recordOpens(app: ElectronApplication): Promise<void> {
-  await app.evaluate(({ shell }) => {
+  await app.evaluate(({ shell, app: electron }) => {
+    // Each app a test opens a link in counts as installed, whatever is on the computer it runs on.
+    electron.getApplicationNameForProtocol = () => "Stand-in";
     const kept = globalThis as {
       pathsOpened?: string[];
       urlsOpened?: string[];

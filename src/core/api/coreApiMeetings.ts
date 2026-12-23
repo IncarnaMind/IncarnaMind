@@ -312,7 +312,7 @@ export interface MeetingsCoreApi {
    * Records consent for the download through `consent.ts` (ADR-0022). Leaves an already-installed
    * `claude` untouched and hands off to Anthropic's sign-in when needed.
    */
-  installClaudeCode(): Promise<ClaudeCodeInstallState>;
+  installClaudeCode(options?: { update?: boolean }): Promise<ClaudeCodeInstallState>;
   /** Opens Anthropic's own browser sign-in again (`claude auth login`) without seeing credentials. */
   openClaudeCodeSignIn(): Promise<ClaudeCodeInstallState>;
   /** Checks whether Claude Code sign-in has completed (`claude auth status --json`). */

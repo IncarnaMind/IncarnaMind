@@ -23,6 +23,7 @@ import type {
 } from "../shared/openNoteEditor";
 import type { PrintDocument } from "../shared/printDocument";
 import type { AgentLauncher } from "./agents";
+import type { ClaudeCodeInstaller } from "./agents/claudeCodeInstaller";
 import type { NoteConversationClientId } from "./agents/clients";
 import type { ConversationFilesAdapter } from "./agents/conversationFilesAdapter";
 import type { OwnAiFailedEnd, OwnAiProgress } from "./agents/ownAiProgress";
@@ -1388,6 +1389,8 @@ export interface CoreAdapters {
     commandFolders?(): Promise<readonly string[]>;
     /** Opens a link in an agent's app: Cursor's install link, or one with a request typed (#3373). */
     openLink?(url: string): Promise<void>;
+    /** Whether an app on this computer takes the link, asked of the system without opening it. */
+    takesLink?(url: string): boolean;
     /** Reaches a mounted editable Note editor in the host window for lossless agent writes (#3839). */
     openNoteEditor?: OpenNoteEditor;
     /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
@@ -1994,52 +1997,4 @@ export interface OwnAiRunner {
    * the runner keeps none.
    */
   folder?(key: string): Promise<string | null>;
-}
-
-export type ClaudeCodeAdapterInstallResult =
-  | { kind: "installed"; binaryPath: string }
-  | { kind: "already-installed"; binaryPath: string }
-  | { kind: "cancelled" }
-  | {
-      kind: "failed";
-      reason: "network" | "checksum" | "unsupported" | "root" | "failed";
-      detail?: string;
-    };
-
-export type ClaudeCodeSignInResult =
-  | { kind: "signed-in" }
-  | { kind: "no-plan" }
-  | { kind: "cancelled" }
-  | { kind: "failed"; detail?: string };
-
-export type ClaudeCodeAuthCheck =
-  | { kind: "signed-in" }
-  | { kind: "signed-out" }
-  | { kind: "no-plan" }
-  | { kind: "missing" }
-  | { kind: "unknown" };
-
-/**
- * Host capability that installs Anthropic's official Claude Code binary into the User's folder
- * and launches Anthropic's own browser sign-in without ever seeing credentials (#3638).
- */
-export interface ClaudeCodeInstaller {
-  /** Display folder where Anthropic's installer places the launcher (`~/.local/bin`, `%USERPROFILE%\.local\bin`). */
-  readonly installDirectoryDisplay: string;
-  /** True when the app itself runs as root on POSIX, where Anthropic's user-space installer refuses to run. */
-  isRoot?(): boolean;
-  /** Returns the existing `claude` executable path if already installed, without starting it. */
-  findBinary(): Promise<string | null>;
-  /**
-   * Downloads and runs Anthropic's unmodified installer over HTTPS with no admin elevation.
-   * Aborting `signal` kills the installer process tree and cleans up partial downloads.
-   */
-  install(options: {
-    signal: AbortSignal;
-    onStage?(stage: "downloading" | "installing"): void;
-  }): Promise<ClaudeCodeAdapterInstallResult>;
-  /** Launches `claude auth login` so the User signs in directly with Anthropic in their browser. */
-  startSignIn(options: { signal: AbortSignal }): Promise<ClaudeCodeSignInResult>;
-  /** Checks whether Claude Code is signed in (`claude auth status --json`) without reading secrets. */
-  checkAuth(): Promise<ClaudeCodeAuthCheck>;
 }

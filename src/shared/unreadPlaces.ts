@@ -22,6 +22,8 @@ export interface UnreadPlace {
   words: string;
   /** A PDF's page with no text to read (#4992), which has no words. */
   page?: number;
+  /** The name the PDF gives that page, where it isn't its number. */
+  printed?: string;
 }
 
 /** A node of either document: a text node is a stretch of text of the same tracked change, or of none. */

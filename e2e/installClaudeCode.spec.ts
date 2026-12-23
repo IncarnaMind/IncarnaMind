@@ -88,12 +88,12 @@ test("First Run offers one-press Claude Code install in EN and ZH-CN when no com
   await window.getByTestId("setup-skip").click();
   await expect(window.getByTestId("setup-panel")).toHaveAttribute("data-step", "ai");
 
-  // With no AI app found, the list's one row offers Claude Code, with its one button (#3791).
+  // With no AI app found, Claude Code comes first, with the list's one main button (#3791, #5055).
   const offer = window.getByTestId("setup-install-row");
   await expect(offer).toBeVisible();
   await expect(offer).toContainText("Claude Code");
   await expect(offer.getByTestId("setup-install-line")).toContainText(
-    "Downloads from Anthropic into your user folder.",
+    "For a paid Claude plan. Downloads from Anthropic.",
   );
   await expect(offer.getByTestId("setup-install-claude-code")).toHaveText("Install");
   await offer.getByTestId("setup-install-details").click();
@@ -111,7 +111,7 @@ test("First Run offers one-press Claude Code install in EN and ZH-CN when no com
   await setLanguage(window, "zh-CN");
   await expect(offer).toContainText("Claude Code");
   await expect(offer.getByTestId("setup-install-line")).toContainText(
-    "从 Anthropic 下载到你的用户文件夹。",
+    "适合 Claude 付费套餐。从 Anthropic 下载。",
   );
   await expect(offer.getByTestId("setup-install-claude-code")).toHaveText("安装");
   await expect(offer.getByTestId("setup-install-disclosure")).toContainText(
@@ -364,7 +364,9 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
   await signIn.getByTestId("claude-code-install-check-auth").click();
   const noPlan = window.getByTestId("claude-code-install-no-plan");
   await expect(noPlan).toBeVisible();
-  await expect(noPlan).toContainText("Your Anthropic plan doesn’t include Claude Code.");
+  await expect(noPlan).toContainText(
+    "Claude Code needs a paid Claude plan, which this account doesn’t have.",
+  );
   await expect(noPlan.getByTestId("claude-code-no-plan-model")).toHaveCount(0);
   await expect(noPlan.getByRole("button")).toHaveCount(2);
   await expect(noPlan.getByTestId("claude-code-no-plan-desktop")).toHaveText(
@@ -376,7 +378,7 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
   await shot(window, "no-plan-en-1440");
 
   await setLanguage(window, "zh-CN");
-  await expect(noPlan).toContainText("你当前的 Anthropic 套餐不包含 Claude Code。");
+  await expect(noPlan).toContainText("Claude Code 需要 Claude 付费套餐，这个账号没有。");
   await expect(noPlan.getByTestId("claude-code-no-plan-model")).toHaveCount(0);
   await setLanguage(window, "en");
 

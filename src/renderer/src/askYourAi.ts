@@ -10,6 +10,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { AgentAsk, AgentPairing, AgentRequest, SearchScope } from "../../core/api";
+import { saidNotInstalled } from "./agentNotInstalled";
 import { type AskedFor, rememberAsked } from "./askedAgent";
 import { openHomeIfHostedReaches, showNoAskableAgentNotice } from "./askScopeReach";
 import {
@@ -410,7 +411,7 @@ export async function askAgent(
       );
     return true;
   } catch (error) {
-    useAppStore.getState().reportError(error);
+    if (!(await saidNotInstalled(error, agent.client))) useAppStore.getState().reportError(error);
     return false;
   }
 }

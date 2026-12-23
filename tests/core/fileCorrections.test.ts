@@ -134,6 +134,21 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
     expect(text).toBe(words.corrections(named));
   });
 
+  // protects=a page without text is named as the PDF prints it, and by its place in the file where the PDF names none (#5040); fails_when=the line gives a printed page's place in the file, or a page of that name is another
+  test("a page that wasn't read is named as the PDF prints it", async () => {
+    const line = language === "en" ? { lines: [words.missing] } : { chineseLines: [words.missing] };
+    const text = await correctionsOf(
+      "Report.pdf",
+      buildPdf([{ image: true }, line, { image: true }], {
+        pageLabels: [
+          { page: 1, style: "r" },
+          { page: 2, style: "D", start: 1 },
+        ],
+      }),
+    );
+    expect(text).toContain(language === "en" ? "Not read: pages i and 2" : "未读取：第 i 和 2 页");
+  });
+
   // protects=#4992: a sentence that runs over a page's end is copied whole, with the page it begins on; fails_when=half of it is copied, or the next page is named
   test("a sentence over two pages stands whole, with its first page", async () => {
     const pages = words.broken.map((line) =>

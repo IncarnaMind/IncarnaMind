@@ -28,6 +28,11 @@ const quote = (...texts: string[]): JSONContent => ({
   content: texts.map((text) => note(text)),
 });
 
+const mailQuote = (...texts: string[]): JSONContent => ({
+  ...quote(...texts),
+  attrs: { id: randomUUID(), mail: true },
+});
+
 /** What the Note's check reads, as the core plans it; the card must count the same. */
 function asked(blocks: JSONContent[], threadChecked = false): string[] {
   const doc = new Y.Doc();
@@ -56,6 +61,7 @@ const CASES = [
     language: "en",
     own: "The ferry carried 218,600 people in 2025.",
     theirs: "I heard it was 250,000.",
+    cost: "A ticket cost €4.20 then.",
     answer: "No, it was 218,600.",
     intro: "On Mon, 15 Dec 2025 at 09:12, Ada Okafor wrote:",
     introParts: ["On Mon, 15 Dec 2025 at 09:12, Ada Okafor <ada@example.org>", "wrote:"],
@@ -82,6 +88,7 @@ const CASES = [
     language: "zh-CN",
     own: "2025年渡轮共运送乘客218,600人次。",
     theirs: "听说是25万人次。",
+    cost: "当时单程票为4.20欧元。",
     answer: "不对，是218,600人次。",
     intro: "在 2025年12月15日，上午9:12，李女士 <li@example.org> 写道：",
     introParts: ["李女士 <li@example.org> 于2025年12月15日周一", "09:12写道："],
@@ -123,6 +130,18 @@ describe.each(CASES)("the mail thread below a draft ($language)", (c) => {
     expect(
       asked([note(c.intro), note(`> ${c.theirs}`), note(c.answer), note(`> ${c.theirs}`)]),
     ).toEqual([c.answer]);
+  });
+
+  // protects=a mail quoted below the User's own text, with no line that says who wrote it, isn't checked as their words, while a quote they made, one they write on after and one pasted alone are (#5028); fails_when=a claim of somebody else's mail is asked about, or a sentence of the User's is left out
+  test("is the quote a mail program made, where it ends the text", () => {
+    expect(asked([note(c.own), mailQuote(c.theirs, c.cost)])).toEqual([c.own]);
+    expect(asked([note(c.own), mailQuote(c.theirs), mailQuote(c.cost)])).toEqual([c.own]);
+    expect(asked([note(c.own), mailQuote(c.theirs)], true)).toContain(c.theirs);
+    expect(asked([note(c.own), quote(c.theirs)])).toContain(c.theirs);
+    expect(asked([note(c.own), mailQuote(c.theirs), note(c.answer)])).toContain(c.theirs);
+    expect(asked([note(c.own), mailQuote(c.theirs), quote(c.cost)])).toContain(c.theirs);
+    expect(asked([mailQuote(c.theirs)])).toContain(c.theirs);
+    expect(asked([heading("Ferry"), mailQuote(c.theirs)])).toContain(c.theirs);
   });
 
   test("is checked once the User asks", () => {

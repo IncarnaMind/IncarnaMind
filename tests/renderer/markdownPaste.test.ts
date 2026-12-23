@@ -89,6 +89,18 @@ test("prices in Markdown are never a formula, and what isn't read stays as its w
   ]);
 });
 
+// protects=a signature pasted into a new Note stays the text it is, its lines one under the other (#5028); fails_when=its lines are joined into the Note's title
+test.each(["Kind regards,\nJo Lindqvist", "祝好\n林乔"])("%j is never the title", (text) => {
+  const lines = text
+    .split("\n")
+    .flatMap((line, at) => [...(at ? [schema.node("hardBreak")] : []), schema.text(line)]);
+  const pasted = titlePaste(
+    empty(),
+    new Slice(Fragment.from(schema.node("paragraph", null, lines)), 1, 1),
+  );
+  expect(pasted?.inserted).toBe(false);
+});
+
 const pasteLine = (text: string) => {
   const paragraph = schema.nodes.paragraph?.create(null, schema.text(text));
   const prepared = titlePaste(empty(), new Slice(Fragment.from(paragraph ?? []), 1, 1));
@@ -102,6 +114,10 @@ test.each([
   ["How many people took the ferry?", "title"],
   ["The ferry carried 218,600 passengers in 2025.", "text"],
   ["2025年渡轮共运送乘客218,600人次。", "text"],
+  ["The ferry stopped running. (City News)", "text"],
+  ["渡轮已停航。（海港日报）", "text"],
+  ["Harbour ferry (2025)", "title"],
+  ["港口渡轮（2025年）", "title"],
   ["The ferry carried 218,600 passengers. The last boat leaves at 23:40", "text"],
   [`The ferry carried 218,600 passengers in 2025 and ${"more ".repeat(20)}`, "text"],
   ["港".repeat(61), "text"],

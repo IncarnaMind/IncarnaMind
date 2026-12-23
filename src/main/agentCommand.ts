@@ -36,7 +36,7 @@ export {
 
 export let processes = createLoginShellProcesses();
 
-/** Replaces the login-shell launcher (e.g., in tests pointing at a temporary login profile). */
+/** Replaces the login-shell launcher: the app's own start gives it the system's proxy. */
 export function resetProcesses(options?: LoginShellOptions): typeof processes {
   processes = createLoginShellProcesses(options);
   return processes;

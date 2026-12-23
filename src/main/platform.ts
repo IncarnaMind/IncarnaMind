@@ -25,14 +25,14 @@ import {
   type Transcriber,
   type UsageDataSender,
 } from "../core";
+import type { SystemCalendar } from "../core/adapters";
+import { checkProgramsAtOnce } from "../core/agents/checkPlaces";
 import type {
   ClaudeCodeAdapterInstallResult,
   ClaudeCodeAuthCheck,
   ClaudeCodeInstaller,
   ClaudeCodeSignInResult,
-  SystemCalendar,
-} from "../core/adapters";
-import { checkProgramsAtOnce } from "../core/agents/checkPlaces";
+} from "../core/agents/claudeCodeInstaller";
 import { runAnalysis } from "../core/analysis";
 import type { AgentToolName, SandboxProblem } from "../core/api";
 import { calendarStandIns, GOOGLE_CALENDAR, MICROSOFT_CALENDAR } from "../core/calendars/endpoints";
@@ -53,7 +53,7 @@ import { type LocalServers, scriptedLocalServers } from "../core/providers/local
 import type { FakeTranscriberOptions } from "../core/transcription/fake";
 import { SHOW_AGENT_CONNECTION } from "../shared/agentConnection";
 import type { AnalysisJob } from "../shared/analysis";
-import { processes as agentProcesses } from "./agentCommand";
+import { processes as agentProcesses, resetProcesses } from "./agentCommand";
 import { agentLauncher } from "./agentLauncher";
 import { appFolders } from "./agentPlaces";
 import shimScript from "./agentShim?modulePath";
@@ -94,6 +94,7 @@ import { createUtilityProcessTextRecognizer } from "./scanReader";
 import { createFileKeychain, SECRETS_FILE, type SecretCipher } from "./secretsFile";
 import { createUtilityProcessSeparator } from "./speakerSeparator";
 import { createSystemCalendar } from "./systemCalendar";
+import { withSystemProxy } from "./systemProxy";
 import {
   createTestOwnAiRunner,
   readTestOwnAiCommands,
@@ -174,6 +175,8 @@ async function openAgentLink(url: string): Promise<void> {
   if (!AGENT_LINK_SCHEMES.has(protocol)) throw new Error(`Refusing to open a ${protocol} link.`);
   await shell.openExternal(url);
 }
+
+const takesAgentLink = (url: string): boolean => app.getApplicationNameForProtocol(url) !== "";
 
 /**
  * Documents' files, opened in their default app or shown in the file
@@ -1042,6 +1045,10 @@ function testClaudeCodeInstaller(origin: string | undefined, home: string): Clau
       const data = (await response.json()) as { binary?: string | null };
       return typeof data.binary === "string" ? data.binary : null;
     },
+    async updatable() {
+      const response = await fetch(`${base}/find`);
+      return ((await response.json()) as { updatable?: boolean }).updatable === true;
+    },
     async install({ signal, onStage }) {
       onStage?.("downloading");
       try {
@@ -1079,6 +1086,10 @@ export async function createElectronAdapters(
   { dataDirIsDefault }: { dataDirIsDefault: boolean },
 ): Promise<CoreAdapters> {
   const dataDir = app.getPath("userData");
+  const systemProxy = (url: string) => session.defaultSession.resolveProxy(url);
+  resetProcesses({
+    network: (env, command, own) => withSystemProxy(env, command, systemProxy, { own }),
+  });
   let placed: OwnAiPlaces | undefined;
   // Found when first needed, and again until found: the app starts whatever it reads (#3959).
   const ownAiPlaces = (): OwnAiPlaces =>
@@ -1261,6 +1272,7 @@ export async function createElectronAdapters(
       isHostedDescendant: isInHostedProcessTree,
       version: app.getVersion(),
       openLink: openAgentLink,
+      takesLink: takesAgentLink,
       applications:
         testAgentApplications ?? appFolders(process.platform, homeFolder(), process.env),
       commandFolders: cliFolders,
@@ -1281,7 +1293,8 @@ export async function createElectronAdapters(
       ? {
           claudeCodeInstaller: createClaudeCodeInstaller({
             home: homeFolder(),
-            environment: () => loginShellProcesses.environment(),
+            environment: async () =>
+              withSystemProxy(await loginShellProcesses.environment(), "claude", systemProxy),
             fetch: (input, init) =>
               init?.redirect === "manual"
                 ? unfollowed(input, init)

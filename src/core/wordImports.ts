@@ -52,6 +52,7 @@ import {
   type CheckedDocument,
   DEFAULT_MIND_KIND,
   type ImportWordFileResult,
+  MIND_COMMENTS_FIELD,
   type Mind,
   type RecheckCitationInput,
   type RecheckResult,
@@ -81,7 +82,11 @@ import { type createMinds, parseFolderChoice } from "./minds";
 import { redactMessage } from "./redact";
 import type { Database } from "./storage";
 import { takeBlockIds } from "./wordBlockIds";
-import { type RestoredCitations, restoreCheckedCitations } from "./wordCitationRestore";
+import {
+  type RestoredCitations,
+  restoreCheckedCitations,
+  writtenBlocksOf,
+} from "./wordCitationRestore";
 import { earlierDraftOf, likelyOrigin } from "./wordFileOwner";
 import { applyLook, clearLook, type LookPlan, planLook } from "./wordLookBackfill";
 import { convertWordParts, needsPartsConverted } from "./wordParts";
@@ -229,6 +234,7 @@ export function createWordImports(options: WordImportsOptions) {
     restoreCheckedCitations(document, bytes, db, log, {
       mayRead: (documentId) => options.mayRead(mindId, documentId),
       readsAll: () => options.readsAll(mindId),
+      written: () => content.peek(mindId, writtenBlocksOf),
       recheck: (each) => options.recheckCitation({ ...each, mindId }),
     });
   /** Keeps `run` for the Mind until it ends, unless another took its place meanwhile. */
@@ -492,6 +498,22 @@ export function createWordImports(options: WordImportsOptions) {
               at,
             ],
           );
+          // With its package's row, or not at all: an import that stops after this resumes with it.
+          content.upgrade(made.id, ({ doc }) => {
+            if (!doc) return;
+            startWordImport(
+              doc,
+              { name: fileName, sha256, size: bytes.byteLength, part, documentId },
+              origin,
+              structuredClone(structure.report),
+              structure.blocks.length,
+            );
+            setWordLook(doc, structure.look);
+            setWordNoteNumbering(doc, structure.noteNumbering);
+            // Its comments are the Mind's own (#328): their words get the mark as the Blocks arrive.
+            const comments = doc.getMap(MIND_COMMENTS_FIELD);
+            for (const comment of structure.comments) comments.set(comment.id, comment);
+          });
           return made;
         });
       } catch (error) {
@@ -501,26 +523,6 @@ export function createWordImports(options: WordImportsOptions) {
         keeping.delete(sha256);
       }
       if (notAdded) originalNotAdded(mind.id, notAdded.failed);
-      // Before its Citations are looked up: an import that stops there resumes with all of this.
-      content.edit(mind.id, (blocks) => {
-        if (blocks.doc) {
-          startWordImport(
-            blocks.doc,
-            { name: fileName, sha256, size: bytes.byteLength, part, documentId },
-            origin,
-            structuredClone(structure.report),
-            structure.blocks.length,
-          );
-          setWordLook(blocks.doc, structure.look);
-          setWordNoteNumbering(blocks.doc, structure.noteNumbering);
-        }
-      });
-      // Its comments are the Mind's own (#328): their words get the mark as the Blocks arrive.
-      if (structure.comments.length > 0) {
-        content.editComments(mind.id, (comments) => {
-          for (const comment of structure.comments) comments.set(comment.id, comment);
-        });
-      }
       if (structure.lookUnreadable.length > 0) {
         log.warn("word.look.partsUnreadable", { parts: structure.lookUnreadable.join(", ") });
       }

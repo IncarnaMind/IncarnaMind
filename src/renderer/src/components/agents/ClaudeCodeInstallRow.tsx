@@ -25,7 +25,10 @@ const linkClass =
 export function installFailureKey(reason: ClaudeCodeInstallFailureReason) {
   switch (reason) {
     case "network":
-      return "agents.install.failed.network" as const;
+      // Online, so the User's own connection isn't what stops it: a company's network or a country is.
+      return navigator.onLine
+        ? ("agents.install.failed.blocked" as const)
+        : ("agents.install.failed.network" as const);
     case "checksum":
       return "agents.install.failed.checksum" as const;
     case "unsupported":
@@ -258,7 +261,7 @@ export function ClaudeCodeInstallRow({
           <ProblemMark />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-ui leading-5 text-ink">{t("agents.install.noPlan.title")}</div>
+          <div className="text-ui leading-5 text-ink">{t("agents.install.failed.noPlan")}</div>
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <button
               type="button"
