@@ -2,6 +2,7 @@ import { Extension } from "@tiptap/core";
 import { Fragment, type Mark, Slice } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { FENCE_LINE, markdownToBlocks } from "../../../core/answers/markdown";
+import { withItemsOnOneLine } from "../../../core/answers/wrappedItems";
 import { tableStart } from "../../../shared/markdownTables";
 import { stopUndoCapturing } from "./blockCommands";
 import { paragraphsOf } from "./signatureLines";
@@ -67,7 +68,7 @@ function withLinks(text: string): string {
 export function markdownSlice(state: EditorState, text: string): Slice | null {
   const plain = text.replace(/\r\n?/g, "\n");
   if (!isMarkdown(plain)) return null;
-  const blocks = markdownToBlocks(withLinks(plain)).map((block) =>
+  const blocks = markdownToBlocks(withItemsOnOneLine(withLinks(plain))).map((block) =>
     state.schema.nodeFromJSON(block),
   );
   return Slice.maxOpen(Fragment.from(blocks), true);

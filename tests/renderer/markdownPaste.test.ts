@@ -5,6 +5,7 @@ import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model"
 import { EditorState, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { expect, test } from "vitest";
+import { withItemsOnOneLine } from "../../src/core/answers/wrappedItems";
 import {
   isMarkdown,
   MarkdownPaste,
@@ -154,4 +155,41 @@ test("Markdown dropped in the Note isn't what Undo gives back after the next pas
   readsText();
   expect(pastes(dropped)).toBe(true);
   expect(state.doc.textContent).toBe("CostsRepairs cost £12,400.");
+});
+
+test("a list item's words broken at a narrow width are one line, nested and in Chinese (#5028)", () => {
+  expect(
+    words(
+      read(
+        [
+          "# Fares",
+          "",
+          "- Children under 12 still travel",
+          "  free on every line,",
+          "  at any hour",
+          "  1. The night boat",
+          "     leaves at 23:40",
+          "- 十二岁以下的儿童仍可免费",
+          "  乘坐所有线路",
+        ].join("\n"),
+      ),
+    ),
+  ).toEqual([
+    "heading: Fares",
+    "bulletList: Children under 12 still travel free on every line, at any hour | The night boat leaves at 23:40 | 十二岁以下的儿童仍可免费乘坐所有线路",
+  ]);
+});
+
+test.each([
+  ["the author's own break", "- Harbour Office  \n  open every day"],
+  ["the author's own break, a backslash", "- Harbour Office\\\n  open every day"],
+  ["a sentence that ended", "- The boat is old.\n  it carries 40"],
+  ["what a colon names", "- 两位业主：\n  市政府和港务局"],
+  ["a term over its description", "- **Night boat**\n  leaves at 23:40"],
+  ["a setting", "- name: build\n  run: npm test"],
+  ["code", "```yaml\n- one\n  two\n```"],
+  ["code in an item", "- Run this:\n\n  ```\n  - one\n    two\n  ```"],
+  ["a line that isn't set in", "- The night boat\nleaves at 23:40"],
+])("in a pasted list, a line stays its own: %s", (_, text) => {
+  expect(withItemsOnOneLine(text)).toBe(text);
 });
