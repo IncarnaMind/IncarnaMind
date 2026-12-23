@@ -8,11 +8,13 @@ import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import { COMMENT_MARK, GENERATED_MARK, MIND_COMMENTS_FIELD } from "../../src/core/api";
 import { mindCommentsOf } from "../../src/shared/mindComments";
+import { addSignOff } from "../../src/shared/signOffs";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { checkWellFormed, unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, writeMind } from "../helpers/minds";
 import { commented, note, noteMark, paragraph, run, tracked, wordFile } from "../helpers/word";
+import { citationNode } from "../helpers/wordCitations";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const comment = (id: string, text: string) => ({
@@ -195,7 +197,7 @@ describe("a Word file of the User's own, back with comments and changes", () => 
     expect(authors.map((each) => each[1])).toEqual(["Priya Nair", "Priya Nair"]);
     expect(result).toMatchObject({
       trackedChanges: 2,
-      cleanCopy: { changesBy: ["Priya Nair"] },
+      cleanCopy: { changesBy: ["Priya Nair"], suggestedLeftOut: 0 },
       myComments: 0,
       myCommentsLeftOut: 0,
       fileComments: 0,
@@ -203,6 +205,79 @@ describe("a Word file of the User's own, back with comments and changes", () => 
     });
     expect(result.word?.editsTracked).toBeUndefined();
     expect(result.word?.notKept).toEqual([]);
+    core.close();
+  });
+
+  // protects=a clean copy is written without the AI's waiting changes and says how many, one out of date not among them; fails_when=the User sends the old text thinking the changes are in it, or an unusable one is counted
+  test("a clean copy counts the suggested changes it leaves out", async () => {
+    const { core, mindId, client } = await chapter();
+    const change = (kind: "Insert" | "Delete", id: string, target?: string) => ({
+      type: `proposal${kind}`,
+      attrs: { id, request: `request-${id}`, ...(target && { target }) },
+    });
+    editMind(client, (blocks) => [
+      ...blocks,
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Prices held" },
+          { type: "text", text: " for now", marks: [change("Delete", "shorter")] },
+          { type: "text", text: " in every region", marks: [change("Insert", "longer")] },
+          { type: "text", text: "." },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Rents rose.", marks: [change("Delete", "stale", "other-words")] },
+        ],
+      },
+    ]);
+    await client.settled();
+
+    const result = await core.exportMind(mindId, { format: "docx", cleanCopy: true });
+    expect(result.cleanCopy).toEqual({ changesBy: ["Priya Nair"], suggestedLeftOut: 2 });
+    const document = partsOf(result.data)("word/document.xml");
+    expect(document).toContain("Prices held");
+    expect(document).toContain(" for now");
+    expect(document).not.toContain("in every region");
+    expect(document).toContain("Rents rose.");
+    expect((await core.exportMind(mindId, { format: "docx" })).trackedChanges).toBe(4);
+    core.close();
+  });
+
+  // protects=the User's own record of who checked a Citation stays out of a clean copy and in the normal file; fails_when=a client reads "Checked by Ada" in it, or the normal file loses it
+  test("a clean copy says nothing of who checked a Citation", async () => {
+    const core = startCore(await createTempDataFolder());
+    const mind = await core.createMind({ title: "Chapter 2" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Sales rose 12%." },
+          citationNode({ id: "report", name: "Annual report", contentHash: "a" }, "Sales", 1, {
+            id: "sales",
+          }),
+        ],
+      },
+    ]);
+    addSignOff(client.doc, {
+      id: "mark",
+      target: { kind: "citation", id: "sales" },
+      at: "2026-12-01T09:00:00.000Z",
+      contentHash: "before-it-changed",
+      deletedAt: null,
+      name: "Ada",
+    });
+    await client.settled();
+    const footnotes = async (cleanCopy: boolean) =>
+      partsOf((await core.exportMind(mind.id, { format: "docx", cleanCopy })).data)(
+        "word/footnotes.xml",
+      );
+    expect(await footnotes(false)).toContain("Checked by Ada before it changed");
+    expect(await footnotes(true)).toContain("Annual report");
+    expect(await footnotes(true)).not.toContain("Checked by");
     core.close();
   });
 
@@ -221,7 +296,7 @@ describe("a Word file of the User's own, back with comments and changes", () => 
     const { cleanCopy } = await saved(
       core.saveMindExport(mindId, { format: "docx", markAiText: true, cleanCopy: true }),
     );
-    expect(cleanCopy).toEqual({ changesBy: [] });
+    expect(cleanCopy).toEqual({ changesBy: [], suggestedLeftOut: 0 });
     expect((await core.getSettings()).user.exportOptions).toEqual(before);
     core.close();
   });

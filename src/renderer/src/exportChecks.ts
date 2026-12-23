@@ -214,6 +214,12 @@ export function stillTracked(count: number, by: readonly string[], t: Translate)
     : t("export.clean.tracked", { count, person });
 }
 
+/** The suggested changes a clean copy was written without: the User hasn't accepted them. */
+export function suggestedLeftOut(count: number, t: Translate): string | null {
+  if (count === 0) return null;
+  return count === 1 ? t("export.clean.suggested.one") : t("export.clean.suggested", { count });
+}
+
 /** The changes waiting that went into a Word file as tracked changes; null when none did. */
 export function trackedChanges(count: number, t: Translate): string | null {
   if (count === 0) return null;

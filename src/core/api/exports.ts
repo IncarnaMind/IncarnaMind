@@ -202,8 +202,11 @@ export interface MindExportPreview {
   myCommentsIncluded: boolean;
   /** The Note was made from someone else's file: it goes back to them. */
   fromSomeoneElse: boolean;
-  /** For a clean copy: whose changes, still waiting, its tracked changes are; "" for a file that names nobody. */
-  cleanCopy?: { changesBy: string[] };
+  /**
+   * For a clean copy: whose changes, still waiting, its tracked changes are ("" for a file that
+   * names nobody), and how many suggested changes it was written without, none out of date.
+   */
+  cleanCopy?: { changesBy: string[]; suggestedLeftOut: number };
   /** Comments and replies already in the original Word file, which a Word export always keeps (#3821). */
   fileComments: number;
 }

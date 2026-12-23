@@ -9,6 +9,7 @@ import {
   fileCommentsPart,
   myCommentsPart,
   stillTracked,
+  suggestedLeftOut,
   trackedChanges,
   unmarkedChecks,
 } from "../exportChecks";
@@ -73,6 +74,7 @@ const isPlainSaved = (result: SavedResult, t: ReturnType<typeof useT>): boolean 
   result.failures.length === 0 &&
   result.sentKept &&
   result.myCommentsLeftOut === 0 &&
+  !result.cleanCopy?.suggestedLeftOut &&
   unmarkedChecks(result.checks, t) === null;
 
 const othersWord = (result: SavedResult) => result.format === "docx" && result.othersFile;
@@ -155,6 +157,10 @@ function ResultBody({
             text: result.cleanCopy
               ? stillTracked(result.tracked, result.cleanCopy.changesBy, t)
               : trackedChanges(result.tracked, t),
+          },
+          {
+            testId: "export-suggested-left-out",
+            text: suggestedLeftOut(result.cleanCopy?.suggestedLeftOut ?? 0, t),
           },
         ].flatMap(({ testId, text }) => (text ? [{ testId, text }] : []))
       : [];

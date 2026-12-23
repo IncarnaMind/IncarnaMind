@@ -68,6 +68,7 @@ import {
   type MindComment,
   type MindExport,
   type MindExportPreview,
+  type ProposalRef,
   type RecheckResult,
   type SharedDocument,
   type SharePagePreview,
@@ -396,6 +397,7 @@ export function createExports(deps: ExportsDependencies) {
       fromSomeoneElse,
       noteIncludesMine,
       changesBy,
+      suggestedLeftOut,
     } = deps.read(mind.id, (fragment) => {
       const { doc } = fragment;
       const gatedFirstLine =
@@ -439,7 +441,7 @@ export function createExports(deps: ExportsDependencies) {
           return passage.quote ?? "";
         },
       });
-      checkedOf = checkedLines(fragment, documents, language);
+      if (!cleanCopy) checkedOf = checkedLines(fragment, documents, language);
       const { review } = readOptions;
       const waiting = pendingProposals(fragment);
       return {
@@ -475,6 +477,7 @@ export function createExports(deps: ExportsDependencies) {
                 ),
               ]
             : [],
+        suggestedLeftOut: cleanCopy ? suggestedIn(fragment, waiting) : 0,
         comments: doc ? mindCommentsOf(doc) : [],
       };
     });
@@ -534,7 +537,7 @@ export function createExports(deps: ExportsDependencies) {
       myCommentsIncluded: noteIncludesMine,
       fromSomeoneElse: someoneElses,
       fileComments: wordComments.fromFile,
-      ...(cleanCopy && { cleanCopy: { changesBy } }),
+      ...(cleanCopy && { cleanCopy: { changesBy, suggestedLeftOut } }),
     };
     return {
       format,
@@ -1233,6 +1236,12 @@ async function withPictures(
     }
   };
   return inOrder(blocks, visit);
+}
+
+/** How many of the changes waiting were suggested by an AI and can still be accepted. */
+function suggestedIn(fragment: Y.XmlFragment, waiting: readonly ProposalRef[]): number {
+  const { skips } = reviewReading(fragment);
+  return waiting.filter((each) => !each.id.startsWith(WORD_CHANGE_ID) && !skips(each.id)).length;
 }
 
 /**

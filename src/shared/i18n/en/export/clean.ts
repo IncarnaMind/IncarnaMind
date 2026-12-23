@@ -4,6 +4,8 @@ export const messages = {
   "export.clean.keywords": "clean final copy no comments no tracked changes",
   "export.clean.menu": "Word, clean copy",
   "export.clean.more": "{first} and {count} others",
+  "export.clean.suggested": "{count} suggested changes weren’t included",
+  "export.clean.suggested.one": "1 suggested change wasn’t included",
   "export.clean.tracked": "{count} changes by {person} are still tracked",
   "export.clean.tracked.one": "1 change by {person} is still tracked",
   "export.clean.tracked.unnamed": "{count} changes in the file are still tracked",

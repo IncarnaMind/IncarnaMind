@@ -148,8 +148,8 @@ export type ExportResult = { tableId?: string } & (
       /** The User's own comments and replies in the Note (#328), and how many the file leaves out. */
       myComments: number;
       myCommentsLeftOut: number;
-      /** A clean copy, and whose changes it still shows as tracked. */
-      cleanCopy?: { changesBy: string[] };
+      /** A clean copy: whose changes it still shows as tracked, and the suggested changes it left out. */
+      cleanCopy?: { changesBy: string[]; suggestedLeftOut: number };
       /** Comments and replies already in the original Word file, which Word exports keep (#3821). */
       fileComments: number;
       /** Comments from an earlier check the Word file was written without. */

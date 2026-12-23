@@ -10,6 +10,7 @@ import {
   myCommentsPart,
   rewrittenLine,
   stillTracked,
+  suggestedLeftOut,
   trackedChanges,
   unmarkedChecks,
 } from "../../src/renderer/src/exportChecks";
@@ -237,6 +238,17 @@ describe("The changes a clean copy leaves tracked", () => {
     expect(said(2, [""])).toEqual([
       "2 changes in the file are still tracked",
       "文件中有 2 处修改仍显示为修订",
+    ]);
+  });
+
+  // protects=a clean copy's line says the AI's waiting changes aren't in the file; fails_when=they are left out without a word, or it speaks when there are none
+  test("are told apart from the suggested changes that were left out", () => {
+    const said = (count: number) =>
+      (["en", "zh-CN"] as const).map((language) => suggestedLeftOut(count, t(language)));
+    expect([0, 1, 2].map(said)).toEqual([
+      [null, null],
+      ["1 suggested change wasn’t included", "有 1 处建议的修订未包含"],
+      ["2 suggested changes weren’t included", "有 2 处建议的修订未包含"],
     ]);
   });
 });
