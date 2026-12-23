@@ -146,8 +146,8 @@ function partFullyCovered(part: PartCoverage | undefined): boolean {
   return reached >= part.requiredEnd;
 }
 
-function documentTextFullyRead(entry: DocumentCoverage): boolean {
-  if (entry.textForcedPartial) return false;
+function documentTextFullyRead(entry: DocumentCoverage | undefined): boolean {
+  if (!entry || entry.textForcedPartial) return false;
   if (entry.whole && entry.totalParts > 0) return true;
   if (!entry.textTouched || entry.totalParts <= 0) return false;
   if (entry.parts.size < entry.totalParts) return false;
@@ -601,6 +601,7 @@ export function createRunReadTracker() {
 
   return {
     recordRead,
+    readWhole: (documentId: string) => documentTextFullyRead(coverage.get(documentId)),
     recordSearchCall,
     recordDeclared,
     recordDocumentTool,

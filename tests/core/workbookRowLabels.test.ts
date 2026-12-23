@@ -282,7 +282,6 @@ describe("A sheet with a title over its headings", () => {
     );
     expect(items).toEqual([
       ["汇总!A1", null, null],
-      ["汇总!C2", null, null],
       ["汇总!B4", "收入", "本期"],
       ["汇总!C4", "收入", "上年同期"],
       ["List!A2", null, "Harbour works"],

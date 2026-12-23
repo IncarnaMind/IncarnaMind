@@ -87,6 +87,10 @@ export const messages = {
     "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
   "agents.check.explainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这篇笔记是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+  "agents.check.explainInChineseToo":
+    "这一句的说明是英文：请用中文写成一句平实的话，与所核对的内容语言一致。",
+  "agents.check.explainInEnglishToo":
+    "这一句的说明是中文：请用英文写成一句平实的话，与所核对的内容语言一致。",
   "agents.check.explainInEnglish":
     "第 {sentences} 句已经标记，但说明是中文，而这篇笔记是英文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.failed": "IncarnaMind 无法核对这篇笔记：{message}",
@@ -155,6 +159,10 @@ export const messages = {
   "agents.check.notYours": "只能核对这个智能体用 create_mind 写的笔记，这篇不是它写的。",
   "agents.check.nothingLeft":
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",
+  "agents.check.otherLanguage":
+    "这里的文档还有 {languages} 的内容，而搜索只能找到同一种语言的文字：请用 query 搜索，给出这句话的意思在 {languages} 里的几种说法，不要用 phrases，它只能找到一字不差的原文。然后重新交回这一句。",
+  "agents.check.restOfSource":
+    "所给的内容只是{documents}的一部分：请先用 read_passages（cited: true）读完全文，再判断其中没有提到什么，然后重新交回这一句。",
   "agents.check.offLatestPage":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
   "agents.check.offLatestPage.one":

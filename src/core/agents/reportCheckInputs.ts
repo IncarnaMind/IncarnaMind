@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Worked } from "../answers/checks/judgedOutside";
 import type { Citation } from "../api";
 import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import { parseSentenceHandle } from "./inlineCitations";
@@ -193,3 +194,9 @@ export function resolveReportResultCites(
     workingOutcomes,
   };
 }
+
+/** Told beside the sentence, so the agent can cite the quote of a number its run's code writes. */
+export const writtenByRun = (run: Worked | null | undefined): string | null =>
+  run && !run.ok && run.reason === "number-not-worked-out" && run.detail
+    ? `the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`
+    : null;

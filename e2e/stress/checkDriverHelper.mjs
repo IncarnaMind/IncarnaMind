@@ -616,6 +616,10 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
             ? `${frameText} ${text}`.slice(0, 120)
             : text.slice(0, 120);
         await callTool("search", { query, cited: true });
+        // In each language of the Documents, as the rules say when there are more than one (#5036).
+        if (String(batch?.how).includes("The Documents are in"))
+          for (const words of ["quarter results", "季度 业绩"])
+            await callTool("search", { query: words });
       }
       const { missingQuery: _missingQuery, ...reportResult } = result;
       const gaps = (sentence.sums ?? []).filter((gap) => cfg.wrongTotals?.includes(gap.total));
