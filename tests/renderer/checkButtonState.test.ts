@@ -565,6 +565,20 @@ for (const language of ["en", "zh-CN"] as const) {
       });
     });
 
+    // protects=a check refused as its file was saved again and is held says so, and offers Try again; fails_when=it names no file or no way on; no_claim=when the core refuses.
+    test("a file saved again that another app is using says what to do, and offers Try again", () => {
+      expect(
+        fileCheckProblem({ kind: "saved-again", name: "Harbour report", why: "held" }, t, language),
+      ).toEqual({
+        words: {
+          en: "“Harbour report” was saved again, but another app is using it. Close it there or wait a moment, then try again.",
+          "zh-CN":
+            "“Harbour report”已重新保存，但另一个应用正在使用它。请在那里关闭它或稍等片刻，然后重试。",
+        }[language],
+        next: "again",
+      });
+    });
+
     // protects=#4343: a Check that hits its program's limit names that program's plan; only Claude Code's names the Claude plan; fails_when=Antigravity's or Codex's limit says "your Claude plan"
     test("a Check that hits its limit names the program's own plan", () => {
       const line = (client: string, agent: string) =>

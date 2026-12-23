@@ -6,8 +6,9 @@
  * file of its kind does, so a copy written without pause isn't read over and over. A file that
  * stands still unfinished, a copy stalled on a slow drive, is looked at less and less often until
  * it is finished, and reported anyway once it has stood still for `GIVE_UP_MS`, as a copy that
- * ended early never finishes, or for `HELD_REPORT_MS` when another program holds it. Saves are reported after the usual two looks however often they
- * come, so a file appended to with pauses (a log) is read at each pause.
+ * ended early never finishes, or for `HELD_REPORT_MS` when another program holds it. Saves are
+ * reported after the usual two looks however often they come, so a file appended to with pauses
+ * (a log) is read at each pause.
  */
 import type { Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
