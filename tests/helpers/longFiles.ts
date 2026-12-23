@@ -307,7 +307,19 @@ export function longTruth(language: LongLanguage, report = longReport(language))
     ...WORKS[language].flatMap((work) => [work, `${work}水厂`]),
     ...WORKS[language].map((work) => footnoteOf(language, work)),
   ].map((match) => ({ match, verdict: "nothing to check" }));
-  return [...said, ...rows, ...nothing];
+  // The same figures alone in a workbook's cells; a source holds all but those not found.
+  const sources = new Set(statementsOf(report).map(({ source }) => source));
+  const cells = WORKS[language].flatMap((_, at) =>
+    MEASURES[language].map((_, measure) => {
+      const figure = figureOf(at, measure);
+      const source = `${line(language, at, measure, grouped(figure))}${zh ? "。" : "."}`;
+      const match = String(figure);
+      return sources.has(source)
+        ? { match, verdict: "supported", sourceQuote: source }
+        : { match, verdict: "nothing to check" };
+    }),
+  );
+  return [...said, ...rows, ...cells, ...nothing];
 }
 
 /** A paragraph holds four statements. */
@@ -352,8 +364,17 @@ export function longWord(language: LongLanguage, report = longReport(language)):
 
 const PDF_WIDTH = 450;
 function wrapped(words: string, zh: boolean): string[] {
-  if (zh) return words.match(/.{1,40}[，。]?/gu) ?? [];
   const lines: string[] = [];
+  if (zh) {
+    // A line never ends inside a figure, nor begins with a comma or a full stop.
+    for (const part of words.match(/\d[\d,]*[，。]?|.[，。]?/gu) ?? []) {
+      const last = lines.at(-1);
+      if (last !== undefined && last.length + part.length <= 41)
+        lines[lines.length - 1] = last + part;
+      else lines.push(part);
+    }
+    return lines;
+  }
   let held = "";
   for (const word of words.split(" ")) {
     const next = held ? `${held} ${word}` : word;
@@ -416,7 +437,9 @@ export function longWorkbook(language: LongLanguage, report = longReport(languag
     sheet.text("A1", heads(language)[0] ?? "");
     sheet.text("B1", heads(language)[1] ?? "");
     sheet.text("C1", heads(language)[2] ?? "");
-    for (const [nth, statement] of chapter.statements.entries()) {
+    const own = chapter.statements.filter(({ source }) => source !== TOTAL[language].source);
+    const total = chapter.statements.filter((each) => !own.includes(each));
+    for (const [nth, statement] of [...own, ...total].entries()) {
       const row = nth + 2;
       sheet.text(`A${row}`, MEASURES[language][nth % PER_CHAPTER] ?? "");
       sheet.number(`B${row}`, figureOf(at, nth % PER_CHAPTER));

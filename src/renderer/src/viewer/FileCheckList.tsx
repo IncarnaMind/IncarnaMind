@@ -1,7 +1,8 @@
 /**
- * What a Word file's, a deck's, a workbook's or a Canvas's check card lists (#4170): each sentence
- * that needs a look is a row, with its slide or cell, and goes there. With every result shown, the
- * rest are listed too, but for a Word file, whose text has them beside it. A workbook's formulas worked out again follow (#3278).
+ * What the check card of a file or a Canvas lists (#4170): each sentence that needs a look is a row,
+ * under its heading, page or sheet, or with its slide or cell, and goes there. With every result
+ * shown the rest are listed too, but where the file's own text has them beside it. A workbook's
+ * formulas worked out again follow (#3278).
  */
 
 import { Fragment } from "react";
@@ -15,7 +16,8 @@ import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
 import { showClaim } from "./fileClaims";
 import { lookOrder, rememberLooked } from "./lookOrder";
-import { opensInPlace } from "./opensInPlace";
+import { marksBesideText, opensInPlace } from "./opensInPlace";
+import { usePrintedPages } from "./usePrintedPages";
 
 export const MARK_ICON = {
   supported: "supported",
@@ -35,8 +37,8 @@ const ORDER: readonly FileCheckMark["state"][] = [
   "supported",
 ];
 
-/** What a check card lists: a Word file's sentences, a deck's slides, a workbook's cells, a Canvas's page, or a text/CSV file. */
-export type ListKind = "word" | "deck" | "workbook" | "canvas" | "file";
+/** What a check card lists the places of; "file" is a text or CSV file. */
+export type ListKind = "word" | "pdf" | "web" | "deck" | "workbook" | "canvas" | "file";
 
 export function FileCheckList({
   kind,
@@ -56,6 +58,7 @@ export function FileCheckList({
   const t = useT();
   const language = useLanguage();
   const { verification } = file;
+  const printed = usePrintedPages(kind === "pdf" ? file.checkDoc.of : null);
   const tab = useCardPlace(file.checkDoc.targetId);
   const press = (row: { checkId: string; page: number | null }, words: string) => {
     if (!opensInPlace(kind, file)) {
@@ -69,35 +72,46 @@ export function FileCheckList({
   const shown = file.marks
     .filter(
       (each) =>
-        (everyResult && kind !== "word") || each.state === "look" || each.state === "contradicted",
+        (everyResult && !marksBesideText(kind)) ||
+        each.state === "look" ||
+        each.state === "contradicted",
     )
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+  const sheetOf = ({ page }: { page: number | null }): string | null => {
+    const header = verification?.sheets?.[String(page)]?.split("\n", 1)[0] ?? "";
+    return sheetNameOfHeader(header) ?? (verification?.workbook?.sheet || null);
+  };
+  const formulas = kind === "workbook" ? formulaResults(file, t, language) : [];
+  const sheets = new Set(kind === "workbook" ? [...file.marks, ...formulas].map(sheetOf) : []);
+  const headingOfSheet = (row: { page: number | null }) => (sheets.size > 1 ? sheetOf(row) : null);
+  const headingOf = (mark: FileCheckMark | undefined): string | null | undefined => {
+    if (!mark) return null;
+    if (kind === "workbook") return headingOfSheet(mark);
+    if (kind !== "pdf") return kind === "deck" ? null : mark.under;
+    return mark.page === null || printed === null
+      ? null
+      : t("corrections.place.page", { page: printed.get(mark.page) ?? mark.page });
+  };
   const where = (mark: FileCheckMark): string | null => {
     const cell = mark.blockId
       ? (file.cellNames[mark.blockId] ?? verification?.workbook?.cells?.[mark.blockId])
       : undefined;
     if (cell) return cell;
-    if (mark.page === null || kind === "canvas" || kind === "file" || kind === "word") return null;
+    if (mark.page === null || (kind !== "deck" && kind !== "workbook")) return null;
     if (kind === "deck") return t("viewer.slide.label", { number: String(mark.page) });
-    const held = verification?.sheets?.[String(mark.page)];
-    const header = held?.split("\n", 1)[0] ?? "";
-    return sheetNameOfHeader(header) ?? (verification?.workbook?.sheet || null);
+    return sheets.size > 1 ? null : sheetOf(mark);
   };
-  const underHeadings = kind === "word" || kind === "canvas" || kind === "file";
   return (
     <div className="file-check-places thin-scrollbar">
       {shown.length > 0 && (
         <div className="check-rows" data-testid="file-check-list">
           {shown.map((mark, at) => {
             const place = where(mark);
-            const heading = underHeadings && mark.under !== shown[at - 1]?.under && mark.under;
+            const under = headingOf(mark);
+            const heading = under !== headingOf(shown[at - 1]) ? under : null;
             return (
               <Fragment key={mark.checkId}>
-                {heading && (
-                  <p data-testid="file-check-heading" className="file-check-heading">
-                    {heading}
-                  </p>
-                )}
+                <RowsHeading words={heading} />
                 <button
                   type="button"
                   data-testid="file-check-item"
@@ -120,8 +134,9 @@ export function FileCheckList({
       )}
       {kind === "workbook" && verification?.workbook && (
         <FileFormulas
-          file={file}
+          results={formulas}
           workbook={verification.workbook}
+          headingOf={headingOfSheet}
           onPress={(result) => press(result, result.quote)}
         />
       )}
@@ -129,14 +144,24 @@ export function FileCheckList({
   );
 }
 
+/** What the rows after it stand under in the file, said once above them (#5037). */
+const RowsHeading = ({ words }: { words: string | null | undefined }) =>
+  words ? (
+    <p data-testid="file-check-heading" className="file-check-heading">
+      {words}
+    </p>
+  ) : null;
+
 /** A workbook's formulas worked out again: how many, and each whose saved result differs or that leaves out a figure. */
 function FileFormulas({
-  file,
+  results,
   workbook,
+  headingOf,
   onPress,
 }: {
-  file: FileCheckView;
+  results: readonly FormulaResult[];
   workbook: WorkbookCheck;
+  headingOf(result: FormulaResult): string | null;
   onPress(result: FormulaResult): void;
 }) {
   const t = useT();
@@ -172,22 +197,28 @@ function FileFormulas({
   return (
     <div data-testid="file-check-formulas" className="check-rows">
       <MetaLine className="check-card-summary" parts={parts} />
-      {formulaResults(file, t, language).map((result) => (
-        <button
-          key={result.checkId}
-          type="button"
-          data-testid="file-check-formula"
-          data-cell={result.address.slice(result.address.lastIndexOf("!") + 1)}
-          className="check-row"
-          aria-label={t("verify.formulas.next", { cell: result.name })}
-          onClick={() => onPress(result)}
-        >
-          <span className="check-row-mark">
-            <ClaimMarkIcon state={MARK_ICON[result.state]} className="mind-health-icon" />
-          </span>
-          <span className="check-row-text">{result.text}</span>
-        </button>
-      ))}
+      {results.map((result, at) => {
+        const under = headingOf(result);
+        const before = results[at - 1];
+        return (
+          <Fragment key={result.checkId}>
+            <RowsHeading words={before && headingOf(before) === under ? null : under} />
+            <button
+              type="button"
+              data-testid="file-check-formula"
+              data-cell={result.address.slice(result.address.lastIndexOf("!") + 1)}
+              className="check-row"
+              aria-label={t("verify.formulas.next", { cell: result.name })}
+              onClick={() => onPress(result)}
+            >
+              <span className="check-row-mark">
+                <ClaimMarkIcon state={MARK_ICON[result.state]} className="mind-health-icon" />
+              </span>
+              <span className="check-row-text">{result.text}</span>
+            </button>
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

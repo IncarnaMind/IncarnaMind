@@ -177,8 +177,8 @@ describe("earlier check Notes and non-mark file check UI (#4170)", () => {
     expect(useItemChecks.getState().outcomes["earlier-note-uuid"]).toBeUndefined();
   });
 
-  // protects=FileCheckButton gives .md, .txt, .html, .rtf and .csv the card's result list while pdf, docx and web keep inline marks (#4170); fails_when=text/CSV files get listKind null
-  test("FileCheckButton gives .md, .txt, .html, .rtf and .csv the card's result list", async () => {
+  // protects=the card of every kind of file lists the places that need a look, a PDF's and a web page's too, whose text also has marks (#4170, #5037); fails_when=a kind gets no list or another kind's
+  test("the check card of every kind of file has a list of its places", async () => {
     const { FileCheckButton } = await import("../../src/renderer/src/viewer/FileCheckButton");
     const docOf = (kind: Document["kind"]) =>
       ({
@@ -198,9 +198,9 @@ describe("earlier check Notes and non-mark file check UI (#4170)", () => {
     }
 
     for (const [kind, expected] of [
-      ["pdf", null],
+      ["pdf", "pdf"],
       ["docx", "word"],
-      ["web", null],
+      ["web", "web"],
       ["pptx", "deck"],
       ["xlsx", "workbook"],
     ] as const) {

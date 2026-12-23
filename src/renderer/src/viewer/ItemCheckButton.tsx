@@ -40,7 +40,7 @@ import { FixedSinceLine } from "./FixedSinceLine";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { showClaim } from "./fileClaims";
 import { lookOrder, nextPlace, rememberLooked } from "./lookOrder";
-import { opensInPlace } from "./opensInPlace";
+import { marksBesideText, opensInPlace } from "./opensInPlace";
 import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
 import { useItemCardProblem } from "./useItemCardProblem";
 
@@ -61,8 +61,8 @@ export function ItemCheckButton({
   file: FileCheckView | null;
   /** A Word file's name: one that can be edited as a Note once checked. */
   wordFile?: string | null;
-  /** What the card lists; null for a kind that only shows it beside its text. */
-  listKind: ListKind | null;
+  /** What the card lists. */
+  listKind: ListKind;
   /** Shows the item at a page, at the words `quote` there; without them, at the page itself. */
   goTo(page: number | null, quote: string | null): void;
   /** A Canvas's text as its page shows it now, for its first check; null when it can't be read. */
@@ -305,8 +305,7 @@ export function ItemCheckButton({
             canGo={(places, row) =>
               row === "look"
                 ? toLook.length > 0
-                : (listKind === null || listKind === "word") &&
-                  places.some((place) => markAt(place) !== undefined)
+                : marksBesideText(listKind) && places.some((place) => markAt(place) !== undefined)
             }
             problem={cardProblem}
             silent={asked?.silent}
@@ -332,7 +331,7 @@ export function ItemCheckButton({
                 })}
               </p>
             )}
-            {!unreadable && listKind && file && (
+            {!unreadable && file && (
               <FileCheckList
                 kind={listKind}
                 file={file}
