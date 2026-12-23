@@ -48,7 +48,7 @@ export function nameSpeakersInNotes(
           for (const [id, sentences] of Object.entries(entry.labels ?? {})) {
             const block = findById(blocks, id);
             if (!block) continue;
-            const next = nameSpeakersIn(blocks, block, sentences, speakers, transcriptId);
+            const next = nameSpeakersIn(block, sentences, speakers, transcriptId);
             if (next !== sentences) labels.set(`${entry.turnId} ${id}`, next);
           }
         return { before, after: labels.size > 0 ? recordOf(blocks, ids) : before };

@@ -980,6 +980,11 @@ export function writtenByAssistant(
   if (origin !== null && SOMEONE_ELSES.has(origin)) return false;
   if (answer && (top.getAttributes() as Record<string, unknown>).generatedMarks !== true)
     return true;
+  return allAiText(element, from, to);
+}
+
+/** Whether every word of `from`..`to` of `element` is AI text, whichever AI wrote it. */
+export function allAiText(element: Y.XmlElement, from: number, to: number): boolean {
   let words = false;
   for (const { node, start } of layout(element)) {
     if (!(node instanceof Y.XmlText)) continue;
