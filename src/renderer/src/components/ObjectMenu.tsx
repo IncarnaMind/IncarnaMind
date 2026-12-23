@@ -29,6 +29,7 @@ import {
   type Surface,
 } from "../commands/registry";
 import { focusNow } from "../editor/footnoteSchema";
+import { useHandedInMenu } from "../handedOnDisk";
 import { useT } from "../i18n";
 import type { ObjectKind, ObjectRef } from "../objects";
 import { useSelection } from "../selection";
@@ -251,6 +252,7 @@ export function ObjectMenu({
     if (!element) return;
     return showPlace(element, () => ({ ...hereNow.current }));
   }, [button]);
+  useHandedInMenu(menu.open && kind === "document" ? target.id : null);
   // Selected, the menu is for the whole selection; else for this one alone.
   const held = useSelection((state) => (state.keys.has(keyOf(target)) ? state : null));
 

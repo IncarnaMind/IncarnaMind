@@ -23,6 +23,8 @@ import type { CanvasFiles, NamedFile } from "../core/adapters";
 const SHA256 = /^[0-9a-f]{64}$/;
 const UNREADABLE: NamedFile = { kind: "unreadable" };
 const TOO_LARGE: NamedFile = { kind: "too-large" };
+/** Longer than the coarsest file time, FAT's two seconds. */
+const SETTLED_MS = 3_000;
 
 /**
  * A FIFO would hold `open` until something writes to it; the descriptor is never read before
@@ -41,10 +43,28 @@ export function createCanvasFiles(
     return join(folder, hash.slice(0, 2), hash);
   };
 
+  // A UNC path would make Windows reach a server on the network, its own device paths among them.
+  const local = (path: string) =>
+    isAbsolute(path) && !(platform === "win32" && /^[\\/]{2}/.test(path));
+
   return {
+    async lookNamed(path) {
+      if (!local(path)) return null;
+      try {
+        const named = await lstat(path);
+        if (!named.isFile()) return null;
+        const { dev, ino, size, mtimeMs, ctimeMs } = named;
+        return {
+          stamp: [dev, ino, size, mtimeMs, ctimeMs].join(":"),
+          settled: Date.now() - Math.max(mtimeMs, ctimeMs) > SETTLED_MS,
+        };
+      } catch {
+        return null;
+      }
+    },
+
     async readNamed(path, maxBytes) {
-      // A UNC path would make Windows reach a server on the network, its own device paths among them.
-      if (!isAbsolute(path) || (platform === "win32" && /^[\\/]{2}/.test(path))) return UNREADABLE;
+      if (!local(path)) return UNREADABLE;
       let handle: FileHandle | undefined;
       try {
         const named = await lstat(path);

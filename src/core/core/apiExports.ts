@@ -199,7 +199,8 @@ export function apiExports(
       await rememberExportChoices(
         counts,
         null,
-        options.format === "docx" ? options.markAiText === true : null,
+        // A checked file's own export doesn't name the marking, which isn't a choice to leave it out.
+        options.format === "docx" ? (options.markAiText ?? null) : null,
       );
       return { ...saved, ...counts, word, sentKept };
     },

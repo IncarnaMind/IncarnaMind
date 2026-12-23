@@ -1897,6 +1897,7 @@ export function ClaimCard({
       ? () => {
           if (!evidence.documentId) return;
           const how = scanOpenOptions(scanCantCheck, origin, where);
+          fileCard?.opened(check.id, evidence.documentId, evidence.quote);
           void openCited(
             { ...evidence, documentId: evidence.documentId },
             { ...how, check: evidenceCheck(claim, evidence, how.check), inReply: !canEdit },

@@ -86,6 +86,10 @@ function listed(
 const needsLook = (checks: SentenceChecksExported) =>
   RESULTS.some(([, field]) => checks[field] > 0);
 
+/** Whether a Word file holds check comments, or was written without the ones it would. */
+export const hasCheckComments = (checks: SentenceChecksExported): boolean =>
+  checks.commented ? checks.comments > 0 : needsLook(checks);
+
 /**
  * The Saved line's part on check comments, before Change: how many a Word file holds, or, for
  * someone else's Word file written without them while a claim needs a look, that they are off
