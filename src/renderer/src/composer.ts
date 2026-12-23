@@ -174,6 +174,3 @@ export const useComposer = create<ComposerState>()((set, get) => ({
 
 /** The draft's key when no Mind is in focus (the Library, Home or a Document): not a Mind's id. */
 export const NO_MIND = "assistant";
-
-/** The key under which a problem asking from a Mind's composer is kept (`useAnswers.blocked`). */
-export const composerKey = (mindId: string | null) => `composer:${mindId ?? NO_MIND}`;

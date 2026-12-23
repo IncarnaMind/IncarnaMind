@@ -11,7 +11,6 @@ import type {
   FigureScheduleReason,
 } from "../chatModelNames";
 import type { CitationAttributes } from "./citationRecords";
-import type { UserQuestion } from "./comparison";
 import type {
   CheckedVersion,
   ClaimCheckAction,
@@ -26,7 +25,6 @@ import type {
 } from "./editActions";
 import type { CalculatedFigureAttributes, Citation, FigureInput } from "./figures";
 import type {
-  AnswerPlace,
   CheckWorking,
   ClaimCalculation,
   ClaimCheckScope,
@@ -37,15 +35,6 @@ import type {
 } from "./mindChecks";
 import type { SignOffNow } from "./minds";
 import type { RetainedFigureAnalysis } from "./mindToolCalls";
-
-/** A question waiting in the tray for the User's answer (#1374). */
-export interface UserQuestionRequest extends AnswerPlace {
-  requestId: string;
-  answerId: string;
-  /** The call's id among the Answer's `toolCalls`. */
-  toolCallId: string;
-  question: UserQuestion;
-}
 
 export type FigureLocator =
   | ({ kind: "text" } & TextStretch)

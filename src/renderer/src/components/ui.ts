@@ -148,9 +148,6 @@ export const navRowClass = (selected: boolean) =>
       : "text-ink-secondary hover:bg-row-hover"
   }`;
 
-/** The paragraph that opens a Settings page. */
-export const pageIntroClass = "max-w-[560px] text-ui leading-[22px] text-ink-secondary";
-
 /** A section's title on a Settings page. */
 export const sectionTitleClass = "text-ui leading-[22px] text-ink";
 

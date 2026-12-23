@@ -16,22 +16,6 @@ export interface SearchEvidenceOptions {
   checked?: CheckedDocument;
 }
 
-export interface AskQuestionInput {
-  mindId: string;
-  /** The Question Block's id. */
-  questionId: string;
-}
-
-export interface RegenerateAnswerInput {
-  mindId: string;
-  answerId: string;
-}
-
-export interface StopAnswerInput {
-  mindId: string;
-  answerId: string;
-}
-
 /** Where the User paused writing, for a suggestion of how their paragraph goes on (#282). */
 export interface SuggestionRequest {
   /** Chosen by the caller, so it can cancel the request (`cancelSuggestion`). */

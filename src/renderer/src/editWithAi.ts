@@ -49,18 +49,6 @@ import { askFromSelection, focusNoteAsk, noteAskShownNow } from "./ownAiInNote";
 import { ownAiNotReady } from "./ownAiPanel";
 import { useAppStore } from "./store";
 
-/** The languages Translate… offers: each in its own name, and as the model is told it. */
-export const TRANSLATE_LANGUAGES: readonly { id: string; name: string; prompt: string }[] = [
-  { id: "en", name: "English", prompt: "English" },
-  { id: "zh-Hans", name: "简体中文", prompt: "Simplified Chinese (简体中文)" },
-  { id: "zh-Hant", name: "繁體中文", prompt: "Traditional Chinese (繁體中文)" },
-  { id: "ja", name: "日本語", prompt: "Japanese (日本語)" },
-  { id: "ko", name: "한국어", prompt: "Korean (한국어)" },
-  { id: "fr", name: "Français", prompt: "French (Français)" },
-  { id: "de", name: "Deutsch", prompt: "German (Deutsch)" },
-  { id: "es", name: "Español", prompt: "Spanish (Español)" },
-];
-
 /** Why an Edit with AI request gave no Proposals, for the line in the composer. */
 export type EditProblem = (
   | {

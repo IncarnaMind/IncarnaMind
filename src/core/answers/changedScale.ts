@@ -230,12 +230,3 @@ export function changedScale(
   }
   return null;
 }
-
-/** What the model is told of a changed scale, to write its cell again once. */
-export function changedScaleNote(found: ChangedScale, calculates: boolean): string {
-  const times =
-    found.times >= 1
-      ? `${found.times.toLocaleString("en")} times`
-      : `1/${Math.round(1 / found.times).toLocaleString("en")} of`;
-  return `Your cell writes ${found.written}, which is ${times} the amount its Citation gives: the Document gives ${found.given}. Write the cell again with the amount at the scale the Document gives it${calculates ? ", or call calculate to show it in another scale" : ""}; never change an amount's scale yourself.`;
-}

@@ -97,11 +97,6 @@ export interface LeftOut {
 interface ChecksState {
   /** By Mind: the request checking its sentences now, and how: an action's, or Check this Mind (#737). */
   running: Readonly<Record<string, CheckRunning>>;
-  /**
-   * By Mind: the checks of what the assistant wrote there that run on their own (#2830), oldest
-   * first. The first is `running` whenever nothing the User started is.
-   */
-  background: Readonly<Record<string, readonly string[]>>;
   /** By Mind: why the last request gave no marks. */
   problems: Readonly<Record<string, CheckProblem>>;
   /** By Mind: its last verdicts came from a model too small to judge reliably (#680). */
@@ -120,7 +115,6 @@ interface ChecksState {
 
 export const useChecks = create<ChecksState>()(() => ({
   running: {},
-  background: {},
   problems: {},
   smallModel: {},
   cardOpen: {},
@@ -145,9 +139,6 @@ function setFor<K extends keyof ChecksState>(
 
 export const dismissCheckProblem = (mindId: string) => setFor("problems", mindId, null);
 
-const backgroundRun = (requestId: string | undefined): CheckRunning | null =>
-  requestId === undefined ? null : { requestId, action: "whole-mind" };
-
 /** Request ids started in this window, whose local lifecycle owns `running` transitions (#3937). */
 const localRequests = new Set<string>();
 /** Active local Check started in this window, per Mind (#3937). */
@@ -163,12 +154,12 @@ function shownRunningOf(mindId: string): CheckRunning | null {
     const first = remote.values().next();
     if (!first.done) return first.value;
   }
-  return backgroundRun(useChecks.getState().background[mindId]?.[0]);
+  return null;
 }
 
 /**
  * Records a check of a Mind as running, or as no longer running (null): falls back to any check
- * still running in another window, then a check of what the assistant wrote.
+ * still running in another window.
  */
 export function setCheckRunning(mindId: string, running: CheckRunning | null): void {
   const previous = localByMind.get(mindId);
@@ -232,29 +223,6 @@ export function resetCheckSync(): void {
   localByMind.clear();
   remoteByMind.clear();
   resetCheckHolds();
-}
-
-/** A check of what the assistant wrote in a Mind began or ended (#2830): its badge shows it while nothing else runs. */
-export function backgroundCheck(mindId: string, requestId: string, running: boolean): void {
-  useChecks.setState((state) => {
-    const before = state.background[mindId] ?? [];
-    const after = running
-      ? before.includes(requestId)
-        ? before
-        : [...before, requestId]
-      : before.filter((each) => each !== requestId);
-    const background = { ...state.background };
-    if (after.length > 0) background[mindId] = after;
-    else delete background[mindId];
-    const shown = state.running[mindId];
-    const ours = shown === undefined || before.includes(shown.requestId);
-    if (!ours) return { background };
-    const next = { ...state.running };
-    const first = backgroundRun(after[0]);
-    if (first) next[mindId] = first;
-    else delete next[mindId];
-    return { background, running: next };
-  });
 }
 
 /** Records whether a Mind's last verdicts came from a model too small to judge reliably (#680). */
@@ -459,18 +427,12 @@ export async function checkSentences(
 export const fixesFree = (mindId: string): boolean =>
   !useEdits.getState().pending[mindId] && !isNoteCheckBusy(useChecks.getState().running, mindId);
 
-/** Stops the Mind's check, or every check there of what the assistant wrote: the sentences not checked yet say "stopped". */
+/** Stops the Mind's check: the sentences not checked yet say "stopped". */
 export function stopCheck(mindId: string): void {
-  const { running: all, background } = useChecks.getState();
-  const running = all[mindId];
+  const running = useChecks.getState().running[mindId];
   if (!running) return;
-  const written = background[mindId] ?? [];
   const remote = remoteByMind.get(mindId);
-  const ids = written.includes(running.requestId)
-    ? written
-    : remote && !localByMind.has(mindId)
-      ? [...remote.keys()]
-      : [running.requestId];
+  const ids = remote && !localByMind.has(mindId) ? [...remote.keys()] : [running.requestId];
   for (const requestId of ids) {
     void core.cancelCheck(requestId);
   }
