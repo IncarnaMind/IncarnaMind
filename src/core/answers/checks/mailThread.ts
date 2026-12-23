@@ -41,15 +41,15 @@ const threadOf = perNote((blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, Left
 /** The sentences a Note's own check reads: `sentences` without those of the mail thread below its draft. */
 export function withoutMailThread(
   blocks: Y.XmlFragment,
-  sentences: SelectedSentence[],
-): SelectedSentence[] {
+  sentences: readonly SelectedSentence[],
+): readonly SelectedSentence[] {
   const thread = threadOf(blocks);
   if (thread.size === 0) return sentences;
   return sentences.filter(({ element, from }) => !isLeftOut(thread.get(element), from));
 }
 
 /** The Note's own sentences a contradiction watch reads: none the User keeps as their view. */
-export function sentencesToWatch(blocks: Y.XmlFragment): SelectedSentence[] {
+export function sentencesToWatch(blocks: Y.XmlFragment): readonly SelectedSentence[] {
   const marks = markedSentences(blocks);
   return withoutMailThread(blocks, everySentence(blocks)).filter(
     (sentence) => !keptAsView(marks, sentence),

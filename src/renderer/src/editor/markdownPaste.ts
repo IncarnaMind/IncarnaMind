@@ -1,10 +1,11 @@
 import { Extension } from "@tiptap/core";
-import { Fragment, Slice } from "@tiptap/pm/model";
+import { Fragment, type Mark, Slice } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { FENCE_LINE, markdownToBlocks } from "../../../core/answers/markdown";
 import { tableStart } from "../../../shared/markdownTables";
 import { stopUndoCapturing } from "./blockCommands";
 import { titlePaste } from "./titleLine";
+import { withoutWraps } from "./wrappedPaste";
 
 const HEADING = /^ {0,3}(#{1,6})[ \t]+\S/;
 const BOLD_IN_LIST = /^\s*(?:[-*+]|\d{1,3}[.)])[ \t]+.*(?:\*\*[^*\s][^*]*\*\*|__[^_\s][^_]*__)/;
@@ -71,13 +72,13 @@ export function markdownSlice(state: EditorState, text: string): Slice | null {
   return Slice.maxOpen(Fragment.from(blocks), true);
 }
 
-const linesSlice = (state: EditorState, text: string): Slice => {
+const linesSlice = (state: EditorState, text: string, marks: readonly Mark[] = []): Slice => {
   const paragraph = state.schema.nodes.paragraph;
   if (!paragraph) return Slice.empty;
   const lines = text.split(/(?:\r\n?|\n)+/).filter((line, at) => at === 0 || line !== "");
   return Slice.maxOpen(
     Fragment.from(
-      lines.map((line) => paragraph.create(null, line ? state.schema.text(line) : null)),
+      lines.map((line) => paragraph.create(null, line ? state.schema.text(line, marks) : null)),
     ),
     true,
   );
@@ -85,7 +86,8 @@ const linesSlice = (state: EditorState, text: string): Slice => {
 
 /**
  * Markdown pasted as plain text, the only form some Copy buttons give, becomes the text it
- * describes. One Undo gives back what was on the clipboard; Paste as plain text never converts.
+ * describes. One Undo gives back what was on the clipboard. Any other plain text arrives with its
+ * wrapped lines whole. Paste as plain text changes nothing.
  */
 export const MarkdownPaste = Extension.create({
   name: "markdownPaste",
@@ -98,12 +100,16 @@ export const MarkdownPaste = Extension.create({
       new Plugin({
         key: new PluginKey("markdownPaste"),
         props: {
-          clipboardTextParser(text, _context, plain, view) {
+          clipboardTextParser(text, context, plain, view) {
             raw = null;
-            const slice = plain ? null : markdownSlice(view.state, text);
-            if (slice) raw = text;
-            // The editor's own reading of plain text, for null; its type doesn't say so.
-            return slice as Slice;
+            // Null leaves the text to the editor's own reading; its type doesn't say so.
+            if (plain) return null as unknown as Slice;
+            const slice = markdownSlice(view.state, text);
+            if (slice) {
+              raw = text;
+              return slice;
+            }
+            return linesSlice(view.state, withoutWraps(text), context.marks());
           },
           handlePaste(view, _event, slice) {
             const text = raw;

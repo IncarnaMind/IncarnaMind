@@ -88,6 +88,7 @@ import {
   type TableLayout,
 } from "./figureOccurrences";
 import { heldEarlySentences } from "./heldEarly";
+import { withoutMailThread } from "./mailThread";
 import {
   createCheckAnywayTracker,
   isLineSkipped,
@@ -818,6 +819,8 @@ interface GivenSentence {
 
 /** A line a check of the Note judges, with the claim it is judged as. */
 interface Line extends SelectedSentence {
+  /** Of the mail thread below the draft, which the whole Note's check leaves out. */
+  inMailThread?: boolean;
   said: string;
   /** Its key in the Note's list of lines a check found nothing to check in. */
   key: string;
@@ -862,12 +865,14 @@ function linesOf(
     return { verification, lines, every: sentences };
   }
   const every = cachedEverySentence(blocks, false);
+  const own = new Set(withoutMailThread(blocks, every));
   const lines = every.map((sentence) => ({
     ...sentence,
     said: claimTextOf(sentence),
     key: sentenceKey(sentence.text),
     // A value cell's figure is checked whatever a check calls it, as the Note counts it (#2447).
     always: inValueCell(sentence.figures),
+    inMailThread: !own.has(sentence),
     inWorkbookCell: false,
   }));
   return { verification: null, lines, every };
