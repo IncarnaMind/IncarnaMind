@@ -73,9 +73,9 @@ export async function checkingCore(verdict: Verdict, dataDir?: string) {
   const { core } = started;
   const ends: OwnAiCheckEnd[] = [];
   core.on("agents.ownCheck", (end) => ends.push(end));
-  const press = async (item: CheckItem) => {
+  const press = async (item: CheckItem, again = false) => {
     const before = ends.length;
-    const start = await core.checkItem({ item });
+    const start = await core.checkItem({ item, ...(again && { again }) });
     if (start.kind !== "own-ai") throw new Error(JSON.stringify(start));
     await expect.poll(() => ends.length, { timeout: 30_000 }).toBeGreaterThan(before);
   };

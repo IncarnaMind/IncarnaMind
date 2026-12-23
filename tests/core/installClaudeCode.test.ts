@@ -6,7 +6,7 @@ import type {
   ClaudeCodeAuthCheck,
   ClaudeCodeInstaller,
   ClaudeCodeSignInResult,
-} from "../../src/core/adapters";
+} from "../../src/core/agents/claudeCodeInstaller";
 import type { ClaudeCodeInstallState } from "../../src/core/api";
 import { createTempDataFolder, startCore } from "../helpers/core";
 

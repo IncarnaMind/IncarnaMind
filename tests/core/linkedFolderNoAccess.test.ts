@@ -36,7 +36,7 @@ describe.skipIf(process.platform === "win32")("a Linked folder IncarnaMind may n
     const root = await createSourceFolder();
     const report = await writeSourceFile(root, "Report.md", "# Report\n\nThe harbour.\n");
     const core = startCore(await createTempDataFolder(), {
-      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
     });
     try {
       await linkAndProcess(core, root);
@@ -73,7 +73,7 @@ describe.skipIf(process.platform === "win32")("a Linked folder IncarnaMind may n
     const secret = await writeSourceFile(root, "Taxes/2025.md", "# 2025\n\nTaxes.\n");
     await writeSourceFile(root, "Accounts/Bank/Statement.md", "# Statement\n\nBank.\n");
     const core = startCore(await createTempDataFolder(), {
-      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
     });
     try {
       await linkAndProcess(core, root);
@@ -119,7 +119,7 @@ describe.skipIf(process.platform === "win32")("a Linked folder IncarnaMind may n
       const knownFile = new Map<string, { path: string }>();
       await walkLinkedFolderParts(row, [secret], {
         ignore: createIgnore(),
-        detectDataless: false,
+        onlineOnly: { detectDataless: false },
         downloading: false,
         isClosed: () => false,
         documentsUnder: (part) => (part === secret ? [{ path: secret }] : []),
@@ -140,7 +140,7 @@ describe.skipIf(process.platform === "win32")("a Linked folder IncarnaMind may n
       const knownDir = new Map<string, { path: string }>();
       await walkLinkedFolderParts(row, [taxes], {
         ignore: createIgnore(),
-        detectDataless: false,
+        onlineOnly: { detectDataless: false },
         downloading: false,
         isClosed: () => false,
         documentsUnder: (part) => (part === taxes ? [{ path: secret }] : []),
@@ -173,7 +173,7 @@ describe.skipIf(process.platform === "win32")("a Linked folder IncarnaMind may n
     await writeSourceFile(oldRoot, "Taxes/2025.md", "# 2025\n\nTaxes.\n");
     await writeSourceFile(newRoot, "Report.md", "# Report\n\nNew.\n");
     const core = startCore(await createTempDataFolder(), {
-      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+      linkedFolders: { watch: fsWatchFolder(30, { lookMs: 60_000 }) },
     });
     try {
       await linkAndProcess(core, oldRoot);

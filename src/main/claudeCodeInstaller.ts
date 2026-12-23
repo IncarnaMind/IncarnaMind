@@ -9,7 +9,7 @@ import type {
   ClaudeCodeAuthCheck,
   ClaudeCodeInstaller,
   ClaudeCodeSignInResult,
-} from "../core/adapters";
+} from "../core/agents/claudeCodeInstaller";
 import { stopProcessTree } from "../core/execution";
 import { createCommandFinder, envValue, localClaudeBinaryPath } from "./claudeBinary";
 import { claudeVersionsDir, installedByAnthropic } from "./claudeCodeOwnCopy";

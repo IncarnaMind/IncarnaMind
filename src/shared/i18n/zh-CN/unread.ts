@@ -41,6 +41,10 @@ export const messages = {
   "unread.parts.rowsFile": "第 {from} 行及之后的内容未读取",
   "unread.parts.separator": "；",
   "unread.reason.binary": "文件内容是二进制数据，不是文字。",
+  "unread.reason.changed": "上次读取后已改动，暂时未能重新读取。请稍等片刻，再重新核对。",
+  "unread.reason.changedHeld":
+    "上次读取后已改动，但另一个应用正在使用它。请在那里关闭它或稍等片刻，再重新核对。",
+  "unread.reason.changedOnline": "上次读取后已改动，但它仅在云端。请先下载，再重新核对。",
   "unread.reason.damaged": "文件已损坏，或无法打开。",
   "unread.reason.empty": "里面没有文字。",
   "unread.reason.emptyPictures": "里面没有文字；图片中的文字不会读取。",

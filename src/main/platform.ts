@@ -25,13 +25,13 @@ import {
   type Transcriber,
   type UsageDataSender,
 } from "../core";
+import type { SystemCalendar } from "../core/adapters";
 import type {
   ClaudeCodeAdapterInstallResult,
   ClaudeCodeAuthCheck,
   ClaudeCodeInstaller,
   ClaudeCodeSignInResult,
-  SystemCalendar,
-} from "../core/adapters";
+} from "../core/agents/claudeCodeInstaller";
 import { runAnalysis } from "../core/analysis";
 import type { AgentToolName, SandboxProblem } from "../core/api";
 import { calendarStandIns, GOOGLE_CALENDAR, MICROSOFT_CALENDAR } from "../core/calendars/endpoints";
@@ -63,6 +63,7 @@ import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
 import { cliSearchFolders } from "./cliPresence";
+import { isWindowsPlaceholder } from "./cloudPlaceholders";
 import { createHostConversationFilesAdapters } from "./conversationFilesHost";
 import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
@@ -1349,5 +1350,6 @@ export async function createElectronAdapters(
       textRecognitionModelSource: { baseUrl: "http://localhost/", files: [] },
     }),
     ...(deckFiles && { deckFiles }),
+    ...(isWindowsPlaceholder && { linkedFolders: { isCloudPlaceholder: isWindowsPlaceholder } }),
   };
 }

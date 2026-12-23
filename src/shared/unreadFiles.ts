@@ -441,7 +441,9 @@ export function observeCheckUnread(doc: Y.Doc, listener: () => void): () => void
 /**
  * What could change the files a Search scope couldn't read, for the window to ask the core again
  * when it changes (#740): each Document that failed, has no text or was read in part, and where it
- * is filed; each Linked folder's count of files in a format not read; the count of Documents; where
+ * is filed; each whose file is held, and whether any is being read, as one saved again is unread
+ * until then; each Linked folder's counts of files in a format not read and online-only; the count of
+ * Documents; where
  * the Documents of a Linked folder holding such files are filed; and the Folders' places in each
  * other. A Folder of the Library names those files from the folders on disk its filed Documents are
  * in, so filing a Document beside one, or moving it, changes what a Folder's line names (#2789).
@@ -453,11 +455,12 @@ export function unreadAskKey(
     | "status"
     | "failure"
     | "fileStatus"
+    | "fileBlocked"
     | "unreadParts"
     | "unreadPartsUnknown"
     | "linkedFolderId"
   >[],
-  linkedFolders: readonly Pick<LinkedFolder, "id" | "unsupportedFiles">[],
+  linkedFolders: readonly Pick<LinkedFolder, "id" | "unsupportedFiles" | "onlineOnly">[],
   library: Pick<LibrarySnapshot, "groups" | "assignments"> | null,
 ): string {
   const holding = new Set(linkedFolders.filter((f) => f.unsupportedFiles > 0).map((f) => f.id));
@@ -481,7 +484,9 @@ export function unreadAskKey(
       (d) =>
         `${d.id}:${d.status}:${d.failure?.reason ?? ""}:${d.fileStatus}:${d.unreadParts ? JSON.stringify(d.unreadParts) : d.unreadPartsUnknown ? "?" : ""}:${filedIn.get(d.id) ?? ""}`,
     ),
-    ...linkedFolders.map((f) => `${f.id}:${f.unsupportedFiles}`),
+    ...documents.flatMap((d) => (d.fileBlocked ? [`${d.id}:${d.fileBlocked}`] : [])),
+    documents.some((d) => d.status === "queued" || d.status === "extracting"),
+    ...linkedFolders.map((f) => `${f.id}:${f.unsupportedFiles}:${f.onlineOnly.files}`),
     documents.length,
     ...beside.map((d) => `${d.id}>${filedIn.get(d.id) ?? ""}`),
     ...(library?.groups.map(

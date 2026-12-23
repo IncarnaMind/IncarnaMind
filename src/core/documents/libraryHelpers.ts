@@ -1,5 +1,5 @@
 import type { Stats } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
 import type { Database } from "../storage";
@@ -200,17 +200,6 @@ export async function entryAt(path: string): Promise<Stats | null> {
     return await lstat(path);
   } catch {
     return null;
-  }
-}
-
-/** Whether a file can be opened for reading, without reading any of it. */
-export async function canOpen(path: string): Promise<boolean> {
-  try {
-    const handle = await open(path, "r");
-    await handle.close();
-    return true;
-  } catch {
-    return false;
   }
 }
 

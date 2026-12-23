@@ -2,6 +2,7 @@ import type * as Y from "yjs";
 import type { LiveDocument } from "../../../shared/citations";
 import type { MessageKey, MessageParams } from "../../../shared/i18n/types";
 import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../../adapters";
+import type { CheckToStart } from "../../answers/checks/checkedFileNow";
 import type { OmittedChosenDocuments } from "../../answers/checks/chosenScopeReach";
 import type {
   CheckDraw,
@@ -57,13 +58,13 @@ import type { AgentRequests } from "../requests";
 import type { ResultBound } from "../resultBound";
 import type * as revise from "../reviseProposal";
 import type { SheetFramingInput } from "../sheetParts";
-import type { AgentReach, AgentWorkings } from "../workings";
+import type { AgentReach, AgentWorkings, WorkOutDeps } from "../workings";
 import type { AgentCheckRecord, CheckRuns } from "./checkTypes";
 import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
 
 export interface AgentAccessDeps
-  extends Partial<ReferenceQuestionsApi>,
+  extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
     OwnChangesAccess,
     revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
@@ -136,8 +137,6 @@ export interface AgentAccessDeps
   citationSource(passageId: string): CitationSource | null;
   pageTexts: AnswerDocuments["pageTexts"];
   passagesCovering?: AnswerDocuments["passagesCovering"];
-  wholeFile?: import("../workings").WorkOutDeps["wholeFile"];
-  unreadParts?: import("../workings").WorkOutDeps["unreadParts"];
   /** Runs `run_analysis`'s code; absent where this computer can't run Python for IncarnaMind. */
   analysisRuntime?: AnalysisRuntime;
   /**
@@ -185,6 +184,11 @@ export interface AgentAccessDeps
   fileCheckTarget?(targetId: string): Mind | undefined;
   /** Whether `targetId` is a file's check (`file:<id>`), not a Canvas's. */
   checksAFile?(targetId: string): boolean;
+  /**
+   * Settles once the files saved again that the check searches are read, before an outside AI
+   * starts it. Resolves with what it is told when the checked file itself was saved again.
+   */
+  savedAgain?(check: CheckToStart, stop?: AbortSignal): Promise<string | null>;
   /** The pairing that handed over the file a file's check (`file:<id>`) is of; null for any other. */
   handedPairing?(targetId: string): string | null;
   /** The examples' Minds: never the User's, so no share of everything reaches one in no Folder. */

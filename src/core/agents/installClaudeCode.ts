@@ -1,4 +1,4 @@
-import type { ClaudeCodeInstaller, Logger } from "../adapters";
+import type { Logger } from "../adapters";
 import type {
   AgentClient,
   ClaudeCodeInstallAvailability,
@@ -6,6 +6,7 @@ import type {
   ExternalService,
 } from "../api";
 import type { Consent } from "../consent";
+import type { ClaudeCodeInstaller } from "./claudeCodeInstaller";
 
 const INSTALLER_SERVICE: ExternalService = {
   id: "anthropic-claude-code-installer",

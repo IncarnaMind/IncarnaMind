@@ -170,7 +170,7 @@ export interface MindCheckOptions extends RunChecksOptions {
   /** Resolves a chosen Search scope into the live Document ids it covers (#4275). */
   resolveScope?(scope: SearchScope, mindId?: string | null): string[] | null;
   /** Settles once `scopeOf` can tell every copy of the file a Note was imported from, or `stop` aborts (#2216). */
-  evidenceReady(stop: AbortSignal, mindId: string): Promise<void>;
+  evidenceReady(stop: AbortSignal, mindId: string, allDocuments: boolean): Promise<void>;
   /**
    * Settles once none of the Documents `scopeOf` takes is still being read, or after a while
    * (#3906): false when `stop` aborted it, or the core closed.
@@ -741,7 +741,7 @@ export function createMindCheck(options: MindCheckOptions) {
     );
     const { fresh, again, keys, skipped, widened } = sent;
     if (fresh.length + again.length === 0) return { kind: "nothing" };
-    await options.evidenceReady(signal, mindId);
+    await options.evidenceReady(signal, mindId, everywhere(input.allDocuments, sent));
     if (signal.aborted) return { kind: "cancelled" };
     const { empty, check: found } = options.scopeOf(mindId, everywhere(input.allDocuments, sent));
     if (empty) return empty;

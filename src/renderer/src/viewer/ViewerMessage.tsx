@@ -113,15 +113,17 @@ export function OpeningDocument({
 /**
  * Why a Document can't be shown: it was deleted, it went with its unlinked
  * Linked folder (the text its Citations quote was kept), or it is still there
- * but its file is missing or can't be reached.
+ * but its file is missing, can't be reached, or can't be opened where it is.
  */
-type GoneReason = "deleted" | "unlinked" | "missing" | "unavailable";
+type GoneReason = "deleted" | "unlinked" | "missing" | "unavailable" | "held" | "refused";
 
 const GONE_TEXT = {
   deleted: "viewer.removed.body",
   unlinked: "viewer.removed.unlinked",
   missing: "viewer.file.missing",
   unavailable: "viewer.file.unavailable",
+  held: "viewer.file.held",
+  refused: "viewer.file.refused",
 } as const;
 
 /**
@@ -147,12 +149,9 @@ export function DocumentRemoved({
  */
 export function FileGone({ quote }: { quote?: string | undefined }) {
   const { document } = useContext(ViewerFrameContext);
-  return (
-    <DocumentGone
-      quote={quote}
-      reason={document?.fileStatus === "unavailable" ? "unavailable" : "missing"}
-    />
-  );
+  const reason =
+    document?.fileStatus === "unavailable" ? (document.fileBlocked ?? "unavailable") : "missing";
+  return <DocumentGone quote={quote} reason={reason} />;
 }
 
 /** What came of "Locate file…", when it didn't bring the file back. */

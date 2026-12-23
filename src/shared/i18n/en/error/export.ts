@@ -8,6 +8,8 @@ export const messages = {
     "“{name}” was changed after it was written, so it wasn’t put back.",
   "error.export.restore.copyGone": "The copy was deleted, so there’s nothing to put back.",
   "error.export.restore.nothing": "There is nothing to put back in “{name}”.",
+  "error.export.fileChanged":
+    "“{name}” was saved again since it was checked. Check it again, then export it.",
   "error.export.rewrite.gone": "“{name}” isn’t where it was saved. Export the note again.",
   "error.export.rewrite.locked":
     "Can’t change “{name}”: it may be read-only or open elsewhere. Close it, or export again.",

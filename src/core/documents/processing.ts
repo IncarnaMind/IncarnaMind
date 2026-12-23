@@ -323,6 +323,8 @@ export interface ProcessingJob {
   readHiddenSheets?: true;
   /** Runs ahead of queued Documents and while the queue is held: a live call's Transcript (#462). */
   priority?: true;
+  /** Read again of the app's own accord, so never from a file that would first be downloaded. */
+  unasked?: true;
 }
 
 /** Reading a PDF's scanned pages from their pictures (#397). */
@@ -450,9 +452,13 @@ export type Processed =
       binary?: true;
     };
 
-/** The file couldn't be read: it is gone (`gone`), or can't be read now. */
+/**
+ * The file couldn't be read: it is gone (`gone`), or can't be read now. `onlineOnly`: nothing was
+ * asked of it, as it is a cloud placeholder and what was read of it before stands.
+ */
 interface FileUnreadable {
   outcome: "file-unreadable";
+  onlineOnly?: true;
   gone: boolean;
   message: string;
 }
