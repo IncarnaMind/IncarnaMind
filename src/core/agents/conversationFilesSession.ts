@@ -2,7 +2,6 @@ import type { Logger } from "../adapters";
 import type { SearchScope } from "../api";
 import type { RunGrant } from "./askedChecks";
 import type { ClosestPlacesTurnHandle } from "./closestPlacesTurn";
-import { startSentClosestPlaces } from "./closestPlacesWiring";
 import { cleanConversationText } from "./conversationFilesLinks";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
@@ -11,6 +10,7 @@ import {
   conversationInstructions,
 } from "./conversationFilesReply";
 import type { NoteRequestPurpose } from "./noteAskPurpose";
+import { looksLikeWholeNoteCheck } from "./noteRequestPrompt";
 import { updateCitationFilesWords } from "./updateCitationFiles";
 
 /** True when a run grant widens check search scope to all shared Documents (#4392). */
@@ -82,7 +82,21 @@ export function sentFilesHooks<E extends SentFilesEntry>(
       const allow = sameScope ? () => sameScope(entry) : undefined;
       if (allow && !allow()) return false;
       const allDocuments = isAllDocumentsTurn(entry);
-      startSentClosestPlaces(filesHooks, conversationId, pairingId, entry, allDocuments);
+      entry.closestTurn?.cancel();
+      const words = entry.words ?? "";
+      entry.closestTurn = filesHooks.startClosestPlaces?.({
+        conversationId,
+        pairingId,
+        mindId: entry.mindId,
+        query: words,
+        scope: entry.scope,
+        allDocuments,
+        purpose: entry.purpose,
+        quote: "",
+        hasNarrowCheck: Boolean(entry.narrow),
+        hasQuoteCheck: Boolean(entry.quoteCheck),
+        wholeNoteCheck: looksLikeWholeNoteCheck(words),
+      });
       const prepared = await filesHooks.prepare(
         conversationId,
         pairingId,

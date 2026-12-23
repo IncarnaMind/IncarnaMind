@@ -5,49 +5,47 @@
  */
 import type { Logger } from "../adapters";
 import type { NoteRequestPurpose, SearchScope } from "../api";
+import type { Database } from "../storage";
 import {
   type ClosestPlacesResolveDeps,
   type ClosestPlacesResult,
   type ClosestPlacesSearchDeps,
   type ClosestSearchSnapshot,
-  MAX_CLOSEST_PLACES,
+  type NoteMarkdownCopy,
   resolveClosestPlaces,
   searchClosestCandidates,
 } from "./closestPlaces";
 import type { ConversationReachSnapshot } from "./conversationFilesGather";
-import type { HeldLayout } from "./conversationFilesPublish";
+import type { ConversationFilesSyncDeps, HeldLayout } from "./conversationFilesPublish";
 
-export interface ClosestPlacesEligibility {
+/** What the closest places are looked up for: a request, unless it is a Check or about a selection. */
+interface ClosestPlacesAsked {
+  readonly mindId: string;
   readonly purpose?: NoteRequestPurpose;
   readonly quote: string;
   readonly hasSelection?: boolean;
   readonly hasNarrowCheck?: boolean;
   readonly hasQuoteCheck?: boolean;
   readonly wholeNoteCheck?: boolean;
-  readonly reach: ConversationReachSnapshot;
-  readonly mindId: string;
 }
 
-export interface ClosestPlacesTurnRequest {
+interface ClosestPlacesInReach extends ClosestPlacesAsked {
+  readonly reach: ConversationReachSnapshot;
+}
+
+export interface ClosestPlacesTurnRequest extends ClosestPlacesAsked {
   readonly conversationId: string;
   readonly pairingId: string;
-  readonly mindId: string;
   readonly query: string;
   readonly scope?: SearchScope;
   readonly allDocuments?: boolean;
-  readonly purpose?: NoteRequestPurpose;
-  readonly quote: string;
-  readonly hasSelection?: boolean;
-  readonly hasNarrowCheck?: boolean;
-  readonly hasQuoteCheck?: boolean;
-  readonly wholeNoteCheck?: boolean;
 }
 
 /**
  * Every request with files in reach qualifies, except Checks and requests about a selection.
  * Never inspects the request's wording.
  */
-export function shouldSearchClosestPlaces(input: ClosestPlacesEligibility): boolean {
+export function shouldSearchClosestPlaces(input: ClosestPlacesInReach): boolean {
   if (input.purpose?.kind === "check") return false;
   if (input.hasNarrowCheck || input.hasQuoteCheck || input.wholeNoteCheck) return false;
   if (input.quote !== "" || input.hasSelection === true) return false;
@@ -80,10 +78,7 @@ const NOOP_HANDLE: ClosestPlacesTurnHandle = {
  * against the live layout and reach at preview/delivery time. Never logs query or Document text.
  */
 export function startClosestPlacesForTurn(
-  input: ClosestPlacesEligibility & {
-    readonly query: string;
-    readonly limit?: number;
-  },
+  input: ClosestPlacesInReach & { readonly query: string },
   deps: ClosestPlacesSearchDeps &
     ClosestPlacesResolveDeps & {
       savedLayout(): HeldLayout | undefined;
@@ -93,9 +88,8 @@ export function startClosestPlacesForTurn(
 ): ClosestPlacesTurnHandle {
   if (!shouldSearchClosestPlaces(input) || input.query.trim() === "") return NOOP_HANDLE;
 
-  const now = deps.nowMs ?? (() => performance.now());
-  const startedAt = now();
-  const limit = input.limit ?? MAX_CLOSEST_PLACES;
+  const startedAt = performance.now();
+  const elapsed = () => Math.max(0, performance.now() - startedAt);
   let cancelled = false;
   let delivered = false;
   let layoutDone = false;
@@ -112,18 +106,16 @@ export function startClosestPlacesForTurn(
   // text so a file that changed or left reach before prompt delivery is updated or omitted (#4854).
   const resolveNow = (): ClosestPlacesResult | null => {
     if (cancelled || !layoutDone || snapshot === null) return null;
-    const saved = deps.savedLayout();
-    const liveReach = deps.reachNow?.() ?? input.reach;
-    return resolveClosestPlaces(snapshot, saved, liveReach, deps, limit);
+    return resolveClosestPlaces(
+      snapshot,
+      deps.savedLayout(),
+      deps.reachNow?.() ?? input.reach,
+      deps,
+    );
   };
 
   void Promise.resolve()
-    .then(() =>
-      searchClosestCandidates(
-        { query: input.query, mindId: input.mindId, reach: input.reach },
-        deps,
-      ),
-    )
+    .then(() => searchClosestCandidates(input, deps))
     .then(
       (result) => {
         if (cancelled || delivered) return;
@@ -139,7 +131,7 @@ export function startClosestPlacesForTurn(
           candidates: [],
           searchedDocumentIds: new Set(),
           searchedMindIds: new Set(),
-          durationMs: Math.max(0, now() - startedAt),
+          durationMs: elapsed(),
         };
       },
     );
@@ -161,7 +153,7 @@ export function startClosestPlacesForTurn(
         logOnce({
           ready: false,
           places: 0,
-          durationMs: Math.round(Math.max(0, now() - startedAt)),
+          durationMs: Math.round(elapsed()),
         });
         return null;
       }
@@ -182,47 +174,40 @@ export function startClosestPlacesForTurn(
   };
 }
 
-/** Wires `startClosestPlacesForTurn` onto `createCoreConversationFilesHooks` (#4854). */
-export function createClosestPlacesStarter(
-  deps: ClosestPlacesSearchDeps &
-    ClosestPlacesResolveDeps & {
-      reach(
-        pairingId: string,
-        mindId: string,
-        scope?: SearchScope,
-        allDocuments?: boolean,
-      ): ConversationReachSnapshot;
-      savedLayout(conversationId: string): HeldLayout | undefined;
-      log?: Logger;
-    },
+export interface ClosestPlacesCoreDeps {
+  documents: { closestPassages?: ClosestPlacesSearchDeps["searchDocuments"] };
+  mindIndex?: { searchScoped?: ClosestPlacesSearchDeps["searchNotes"] };
+}
+
+/** Wires `startClosestPlaces` onto `createCoreConversationFilesHooks` (#4854). */
+export function wireClosestPlaces(
+  deps: { db: Database; adapters: { log?: Logger } } & ClosestPlacesCoreDeps,
+  sync: { saved(conversationId: string): HeldLayout | undefined } | null,
+  syncDeps: ConversationFilesSyncDeps | null,
+  readNoteCopy: (mindId: string) => NoteMarkdownCopy,
 ) {
+  const searchDocuments = deps.documents.closestPassages;
+  if (!sync || !syncDeps || !searchDocuments) return undefined;
   return (request: ClosestPlacesTurnRequest): ClosestPlacesTurnHandle => {
-    const reachAt = () =>
-      deps.reach(request.pairingId, request.mindId, request.scope, request.allDocuments);
+    const { conversationId, pairingId, mindId, scope, allDocuments } = request;
+    const reachNow = () => syncDeps.reach(pairingId, mindId, scope, allDocuments);
     return startClosestPlacesForTurn(
+      { ...request, reach: reachNow() },
       {
-        query: request.query,
-        mindId: request.mindId,
-        reach: reachAt(),
-        purpose: request.purpose,
-        quote: request.quote,
-        hasSelection: request.hasSelection,
-        hasNarrowCheck: request.hasNarrowCheck,
-        hasQuoteCheck: request.hasQuoteCheck,
-        wholeNoteCheck: request.wholeNoteCheck,
-      },
-      {
-        searchDocuments: deps.searchDocuments,
-        ...(deps.searchNotes && { searchNotes: deps.searchNotes }),
-        ...(deps.nowMs && { nowMs: deps.nowMs }),
-        readUnits: deps.readUnits,
-        ...(deps.speakersOf && { speakersOf: deps.speakersOf }),
-        ...(deps.readFallbackPassages && { readFallbackPassages: deps.readFallbackPassages }),
-        ...(deps.currentDocumentHash && { currentDocumentHash: deps.currentDocumentHash }),
-        readNoteCopy: deps.readNoteCopy,
-        savedLayout: () => deps.savedLayout(request.conversationId),
-        reachNow: reachAt,
-        ...(deps.log && { log: deps.log }),
+        searchDocuments,
+        searchNotes: deps.mindIndex?.searchScoped,
+        readUnits: syncDeps.readUnits,
+        speakersOf: syncDeps.speakersOf,
+        readFallbackPassages: syncDeps.readFallbackPassages,
+        currentDocumentHash: (documentId) =>
+          deps.db.get<{ content_hash: string }>(
+            "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL AND file_status <> 'missing'",
+            [documentId],
+          )?.content_hash ?? null,
+        readNoteCopy,
+        savedLayout: () => sync.saved(conversationId),
+        reachNow,
+        log: deps.adapters.log,
       },
     );
   };

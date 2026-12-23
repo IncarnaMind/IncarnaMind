@@ -10,27 +10,27 @@ import type { Database } from "../storage";
 import { keywordText } from "./keywords";
 import type { VectorHit } from "./vectors";
 
-export interface ClosestPassageRow {
-  seq: number;
-  passage_id: string;
-  document_id: string;
-  document_name: string;
-  content_hash: string;
-  page_from: number | null;
-  page_to: number | null;
-  position: number;
-  text: string;
+export interface ClosestPassage {
+  readonly seq: number;
+  readonly passageId: string;
+  readonly documentId: string;
+  readonly documentName: string;
+  readonly contentHash: string;
+  readonly pageFrom: number | null;
+  readonly pageTo: number | null;
+  readonly position: number;
+  readonly text: string;
 }
 
 export function loadClosestPassages(
   db: Database,
   seqs: readonly number[],
-): Map<number, ClosestPassageRow> {
+): Map<number, ClosestPassage> {
   if (seqs.length === 0) return new Map();
-  const rows = db.all<ClosestPassageRow>(
-    `SELECT p.seq, p.id AS passage_id, p.document_id, d.name AS document_name,
-       coalesce(p.content_hash, d.content_hash) AS content_hash,
-       p.page_from, p.page_to, p.position, p.text
+  const rows = db.all<ClosestPassage>(
+    `SELECT p.seq, p.id AS passageId, p.document_id AS documentId, d.name AS documentName,
+       coalesce(p.content_hash, d.content_hash) AS contentHash,
+       p.page_from AS pageFrom, p.page_to AS pageTo, p.position, p.text
      FROM passages p JOIN documents d ON d.id = p.document_id
      WHERE p.seq IN (SELECT value FROM json_each(?))
        AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0`,

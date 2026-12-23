@@ -6,7 +6,7 @@ import type { UnitsInPages, UnitsReadPace } from "../documents/unitsInPages";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
 import type { NoteMarkdownCopy } from "./closestPlaces";
-import { type ClosestPlacesCoreDeps, wireClosestPlaces } from "./closestPlacesWiring";
+import { type ClosestPlacesCoreDeps, wireClosestPlaces } from "./closestPlacesTurn";
 import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
   type ConversationFilesAdapter,
