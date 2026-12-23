@@ -83,7 +83,7 @@ const tableOf = (state: Uint8Array): Y.XmlElement | undefined =>
     );
 
 test("a Mind written before Analysis tables opens to edit, its table typed, and opening it rewrites nothing", async () => {
-  expect(CONTENT_SCHEMA_VERSION).toBe(73);
+  expect(CONTENT_SCHEMA_VERSION).toBe(74);
   const dataDir = await createTempDataFolder();
   const core = startCore(dataDir);
   const mind = await core.createMind({ title: "Older" });

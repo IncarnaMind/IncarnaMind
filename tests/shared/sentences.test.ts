@@ -1,11 +1,6 @@
 import { describe, expect, test } from "vitest";
-import {
-  INLINE_NODE,
-  isClaim,
-  lastSentence,
-  onlyNamesItsTable,
-  sentenceSpans,
-} from "../../src/shared/sentences";
+import { lastSentence } from "../../src/shared/lastSentence";
+import { INLINE_NODE, isClaim, onlyNamesItsTable, sentenceSpans } from "../../src/shared/sentences";
 
 const sentences = (text: string) => sentenceSpans(text).map(({ from, to }) => text.slice(from, to));
 
@@ -136,6 +131,20 @@ describe("The sentences of a paragraph", () => {
       "Smith Dep. 45:3–12.",
       "The first sentence cites only.",
     ]);
+  });
+
+  // protects=a source named in brackets after the stop, as a chat page's source label pastes, is checked with the sentence it stands after, never on its own and never left out (#5028); fails_when=Check asks whether "(City News)" is supported, or a sentence in brackets with a stop of its own joins the one before
+  test.each<[string, string[]]>([
+    ["The ferry ran on 341 days. (City News)", ["The ferry ran on 341 days. (City News)"]],
+    ["It ran on 341 days. (U.S. News, 2025).", ["It ran on 341 days. (U.S. News, 2025)."]],
+    ["全年运营341天。（海港日报）", ["全年运营341天。（海港日报）"]],
+    ["全年运营341天。（海港日报）。", ["全年运营341天。（海港日报）。"]],
+    ["Fares rose. (No boat ran in May.)", ["Fares rose.", "(No boat ran in May.)"]],
+    ["票价上涨。\n（海港日报）", ["票价上涨。", "（海港日报）"]],
+    ["(City News)", ["(City News)"]],
+    ["（海港日报）", ["（海港日报）"]],
+  ])("a source's name in brackets goes with its sentence: %j", (text, found) => {
+    expect(sentences(text)).toEqual(found);
   });
 
   test.each([

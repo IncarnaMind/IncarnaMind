@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import {
   isLeftOut,
   type LeftOutRange,
+  MAIL_QUOTE_ATTRIBUTE,
   mailThreadChecked,
   mailThreadIn,
 } from "../../../shared/mailThread";
@@ -11,11 +12,15 @@ import { textBlocks } from "../../proposals/write";
 import { textOf } from "./readText";
 import { everySentence, keptAsView, markedSentences, type SelectedSentence } from "./sentences";
 
-const isQuoted = (element: Y.XmlElement): boolean => {
-  for (let at: unknown = element.parent; at instanceof Y.XmlElement; at = at.parent)
-    if (at.nodeName === "blockquote") return true;
-  return false;
-};
+function quoteOf(element: Y.XmlElement): { quoted: boolean; mail: boolean } {
+  let quoted = false;
+  for (let at: unknown = element.parent; at instanceof Y.XmlElement; at = at.parent) {
+    if (at.nodeName !== "blockquote") continue;
+    if (at.getAttribute(MAIL_QUOTE_ATTRIBUTE)) return { quoted: true, mail: true };
+    quoted = true;
+  }
+  return { quoted, mail: false };
+}
 
 const threadOf = perNote((blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, LeftOutRange[]> => {
   const { doc } = blocks;
@@ -27,7 +32,7 @@ const threadOf = perNote((blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, Left
     elements.map((element) => ({
       text: textOf(element),
       heading: element.nodeName === "heading",
-      quoted: isQuoted(element),
+      ...quoteOf(element),
     })),
   );
   return new Map(

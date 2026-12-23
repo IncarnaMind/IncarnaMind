@@ -89,6 +89,18 @@ test("prices in Markdown are never a formula, and what isn't read stays as its w
   ]);
 });
 
+// protects=a signature pasted into a new Note stays the text it is, its lines one under the other (#5028); fails_when=its lines are joined into the Note's title
+test.each(["Kind regards,\nJo Lindqvist", "祝好\n林乔"])("%j is never the title", (text) => {
+  const lines = text
+    .split("\n")
+    .flatMap((line, at) => [...(at ? [schema.node("hardBreak")] : []), schema.text(line)]);
+  const pasted = titlePaste(
+    empty(),
+    new Slice(Fragment.from(schema.node("paragraph", null, lines)), 1, 1),
+  );
+  expect(pasted?.inserted).toBe(false);
+});
+
 const pasteLine = (text: string) => {
   const paragraph = schema.nodes.paragraph?.create(null, schema.text(text));
   const prepared = titlePaste(empty(), new Slice(Fragment.from(paragraph ?? []), 1, 1));

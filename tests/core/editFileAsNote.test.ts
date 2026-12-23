@@ -10,6 +10,8 @@ import { carriedCheckOf } from "../../src/core/answers/checks/carriedCheck";
 import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../src/core/api";
 import { keepCheckAsView } from "../../src/shared/claimParts";
+import { readMindCheck, recordMindCheck } from "../../src/shared/mindCheck";
+import { isRowSkipKey } from "../../src/shared/rowResults";
 import { unreadPlacesIn } from "../../src/shared/unreadPlaces";
 import { readVerification, writeVerification } from "../../src/shared/verification";
 import { buildAgentShim } from "../helpers/agents";
@@ -207,6 +209,62 @@ describe("Edit as a note", () => {
     if (made.kind !== "opened") throw new Error(JSON.stringify(made));
     const client = await connectToMind(core, made.mind.id);
     expect((await countsOf(core, client, made.mind.id, coast.id)).health.toCheck).toEqual([]);
+  });
+
+  // protects=a file checked before its rows that say the same were each kept as left out shows none of them as not checked yet, on its card and in its record, without another check, while a row under other headings still counts (#5040); fails_when=an older check's repeated rows stay "not checked yet", or a row is passed over that the check wasn't asked about under its headings
+  test.each([
+    {
+      language: "en",
+      heads: [
+        ["Berth", "Use"],
+        ["Berth", "Owner"],
+      ],
+      row: ["North", "–"],
+    },
+    {
+      language: "zh-CN",
+      heads: [
+        ["泊位", "用途"],
+        ["泊位", "业主"],
+      ],
+      row: ["北侧", "–"],
+    },
+  ])("an older check's repeated rows count as it left them, $language", async (given) => {
+    const { core, files, coast, checked } = await checkedFilesCore(
+      SOURCE,
+      () => "nothing to check",
+    );
+    const [first = [], other = []] = given.heads;
+    const { document, check } = await checked(
+      await writeSourceFile(
+        files,
+        "Berths.docx",
+        wordFile({
+          body: [first, first, other]
+            .map((head, at) => paragraph(`${VANS} ${at}`) + table([head, given.row]))
+            .join(""),
+        }),
+      ),
+    );
+    const settings = check.doc.getMap(MIND_SETTINGS_FIELD);
+    const run = readMindCheck(settings);
+    if (!run) throw new Error("The file has no check.");
+    const [kept, repeated, elsewhere] = run.skipped.filter(
+      (key) => isRowSkipKey(key) && !key.includes(given.heads[0]?.[1] ?? ""),
+    );
+    expect(elsewhere).toBeDefined();
+    const older = (without: readonly (string | undefined)[]) =>
+      recordMindCheck(settings, {
+        ...run,
+        skipped: run.skipped.filter((key) => !without.includes(key)),
+      });
+    older([repeated]);
+    expect((await countsOf(core, check, check.targetId, coast.id)).health.toCheck).toEqual([]);
+    older([repeated, elsewhere]);
+    expect((await countsOf(core, check, check.targetId, coast.id)).health.toCheck).toHaveLength(1);
+    older([kept, repeated, elsewhere]);
+    expect((await countsOf(core, check, check.targetId, coast.id)).health.toCheck).toHaveLength(3);
+    expect(document.id).toBeTruthy();
   });
 
   // protects=a digit a Word file sets raised or lowered is checked as such, "10²" and never "102", in a sentence, beside one and in a table row, while the file's own words stay as they were and a line with one that has nothing to check is settled (#5040); fails_when=a check is asked about "102", or such a line or row stays "not checked yet"

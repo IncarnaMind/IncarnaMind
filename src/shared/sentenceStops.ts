@@ -150,6 +150,10 @@ export function segmentsOf(text: string, earlier: boolean): { from: number; to: 
   return segments;
 }
 
+/** A few words in one pair of brackets, with no stop at their end: a source's name, as "(City News)". */
+export const ONLY_IN_BRACKETS =
+  /^(?:\([^()\n]{0,79}[^()\n.!?]\)\.?|（[^（）\n]{0,79}[^（）\n。！？]）。?)$/u;
+
 /** A source's number right after a full stop: "…的稳定性。[77] 最大的模型". */
 export const SOURCE_NUMBER =
   /(?<=[.!?。！？]["'”’)）」』]?)(?:\[\p{Nd}{1,3}(?:[-–,，、]\s?\p{Nd}{1,3})*\])+/gu;

@@ -6,7 +6,7 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { FOOTNOTE_NODE } from "../../../core/api";
-import { rowResultStands, rowSkipKey } from "../../../shared/rowResults";
+import { isRowSkipKey, rowResultStands, rowSkipKey } from "../../../shared/rowResults";
 import type { ShownClaim } from "./claimChecks";
 import { claimOverlapping, claimsWithin } from "./claimLookup";
 import type { KeptPlace } from "./keptMarks";
@@ -120,6 +120,41 @@ export function checkedRowWords(editor: Pick<Editor, "state">, claim: ShownClaim
 export function rowLeftOut(row: ProseMirrorNode, skipped: ReadonlySet<string>): boolean {
   const id: unknown = firstCellOf(row)?.firstChild?.attrs[BLOCK_ID_ATTRIBUTE];
   return typeof id === "string" && skipped.has(rowSkipKey(id, row.children.map(cellText)));
+}
+
+/**
+ * Where the rows stand that a file's own check left out. It asks about the same cells under the same
+ * headings once, and until #5040 it kept its finding by the first of the rows that say them. A table
+ * whose cells span rows is taken row by row: such a cell moves the headings of those below it.
+ */
+export function rowsLeftOutIn(doc: ProseMirrorNode, skipped: ReadonlySet<string>): Set<number> {
+  const leftOut = new Set<number>();
+  if (![...skipped].some(isRowSkipKey)) return leftOut;
+  const saying = new Map<string, { at: number[]; leftOut: boolean }>();
+  for (const [table, start] of tablesIn(doc, -1)) {
+    const cellsOf = (row: ProseMirrorNode) =>
+      row.children.map((cell) => [cellText(cell), cell.attrs.colspan]);
+    const isHead = (row: ProseMirrorNode) =>
+      row.children.every((cell) => cell.type.name === "tableHeader");
+    const spansRows = table.children.some((row) =>
+      row.children.some((cell) => cell.attrs.rowspan > 1),
+    );
+    const heads = table.children.findIndex((row) => !isHead(row));
+    const under = JSON.stringify(table.children.slice(0, Math.max(0, heads)).map(cellsOf));
+    table.forEach((row, offset) => {
+      const at = start + 1 + offset;
+      const isLeftOut = rowLeftOut(row, skipped);
+      if (isLeftOut) leftOut.add(at);
+      if (spansRows) return;
+      const asked = `${under}${JSON.stringify(cellsOf(row))}`;
+      const same = saying.get(asked) ?? { at: [], leftOut: false };
+      same.at.push(at);
+      same.leftOut ||= isLeftOut;
+      saying.set(asked, same);
+    });
+  }
+  for (const same of saying.values()) if (same.leftOut) for (const at of same.at) leftOut.add(at);
+  return leftOut;
 }
 
 /** The places of a row's cells that its result covers: each with no mark of its own. */

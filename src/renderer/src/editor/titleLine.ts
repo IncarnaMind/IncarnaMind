@@ -42,7 +42,8 @@ export function titlePaste(
   const paragraph = schema.nodes.paragraph;
   if (!paragraph || doc.childCount !== 1 || !isTitleLine(doc.firstChild)) return null;
   const line = oneLineOf(slice.content);
-  return line && !readsAsText(line.textBetween(0, line.size))
+  const isBroken = line?.content.some((node) => node.type.name === "hardBreak");
+  return line && !isBroken && !readsAsText(line.textBetween(0, line.size))
     ? { transaction: state.tr.replaceSelection(new Slice(line, 0, 0)), inserted: true }
     : { transaction: state.tr.setNodeMarkup(0, paragraph), inserted: false };
 }

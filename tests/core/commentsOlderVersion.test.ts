@@ -49,7 +49,7 @@ const versionOf = (state: Uint8Array): unknown => {
 };
 
 test("a Mind written before comments opens to edit, and opening it alone rewrites nothing", async () => {
-  expect(CONTENT_SCHEMA_VERSION).toBe(73);
+  expect(CONTENT_SCHEMA_VERSION).toBe(74);
   const dataDir = await createTempDataFolder();
   const core = startCore(dataDir);
   const mind = await core.createMind({ title: "Older" });
