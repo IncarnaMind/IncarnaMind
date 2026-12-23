@@ -12,21 +12,30 @@ const BEATS = 60;
 export function createCheckClock(ms = CHECK_MS) {
   const over = new AbortController();
   const judged = new Set<string>();
-  let beats = 0;
-  const timer = setInterval(() => {
-    beats += 1;
-    if (beats < BEATS) return;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let ended = false;
+  const start = () => {
     clearInterval(timer);
-    over.abort();
-  }, ms / BEATS);
+    let beats = 0;
+    timer = setInterval(() => {
+      beats += 1;
+      if (beats < BEATS) return;
+      clearInterval(timer);
+      over.abort();
+    }, ms / BEATS);
+  };
+  start();
   return {
     signal: over.signal,
     /** The sentences or cells a report landed a result for, by their ids. */
     judged(ids: readonly string[]) {
       const before = judged.size;
       for (const id of ids) judged.add(id);
-      if (judged.size > before) beats = 0;
+      if (judged.size > before && !ended && !over.signal.aborted) start();
     },
-    end: () => clearInterval(timer),
+    end() {
+      ended = true;
+      clearInterval(timer);
+    },
   };
 }

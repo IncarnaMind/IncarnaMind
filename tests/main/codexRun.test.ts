@@ -398,11 +398,15 @@ describe("a check run on the User's own Codex (#3639)", () => {
     });
     await mode("slow");
     const check = new AbortController();
+    let started = false;
     let ended = false;
-    const job = run(check.signal, undefined, { runMs: 500, codexStallMs: 60_000 }).finally(() => {
+    const atWork = () => {
+      started = true;
+    };
+    const job = run(check.signal, atWork, { runMs: 500, codexStallMs: 60_000 }).finally(() => {
       ended = true;
     });
-    await vi.waitFor(() => expect(execOf()).toBeDefined(), { timeout: 15_000 });
+    await vi.waitFor(() => expect(started).toBe(true), { timeout: 15_000 });
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     expect(ended).toBe(false);
     check.abort();
