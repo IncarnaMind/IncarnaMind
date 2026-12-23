@@ -1,6 +1,6 @@
 import type * as Y from "yjs";
 import { translate } from "../../../shared/i18n";
-import { readMindCheck, writeMindCheck, writeWholeCheck } from "../../../shared/mindCheck";
+import { readMindCheck, recordMindCheck, writeMindCheck } from "../../../shared/mindCheck";
 import type { RunGrant, SingleSentenceCheckScope } from "../../agents/askedChecks";
 import type { AgentPairing, ClaimCheckFailure, OwnAiCheckProblem } from "../../api";
 import type { Language } from "../../language";
@@ -169,7 +169,7 @@ export function updateOutsideMindCheck(
           ...(previous === null || previous.stop !== null ? input.uncoveredAiOwnBlockIds : []),
         ]),
       ];
-  writeWholeCheck(settings, {
+  recordMindCheck(settings, true, {
     at: input.at,
     sentences: input.sentences,
     stop: null,

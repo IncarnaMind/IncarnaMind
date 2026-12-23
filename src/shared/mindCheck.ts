@@ -128,11 +128,10 @@ export const readWhole = (run: MindCheckRun | null): boolean =>
 export const mindCheckOf = (doc: Y.Doc): MindCheckRun | null =>
   readMindCheck(doc.getMap(MIND_SETTINGS_FIELD));
 
-/** Records a check; more of what the last one found, with its time, keeps what that one `reads`. */
+/** Records a check; one that doesn't say what it `reads` keeps what the last one did. */
 export function writeMindCheck(settings: Y.Map<unknown>, run: MindCheckRun): void {
   const { unchecked, uncheckedBlocks, ...base } = run;
-  const last = readMindCheck(settings);
-  const reads = run.reads ?? (last?.at === run.at ? last.reads : undefined);
+  const reads = run.reads ?? readMindCheck(settings)?.reads;
   settings.set(KEY, {
     ...base,
     ...(reads !== undefined && { reads }),
@@ -144,9 +143,12 @@ export function writeMindCheck(settings: Y.Map<unknown>, run: MindCheckRun): voi
   });
 }
 
-/** Records a check that went through all a check of this version reads. */
-export const writeWholeCheck = (settings: Y.Map<unknown>, run: MindCheckRun): void =>
-  writeMindCheck(settings, { ...run, reads: CHECK_READS });
+/** Records a finished check. `whole`: it went through all a check of this version reads. */
+export const recordMindCheck = (
+  settings: Y.Map<unknown>,
+  whole: boolean,
+  run: MindCheckRun,
+): void => writeMindCheck(settings, whole ? { ...run, reads: CHECK_READS } : run);
 
 /**
  * Adds `blockIds` to an existing complete `MindCheckRun`'s `uncheckedBlocks` list without
