@@ -34,7 +34,7 @@ An AI model of IncarnaMind's own can't be set up any more. Where a row says "the
 
 **What it changes.** A change to the note you asked from applies at once, with Undo. A change to another of your notes waits for you.
 
-**It keeps the conversation too.** Deleting a conversation in IncarnaMind also deletes the copy Claude Code, Codex or OpenCode keeps. Qwen Code, Kimi Code, Antigravity, Gemini CLI, Goose and a program you added yourself keep theirs on this computer until you remove it there. [privacy.md](privacy.md) says where. What the service behind the program keeps is in that service's terms.
+**It keeps the conversation too.** If the program has lost it, your next request sends that program the latest messages again from IncarnaMind's record. Deleting a conversation in IncarnaMind also deletes the copy Claude Code, Codex or OpenCode keeps. Qwen Code, Kimi Code, Antigravity, Gemini CLI, Goose and a program you added yourself keep theirs on this computer until you remove it there. [privacy.md](privacy.md) says where. What the service behind the program keeps is in that service's terms.
 
 ## Nothing of yours goes without a choice
 

@@ -1957,7 +1957,7 @@ if (args.includes("app-server")) {
       log({ event: "turn" });
       send({ id: msg.id, result: { turn: { id: turnId } } });
       send({ method: "turn/started", params: { threadId: tid, turn: { id: turnId } } });
-      if (text.includes("HOLD_32600")) {
+      if (text.includes("the User's request: HOLD_32600")) {
         writeFileSync(${JSON.stringify(activeFile)}, String(process.pid));
       } else {
         send({ method: "item/completed", params: { threadId: tid, item: { id: "m-" + turns, type: "agentMessage", text: "PID=" + process.pid } } });

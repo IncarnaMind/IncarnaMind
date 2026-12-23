@@ -776,7 +776,7 @@ export function createChecks(given: ChecksOptions) {
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
     return markWithScanQuotes(
       withResult(
-        carried ? judgedAs(check, carried) : withClausesRead(check, judged, blocks),
+        carried ? judgedAs(check, carried) : withClausesRead(check, judged, blocks, sourceText),
         result,
         at,
         sourceText,

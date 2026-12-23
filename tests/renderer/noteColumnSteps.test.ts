@@ -229,6 +229,29 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     });
   };
 
+  // protects=a request whose AI was given only the conversation's later messages says so in one line above the reply, as it runs and when read again from the record; any other request says nothing (#5092); fails_when=the User takes an answer for one that knew the whole conversation
+  test("says when the AI has only the later messages", async () => {
+    const line = () => container.querySelector('[data-testid="note-column-later-only"]');
+    const turn = { ...makeTurn("turn-1"), outcome: "landed" as const, reply: "Heron." };
+    await renderTurns([turn]);
+    expect(line()).toBeNull();
+    await renderTurns([{ ...turn, laterOnly: true }]);
+    expect(line()?.textContent).toBe(
+      "Claude Code has only the later messages of this conversation.",
+    );
+    const reply = container.querySelector('[data-testid="note-column-reply"]');
+    if (!reply) throw new Error("No reply shown");
+    expect([
+      ...container.querySelectorAll(
+        '[data-testid="note-column-later-only"], [data-testid="note-column-reply"]',
+      ),
+    ]).toEqual([line(), reply]);
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(line()?.textContent).toBe("Claude Code 只拿到了这个对话较近的消息。");
+  });
+
   // protects=the live timeline starts open and groups ten Documents into one expandable row; fails_when=steps start closed, duplicate a long Document, or show percentages
   test("shows one working line that opens and closes grouped steps in EN and zh-CN", async () => {
     const turn = makeTurn("turn-1");
@@ -244,8 +267,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: null,
           startedAt: new Date(Date.now() - 12_000).toISOString(),
           endedAt: null,
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 10,
           mode: null,
           askingSince: null,
@@ -321,8 +343,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: "claude-sonnet-5-5",
           startedAt,
           endedAt,
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 10,
           mode: null,
           askingSince: null,
@@ -338,8 +359,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: null,
           startedAt: new Date(Date.now() - 5_000).toISOString(),
           endedAt: null,
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 1,
           mode: null,
           askingSince: null,
@@ -414,8 +434,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: null,
           startedAt: "2026-11-29T10:00:00.000Z",
           endedAt: "2026-11-29T10:00:12.000Z",
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 3,
           mode: null,
           askingSince: null,
@@ -514,8 +533,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: "claude-sonnet-5-5",
           startedAt: "2026-11-29T10:00:00.000Z",
           endedAt: "2026-11-29T10:00:08.000Z",
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 2,
           mode: null,
           askingSince: null,
@@ -601,7 +619,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           waiting: [],
           problem: null,
           versions: null,
-          fresh: false,
           mode: null,
           questions: [question],
           queued: [],
@@ -628,8 +645,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: null,
           startedAt: new Date(Date.now() - 6_000).toISOString(),
           endedAt: null,
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 2,
           mode: null,
           askingSince: Date.now(),
@@ -691,8 +707,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: null,
           startedAt: "2026-11-29T10:00:00.000Z",
           endedAt: null,
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 0,
           mode: null,
           askingSince: null,
@@ -815,8 +830,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: "claude-sonnet-5-5",
           startedAt: "2026-11-29T10:00:00.000Z",
           endedAt: "2026-11-29T10:00:07.000Z",
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 0,
           mode: null,
           askingSince: null,
@@ -922,8 +936,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: null,
           startedAt: "2026-11-29T10:00:00.000Z",
           endedAt: "2026-11-29T10:00:05.000Z",
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 0,
           mode: null,
           askingSince: null,
@@ -1002,8 +1015,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: null,
           startedAt: "2026-11-29T10:00:00.000Z",
           endedAt: "2026-11-29T10:00:04.000Z",
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 0,
           mode: null,
           askingSince: null,
@@ -1130,8 +1142,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: null,
           startedAt: "2026-11-29T10:00:00.000Z",
           endedAt: "2026-11-29T10:00:05.000Z",
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 0,
           mode: null,
           askingSince: null,
@@ -1213,8 +1224,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       model: null,
       startedAt: "2026-11-29T10:00:00.000Z",
       endedAt: "2026-11-29T10:00:09.000Z",
-      fresh: false,
-      renewed: false,
+      laterOnly: false,
       documentsFound: 0,
       mode: null,
       askingSince: null,
@@ -2217,8 +2227,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
           model: null,
           startedAt: "2026-11-29T10:00:00.000Z",
           endedAt: "2026-11-29T10:00:05.000Z",
-          fresh: false,
-          renewed: false,
+          laterOnly: false,
           documentsFound: 0,
           mode: null,
           askingSince: null,
@@ -2275,8 +2284,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
             model: null,
             startedAt: "2026-11-29T10:00:00.000Z",
             endedAt: "2026-11-29T10:00:05.000Z",
-            fresh: false,
-            renewed: false,
+            laterOnly: false,
             documentsFound: 0,
             mode: null,
             askingSince: null,
@@ -2335,8 +2343,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       startedAt: "2026-11-29T10:00:00.000Z",
       waiting: [],
       made: [],
-      fresh: false,
-      renewed: false,
+      laterOnly: false,
       quiet: false,
       model: null,
       steps: [],

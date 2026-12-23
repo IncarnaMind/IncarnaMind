@@ -11,13 +11,19 @@ import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { checkedFilesCore, countsOf } from "../helpers/checkedFiles";
 import { checkingModel, isCheckRun } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";
-import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
+import { checkFile } from "../helpers/fileChecks";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
 import { clause, numberedWord } from "../helpers/numberedWord";
 import { called } from "../helpers/ownRunShared";
-import { paragraph, tracked, wordFile } from "../helpers/word";
+import { paragraph, table, tracked, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const CONTRACTS = [
@@ -127,6 +133,40 @@ describe("a Check on the User's own AI", () => {
       asked.clauses = {};
       await press({ kind: "file", documentId: document.id });
       expect(asked.clauses[drawnClaim]).toEqual([drawnClause.replace(drawn[2], drawn[1])]);
+      await core.close();
+    },
+    60_000,
+  );
+
+  it.each(CONTRACTS)(
+    "gives those a table's row names, and its result stands until they change ($language)",
+    async (contract) => {
+      const { first, names } = contract;
+      const { core, files, checked, press, asked } = await checkedFilesCore(FACTS, supported);
+      const file = (lines: readonly string[]) => {
+        const [, words = ""] = /^\S+ (.*)$/u.exec(first[4]) ?? [];
+        const row = [names[0], words.replace("Survival. ", "")];
+        return wordFile({
+          body: [...lines.map((l) => paragraph(l)), table([["A", "B"], row])].join(""),
+        });
+      };
+      const { document, check, folderId } = await checked(
+        await writeSourceFile(files, `${names[0]}.docx`, file(first.slice(0, 4))),
+      );
+      expect(given(asked.clauses)).toEqual([[first[2], first[3]]]);
+      const { health } = await countsOf(core, check, check.targetId, folderId);
+      expect(health.recheck).toEqual([]);
+
+      const second = renumbered(contract).slice(0, 5);
+      const [draft] = await addAndProcess(core, [
+        await writeSourceFile(files, `${names[1]}.docx`, file(second)),
+      ]);
+      if (!draft) throw new Error("The draft wasn't added.");
+      await core.makeNewVersion({ documentId: document.id, addedId: draft.id });
+      await waitForProcessing(core, [document.id]);
+      asked.clauses = {};
+      await press({ kind: "file", documentId: document.id });
+      expect(given(asked.clauses)).toEqual([[second[2], second[3]]]);
       await core.close();
     },
     60_000,
@@ -287,6 +327,31 @@ describe("a check with IncarnaMind's own model", () => {
       `${contract.first[2]}\n${contract.first[3]}`,
     );
     expect(promptOf("Fees are due within 30 days.")).not.toContain("clauses>");
+  }, 60_000);
+
+  it("is given those a file's table row names, and its result stands", async () => {
+    const words = SURVIVAL;
+    const { core, promptOf } = await start({ [`Survival — ${words}`]: {} });
+    const { id: folderId } = await core.createLibraryGroup({ name: "Coast", description: "" });
+    const [file] = await addAndProcess(core, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "Agreement.docx",
+        wordFile({
+          body: [
+            ...contract.first.slice(0, 4).map((line) => paragraph(line)),
+            table([["Survival", words]]),
+          ].join(""),
+        }),
+      ),
+    ]);
+    if (!file) throw new Error("The file wasn't added.");
+    for (const { id } of await core.listDocuments()) await core.assignDocumentGroup(id, folderId);
+    const { client } = await checkFile(core, file.id);
+    if (!client) throw new Error("The file wasn't checked.");
+    expect(toldIn(promptOf(words))).toBe(`${contract.first[2]}\n${contract.first[3]}`);
+    const { health } = await countsOf(core, client, client.targetId, folderId);
+    expect(health.recheck).toEqual([]);
   }, 60_000);
 
   it("is given them, and not how the Note begins and ends, in a check of one sentence", async () => {

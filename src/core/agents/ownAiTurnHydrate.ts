@@ -18,7 +18,7 @@ import {
   hydrateNoteChangeCard,
   refreshReadingNames,
 } from "./ownAiTurnHydrateParts";
-import { parseNoteChanges } from "./ownAiTurnPersist";
+import { parseNoteChanges, parseResultMeta } from "./ownAiTurnPersist";
 import { parseTurnSteps } from "./persistedSteps";
 import { type LiveDocumentLookup, parseTurnReading } from "./readCoverage";
 
@@ -265,6 +265,7 @@ export function hydrateTurnRows(
       ...(reading !== null && { reading }),
       ...(noteChanges && { noteChanges }),
       ...(row.ended_at_ask === 1 && { endedAtAsk: true }),
+      ...(parseResultMeta(row.result_meta, deps.log).laterOnly && { laterOnly: true }),
       ...(pairingId && { pairingId }),
       ...(client && { client }),
       ...(agent && { agent }),
