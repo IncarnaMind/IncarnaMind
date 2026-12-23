@@ -10,7 +10,7 @@ export type CheckedFiles = ReturnType<typeof createCheckedFiles>;
  */
 export function createCheckedFiles(
   db: Database,
-  textCopies: Pick<TextCopies, "sharing">,
+  textCopies: Pick<TextCopies, "sharing" | "closest">,
   noteHoldsCheck: (mindId: string) => boolean,
 ) {
   const inNotes = `
@@ -52,6 +52,11 @@ export function createCheckedFiles(
       const others = candidates().filter(among);
       if (others.length === 0) return [];
       return textCopies.sharing(texts(), others, new Set(), importedFiles).filter(checked);
+    },
+
+    /** The one of them, of the ones `among` takes, that holds the most of `text`; null for none. */
+    closest(text: TextVersion, among: (documentId: string) => boolean): string | null {
+      return textCopies.closest(text, candidates().filter(among)).find(checked) ?? null;
     },
   };
 }
