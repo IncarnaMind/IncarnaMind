@@ -6,7 +6,6 @@
  * empty, never guessed.
  */
 import * as Y from "yjs";
-import { tableShownIn } from "../../shared/analysisTables";
 import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
 import { readClaimChange } from "../../shared/claimChange";
@@ -37,14 +36,7 @@ import { versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
 import { isSkippedLine, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
-import {
-  type CheckRow,
-  checkRowOf,
-  checkRows,
-  countSentence,
-  countTable,
-  emptyHealth,
-} from "../../shared/noteHealth";
+import { type CheckRow, checkRowOf, emptyHealth } from "../../shared/noteHealth";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { comparableSentence, INLINE_NODE, sentenceSpans, wordsAt } from "../../shared/sentences";
@@ -104,6 +96,7 @@ import { markReadSet } from "./markReadSet";
 import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
 import { gateReplacedQuotes } from "./replacedWall";
 import { shownWorkedOut, soleSentenceSays } from "./says";
+import { createPlaceCounter, type UnlistedPlaces, unlistedCounts } from "./unlistedPlaces";
 import {
   candidatesOfPart,
   canShowPassage,
@@ -532,12 +525,6 @@ function holdsAiText(element: Y.XmlElement, from: number, to: number): boolean {
   return false;
 }
 
-/** The places the page counts in these rows that `sentences` doesn't hold: Analysis tables, and Citations not found (#4138). */
-export interface UnlistedPlaces {
-  supported: number;
-  look: number;
-}
-
 export function readRecord(sources: RecordSources): {
   sentences: SentenceItem[];
   citations: CitationItem[];
@@ -566,6 +553,7 @@ export function readRecord(sources: RecordSources): {
   const recordCites: RecordCiteItem[] = [];
   const requests: string[] = [];
   const uncounted = emptyHealth();
+  const count = createPlaceCounter(uncounted, gate, sources.reach ?? null);
   let place = 0;
   const readNow = (citations: readonly Partial<CitationAttributes>[]) =>
     citations.map((attributes, pos) => ({
@@ -596,7 +584,7 @@ export function readRecord(sources: RecordSources): {
     const chart = element.nodeName === CHART_NODE ? ({ kind: "chart" } as const) : {};
     if (!result || (kept && !foundAgainst(check, result))) {
       if (kept || shown.state === "kept")
-        countSentence(uncounted, {
+        count.sentence({
           from: place++,
           text: sentence,
           ...chart,
@@ -930,7 +918,7 @@ export function readRecord(sources: RecordSources): {
     const chart = sentence.element.nodeName === CHART_NODE;
     const parent = sentence.element.parent;
     const inCell = parent instanceof Y.XmlElement && parent.nodeName === "tableCell";
-    countSentence(uncounted, {
+    count.sentence({
       from: place++,
       text: sentence.text,
       ...(chart && { kind: "chart" as const }),
@@ -953,28 +941,12 @@ export function readRecord(sources: RecordSources): {
       if (!(block instanceof Y.XmlElement) || isProposed(block) || block.nodeName !== "table")
         continue;
       if (!keptBinding(doc, block.getAttribute(ANALYSIS_TABLE_ATTRIBUTE))) continue;
-      countTable(
-        uncounted,
-        place++,
-        tableShownIn(
-          doc,
-          nodeOf(block),
-          "en",
-          versions,
-          sources.keptInside ? gate.keptInside : null,
-        ),
-      );
+      count.table(place++, doc, nodeOf(block), versions);
     }
   }
-  const uncountedRows = new Map(
-    checkRows(withoutTitles(uncounted, verification, checked.length)).map(({ row, places }) => [
-      row,
-      places.length,
-    ]),
+  const { notChecked, unlisted } = unlistedCounts(
+    withoutTitles(uncounted, verification, checked.length),
   );
-  const uncountedIn = (row: CheckRow) => uncountedRows.get(row) ?? 0;
-  const notChecked = uncountedIn("toCheck") + uncountedIn("cantCheck");
-  const unlisted = { supported: uncountedIn("supported"), look: uncountedIn("look") };
 
   const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
   const idOf = new Map<Footnote, string>();

@@ -34,14 +34,9 @@ import { firstLineOf } from "../mindText";
 import { renderCsv } from "./csv";
 import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
-import {
-  type CitationItem,
-  type RecordCiteItem,
-  readRecord,
-  type SentenceItem,
-  type UnlistedPlaces,
-} from "./read";
+import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
 import { collectDocumentRefs, type DocumentRefs } from "./recordRefs";
+import type { UnlistedPlaces } from "./unlistedPlaces";
 import { leftUnread } from "./unread";
 import {
   createWallGate,
