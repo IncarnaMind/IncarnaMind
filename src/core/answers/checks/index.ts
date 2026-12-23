@@ -172,6 +172,7 @@ import {
 } from "./sentences";
 import { framingReader } from "./standing";
 import { createTextEnds } from "./textEnds";
+import { createUnreadRefresh } from "./unreadRefresh";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
 import { createContradictionWatch, type WatchOptions } from "./watch";
@@ -1816,6 +1817,7 @@ export function createChecks(given: ChecksOptions) {
 
   return {
     ...verify,
+    refreshUnread: createUnreadRefresh({ ...options, content: judgedContent }),
     pictureNotRead,
 
     /** An Answer's sentences with Citations, checked before it ends (./answerCheck). */

@@ -18,7 +18,10 @@ import type { MindCheckScope } from "./verify";
 import { createTableCache } from "./verifyTables";
 
 export interface PictureNotReadOptions
-  extends Pick<FileShapes, "readDrawnPages" | "readSlides" | "readWordBlocks"> {
+  extends Pick<
+    FileShapes,
+    "readDrawnPages" | "readSheetsLeftOut" | "readSlides" | "readWordBlocks"
+  > {
   content: Pick<CheckContent, "read">;
   titleOf(targetId: string): string;
   scopeOf(targetId: string, allDocuments: boolean): MindCheckScope;
@@ -29,7 +32,7 @@ export interface PictureNotReadOptions
     limit: number,
     documentIds: readonly string[],
   ): readonly WindowedPassage[];
-  document(documentId: string): Pick<Document, "name" | "kind" | "contentHash">;
+  document(documentId: string): Document;
   units(documentId: string): readonly UnitText[];
 }
 
@@ -94,7 +97,8 @@ export function createPictureNotRead(options: PictureNotReadOptions) {
       options.readWordBlocks(documentId),
     ]);
     const units = slides || word ? undefined : options.units(documentId);
-    const { pages, pictures } = await leftUnreadOf(options, documentId, { slides, word, units });
+    const document = options.document(documentId);
+    const { pages, pictures } = await leftUnreadOf(options, document, { slides, word, units });
     return [...pages.map((page) => ({ page, words: "" })), ...pictures];
   }
 

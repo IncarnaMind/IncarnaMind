@@ -7,12 +7,12 @@ import { useLanguage, useT } from "../i18n";
 /** Where a press goes: a page where one is known, otherwise the place in the text or its words. */
 type UnreadSpot = Pick<UnreadPlace, "at" | "words" | "page">;
 
-/** What the row names first: a place before a picture. */
+/** What the row names first that can be shown: a place before a picture. */
 const firstOf = (
-  [place]: readonly UnreadPlace[],
+  places: readonly UnreadPlace[],
   [picture]: readonly UnreadPicture[],
 ): UnreadSpot | undefined =>
-  place ??
+  places.find(({ nowhere }) => !nowhere) ??
   (picture && {
     at: 0,
     words: picture.words,
@@ -33,26 +33,38 @@ export function UnreadPlacesRow({
 }) {
   const t = useT();
   const language = useLanguage();
-  const first = firstOf(places, pictures);
-  if (!first) return null;
+  if (places.length + pictures.length === 0) return null;
   const words = [
     ...unreadPlacesParts({ unreadPlaces: places }, t, language),
     ...unreadPictureParts(pictures.length, t, language),
   ].join(" · ");
+  const row = { "data-testid": testId, "data-count": places.length + pictures.length };
+  const said = (
+    <>
+      <span className="check-row-mark">
+        <ClaimMarkIcon state="not-checked" className="mind-health-icon" />
+      </span>
+      <span className="check-row-text">{words}</span>
+    </>
+  );
+  const first = firstOf(places, pictures);
+  if (!first) {
+    return (
+      <div {...row} className="check-row">
+        {said}
+      </div>
+    );
+  }
   return (
     <button
       type="button"
-      data-testid={testId}
-      data-count={places.length + pictures.length}
+      {...row}
       className="check-row"
       aria-label={t("unreadPlaces.show", { places: words })}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onShow(first)}
     >
-      <span className="check-row-mark">
-        <ClaimMarkIcon state="not-checked" className="mind-health-icon" />
-      </span>
-      <span className="check-row-text">{words}</span>
+      {said}
     </button>
   );
 }

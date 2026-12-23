@@ -41,6 +41,8 @@ export interface CitedUnits {
   /** The cited Units, from 1; both null for a whole TXT or Markdown file, cited before Units: all of them. */
   pageFrom: number | null;
   pageTo: number | null;
+  /** The words it quotes, where they are kept with it. */
+  quote?: string;
 }
 
 /** A Citation's attributes, wherever they are kept: on a node in a Mind, or with an Answer of a conversation. */
@@ -55,7 +57,7 @@ export function addCitedUnit(
   documentIds: ReadonlySet<string>,
   cited: CitedUnits[],
 ): void {
-  const { documentId, contentHash } = citation;
+  const { documentId, contentHash, quote } = citation;
   if (typeof documentId !== "string" || !documentIds.has(documentId)) return;
   const from = unitNumber(citation.pageFrom);
   // Without a first Unit, it points at all of them.
@@ -65,6 +67,7 @@ export function addCitedUnit(
     contentHash: typeof contentHash === "string" && contentHash !== "" ? contentHash : null,
     pageFrom: from === null || to === null ? null : Math.min(from, to),
     pageTo: from === null || to === null ? null : Math.max(from, to),
+    ...(typeof quote === "string" && quote !== "" && { quote }),
   });
 }
 

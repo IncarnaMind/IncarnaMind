@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { FakeScanScript } from "../../src/core/documents/scan/fake";
 import { WorkbookBuilder } from "../../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../../tests/helpers/pdf";
-import { plainDeck } from "../../tests/helpers/pptx";
+import { para, plainDeck, pptxOf, rel, sp, txBody, xfrm } from "../../tests/helpers/pptx";
 import { paragraph, wordFile } from "../../tests/helpers/word";
 
 /*
@@ -62,7 +62,10 @@ interface Words {
     workbook: string;
     long: string;
     handed: string;
+    drawn: string;
   };
+  /** What the drawn deck says: a line cited from it, and two that only a later version reads. */
+  drawn: { cited: string; equation: [before: string, after: string]; diagram: string };
   notes: {
     checked: string;
     corrected: string;
@@ -153,6 +156,12 @@ export const WORDS: Record<CheckedLanguage, Words> = {
       workbook: "Office budget",
       long: "Long survey",
       handed: "Season deck",
+      drawn: "Quay drawings",
+    },
+    drawn: {
+      cited: "The eastern quay was widened by 14 metres in 2024.",
+      equation: ["The gauge stores ", " readings a year."],
+      diagram: "Dredging removed 5200 tonnes of silt in March.",
     },
     notes: {
       checked: "Harbour brief",
@@ -234,6 +243,12 @@ export const WORDS: Record<CheckedLanguage, Words> = {
       workbook: "办公预算",
       long: "长篇测量",
       handed: "季度演示",
+      drawn: "码头图示",
+    },
+    drawn: {
+      cited: "东码头在 2024 年拓宽了 14 米。",
+      equation: ["水位计每年保存 ", " 条读数。"],
+      diagram: "三月疏浚清除了 5200 吨淤泥。",
     },
     notes: {
       checked: "港口简报",
@@ -360,6 +375,63 @@ export function deckOf(language: CheckedLanguage, corrected = false): Buffer {
   ]);
 }
 
+const DIAGRAM = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+const DGM = `xmlns:dgm="${DIAGRAM}"`;
+
+/** A deck whose slide holds a text box with an equation and a SmartArt graphic around its lines (#5099). */
+function drawnDeck(language: CheckedLanguage): Buffer {
+  const { claims, drawn } = WORDS[language];
+  const [before, after] = drawn.equation;
+  const run = (text: string) => `<a:r><a:t>${text}</a:t></a:r>`;
+  const equation = sp({
+    id: 11,
+    name: "Equation",
+    spPr: xfrm(457200, 200000, 8000000, 400000),
+    body: txBody(
+      `<a:p>${run(before)}<a14:m><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:sSup><m:e><m:r><m:t>2</m:t></m:r></m:e><m:sup><m:r><m:t>22</m:t></m:r></m:sup></m:sSup></m:oMath></a14:m>${run(after)}</a:p>`,
+    ),
+  });
+  const without = sp({
+    id: 11,
+    name: "Equation",
+    spPr: xfrm(457200, 200000, 8000000, 400000),
+    body: txBody(para(" ")),
+  });
+  return pptxOf({
+    slides: [
+      {
+        shapes: `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">${equation}</mc:Choice><mc:Fallback>${without}</mc:Fallback></mc:AlternateContent>${sp(
+          {
+            id: 3,
+            name: "Lines",
+            txBox: true,
+            spPr: xfrm(457200, 700000, 8000000, 1500000),
+            body: txBody(
+              drawnLines(language)
+                .map((line) => para(line))
+                .join(""),
+            ),
+          },
+        )}<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="6" name="Diagram"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="457200" y="2600000"/><a:ext cx="6000000" cy="2000000"/></p:xfrm><a:graphic><a:graphicData uri="${DIAGRAM}"><dgm:relIds ${DGM} r:dm="rData"/></a:graphicData></a:graphic></p:graphicFrame>`,
+        rels: rel("rData", "diagramData", "../diagrams/data1.xml"),
+      },
+      { shapes: sp({ id: 2, body: txBody(para(claims.absent)) }) },
+    ],
+    parts: [
+      {
+        name: "ppt/diagrams/data1.xml",
+        data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><dgm:dataModel ${DGM} xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt modelId="1"><dgm:t><a:bodyPr/><a:p>${run(drawn.diagram)}</a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>`,
+      },
+    ],
+  });
+}
+
+/** The lines of the drawn deck's text box, as the person first had them or with the wrong one put right. */
+export function drawnLines(language: CheckedLanguage, corrected = false): string[] {
+  const { claims, drawn, tides } = WORDS[language];
+  return [drawn.cited, corrected ? (tides.lines[1] ?? "") : claims.contradicted, claims.supported];
+}
+
 function budget(language: CheckedLanguage): Buffer {
   const zh = language === "zh-CN";
   const book = new WorkbookBuilder();
@@ -403,6 +475,7 @@ export function reportFiles(language: CheckedLanguage): Record<string, Uint8Arra
       { title: "1", lines: claims.slice(0, 5) },
       { title: "2", lines: claims.slice(5, 9), notes: claims.slice(9) },
     ]),
+    [`${files.drawn}.pptx`]: drawnDeck(language),
     [`${files.workbook}.xlsx`]: budget(language),
     [`${files.long}.docx`]: wordFile({
       body: [
