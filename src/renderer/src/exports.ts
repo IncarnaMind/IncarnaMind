@@ -86,6 +86,8 @@ export interface ExportChanging {
   places: CitedCount | null;
   /** Whether it gets check comments: always asked of someone else's Word file (#110). */
   comments: boolean;
+  /** Whether it shows the User's edits as tracked changes: asked of a file that does. */
+  edits: boolean;
 }
 
 /**
@@ -143,9 +145,11 @@ export type ExportResult = { tableId?: string } & (
       citationPlace: CitationPlace | null;
       /** Whether a Word file marks the text IncarnaMind wrote; null for a format that can't (#1945). */
       markAiText: boolean | null;
-      /** The User's own comments and replies in the Note (#328), and whether the file holds them. */
+      /** The User's own comments and replies in the Note (#328), and how many the file leaves out. */
       myComments: number;
-      myCommentsShown: boolean;
+      myCommentsLeftOut: number;
+      /** A clean copy: whose changes it still shows as tracked, and the suggested changes it left out. */
+      cleanCopy?: { changesBy: string[]; suggestedLeftOut: number };
       /** Comments and replies already in the original Word file, which Word exports keep (#3821). */
       fileComments: number;
       /** Comments from an earlier check the Word file was written without. */
@@ -226,7 +230,7 @@ function changed(
  */
 /** Whether Change has a choice to open for `format`: only Word and PDF place Citations and mark AI text. */
 export const canChangeExport = (format: ExportKind, mindId?: string): format is "docx" | "pdf" =>
-  !exportChecks.isCheckedWordExport(mindId) && (format === "docx" || format === "pdf");
+  exportChecks.wordVariantOf(mindId) === null && (format === "docx" || format === "pdf");
 
 export function changeExportChoices(mindId: string): void {
   const { result } = useExports.getState();
@@ -243,7 +247,10 @@ export function changeExportChoices(mindId: string): void {
   if (!mark && places === null) return;
   const comments =
     format === "docx" && (result.othersFile || exportChecks.hasCheckComments(result.checks));
-  useExports.setState({ result: { ...result, changing: { format, mark, places, comments } } });
+  const edits = result.editsTracked;
+  useExports.setState({
+    result: { ...result, changing: { format, mark, places, comments, edits } },
+  });
 }
 
 /** Closes Change without a choice: the Saved line as it was. */
@@ -367,7 +374,8 @@ export function savedResult(
       citationPlace: "citationPlace" in saved ? saved.citationPlace : null,
       markAiText: "markAiText" in saved ? saved.markAiText : null,
       myComments: "myComments" in saved ? saved.myComments : 0,
-      myCommentsShown: !("myCommentsShown" in saved) || saved.myCommentsShown,
+      myCommentsLeftOut: "myCommentsLeftOut" in saved ? saved.myCommentsLeftOut : 0,
+      ...("cleanCopy" in saved && { cleanCopy: saved.cleanCopy }),
       fileComments: "fileComments" in saved ? saved.fileComments : 0,
       ...("earlierCheckComments" in saved && { earlierComments: saved.earlierCheckComments }),
     };
@@ -396,14 +404,14 @@ export async function exportMind(
   mindId: string,
   format?: ExportFormat,
   first?: () => Promise<boolean>,
-  checkedWord = false,
+  variant: exportChecks.WordVariant | null = null,
 ): Promise<void> {
   const preferences = exportPreferences();
   const chosen = format ?? preferences.format;
-  exportChecks.markCheckedWordExport(mindId, checkedWord);
-  const options = exportChecks.exportOptionsFor(mindId, chosen, preferences, checkedWord);
+  exportChecks.markWordVariant(mindId, variant);
+  const options = exportChecks.exportOptionsFor(mindId, chosen, preferences, variant);
   const settle = begin(mindId, chosen);
-  if (exportChecks.savesExportFormat(mindId, chosen, preferences.format, checkedWord)) {
+  if (exportChecks.savesExportFormat(mindId, chosen, preferences.format, variant)) {
     void useAppStore
       .getState()
       .updateSettings({ user: { exportOptions: { ...preferences, format: chosen } } });
@@ -536,7 +544,7 @@ export function exportAgain(
   if (kind === COMPARISON_EXCEL) return exportComparison(mindId, result.tableId ?? "", first);
   if (kind === FIGURE_SCHEDULE_EXCEL) return exportFigureSchedule(mindId, first);
   if (!isCheckRecord(kind))
-    return exportMind(mindId, kind, first, exportChecks.isCheckedWordExport(mindId));
+    return exportMind(mindId, kind, first, exportChecks.wordVariantOf(mindId));
   return exportCheckRecord(mindId, first);
 }
 

@@ -50,7 +50,7 @@ export function FileCheckMenu({ targetId, onExported }: { targetId: string; onEx
             onClick={() => {
               setOpen(false);
               onExported();
-              void exportMind(targetId, "docx", undefined, true);
+              void exportMind(targetId, "docx", undefined, "checked");
             }}
           >
             <ExportLineIcon className="shrink-0" />
