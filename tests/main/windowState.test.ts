@@ -265,6 +265,32 @@ describe("multi-window window.json v2 (#3937)", () => {
     mockScreen.displays = [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }];
   });
 
+  // protects=the first window fits a small laptop's screen; fails_when=it opens at its usual size
+  // past the taskbar; no_claim=what the system itself does with a window that is too large.
+  it("opens a window with no place of its own no larger than the screen's free part", () => {
+    mockScreen.displays = [{ workArea: { x: 0, y: 0, width: 1093, height: 566 } }];
+    const fits = { width: 1093, height: 566, maximized: false };
+    expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([{ id: "main", ...fits }]);
+    expect(cascadeWindowPlace(null, FALLBACK, MIN)).toEqual(fits);
+    mockScreen.displays = [{ workArea: { x: 0, y: 0, width: 911, height: 480 } }];
+    expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([
+      { id: "main", width: 911, height: 480, maximized: false },
+    ]);
+  });
+
+  // protects=a window put back from last time is whole on a smaller screen; fails_when=its foot or
+  // its right edge is past the screen; no_claim=several screens of different scale.
+  it("puts a window back whole on the screen it opens on, whatever that screen was before", () => {
+    writeFileSync(
+      join(dataDir, "window.json"),
+      JSON.stringify({ bounds: { x: 700, y: 300, width: 1200, height: 750 }, maximized: false }),
+    );
+    mockScreen.displays = [{ workArea: { x: 0, y: 0, width: 1280, height: 688 } }];
+    expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([
+      { id: "main", x: 80, y: 0, width: 1200, height: 688, maximized: false },
+    ]);
+  });
+
   it("upgrades an old v1 window.json as main without losing bounds or throwing", () => {
     writeFileSync(
       join(dataDir, "window.json"),

@@ -227,7 +227,7 @@ import { PropertySource } from "./PropertySource";
 import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
 import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
-import { isQuietFocus } from "./quietFocus";
+import { focusQuietly, isQuietFocus } from "./quietFocus";
 import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
 import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
@@ -618,9 +618,12 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
    * ⌘Z would reach the window's undo instead (#1620).
    */
   const done = (inNote = false) => {
+    const backToMark = onFile && interaction.openedByKeyboard;
     dismiss();
     const inTheNote = () => {
-      if (!editor.isDestroyed && !groupsMerged()) editor.view.focus();
+      if (groupsMerged()) return;
+      if (backToMark) focusQuietly(button);
+      else if (!editor.isDestroyed) editor.view.focus();
     };
     if (inNote) requestAnimationFrame(inTheNote);
     else inTheNote();
@@ -651,8 +654,11 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
           follows={() => badgeCorner(button)}
           onDismiss={(how) => {
             if (interaction.sourcePickerOpen) return;
-            if (how === "escape" && interaction.openedByKeyboard) returnToNote();
+            const back = how === "escape" && interaction.openedByKeyboard;
+            if (back && !onFile) returnToNote();
             dismiss();
+            // A file's words are in an editor nobody sees: the keyboard goes back to the mark.
+            if (back && onFile) focusQuietly(button);
           }}
           initialFocus={initialFocus}
           aria-label={t("claim.card.label", {
@@ -2580,6 +2586,20 @@ export function ClaimCard({
     );
   });
 
+  const actionRow = (buttons.length > 0 || chooseCitation) && (
+    <div className="citation-card-actions">
+      <CardButtons buttons={buttons} />
+      {chooseCitation}
+    </div>
+  );
+  // A file's card has Previous and Next in its one row of buttons, a Note's in a row of their own.
+  const walkRow = fileCard
+    ? actionRow
+    : beside && (
+        <div className="citation-card-actions">
+          <BesideButtons beside={beside} />
+        </div>
+      );
   return (
     <div
       ref={rootRef}
@@ -2894,17 +2914,10 @@ export function ClaimCard({
             {asked}
           </p>
         )}
-        {(buttons.length > 0 || chooseCitation) && (
-          <div className="citation-card-actions">
-            <CardButtons buttons={buttons} />
-            {chooseCitation}
-          </div>
-        )}
-        {beside && (
-          <div className="citation-card-actions">
-            <BesideButtons beside={beside} />
-          </div>
-        )}
+        {!fileCard && actionRow}
+      </div>
+      {walkRow && <div className="claim-card-walk">{walkRow}</div>}
+      <div className="claim-card-end">
         {foldRows.length > 0 && (
           <div className="claim-card-foot" data-folded>
             {/* The line keeps its place as Show opens the rows under it, so its control keeps the focus. */}

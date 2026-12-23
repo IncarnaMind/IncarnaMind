@@ -1,4 +1,11 @@
-import { type CSSProperties, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { CheckMarkIcon, ClaimMarkIcon, NotYetCitedIcon, StopLineIcon } from "../components/icons";
 import { useT } from "../i18n";
 import type { NoteStateMark } from "../noteState";
@@ -53,6 +60,35 @@ function useHeldWidth(room: RefObject<HTMLElement | null>, held: boolean): numbe
     if (next !== width) setWidth(next);
   });
   return width;
+}
+
+/** A run's end draws its words in a few steps; the last of them is what is said. */
+const SAID_AFTER_MS = 500;
+
+/** What a run ended in, once, for a screen reader: the button's own words change in silence. */
+function CheckEnded({ view }: { view: CheckButtonView }) {
+  const running = view.kind === "checking";
+  const { words, title } = view;
+  const result = title.startsWith(words) ? title : `${words} · ${title}`;
+  const waiting = useRef(false);
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    if (running) {
+      waiting.current = true;
+      setSaid("");
+    }
+    if (running || !waiting.current) return;
+    const timer = window.setTimeout(() => {
+      waiting.current = false;
+      setSaid(result);
+    }, SAID_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [running, result]);
+  return (
+    <span role="status" data-testid="note-check-said" className="sr-only">
+      {said}
+    </span>
+  );
 }
 
 /**
@@ -114,6 +150,7 @@ export function CheckButton({
           </span>
         )}
       </button>
+      <CheckEnded view={view} />
       {onStop && (
         <button
           type="button"
