@@ -91,6 +91,15 @@ export function createCheckSheets(
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
       windowFor: batchWindowFor(),
+      sheets: {
+        among: (ids) =>
+          deps
+            .documentsNamed(ids)
+            .flatMap(({ id, kind }) => (kind === "xlsx" || kind === "csv" ? [id] : [])),
+        nameOf: (passage) => passage.documentName,
+        unitsOf: ({ documentId, contentHash, pageFrom, pageTo }) =>
+          deps.pageTexts(documentId, contentHash, pageFrom, pageTo),
+      },
       locationOf,
       passagesOf: (documentId) => deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
       statements,

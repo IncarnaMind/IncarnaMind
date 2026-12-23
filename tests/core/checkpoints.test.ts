@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
@@ -13,6 +14,7 @@ import {
 } from "../../src/core";
 import { idleToThin } from "../../src/core/checkpoints/thinning";
 import { messageReference } from "../../src/core/references";
+import { openDatabase } from "../../src/core/storage";
 import { setOrigins } from "../../src/shared/blockOrigins";
 import { addSignOff } from "../../src/shared/signOffs";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
@@ -211,7 +213,7 @@ describe("Saving a Checkpoint", () => {
     await expect(core.saveCheckpoint(mind.id, "accept")).rejects.toThrow(NotFoundError);
   });
 
-  test("after five minutes without a change, an idle one is saved; quitting before then saves none", async () => {
+  test("after five minutes without a change, an idle one is saved; quitting before then saves it, once", async () => {
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir);
     const { mind, client } = await mindWith(core, ["Neap tides"]);
@@ -236,8 +238,41 @@ describe("Saving a Checkpoint", () => {
     vi.useRealTimers();
     const again = startCore(dataDir);
     const after = await again.listCheckpoints(mind.id);
-    expect(after.checkpoints).toEqual(checkpoints);
-    expect(after.current).toBeNull();
+    expect(after.checkpoints.map((each) => each.reason)).toEqual(["idle", "idle"]);
+    expect(after.checkpoints[1]).toEqual(checkpoints[0]);
+    expect(after.current).toBe(after.checkpoints[0]?.id);
+    // Nothing written since: the next quit adds none.
+    await again.close();
+    const third = startCore(dataDir);
+    expect(await third.listCheckpoints(mind.id)).toEqual(after);
+  });
+
+  // protects=saving versions never holds up quitting: it stops after a second, the Note edited last saved first, and a write that fails is logged (#5078); fails_when=quitting waits for every Note, or a failure stops it.
+  test("quitting saves for a second at most, the Note edited last first, and a failure is only logged", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const first = await mindWith(core, ["Neap tides"]);
+    const last = await mindWith(core, ["Spring tides"]);
+    const clock = vi.spyOn(performance, "now");
+    const start = performance.now();
+    let looks = 0;
+    clock.mockImplementation(() => start + 600 * looks++);
+    await core.close();
+    clock.mockRestore();
+    const again = startCore(dataDir);
+    expect((await again.listCheckpoints(last.mind.id)).checkpoints).toHaveLength(1);
+    expect((await again.listCheckpoints(first.mind.id)).checkpoints).toHaveLength(0);
+
+    const client = await connectToMind(again, first.mind.id);
+    writeMind(client, [note("Neap tides are the smallest.")]);
+    await client.settled();
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    db.run("ALTER TABLE mind_checkpoints RENAME TO gone");
+    db.close();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await again.close();
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
   });
 });
 

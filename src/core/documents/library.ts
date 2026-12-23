@@ -64,15 +64,16 @@ import {
   isLegacyCopy,
   isOnlineOnly,
   kindOf,
+  nameAt,
   nameFromPath,
   parentOf,
   pathIn,
-  probeFolder,
   relativePath,
   statFile,
   unknownKindReason,
 } from "./files";
 import { createFolderAccess } from "./folderAccess";
+import { createFolderReach, holdsAny } from "./folderReach";
 import { vaultRootAbove, walk } from "./folderWalk";
 import {
   closeInSize,
@@ -99,9 +100,6 @@ import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThro
 
 export { FORGET_FILE_IDENTITY, IDENTITY_COLUMNS, identityValues };
 
-/** At most this many of a Linked folder's files are looked for in a folder offered as its new place. */
-const LOCATE_SAMPLE = 100;
-
 interface LinkedFolderRow {
   id: string;
   path: string;
@@ -125,24 +123,6 @@ const PROGRESS_INTERVAL_MS = 250;
 /** A file found on disk, with the Linked folder it is in. */
 interface Found extends FoundFile {
   owner: LinkedFolderRow | null;
-}
-
-/**
- * Whether `folder` holds one of a Linked folder's files at its relative path,
- * those whose file was last seen first: a few of them are enough to tell the
- * folder it moved to from a wrong one, which would leave all of them missing.
- */
-async function holdsAny(
-  folder: string,
-  documents: readonly { relative_path: string; file_status: string }[],
-): Promise<boolean> {
-  const sample = [...documents]
-    .sort((a, b) => Number(a.file_status === "missing") - Number(b.file_status === "missing"))
-    .slice(0, LOCATE_SAMPLE);
-  for (const each of sample) {
-    if (await statFile(pathIn(folder, each.relative_path)).catch(() => undefined)) return true;
-  }
-  return false;
 }
 
 /** A Linked folder's id, as the API takes it. */
@@ -286,6 +266,7 @@ export function createLibrary(options: LibraryOptions) {
       folderId: folderIdFor(row.id, ""),
       status: statusOf(row),
       ...access.of(row.id, row.path),
+      ...reach.of(row.id),
       layout: row.layout === "flat" ? "flat" : "tree",
       progress: {
         files: (counts?.files ?? 0) + (pendingNew.get(row.id) ?? 0),
@@ -408,6 +389,7 @@ export function createLibrary(options: LibraryOptions) {
 
   const unreadableLog = createUnreadableLogger();
   const access = createFolderAccess();
+  const reach = createFolderReach({ db, now });
   const folderWatchers = createLibraryWatchers({
     db,
     dataDir: options.dataDir,
@@ -657,9 +639,14 @@ export function createLibrary(options: LibraryOptions) {
     if (at !== -1) removed.splice(at, 1);
   }
 
+  /** Its file may be gone, though it isn't known to be: moved before its old path was looked at. */
+  const maybeGone = (row: FileRow) =>
+    row.file_status === "available" || reach.isEmptied(row.linked_folder_id);
+
   /**
    * The Document a new file is, moved: one with the same content whose file
-   * went, in this pass (`removed`) or before (missing), or whose copy in the
+   * went, in this pass (`removed`) or before (missing, or added on its own from
+   * a folder that isn't here, as on another computer), or whose copy in the
    * data folder the old layout made. With `single`, only a file added on its
    * own, and not such a copy.
    */
@@ -671,7 +658,7 @@ export function createLibrary(options: LibraryOptions) {
   ): Promise<FileRow | undefined> {
     const name = basename(path);
     const byNameAndAge = (a: FileRow, b: FileRow) =>
-      Number(basename(b.path) === name) - Number(basename(a.path) === name) ||
+      Number(nameAt(b.path) === name) - Number(nameAt(a.path) === name) ||
       a.created_at.localeCompare(b.created_at) ||
       a.id.localeCompare(b.id);
     const inPass = removed
@@ -689,10 +676,8 @@ export function createLibrary(options: LibraryOptions) {
     for (const row of candidates) {
       if (single && isLegacyCopy(options.dataDir, row.path)) continue;
       if (row.file_status === "missing" || isLegacyCopy(options.dataDir, row.path)) return row;
-      // Gone, though no event has said so yet: moved before its old path was looked at.
-      if (row.file_status === "available" && !(await statFile(row.path).catch(() => true))) {
-        return row;
-      }
+      if (!maybeGone(row) && (single || row.linked_folder_id !== null)) continue;
+      if (!(await statFile(row.path).catch(() => true))) return row;
     }
     return undefined;
   }
@@ -757,7 +742,7 @@ export function createLibrary(options: LibraryOptions) {
       // Gone, though no event has said so yet; one still there is a second link to the file.
       if (
         row.file_status === "missing" ||
-        (row.file_status === "available" && !(await statFile(row.path).catch(() => true)))
+        (maybeGone(row) && !(await statFile(row.path).catch(() => true)))
       ) {
         found.set(row.id, row);
       }
@@ -1005,19 +990,7 @@ export function createLibrary(options: LibraryOptions) {
   function unreachable(row: LinkedFolderRow, changes: Changes): void {
     stopWatcher(row.id);
     blocked.clearInside(row.path);
-    const affected = db.all<{ id: string }>(
-      `SELECT id FROM documents
-       WHERE linked_folder_id = ? AND deleted_at IS NULL AND file_status = 'available'`,
-      [row.id],
-    );
-    if (affected.length > 0) {
-      db.run(
-        `UPDATE documents SET file_status = 'unavailable', updated_at = ?
-         WHERE linked_folder_id = ? AND deleted_at IS NULL AND file_status = 'available'`,
-        [now(), row.id],
-      );
-      for (const { id } of affected) changes.announced.add(id);
-    }
+    for (const id of reach.outOfReach(row.id)) changes.announced.add(id);
     if (statuses.get(row.id) !== "unavailable") folderWatchers.lookSoon(row.id);
     setStatus(row.id, "unavailable");
   }
@@ -1102,11 +1075,12 @@ export function createLibrary(options: LibraryOptions) {
             ),
           );
       if (parts.length === 0) continue;
-      const probed = await probeFolder(row.path);
+      const probed = await reach.probe(row);
       if (closed) return;
-      access.root(row.id, probed === "ok" || probed === "gone" ? null : probed.unreadable);
+      const refused = typeof probed === "string" ? null : probed.unreadable;
+      access.root(row.id, refused);
       if (probed !== "ok") {
-        if (probed !== "gone") unreadableLog.log(row.id, probed.unreadable);
+        if (refused !== null) unreadableLog.log(row.id, refused);
         unreachable(row, changes);
         continue;
       }
@@ -1333,9 +1307,7 @@ export function createLibrary(options: LibraryOptions) {
     // A watched folder can vanish without an event (a drive unplugged): look for it.
     for (const row of linked) {
       if (row.paused || statuses.get(row.id) !== "watching") continue;
-      void isFolder(row.path).then((there) => {
-        if (!there) request({ folders: [row.id] });
-      });
+      void reach.wentAway(row).then((away) => away && request({ folders: [row.id] }));
     }
   };
   const retryTimer = setInterval(retry, options.retryMs);
@@ -1475,6 +1447,9 @@ export function createLibrary(options: LibraryOptions) {
       const local = files.filter((file) => !file.onlineOnly);
       const placeholders = files.filter((file) => file.onlineOnly);
       const seconds = options.readingSeconds(local);
+      const contains = linked
+        .filter((row) => row.path !== path && isInside(path, row.path) && !inAppsFolder(row.path))
+        .map((row) => row.id);
       return {
         path,
         files: local.length,
@@ -1486,9 +1461,14 @@ export function createLibrary(options: LibraryOptions) {
         estimatedSeconds: seconds === null ? null : Math.ceil(seconds),
         layout: suggestLayout(local.map((file) => relativePath(path, file.path))),
         insideLinkedFolderId: outer?.id ?? null,
-        containsLinkedFolderIds: linked
-          .filter((row) => row.path !== path && isInside(path, row.path) && !inAppsFolder(row.path))
-          .map((row) => row.id),
+        containsLinkedFolderIds: contains,
+        movedLinkedFolderId:
+          outer || contains.length > 0
+            ? null
+            : await reach.movedTo(
+                path,
+                linked.filter((row) => statusOf(row) === "unavailable"),
+              ),
       };
     },
 
@@ -1581,6 +1561,7 @@ export function createLibrary(options: LibraryOptions) {
       if (kept.length > 0) hooks.moved(kept.map((each) => each.id));
       statuses.delete(row.id);
       access.forget(row.id);
+      reach.forget(row.id);
       onlineOnly.delete(row.id);
       unsupported.delete(row.id);
       downloading.delete(row.id);
@@ -1632,7 +1613,7 @@ export function createLibrary(options: LibraryOptions) {
     async locate(idInput: unknown, input: unknown): Promise<LinkedFolder> {
       const row = getRow(idInput);
       const path = await resolveFolder(input);
-      const name = basename(row.path) || row.path;
+      const name = nameAt(row.path);
       if (path !== row.path) {
         const others = liveFolders().filter(
           (each) => each.id !== row.id && (inAppsFolder(row.path) || !inAppsFolder(each.path)),
@@ -1680,6 +1661,7 @@ export function createLibrary(options: LibraryOptions) {
         });
         stopWatcher(row.id);
         access.forget(row.id);
+        reach.forget(row.id);
         unreadableLog.clear(row.id);
         onlineOnly.delete(row.id);
         unsupported.delete(row.id);
@@ -1689,6 +1671,14 @@ export function createLibrary(options: LibraryOptions) {
       request({ folders: [row.id] });
       announceFolders();
       return toLinkedFolder(getRow(row.id));
+    },
+
+    /** The User says a Linked folder found with nothing in it is really empty. */
+    reallyEmpty(idInput: unknown): LinkedFolder {
+      const row = getRow(idInput);
+      for (const id of reach.reallyEmpty(row.id)) hooks.announce(id);
+      request({ folders: [row.id] });
+      return toLinkedFolder(row);
     },
 
     setLayout(idInput: unknown, layout: unknown): LinkedFolder {

@@ -25,11 +25,13 @@ interface MindRow {
   auto_title: string;
   kind: string;
   created_at: string;
-  updated_at: string;
+  written_at: string;
   folder_id: string | null;
 }
 
-const COLUMNS = "id, title, auto_title, kind, created_at, updated_at, folder_id";
+/** Filing, deleting and restoring a Mind change its row, not the date it goes by (#5078). */
+const WRITTEN_AT = "coalesce(edited_at, updated_at)";
+const COLUMNS = `id, title, auto_title, kind, created_at, ${WRITTEN_AT} AS written_at, folder_id`;
 
 const toMind = (row: MindRow): Mind => ({
   id: row.id,
@@ -37,7 +39,7 @@ const toMind = (row: MindRow): Mind => ({
   autoTitle: row.auto_title,
   kind: row.kind,
   createdAt: row.created_at,
-  updatedAt: row.updated_at,
+  updatedAt: row.written_at,
   folderId: row.folder_id,
 });
 
@@ -152,8 +154,9 @@ export function createMinds(db: Database, now: () => string) {
       const id = randomUUID();
       const at = now();
       db.run(
-        "INSERT INTO minds (id, title, kind, created_at, updated_at, folder_id) VALUES (?, ?, ?, ?, ?, ?)",
-        [id, title, kind, at, at, folderId],
+        `INSERT INTO minds (id, title, kind, created_at, updated_at, edited_at, folder_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, title, kind, at, at, at, folderId],
       );
       touched(id, at);
       return { id, title, autoTitle: "", kind, createdAt: at, updatedAt: at, folderId };
@@ -164,7 +167,7 @@ export function createMinds(db: Database, now: () => string) {
         .all<MindRow>(
           `SELECT ${COLUMNS} FROM minds
            WHERE deleted_at IS NULL
-           ORDER BY updated_at DESC, rowid DESC`,
+           ORDER BY written_at DESC, rowid DESC`,
         )
         .map(toMind);
     },
@@ -173,7 +176,12 @@ export function createMinds(db: Database, now: () => string) {
       const mind = get(mindId);
       const newTitle = parseTitle(title);
       const at = now();
-      db.run("UPDATE minds SET title = ?, updated_at = ? WHERE id = ?", [newTitle, at, mind.id]);
+      db.run("UPDATE minds SET title = ?, updated_at = ?, edited_at = ? WHERE id = ?", [
+        newTitle,
+        at,
+        at,
+        mind.id,
+      ]);
       touched(mind.id, at);
       return { ...mind, title: newTitle, updatedAt: at };
     },
@@ -191,8 +199,7 @@ export function createMinds(db: Database, now: () => string) {
 
     /**
      * Puts these Minds in a Folder (checked by the caller), or in none, and
-     * returns where each was. All must exist, or nothing moves. A Mind that
-     * moves counts as changed (`updatedAt`), as a rename does.
+     * returns where each was. All must exist, or nothing moves.
      */
     move(mindIds: readonly string[], folderId: string | null): MovedItem[] {
       return db.transaction(() => {
@@ -277,7 +284,11 @@ export function createMinds(db: Database, now: () => string) {
       if (lastTouched?.mindId === mindId && time - lastTouched.time < EDIT_TOUCH_INTERVAL_MS) {
         return false;
       }
-      db.run("UPDATE minds SET updated_at = ? WHERE id = ? AND deleted_at IS NULL", [at, mindId]);
+      db.run("UPDATE minds SET updated_at = ?, edited_at = ? WHERE id = ? AND deleted_at IS NULL", [
+        at,
+        at,
+        mindId,
+      ]);
       touched(mindId, at);
       return true;
     },

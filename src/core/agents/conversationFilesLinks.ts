@@ -1,4 +1,5 @@
 import { couldExtendBarePath, sanitizeBarePaths } from "./conversationFilesBarePaths";
+import type { CopyNames } from "./conversationFilesCopyNames";
 import {
   type ConversationFilesReplyResolver,
   displayNameOf,
@@ -18,19 +19,24 @@ export interface ConversationFilesLookupSource {
     rawPath: string,
     options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
   ): ConversationFileLookup | null;
+  copyNames?(conversationId: string, mindId?: string): CopyNames | null;
 }
 
+/** `mindId`: another Note than the conversation's own that the text is written into. */
 export function replyFileResolver(
   files: ConversationFilesLookupSource | undefined,
   conversationId: string | undefined,
+  mindId?: string,
 ): ConversationFilesReplyResolver | undefined {
   if (!files || !conversationId) return undefined;
   const libraryDir = files.libraryDir(conversationId);
   if (!libraryDir) return undefined;
   const roots = files.roots?.(conversationId);
+  const names = files.copyNames?.(conversationId, mindId);
   return {
     libraryDir,
     ...(roots && roots.length > 0 && { roots }),
+    ...(names && { names }),
     lookup: (rawPath) =>
       files.lookup(conversationId, rawPath, { allowRelative: true, includeHistorical: true }),
   };
@@ -39,10 +45,11 @@ export function replyFileResolver(
 export const cleanConversationText = (
   files: ConversationFilesLookupSource | undefined,
   conversationId: string,
+  mindId?: string,
 ): ((raw: string, landed: boolean) => string) | undefined => {
   if (!files) return undefined;
   return (raw: string, landed: boolean): string =>
-    sanitizeLibraryLinksInReply(raw, landed, replyFileResolver(files, conversationId));
+    sanitizeLibraryLinksInReply(raw, landed, replyFileResolver(files, conversationId, mindId));
 };
 
 const MAX_LINK_SPAN = 1024;
@@ -176,6 +183,12 @@ export function sanitizeLibraryLinksInReply(
   let i = 0;
   let inFence: string | null = null;
 
+  const nameOf = (target: string): string | null => {
+    const resolved = resolveLibraryTarget(target, resolver);
+    if (resolved) return displayNameOf(resolved.hit);
+    const { path = "", decodedPath = path } = parseLibraryTarget(target) ?? {};
+    return resolver.names?.shownFor(decodedPath) ?? null;
+  };
   const flushProse = (end: number, atStreamEnd: boolean): void => {
     if (end <= proseStart) return;
     out += sanitizeBarePaths(raw.slice(proseStart, end), atStreamEnd, resolver).out;
@@ -218,13 +231,13 @@ export function sanitizeLibraryLinksInReply(
       const closeTick = raw.indexOf("`", i + 1);
       const lineEnd = raw.indexOf("\n", i + 1);
       if (closeTick !== -1 && (lineEnd === -1 || closeTick < lineEnd)) {
-        const resolved = resolveLibraryTarget(raw.slice(i + 1, closeTick), resolver);
-        if (!resolved && couldExtendBarePath(raw.slice(proseStart, i), resolver) !== -1) {
+        const shown = nameOf(raw.slice(i + 1, closeTick));
+        if (shown === null && couldExtendBarePath(raw.slice(proseStart, i), resolver) !== -1) {
           i = closeTick + 1;
           continue;
         }
         flushProse(i, false);
-        out += resolved ? displayNameOf(resolved.hit) : raw.slice(i, closeTick + 1);
+        out += shown ?? raw.slice(i, closeTick + 1);
         i = closeTick + 1;
         proseStart = i;
         continue;
@@ -245,10 +258,10 @@ export function sanitizeLibraryLinksInReply(
         closeAngle - i <= MAX_LINK_SPAN &&
         (lineEnd === -1 || closeAngle < lineEnd)
       ) {
-        const resolved = resolveLibraryTarget(raw.slice(i + 1, closeAngle), resolver);
-        if (resolved) {
+        const shown = nameOf(raw.slice(i + 1, closeAngle));
+        if (shown !== null) {
           flushProse(i, false);
-          out += displayNameOf(resolved.hit);
+          out += shown;
           i = closeAngle + 1;
           proseStart = i;
           continue;
@@ -275,7 +288,9 @@ export function sanitizeLibraryLinksInReply(
           ? isPathOrCopyFileName(parsed.linkText, resolved.hit, resolver)
             ? displayNameOf(resolved.hit)
             : sanitizeBarePaths(parsed.linkText, false, resolver).out
-          : raw.slice(i, parsed.end);
+          : nameOf(parsed.dest) !== null
+            ? sanitizeBarePaths(parsed.linkText, false, resolver).out
+            : raw.slice(i, parsed.end);
         i = parsed.end;
         proseStart = i;
         continue;

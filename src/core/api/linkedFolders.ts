@@ -123,6 +123,8 @@ export interface LinkedFolder {
   status: LinkedFolderStatus;
   /** While it is "unavailable" because IncarnaMind isn't allowed to read it: why. */
   noAccess?: LinkedFolderNoAccess;
+  /** "unavailable" because it had files and is there with nothing in it, as a drive that isn't connected leaves it. */
+  emptied?: true;
   /** Folders inside it that couldn't be listed: the first's path in it, how many, and their error codes. */
   unreadableFolders?: { first: string; count: number; codes: string[] };
   layout: LinkedFolderLayout;
@@ -267,6 +269,8 @@ export interface LinkedFolderPreview {
   insideLinkedFolderId: string | null;
   /** Linked folders inside it, which linking it would merge into it (their Documents keep their ids). */
   containsLinkedFolderIds: string[];
+  /** The Linked folder that can't be reached whose files this folder holds: `locateLinkedFolder` it here instead. Or null. */
+  movedLinkedFolderId: string | null;
 }
 
 export type SkipReason =

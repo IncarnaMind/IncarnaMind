@@ -151,7 +151,7 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   await app.close();
 });
 
-test("a Document that is gone says so in the viewer and in Chinese; one that can't be reached offers nothing to do", async () => {
+test("a Document that is gone says so in the viewer and in Chinese; one deleted offers nothing to do", async () => {
   const original = join(sources, "Lease.md");
   await writeFile(original, "# Lease\n\nRent is due monthly.\n");
   const { app, window } = await launchApp(dataDir);

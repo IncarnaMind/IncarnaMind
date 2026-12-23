@@ -624,7 +624,7 @@ describe("files an outside agent hands over", () => {
       await agent.callTool({ name: "read_request", arguments: {} }),
     );
     expect(read.request).toBe(
-      `In IncarnaMind, the check of the file you handed over, “Harbour review” (version 1, from ${path}), says this is contradicted by my Documents:\n\nOn slide 2: “${SOUTH}”\n\nMy Documents say: “the south quay holds 19 boats”\nRewrite it to say what that quote says and no more: add no figure, name or claim it doesn’t give.\n\nFix it in the file from my Documents, change nothing else, and hand the file over again with hand_over_file.`,
+      `In IncarnaMind, the check of the file you handed over, “Harbour review” (version 1, from ${path}), says this is contradicted by my Documents:\n\nOn slide 2: “${SOUTH}”\n\nMy Documents say: “the south quay holds 19 boats”\nRewrite it to say what that quote says and no more: add no figure, name or claim it doesn’t give.\n\nFix it in the file from my Documents, change nothing else, save it at that same path, and hand it over again with hand_over_file.`,
     );
 
     // Of several, those found nowhere are named: they aren't wrong, and no source is made up (#5002).
@@ -647,7 +647,27 @@ describe("files an outside agent hands over", () => {
       `says these 2 need a look:\n\n1. On slide 2: This is contradicted by my Documents: “${SOUTH}”\n2. This isn’t found in my Documents: “${lost}”\n\nFix each of them`,
     );
     expect(both.request).toMatch(
-      /hand_over_file\.\n\nNot found in my Documents: 2\. For each of these, find it there, or tell me it isn’t there\. Don’t make up a source\.$/,
+      /hand_over_file\.\n\nNot found in my Documents: 2\. For each of these, find it there, or leave it as it is and tell me it isn’t there\. Don’t make up a source\.$/,
+    );
+
+    // Kept, named and saved where it was, or the User's own file stays wrong beside a copy (#5010).
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    await core.askAgent({
+      pairingId: writer.pairing.id,
+      mindId,
+      ask: {
+        kind: "fix",
+        sentences: [
+          { sentence: SOUTH, verdict: "contradicted", checkId: flagged.check.id },
+          { sentence: lost, verdict: "not-found" },
+        ],
+      },
+    });
+    const chinese = structured<{ request: string }>(
+      await agent.callTool({ name: "read_request", arguments: {} }),
+    );
+    expect(chinese.request).toBe(
+      `在 IncarnaMind 中，你提交的文件“Harbour review”（第 1 版，来自 ${path}）经核对，有 2 处需要留意：\n\n1. 在第 2 张幻灯片：这一处与我的文档矛盾：“${SOUTH}”\n2. 这一处在我的文档中找不到：“${lost}”\n\n请根据我的文档在文件里逐一改正，其他内容不要改动，存回原来的路径，再用 hand_over_file 重新提交这个文件。\n\n在我的文档中没有找到的是第 2 处：请逐一在文档中找到依据；确实没有的，保留原句，照常提交文件，并告诉我是哪几处。不要编造来源。`,
     );
   });
 });

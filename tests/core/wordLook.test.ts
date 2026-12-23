@@ -717,7 +717,9 @@ describe("a Mind imported before gets its look once", () => {
     await client.settled();
     const edited = "2026-10-02T09:00:00.000Z";
     core.close();
-    queryDatabase(dataDir, "UPDATE minds SET updated_at = ? WHERE id = ?", [edited, mindId]);
+    queryDatabase(dataDir, "UPDATE minds SET edited_at = ? WHERE id = ?", [edited, mindId]);
+    // Saved as it quit, a version would say its own time (#5078).
+    queryDatabase(dataDir, "DELETE FROM mind_checkpoints");
 
     const { log, entries } = recordingLog();
     const restarted = startCore(dataDir, { log });
@@ -761,6 +763,11 @@ describe("a Mind imported before gets its look once", () => {
         await client.settled();
       }
       core.close();
+      // As after a crash: quitting saves a version of what was written since (#5078).
+      queryDatabase(dataDir, "DELETE FROM mind_checkpoints WHERE id NOT IN (?, ?)", [
+        earlier.id,
+        newest.id,
+      ]);
       queryDatabase(dataDir, "UPDATE mind_checkpoints SET created_at = ? WHERE id = ?", [
         at,
         newest.id,

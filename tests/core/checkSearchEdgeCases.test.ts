@@ -12,7 +12,6 @@
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
-import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import {
   checkKeywordSearch,
   MAX_CANDIDATE_DOCUMENTS,
@@ -23,121 +22,12 @@ import { keywordSearch } from "../../src/core/documents/search";
 import type { EvidenceSearchToolOptions } from "../../src/core/documents/searchTool";
 import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel, type Plan } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
-
-interface CheckTaskPayload {
-  sentences: { n: number; text: string; passages?: string[] }[];
-  passages: { ref: string; document: string; documentId: string; text: string }[];
-}
-
-const structured = <T>(result: unknown): T => {
-  const { isError, structuredContent, content } = result as {
-    isError?: boolean;
-    structuredContent?: unknown;
-    content?: { text?: string }[];
-  };
-  expect(isError ?? false, content?.[0]?.text).toBe(false);
-  return structuredContent as T;
-};
-
-function makeInspectRunner(
-  getMindId: () => string,
-  onTask: (task: CheckTaskPayload) => void,
-): OwnAiRunner {
-  return {
-    installed: async () => true,
-    purge: async () => true,
-    choosesModes: () => true,
-    status: async (): Promise<OwnAiStatus> => ({ kind: "ready" }),
-    run: async (request) => {
-      request.started?.();
-      const agent = await connectLegacyAgent(request.server);
-      try {
-        onTask(
-          structured<CheckTaskPayload>(
-            await agent.callTool({
-              name: "check_mind_yourself",
-              arguments: { mindId: getMindId() },
-            }),
-          ),
-        );
-        return { kind: "finished", reply: "Done." };
-      } finally {
-        await agent.close();
-      }
-    },
-  };
-}
-
-async function runOwnCheckPassages(
-  docs: readonly { name: string; content: string }[],
-  sentences: readonly string[],
-): Promise<{
-  bySentence: { text: string; passages: { document: string; text: string }[] }[];
-  dataDir: string;
-  docIds: string[];
-}> {
-  let mindId = "";
-  let seen: CheckTaskPayload | null = null;
-  const { core, dataDir } = await startAgentsCore(
-    checkingModel({}, []),
-    {
-      ownAi: makeInspectRunner(
-        () => mindId,
-        (task) => {
-          seen = task;
-        },
-      ),
-    },
-    { modelSetUp: false },
-  );
-  await core.setAgentsEnabled(true);
-  const folder = await core.createLibraryGroup({ name: "Check Scope", description: "" });
-  const sources = await createSourceFolder();
-  const paths: string[] = [];
-  for (const doc of docs) paths.push(await writeSourceFile(sources, doc.name, doc.content));
-  const added = await addAndProcess(core, paths, 120_000);
-  for (const doc of added) await core.assignDocumentGroup(doc.id, folder.id);
-  await core.connectAgent({
-    name: "Claude Code",
-    client: "claude-code",
-    folderIds: [folder.id],
-    propose: false,
-  });
-  const mind = await core.createMind({ title: "Check Note", folderId: folder.id });
-  mindId = mind.id;
-  const client = await connectToMind(core, mind.id);
-  writeMind(
-    client,
-    sentences.map((s) => note(s)),
-  );
-  await client.settled();
-  const ended = new Promise<void>((resolve) => {
-    const off = core.on("agents.ownCheck", (event) => {
-      if (event.mindId === mind.id) {
-        off();
-        resolve();
-      }
-    });
-  });
-  expect(await core.checkWithOwnAi(mind.id)).toMatchObject({ kind: "started" });
-  await ended;
-  const payload = seen as CheckTaskPayload | null;
-  const byRef = new Map((payload?.passages ?? []).map((p) => [p.ref, p]));
-  const bySentence = sentences.map((text, index) => {
-    const item = payload?.sentences[index];
-    const passages = (item?.passages ?? []).flatMap((ref) => {
-      const found = byRef.get(ref);
-      return found ? [{ document: found.document, text: found.text }] : [];
-    });
-    return { text, passages };
-  });
-  return { bySentence, dataDir, docIds: added.map((d) => d.id) };
-}
+import { runOwnCheckPassages } from "../helpers/ownCheckPassages";
 
 function makeHarbourFiller(count: number, seed: number): string[] {
   const words = [

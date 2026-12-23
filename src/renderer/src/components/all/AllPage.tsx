@@ -42,7 +42,11 @@ import { AllItems } from "./AllItems";
 import { AllLinkedLine } from "./AllLinkedLine";
 import { AllSelectionBar } from "./AllSelectionBar";
 import { kindWords } from "./itemWords";
-import { LinkedFolderNoAccess, UnreadableFoldersLine } from "./LinkedFolderAccess";
+import {
+  LinkedFolderEmptied,
+  LinkedFolderNoAccess,
+  UnreadableFoldersLine,
+} from "./LinkedFolderAccess";
 import { LinkedFolderEmptyNotice, useLinkedFolderEmptyState } from "./LinkedFolderState";
 import { useFocusKept } from "./useFocusKept";
 
@@ -258,6 +262,12 @@ export function AllPage() {
         {folder && <AllFolderLine folder={folder} />}
         {linkedShown && <AllLinkedLine linked={linkedShown} />}
         {noAccess && <LinkedFolderNoAccess linked={noAccess.linked} name={noAccess.name} />}
+        {shownLinked?.status === "unavailable" && shownLinked.emptied && (
+          <LinkedFolderEmptied
+            linked={shownLinked}
+            name={linkedShown?.name ?? folder?.name ?? folderName(shownLinked.path)}
+          />
+        )}
         {shownLinked && <UnreadableFoldersLine linked={shownLinked} />}
         <UnreadFilesLine
           key={String(onlyUnread)}

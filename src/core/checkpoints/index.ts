@@ -5,7 +5,7 @@
  *
  * - One is saved just before every AI change (`save`, from the renderer and
  *   the core's own features), and once a Mind has been left alone for
- *   `CHECKPOINT_IDLE_MS`. A state already saved isn't saved again: the Yjs
+ *   `CHECKPOINT_IDLE_MS`, or the app quits before that. A state already saved isn't saved again: the Yjs
  *   snapshot, which holds what was deleted, is compared with the last one's.
  * - Idle ones thin out as they age (./thinning); the others are kept for good.
  * - The Document versions a Checkpoint's Citations quote are retained (#79),
@@ -47,6 +47,8 @@ import { compareVersions } from "./compare";
 import { isReason, parseReason } from "./reason";
 import { COLUMNS, createSavedCheckpoints, parseId, type Row } from "./saved";
 import { idleToThin } from "./thinning";
+
+const QUIT_SAVING_MS = 1000;
 
 export interface CheckpointsOptions {
   db: Database;
@@ -331,12 +333,23 @@ export function createCheckpoints(options: CheckpointsOptions) {
       }, CHECKPOINT_IDLE_MS);
       // A Checkpoint still to come must not keep the app from quitting.
       timer.unref?.();
+      // The one edited last goes last.
+      idleTimers.delete(mindId);
       idleTimers.set(mindId, timer);
     },
 
+    /** Saves the idle Checkpoints still to come, the Mind edited last first, for `QUIT_SAVING_MS`. */
     close(): void {
-      for (const timer of idleTimers.values()) clearTimeout(timer);
+      const waiting = [...idleTimers].reverse();
       idleTimers.clear();
+      for (const [, timer] of waiting) clearTimeout(timer);
+      const until = performance.now() + QUIT_SAVING_MS;
+      const left = waiting.findIndex(([mindId]) => {
+        if (performance.now() >= until) return true;
+        saveIdle(mindId);
+        return false;
+      });
+      if (left >= 0) options.log.info("checkpoints.quit", { notSaved: waiting.length - left });
     },
   };
 }

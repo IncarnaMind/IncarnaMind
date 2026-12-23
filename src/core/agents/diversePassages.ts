@@ -27,6 +27,32 @@ export interface DiversePassageCandidate {
   text?: string;
 }
 
+export const byRank = <P extends DiversePassageCandidate>(passages: readonly P[]): P[] =>
+  [...passages].sort(
+    (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
+  );
+
+/**
+ * One ranking from two searches, each giving its best in turn. A Note's opening lines can tell two
+ * Documents apart, and can also be about something else than the sentence, such as what the User
+ * typed during a meeting.
+ */
+export function takeTurns<P extends DiversePassageCandidate & { readonly passageId: string }>(
+  first: readonly P[],
+  second: readonly P[],
+): P[] {
+  const best = new Map<string, P>();
+  const [own, framed] = [byRank(first), byRank(second)];
+  for (let at = 0; at < Math.max(own.length, framed.length); at += 1) {
+    for (const passage of [own[at], framed[at]]) {
+      if (passage && !best.has(passage.passageId)) {
+        best.set(passage.passageId, { ...passage, rank: best.size + 1 });
+      }
+    }
+  }
+  return [...best.values()];
+}
+
 /** Character offsets into a Passage's text. */
 type Span = { start: number; end: number };
 

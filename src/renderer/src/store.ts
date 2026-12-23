@@ -500,6 +500,8 @@ export interface AppState extends LayoutSlice {
    * if the folder picked isn't it.
    */
   locateLinkedFolder(linkedFolderId: string): Promise<void>;
+  /** The User says a Linked folder found empty is really empty: its files are missing. */
+  confirmLinkedFolderEmpty(linkedFolderId: string): Promise<void>;
   /** Unlinks a folder: its Documents leave the index; nothing on disk changes. */
   removeLinkedFolder(linkedFolderId: string): Promise<void>;
   setSkillEnabled(skillId: string, enabled: boolean): Promise<void>;
@@ -807,6 +809,16 @@ export const useAppStore = create<AppState>()((set, get) => {
   };
   const showLinked = (linked: LinkedFolder) =>
     set((state) => ({ linkedFolders: replaceLinked(state.linkedFolders, linked) }));
+
+  const locateLinkedAt = async (linkedFolderId: string, path: string) => {
+    const was = get().linkedFolders.find((each) => each.id === linkedFolderId)?.path;
+    const linked = await core.locateLinkedFolder(linkedFolderId, path);
+    showLinked(linked);
+    if (was === undefined || was === linked.path) return;
+    moveLinkSteps(was, linked.path);
+    // The Edit menu and the undo line name a link's step by its folder's name now.
+    useUndo.setState({});
+  };
 
   /**
    * Refuses to put something back in a Folder deleted since, as the core would,
@@ -1839,6 +1851,11 @@ export const useAppStore = create<AppState>()((set, get) => {
         const preview = get().linking?.preview;
         nextLink();
         if (!preview) return;
+        if (preview.movedLinkedFolderId !== null) {
+          await locateLinkedAt(preview.movedLinkedFolderId, preview.path);
+          useRequests.getState().ask({ showLinked: preview.movedLinkedFolderId });
+          return;
+        }
         // Inside a Linked folder already: nothing is linked, so its layout stays as the User set it.
         if (preview.insideLinkedFolderId !== null) {
           await core.addLinkedFolder(preview.path);
@@ -1962,16 +1979,11 @@ export const useAppStore = create<AppState>()((set, get) => {
     locateLinkedFolder: (linkedFolderId) =>
       attempt(async () => {
         const path = await files.pickLinkedFolder(linkedFolderId);
-        if (!path) return;
-        const was = get().linkedFolders.find((each) => each.id === linkedFolderId)?.path;
-        const linked = await core.locateLinkedFolder(linkedFolderId, path);
-        set((state) => ({ linkedFolders: replaceLinked(state.linkedFolders, linked) }));
-        if (was !== undefined && was !== linked.path) {
-          moveLinkSteps(was, linked.path);
-          // The Edit menu and the undo line name a link's step by its folder's name now.
-          useUndo.setState({});
-        }
+        if (path) await locateLinkedAt(linkedFolderId, path);
       }),
+
+    confirmLinkedFolderEmpty: (linkedFolderId) =>
+      attempt(async () => showLinked(await core.confirmLinkedFolderEmpty(linkedFolderId))),
 
     // The list, its Folders and Documents follow the core's events.
     removeLinkedFolder: (linkedFolderId) =>

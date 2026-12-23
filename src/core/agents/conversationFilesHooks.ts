@@ -11,6 +11,7 @@ import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
   type ConversationFilesAdapter,
 } from "./conversationFilesAdapter";
+import { createConversationCopyNames } from "./conversationFilesCopyNames";
 import {
   type ConversationFileSourceDoc,
   readConversationSourceDocs,
@@ -64,6 +65,7 @@ export function createCoreConversationFilesHooks(
         ConversationFileSourceDoc,
         "id" | "name" | "kind" | "contentHash" | "status" | "fileStatus"
       >[];
+      fileNames?(documentIds: readonly string[]): ReadonlyMap<string, string>;
       readUnits(documentId: string): { units: readonly UnitText[] };
       readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
       speakersOf?(documentId: string): TranscriptSpeakers | null;
@@ -215,12 +217,23 @@ export function createCoreConversationFilesHooks(
           text: deps.mindMarkdown(mindId, () => ({ source: "", unverified: false })),
           blockRanges: new Map(),
         };
+  const copyNames = createConversationCopyNames({
+    saved: (conversationId) => sync?.saved(conversationId),
+    fileNames: (documentIds) => deps.documents.fileNames?.(documentIds) ?? new Map(),
+    asked: (conversationId, words) =>
+      deps.db.get(
+        "SELECT 1 FROM own_ai_turns WHERE conversation_id = ? AND deleted_at IS NULL AND instr(request, ?) > 0 LIMIT 1",
+        [conversationId, words],
+      ) !== undefined,
+    noteText: (mindId) => deps.mindMarkdown(mindId, () => ({ source: "", unverified: false })),
+  });
   const startClosestPlaces = wireClosestPlaces(deps, sync, syncDeps, readNoteCopy);
   return {
     reachWatch,
     ...(startClosestPlaces && { startClosestPlaces }),
     prepare: async (conversationId, pairingId, mindId, scope, stillAllowed, allDocuments) => {
       if (!sync) return null;
+      copyNames.forget(conversationId);
       await reachWatch?.ready(conversationId);
       return sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed, { allDocuments });
     },
@@ -234,11 +247,15 @@ export function createCoreConversationFilesHooks(
       sync?.lookup(conversationId, rawPath, options) ?? null,
     lookupPlace: (conversationId, rawPath, options) =>
       sync?.lookupPlace(conversationId, rawPath, options) ?? null,
+    copyNames: copyNames.of,
     fileOf: (conversationId, documentId) => sync?.fileOf(conversationId, documentId) ?? null,
     documentsLaidOut: (conversationId) => sync?.documentsLaidOut(conversationId) ?? [],
     documentText: (conversationId, documentId, contentHash) =>
       sync?.documentText(conversationId, documentId, contentHash) ?? null,
-    forgetPlan: (conversationId) => sync?.forgetPlan(conversationId),
+    forgetPlan: (conversationId) => {
+      copyNames.forget(conversationId);
+      sync?.forgetPlan(conversationId);
+    },
     scopeKey: (pairingId, mindId, explicitScope, allDocuments) =>
       conversationScopeKey(scopeDeps, pairingId, mindId, explicitScope, allDocuments),
     clear: (conversationId) => (sync ? sync.clear(conversationId) : Promise.resolve()),

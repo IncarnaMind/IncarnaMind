@@ -468,7 +468,8 @@ function eachSentence(
     const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
     const leftOut = thread?.get(node);
     const cellInfo = workbook && table && cellPos !== null ? workbookCells.get(cellPos) : undefined;
-    for (const sentence of sentencesOf(node, perCellWorkbook && cellInfo !== undefined)) {
+    const place = perCellWorkbook && cellInfo ? "workbookCell" : table ? "tableCell" : "text";
+    for (const sentence of sentencesOf(node, place)) {
       const from = pos + sentence.from;
       const to = pos + sentence.to;
       const words = sentence.text;

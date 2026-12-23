@@ -249,6 +249,8 @@ export interface DocumentsCoreApi {
    * on its own.
    */
   locateLinkedFolder(linkedFolderId: string, path: string): Promise<LinkedFolder>;
+  /** The User says an `emptied` Linked folder is really empty: its files are missing from now on. */
+  confirmLinkedFolderEmpty(linkedFolderId: string): Promise<LinkedFolder>;
   /**
    * Stops syncing a Linked folder and removes its Documents and Folders from
    * the index. Nothing on disk is touched. Of their stored text, only the
@@ -669,6 +671,7 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   listLinkedFolders: true,
   listUnreadFiles: true,
   locateLinkedFolder: true,
+  confirmLinkedFolderEmpty: true,
   removeLinkedFolder: true,
   listKeptCitationTexts: true,
   updateReference: true,

@@ -12,6 +12,7 @@ export function apiLinkedFolders(
   | "listLinkedFolders"
   | "listUnreadFiles"
   | "locateLinkedFolder"
+  | "confirmLinkedFolderEmpty"
   | "removeLinkedFolder"
   | "listKeptCitationTexts"
   | "updateReference"
@@ -114,6 +115,8 @@ export function apiLinkedFolders(
     listUnreadFiles: async (scope) => unreadFor({ kind: "all", scope: parseSearchScope(scope) }),
     locateLinkedFolder: (linkedFolderId, path) =>
       documents.linkedFolders.locate(linkedFolderId, path),
+    confirmLinkedFolderEmpty: async (linkedFolderId) =>
+      documents.linkedFolders.reallyEmpty(linkedFolderId),
     removeLinkedFolder: async (linkedFolderId, options) =>
       unlinkFolder(linkedFolderId, options?.keep),
     listKeptCitationTexts: async () => documents.keptCitationTexts(),
