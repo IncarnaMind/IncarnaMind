@@ -112,6 +112,7 @@ vi.mock("../../src/renderer/src/askYourAi", () => ({
 }));
 vi.mock("../../src/renderer/src/ownAiPanel", () => ({
   useNoAiForNote: () => actions.noAi.current,
+  useNoteReadSinceStop: () => false,
 }));
 
 let root: Root | null = null;

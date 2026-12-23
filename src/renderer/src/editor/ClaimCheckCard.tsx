@@ -212,6 +212,7 @@ import {
   SignOffsContext,
   useCitedOrigin,
 } from "./mindContext";
+import { NothingFoundLine } from "./NothingFoundLine";
 import { checkOpinion, opinionChecks } from "./opinionChecks";
 import { Popover } from "./Popover";
 import { PropertySource } from "./PropertySource";
@@ -2500,26 +2501,12 @@ export function ClaimCard({
     })
   );
   const noneLine = nothingFound && !partsShown && (
-    <MetaLine
-      data-testid="claim-nothing"
-      className="claim-card-none"
-      parts={[
-        pickRead
-          ? t(
-              pickRead.pages === pickRead.of
-                ? "claim.readAll.notFound"
-                : pickRead.of === 1
-                  ? "claim.readSome.notFound.one"
-                  : "claim.readSome.notFound",
-              { scope: lookedIn, pages: pickRead.pages, of: pickRead.of },
-            )
-          : looked && looked.more > 0
-            ? t("claim.noPassage.more", {
-                scope: lookedIn,
-                count: looked.more,
-                total: looked.more + 1,
-              })
-            : t("claim.noPassage", { scope: lookedIn }),
+    <NothingFoundLine
+      mindId={mindId}
+      check={check}
+      looked={looked}
+      read={pickRead ?? null}
+      searchAll={
         searchOnLine && (
           <QuoteLink
             key="all"
@@ -2529,8 +2516,8 @@ export function ClaimCard({
           >
             {t("claim.searchAll")}
           </QuoteLink>
-        ),
-      ]}
+        )
+      }
     />
   );
   const signedLine = signedAll && signs[0] && (

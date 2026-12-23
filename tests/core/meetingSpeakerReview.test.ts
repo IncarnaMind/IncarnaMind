@@ -204,7 +204,9 @@ test("only a confirmed review sends the computer track once and applying it pres
         location: { kind: "time", from: line.startMs, to: line.endMs, speaker: "Speaker 1" },
       },
     ]);
-    expect(await exportNote(core, note.id)).toContain(`Speaker 1 · ${clockTime(line.startMs)}`);
+    const sent = await exportNote(core, note.id);
+    expect(sent).toContain(`, ${clockTime(line.startMs)}`);
+    expect(sent).not.toContain("Speaker 1");
 
     const input = { meetingId: id, confirmed: true } as const;
     const [first, second] = await Promise.all([
@@ -281,7 +283,7 @@ test("only a confirmed review sends the computer track once and applying it pres
     expect(remote.uploads).toHaveLength(1);
     expect(await savedCues(core, id)).toEqual(cues);
     expect(mindCitations(client)).toEqual(original);
-    expect(await exportNote(core, note.id)).toContain(`Speaker 2 · ${clockTime(line.startMs)}`);
+    expect(await exportNote(core, note.id)).toBe(sent);
   } finally {
     core.close();
   }
