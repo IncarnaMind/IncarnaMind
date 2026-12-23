@@ -408,7 +408,8 @@ test("the packaged app keeps the short first word of each Chinese line", async (
           before && /^[对行是]$/u.test(before.text) && cue.start - before.end <= 800
             ? before.text + cue.text
             : cue.text;
-        return joined.match(/^[对行是]?(?:总价|周五|合同)/u) ?? [];
+        // Not only at the cue's start: the engine can hear a word before the first one said.
+        return joined.match(/[对行是]?(?:总价|周五|合同)/u) ?? [];
       }),
     );
     expect(openings, JSON.stringify(paragraphs)).toEqual(["对总价", "行周五", "是合同"]);
