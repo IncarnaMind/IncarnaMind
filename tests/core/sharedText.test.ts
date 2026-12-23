@@ -1,5 +1,5 @@
 /**
- * A file the User checked before that holds at least half of the text being checked doesn't count
+ * A file the User checked before that holds at least a third of the text being checked doesn't count
  * as evidence (#5011): an earlier draft says again what the new one got wrong. It may be a source
  * too, last quarter's report on the same template, so it is named with Count it.
  */
@@ -17,8 +17,8 @@ import { appResult, checkFile, connectToFileCheck } from "../helpers/fileChecks"
 import { connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModels } from "../helpers/models";
-import type { Language } from "../helpers/sameTextAgreements";
-import { copyPairs, type FixtureFile } from "../helpers/sameTextFiles";
+import { agreement, firstClauses, type Language } from "../helpers/sameTextAgreements";
+import { copyPairs, type FixtureFile, wordOf } from "../helpers/sameTextFiles";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const LANGUAGES: readonly Language[] = ["en", "zh"];
@@ -111,7 +111,25 @@ test.each(LANGUAGES)(
   120_000,
 );
 
-test("a copy can't be counted, and a checked file that shares less than half is evidence", async () => {
+test.each(LANGUAGES)(
+  "a checked first draft with two fifths of the finished text isn't evidence (%s)",
+  async (language) => {
+    const { core } = await checkingCore(language);
+    const finished = agreement(language);
+    const [checked, first] = await add(core, [
+      { name: "Finished.docx", bytes: wordOf(finished, language) },
+      { name: "First.docx", bytes: wordOf(firstClauses(finished, 6), language) },
+    ]);
+    if (!checked || !first) throw new Error("Not added.");
+    await checkFile(core, first.id);
+    expect((await evidenceFor(core, checked, language)).leftOut).toEqual([
+      ["First", "shared-text"],
+    ]);
+  },
+  120_000,
+);
+
+test("a copy can't be counted, and a checked file that shares less than a third is evidence", async () => {
   const { core } = await checkingCore("en");
   const copy = pairOf("en", "a Word file saved again");
   const [checked, again, reply] = await add(core, [

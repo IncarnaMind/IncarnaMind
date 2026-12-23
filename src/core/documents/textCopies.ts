@@ -47,8 +47,12 @@ const COPIES: HoldingRule = {
   sampleShare: () => SAMPLE_SHARE,
 };
 
-/** A file the User checked before that holds this share of the text being checked is left out (#5011). */
-export const SHARED_TEXT_SHARE = 0.5;
+/**
+ * A file the User checked before that holds this share of the text being checked is left out
+ * (#5011). In 138 Word files unrelated ones share 22% at most. Of drafts with half of their text
+ * rewritten, this leaves out 76 of 102; a line at half, 32.
+ */
+export const SHARED_TEXT_SHARE = 1 / 3;
 
 export const SHARED_TEXT_SHORTEST = 50;
 

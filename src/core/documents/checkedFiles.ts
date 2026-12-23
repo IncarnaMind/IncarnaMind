@@ -43,7 +43,7 @@ export function createCheckedFiles(
       .some((row) => noteHoldsCheck(row.mind_id));
 
   return {
-    /** Those among them, of the ones `among` takes, that hold at least half of the text `texts` reads. */
+    /** Those among them, of the ones `among` takes, that hold at least a third of the text `texts` reads. */
     sharing(
       texts: () => readonly TextVersion[],
       among: (documentId: string) => boolean,

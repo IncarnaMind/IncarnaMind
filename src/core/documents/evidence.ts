@@ -13,7 +13,7 @@
  * - The document being checked, its earlier versions, and copies of either:
  *   any Document with one of its content fingerprints, at any path, and any
  *   that holds nearly all of the text of one of them (./textCopies). Always.
- * - A file the User checked before that holds at least half of that text: an earlier draft would
+ * - A file the User checked before that holds at least a third of that text: an earlier draft would
  *   say again what the new one got wrong. Unless the User counts it, as it may be a source too,
  *   such as last quarter's report on the same template.
  *
