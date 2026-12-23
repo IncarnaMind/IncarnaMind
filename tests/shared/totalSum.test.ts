@@ -232,6 +232,108 @@ describe("what the rows above a total add to", () => {
   });
 });
 
+// protects=a figure in brackets with its unit inside, or an approximate one, is a part of its total (#2994); fails_when=its row is left out of the sum, so the AI is asked about a gap that isn't there; no_claim=a figure beside other words ("2000 pa")
+describe("a figure in brackets, and one that is about", () => {
+  const read: Case[] = [
+    [
+      "(2km)",
+      [
+        ["Detour", "(2km)"],
+        ["North", "5km"],
+        ["South", "6km"],
+        ["Total", "9km"],
+      ],
+      ["9km = 9km"],
+    ],
+    [
+      "(¥9)",
+      [
+        ["退款", "(¥9)"],
+        ["甲", "¥50"],
+        ["乙", "¥60"],
+        ["合计", "¥101"],
+      ],
+      ["¥101 = ¥101"],
+    ],
+    [
+      "（78650万元）",
+      [
+        ["减值", "（78650万元）"],
+        ["甲", "100000万元"],
+        ["乙", "50000万元"],
+        ["合计", "81350万元"],
+      ],
+      ["71,350万元 ≠ 81350万元"],
+    ],
+    [
+      "(2000)",
+      [
+        ["Refund", "(2000)"],
+        ["North", "5000"],
+        ["South", "6000"],
+        ["Total", "9000"],
+      ],
+      ["9,000 = 9000"],
+    ],
+    [
+      "about 2000",
+      [
+        ["Rent", "about 2000"],
+        ["Food", "500"],
+        ["Fun", "300"],
+        ["Total", "2800"],
+      ],
+      ["2,800 = 2800"],
+    ],
+    [
+      "约2000",
+      [
+        ["房租", "约2000"],
+        ["伙食", "500"],
+        ["娱乐", "300"],
+        ["合计", "2800"],
+      ],
+      ["2,800 = 2800"],
+    ],
+    [
+      "2000左右",
+      [
+        ["房租", "2000左右"],
+        ["伙食", "500"],
+        ["娱乐", "300"],
+        ["合计", "2800"],
+      ],
+      ["2,800 = 2800"],
+    ],
+    [
+      "about 2000, wrong",
+      [
+        ["Rent", "about 2000"],
+        ["Food", "500"],
+        ["Fun", "300"],
+        ["Total", "2900"],
+      ],
+      [],
+    ],
+    [
+      "约2000，错的",
+      [
+        ["房租", "约2000"],
+        ["伙食", "500"],
+        ["娱乐", "300"],
+        ["合计", "2900"],
+      ],
+      [],
+    ],
+  ];
+  test.each(read)("%s", (_, rows, expected) => {
+    expect(said(totalSums(tableOf(rows, false)))).toEqual(expected);
+    const [first = []] = rows;
+    const heading = first.map((_cell, column) => (column === 0 ? "Item" : "Amount"));
+    expect(said(totalSums(tableOf([heading, ...rows], true)))).toEqual(expected);
+  });
+});
+
 describe("a first row nothing marks as a heading", () => {
   test("agrees where it does as a row, and says nothing where only leaving it out agrees", () => {
     const year = [
