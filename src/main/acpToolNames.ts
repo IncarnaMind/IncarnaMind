@@ -2,6 +2,7 @@
  * Built-in tool name sets and structured MCP metadata helpers for `./acpAsks`.
  */
 import { AGENT_TOOLS, type AgentToolName, type NoteAction } from "../core/api";
+import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
 import { object } from "./agentCommand";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
@@ -239,4 +240,55 @@ export function mcpCardOf(
     ...(ourTool !== undefined && { ourTool: { tool: ourTool } }),
     ...(content !== "" && { content }),
   };
+}
+
+const OUR_ACP_SERVERS = [NOTE_SESSION_SERVER, "incarnamind-note", "incarnamind"] as const;
+const OUR_ACP_SERVER_SET: ReadonlySet<string> = new Set(OUR_ACP_SERVERS);
+const GEMINI_CALL_ID_SUFFIX = /^([a-z][a-z0-9_]*)__mcp_(.+)_\d+_\d+$/;
+
+function isOurStructuredToolName(name: string): boolean {
+  if (name === "") return false;
+  for (const server of OUR_ACP_SERVERS) {
+    for (const prefix of [
+      `mcp__${server}__`,
+      `mcp_${server}_`,
+      `${server}__`,
+      `${server}_`,
+      `${server}.`,
+      `${server}:`,
+    ]) {
+      if (name.startsWith(prefix) && KNOWN_AGENT_TOOLS.has(name.slice(prefix.length))) return true;
+    }
+  }
+  return false;
+}
+
+/** Identifies our own MCP server on ACP updates from server/tool/callId fields, never `title` (#4213). */
+export function isOurAcpToolCall(update: Record<string, unknown>): boolean {
+  const meta = object(update._meta);
+  if (OUR_ACP_SERVER_SET.has(text(meta.mcpServer))) return true;
+  const gooseMeta = object(object(meta.goose).toolCall);
+  if (OUR_ACP_SERVER_SET.has(text(gooseMeta.extensionName))) return true;
+  const geminiMcp = geminiCliMcpMetaOf(update);
+  if (geminiMcp && OUR_ACP_SERVER_SET.has(geminiMcp.server)) return true;
+
+  const structuredName =
+    text(update.name) ||
+    text(meta.toolName) ||
+    text(meta.tool) ||
+    text(gooseMeta.toolName) ||
+    text(object(update.rawInput).tool);
+  if (isOurStructuredToolName(structuredName)) return true;
+
+  const callId = text(update.toolCallId);
+  for (const server of OUR_ACP_SERVERS) {
+    if (callId.startsWith(`mcp__${server}__`)) return true;
+    const geminiPrefix = `mcp_${server}_`;
+    if (callId.startsWith(geminiPrefix)) {
+      const match = GEMINI_CALL_ID_SUFFIX.exec(callId.slice(geminiPrefix.length));
+      const tool = match?.[1];
+      if (tool && match[2] === `${server}_${tool}` && KNOWN_AGENT_TOOLS.has(tool)) return true;
+    }
+  }
+  return false;
 }

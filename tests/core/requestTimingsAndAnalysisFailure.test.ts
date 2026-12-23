@@ -172,8 +172,8 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
 
     // No JSONL trace file is created for Antigravity by default.
     const tracesDir = join(ctx.dataDir, "request-traces");
-    const files = existsSync(tracesDir) ? await readdir(tracesDir) : [];
-    expect(files).toEqual([]);
+    const files = existsSync(tracesDir) ? await readdir(tracesDir, { recursive: true }) : [];
+    expect(files.filter((name) => name.endsWith(".jsonl"))).toEqual([]);
   });
 
   // protects=every saved step keeps its durationMs across restart (call, own, libraryIndex) so reopened turns match live step timings (#4213); fails_when=durationMs is dropped from live steps or stripped during SQLite persistence/rehydration
