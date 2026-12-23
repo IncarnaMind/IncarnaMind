@@ -259,6 +259,7 @@ import { changeEndOf, nextKnownNames, resolveChangeEnd } from "./namedNotePlaces
 import {
   buildCheckReportUsage,
   createNewerVersionCheckStopper,
+  diskFullReport,
   newerVersionStopReport,
   stoppedCheckMindId,
 } from "./newerVersionCheck";
@@ -928,24 +929,22 @@ export function createAgentAccess(
       const failedName = failureSummary?.() ?? "";
       const summaryField = failedName ? { summary: clip(failedName, SUMMARY_CHARS) } : {};
       if (error instanceof MindReadOnlyError) {
-        const refused = new AgentRefusedError("failed", readOnlyMessage(error));
         const stopMindId = stoppedCheckMindId(tool, effects);
         if (stopMindId !== null) stopNewerVersionCheck(pairingId, stopMindId, { withRules: true });
         record(
           "failed",
           {
             problem: "failed",
-            ...(NEWER_VERSION_WRITE_TOOLS.has(tool) && {
-              writeProblem: "newer-version",
-            }),
+            ...(NEWER_VERSION_WRITE_TOOLS.has(tool) && { writeProblem: "newer-version" }),
             ...summaryField,
           },
           undefined,
           undefined,
           stopMindId !== null ? newerVersionStopReport(stopMindId) : undefined,
         );
-        throw refused;
+        throw new AgentRefusedError("failed", readOnlyMessage(error));
       }
+      const told = { ...noteWriteProblemForTool(tool, error), ...summaryField };
       if (error instanceof AgentRefusedError) {
         if (error.disclosedDocumentIds && error.disclosedDocumentIds.length > 0) {
           recordToolDisclosure(
@@ -954,19 +953,18 @@ export function createAgentAccess(
             { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
           );
         }
-        record(error.problem === "failed" ? "failed" : "refused", {
-          problem: error.problem,
-          ...noteWriteProblemForTool(tool, error),
-          ...summaryField,
-        });
+        const outcome = error.problem === "failed" ? "failed" : "refused";
+        record(outcome, { problem: error.problem, ...told });
         throw error instanceof NotReachedError ? withNotShared(error) : error;
       }
       deps.reportError(error);
-      record("failed", {
-        problem: "failed",
-        ...noteWriteProblemForTool(tool, error),
-        ...summaryField,
-      });
+      record(
+        "failed",
+        { problem: "failed", ...told },
+        undefined,
+        undefined,
+        diskFullReport(tool, effects, error),
+      );
       throw new AgentRefusedError("failed", t("agents.problem.failed"));
     } finally {
       hears?.ended();
@@ -7605,6 +7603,7 @@ export function createAgentAccess(
               finished: grant?.kind !== "check" && checkEnds,
               stoppedReadOnly: checkStopsReadOnly,
               unkept: finalizedUnkept,
+              evidenceUnkept,
             }),
             usageMeta: { mindId: mind.id, askedCheckHolds },
           };

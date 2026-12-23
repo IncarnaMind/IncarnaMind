@@ -719,6 +719,17 @@ test("a plain-text Document draws its highlight and its comment mark", async () 
 
   await pointAndClick(window, viewer.locator("[data-annotation-note]").first());
   await expect(window.getByTestId("annotation-note")).toBeVisible();
+  await window.keyboard.press("Escape");
+
+  // A version without its words says so above the page, with the way to the list that keeps them.
+  await writeVersion(window, path, Buffer.from("Nothing of it is left.\n"));
+  const lost = viewer.getByTestId("viewer-lost-highlights");
+  await expect(lost).toContainText("1 highlight isn’t on the page");
+  await pointAndClick(window, viewer.getByTestId("viewer-lost-highlights-show"));
+  await expect(
+    window.getByTestId("annotations-panel").getByTestId("annotation-missing"),
+  ).toHaveCount(1);
+  await expect(lost).toHaveCount(0);
   await app.close();
 });
 

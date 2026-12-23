@@ -2019,7 +2019,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   // protects=while a call of the run runs in IncarnaMind, however long, the line doesn't say the AI is quiet: it waits on IncarnaMind; fails_when=the User reads that their AI is silent while IncarnaMind is the one at work
   it("doesn't say the AI is quiet while a call of it runs here", async () => {
     const held = gate();
-    let told: { quiet: boolean }[] = [];
+    let told: { quiet: unknown }[] = [];
     let beforeCall = 0;
     let whileCalled = 0;
     const run = runner(async (agent) => {

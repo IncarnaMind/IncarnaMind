@@ -5,6 +5,7 @@ import {
   type CheckVerdictSummary,
   createCheckVerdictTracker,
 } from "../checkVerdicts";
+import { unsavedReason } from "../unsavedChanges";
 import type { AskedChecks, RunCall } from "./askedChecks";
 import type { OwnAiNoteCheckEnd } from "./ownRunPrompts";
 import { isNewerVersionWriteCall } from "./replyWritingTypes";
@@ -42,12 +43,15 @@ export function newerVersionStopReport(
   };
 }
 
+export const isDiskFull = (failure: unknown) => unsavedReason(failure) === "full";
+
 export function buildCheckReportUsage(input: {
   mindId: string;
   verdicts: readonly CheckVerdictEntry[];
   finished: boolean;
   stoppedReadOnly: boolean;
   unkept: number;
+  evidenceUnkept: readonly { reason: string }[];
 }): CheckReportUsage {
   if (input.stoppedReadOnly) return newerVersionStopReport(input.mindId, input.verdicts);
   return {
@@ -55,6 +59,9 @@ export function buildCheckReportUsage(input: {
     verdicts: input.verdicts,
     finished: input.finished,
     unkept: input.unkept,
+    ...(input.evidenceUnkept.some((each) => isDiskFull(each.reason)) && {
+      diskFull: true as const,
+    }),
   };
 }
 
@@ -115,6 +122,17 @@ export function stoppedCheckMindId(
   return scope?.kind === "mind" && typeof scope.mindId === "string" && scope.mindId !== ""
     ? scope.mindId
     : null;
+}
+
+/** What a check's call that failed on a full disk reports, so its check stops there. */
+export function diskFullReport(
+  tool: AgentToolName,
+  effects: Parameters<typeof stoppedCheckMindId>[1],
+  error: unknown,
+): CheckReportUsage | undefined {
+  if (!isDiskFull(error) || !CHECK_STOP_TOOLS.has(tool)) return undefined;
+  const mindId = stoppedCheckMindId(tool, effects) ?? "";
+  return { mindId, verdicts: [], finished: false, unkept: 0, diskFull: true };
 }
 
 export function isNewerVersionCheckStop(call: RunCall, mindId: string): boolean {

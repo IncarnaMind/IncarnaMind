@@ -10,6 +10,7 @@ import type {
   NoteKept,
   NoteRule,
   NoteSuggested,
+  ProgramQuiet,
 } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { isCjk } from "../../../../shared/text";
@@ -111,7 +112,7 @@ export const backgroundWords = (
 export function doingOf(
   ask: {
     doing: NoteDoing | null;
-    quiet: boolean;
+    quiet: ProgramQuiet;
     agent: string;
     documentsFound: number;
     stopping?: boolean;
@@ -121,7 +122,10 @@ export function doingOf(
   if (ask.stopping) return t("noteAsk.stopping");
   const { doing } = ask;
   if (doing?.kind === "background") return backgroundWords(t, doing);
-  if (ask.quiet) return t("noteAsk.pill.quiet", { agent: ask.agent });
+  if (ask.quiet) {
+    const key = ask.quiet === "unreached" ? "agents.ownCheck.unreached" : "noteAsk.pill.quiet";
+    return t(key, { agent: ask.agent });
+  }
   if (doing?.kind === "own") return ownDoingWords(t, doing.action);
   if (doing === null) return t("noteAsk.pill.working");
   if (doing.kind === "thinking") return t("noteAsk.pill.thinking");

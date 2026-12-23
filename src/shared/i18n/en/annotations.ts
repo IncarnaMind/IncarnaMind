@@ -35,6 +35,10 @@ export const messages = {
   "annotations.fromFileBy": "From the file, by {author}",
   "annotations.highlight": "Highlight",
   "annotations.highlighted": "Highlighted",
+  "annotations.lost":
+    "{count} highlights aren’t on the page: this version doesn’t have their words.",
+  "annotations.lost.one": "1 highlight isn’t on the page: this version doesn’t have its words.",
+  "annotations.lost.show": "Show the list",
   "annotations.menu.addToNote": "Add to note",
   "annotations.menu.collect": "Collect into a note",
   "annotations.menu.delete": "Delete highlight",

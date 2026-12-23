@@ -49,10 +49,16 @@ export type OwnAiCheckProblem =
   | "service"
   /** It couldn't connect: its program said so, or named no cause while the computer was offline. */
   | "offline"
+  /** The network answers with a certificate the program doesn't trust: trying again never helps. */
+  | "certificate"
+  /** The model's safety rules stopped it from judging some of the text: another program may. */
+  | "safety"
   /** A check report was refused twice for the same reason and stopped (#3961). */
   | "refused"
   /** Evidence for one or more sentences couldn't be kept while the other marks stood (#3961). */
   | "evidence-unkept"
+  /** The disk is full, so nothing more it found could be kept, and it was stopped. */
+  | "disk-full"
   /** Some marks landed, and a repeated refusal left other sentences not checked (#3961). */
   | "partly-checked"
   /** The note or task changed before results landed (#3961). */

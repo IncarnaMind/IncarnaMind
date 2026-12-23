@@ -23,6 +23,7 @@ export const messages = {
   "agents.ownCheck.problem.check-unsupported.item":
     "这个版本的 {agent} 不能在这里运行后台核对。请改在 {agent} 中让它核对。",
   "agents.ownCheck.problem.compaction": "核对已停止：{agent} 压缩对话十分钟仍未完成。再试一次。",
+  "agents.ownCheck.problem.disk-full": "磁盘已满，核对已停止。请腾出空间，然后再试一次。",
   "agents.ownCheck.problem.evidence-unkept":
     "IncarnaMind 未能保留部分句子的依据。其余标记保持不变。",
   "agents.ownCheck.problem.evidence-unkept.many":
@@ -58,7 +59,12 @@ export const messages = {
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",
   "agents.ownCheck.problem.no-marks.item":
     "{agent} 已结束，但没有做任何标记。再试一次，或在 {agent} 中提问。",
-  "agents.ownCheck.problem.offline": "{agent} 无法连接。请检查网络连接。",
+  "agents.ownCheck.problem.offline":
+    "{agent} 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络。",
+  "agents.ownCheck.problem.safety":
+    "{agent} 的安全规则不允许它核对这段文字。可以换一个 AI 来核对。",
+  "agents.ownCheck.problem.certificate":
+    "你所在的网络会检查加密连接，而 {agent} 不接受它的证书。请联系公司的 IT 部门。",
   "agents.ownCheck.problem.outside":
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.partly-checked": "部分核对未能完成。其余标记保持不变。再试一次。",
@@ -71,6 +77,7 @@ export const messages = {
   "agents.ownCheck.problem.plan-limit.other":
     "{agent} 已停止：你的 {agent} 订阅或 API 密钥已达用量上限。稍后再试。",
   "agents.ownCheck.quiet": "{agent} 一分钟没有回应",
+  "agents.ownCheck.unreached": "{agent} 暂时无法连接它的 AI 服务，正在重试…",
   "agents.ownCheck.resetsAt": "{why}重置时间：{time}。",
   "agents.ownCheck.resetsOn": "{why}重置时间：{time}。",
   "agents.ownCheck.said": "{agent} 说：{words}",

@@ -84,7 +84,7 @@ describe("Claude Code's own name for a failure (#4995)", () => {
 
   test("the model's own words are never the program's", () => {
     const parts = [{ type: "text", text: words }];
-    expect(failedWordsOf("server_error", parts)).toBe(words);
-    expect(failedWordsOf(undefined, parts)).toBeNull();
+    expect(failedWordsOf({ error: "server_error" }, parts)).toBe(words);
+    expect(failedWordsOf({}, parts)).toBeNull();
   });
 });

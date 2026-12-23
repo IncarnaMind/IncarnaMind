@@ -9,7 +9,7 @@ import { useFixFirst } from "../fixFirst";
 import { useT } from "../i18n";
 import { dismissItemOutcome, type FileCheckOutcome, itemKey } from "../itemCheck";
 import { useOtherCheckers } from "../otherCheckers";
-import { anotherCanCheck } from "../ownCheckWords";
+import { anotherCanCheck, mendedElsewhere } from "../ownCheckWords";
 import { useAppStore } from "../store";
 import type { fileCheckProblem } from "./fileCheckProblem";
 import { forgetFileChanged, useEditAsNote } from "./useEditAsNote";
@@ -136,15 +136,15 @@ export function useItemCardProblem({
   }
   if (asked) {
     // Nothing here helps until the User changed it in the program: Close brings Check back.
-    const orgOff = why === "org-plan-off";
+    const elsewhere = mendedElsewhere(why);
     return {
       text: words ?? asked.words,
       ...(asked.said !== null && { said: asked.said }),
       ...(before && { before }),
-      ...(!orgOff && { action: next }),
+      ...(!elsewhere && { action: next }),
       other,
       onClose: () => {
-        if (orgOff && targetId) forgetAsked({ kind: "check", mindId: targetId });
+        if (elsewhere && targetId) forgetAsked({ kind: "check", mindId: targetId });
         onClose();
       },
     };

@@ -453,6 +453,35 @@ async function run(message) {
     });
     return;
   }
+  // As Claude Code 2.1.348 does where a sign-in page answers for its service: tries again and again
+  // until the gate opens, then ends with the page's own title.
+  if (mode === "unreachable") {
+    const words = "API Error: 511 <h1>Hotel Wi-Fi sign in</h1>. This is a server-side issue.";
+    for (let attempt = 1; attempt <= 3; attempt++)
+      say({
+        type: "system",
+        subtype: "api_retry",
+        attempt,
+        max_retries: 10,
+        error_status: 511,
+        error: "server_error",
+      });
+    await gate(1);
+    say({
+      type: "assistant",
+      error: "server_error",
+      message: { content: [{ type: "text", text: words }] },
+    });
+    say({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      terminal_reason: "api_error",
+      api_error_status: 511,
+      result: words,
+    });
+    return;
+  }
   if (mode === "signed-out") {
     say({
       type: "assistant",

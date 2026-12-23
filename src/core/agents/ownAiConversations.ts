@@ -2078,7 +2078,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let heardAt = awake();
     let calls = 0;
     let compacting = false;
-    let quiet = false;
+    let quiet: NoteTurnEvent["quiet"] = false;
     const startLimit = createStartLimit(START_MS, signal, () => {
       lost ??= "no-answer";
       stop.abort();
@@ -2086,7 +2086,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const heard = () => {
       startLimit.alive();
       heardAt = awake();
-      if (!quiet) return;
+      if (quiet !== true) return;
       quiet = false;
       tellWorking();
     };
@@ -2624,8 +2624,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (!current || signal.aborted || over) return;
         replyWriting.onOwnProgress(current, step);
         if (mirroredSteps.handleOwn(current, step)) {
-          tellWorking();
-          return;
+          return tellWorking();
         }
         if (step.state === "dropped") {
           const entry = ownSteps.get(step.id);
@@ -2639,8 +2638,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ownStep(current, step.id, enrichAction(mirroredSteps.actionFor(step.action))).step,
           step,
         );
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (!isAllowedProgressStep(step) && !mirroredSteps.isMirroredRead(step)) {
         sessions.markUnknown(conversation.id);
@@ -2651,6 +2649,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (over || (signal.aborted && !takenInStop)) return;
       heard();
       if (step.kind === "heard" || step.kind === "outside") return;
+      if (step.kind === "unreached") {
+        quiet = step.now && "unreached";
+        return tellWorking();
+      }
       if (step.kind === "taken") {
         take(step.id);
         return;
@@ -2711,8 +2713,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           current.doing = compacting ? { kind: "compacting" } : remainingDoing(current);
         }
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (step.kind === "models") {
         modelsChecked.add(client);
@@ -2761,8 +2762,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         refusedModes.set(conversation.id, step.reason);
         modeAnswers.get(conversation.id)?.();
         options.moded(conversation.id, mindId);
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (step.kind === "mode") {
         const recordOwnMode = (next: string) => {
