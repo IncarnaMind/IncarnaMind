@@ -7,7 +7,7 @@ import { useAppStore } from "./store";
  * (the "sidebar.toggle" command; the menu's label follows), the title bar's
  * button, and dragging the divider shut. Each window's choice is remembered in its own layout.
  * While a source is open beside a Note or a checked file, the sidebar folds away and
- * comes back when the viewer closes (DESIGN.md, D76).
+ * comes back when the viewer closes (DESIGN.md).
  */
 export function useSidebarControl(
   userHidden: boolean,

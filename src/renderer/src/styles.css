@@ -2250,7 +2250,7 @@
   .home-recent-state[data-tone="warning"] {
     color: var(--color-warning);
   }
-  /* A note's state when a claim is contradicted (D266): the margin's red, in words. */
+  /* A note's state when a claim is contradicted: the margin's red, in words. */
   .home-recent-state[data-tone="error"] {
     color: var(--color-danger);
   }

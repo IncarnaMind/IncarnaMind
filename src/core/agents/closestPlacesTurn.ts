@@ -17,6 +17,7 @@ import {
 } from "./closestPlaces";
 import type { ConversationReachSnapshot } from "./conversationFilesGather";
 import type { ConversationFilesSyncDeps, HeldLayout } from "./conversationFilesPublish";
+import { looksLikeWholeNoteCheck } from "./noteRequestPrompt";
 
 /** What the closest places are looked up for: a request, unless it is a Check or about a selection. */
 interface ClosestPlacesAsked {
@@ -40,6 +41,30 @@ export interface ClosestPlacesTurnRequest extends ClosestPlacesAsked {
   readonly scope?: SearchScope;
   readonly allDocuments?: boolean;
 }
+
+/** What a request sent while another runs asks for: it is about the whole Note, with no selection. */
+export const sentPlacesRequest = (
+  conversationId: string,
+  pairingId: string,
+  entry: Pick<ClosestPlacesTurnRequest, "mindId" | "scope" | "purpose"> & {
+    readonly words?: string;
+    readonly narrow?: unknown;
+    readonly quoteCheck?: unknown;
+  },
+  allDocuments: boolean,
+): ClosestPlacesTurnRequest => ({
+  conversationId,
+  pairingId,
+  mindId: entry.mindId,
+  query: entry.words ?? "",
+  scope: entry.scope,
+  allDocuments,
+  purpose: entry.purpose,
+  quote: "",
+  hasNarrowCheck: Boolean(entry.narrow),
+  hasQuoteCheck: Boolean(entry.quoteCheck),
+  wholeNoteCheck: looksLikeWholeNoteCheck(entry.words ?? ""),
+});
 
 /**
  * Every request with files in reach qualifies, except Checks and requests about a selection.

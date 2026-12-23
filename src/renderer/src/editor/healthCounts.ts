@@ -580,8 +580,8 @@ export interface HealthSummary {
   /** The covered claims a check found supported. */
   supported: number;
   /**
-   * What needs a look: the claims, counted once each however many things are wrong with one
-   * (D276), and the Citations not found on them, which the reason names separately (#1941).
+   * What needs a look: the claims, counted once each however many things are wrong with one,
+   * and the Citations not found on them, which the reason names separately (#1941).
    */
   look: { claims: number; contradicted: number; unsupported: number; notFound: number };
   /** The claims nothing has checked yet. */

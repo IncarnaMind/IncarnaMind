@@ -1,7 +1,7 @@
 import type { Logger } from "../adapters";
 import type { SearchScope } from "../api";
 import type { RunGrant } from "./askedChecks";
-import type { ClosestPlacesTurnHandle } from "./closestPlacesTurn";
+import { type ClosestPlacesTurnHandle, sentPlacesRequest } from "./closestPlacesTurn";
 import { cleanConversationText } from "./conversationFilesLinks";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
@@ -10,7 +10,6 @@ import {
   conversationInstructions,
 } from "./conversationFilesReply";
 import type { NoteRequestPurpose } from "./noteAskPurpose";
-import { looksLikeWholeNoteCheck } from "./noteRequestPrompt";
 import { updateCitationFilesWords } from "./updateCitationFiles";
 
 /** True when a run grant widens check search scope to all shared Documents (#4392). */
@@ -69,6 +68,13 @@ export interface SentFilesEntry {
   closestTurn?: ClosestPlacesTurnHandle;
 }
 
+function withoutFiles(entry: SentFilesEntry): void {
+  entry.closestTurn?.cancel();
+  entry.filesDir = undefined;
+  entry.filesUnavailable = true;
+  entry.documentsReadable = false;
+}
+
 /** Builds `beforeSend`/`onBeforeSendFailed` hooks for `createSentHanding` when files mode is on. */
 export function sentFilesHooks<E extends SentFilesEntry>(
   filesHooks: ConversationFilesTurnHooks | undefined,
@@ -83,20 +89,9 @@ export function sentFilesHooks<E extends SentFilesEntry>(
       if (allow && !allow()) return false;
       const allDocuments = isAllDocumentsTurn(entry);
       entry.closestTurn?.cancel();
-      const words = entry.words ?? "";
-      entry.closestTurn = filesHooks.startClosestPlaces?.({
-        conversationId,
-        pairingId,
-        mindId: entry.mindId,
-        query: words,
-        scope: entry.scope,
-        allDocuments,
-        purpose: entry.purpose,
-        quote: "",
-        hasNarrowCheck: Boolean(entry.narrow),
-        hasQuoteCheck: Boolean(entry.quoteCheck),
-        wholeNoteCheck: looksLikeWholeNoteCheck(words),
-      });
+      entry.closestTurn = filesHooks.startClosestPlaces?.(
+        sentPlacesRequest(conversationId, pairingId, entry, allDocuments),
+      );
       const prepared = await filesHooks.prepare(
         conversationId,
         pairingId,
@@ -110,10 +105,7 @@ export function sentFilesHooks<E extends SentFilesEntry>(
         return false;
       }
       if (!prepared) {
-        entry.closestTurn?.cancel();
-        entry.filesDir = undefined;
-        entry.filesUnavailable = true;
-        entry.documentsReadable = false;
+        withoutFiles(entry);
         return true;
       }
       entry.closestTurn?.layoutReady();
@@ -122,12 +114,7 @@ export function sentFilesHooks<E extends SentFilesEntry>(
       entry.documentsReadable = (prepared.documentCount ?? 0) > 0;
       return true;
     },
-    onBeforeSendFailed: (entry) => {
-      entry.closestTurn?.cancel();
-      entry.filesDir = undefined;
-      entry.filesUnavailable = true;
-      entry.documentsReadable = false;
-    },
+    onBeforeSendFailed: withoutFiles,
   };
 }
 

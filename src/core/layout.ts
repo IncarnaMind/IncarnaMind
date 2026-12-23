@@ -519,7 +519,7 @@ function sideGroup(layout: Layout, from: LayoutGroup, newId: () => string): Layo
   return layout.groups[index - 1] ?? from;
 }
 
-/** The group left of `from`, made if there is room, else the one right of it (DESIGN.md, D76). */
+/** The group left of `from`, made if there is room, else the one right of it (DESIGN.md). */
 function leftGroup(layout: Layout, from: LayoutGroup, newId: () => string): LayoutGroup {
   if (from.tabs.length === 0) return from;
   const index = layout.groups.indexOf(from);
