@@ -9,7 +9,7 @@ export const messages = {
   "object.deleted": "已将“{name}”移到回收站",
   "object.deleted.documents": "已将 {count} 个文档移到回收站",
   "object.deleted.folderKeeps": "{said}，其中的 {inside}仍在“全部”中",
-  "object.deleted.folderKeeps.both": "{files}和 {notes}",
+  "object.deleted.folderKeeps.both": "{first}和 {second}",
   "object.deleted.folderKeeps.one": "{said}，其中的 {inside}仍在“全部”中",
   "object.deleted.items": "已将 {count} 项移到回收站",
   "object.deleting.count": "正在将 {count} 项移到回收站…",

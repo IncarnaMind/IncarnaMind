@@ -197,7 +197,7 @@ function withWhatStays(t: Translate, said: string, files: number, notes: number)
   });
   const inside =
     files > 0 && notes > 0
-      ? t("object.deleted.folderKeeps.both", { files: filesSaid, notes: notesSaid })
+      ? t("object.deleted.folderKeeps.both", { first: filesSaid, second: notesSaid })
       : files > 0
         ? filesSaid
         : notesSaid;

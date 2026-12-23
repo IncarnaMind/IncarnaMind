@@ -7,7 +7,7 @@ export const messages = {
   "object.deleted": "Moved “{name}” to Recently deleted",
   "object.deleted.documents": "Moved {count} Documents to Recently deleted",
   "object.deleted.folderKeeps": "{said}. Its {inside} stay in All.",
-  "object.deleted.folderKeeps.both": "{files} and {notes}",
+  "object.deleted.folderKeeps.both": "{first} and {second}",
   "object.deleted.folderKeeps.one": "{said}. Its {inside} stays in All.",
   "object.deleted.items": "Moved {count} items to Recently deleted",
   "object.deleting.count": "Moving {count} items to Recently deleted…",

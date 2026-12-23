@@ -62,3 +62,4 @@ Click a sentence's Mark to read why, with the words from your Document. Click th
 - [Where your data goes](where-your-data-goes.md) — what stays on your computer and what goes to your AI.
 - [Keyboard shortcuts](keyboard-shortcuts.md) — every shortcut in the app.
 - [Troubleshooting](troubleshooting.md) — unsigned builds, meeting permissions, unreadable files and AI sign-in.
+- [New computer](new-computer.md)

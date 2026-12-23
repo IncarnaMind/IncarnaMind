@@ -45,7 +45,7 @@
 
 Macs with an Intel processor aren't supported. Test builds change often and aren't signed yet, so your system warns you the first time. Windows builds will be signed through the SignPath Foundation ([code signing policy](docs/code-signing-policy.md)).
 
-New to IncarnaMind? Start with [Quick start](docs/quick-start.md), [Connect your AI](docs/connect-your-ai.md), [Keyboard shortcuts](docs/keyboard-shortcuts.md) and [Troubleshooting](docs/troubleshooting.md).
+New to IncarnaMind? Start with [Quick start](docs/quick-start.md), [Connect your AI](docs/connect-your-ai.md), [Keyboard shortcuts](docs/keyboard-shortcuts.md), [Moving to a new computer](docs/new-computer.md) and [Troubleshooting](docs/troubleshooting.md).
 
 <details>
 <summary>If your system won't open it</summary>
