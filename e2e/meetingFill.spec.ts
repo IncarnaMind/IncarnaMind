@@ -216,9 +216,17 @@ async function raiseSheetByKeyboard(
   await expect(control).toHaveText(words.viewTranscript);
   await expect(control).toHaveAttribute("aria-expanded", "false");
   await expect(control).toHaveAccessibleName(words.showTranscript);
-  await control.focus();
-  // Its name opens at once on keyboard focus.
-  await expect(control.page().getByRole("tooltip")).toHaveText(words.showTranscript);
+  // Stop was pressed with the pointer: the focus it had is here, and no name lies over the page.
+  const { keyboard } = control.page();
+  const tooltip = control.page().getByRole("tooltip");
+  await expect(control).toBeFocused();
+  await expect(tooltip).toHaveCount(0);
+  // Its name opens at once when the keyboard reaches it.
+  await keyboard.press("Tab");
+  await expect(control).not.toBeFocused();
+  await keyboard.press("Shift+Tab");
+  await expect(control).toBeFocused();
+  await expect(tooltip).toHaveText(words.showTranscript);
   await control.press("Enter");
   await expect(panel.getByTestId("meeting-sheet")).toBeVisible();
   await expect(control).toHaveAttribute("aria-expanded", "true");

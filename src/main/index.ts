@@ -149,7 +149,7 @@ if (instance.kind === "update") {
   quitAfterStartupProblem(
     app,
     async () => {
-      const { startupProblem } = await import("./startupError");
+      const { folderRefused, startupProblem } = await import("./startupError");
       const { title, detail } = startupProblem(
         systemLanguage(),
         instance.phase === "quitting" ||
@@ -158,7 +158,10 @@ if (instance.kind === "update") {
           ? instance.phase
           : "busy",
       );
-      dialog.showErrorBox(title, detail);
+      const refused =
+        "failure" in instance &&
+        folderRefused(instance.failure, systemLanguage(), app.getPath("userData"));
+      dialog.showErrorBox(title, refused || detail);
     },
     (error) => logger.exception("app.dataFolderBusyDialogFailed", error),
   );

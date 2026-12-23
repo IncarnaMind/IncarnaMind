@@ -36,6 +36,17 @@ export const PROFILES = {
 export type ProfileName = keyof typeof PROFILES;
 export const LANGUAGES: Record<ProfileName, "en" | "zh-CN"> = { en: "en", zh: "zh-CN" };
 
+/** A large Library, for what the first start after an update takes: most of it in a Linked folder. */
+export const LARGE = FULL
+  ? { documents: 2_000, linked: 1_600, notes: 200, lines: 40 }
+  : { documents: 200, linked: 160, notes: 20, lines: 40 };
+
+/** Profiles with a conversation and a Comparison table the earlier version's assistant made. */
+export const OLD_WORK = {
+  en: { profile: "old-en", question: "When do spring tides happen?", note: "Shortlist" },
+  "zh-CN": { profile: "old-zh", question: "大潮什么时候出现？", note: "供应商短名单" },
+} as const;
+
 /** A profile's folders: the app's data folder and home folder, and the files it was given. */
 export const profileDirs = (base: string, profile: string) => ({
   data: join(base, profile, "data"),
