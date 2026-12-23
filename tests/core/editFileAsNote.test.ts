@@ -10,6 +10,7 @@ import { carriedCheckOf } from "../../src/core/answers/checks/carriedCheck";
 import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../src/core/api";
 import { keepCheckAsView } from "../../src/shared/claimParts";
+import { unreadPlacesIn } from "../../src/shared/unreadPlaces";
 import { readVerification, writeVerification } from "../../src/shared/verification";
 import { buildAgentShim } from "../helpers/agents";
 import { checkedFilesCore, countsOf, resultsIn } from "../helpers/checkedFiles";
@@ -203,6 +204,76 @@ describe("Edit as a note", () => {
     const client = await connectToMind(core, made.mind.id);
     expect(resultsIn(client)).toEqual(resultsIn(check));
     expect(await countsOf(core, client, made.mind.id, coast.id)).toEqual(file);
+  });
+
+  // protects=a table inside a cell, of a box or of an ordinary table, is asked by its rows, the row around it by its own words alone, and the Note made from the file counts the same (#4978); fails_when=a table in a cell is passed over, asked cell by cell or together with the row around it, or its results are lost or counted otherwise in the Note
+  test("a table inside a cell is checked by its rows", async () => {
+    const trips = table([
+      ["Spring", "120"],
+      ["Summer", "142"],
+    ]);
+    const tolls = table([
+      ["Toll", "Rate"],
+      ["Van", "£4"],
+    ]);
+    const cases = [
+      {
+        name: "Box.docx",
+        body: [
+          paragraph(VANS),
+          table([[`${paragraph(TRIPS)}${trips}${paragraph("")}`]]),
+          paragraph(""),
+        ],
+        asked: [VANS, TRIPS, "Spring — 120", "Summer — 142"],
+        marked: [VANS, TRIPS, "Spring", "Summer"],
+      },
+      {
+        name: "Layout.docx",
+        body: [
+          table([
+            ["North pier", `${paragraph("Open")}${trips}${paragraph("")}`],
+            [`${tolls}${paragraph("")}`, "South pier"],
+            ["Berths", "12"],
+          ]),
+          paragraph(COST),
+        ],
+        asked: [
+          "North pier — Open",
+          "Spring — 120",
+          "Summer — 142",
+          "Toll — Rate",
+          "Van — £4",
+          "South pier",
+          "Berths — 12",
+          COST,
+        ],
+        marked: ["North pier", "Spring", "Summer", "Toll", "Van", "South pier", "Berths", COST],
+      },
+    ];
+    const { core, files, coast, checked, asked } = await checkedFilesCore(SOURCE, (text) =>
+      /Summer/u.test(text) ? "not found" : "supported",
+    );
+    for (const { name, body, asked: expected, marked } of cases) {
+      asked.sentences.length = 0;
+      const { document, check } = await checked(
+        await writeSourceFile(files, name, wordFile({ body: body.join("") })),
+      );
+      expect(asked.sentences, name).toEqual(expected);
+      const file = await countsOf(core, check, check.targetId, coast.id);
+      expect(file.health.toCheck, name).toEqual([]);
+      expect(
+        resultsIn(check).map(({ sentence }) => sentence),
+        name,
+      ).toEqual(marked);
+      expect(unreadPlacesIn(check.blocks), name).toEqual([]);
+
+      const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+      if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+      expect(made.unplaced, name).toBe(0);
+      const client = await connectToMind(core, made.mind.id);
+      expect(resultsIn(client), name).toEqual(resultsIn(check));
+      expect(await countsOf(core, client, made.mind.id, coast.id), name).toEqual(file);
+    }
   });
 
   // protects=a check stored when a box's text was not read yet says its sentences are not checked, keeps the results it has, and the next Check reads only those sentences (#4967); fails_when=an old check shows a box as checked or as nothing to check, or checking again asks the whole file or leaves the box out

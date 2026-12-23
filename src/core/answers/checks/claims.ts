@@ -40,30 +40,42 @@ const ENDS = /[.!?。！？…:：;；"”’)）\]】」』]$/u;
  */
 const STARTS = /^[\p{Lu}\p{N}"“‘(（[【「『•·–—-]/u;
 /** A numbered heading: "2 Costs", "3.1 Roof", "二、", "（一）". */
-const HEADING =
+export const HEADING =
   /^(?:\d{1,2}(?:\.\d{1,2})*\.?\s+\p{Lu}|[一二三四五六七八九十]+、|[（(][一二三四五六七八九十\d]{1,2}[)）])/u;
 /** A line that stops mid-sentence, at a comma or a little word no heading ends with: the next goes on with it. */
-const MID_SENTENCE =
+export const MID_SENTENCE =
   /(?:[,，、]|\b(?:a|an|the|of|to|in|on|at|by|for|with|and|or|from|as|than|that|is|are|was|were|be|per))$/iu;
 /** A character as wide as two Latin letters: CJK, and full-width marks. */
 const WIDE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303F\uFF00-\uFFEF]/u;
 /** A line this much narrower than a full one of its page ends where it does on purpose. */
-const SHORT = 0.7;
+export const SHORT = 0.7;
+/** So does a caption's line, set in smaller type, when it is only a little narrower. */
+const CAPTION_SHORT = 0.9;
+/** A table's or a figure's caption, not a sentence about one: "Table 2. Budget", "图3 各季度销售额". */
+const CAPTION =
+  /^(?:(?:[Tt]able|TABLE|[Ff]ig(?:ure)?|FIG(?:URE)?|[Cc]hart|[Ee]xhibit)\.?\s*\d+(?:[.-]\d+)*(?:[.:]\s*|\s+[–—-]\s+|\s+(?=[\p{Lu}\p{N}]))|[表图圖]\s*\d+(?:[.-]\d+)*(?:[.:：]\s*|\s+))/u;
+
+export const isCaption = (text: string): boolean => CAPTION.test(text);
+
+/** The marks of footnotes that stand after a sentence's end. */
+const NOTE_MARKS = /[¹²³⁰⁴-⁹①-⑳]+$/u;
+
+export const endsSentence = (line: string): boolean => ENDS.test(line.replace(NOTE_MARKS, ""));
 
 /** Two lines of one paragraph, as one: a word broken at a hyphen is mended, and CJK needs no space. */
-function joinLines(before: string, after: string): string {
+export function joinLines(before: string, after: string): string {
   if (/\p{Ll}-$/u.test(before) && /^\p{Ll}/u.test(after)) return before.slice(0, -1) + after;
   if (WIDE.test(before.at(-1) ?? "") || WIDE.test(after[0] ?? "")) return before + after;
   return `${before} ${after}`;
 }
 
 /** How wide a line is, in Latin letters. */
-const widthOf = (line: string): number =>
+export const widthOf = (line: string): number =>
   [...line].reduce((width, char) => width + (WIDE.test(char) ? 2 : 1), 0);
 
 /** How wide a full line of the page is: as wide as a quarter of its lines, or wider. */
-function fullWidth(lines: readonly string[]): number {
+export function fullWidth(lines: readonly string[]): number {
   const widths = lines.map(widthOf).sort((a, b) => b - a);
   return widths[Math.floor(widths.length / 4)] ?? 0;
 }
@@ -79,47 +91,88 @@ export type DocumentPage = DocumentText["pages"][number] & { anchors?: Anchor[] 
 const readsPageBreaks = (unit: DocumentPage): boolean =>
   unit.kind === "page" && !unit.label?.scan && !hasPrintedLines(unit);
 
-/** The paragraphs of a document's text, in order. */
-export function paragraphsOf(pages: readonly DocumentPage[]): DocumentParagraph[] {
-  const paragraphs: DocumentParagraph[] = [];
-  for (const unit of pages) {
-    const { page, text } = unit;
-    const lines = text
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line !== "");
-    const pageBreaks = readsPageBreaks(unit);
-    const full = fullWidth(lines);
-    let current = "";
-    let lineCount = 0;
-    const end = () => {
-      const heading = lineCount === 1 && widthOf(current) < full * SHORT && HEADING.test(current);
-      paragraphs.push({ page, text: current, heading });
-      current = "";
-      lineCount = 0;
-    };
-    lines.forEach((line, index) => {
-      const short = widthOf(line) < full * SHORT;
-      if (current && short && HEADING.test(line) && !MID_SENTENCE.test(current)) end();
-      current = current ? joinLines(current, line) : line;
-      lineCount++;
-      const next = lines[index + 1];
-      const alone =
-        short &&
-        next !== undefined &&
-        (STARTS.test(next) || HEADING.test(line)) &&
-        !MID_SENTENCE.test(line);
-      // A heading with no full stop is told from its sentence only by where the page ended its
-      // line (#3288).
-      const kept =
-        pageBreaks &&
-        next !== undefined &&
-        (isSpaceless([...line].at(-1) ?? "") || isSpaceless([...next][0] ?? ""));
-      if (next === undefined || ENDS.test(line) || alone || kept) end();
-    });
-  }
+/** A paragraph as its page set it: its last line, and how wide a full line of the page is. */
+export interface PageParagraph extends DocumentParagraph {
+  lastLine: string;
+  full: number;
+  /** Set under a rule drawn in characters, as a page sets its footnotes. */
+  underRule: boolean;
+}
+
+const RULE = /^[\s_=*—–―─-]{3,}$/u;
+
+const NOTE_LINE = /^(\d{1,2}|[¹²³⁰⁴-⁹]+)\s*["“‘(]?[\p{Lu}\p{Script=Han}]/u;
+
+/** Whether `line` begins a footnote: with the number of a mark set on a word above it. */
+function beginsNote(line: string, above: readonly string[]): boolean {
+  const number = NOTE_LINE.exec(line)?.[1]?.normalize("NFKC");
+  if (!number) return false;
+  const raised = [...number].map((digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(digit)]).join("");
+  const mark = new RegExp(
+    `(?<![⁰¹²³⁴-⁹])${raised}(?![⁰¹²³⁴-⁹])|(?<!\\d)[\\p{L}\\p{P}]${number}(?![\\p{L}\\p{N}%.,)])`,
+    "u",
+  );
+  return above.some((each) => mark.test(each));
+}
+
+const linesOf = (text: string): string[] =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+
+/** The paragraphs of a Unit's text; `whole` is the text of the page around it, where that is only a part. */
+export function pageParagraphs(unit: DocumentPage, whole: string = unit.text): PageParagraph[] {
+  const paragraphs: PageParagraph[] = [];
+  const { page, text } = unit;
+  const lines = linesOf(text);
+  let underRule = false;
+  const pageBreaks = readsPageBreaks(unit);
+  const full = fullWidth(linesOf(whole));
+  let current = "";
+  let lineCount = 0;
+  const end = (lastLine: string) => {
+    const heading = lineCount === 1 && widthOf(current) < full * SHORT && HEADING.test(current);
+    paragraphs.push({ page, text: current, heading, lastLine, full, underRule });
+    current = "";
+    lineCount = 0;
+  };
+  lines.forEach((line, index) => {
+    const previous = lines[index - 1];
+    if (RULE.test(line)) {
+      if (current && previous) end(previous);
+      underRule = true;
+      return;
+    }
+    if (current && previous && beginsNote(line, lines.slice(0, index))) end(previous);
+    const short = widthOf(line) < full * SHORT;
+    if (current && previous && short && HEADING.test(line) && !MID_SENTENCE.test(current))
+      end(previous);
+    current = current ? joinLines(current, line) : line;
+    lineCount++;
+    const next = lines[index + 1];
+    const narrow = short || (isCaption(current) && widthOf(line) < full * CAPTION_SHORT);
+    const alone =
+      narrow &&
+      next !== undefined &&
+      (STARTS.test(next) || HEADING.test(line)) &&
+      !MID_SENTENCE.test(line);
+    // A heading with no full stop is told from its sentence only by where the page ended its
+    // line (#3288).
+    const kept =
+      pageBreaks &&
+      next !== undefined &&
+      (isSpaceless([...line].at(-1) ?? "") || isSpaceless([...next][0] ?? ""));
+    if (next === undefined || endsSentence(line) || alone || kept) end(line);
+  });
   return paragraphs;
 }
+
+/** The paragraphs of a document's text, in order. */
+export const paragraphsOf = (pages: readonly DocumentPage[]): DocumentParagraph[] =>
+  pages.flatMap((unit) =>
+    pageParagraphs(unit).map(({ page, text, heading }) => ({ page, text, heading })),
+  );
 
 /** Sentences shown to the model at once. */
 export const CLAIM_BATCH = 12;

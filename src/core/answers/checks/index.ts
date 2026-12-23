@@ -127,6 +127,7 @@ import { searchableIdsOf } from "./claimCheckDocuments";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { enrichOutsideResult } from "./excludedOutside";
 import { routeCheckContent, withFileChecks } from "./fileChecks";
+import type { FileShapes } from "./fileShapes";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { byTheUser, checkWrites } from "./keptApplied";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
@@ -230,21 +231,19 @@ const JUDGING_THINKS = "answer";
 export const READ_WAIT_MS = 120_000;
 
 export interface ChecksOptions
-  extends Pick<
-    VerifyOptions,
-    | "document"
-    | "onStatus"
-    | "readUnitsInPages"
-    | "readTables"
-    | "readSlides"
-    | "readWordBlocks"
-    | "existingCheck"
-    | "createCheck"
-    | "recordAiUse"
-    | "unread"
-    | "timers"
-    | "claimTimeLimitMs"
-  > {
+  extends FileShapes,
+    Pick<
+      VerifyOptions,
+      | "document"
+      | "onStatus"
+      | "readUnitsInPages"
+      | "existingCheck"
+      | "createCheck"
+      | "recordAiUse"
+      | "unread"
+      | "timers"
+      | "claimTimeLimitMs"
+    > {
   /** The interface language: what a check's sentence is written in. */
   language(): Language;
   /** What a check reads of the Library as it runs, as text that differs whenever that does. */

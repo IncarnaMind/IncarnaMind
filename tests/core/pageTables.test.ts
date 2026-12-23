@@ -5,7 +5,7 @@
  * in columns. The real PDFs are in tests/eval/tableSet.test.ts.
  */
 import { describe, expect, test } from "vitest";
-import { documentBlocks } from "../../src/core/answers/checks/verifyTables";
+import { documentBlocks } from "../../src/core/answers/checks/documentBlocks";
 import { textLayerParts } from "../../src/core/documents/extract";
 import { anchorsBack } from "../../src/core/documents/scan/rotation";
 import { findTables, scannedRows } from "../../src/core/documents/tables";

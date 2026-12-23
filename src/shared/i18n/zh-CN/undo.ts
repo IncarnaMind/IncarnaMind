@@ -7,6 +7,7 @@ export const messages = {
   "undo.documentRemoved.one": "已移除 1 个文档",
   "undo.askAdded": "提问",
   "undo.checkAdded": "核对“{name}”",
+  "undo.checkOneAdded": "核对文件…",
   "undo.openAdded": "打开「{name}」",
   "undo.showAdded": "查看刚添加的文件",
   "undo.documentsAdded": "已添加 {count} 个文档",

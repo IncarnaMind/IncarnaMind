@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { createElement, type NodeJSON } from "../../src/core/answers/blocks";
 import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
-import { unreadPlacesOfChecked } from "../../src/core/answers/checks/unreadPlaces";
+import { unreadOfChecked } from "../../src/core/answers/checks/unreadPlaces";
 import { CLAIM_CHECK_MARK } from "../../src/core/api";
 import { commentOnFirstWords } from "../../src/core/exports/unreadComment";
 import type { Language } from "../../src/core/language";
@@ -89,6 +89,9 @@ const ZH: Words = {
   places: "1 个文本框、1 个内容控件和 1 个嵌套表格",
 };
 
+const around = (label: string, value: string, inner: string) =>
+  table([[label, paragraph(value) + inner + paragraph("")]]);
+
 const reportOf = (words: Words) =>
   wordFile({
     footnotes: note("footnote", 2, [words.said]) + note("footnote", 3, [words.source]),
@@ -106,7 +109,7 @@ const reportOf = (words: Words) =>
       control(paragraph(words.placeholder), "<w:showingPlcHdr/>"),
       table([[words.row[0], control(run(words.row[1]))]]),
       paragraph(""),
-      table([["A", paragraph("B") + table([[words.inner]]) + paragraph("")]]),
+      around("A", "B", around("C", "D", table([[words.inner]]))),
       paragraph(field("PAGE", "7")),
     ].join(""),
   });
@@ -156,7 +159,15 @@ describe("what a check doesn't read", () => {
       await writeSourceFile(files, "Report.docx", reportOf(words)),
     );
     const lines = asked.sentences.map((text) => text.replace(/￼+$/u, ""));
-    expect(lines).toEqual([trips, words.said, cost, words.added, words.row.join(" — "), "A — B"]);
+    expect(lines).toEqual([
+      trips,
+      words.said,
+      cost,
+      words.added,
+      words.row.join(" — "),
+      "A — B",
+      "C — D",
+    ]);
     expect(lines.join(" ")).not.toContain(words.cost[1]);
     expect(lines.join(" ")).not.toContain(words.deleted);
 
@@ -446,6 +457,6 @@ describe("what a check doesn't read", () => {
       paragraphOf(atom("textBox", EN.box)),
     ]);
     expect(checkedSentences(blocks)).toEqual([]);
-    expect(unreadPlacesOfChecked(blocks).map(({ kind }) => kind)).toContain("textBox");
+    expect(unreadOfChecked(blocks).places.map(({ kind }) => kind)).toContain("textBox");
   });
 });

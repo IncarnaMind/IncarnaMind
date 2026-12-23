@@ -187,7 +187,9 @@ export function finishVerifiedRun(
     stop,
     skipped: previous?.skipped ?? [],
     unexamined: previous?.unexamined ?? [],
-    ...(previous?.unchecked && { unchecked: previous.unchecked }),
-    ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
+    ...(stop && {
+      unchecked: previous?.unchecked ?? [],
+      uncheckedBlocks: previous?.uncheckedBlocks ?? [],
+    }),
   });
 }
