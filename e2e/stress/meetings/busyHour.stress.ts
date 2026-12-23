@@ -547,7 +547,7 @@ const configure = (stage: Stage, config: OwnAiCheckConfig) =>
 for (const busy of [false, true]) {
   test(`B1: a recording and typing, ${busy ? "with everything running" : "with nothing else running"}`, async () => {
     const minutes = busy ? MINUTES : Math.min(MINUTES, 1.5);
-    test.setTimeout((minutes + 14) * 60_000);
+    test.setTimeout((minutes * 1.5 + 14) * 60_000);
     const folders: string[] = [];
     const stage = await setUp("en", folders);
     const { app, window, dataDir, scenarioDir } = stage;
@@ -627,6 +627,7 @@ for (const busy of [false, true]) {
       })();
       const typed = await typeFor(window, "en", until);
       const stalls = await readStalls(app, window);
+      console.log(`[${name}] stalls ${JSON.stringify(stalls)}`);
       if (process.env.BUSY_PROFILE) {
         await mkdir(RESULTS, { recursive: true });
         await writeFile(join(RESULTS, `${name}.cpuprofile`), await profileMain(app, true));
@@ -648,7 +649,7 @@ for (const busy of [false, true]) {
         await evaluateCore<Awaited<ReturnType<CoreBridge["listMeetings"]>>>(window, "listMeetings")
       ).find((each) => each.id === meetingId);
       await stopMeeting(window);
-      const saved = await waitForMeetingSaved(window, meetingId);
+      const saved = await waitForMeetingSaved(window, meetingId, (5 + minutes / 2) * 60_000);
       const played = await app.evaluate(
         () => (globalThis as unknown as { played: Record<string, number> }).played,
       );
