@@ -17,8 +17,9 @@ function powershellPath(): string {
 
 // Asks for a file's attributes only, which never downloads it. Paths come by standard input: their
 // characters aren't those of the console's code page, and a folder's are too long for one command.
+// No cmdlet, not even New-Object: PowerShell looks for the module of one, which can take forever.
 const SCRIPT = [
-  "$in = New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)",
+  "$in = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)",
   "while ($null -ne ($p = $in.ReadLine())) {",
   "  try { [int][IO.File]::GetAttributes($p) } catch {",
   "    try { [int][IO.File]::GetAttributes('\\\\?\\' + $p) } catch { -1 }",
