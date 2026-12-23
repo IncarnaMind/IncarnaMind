@@ -1098,6 +1098,8 @@ export interface SentenceFrame {
   above?: string;
   table?: string;
   headers?: string;
+  /** Of a file's table that marks no headings: its first row, which may be them (#3318). */
+  firstRow?: string;
   rowLine?: string;
 }
 

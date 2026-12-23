@@ -119,6 +119,7 @@ export interface AgentCheckFrame {
   above?: string;
   table?: string;
   headers?: string;
+  firstRow?: string;
   rowLine?: string;
 }
 
