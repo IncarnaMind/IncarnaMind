@@ -1,7 +1,8 @@
 /**
  * What the undo line of an add offers beside Undo: Open the file, or show the batch, and Ask about
  * it. With a draft among them, Check takes Ask's place, or stands beside it for a workbook, which is
- * as often a source (#4972); beside PDFs, the User picks which file to check (#4992).
+ * as often a source (#4972); beside PDFs, or with several Word files, the User picks which file to
+ * check (#4992, #5023).
  */
 import { type ReactNode, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";

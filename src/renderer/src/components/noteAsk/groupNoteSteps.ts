@@ -27,12 +27,17 @@ export const isFailedStep = (step: NoteStep): boolean =>
     : ((step.kind === "call" || step.kind === "libraryIndex") && step.done === false) ||
       (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by))));
 
-/** Whether a whole-Note check step should stay visible outside a collapsed step list (#4138). */
+/**
+ * Whether a whole-Note check step stays visible outside a collapsed step list (#4138): all but one
+ * the conversation's own AI finished.
+ */
 export const isPinnedCheckStep = (step: NoteStep): boolean =>
   step.kind === "call" &&
   step.tool === "check_this_note" &&
   step.check !== undefined &&
-  step.check.state !== "checked";
+  (step.check.state !== "checked" ||
+    step.check.checkedBy !== undefined ||
+    step.check.partly === true);
 
 export const showInStepList = (step: NoteStep): boolean =>
   step.kind !== "said" &&
@@ -164,7 +169,7 @@ export function groupNoteSteps(steps: readonly NoteStep[]): GroupedStepRow[] {
 
 /**
  * Steps kept visible under the collapsed fold when a turn ends (#3940, #4138): failed steps,
- * Documents that could not be read, and whole-Note check steps still running or stopped.
+ * Documents that could not be read, and whole-Note check steps (`isPinnedCheckStep`).
  */
 export function visibleClosedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
   const shown: NoteStep[] = [];

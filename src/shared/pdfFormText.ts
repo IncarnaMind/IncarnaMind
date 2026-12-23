@@ -1,5 +1,6 @@
 import type { PDFPageProxy, TextContent, TextItem } from "pdfjs-dist/types/src/display/api";
 import { isRecord } from "../core/errors";
+import { pageTextContent } from "./drawnRadicals";
 
 export const PDF_UNREAD_FIELD = "[?]";
 export const PDF_BLANK_FIELD = '""';
@@ -195,6 +196,6 @@ export async function readPdfPageText(page: PDFPageProxy, signatures?: readonly 
       return reference ? [reference] : [];
     }),
   );
-  const content = await page.getTextContent();
+  const content = await pageTextContent(page);
   return pdfFormText(content, await page.getAnnotations(), page.view, signedIds);
 }

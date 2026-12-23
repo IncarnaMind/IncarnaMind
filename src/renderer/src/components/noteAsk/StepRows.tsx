@@ -319,12 +319,12 @@ export function StepLine({
     );
   }
   const text = stepText(step, t, going || state === "running" || state === "stopped");
-  const writeProblem = failed && step.kind === "call" && step.writeProblem;
+  const problem = failed && step.kind === "call" && (step.writeProblem || step.check);
   const readBatch =
     step.kind === "call" && !failed && step.tool === "read_passages" ? step.readBatch : undefined;
   const label = readBatch ? (
     <ReadLabel batch={readBatch} kind={state === "done" ? "did" : "doing"} />
-  ) : writeProblem ? (
+  ) : problem ? (
     <span className="note-column-step-label--problem">{text}</span>
   ) : (
     text

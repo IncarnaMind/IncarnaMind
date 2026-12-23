@@ -3,7 +3,7 @@ import { matchingTerms } from "../../answers/citing";
 import { tokenParts, tokensOfParts } from "../../answers/context";
 import { GENERATED_MARK, type Mind, NOTE_TAB_NODE } from "../../api";
 import { CITATION_TOKEN } from "../citations";
-import { sentenceSpansOf } from "../passageCites";
+import { sentenceSpansOf } from "../passageSentences";
 import { PASSAGE_CHARS } from "../passageWindowFormat";
 import { HELD_PICTURE, holdPictures } from "../pictures";
 import { safeSlice } from "../resultBound";
@@ -17,7 +17,6 @@ import {
   READY_QUOTE_CHARS,
   STOPS,
 } from "./constants";
-import type { AgentAccessDeps } from "./deps";
 import type { ToldVersions } from "./noteTypes";
 import type { AgentCheckedCitation } from "./readTypes";
 
@@ -51,8 +50,6 @@ export function forgetTold(
     if (gone(pairingId, mindId)) versions.delete(key);
   }
 }
-
-export type AgentCheckRecord = Awaited<ReturnType<AgentAccessDeps["checkRecord"]>>;
 
 /** Where a piece of a long Passage ends at or before `end`: after a sentence or a space when near. */
 export function pieceEnd(text: string, end: number): number {

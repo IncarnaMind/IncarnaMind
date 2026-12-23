@@ -2,6 +2,7 @@ import type { PartVerdictWord } from "../../../shared/claimReason";
 import type { OutsideCheck } from "../../answers/checks/mindCheck";
 import type { ReferenceAsked } from "../../answers/checks/referenceEntries";
 import type { ClaimChange } from "../../api";
+import type { CheckRecord } from "../../checkRecord";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
 import type { RulesDeliveryOutcome } from "../checkRulesPaging";
 import type { JudgingRules } from "../ownCheck";
@@ -9,6 +10,9 @@ import type { ReportCiteInput } from "../reportCheckInputs";
 import type { ChangedCite } from "../reportMovedFiles";
 import type { SheetFramingInput, SheetFramingPlan } from "../sheetParts";
 import type { AgentPassage } from "./readTypes";
+
+export type AgentCheckRecord = Pick<CheckRecord, "models" | "sentences"> &
+  Partial<Pick<CheckRecord, "notChecked" | "unlisted">>;
 
 export interface AgentCheckMindInput {
   /** A Note the agent wrote with `create_mind`. */

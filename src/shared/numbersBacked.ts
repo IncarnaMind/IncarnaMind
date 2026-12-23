@@ -1,6 +1,7 @@
 import { writtenNumbers } from "../core/transcription/spokenNumbers";
 import { type FigureContext, type FigureUnit, readFigures } from "./figures";
 import { sameNumber } from "./formula";
+import { withoutListNumbers } from "./listNumbers";
 import { normaliseText } from "./text";
 
 /** A number as written: digits, with the points and commas between them. */
@@ -33,7 +34,7 @@ interface Read {
 }
 
 function read(text: string, context: FigureContext): Read {
-  const written = normaliseText(writtenNumbers(text, { points: true }));
+  const written = normaliseText(writtenNumbers(withoutListNumbers(text), { points: true }));
   let rest = written;
   const figures = readFigures(written, context).map((figure) => {
     rest = `${rest.slice(0, figure.start)}${" ".repeat(figure.end - figure.start)}${rest.slice(figure.end)}`;

@@ -4,7 +4,8 @@
  * its own, its style chain's or the level that names its style; and the number Word draws before
  * it, counted in document order, the lists of one definition counting on together and a list's
  * start override starting it again. The export reads it for the list and level a new paragraph
- * takes and for the numbers its cross-references show. The import keeps its own reading until
+ * takes and for the numbers its cross-references show, and the text a Word file is read as gives
+ * the number (./docxNumbers). The import keeps its own reading until
  * the Notes it has stored can be brought along (#746). Pure.
  */
 import { wordNumberText } from "../../../shared/numbering";
@@ -312,4 +313,14 @@ export function paragraphNumbers(
     if (levelOf(numbering, list.numId, list.level).format === "none") return null;
     return { list, numbers, text: levelText(numbering, list.numId, list.level, numbers) };
   });
+}
+
+/** A paragraph whose mark is deleted as a tracked change: with it accepted, the paragraph is gone. */
+export function deletedMark(p: XmlElement): boolean {
+  const pPr = child(p, "w:pPr");
+  const rPr = pPr && child(pPr, "w:rPr");
+  return (
+    rPr !== undefined &&
+    (child(rPr, "w:del") !== undefined || child(rPr, "w:moveFrom") !== undefined)
+  );
 }

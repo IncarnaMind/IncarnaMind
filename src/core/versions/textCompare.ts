@@ -1,3 +1,4 @@
+import { withoutListNumbers } from "../../shared/listNumbers";
 import type {
   ComparedBlock,
   ComparedChange,
@@ -16,7 +17,8 @@ interface TextBlock {
 function paragraphsOf(pages: DocumentVersionText["pages"]): TextBlock[] {
   const blocks: TextBlock[] = [];
   for (const page of pages) {
-    for (const raw of page.text.split(/\n{2,}/)) {
+    // One clause added renumbers every clause after it, which is no change of theirs (#5023).
+    for (const raw of withoutListNumbers(page.text).split(/\n{2,}/)) {
       const trimmed = raw.trim();
       if (trimmed === "") continue;
       const tokens = splitWords(trimmed);
