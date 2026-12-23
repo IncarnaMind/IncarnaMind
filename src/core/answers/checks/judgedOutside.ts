@@ -81,6 +81,7 @@ import { type CantCheckCites, SETTLED_NOT_CHECKED } from "./claimFailureTypes";
 import { perNoteAsCut } from "./earlierCuts";
 import { explanationLanguage } from "./explanations";
 import { inValueCell, type SentenceFrame } from "./figureOccurrences";
+import { rowGivenWith } from "./fileTableFrame";
 import { heldEarlySentences } from "./heldEarly";
 import { contextReader } from "./lineContext";
 import {
@@ -2301,6 +2302,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     file:
                       workbookBasisHash ??
                       judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
+                    ...(!verification.sheets && rowGivenWith(sentence.element, tableCache)),
                     ...(readBy !== undefined && { rows: readBy }),
                   }
                 : { frame: framing(sentence.element).frame },

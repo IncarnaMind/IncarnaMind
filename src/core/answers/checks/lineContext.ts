@@ -6,6 +6,7 @@ import {
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
+import { fileLineContext } from "./fileTableFrame";
 import { isPerCellWorkbook, workbookCellsOf } from "./standing";
 import { type LineSums, lineSumsReader } from "./tableTotals";
 import { type TableCache, workbookCellHeadings } from "./verifyTables";
@@ -32,7 +33,7 @@ export function contextReader(
       : verification === null
         ? sentenceContext(element, grids, true, title, read)
         : !verification.sheets
-          ? sentenceContext(element, grids, false, title, read)
+          ? fileLineContext(element, grids, title, read, tableCache)
           : {};
   return (element) => {
     const sums = sumsOf(element);

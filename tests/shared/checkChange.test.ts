@@ -71,6 +71,31 @@ describe("a check's change on its card (#3715)", () => {
     });
   });
 
+  // protects=a figure written against Chinese text changes whole, and the clause never starts inside a figure kept before it; fails_when=the card shows "…460 640艘次" for 18,460 changed to 18,640, or "…286份"
+  it("keeps a Chinese sentence's figures whole", () => {
+    expect(
+      changeView("三季度全港进出港船舶18,460艘次，停时1.32天。", {
+        replace: "18,460",
+        with: "18,640",
+      }),
+    ).toEqual({
+      kind: "words",
+      cut: false,
+      runs: [
+        { kind: "kept", text: "三季度全港进出港船舶" },
+        { kind: "struck", text: "18,460" },
+        { kind: "written", text: "18,640" },
+        { kind: "kept", text: "艘次，停时1.32天。" },
+      ],
+    });
+    expect(
+      changeView("本次调查共收回有效问卷1,286份而回收率为87.5%。", {
+        replace: "87.5%",
+        with: "85.7%",
+      }),
+    ).toMatchObject({ cut: false });
+  });
+
   // protects=a sentence written anew reads as a rewritten paragraph does in the Note: the old one on its own line, then the new; fails_when=a change of most of its words is drawn word by word
   it("shows a sentence written anew under the old one", () => {
     expect(

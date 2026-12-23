@@ -2,9 +2,10 @@ import * as Y from "yjs";
 import { perBlockText } from "../../../shared/memo";
 import { type TotalRow, type TotalSlot, type TotalSum, totalSums } from "../../../shared/totalSum";
 import type { Verification } from "../../../shared/verification";
-import type { CheckedSum } from "../../api";
+import type { CheckedSum, JudgedWith } from "../../api";
 import { readRole } from "../../figureScheduleLookups";
 import { wordsOf } from "./sentences";
+import { sumsDigest } from "./standingDigest";
 import { cellAround } from "./workbookCellTree";
 
 /** A total that says otherwise than the rows above it add to, as a check asks about it (#2994). */
@@ -181,8 +182,11 @@ export function lineSumsReader(
   };
 }
 
-/** What a line's totals add up now (`KeptSums.read`). */
-export function sumsReadNow(verification: Verification | null): (element: Y.XmlElement) => string {
+/** What a line's totals add up now, for a result that keeps what they did (`KeptSums.read`). */
+export function sumNowReader(
+  verification: Verification | null,
+): (recorded: JudgedWith | undefined, element: Y.XmlElement) => JudgedWith {
   const sums = lineSumsReader(verification);
-  return (element) => sums(element)?.checked().read ?? "";
+  return (recorded, element) =>
+    recorded?.sum === undefined ? {} : { sum: sumsDigest(sums(element)?.checked().read ?? "") };
 }
