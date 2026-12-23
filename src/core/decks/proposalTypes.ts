@@ -144,4 +144,6 @@ export interface DeckProposalUndone {
   documentId: string;
   bytes: Uint8Array;
   contentHash: string;
+  /** As for `DeckProposalAccepted`, of the deck as it is put back. */
+  leftFigures?: LeftFigures;
 }

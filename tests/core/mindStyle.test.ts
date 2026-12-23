@@ -158,6 +158,7 @@ describe("what exports keep of a Mind's font", () => {
     ["en", "小潮较弱，每月出现两次，最强的潮汐在满月之后到来。", true],
     ["zh-CN", "小潮较弱，每月出现两次，最强的潮汐在满月之后到来。", true],
     ["zh-CN", "小潮は弱く、月に二回あります。最も強い潮は満月の後に来ます。", false],
+    ["zh-CN", "第三四半期の売上高は前年同期比12%増。", false],
     ["zh-CN", "소조는 약하고 한 달에 두 번 옵니다.", false],
     // Too short to tell: the app's language says.
     ["zh-CN", "Tides 2026", true],

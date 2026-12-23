@@ -34,6 +34,30 @@ const MIN_COMMON_WORDS = 3;
 
 const count = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 0;
 
+/** The kanji Japanese writes most with: the first level of its own character set. */
+let commonKanji: ReadonlySet<string> | undefined;
+function isCommonKanji(char: string): boolean {
+  if (!commonKanji) {
+    const bytes: number[] = [];
+    for (let code = 0x889f; code <= 0x9872; code++) {
+      const low = code & 0xff;
+      if (low >= 0x40 && low !== 0x7f && low <= 0xfc) bytes.push(code >> 8, low);
+    }
+    commonKanji = new Set(new TextDecoder("shift_jis").decode(new Uint8Array(bytes)));
+  }
+  return commonKanji.has(char);
+}
+
+/** More than this share of characters Japanese seldom writes is Chinese, which may quote some kana. */
+const UNCOMMON_KANJI = 0.1;
+
+/** Whether kana are the text's own, though few beside its kanji, as in a line of figures. */
+function writesKana(text: string): boolean {
+  if (!/\p{Script=Hiragana}/u.test(text)) return false;
+  const han = text.match(/\p{Script=Han}/gu) ?? [];
+  return han.filter((char) => !isCommonKanji(char)).length <= han.length * UNCOMMON_KANJI;
+}
+
 /** The language `text` is mostly written in, or null when it can't tell. */
 export function detectLanguage(text: string, minimumWords = MIN_COMMON_WORDS): TextLanguage | null {
   const han = count(text, /\p{Script=Han}/gu);
@@ -44,7 +68,7 @@ export function detectLanguage(text: string, minimumWords = MIN_COMMON_WORDS): T
   const cjk = han + kana + hangul;
   if (cjk > 0 && cjk >= words.length) {
     if (hangul > han + kana) return "Korean";
-    if (kana >= (han + kana) * 0.2) return "Japanese";
+    if (kana >= (han + kana) * 0.2 || writesKana(text)) return "Japanese";
     return "Chinese";
   }
   let best: TextLanguage | null = null;

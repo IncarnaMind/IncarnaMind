@@ -26,6 +26,13 @@ const WORDS = {
     now: "4.8 million",
     said: (figure: string) => `Draft: ${figure}`,
     others: ["14.2 million", "4.25 million", "4.2%", "4.2 billion", "4.2"],
+    currency: {
+      body: "Revenue rose to $4.2 million in 2025.",
+      from: "$4.2 million",
+      to: "€4.2 million",
+    },
+    wide: { body: "Margin was １２％ in the year.", from: "１２％", to: "１５％" },
+    both: "Revenue was 4.2 million, against a plan of 4.8 million.",
   },
   zh: {
     body: "2025年收入增至4.2亿元。",
@@ -34,6 +41,9 @@ const WORDS = {
     now: "4.8亿元",
     said: (figure: string) => `草稿：${figure}`,
     others: ["14.2亿元", "4.25亿元", "4.2%", "4.2万元", "4.2"],
+    currency: { body: "2025年收入增至4.2亿美元。", from: "4.2亿美元", to: "4.2亿欧元" },
+    wide: { body: "全年毛利率为１２％。", from: "１２％", to: "１５％" },
+    both: "收入为4.2亿元，计划为4.8亿元。",
   },
 } as const;
 
@@ -135,6 +145,36 @@ describe.each(Object.entries(WORDS))("a corrected figure left in a Word file, %s
     expect(await leftIn(twice, correct)).toEqual({ figures: [figure], places: ["header"] });
     expect(
       await leftIn(withHeader(said(figure)), (blocks) => blocks.map(corrected(figure, ""))),
+    ).toBeUndefined();
+  });
+
+  // protects=a figure is corrected where only its currency changed, where its digits are full-width, and where the new figure stood in its paragraph already; fails_when=the header keeps the old one and the Saved line says nothing.
+  test("is named when only its currency changed, in full-width digits, or beside the new figure", async () => {
+    const { currency, wide, both } = words;
+    for (const [body, from, to, left] of [
+      [currency.body, currency.from, currency.to, currency.from],
+      [wide.body, wide.from, wide.to, wide.from],
+      [both, figure, now, figure],
+    ] as const)
+      expect(
+        await leftIn({ ...withHeader(said(from)), body: paragraph(body) }, (blocks) =>
+          blocks.map(corrected(from, to)),
+        ),
+        body,
+      ).toEqual({ figures: [left], places: ["header"] });
+  });
+
+  test("isn't said where its sentence is cut beside the new figure, or for another currency's", async () => {
+    const { currency, both } = words;
+    expect(
+      await leftIn({ ...withHeader(said(figure)), body: paragraph(both) }, (blocks) =>
+        blocks.map(corrected(figure, "")),
+      ),
+    ).toBeUndefined();
+    expect(
+      await leftIn({ ...withHeader(said(currency.to)), body: paragraph(currency.body) }, (blocks) =>
+        blocks.map(corrected(currency.from, currency.to)),
+      ),
     ).toBeUndefined();
   });
 

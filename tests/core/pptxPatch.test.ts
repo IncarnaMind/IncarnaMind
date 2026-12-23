@@ -336,6 +336,80 @@ describe("A chart's data", () => {
     );
   });
 
+  /** The chart with labels typed by hand on its points, by the point's place; `runs` split the words. */
+  const labelled = (xml: string, labels: Record<number, string[]>, at = 0) => {
+    const typed = Object.entries(labels)
+      .map(
+        ([idx, runs]) =>
+          `<c:dLbl><c:idx val="${idx}"/><c:tx><c:rich><a:bodyPr/><a:p>${runs.map((text) => (text.startsWith("<") ? text : `<a:r><a:rPr lang="en-GB" b="1"/><a:t>${text}</a:t></a:r>`)).join("")}</a:p></c:rich></c:tx><c:showVal val="1"/></c:dLbl>`,
+      )
+      .join("");
+    let nth = -1;
+    return xml.replace(/<c:cat>/g, (cat) =>
+      ++nth === at ? `<c:dLbls>${typed}<c:showVal val="1"/></c:dLbls>${cat}` : cat,
+    );
+  };
+  const savedChart = async (deck: Deck) =>
+    (await Deck.open(await deck.save()).pkg.text("ppt/charts/chart1.xml")) ?? "";
+  const labelsOf = async (deck: Deck) => {
+    const xml = await savedChart(deck);
+    return [...xml.matchAll(/<c:dLbl>.*?<\/c:dLbl>/g)].map(([label]) =>
+      [...label.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map(([, text]) => text).join(""),
+    );
+  };
+
+  // protects=a label typed on a point says the value the point draws now, in the form it was written, in English and Chinese; fails_when=the bar is corrected and its label still says the old number.
+  test.each([
+    [["12.5"], 14.75, "14.75"],
+    [["€12.5m in Q3"], 14, "€14.0m in Q3"],
+    [["第三季度 12.5 亿元"], 14.75, "第三季度 14.75 亿元"],
+    [["R&amp;D: 12", ".5", " (+8%)"], 14.7, "R&amp;D: 14.7 (+8%)"],
+    [["12.5%"], 9, "9.0%"],
+    [["€13"], 14.75, "€15"],
+    [["１２．５"], 14.75, "14.75"],
+  ] as const)("a label typed as %j follows its value", async (runs, value, now) => {
+    const deck = Deck.open(deckWithChart(SHEET, labelled(chart, { 0: ["Best"], 1: [...runs] })));
+    await setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [null, value]);
+    expect(await labelsOf(deck)).toEqual(["Best", now]);
+  });
+
+  test("a label in millions follows a value drawn in full, rounded as it was", async () => {
+    const full = (xml: string) => xml.replaceAll("<c:v>12.5</c:v>", "<c:v>4213700</c:v>");
+    const sheet = SHEET.replace("<v>12.5</v>", "<v>4213700</v>");
+    const drawn = labelled(full(chart), { 1: ["$4.2 million"] });
+    const deck = Deck.open(deckWithChart(sheet, drawn));
+    await setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [null, 4832100]);
+    expect(await labelsOf(deck)).toEqual(["$4.8 million"]);
+  });
+
+  test("a label on a total by formula follows it", async () => {
+    const files = unzip(Buffer.from(deckWithTotal("SUM(B2:C2)")));
+    const drawn = files.get("ppt/charts/chart1.xml")?.toString("utf8") ?? "";
+    files.set(
+      "ppt/charts/chart1.xml",
+      Buffer.from(labelled(drawn, { 0: ["Total 30"], 1: ["37.5"] }, 1)),
+    );
+    const zipped = buildZip([...files].map(([name, data]) => ({ name, data })));
+    const deck = Deck.open(new Uint8Array(zipped));
+    await setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [11, 14.75]);
+    expect(await labelsOf(deck)).toEqual(["Total 31", "39.75"]);
+  });
+
+  // protects=a label's own words, another number in them, and one PowerPoint fills in itself stay byte for byte; fails_when=a number that isn't the old value is changed.
+  test.each([
+    [["Best quarter since 2019"]],
+    [["13 regions"]],
+    [["12.5 of 12.5"]],
+    [['<a:fld id="{1}" type="VALUE"><a:t>12.5</a:t></a:fld>']],
+  ] as const)("a label typed as %j stays", async (runs) => {
+    const drawn = labelled(chart, { 1: [...runs] });
+    const deck = Deck.open(deckWithChart(SHEET, drawn));
+    await setChartSeriesValues(deck, "ppt/charts/chart1.xml", 0, [null, 14.75]);
+    expect(await savedChart(deck)).toBe(
+      drawn.replace(/(<c:numCache>.*)<c:v>12\.5</, "$1<c:v>14.75<"),
+    );
+  });
+
   // protects=new values go into both the chart's cache and the cells its formula names, keeping the cells' style; fails_when=one copy is stale, so Edit Data would bring the old numbers back; no_claim=charts linked to another file.
   test("changes in the cache and the embedded workbook together", async () => {
     const bytes = deckWithChart();
