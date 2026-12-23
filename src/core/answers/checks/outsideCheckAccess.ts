@@ -1,5 +1,7 @@
 import type { CoreAdapters } from "../../adapters";
+import type { CheckedVersion } from "../../api";
 import type { createChecks } from "./index";
+import { createSearchedTranscripts } from "./searchedTranscripts";
 
 type OutsideChecks = Pick<
   ReturnType<typeof createChecks>,
@@ -16,22 +18,31 @@ type OutsideChecks = Pick<
   | "markTooLongOutside"
 >;
 
-/** Bridges outside-check task operations and page-cap adapter overrides into `createAgentAccess` (#4232, #4036). */
+/**
+ * Bridges outside-check task operations and page-cap adapter overrides into `createAgentAccess` (#4232, #4036).
+ * `transcriptsOf`: a Note's own Transcripts as they are now.
+ */
 export function outsideCheckAccess(
   checks: OutsideChecks,
   adapters: Pick<
     CoreAdapters,
     "workbookCellPageCap" | "checkFirstDraw" | "checkFirstDrawFirstSessionOnly"
   >,
+  transcriptsOf: (mindId: string) => CheckedVersion[],
 ) {
+  const transcripts = createSearchedTranscripts(transcriptsOf);
   return {
     checkTask: (...args: Parameters<OutsideChecks["checkTaskOutside"]>) =>
       checks.checkTaskOutside(...args),
     checkSheets: (...args: Parameters<OutsideChecks["checkSheetsOutside"]>) =>
       checks.checkSheetsOutside(...args),
     sheetDelivery: checks.sheetDeliveryOutside,
-    landJudged: (...args: Parameters<OutsideChecks["landJudgedOutside"]>) =>
-      checks.landJudgedOutside(...args),
+    passagesGiven: transcripts.searched,
+    landJudged: (...args: Parameters<OutsideChecks["landJudgedOutside"]>) => {
+      const [mindId, documentIds, agent, task, judged, ...rest] = args;
+      const withSearched = transcripts.withSearched(mindId, task, judged);
+      return checks.landJudgedOutside(mindId, documentIds, agent, task, withSearched, ...rest);
+    },
     finalizeUnkept: (...args: Parameters<OutsideChecks["finalizeUnkeptOutside"]>) =>
       checks.finalizeUnkeptOutside(...args),
     clearOutsideRun: (...args: Parameters<OutsideChecks["clearOutsideRun"]>) =>
