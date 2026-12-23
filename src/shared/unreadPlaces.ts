@@ -20,6 +20,8 @@ export interface UnreadPlace {
   at: number;
   /** The first of its words that say something, to find it by. */
   words: string;
+  /** A PDF's page with no text to read (#4992), which has no words. */
+  page?: number;
 }
 
 /** A node of either document: a text node is a stretch of text of the same tracked change, or of none. */

@@ -5,6 +5,7 @@ export const messages = {
   "undo.documentRemoved.one": "Removed 1 Document",
   "undo.askAdded": "Ask",
   "undo.checkAdded": "Check “{name}”",
+  "undo.checkOneAdded": "Check a file…",
   "undo.openAdded": "Open {name}",
   "undo.showAdded": "Show added files",
   "undo.documentsAdded": "Added {count} Documents",

@@ -3382,6 +3382,7 @@ export function createDocuments(options: DocumentsOptions) {
         ? readableQuote(joinUnits(units).text, ranges, lines, {
             markdown: row.kind === "markdown",
             vault: row.kind === "markdown" && row.vault_root !== null,
+            ...(asShown && { tables: units.flatMap((unit) => unit.label?.tables ?? []) }),
           })
         : null;
     },

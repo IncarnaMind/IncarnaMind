@@ -43,13 +43,13 @@ import type { ScopeKind } from "../../shared/searchScope";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
 import { type SourceDocument, sourcesOf } from "../../shared/sources";
 import type { UnitText } from "../../shared/units";
-import { type UnreadPlace, unreadPlaceWords } from "../../shared/unreadWords";
+import { unreadInWord } from "../../shared/unreadWords";
 import { verificationOf } from "../../shared/verification";
 import { wordFileOf, wordImportProgressOf, wordOriginOf } from "../../shared/wordFiles";
 import type { Logger, Pictures, Printer } from "../adapters";
 import { nodeOf } from "../answers/blocks";
 import { citationSentences } from "../answers/checks/sentences";
-import { unreadPlacesOfChecked } from "../answers/checks/unreadPlaces";
+import { unreadOfChecked } from "../answers/checks/unreadPlaces";
 import {
   CITATION_PLACES,
   type CitationAttributes,
@@ -246,8 +246,8 @@ interface Prepared {
   blocks: Block[];
   preview: MindExportPreview;
   failedSentences: FailedSentence[];
-  /** What says something and no check reads (#4978). */
-  unreadPlaces: readonly UnreadPlace[];
+  /** What says something and no check reads (#4978, #4992). */
+  unread: ReturnType<typeof unreadOfChecked>;
   trackedChanges: number;
   language: Language;
   style: ResolvedCitationStyle;
@@ -326,7 +326,7 @@ export function createExports(deps: ExportsDependencies) {
     const live = new Set(documents.map((document) => document.id));
     let name = mindName(mind);
     let resolvedTitle = mindName(mind);
-    let unreadPlaces: readonly UnreadPlace[] = [];
+    let unread: Prepared["unread"] = { places: [], pictures: 0 };
     const readOptions: ReadOptions = {
       includeQuestions,
       footnote,
@@ -410,7 +410,7 @@ export function createExports(deps: ExportsDependencies) {
       if (format === "docx" || format === "source-pack" || format === "pdf" || format === "html")
         readOptions.review = reviewReading(fragment);
       else if (doc && fromWord) readOptions.review = theirChangesReading(doc);
-      unreadPlaces = unreadPlacesOfChecked(fragment);
+      unread = unreadOfChecked(fragment);
       readOptions.sentenceChecks = failedSentences(fragment, {
         versions: versionsWithLibrary(documents, deps.libraryVersion?.(mind.id)),
         documents,
@@ -532,7 +532,7 @@ export function createExports(deps: ExportsDependencies) {
       blocks,
       preview,
       failedSentences: sentencesToComment(blocks),
-      unreadPlaces,
+      unread,
       trackedChanges,
       language,
       style,
@@ -1050,16 +1050,13 @@ export function createExports(deps: ExportsDependencies) {
       trackAs: imported && options.trackChanges ? deps.author() : null,
       markAiText: options.markAiText,
       commentFailedChecks: options.commentFailedChecks,
-      unread:
-        options.commentFailedChecks && prepared.unreadPlaces.length > 0
-          ? translate(prepared.language, "unreadPlaces.word", {
-              places: unreadPlaceWords(
-                prepared.unreadPlaces,
-                (key, params) => translate(prepared.language, key, params),
-                prepared.language,
-              ),
-            })
-          : null,
+      unread: options.commentFailedChecks
+        ? unreadInWord(
+            prepared.unread,
+            (key, params) => translate(prepared.language, key, params),
+            prepared.language,
+          )
+        : null,
       now: deps.now(),
       intoWordFile: imported,
       authorName: deps.author(),

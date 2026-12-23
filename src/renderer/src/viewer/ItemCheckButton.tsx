@@ -59,8 +59,8 @@ export function ItemCheckButton({
   wordFile?: string | null;
   /** What the card lists, for an item without text to draw marks beside; null for none. */
   listKind: ListKind | null;
-  /** Shows the item at the page a result came from, its words found there. */
-  goTo(page: number | null, quote: string): void;
+  /** Shows the item at a page, at the words `quote` there; without them, at the page itself. */
+  goTo(page: number | null, quote: string | null): void;
   /** A Canvas's text as its page shows it now, for its first check; null when it can't be read. */
   readPage?: () => Promise<CanvasPageText | null>;
   /** A line under the card's counts. */
@@ -212,7 +212,7 @@ export function ItemCheckButton({
     anchor.current = pill.current;
     setOpen(true);
   }, [cardWanted, changed, key, item]);
-  const shownAt = (page: number | null, quote: string) => {
+  const shownAt = (page: number | null, quote: string | null) => {
     setOpen(false);
     goTo(page, quote);
   };
@@ -292,12 +292,13 @@ export function ItemCheckButton({
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
             onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
           >
-            {!unreadable && !running && health?.unreadPlaces && (
+            {!unreadable && !running && health && (
               <div className="check-rows">
                 <UnreadPlacesRow
-                  places={health.unreadPlaces}
+                  places={health.unreadPlaces ?? []}
+                  pictures={file?.verification?.unread?.pictures}
                   testId="file-unread-places"
-                  onShow={({ words }) => shownAt(null, words)}
+                  onShow={({ page, words }) => shownAt(page ?? null, words || null)}
                 />
               </div>
             )}

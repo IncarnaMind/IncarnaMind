@@ -19,6 +19,10 @@ const BARE_NUMBER = [
   /^(?<n>\d{1,4})\s*(?:of|\/)\s*\d{1,4}$/,
   /^第(?<n>\d{1,4})页(?:,?共\d{1,4}页)?$/,
 ];
+/** Whether a line, normalised, says a page's number and nothing else: "3", "- 3 -", "Page 3 of 40", "第3页". */
+export const isPageNumber = (line: string): boolean =>
+  BARE_NUMBER.some((pattern) => pattern.test(line));
+
 // A separator must stand between the number and the text: a footnote's "3 Ibid., p. 4" has only a space.
 const NUMBER_BEFORE_TEXT = /^(?<n>\d{1,3})\s*[|·•]\s*(?<rest>\p{L}.{0,80})$/u;
 const NUMBER_AFTER_TEXT = /^(?<rest>(?=.*\p{L}).{1,80}?[\p{L}\p{N}])\s*[|·•]\s*(?<n>\d{1,3})$/u;

@@ -63,8 +63,6 @@ import {
   type UnreadFile,
   type VerifyClaimsResult,
 } from "../../api";
-import type { PagePart } from "../../documents/extract";
-import type { SlideOutline } from "../../documents/formats/pptx";
 import { InvalidInputError } from "../../errors";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
@@ -79,9 +77,11 @@ import { markdownToBlocks } from "../markdown";
 import { carryChecks } from "./carryChecks";
 import { checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
+import { type DocumentBlock, documentBlocks, overPagesOf } from "./documentBlocks";
 import { fileCheckIdOf } from "./fileChecks";
-import type { WordCheckSource } from "./fileShapes";
+import type { FileShapes } from "./fileShapes";
 import { claimsAmong } from "./findClaims";
+import { leftUnreadOf } from "./leftUnread";
 import type { NotAskedReason } from "./mindCheck";
 import { finishVerifiedRun, recordOpinions, recordVerifiedSkips } from "./opinions";
 import type { CheckRuns } from "./runCheck";
@@ -100,7 +100,7 @@ import {
   workbookTablesFromBlocks,
 } from "./standing";
 import { slideBlocks, slideText } from "./verifySlides";
-import { createTableCache, documentBlocks } from "./verifyTables";
+import { createTableCache } from "./verifyTables";
 import {
   adoptedCheck,
   checkTextReadOrRefuse,
@@ -168,18 +168,12 @@ type Prepared =
       result: Extract<FindClaimsResult, { kind: "not-ready" | "local-mode" | "cancelled" }>;
     };
 
-export interface VerifyOptions extends CheckRuns, VerifyUnitsOptions {
+export interface VerifyOptions extends CheckRuns, VerifyUnitsOptions, FileShapes {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
   /** The title of what is checked; empty for a file. */
   mindTitle?(mindId: string): string;
   /** Throws unless the check's document exists and this version may write to it. */
   requireMind(mindId: string): void;
-  /** A PDF's text-layer pages that hold a table, laid out (#1368); none when it can't be read again. */
-  readTables(documentId: string): Promise<ReadonlyMap<number, PagePart[]>>;
-  /** A deck's slides, read again from its file; null for another kind of file, or when it can't be read again. */
-  readSlides(documentId: string): Promise<SlideOutline[] | null>;
-  /** A Word file's Blocks as Word import reads them; null for another kind of file, or when it can't be read again. */
-  readWordBlocks(documentId: string): Promise<WordCheckSource | null>;
   /** An existing saved check target for this Document version, if one is already live (#4392). */
   existingCheck?(documentId: string, contentHash: string): string | null;
   /** A new, empty check document for this version of the Document: its target id (./fileChecks). */
@@ -897,7 +891,7 @@ export function createVerify(options: VerifyOptions) {
         : VERSION_CHANGED_UNREADABLE;
     }
     const pages = read ? pagesOf(read.units) : [];
-    const found = markdown
+    const found: DocumentBlock[] = markdown
       ? []
       : slides
         ? slideBlocks(slides)
@@ -908,6 +902,7 @@ export function createVerify(options: VerifyOptions) {
               await options.readTables(document.id),
               scannedOf(read?.units ?? []),
             );
+    const unread = await leftUnreadOf(options, document.id, { slides, word, units: read?.units });
     if (markdown) {
       if (!pages.some((each) => each.text.trim() !== "")) return { ok: false, reason: "no-text" };
     } else if (found.length === 0) return { ok: false, reason: "no-text" };
@@ -972,14 +967,14 @@ export function createVerify(options: VerifyOptions) {
           })
         : Object.keys(pageByBlock);
       setTextOrigin(doc, ids, "checked-document");
-      const pictures = slides?.reduce((total, slide) => total + slide.images.length, 0) ?? 0;
       writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
         documentId: document.id,
         documentName: name,
         pages: pageByBlock,
         claims: null,
         comments: word !== null,
-        ...(pictures > 0 && { pictures }),
+        unread,
+        overPages: overPagesOf(elements, found),
         ...(slides && {
           slides: Object.fromEntries(
             slides.map((slide) => [String(slide.number), slideText(slide)]),

@@ -2,8 +2,8 @@
 import type * as Y from "yjs";
 import { checkUnreadOf, unreadRecordLines } from "../../shared/unreadFiles";
 import type { UnreadPlace } from "../../shared/unreadPlaces";
-import { unreadPlaceWords } from "../../shared/unreadWords";
-import { unreadPlacesOfChecked } from "../answers/checks/unreadPlaces";
+import { unreadPictureParts, unreadPlaceWords } from "../../shared/unreadWords";
+import { unreadOfChecked } from "../answers/checks/unreadPlaces";
 import type { UnreadFile } from "../api";
 import type { CheckRecord } from "./index";
 import type { Translator } from "./labels";
@@ -13,7 +13,12 @@ export function leftUnread(
   fragment: Y.XmlFragment,
   requests: Iterable<string>,
   gate: WallGate,
-): { unread: UnreadFile[]; unreadUnnamed: number; unreadPlaces: UnreadPlace[] } {
+): {
+  unread: UnreadFile[];
+  unreadUnnamed: number;
+  unreadPlaces: UnreadPlace[];
+  unreadPictures: number;
+} {
   const unread: UnreadFile[] = [];
   let unreadUnnamed = 0;
   for (const file of fragment.doc ? checkUnreadOf(fragment.doc, requests) : []) {
@@ -24,25 +29,25 @@ export function leftUnread(
     if (named) unread.push(file);
     else unreadUnnamed += 1;
   }
-  return { unread, unreadUnnamed, unreadPlaces: unreadPlacesOfChecked(fragment) };
+  const { places, pictures } = unreadOfChecked(fragment);
+  return { unread, unreadUnnamed, unreadPlaces: places, unreadPictures: pictures };
 }
 
 /** The summary's rows of both, each only when there is something to say. */
 export function unreadRows(
-  { unread, unreadUnnamed = 0, unreadPlaces = [], language }: CheckRecord,
+  { unread, unreadUnnamed = 0, unreadPlaces = [], unreadPictures = 0, language }: CheckRecord,
   t: Translator,
 ): [string, readonly string[]][] {
+  const places = [
+    ...(unreadPlaces.length > 0 ? [unreadPlaceWords(unreadPlaces, t, language)] : []),
+    ...unreadPictureParts(unreadPictures, t, language),
+  ];
   return [
     ...(unread.length + unreadUnnamed === 0
       ? []
       : [[t("unread.heading"), unreadRecordLines(unread, t, unreadUnnamed)] as [string, string[]]]),
-    ...(unreadPlaces.length === 0
+    ...(places.length === 0
       ? []
-      : [
-          [t("unreadPlaces.heading"), [unreadPlaceWords(unreadPlaces, t, language)]] as [
-            string,
-            string[],
-          ],
-        ]),
+      : [[t("unreadPlaces.heading"), places] as [string, readonly string[]]]),
   ];
 }
