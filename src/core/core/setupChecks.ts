@@ -186,8 +186,8 @@ export function setupChecks(ctx: Stage10) {
       searchableBySize: (documentIds) => documents.searchableBySize(documentIds ?? undefined),
       searchableHasSheets: (documentIds) => documents.searchableHasSheets(documentIds ?? undefined),
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
-      joinedAfter: (documentIds, since, folderId) =>
-        documents.searchableJoinedAfter(documentIds ?? undefined, since, folderId),
+      joinedAfter: (documentIds, since, folderIds) =>
+        documents.searchableJoinedAfter(documentIds ?? undefined, since, folderIds),
       sharing: (documentId, others) => {
         const [document] = documents.getMany([documentId]);
         return document

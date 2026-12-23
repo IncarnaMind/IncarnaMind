@@ -292,7 +292,6 @@ import {
   type ScannedPhraseDoc,
 } from "./phraseScanState";
 import { NOTE_PICTURE_LIMITS } from "./pictures";
-import { attachPreloadOfferPassages } from "./preloadCheckPassages";
 import {
   activatePreloadOffer,
   giveBackHeldTasks,
@@ -2206,6 +2205,7 @@ export function createAgentAccess(
   );
   const {
     withPassages,
+    offerPassages,
     fitted,
     shareOf,
     omittedSheetLines,
@@ -2603,8 +2603,7 @@ export function createAgentAccess(
           });
         const offerWithPassages =
           givenHow && !sentSheets && (!sheets || sheets.length === 0)
-            ? await attachPreloadOfferPassages({
-                loadEntries: () => withPassages(mindId, claimed.value),
+            ? await offerPassages(mindId, claimed.value, {
                 onLoadError: (error) => {
                   if (error instanceof AgentRefusedError) throw error;
                   deps.reportError(error);

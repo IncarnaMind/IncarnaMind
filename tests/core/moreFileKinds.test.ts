@@ -649,6 +649,12 @@ describe("Old Office, WPS, Pages and Keynote files say the plain next step (#762
     expect(en(skippedStep("Slides.dps").message)).toBe(
       "Save it as .pptx in WPS Office, then add it",
     );
+    expect(en(skippedStep("Call.M4A").message)).toBe(
+      "Recordings can’t be added yet. A transcript (.vtt) can.",
+    );
+    expect(zh(skippedStep("Call.mp4").message)).toBe(
+      "暂时无法添加录音或录像，可以添加转写稿（.vtt）。",
+    );
     expect(en(skippedStep("Report.pages").message)).toBe(
       "Export it as PDF from Pages, then add it",
     );

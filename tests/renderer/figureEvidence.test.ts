@@ -50,7 +50,7 @@ vi.mock("../../src/renderer/src/store", () => ({
     getState: () => ({
       library: { groups: [], documentWalls: {} },
       documents: [],
-      settings: { language: "en" },
+      settings: { language: "en", user: { authorName: null } },
       reportError: reported,
     }),
   },

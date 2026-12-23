@@ -20,6 +20,7 @@ export const messages = {
     "IncarnaMind reads PDF, Word, Excel, PowerPoint, CSV, Markdown, pictures, RTF, HTML and text files",
   "skipped.next.pages": "Export it as PDF from Pages, then add it",
   "skipped.next.pptx": "Save it as .pptx in PowerPoint, then add it",
+  "skipped.next.recording": "Recordings can’t be added yet. A transcript (.vtt) can.",
   "skipped.next.unreadable": "It couldn’t be opened: check that it opens, then add it again.",
   "skipped.next.wps.docx": "Save it as .docx in WPS Office, then add it",
   "skipped.next.wps.pptx": "Save it as .pptx in WPS Office, then add it",

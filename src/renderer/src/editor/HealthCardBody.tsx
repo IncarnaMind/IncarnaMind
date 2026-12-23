@@ -11,6 +11,7 @@ import type { MessageKey } from "../../../shared/i18n";
 import { ClaimMarkIcon, NotYetCitedIcon } from "../components/icons";
 import { type ProblemAction, ProblemLine } from "../components/ProblemLine";
 import { useLanguage, useT } from "../i18n";
+import { checkAgainWords } from "../notCheckedWords";
 import { ConnectAiLine } from "./ConnectAiLine";
 import { Counted } from "./Counted";
 import { type CardStage, cardHeadWords, onlyEdited } from "./checkCardStage";
@@ -38,18 +39,6 @@ export const ITEM_ROW_WORDS = {
   toCheck: "checks.row.item.notChecked",
   cantCheck: "checks.row.item.cantCheck",
 } as const satisfies Record<CheckRow, MessageKey>;
-
-/** Check again: `count`, the sentences it asks about; 0, all of them. */
-export const checkAgainWords = (
-  count: number,
-  t: ReturnType<typeof useT>,
-  language: ReturnType<typeof useLanguage>,
-): string =>
-  count === 0
-    ? t("claim.checkAgain")
-    : t(count === 1 ? "claim.checkAgain.count.one" : "claim.checkAgain.count", {
-        count: new Intl.NumberFormat(language).format(count),
-      });
 
 /** The not-checked row's words where every result in it is out of date. */
 export const OUTDATED_WORDS = {
@@ -268,7 +257,7 @@ export function HealthCardBody({
             className="check-card-again"
             onClick={onAgain}
           >
-            {checkAgainWords(again, t, language)}
+            {checkAgainWords(again, t, language, neutralCount)}
           </button>
         </div>
       )}

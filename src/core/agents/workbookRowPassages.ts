@@ -65,6 +65,8 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
   windowFor(
     passage: P,
     terms: readonly string[],
+    /** Words that decide between parts of the Passage that hold as many of `terms`. */
+    around?: readonly string[],
   ): {
     readonly start: number;
     readonly end: number;
@@ -88,12 +90,13 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
 function memoizedWindowOf<P extends WorkbookPassageCandidate>(
   windowFor: ResolveWorkbookPassagesDeps<P>["windowFor"],
   terms: readonly string[],
+  around?: readonly string[],
 ): (passage: P) => ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]> {
   const cache = new Map<P, ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]>>();
   return (passage) => {
     let hit = cache.get(passage);
     if (!hit) {
-      hit = windowFor(passage, terms);
+      hit = windowFor(passage, terms, around);
       cache.set(passage, hit);
     }
     return hit;
@@ -104,6 +107,27 @@ const byRank = <P extends DiversePassageCandidate>(passages: readonly P[]): P[] 
   [...passages].sort(
     (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
   );
+
+/**
+ * One ranking from two searches, each giving its best in turn. A Note's opening lines can tell two
+ * Documents apart, and can also be about something else than the sentence, such as what the User
+ * typed during a meeting.
+ */
+function takeTurns<P extends WorkbookPassageCandidate>(
+  first: readonly P[],
+  second: readonly P[],
+): P[] {
+  const best = new Map<string, P>();
+  const [own, framed] = [byRank(first), byRank(second)];
+  for (let at = 0; at < Math.max(own.length, framed.length); at += 1) {
+    for (const passage of [own[at], framed[at]]) {
+      if (passage && !best.has(passage.passageId)) {
+        best.set(passage.passageId, { ...passage, rank: best.size + 1 });
+      }
+    }
+  }
+  return [...best.values()];
+}
 
 const TURN_YIELD_MS = 15;
 
@@ -125,21 +149,23 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   let turnStarted = Date.now();
   const found: (readonly P[])[] = [];
   const byQuery = new Map<string, readonly P[]>();
+  const searched = async (query: string): Promise<readonly P[]> => {
+    const cached = byQuery.get(query);
+    if (cached !== undefined) return cached;
+    turnStarted = await yieldTurnIfLong(turnStarted);
+    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
+    byQuery.set(query, hits);
+    return hits;
+  };
   for (const sentence of sentences) {
     if (deps.scope.length === 0) {
       found.push([]);
       continue;
     }
-    const query = searchTextForSentence(sentence, deps.frameById);
-    const cached = byQuery.get(query);
-    if (cached !== undefined) {
-      found.push(cached);
-      continue;
-    }
-    turnStarted = await yieldTurnIfLong(turnStarted);
-    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
-    byQuery.set(query, hits);
-    found.push(hits);
+    const framed = searchTextForSentence(sentence, deps.frameById);
+    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
+    const hits = await searched(own);
+    found.push(own === framed ? hits : takeTurns(hits, await searched(framed)));
   }
   await yieldTurnIfLong(turnStarted);
   const state = deps.refreshScope();
@@ -148,12 +174,13 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   for (let at = 0; at < sentences.length; at += 1) {
     const sentence = sentences[at];
     if (!sentence) continue;
-    const terms = keywordTerms(searchTextForSentence(sentence, deps.frameById));
-    const windowOf = memoizedWindowOf(deps.windowFor, terms);
+    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
+    const framed = keywordTerms(searchTextForSentence(sentence, deps.frameById));
+    const windowOf = memoizedWindowOf(deps.windowFor, keywordTerms(own), framed);
     const searched = selectSearchedCheckPassages(
       found[at] ?? [],
       state.inScope,
-      terms,
+      framed,
       windowOf,
     ).map((passage) => {
       const win = windowOf(passage);

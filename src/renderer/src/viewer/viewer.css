@@ -722,8 +722,21 @@
     border-end-end-radius: 0;
   }
   /* Contradicted is never green: no fill, the words outlined in red. */
-  [data-quote-tone="contradicted"] :is(.quote-highlight, .highlight) {
+  [data-quote-tone="contradicted"] :is(.highlight, .quote-highlight--picture) {
     box-shadow: 0 0 0 1.5px var(--color-danger);
+  }
+  /* A Transcript's quote is a mark per word: they share one outline, not a box each. */
+  [data-quote-tone="contradicted"] .quote-highlight:not(.quote-highlight--picture) {
+    border: 1.5px solid var(--color-danger);
+    margin-inline: -3.5px;
+    &.quote-highlight--joins-before {
+      border-inline-start: 0;
+      margin-inline-start: 0;
+    }
+    &.quote-highlight--joins-after {
+      border-inline-end: 0;
+      margin-inline-end: 0;
+    }
   }
   /*
    * The same wash over a cited page's picture, which is behind it rather than

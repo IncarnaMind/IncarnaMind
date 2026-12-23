@@ -9,6 +9,7 @@ import { createScannersText } from "../documents/scannersText";
 import { wallKey } from "../documents/web";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { safeFileName, writeNewFile } from "../fileNames";
+import { nameSpeakersInNotes } from "../meetings/noteSpeakers";
 import { assertReviewUnchanged } from "../meetings/reviewUnchanged";
 import { addedCounts } from "../usageTracking";
 import { parseDocumentId, parseQuoted, parseUnlock } from "./helpers";
@@ -49,6 +50,7 @@ export function apiDocuments(
     adapters,
     addDocuments,
     citedPages,
+    content,
     dataDir,
     deletable,
     documents,
@@ -58,6 +60,7 @@ export function apiDocuments(
     folders,
     forgetPasswords,
     library,
+    meetings,
     now,
     parseTurnPlace,
     pdfPasswords,
@@ -189,6 +192,7 @@ export function apiDocuments(
         assertReviewUnchanged(input, documents.get(input.documentId));
       }
       const updated = documents.setSpeakers(input.documentId, input.speakers);
+      nameSpeakersInNotes({ content, meetings, log: adapters.log ?? silentLogger }, updated);
       events.emit("documents.speakersChanged", [updated]);
       return updated;
     },

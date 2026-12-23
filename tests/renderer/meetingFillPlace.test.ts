@@ -52,6 +52,7 @@ vi.mock("../../src/renderer/src/askYourAi", () => ({
 }));
 vi.mock("../../src/renderer/src/ownAiPanel", () => ({
   useNoAiForNote: () => false,
+  useNoteReadSinceStop: () => false,
 }));
 
 let editor: Editor | null = null;

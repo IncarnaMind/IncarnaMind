@@ -6199,9 +6199,18 @@
     opacity: 0;
     user-select: none;
     pointer-events: none;
+    position: absolute;
   }
   .mind-editor [data-meeting-time]:hover::after {
     opacity: 1;
+  }
+  /* The editor breaks the line after a Citation that ends it: the time stays on that line. */
+  .mind-editor [data-meeting-time]:has(> br:last-child) {
+    position: relative;
+    &::after {
+      right: 0;
+      bottom: 0;
+    }
   }
   .mind-editor [data-meeting-time]:has(> br:only-child)::after {
     content: none;

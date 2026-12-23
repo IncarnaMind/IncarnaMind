@@ -64,8 +64,13 @@ import { wordFootnoteHtml } from "./wordFootnoteMarks";
 export { clearLastInternalCopy, INTERNAL_COPY_MARK_ATTRIBUTE };
 
 export function sourceContext(): SourceContext {
-  const { documents, keptCitationTexts } = useAppStore.getState();
-  return { language: languageNow(), documents, kept: keptCitationTexts };
+  const { documents, keptCitationTexts, settings } = useAppStore.getState();
+  return {
+    language: languageNow(),
+    documents,
+    kept: keptCitationTexts,
+    sentBy: { userName: settings?.user.authorName ?? null },
+  };
 }
 
 export const FIGURE_RUNS_ATTRIBUTE = "data-incarnamind-figure-runs";
