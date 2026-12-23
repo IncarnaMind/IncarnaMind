@@ -236,10 +236,11 @@ function LanguageRow() {
 
 /**
  * Settings → General → Data folder: where everything is kept, opened in the
- * file manager for a backup, and its logs folder, e.g. for a bug report.
+ * file manager for a backup, its logs folder, e.g. for a bug report, and every Note exported.
  */
 function DataFolderSettings() {
   const t = useT();
+  const hasNotes = useAppStore((state) => allNotes(state).length > 0);
   const open = (folder: Promise<void>) =>
     folder.catch((failure: unknown) => {
       useAppStore.getState().reportError(failure);
@@ -264,11 +265,13 @@ function DataFolderSettings() {
           label={t("export.dataFolder.open")}
           onClick={() => void open(files.openDataFolder())}
         />
-        <SettingsRowAction
-          testId="export-all-notes"
-          label={t("export.notes.all")}
-          onClick={() => useNotesExport.getState().open(allNotes())}
-        />
+        {hasNotes && (
+          <SettingsRowAction
+            testId="export-all-notes"
+            label={t("export.notes.all")}
+            onClick={() => useNotesExport.getState().open(allNotes())}
+          />
+        )}
         <SettingsRowAction
           testId="open-logs-folder"
           label={t("export.dataFolder.openLogs")}

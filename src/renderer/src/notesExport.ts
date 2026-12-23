@@ -39,8 +39,7 @@ export function notesOf(refs: readonly ObjectRef[]): string[] {
 }
 
 /** Every Note of the User's: the examples aren't theirs. */
-export function allNotes(): string[] {
-  const state = useAppStore.getState();
+export function allNotes(state = useAppStore.getState()): string[] {
   const examples = new Set(exampleMindIds(state));
   return state.minds
     .filter((mind) => isListedMind(mind) && !examples.has(mind.id))

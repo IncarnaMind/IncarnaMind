@@ -16,9 +16,9 @@ import { SaveToRow } from "./SaveToRow";
 import {
   buttonClass,
   dialogActionsClass,
+  dialogFrameClass,
   dialogTitleClass,
   primaryButtonClass,
-  tabSheetClass,
 } from "./ui";
 import { useModal } from "./useModal";
 
@@ -45,7 +45,7 @@ export function NotesExportDialog() {
       }}
       data-testid="notes-export"
       aria-labelledby="notes-export-title"
-      className={tabSheetClass}
+      className={`${dialogFrameClass} max-h-[calc(100vh-48px)] w-[min(480px,calc(100vw-48px))] overflow-hidden open:flex open:flex-col`}
     >
       {asked && (
         <NotesExport
