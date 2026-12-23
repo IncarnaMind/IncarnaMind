@@ -1,6 +1,6 @@
 const HANDLE = /\[(?:cite:|:(?=[1-9]))[^\]]*\]/gu;
 const RUN = `${HANDLE.source}(?:[\\s,，、;；]*${HANDLE.source})*`;
-const CITED = new RegExp(`\\s*(?:[(（]\\s*${RUN}\\s*[)）]|${RUN})`, "gu");
+const CITED = new RegExp(`(?<!\\s)\\s*(?:[(（]\\s*${RUN}\\s*[)）]|${RUN})`, "gu");
 
 /**
  * The reason an AI gives for its verdict, as the User reads it on the card: the handles only the AI

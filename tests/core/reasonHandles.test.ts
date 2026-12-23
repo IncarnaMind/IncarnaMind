@@ -22,3 +22,9 @@ test.each([
 ])("%s", (reason, read) => {
   expect(reasonWithoutHandles(reason, (handle) => NAMES[handle] ?? null)).toBe(read);
 });
+
+// protects=a reason of any shape is read in the time its length takes; fails_when=a long run of spaces holds the core for minutes
+test("a long run of spaces is read at once", () => {
+  const reason = `The fee${" ".repeat(400_000)}is right.`;
+  expect(reasonWithoutHandles(reason, () => null)).toBe(reason);
+});

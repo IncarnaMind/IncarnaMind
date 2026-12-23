@@ -195,8 +195,15 @@ export function createCitationCore(
       const sentence = parseSentenceHandle(tag);
       return sentence
         ? resolveLiveSentenceHandle(pairing, inScope, sentence, false).document
-        : (deps.citations.find(pairing.id, extractCitationToken(tag))?.documentName ?? null);
+        : nameOfKept(inScope, deps.citations.find(pairing.id, extractCitationToken(tag)));
     };
+  /** One no longer shared goes by the name the AI was given with the Citation, never a newer one. */
+  const nameOfKept = (inScope: ReadonlySet<string>, kept: AgentCitation | null | undefined) =>
+    kept
+      ? ((inScope.has(kept.documentId)
+          ? deps.documentsNamed([kept.documentId])[0]?.name
+          : undefined) ?? kept.documentName)
+      : null;
   /**
    * Finds a unique live, in-scope, citable Citation token of this pairing at edit distance 1 from
    * `rawInner` (#4033). Returns null whenever 0 or >= 2 candidates match, and never crosses
