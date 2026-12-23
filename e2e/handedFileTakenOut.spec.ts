@@ -1,6 +1,6 @@
 import { readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -52,6 +52,9 @@ async function shot(window: Page, name: string) {
   await motionSettled(window);
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
+
+/** What the User sees: the viewer also holds the file's sentences for the check, hidden. */
+const drawn = (viewer: Locator, text: string) => viewer.getByText(text).filter({ visible: true });
 
 const WRONG = "Harbours publish the times of high water every 6 months.";
 const RIGHT = "Harbours publish the times of high water every 12 months.";
@@ -140,7 +143,9 @@ test("an AI's Word file is opened, copied and corrected outside IncarnaMind", as
   await openDocumentFromAll(window, "Harbour letter");
   await writeFile(path, letter(RIGHT));
   await window.evaluate(() => globalThis.dispatchEvent(new Event("focus")));
-  await expect(window.getByTestId("viewer-docx").getByText(RIGHT).last()).toBeVisible();
+  const page = window.getByTestId("viewer-docx");
+  await expect(drawn(page, RIGHT)).toHaveCount(1);
+  await expect(drawn(page, WRONG)).toHaveCount(0);
   await expect(source).toHaveCount(0);
   await pointAndClick(window, check);
   await expect(card).toBeVisible();
@@ -223,7 +228,8 @@ for (const { language, handedOver, line, version } of [
     if (handedOver) await callTool(agent, "hand_over_file", { path });
     else await window.evaluate(() => globalThis.dispatchEvent(new Event("focus")));
     await expect(said).toHaveText(line);
-    await expect(viewer.getByText("19 boats").first()).toBeVisible();
+    await expect(drawn(viewer, "19 boats")).toHaveCount(1);
+    await expect(drawn(viewer, "17 boats")).toHaveCount(0);
     await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
     await shot(window, `replaced-edit-${language}`);
 
@@ -231,7 +237,7 @@ for (const { language, handedOver, line, version } of [
       await window.getByTestId("viewer-replaced-edit-dismiss").click();
     } else {
       await window.getByTestId("viewer-replaced-edit-open").click();
-      await expect(viewer.getByText("17 boats").first()).toBeVisible();
+      await expect(drawn(viewer, "17 boats")).toHaveCount(1);
       await shot(window, `replaced-edit-opened-${language}`);
     }
     await expect(said).toHaveCount(0);
