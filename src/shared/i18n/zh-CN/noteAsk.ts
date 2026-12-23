@@ -203,7 +203,10 @@ export const messages = {
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
   "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
-  "noteAsk.problem.offline": "{agent} 无法连接。请检查网络连接。",
+  "noteAsk.problem.offline": "{agent} 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络。",
+  "noteAsk.problem.safety": "{agent} 的安全规则不允许它回答这个问题。请换个说法，或换一个 AI。",
+  "noteAsk.problem.certificate":
+    "你所在的网络会检查加密连接，而 {agent} 不接受它的证书。请联系公司的 IT 部门。",
   "noteAsk.problem.outside": "{agent} 要做这次请求以外的事，已停止。",
   "noteAsk.problem.plan-limit": "{agent} 订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.org-plan-off":

@@ -26,7 +26,6 @@ import type {
   OwnAiClient,
   OwnAiEnd,
   OwnAiFailure,
-  OwnAiLimit,
   OwnAiRunner,
   OwnAiStatus,
 } from "../core/adapters";
@@ -68,8 +67,8 @@ import {
   questionOf,
   REFUSED,
 } from "./claudeCodeAsks";
-import { claudeEndedOf, claudeFailureOf, failedWordsOf } from "./claudeFailures";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
+import { createRunFailure } from "./claudeRunFailure";
 import { codexAuthState, codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { runCodexConversation } from "./codexConversation";
 import { createCodexSharedServerPool } from "./codexSharedServerPool";
@@ -116,7 +115,6 @@ import {
   runOpenCodeSealedCheck,
   sweepOpenCodeRuns,
 } from "./opencodeAcp";
-import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
 import {
   createCustomAcpController,
@@ -1965,28 +1963,16 @@ export function createOwnAi({
             if (asking.get(id) === waiting) asking.delete(id);
           });
       };
-      // The category of the request that failed last, if Claude Code named one IncarnaMind words.
-      let failure: OwnAiFailure | null = null;
-      let limitInfo: OwnAiLimit | undefined;
-      // What Claude Code wrote itself of a request that failed, never the model's words.
-      let failedWords: string | null = null;
+      const failure = createRunFailure((step) => progress?.(step));
       let begun = false;
       const written = createStreamedPart();
-      const failedEnd = (reason: OwnAiFailure, extra?: unknown): OwnAiEnd => {
-        const limit =
-          reason === "plan-limit"
-            ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([extra]))
-            : undefined;
-        const said = reason === "other" ? programSaid(failedWords) : null;
-        return { kind: "failed", reason, ...(limit && { limit }), ...(said && { said }) };
-      };
       /** The limit that ended the run with `error`, or null for an error that is no limit. */
       const limitOf = (error: unknown): OwnAiFailure | null =>
         // Stuck retrying a limit Claude Code named, the User reads that limit.
         error instanceof StalledError
-          ? (failure ?? "stalled")
+          ? failure.stuck()
           : compactionStuck
-            ? (failure ?? "compaction")
+            ? (failure.reason() ?? "compaction")
             : signal.aborted
               ? "timeout"
               : error instanceof OutputTooLargeError
@@ -2000,14 +1986,14 @@ export function createOwnAi({
               ...newestOf(result),
               ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
             }
-          : failedEnd(claudeEndedOf(result) ?? failure ?? "other", result);
+          : failure.ended(result);
       // Ended early after its words (#3955): no reply came after them, and they aren't its answer.
       const early = (end: Extract<OwnAiEnd, { kind: "finished" }>, endedBy: OwnAiFailure) => {
         const { backgroundNoReply: _, ...rest } = end;
         return {
           ...rest,
           endedBy,
-          ...(endedBy === "plan-limit" && limitInfo && { endedLimit: limitInfo }),
+          ...(endedBy === "plan-limit" && failure.limit() && { endedLimit: failure.limit() }),
         };
       };
       let toldHeard = 0;
@@ -2292,9 +2278,7 @@ export function createOwnAi({
                 resetTimeFor(nextId);
                 const end = endOf(result);
                 if (shouldRecheckOwnAiPreflight(end)) invalidateClient("claude-code");
-                failure = null;
-                failedWords = null;
-                limitInfo = undefined;
+                failure.reset();
                 written.reset();
                 ourTools.clear();
                 progress?.({ kind: "answered", end });
@@ -2391,6 +2375,7 @@ export function createOwnAi({
               return;
             }
             if (message.type === "stream_event") {
+              failure.answers();
               const event = object(message.event);
               // Claude Code asks the model again only once each call it sent is answered or dropped,
               // and once a compaction is over.
@@ -2454,33 +2439,24 @@ export function createOwnAi({
               return;
             }
             if (message.type === "rate_limit_event") {
-              limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
-              if (object(message.rate_limit_info).status === "rejected") failure = "plan-limit";
+              failure.rateLimit(message);
               return;
             }
             if (message.type === "system" && message.subtype === "api_retry") {
-              failure = claudeFailureOf(message.error);
-              if (failure === "plan-limit") {
-                limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
-              }
+              failure.retries(message);
               return;
             }
             if (message.type !== "assistant") return;
             if (!begun) throw new StrayRunError("a reply before its start");
             compactionEnds();
             thinking.finalize(message);
-            // A reply that came back ends whatever an earlier retry was about.
-            failure = claudeFailureOf(message.error);
-            limitInfo =
-              failure === "plan-limit"
-                ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]))
-                : undefined;
             written.reset();
             const content = object(message.message).content;
             const parts = Array.isArray(content) ? content.map(object) : [];
-            failedWords = failedWordsOf(message.error, parts);
+            const itsError = failure.replied(message, parts);
             for (const part of parts) {
               if (
+                !itsError &&
                 part.type === "text" &&
                 typeof part.text === "string" &&
                 part.text.trim() !== ""
@@ -2559,7 +2535,7 @@ export function createOwnAi({
         // before it aren't its answer (#3955).
         if (result.failedAfter === true) {
           const end = endOf(result);
-          return end.kind === "finished" ? early(end, failure ?? "other") : end;
+          return end.kind === "finished" ? early(end, failure.reason() ?? "other") : end;
         }
         return endOf(result);
       } catch (error) {
@@ -2568,9 +2544,10 @@ export function createOwnAi({
         // past ends the request early. Those words aren't its answer (#3955).
         if (error instanceof ClaudeCodeReadOnError && !request.signal.aborted) {
           const limited = limitOf(error.cause);
-          if (limited !== null && !error.running) return failedEnd(limited);
+          if (limited !== null && !error.running) return failure.end(limited);
           const end = endOf(error.result);
-          if (end.kind === "finished" && !error.running) return early(end, failure ?? "other");
+          if (end.kind === "finished" && !error.running)
+            return early(end, failure.reason() ?? "other");
           if (end.kind === "finished" && limited !== null && limited !== "timeout")
             return { ...early(end, limited), backgroundStopped: true };
         }
@@ -2589,14 +2566,14 @@ export function createOwnAi({
           return { kind: "failed", reason: "isolation" };
         if (error instanceof ClaudeCodeHookError) return { kind: "failed", reason: "update" };
         const limited = limitOf(error);
-        if (limited !== null) return failedEnd(limited);
+        if (limited !== null) return failure.end(limited);
         if (errorCode(error) === "ENOENT") return { kind: "failed", reason: "missing" };
         request.trace?.current()?.record("error", traceError(error));
         console.warn(
           "A run of the User's own AI failed:",
           error instanceof Error ? error.name : "unknown",
         );
-        return failedEnd(failure ?? "other");
+        return failure.end(failure.reason() ?? "other");
       } finally {
         worked.end();
         for (const waiting of asking.values()) waiting.abort();

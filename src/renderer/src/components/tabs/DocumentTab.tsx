@@ -17,6 +17,7 @@ import { AreaModeContext, AreaOverlay, RegionHighlight } from "../../viewer/area
 import { CitationPickLine } from "../../viewer/CitationPickLine";
 import { CitedVersionView } from "../../viewer/CitedVersionView";
 import { DocumentView } from "../../viewer/DocumentView";
+import { LostHighlightsLine } from "../../viewer/LostHighlightsLine";
 import { useSettledTarget } from "../../viewer/openedForLine";
 import { type PlaceMemory, PlaceMemoryContext, type ViewPlace } from "../../viewer/place";
 import { ReplacedEditLine } from "../../viewer/ReplacedEditLine";
@@ -338,7 +339,10 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                   <DocumentToolbar key={documentId} showingCited={showingCited}>
                     <ActionProblemLine place="viewer" className="px-4 py-1.5" />
                     {document && !viewingVersion && !showingCited && (
-                      <ReplacedEditLine document={document} tabId={tab.id} />
+                      <>
+                        <ReplacedEditLine document={document} tabId={tab.id} />
+                        <LostHighlightsLine document={document} viewerId={viewerId} />
+                      </>
                     )}
                     {!document ? (
                       <DocumentRemoved quote={target.quote} unlinked={unlinked} />

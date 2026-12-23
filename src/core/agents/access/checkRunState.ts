@@ -1,5 +1,6 @@
 import { isRecord, MindReadOnlyError } from "../../errors";
 import type { CallHears, CheckRefusalCause } from "../askedChecks";
+import { isDiskFull } from "../newerVersionCheck";
 import { AgentRefusedError, StoppedCall } from "../refusals";
 import type { AccessStage4 } from "./base";
 import type { AdmittedPairing, Done } from "./noteTypes";
@@ -72,6 +73,7 @@ export function createCheckRunState(base: AccessStage4) {
         return await run(pairing, hears, runScope);
       } catch (error) {
         if (error instanceof StoppedCall || error instanceof MindReadOnlyError) throw error;
+        if (grant?.kind === "check" && isDiskFull(error)) throw error;
         const refused = error instanceof AgentRefusedError;
         if (!refused) deps.reportError(error);
         const problem = refused ? error.problem : "failed";

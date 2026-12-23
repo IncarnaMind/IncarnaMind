@@ -3,6 +3,7 @@ import { heardCheckRunning, hydrateRunningChecks } from "./checks";
 import { core } from "./core";
 import { installEarlyChecks } from "./earlyChecks";
 import { installFilesClearNotice } from "./filesClearNotice";
+import { installKeptPlanLimits } from "./keptPlanLimits";
 
 let checksInstalled = false;
 
@@ -12,6 +13,7 @@ export function installWrittenChecks(): void {
   core.on("check.running", heardCheckRunning);
   installEarlyChecks();
   installAskedAgent();
+  installKeptPlanLimits();
   installFilesClearNotice();
   const since = ownAiHydrationWatermark();
   void core

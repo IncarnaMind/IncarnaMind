@@ -24,6 +24,8 @@ export const messages = {
     "This version of {agent} can’t run background checks. Ask it in {agent} instead.",
   "agents.ownCheck.problem.compaction":
     "The check stopped: {agent} spent ten minutes condensing its conversation. Try again.",
+  "agents.ownCheck.problem.disk-full":
+    "The check stopped because the disk is full. Free up space, then try again.",
   "agents.ownCheck.problem.evidence-unkept":
     "IncarnaMind couldn’t keep the evidence for part of this check. The other marks stand.",
   "agents.ownCheck.problem.evidence-unkept.many":
@@ -61,7 +63,12 @@ export const messages = {
     "{agent} finished without marking this note. Try again, or ask it in {agent}.",
   "agents.ownCheck.problem.no-marks.item":
     "{agent} finished without marking anything. Try again, or ask it in {agent}.",
-  "agents.ownCheck.problem.offline": "{agent} couldn’t connect. Check your internet connection.",
+  "agents.ownCheck.problem.offline":
+    "{agent} couldn’t reach its AI service. Check your internet connection or sign in to this network.",
+  "agents.ownCheck.problem.safety":
+    "The safety rules of {agent} stopped it from checking this text. Another AI may check it.",
+  "agents.ownCheck.problem.certificate":
+    "Your network checks secure connections, and {agent} won’t accept its certificate. Ask your IT team.",
   // A check run on Codex stopped by its watch, or ended by its service with no category (#3639).
   "agents.ownCheck.problem.outside":
     "{agent} asked to act outside this check and was stopped. Open the check in {agent}.",
@@ -77,6 +84,7 @@ export const messages = {
   "agents.ownCheck.problem.plan-limit.other":
     "{agent} stopped: your {agent} plan or API key has reached its limit. Try again later.",
   "agents.ownCheck.quiet": "No answer from {agent} for a minute",
+  "agents.ownCheck.unreached": "{agent} can’t reach its AI service. Trying again…",
   "agents.ownCheck.resetsAt": "{why} It resets at {time}.",
   "agents.ownCheck.resetsOn": "{why} It resets {time}.",
   "agents.ownCheck.said": "{agent} said: {words}",

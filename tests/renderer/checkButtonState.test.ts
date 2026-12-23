@@ -253,6 +253,15 @@ for (const language of ["en", "zh-CN"] as const) {
         kind: "look",
         words: words.look,
       });
+      const partly = translate(language, "checks.head.partly");
+      const cut = { kind: "partly-checked", at: null, edited: 0, sentences: 1 } as const;
+      const view = checkButtonOf(input({ ranToEnd: true, state, stage: cut }), t, language);
+      expect(view).toMatchObject({ kind: "look", words: partly });
+      expect(view?.title).toContain(`${partly} · ${words.look}`);
+      const edited = { ...cut, edited: 1 };
+      expect(
+        checkButtonOf(input({ ranToEnd: true, state, stage: edited }), t, language)?.words,
+      ).toBe(words.look);
       expect(checkButtonOf(input({ ranToEnd: false, state }), t, language)).toMatchObject({
         kind: "check",
         words: words.check,

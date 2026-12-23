@@ -1,5 +1,6 @@
 import type { TextRange } from "../../core/api";
 import { SIMPLIFIED } from "../../shared/hanVariants";
+import { readLoosely } from "./looseChinese";
 import { pinyinReadings } from "./pinyin";
 
 /**
@@ -40,6 +41,8 @@ interface Folded extends Spelling {
   /** Its Chinese characters by their pinyin, and by the pinyin's initials, in each common reading (#1416); null without any. */
   pinyin: readonly Spelling[] | null;
   initials: readonly Spelling[] | null;
+  /** A Chinese name read loosely (./looseChinese); null when it has no Chinese. */
+  loose: Spelling | null;
 }
 
 const MARKS = /\p{Mn}/gu;
@@ -58,6 +61,18 @@ function startsWord(text: string, at: number): boolean {
   if (at === 0) return true;
   if (HAN.test(text[at] ?? "")) return true;
   return !WORD_CHARACTER.test(text[at - 1] ?? "");
+}
+
+function spellLoosely(text: string): Spelling {
+  const read = readLoosely(text) ?? {
+    text,
+    of: Array.from({ length: text.length }, (_, at) => at),
+  };
+  return {
+    ...read,
+    // A digit after another starts nothing: 一月 isn't the end of 11月.
+    starts: read.of.map((_, at) => at === 0 || !/\d\d/.test(read.text.slice(at - 1, at + 1))),
+  };
 }
 
 /** How many ways one name is spelled, so a name of several polyphonic characters stays cheap to fold. */
@@ -131,6 +146,7 @@ function fold(name: string): Folded {
     to,
     pinyin: chinese ? ways.map((way) => spell(text, way, false)) : null,
     initials: chinese ? ways.map((way) => spell(text, way, true)) : null,
+    loose: chinese ? spellLoosely(text) : null,
   };
   if (folds.size >= MOST_FOLDS) folds.clear();
   folds.set(name, folded);
@@ -218,7 +234,13 @@ function find(folded: Folded, word: string): Found | null {
     (latin && folded.pinyin && findSpelled(folded.pinyin, word)) ||
     (latin && folded.initials && findSpelled(folded.initials, word)) ||
     null;
-  return spelled ?? exact ?? findWithTypo(folded, word);
+  return spelled ?? exact ?? findLoosely(folded, word) ?? findWithTypo(folded, word);
+}
+
+function findLoosely(folded: Folded, word: string): Found | null {
+  if (!folded.loose || !HAN.test(word)) return null;
+  const read = readLoosely(word)?.text ?? word;
+  return read === "" ? null : findIn(folded.loose, read, true);
 }
 
 /** Ranges in order, those that touch or overlap made one. */

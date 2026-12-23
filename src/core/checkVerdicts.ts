@@ -30,6 +30,8 @@ export interface CheckReportUsage {
   stopped?: boolean;
   /** Why a check stopped part-way when it was not the User's Stop (#4392). */
   stopReason?: "newer-version";
+  /** The disk is full: nothing more the check finds can be kept. */
+  diskFull?: true;
   unkept: number;
 }
 

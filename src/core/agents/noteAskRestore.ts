@@ -40,6 +40,8 @@ const NOTE_TURN_PROBLEMS = {
   unreadable: true,
   service: true,
   offline: true,
+  certificate: true,
+  safety: true,
   refused: true,
   "too-much": true,
   "tools-unavailable": true,
