@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from "react";
-import { answerCheckComments, type ExportResult } from "../exports";
+import { answerCheckComments } from "../exportRewrites";
+import type { ExportResult } from "../exports";
 import { useT } from "../i18n";
 import { CitationPlaceLine } from "./CitationPlace";
 import { MarkAiTextLine } from "./MarkAiText";
@@ -46,8 +47,8 @@ export function ExportChange({
 }
 
 /**
- * Whether this Note's Word file, from someone else, gets check comments, in Change, one click
- * each, with what they give away in the question: the same file is written again (#110).
+ * Whether this Note's Word file gets check comments, in Change, one click each, with what they
+ * give away in the question: the same file is written again (#110).
  */
 function CheckCommentsLine({ mindId }: { mindId: string }) {
   const t = useT();

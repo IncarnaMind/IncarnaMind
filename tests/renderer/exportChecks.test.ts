@@ -5,6 +5,7 @@ import {
   commentsHint,
   fileCommentsHint,
   fileCommentsPart,
+  hasCheckComments,
   myCommentsPart,
   rewrittenLine,
   trackedChanges,
@@ -44,6 +45,14 @@ describe("The line after saving, for what a file says of its checked sentences",
     expect(checkComments(checks({}, true), t("en"))).toBeNull();
     expect(checkComments(checks({}, true), t("zh-CN"))).toBeNull();
     expect(checkComments(checks({ contradicted: 2 }, false), t("en"))).toBeNull();
+  });
+
+  // protects=Change offers the check comments of the User's own Word file whenever it holds some, or was written without the ones it would hold (#900); fails_when=a file holding check comments has no way to leave them out, or a file with nothing to comment on is asked about
+  test("Change asks about check comments when a file holds some or went out without them", () => {
+    expect(hasCheckComments(checks({ notFound: 1, comments: 1 }, true))).toBe(true);
+    expect(hasCheckComments(checks({ notFound: 1 }, false))).toBe(true);
+    expect(hasCheckComments(checks({}, true))).toBe(false);
+    expect(hasCheckComments(checks({}, false))).toBe(false);
   });
 
   test("someone else's Word file written without them says they are off while a claim needs a look, in English and Chinese (#110)", () => {
