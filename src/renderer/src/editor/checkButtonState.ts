@@ -4,10 +4,10 @@ import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { unreadPlacesParts } from "../../../shared/unreadWords";
 import type { CheckProblem } from "../checks";
 import { noModelSetUp } from "../noModelSetUp";
+import { notCheckedWords } from "../notCheckedWords";
 import {
   type NoteState,
   type NoteStateMark,
-  notCheckedWords,
   noteStateParts,
   noteStateShowsUnread,
   noteStateUnreadWords,

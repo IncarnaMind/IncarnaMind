@@ -47,6 +47,11 @@ export interface CheckItemInput {
   pairingId?: string;
   /** Check every sentence again, even those that already hold a result. */
   again?: boolean;
+  /**
+   * For a file or a Canvas: besides what is out of date or was never checked, check again the
+   * results a Document added or changed since could change (`documentsAddedSinceChecks`).
+   */
+  added?: boolean;
 }
 
 /** What making a file's check document did (#4170). */

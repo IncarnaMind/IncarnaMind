@@ -4,6 +4,7 @@
  * All supported and when, only with nothing left. The rows the head, its line or its foot already
  * count are not drawn again.
  */
+
 import { describe, expect, test } from "vitest";
 import type { MindCheckRun } from "../../src/core/api";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
@@ -19,9 +20,10 @@ import type { NoteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noteStateOf } from "../../src/renderer/src/noteState";
 import { formatDateTime } from "../../src/shared/dates";
 import { withoutTitles } from "../../src/shared/deckTitles";
+import { emptyHealth } from "../../src/shared/emptyHealth";
 import { translate } from "../../src/shared/i18n";
 import { CHECK_READS } from "../../src/shared/mindCheck";
-import { checkRows, countSentence, emptyHealth } from "../../src/shared/noteHealth";
+import { checkRows, countSentence } from "../../src/shared/noteHealth";
 import type { Verification } from "../../src/shared/verification";
 
 const CHECKED_AT = "2026-11-02T21:00:00.000Z";

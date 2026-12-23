@@ -1,7 +1,8 @@
 import * as Y from "yjs";
-import { foundElsewhere, isOutOfDate, outOfDateLook } from "../../shared/claimChecks";
+import { foundElsewhere } from "../../shared/claimChecks";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { mindScopeOf } from "../../shared/mindScope";
+import { isOutOfDate, outOfDateLook } from "../../shared/outOfDate";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { verificationOf } from "../../shared/verification";
 import type { HandedMarks } from "../agentFiles/handOver";

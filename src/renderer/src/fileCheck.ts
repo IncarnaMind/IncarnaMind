@@ -6,10 +6,10 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { useContext, useMemo } from "react";
 import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
-import { outOfDateLook } from "../../shared/claimChecks";
 import { claimHeadStateKey } from "../../shared/claimReason";
 import type { MessageKey } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
+import { outOfDateLook } from "../../shared/outOfDate";
 import {
   type ReferenceAnswers,
   type ReferenceCandidate,

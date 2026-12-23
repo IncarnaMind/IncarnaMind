@@ -449,35 +449,6 @@ export type ClaimCheckShown =
   /** `framedOtherwise`: what a file's check read around it, such as its row's other cells, has changed. */
   | { state: "kept"; framedOtherwise?: true };
 
-/** Why a result no longer holds though its writer changed nothing it reads. */
-const OUT_OF_DATE: ReadonlySet<RecheckReason> = new Set([
-  "new-version",
-  "document-removed",
-  "library",
-  "scope",
-  "search-scope",
-  "figures",
-]);
-
-/** Whether what a result rests on, or where it looked, has changed since the check. */
-export const isOutOfDate = (shown: ClaimCheckShown): boolean =>
-  shown.state === "needs-recheck" && OUT_OF_DATE.has(shown.why);
-
-/**
- * Whether an out-of-date result was one that needs a look: it goes on needing one until it is asked
- * again. Not where it looked somewhere else, which may hold what it didn't find (#2313).
- */
-export const outOfDateLook = (
-  shown: ClaimCheckShown,
-  check: Pick<ClaimCheckAttributes, "state" | "unsupported">,
-): boolean =>
-  isOutOfDate(shown) &&
-  shown.state === "needs-recheck" &&
-  shown.why !== "scope" &&
-  shown.why !== "search-scope" &&
-  (check.state === "contradicted" ||
-    (check.state === "unsupported" && check.unsupported?.word !== "own-view"));
-
 /**
  * The failures a check on the same sentence and Documents cannot settle: the Citation it needs
  * is kept inside another Folder or outside the Note's Search scope (#3083), or the sentence
@@ -1296,28 +1267,6 @@ export function figureCheckShown(
     ? { state: "unsupported" }
     : shown;
 }
-
-/**
- * Whether Documents added to its scope since could change a check (#993): one
- * found unsupported or not checked. A supported or contradicted one already
- * has its evidence, as have one whose ✓ waits on the Passage it found becoming
- * a Citation and one beside the assistant's own conclusion (#3019), unless an
- * absence read whole backs it, which a new Document can still disprove;
- * contradiction watch makes its own checks again, and a whole read covered
- * only the User's pick.
- */
-export const addedCouldChange = (check: ClaimCheckAttributes, shown: ClaimCheckShown): boolean =>
-  check.action !== "contradiction-watch" &&
-  check.action !== "check-against-document" &&
-  check.checkedAt !== "" &&
-  (shown.state === "unsupported" ||
-    (shown.state === "not-checked" &&
-      shown.reason !== "found-elsewhere" &&
-      shown.reason !== "assistant-conclusion" &&
-      shown.reason !== "library-unsettled") ||
-    ((shown.state === "supported" ||
-      (shown.state === "not-checked" && shown.reason === "assistant-conclusion")) &&
-      (check.readDocuments?.length ?? 0) > 0));
 
 /**
  * A sentence as every surface counts it (#1909): a claim no check covers now

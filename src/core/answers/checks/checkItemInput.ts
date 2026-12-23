@@ -1,5 +1,6 @@
 /** What `checkItem` and the other calls of the one Check are given, read (#4170). */
-import type { ChatModelChoice, CheckItem } from "../../api";
+import { randomUUID } from "node:crypto";
+import type { ChatModelChoice, CheckItem, CheckItemInput } from "../../api";
 import { InvalidInputError, isRecord } from "../../errors";
 
 export const parseItem = (value: unknown): CheckItem => {
@@ -30,7 +31,7 @@ export const parseItem = (value: unknown): CheckItem => {
   throw new InvalidInputError({ key: "error.check.item" });
 };
 
-export const optionalText = (value: unknown): string | undefined => {
+const optionalText = (value: unknown): string | undefined => {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || value === "") {
     throw new InvalidInputError({ key: "error.check.item" });
@@ -38,7 +39,7 @@ export const optionalText = (value: unknown): string | undefined => {
   return value;
 };
 
-export const parseModel = (value: unknown): ChatModelChoice | null => {
+const parseModel = (value: unknown): ChatModelChoice | null => {
   if (value === undefined || value === null) return null;
   if (
     isRecord(value) &&
@@ -49,3 +50,27 @@ export const parseModel = (value: unknown): ChatModelChoice | null => {
   }
   throw new InvalidInputError({ key: "error.check.item" });
 };
+
+/** One press of the Check, for whoever runs it. */
+export interface PressedCheck {
+  requestId: string;
+  allDocuments: boolean;
+  model: ChatModelChoice | null;
+  again: boolean;
+  added: boolean;
+}
+
+/** What `checkItem` is given. */
+export function parsePress(given: unknown) {
+  const input = isRecord(given) ? (given as Partial<CheckItemInput>) : {};
+  const item = parseItem(input.item);
+  const pairingId = optionalText(input.pairingId);
+  const press: PressedCheck = {
+    requestId: optionalText(input.requestId) ?? randomUUID(),
+    allDocuments: input.allDocuments === true,
+    model: parseModel(input.model),
+    again: input.again === true,
+    added: input.added === true,
+  };
+  return { item, page: input.page, pairingId, press };
+}

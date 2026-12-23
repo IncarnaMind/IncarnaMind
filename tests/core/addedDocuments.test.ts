@@ -1,7 +1,8 @@
 /**
- * Documents added since a Mind's checks (#993): only the checks found
- * unsupported or not checked are offered again, and only for Documents added
- * to the scope they used; Check again checks only those, each in its scope.
+ * Documents added since a Mind's checks (#993): the checks found unsupported or not checked are
+ * offered again, for Documents added to the scope they used, and one with evidence only for a
+ * Document that shares the text of what it rests on; Check again checks only those, each in its
+ * scope.
  */
 import { join } from "node:path";
 import { StatementSync } from "node:sqlite";
@@ -31,7 +32,13 @@ const WEEKLY = "The harbour office publishes the times of high water every week.
 
 const text = (value: string): JSONContent => ({ type: "text", text: value });
 
-async function setUp() {
+/** Enough text for a Document to be told as another's newer version. */
+const QUAY = Array.from(
+  { length: 8 },
+  (_, at) => `Lamp number ${at + 1} on the quay is lit at dusk by the night crew.`,
+).join("\n\n");
+
+async function setUp(more = "") {
   const plans: Record<string, Plan> = {
     [MOON]: { verdict: "supported", quote: MOON },
     [YEARLY]: {
@@ -63,7 +70,7 @@ async function setUp() {
     if (!document) throw new Error(`${name} wasn't added.`);
     return document;
   };
-  const tides = await add("Tides.md", `# Tides\n\n${MOON}\n\n${WEEKLY}\n`);
+  const tides = await add("Tides.md", `# Tides\n\n${MOON}\n\n${WEEKLY}\n${more}`);
   const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
   await core.moveToFolder({ documentIds: [tides.id], folderId: folder.id });
   const mind = await core.createMind({ title: "Harbour notes", folderId: folder.id });
@@ -176,6 +183,40 @@ describe("Documents added since a Mind's checks", () => {
     ]);
     expect(after.slice(0, 2).map((each) => each.id)).toEqual(checked.slice(0, 2).map((e) => e.id));
     expect(await core.documentsAddedSinceChecks(mindId)).toEqual([]);
+  });
+
+  test("a Document that shares the text of the one a result rests on asks that result again too, in a Note and in a file", async () => {
+    const { core, client, clock, add, mindId, folderId, checkRuns } = await setUp(`\n${QUAY}\n`);
+    const file = await add("Report.md", `${MOON}\n\n${PENGUINS}\n`);
+    await core.moveToFolder({ documentIds: [file.id], folderId });
+    clock.advance(60_000);
+    await core.checkMind(request(mindId, "all"));
+    const item = { kind: "file", documentId: file.id } as const;
+    expect(await core.checkItem({ item })).toMatchObject({ kind: "app" });
+    const { targetId } = (await core.checkStates([item]))[0] ?? {};
+    if (!targetId) throw new Error("The file wasn't checked.");
+    clock.advance(60_000);
+
+    const newer = await add("Tides 2027.md", `# Tides\n\n${MOON}\n\n${QUAY}\n`);
+    await core.moveToFolder({ documentIds: [newer.id], folderId });
+    const checked = await checksIn(client);
+    expect(await core.documentsAddedSinceChecks(mindId)).toEqual(
+      checked.map((each) => ({ checkId: each.id, documentIds: [newer.id] })),
+    );
+    expect(await core.documentsAddedSinceChecks(targetId)).toHaveLength(2);
+
+    const before = checkRuns().length;
+    expect(await core.checkMind(request(mindId, "added"))).toMatchObject({ checked: 4 });
+    expect(checkRuns().length - before).toBe(4);
+    const press = async (more: { added?: boolean }) => {
+      const made = checkRuns().length;
+      await core.checkItem({ item, ...more });
+      return checkRuns().length - made;
+    };
+    expect(await press({})).toBe(0);
+    clock.advance(60_000);
+    expect(await press({ added: true })).toBe(2);
+    expect(await core.documentsAddedSinceChecks(targetId)).toEqual([]);
   });
 
   test("a check made in every Document counts a Document added anywhere, and is checked again in every Document", async () => {

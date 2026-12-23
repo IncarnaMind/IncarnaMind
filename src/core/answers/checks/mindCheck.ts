@@ -25,7 +25,7 @@
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { citedCases } from "../../../shared/caseCitations";
-import { addedCouldChange, checkedSentence } from "../../../shared/claimChecks";
+import { checkedSentence } from "../../../shared/claimChecks";
 import { partsToCheck } from "../../../shared/claimParts";
 import { ANALYSIS_REASONS } from "../../../shared/figureChecks";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
@@ -35,7 +35,6 @@ import { mindScopeIn } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../../shared/opinions";
 import { readRecordCiteChoices } from "../../../shared/recordCiteChoices";
-import { oneFolderOf } from "../../../shared/searchScope";
 import { isClaim } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
 import { type Verification, verificationOf } from "../../../shared/verification";
@@ -80,6 +79,7 @@ import {
 import type { CheckedCitation } from "./claimCheck";
 import type { DecisionReader } from "./decisionFirst";
 import { sortedByDecision } from "./decisionSort";
+import type { SinceCheck } from "./documentsSince";
 import { cellHeadings, inValueCell, type TableLayout } from "./figureOccurrences";
 import { type ClaimsFound, claimsAmong } from "./findClaims";
 import type { Searched } from "./judgedOutside";
@@ -98,7 +98,6 @@ import {
   settleUnfinishedCheck,
 } from "./runChecks";
 import {
-  checkedSentences,
   checkText,
   everySentence,
   keptAsView,
@@ -185,17 +184,8 @@ export interface MindCheckOptions extends RunChecksOptions {
   /** The Library's lists on this Note's side of the Folder walls (#2525). */
   libraryLists?(mindId: string | null): LibraryLists;
   searched: Searched;
-  documents: {
-    /**
-     * The live Documents with Passages to search, of these (null: of all), that joined after
-     * `since`: added then, or, with `folderId`, filed into that Folder then.
-     */
-    joinedAfter(
-      documentIds: readonly string[] | null,
-      since: string,
-      folderId: string | null,
-    ): { id: string; joinedAt: string }[];
-  };
+  /** The checks Documents added or changed since could change. */
+  documentsSince(mindId: string): ReadonlyMap<string, SinceCheck>;
   settleStopped(mindId: string, request: string): void;
   track(
     requestId: string,
@@ -442,51 +432,6 @@ export function createMindCheck(options: MindCheckOptions) {
     };
   }
 
-  function addedSince(mindId: string): Map<string, string[]> {
-    const versions = versionsWithLibrary(
-      options.documentVersions(),
-      options.libraryLists ? libraryVersion(options.libraryLists(mindId)) : null,
-    );
-    const folderId = options.mindFolder(mindId);
-    const scope = content.readSettings(mindId, mindScopeIn);
-    const title = options.mindTitle?.(mindId) ?? "";
-    const changeable = content.read(mindId, (blocks) => {
-      const reading = readingOf(blocks, { versions, folderId, scope, reach: null, title });
-      return checkedSentences(blocks).flatMap((marked) =>
-        addedCouldChange(marked.check, reading.ofMarked(marked, marked.check))
-          ? [marked.check]
-          : [],
-      );
-    });
-    const found = new Map<string, string[]>();
-    const since = changeable.map((check) => check.checkedAt).sort()[0];
-    if (since === undefined) return found;
-    const joined = new Map<boolean, { id: string; joinedAt: string }[]>();
-    const joinedIn = (widened: boolean) => {
-      const cached = joined.get(widened);
-      if (cached !== undefined) return cached;
-      const { check } = options.scopeOf(mindId, widened);
-      const known = options.documents.joinedAfter(
-        check.scope.documentIds,
-        since,
-        widened
-          ? null
-          : check.marked.chosen
-            ? oneFolderOf(check.marked.chosen)
-            : check.marked.folderId,
-      );
-      joined.set(widened, known);
-      return known;
-    };
-    for (const check of changeable) {
-      const ids = joinedIn(check.scope.widened)
-        .filter((document) => document.joinedAt > check.checkedAt)
-        .map((document) => document.id);
-      if (ids.length > 0) found.set(check.id, ids);
-    }
-    return found;
-  }
-
   const everywhere = (allDocuments: boolean, { fresh, again, widened }: Sending) =>
     allDocuments ||
     (fresh.length === 0 && again.length > 0 && again.every((each) => widened.has(each)));
@@ -576,7 +521,7 @@ export function createMindCheck(options: MindCheckOptions) {
     const folderId = options.mindFolder(mindId);
     const scope = content.readSettings(mindId, mindScopeIn);
     const title = options.mindTitle?.(mindId) ?? "";
-    const added = mode === "added" ? addedSince(mindId) : null;
+    const added = mode === "added" ? options.documentsSince(mindId) : null;
     return content.read(mindId, (blocks) => {
       const theUsers = readingOf(blocks, {
         versions: userVersions,
@@ -1186,7 +1131,11 @@ export function createMindCheck(options: MindCheckOptions) {
     documentsAddedSinceChecks(mindId: unknown): DocumentsAddedSince[] {
       const id = parseMindId(mindId);
       options.requireMind(id);
-      return [...addedSince(id)].map(([checkId, documentIds]) => ({ checkId, documentIds }));
+      return [...options.documentsSince(id)].map(([checkId, { added, changed }]) => ({
+        checkId,
+        documentIds: added,
+        ...(changed.length > 0 && { changed }),
+      }));
     },
 
     /** See `CoreApi.holdMindCheck`. */

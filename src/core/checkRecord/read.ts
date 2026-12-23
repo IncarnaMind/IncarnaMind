@@ -5,6 +5,7 @@
  * marks and Citations and the Documents as they are now don't hold is left
  * empty, never guessed.
  */
+
 import * as Y from "yjs";
 import { tableShownIn } from "../../shared/analysisTables";
 import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
@@ -30,6 +31,7 @@ import {
   sentenceReasonText,
 } from "../../shared/claimReason";
 import { withoutTitles } from "../../shared/deckTitles";
+import { emptyHealth } from "../../shared/emptyHealth";
 import { keptBinding } from "../../shared/figureRuns";
 import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
@@ -43,7 +45,6 @@ import {
   checkRows,
   countSentence,
   countTable,
-  emptyHealth,
 } from "../../shared/noteHealth";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
 import { withPageConfirmed } from "../../shared/scanConfirmed";

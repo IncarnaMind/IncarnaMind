@@ -1,6 +1,7 @@
 import type { CheckItemState, Mind } from "../../core/api";
 import type { NoteHealth } from "./editor/healthCounts";
-import { allOutdated, type NoteState } from "./noteState";
+import { allOutdated } from "./notCheckedWords";
+import type { NoteState } from "./noteState";
 
 export interface HomeNote {
   mind: Mind;

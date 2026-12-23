@@ -99,6 +99,7 @@ test.each(LANGUAGES)(
       document: { id: report.id, name: texts.corrected },
       addedId: added.id,
       before: path,
+      checked: true,
     });
     await settled(core);
     const now = (await core.listDocuments()).filter((each) => each.kind === "docx");
@@ -170,6 +171,25 @@ test("no file is offered that is another text, another kind, in a Linked folder,
   expect(await core.olderVersionOf(linked?.id ?? "")).toBeNull();
   expect(wrong).not.toBe(right);
 }, 120_000);
+
+test("a newer version of a Document that results rest on is offered as its version, with no check of it to make", async () => {
+  const { same, wrong } = TEXTS.en;
+  const facts = [...same, wrong].join("\n\n");
+  const { core, files, checked } = await checkedFilesCore(facts, () => "supported");
+  const { document } = await checked(await writeSourceFile(files, "Letter.docx", word([wrong])));
+  const source = (await core.listDocuments()).find(({ id }) => id !== document.id);
+  const added = await addFile(
+    core,
+    await writeSourceFile(files, "Harbour facts v2.md", `${facts}\n\nThe slipway closes in May.`),
+  );
+  expect((await core.olderVersionOf(added.id))?.id).toBe(source?.id);
+  expect(
+    await core.makeNewVersion({ documentId: source?.id ?? "", addedId: added.id }),
+  ).toMatchObject({ checked: false });
+  await settled(core);
+  const [row] = await core.checkStates([{ kind: "file", documentId: document.id }]);
+  expect(row).toMatchObject({ kind: "checked", outdated: 1 });
+}, 60_000);
 
 test("when it can't be done, or undone, nothing changes and the reason is said", async () => {
   const { same, right } = TEXTS.en;

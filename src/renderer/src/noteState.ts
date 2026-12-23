@@ -29,7 +29,6 @@ import { citationState, type LiveDocument } from "../../shared/citations";
 import { checkSearchedNarrowerThanAll } from "../../shared/claimChecks";
 import { formatDateTime } from "../../shared/dates";
 import { keptBinding } from "../../shared/figureRuns";
-import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import { checkUnreadOf } from "../../shared/unreadFiles";
@@ -40,6 +39,7 @@ import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks"
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
 import { noteExtensions } from "./editor/noteSchema";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
+import { allOutdated, notCheckedOf, notCheckedWords, type Translate } from "./notCheckedWords";
 import { keptInsideName } from "./walls";
 
 export type NoteStateKind = "not-checked" | "needs-look" | "not-yet-cited" | "checked";
@@ -275,34 +275,9 @@ export function unreadForCard(
 
 export type NoteReading = ReturnType<typeof readNoteState>;
 
-/**
- * The sentences a Note says are not checked yet, the one count Home's row and both Check buttons
- * say (#3986): the card's not-checked row; in a Note not checked whose every sentence left is one
- * a check couldn't settle, those; none while it says the figures not recalculated instead.
- */
-export function notCheckedOf(state: NoteState): number {
-  if (state.kind !== "not-checked") return state.notChecked;
-  if (state.notRecalculated > 0) return 0;
-  return state.notChecked > 0 ? state.notChecked : state.toCheck;
-}
-
-/** Whether the sentences the not-checked row counts are all ones to check again: out of date, none never checked. */
-export const allOutdated = ({ notChecked, outdated }: NoteState): boolean =>
-  notChecked > 0 && outdated !== undefined && outdated.all - outdated.look === notChecked;
-
-/** That row in words, as every line that names it says it. */
-export function notCheckedWords(state: NoteState, t: Translate, language: Language): string {
-  const row = allOutdated(state) ? "checks.row.outdated" : "checks.row.notChecked";
-  return t(state.notChecked === 1 ? `${row}.one` : row, {
-    count: new Intl.NumberFormat(language).format(state.notChecked),
-  });
-}
-
 /** A workbook's formulas that differ from their saved result or leave a figure out, which `noteStateOf` counts as needing a look. */
 export const differsOf = (verification: Verification | null): number =>
   (verification?.workbook?.differs.length ?? 0) + (verification?.workbook?.leftOut?.length ?? 0);
-
-type Translate = (key: MessageKey, params?: MessageParams) => string;
 
 /** The state's words, part by part: "Checked 14:25", "3 files couldn't be read" (#740, D261). */
 export function noteStateParts(

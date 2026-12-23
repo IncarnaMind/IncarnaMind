@@ -419,4 +419,6 @@ export interface NewVersionMade {
   addedId: string;
   /** The file the Document was before. */
   before: string;
+  /** The Document is one the User checked, not only one that checks' results rest on. */
+  checked: boolean;
 }
