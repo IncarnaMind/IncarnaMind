@@ -11,10 +11,13 @@ export const isTitleLine = (node: ProseMirrorNode | null) =>
 /** The longest line read as a title, in Latin letters: a Chinese character counts as two. */
 const TITLE_WIDTH = 120;
 const ENDS_AS_TEXT = /[.。!！…;；]["'”’)）」』]*$/u;
+/** "It ran on 341 days. (City News)": a sentence, and the source it names after its stop. */
+const ENDS_IN_A_SOURCE = /[.。!！?？…]["'”’)）」』]*\s*(?:\([^()]+\)|（[^（）]+）)$/u;
 
 /** Whether one pasted line is text to check, not a title: it ends in a full stop, runs long or holds two sentences. */
 const readsAsText = (line: string): boolean =>
   ENDS_AS_TEXT.test(line.trim()) ||
+  ENDS_IN_A_SOURCE.test(line.trim()) ||
   widthOf(line.trim()) > TITLE_WIDTH ||
   sentenceSpans(line.trim()).length > 1;
 
@@ -42,7 +45,8 @@ export function titlePaste(
   const paragraph = schema.nodes.paragraph;
   if (!paragraph || doc.childCount !== 1 || !isTitleLine(doc.firstChild)) return null;
   const line = oneLineOf(slice.content);
-  return line && !readsAsText(line.textBetween(0, line.size))
+  const isBroken = line?.content.some((node) => node.type.name === "hardBreak");
+  return line && !isBroken && !readsAsText(line.textBetween(0, line.size))
     ? { transaction: state.tr.replaceSelection(new Slice(line, 0, 0)), inserted: true }
     : { transaction: state.tr.setNodeMarkup(0, paragraph), inserted: false };
 }

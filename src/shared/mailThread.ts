@@ -1,7 +1,8 @@
 /**
  * The mail thread below a draft pasted with it: other people's words, which the User's check leaves
- * out unless they ask. In doubt it is theirs and checked, so a thread needs a line only a mail
- * writes: who wrote it and at what time, or its From, Sent, To and Subject.
+ * out unless they ask. In doubt it is theirs and checked, so a thread needs what only a mail
+ * has: a line with who wrote it and at what time, its From, Sent, To and Subject, or the quote its
+ * program made.
  */
 import type * as Y from "yjs";
 import { MIND_SETTINGS_FIELD } from "../core/api";
@@ -12,7 +13,12 @@ export interface ThreadBlock {
   heading: boolean;
   /** It is in a block quote. */
   quoted: boolean;
+  /** In one a mail program made (`MAIL_QUOTE_ATTRIBUTE`). */
+  mail?: boolean;
 }
+
+/** On a block quote pasted from a mail: another mail its writer answers, quoted by their mail program (#5028). */
+export const MAIL_QUOTE_ATTRIBUTE = "mail";
 
 /** A stretch of a Block's text, from its first character to past its last. */
 export interface LeftOutRange {
@@ -24,6 +30,7 @@ interface Line extends LeftOutRange {
   block: number;
   text: string;
   quoted: boolean;
+  mail: boolean;
   own: boolean;
 }
 
@@ -45,10 +52,11 @@ const FORWARD_RULE =
   /^[-–—_=\s]{3,}$|^[-–—_\s]*(?:original message|forwarded message|原始邮件|转发的?邮件|邮件原件)[-–—_\s]*$/iu;
 
 function linesOf(blocks: readonly ThreadBlock[]): Line[] {
-  return blocks.flatMap(({ text, heading, quoted }, block) => {
+  return blocks.flatMap(({ text, heading, quoted, mail = false }, block) => {
     let from = 0;
     return text.split("\n").flatMap((raw) => {
-      const line = { from, to: from + raw.length, block, text: raw.trim(), quoted, own: !heading };
+      const to = from + raw.length;
+      const line = { from, to, block, text: raw.trim(), quoted, mail, own: !heading };
       from = line.to + 1;
       return line.text === "" ? [] : [line];
     });
@@ -122,6 +130,9 @@ function threadLines(lines: readonly Line[]): Set<number> {
       break;
     }
   }
+  // Without a line that says who wrote it, a mail's quote is its thread only at the text's end:
+  // one the User writes on after is part of what they say.
+  for (let at = lines.length - 1; at >= 0 && (lines[at]?.mail || out.has(at)); at--) out.add(at);
   return out;
 }
 
@@ -132,7 +143,7 @@ const SIGNS = /写道|wrote|发件人|From\s*[:：]/iu;
  * the text is the User's own: a mail pasted alone is what they want checked.
  */
 export function mailThreadIn(blocks: readonly ThreadBlock[]): ReadonlyMap<number, LeftOutRange[]> {
-  if (!blocks.some(({ text }) => SIGNS.test(text))) return new Map();
+  if (!blocks.some(({ text, mail }) => mail || SIGNS.test(text))) return new Map();
   const lines = linesOf(blocks);
   const thread = threadLines(lines);
   const found = new Map<number, LeftOutRange[]>();

@@ -4,6 +4,7 @@ import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/s
 import { FENCE_LINE, markdownToBlocks } from "../../../core/answers/markdown";
 import { tableStart } from "../../../shared/markdownTables";
 import { stopUndoCapturing } from "./blockCommands";
+import { paragraphsOf } from "./signatureLines";
 import { titlePaste } from "./titleLine";
 import { withoutWraps } from "./wrappedPaste";
 
@@ -72,22 +73,41 @@ export function markdownSlice(state: EditorState, text: string): Slice | null {
   return Slice.maxOpen(Fragment.from(blocks), true);
 }
 
-const linesSlice = (state: EditorState, text: string, marks: readonly Mark[] = []): Slice => {
-  const paragraph = state.schema.nodes.paragraph;
-  if (!paragraph) return Slice.empty;
-  const lines = text.split(/(?:\r\n?|\n)+/).filter((line, at) => at === 0 || line !== "");
+/** Paragraphs of plain text, each given as its lines. */
+const linesSlice = (
+  state: EditorState,
+  paragraphs: readonly (readonly string[])[],
+  marks: readonly Mark[] = [],
+): Slice => {
+  const { paragraph, hardBreak } = state.schema.nodes;
+  if (!paragraph || !hardBreak) return Slice.empty;
   return Slice.maxOpen(
     Fragment.from(
-      lines.map((line) => paragraph.create(null, line ? state.schema.text(line, marks) : null)),
+      paragraphs.map((lines) =>
+        paragraph.create(
+          null,
+          lines.flatMap((line, at) => [
+            ...(at > 0 ? [hardBreak.create()] : []),
+            ...(line ? [state.schema.text(line, marks)] : []),
+          ]),
+        ),
+      ),
     ),
     true,
   );
 };
 
+const linesOf = (text: string): string[][] =>
+  text
+    .split(/(?:\r\n?|\n)+/)
+    .filter((line, at) => at === 0 || line !== "")
+    .map((line) => [line]);
+
 /**
  * Markdown pasted as plain text, the only form some Copy buttons give, becomes the text it
  * describes. One Undo gives back what was on the clipboard. Any other plain text arrives with its
- * wrapped lines whole. Paste as plain text changes nothing.
+ * wrapped lines whole, and a signature or an address in one paragraph. Paste as plain text changes
+ * nothing.
  */
 export const MarkdownPaste = Extension.create({
   name: "markdownPaste",
@@ -109,7 +129,7 @@ export const MarkdownPaste = Extension.create({
               raw = text;
               return slice;
             }
-            return linesSlice(view.state, withoutWraps(text), context.marks());
+            return linesSlice(view.state, paragraphsOf(withoutWraps(text)), context.marks());
           },
           handlePaste(view, event, slice) {
             const text = raw;
@@ -121,7 +141,7 @@ export const MarkdownPaste = Extension.create({
             stopUndoCapturing(view.state);
             if (prepared) view.dispatch(prepared.transaction);
             const { from } = view.state.selection;
-            const pasted = view.state.tr.replaceSelection(linesSlice(view.state, text));
+            const pasted = view.state.tr.replaceSelection(linesSlice(view.state, linesOf(text)));
             view.dispatch(pasted.setMeta("paste", true).setMeta("uiEvent", "paste"));
             stopUndoCapturing(view.state);
             const { state } = view;

@@ -4,6 +4,7 @@
  * Uses an allowlist: any node kind, element attribute, or text mark not proven safe returns `true`.
  */
 import * as Y from "yjs";
+import { MAIL_QUOTE_ATTRIBUTE } from "../../shared/mailThread";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
@@ -90,6 +91,7 @@ const SAFE_ELEMENT_ATTRS = new Set<string>([
   "caption",
   "textAlign",
   "indent",
+  MAIL_QUOTE_ATTRIBUTE,
 ]);
 
 const SAFE_TEXT_MARKS = new Set<string>([

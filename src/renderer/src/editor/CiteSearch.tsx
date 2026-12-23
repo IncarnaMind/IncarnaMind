@@ -5,9 +5,10 @@ import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 
 import type * as Y from "yjs";
 import { CITATION_NODE, type FoundPassage, type TextRange } from "../../../core/api";
 import { citedSpeakers } from "../../../shared/citations";
+import { lastSentence } from "../../../shared/lastSentence";
 import { formatLocation } from "../../../shared/locations";
 import { hasSearchScope, mindSearchScope } from "../../../shared/searchScope";
-import { INLINE_NODE, lastSentence } from "../../../shared/sentences";
+import { INLINE_NODE } from "../../../shared/sentences";
 import { DocumentLineIcon } from "../components/icons";
 import { Marked } from "../components/Marked";
 import { core } from "../core";
