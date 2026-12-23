@@ -566,7 +566,7 @@ function markDirty(text: string, begin: XmlElement): Splice[] {
  * A result's text written again: all of it in its first text, in that run's formatting, its
  * spaces kept; the others emptied.
  */
-function rewritten(text: string, result: readonly XmlElement[], written: string): Splice[] {
+export function rewritten(text: string, result: readonly XmlElement[], written: string): Splice[] {
   if (result.length === 0 || result.some(selfClosing)) return [];
   return result.flatMap((element, at) => {
     const open = element.openEnd ?? startOf(element);

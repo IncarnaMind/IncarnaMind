@@ -99,7 +99,7 @@ export function setupMindActions(ctx: Stage8) {
   };
   const mindStyleAndText = (mindId: string, notes: NoteReader = storedNotes) => {
     const { folderId } = notes.mind(mindId);
-    const { chineseText, cited } = notes.read(mindId, (blocks) => {
+    const { written, cited } = notes.read(mindId, (blocks) => {
       const versions: CitedVersions = new Map();
       try {
         addCitedVersions(blocks, versions);
@@ -108,18 +108,24 @@ export function setupMindActions(ctx: Stage8) {
         console.error(`Mind ${mindId}: reading the Documents its Citations cite failed`, error);
       }
       return {
-        chineseText: mindTextLanguage(blocks) === "Chinese",
+        written: mindTextLanguage(blocks),
         cited: [...versions.keys()],
       };
     });
     const citesWorks = cited.some((id) => isPaperOrBook(liveDocument(id)?.reference ?? null));
-    const context = { language: settings.get().language, chineseText, citesWorks };
+    const { language } = settings.get();
+    const chineseText = written === "Chinese";
+    const context = { language, chineseText, citesWorks };
     const style: MindCitationStyle = notes.readSettings(mindId, (mindSettings) => ({
       style: citationStyleIn(mindSettings, context),
       chosen: chosenCitationStyle(mindSettings) !== null,
       folderDefault: folderId === null ? null : late.library.citationStyle(folderId),
     }));
-    return { style, textLanguage: chineseText ? ("zh-CN" as const) : ("en" as const) };
+    return {
+      style,
+      textLanguage: chineseText ? ("zh-CN" as const) : ("en" as const),
+      chineseFonts: chineseText || (written === null && language === "zh-CN"),
+    };
   };
   const mindCitationStyle = (mindId: string): MindCitationStyle => mindStyleAndText(mindId).style;
   /** Sends a Document or several to Recently deleted. */

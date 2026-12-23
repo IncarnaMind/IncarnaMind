@@ -39,7 +39,8 @@ import type {
   RecheckResult,
   TranscriptSpeakers,
 } from "../api";
-import { gateCitation, type WallGate, withheldDocumentLabel } from "../checkRecord/wallGate";
+import { gateCitation, type WallGate } from "../checkRecord/wallGate";
+import { withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import { looksLikeHeader } from "../documents/formats/grid";
 import type { Language } from "../language";
 
@@ -127,7 +128,6 @@ export function citationCard(
       ? recheck(attributes, state.documentId)
       : null;
   if (ownBlocked) {
-    const withheld = withheldDocumentLabel(gated.own.walledFolder ?? "", t);
     const heading =
       state.check === "found"
         ? t("aiStatement.citations.found")
@@ -148,10 +148,10 @@ export function citationCard(
     return {
       check: state.check,
       heading,
-      source: withheld,
+      source: withheldDocumentLabel(t),
       dated: state.check !== "checking" && state.check !== "cant-check",
       verdict: null,
-      spoken: withheld,
+      spoken: withheldDocumentLabel(t),
       quote: "",
       changedAfterCited: false,
       content: { kind: "missing", quote: "" },

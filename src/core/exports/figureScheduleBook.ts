@@ -21,13 +21,9 @@ import {
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { sentWords } from "../../shared/sentWords";
 import type { Citation, FigureSchedule, FigureScheduleModel, FigureScheduleRow } from "../api";
+import { gateFigureScheduleRow, type RecordFigureRow } from "../checkRecord/figureScheduleWall";
 import { personCheck } from "../checkRecord/labels";
-import {
-  gateFigureScheduleRow,
-  isWallBlocked,
-  type RecordFigureRow,
-  type WallGate,
-} from "../checkRecord/wallGate";
+import { isWallBlocked, type WallGate } from "../checkRecord/wallGate";
 import type { Language } from "../language";
 import { figureCell } from "./figureCells";
 import type { SheetBook, SheetCell, SheetRow } from "./sheets";

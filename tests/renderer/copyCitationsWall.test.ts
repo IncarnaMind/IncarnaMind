@@ -581,7 +581,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(html).toContain("$914,200");
     expect(html).toContain("$200,000");
     expect(html).toContain("$100,000");
-    expect(html).toContain("Kept inside Vault");
+    expect(html).toContain("Kept inside its Folder");
     // Zero walled source identity, sheet, quote, run id, walled figure metadata, or blocked table cell text survives.
     expect(html).not.toContain("Secret Ledger");
     expect(html).not.toContain(secretDoc.id);
@@ -675,7 +675,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       const selCopy = editor.view.serializeForClipboard(editor.state.selection.content());
       expect(selCopy.dom.innerHTML).not.toContain("Row 1");
       expect(selCopy.text).not.toContain("Row 1");
-      expect(selCopy.dom.innerHTML).toContain("Kept inside Vault");
+      expect(selCopy.dom.innerHTML).toContain("Kept inside its Folder");
       expect(selCopy.dom.innerHTML).not.toContain("run-secret");
       expect(selCopy.dom.innerHTML).not.toContain("analysisTable");
       expect(selCopy.dom.innerHTML).not.toContain("summary");
@@ -686,7 +686,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       );
       expect(tableSliceCopy.dom.innerHTML).not.toContain("Row 1");
       expect(tableSliceCopy.text).not.toContain("Row 1");
-      expect(tableSliceCopy.dom.innerHTML).toContain("Kept inside Vault");
+      expect(tableSliceCopy.dom.innerHTML).toContain("Kept inside its Folder");
     }
 
     // Missing Library state fails closed for ALL calculated figures (even open ones).
@@ -751,11 +751,11 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(html).not.toContain("Secret Ledger");
     expect(html).not.toContain("p. 1");
     expect(html).not.toContain(secretDoc.id);
-    expect(html).toContain("Kept inside Private Folder");
+    expect(html).toContain("Kept inside its Folder");
     expect(html).toContain("Open Report, p. 2");
     expect(text).not.toContain("Secret Ledger");
     expect(text).not.toContain("p. 1");
-    expect(text).toContain("Kept inside Private Folder");
+    expect(text).toContain("Kept inside its Folder");
     expect(text).toContain("Open Report, p. 2");
   });
 
@@ -897,7 +897,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const copied = editor.view.serializeForClipboard(fullSlice);
     const html = copied.dom.innerHTML;
     expect(html).not.toContain("Quarterly Debt Chart");
-    expect(html).toContain("Kept inside Vault");
+    expect(html).toContain("Kept inside its Folder");
     // Default deny: unknown custom node is dropped completely (never flattened to rendered text).
     expect(html).not.toContain("Visible Widget Summary");
     expect(html).not.toContain("data-data");
@@ -907,7 +907,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(html).not.toContain("SecretSheet");
     expect(html).not.toContain("Secret revenue was");
     expect(copied.text).not.toContain("Quarterly Debt Chart");
-    expect(copied.text).toContain("Kept inside Vault");
+    expect(copied.text).toContain("Kept inside its Folder");
     expect(copied.text).not.toContain("Visible Widget Summary");
     expect(copied.text).not.toContain("Secret Ledger");
     expect(copied.text).not.toContain("p. 1");
@@ -941,7 +941,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     }
     const dragHtml = dragged[NOTE_HTML_TYPE] ?? "";
     expect(dragHtml).not.toContain("Quarterly Debt Chart");
-    expect(dragHtml).toContain("Kept inside Vault");
+    expect(dragHtml).toContain("Kept inside its Folder");
     expect(dragHtml).not.toContain("Visible Widget Summary");
     expect(dragHtml).not.toContain("data-data");
     expect(dragHtml).not.toContain("data-payload");
@@ -1023,13 +1023,13 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(html).not.toContain(secretDoc.id);
     expect(html).toContain('data-title="Audit"');
     expect(html).not.toContain("Cell A");
-    expect(html).toContain('data-document-name="Kept inside Vault"');
+    expect(html).toContain('data-document-name="Kept inside its Folder"');
     expect(html).toContain("Open Report");
     expect(html).toContain(openDoc.id);
     expect(html).toContain("Cell B");
     expect(copied.text).not.toContain("Secret Ledger");
     expect(copied.text).not.toContain("Cell A");
-    expect(copied.text).toContain("Kept inside Vault");
+    expect(copied.text).toContain("Kept inside its Folder");
   });
 
   // protects=Copy formula (CalculatedFigureView / ChartValueFigure) and Answer copy (AnswerView) route through the single gated clipboard module so walled formulas, sheets, quotes, and source names never reach the clipboard (#4059, D3); fails_when=Copy formula writes a walled workbook/formula expression or Answer copy writes raw node.textContent.
@@ -1165,12 +1165,12 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const copiedHtml = writtenItems[0]?.["text/html"] ?? "";
     const copiedPlain = writtenItems[0]?.["text/plain"] ?? "";
     expect(copiedHtml).toContain("Answer claim");
-    expect(copiedHtml).toContain("Kept inside Vault");
+    expect(copiedHtml).toContain("Kept inside its Folder");
     expect(copiedHtml).not.toContain("Secret Ledger");
     expect(copiedHtml).not.toContain("$914,200");
     expect(copiedHtml).not.toContain("p. 1");
     expect(copiedPlain).toContain("Answer claim");
-    expect(copiedPlain).toContain("Kept inside Vault");
+    expect(copiedPlain).toContain("Kept inside its Folder");
     expect(copiedPlain).not.toContain("Secret Ledger");
     expect(copiedPlain).not.toContain("p. 1");
   });
@@ -1331,7 +1331,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const walledRow = rows[0];
     const openRow = rows[1];
     expect(walledRow?.getAttribute("data-document-id")).toBeNull();
-    expect(walledRow?.getAttribute("data-document-name")).toBe("Kept inside Vault");
+    expect(walledRow?.getAttribute("data-document-name")).toBe("Kept inside its Folder");
     const walledCells = [
       ...(walledRow?.querySelectorAll(`td[data-type="${COMPARISON_CELL_NODE}"]`) ?? []),
     ];
@@ -1422,7 +1422,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       editor.view.posAtCoords = origPosAtCoords;
     }
     const dragHtml = dragged[NOTE_HTML_TYPE] ?? "";
-    expect(dragHtml).toContain('data-document-name="Kept inside Vault"');
+    expect(dragHtml).toContain('data-document-name="Kept inside its Folder"');
     expect(dragHtml).not.toContain("does not disclose Q3 debt");
     expect(dragHtml).not.toContain("$914.2 million");
     expect(dragHtml).not.toContain("h-newer-secret-version");
@@ -2553,7 +2553,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(copied.dom.innerHTML).toContain("OpenWorkbookText");
     expect(copied.dom.innerHTML).toContain("$1,828,400");
     expect(copied.dom.innerHTML).toContain("$200,000");
-    expect(copied.dom.innerHTML).toContain("Kept inside Vault");
+    expect(copied.dom.innerHTML).toContain("Kept inside its Folder");
     expect(copied.dom.innerHTML).not.toContain("WalledWorkbookText");
     expect(copied.dom.innerHTML).not.toContain("MalformedFig");
     expect(copied.dom.innerHTML).not.toContain("data-unknown-mark");
@@ -2607,11 +2607,11 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const wbTextCopyBag = dispatchCopy();
     expect(wbTextCopyBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
     expect(wbTextCopyBag["text/plain"] ?? "").not.toContain(CANARY);
-    expect(wbTextCopyBag["text/plain"] ?? "").toContain("Kept inside Vault");
+    expect(wbTextCopyBag["text/plain"] ?? "").toContain("Kept inside its Folder");
     const wbTextDragBag = dispatchDrag();
     expect(wbTextDragBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
     expect(wbTextDragBag["text/plain"] ?? "").not.toContain(CANARY);
-    expect(wbTextDragBag["text/plain"] ?? "").toContain("Kept inside Vault");
+    expect(wbTextDragBag["text/plain"] ?? "").toContain("Kept inside its Folder");
 
     const dispatchPaste = (target: Editor, bag: Record<string, string>) => {
       const event = new ViewEvent("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
@@ -2646,8 +2646,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const pastedWbExport = exportEditorDoc(otherNote.state.doc);
     expect(pastedWbExport.markdown).not.toContain(CANARY);
     expect(pastedWbExport.html).not.toContain(CANARY);
-    expect(pastedWbExport.markdown).toContain("Kept inside Vault");
-    expect(pastedWbExport.html).toContain("Kept inside Vault");
+    expect(pastedWbExport.markdown).toContain("Kept inside its Folder");
+    expect(pastedWbExport.html).toContain("Kept inside its Folder");
 
     // 1c. Open ComparisonTable copied under a wall and pasted into another Note preserves
     // `title`/`instruction`/`questions`/`questionId` so edited open cells reach Markdown (#4059).
@@ -2731,7 +2731,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       expect(docSliceOnly.dom.innerHTML).not.toContain(CANARY);
       expect(docSliceOnly.text).not.toContain(CANARY);
       expect(docSliceOnly.dom.innerHTML).toContain("lead");
-      expect(docSliceOnly.dom.innerHTML).toContain("Kept inside Vault");
+      expect(docSliceOnly.dom.innerHTML).toContain("Kept inside its Folder");
 
       editor.commands.setTextSelection(crossIntoFoot);
       const selCrossInto = editor.view.serializeForClipboard(editor.state.selection.content());
@@ -2739,7 +2739,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       expect(selCrossInto.text).not.toContain(CANARY);
       expect(JSON.stringify(selCrossInto.slice.toJSON())).not.toContain(CANARY);
       expect(selCrossInto.text).toContain("lead");
-      expect(selCrossInto.text).toContain("Kept inside Vault");
+      expect(selCrossInto.text).toContain("Kept inside its Folder");
       const crossCopyBag = dispatchCopy();
       expect(crossCopyBag[NOTE_HTML_TYPE] ?? "").not.toContain(CANARY);
       expect(crossCopyBag["text/plain"] ?? "").not.toContain(CANARY);
@@ -3463,7 +3463,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     ]);
     walledFnEd.commands.setTextSelection({ from: 0, to: "Secret commentary ".length });
     const walledCut = fireClipboard(walledFnEd, "cut");
-    expect(walledCut["text/plain"]).toBe("[Kept inside Vault]");
+    expect(walledCut["text/plain"]).toBe("[Kept inside its Folder]");
     expect(walledCut[NOTE_HTML_TYPE]).not.toContain("Secret commentary");
     expect(walledCut[NOTE_HTML_TYPE]).not.toContain("Secret Ledger");
   });
@@ -3608,7 +3608,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
 
     expect(exported.markdown).toContain("| Document | Margin |");
     expect(exported.markdown).toContain("| Open Report | Edited open margin 18% |");
-    expect(exported.markdown).toContain("Kept inside Vault");
+    expect(exported.markdown).toContain("Kept inside its Folder");
     expect(exported.markdown).not.toContain("Secret Ledger");
     expect(exported.markdown).not.toContain("$914,200");
     expect(exported.markdown).not.toContain("Walled cell debt");

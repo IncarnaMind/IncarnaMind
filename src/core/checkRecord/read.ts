@@ -114,8 +114,8 @@ import {
   soleCandidates,
   visibleQuoteFallback,
   type WallGate,
-  withheldDocumentLabel,
 } from "./wallGate";
+import { withheldDocumentLabel } from "./withheldLabel";
 
 export type TextOrigin = "user" | "ai" | "other";
 
@@ -295,8 +295,8 @@ const passageKey = (citation: Partial<CitationAttributes>): string =>
     citation.quote ?? null,
   ]);
 
-const withheldDocument = (folder: string, t: RecordSources["t"]): RecordDocument => ({
-  name: withheldDocumentLabel(folder, t),
+const withheldDocument = (t: RecordSources["t"]): RecordDocument => ({
+  name: withheldDocumentLabel(t),
   file: null,
   deleted: false,
   size: null,
@@ -319,7 +319,6 @@ function resolvePassages(
   hasWalled: boolean;
   hasOutsideReach: boolean;
   hasGoneUnderWall: boolean;
-  walledFolders: Set<string>;
 } {
   if (staleForReach) {
     return {
@@ -330,12 +329,11 @@ function resolvePassages(
       hasWalled: false,
       hasOutsideReach: false,
       hasGoneUnderWall: false,
-      walledFolders: new Set(),
     };
   }
   const seen = new Set<string>();
   const kept: PassageCandidate[] = [];
-  const walledFolders = new Set<string>();
+  let hasWalled = false;
   let hasOutsideReach = false;
   let hasGoneUnderWall = false;
   let candidatesBlocked = false;
@@ -351,7 +349,7 @@ function resolvePassages(
       !outcome.hasIdentity
     ) {
       if (outcome.walledFolder !== null) {
-        walledFolders.add(outcome.walledFolder.trim());
+        hasWalled = true;
         candidatesBlocked = true;
       }
       if (outcome.outsideReach) {
@@ -368,15 +366,11 @@ function resolvePassages(
   }
   for (const ref of extraRefs) {
     const outcome = gate.checkId(ref.id, ref.contentHash);
-    if (outcome.walledFolder !== null) walledFolders.add(outcome.walledFolder.trim());
+    if (outcome.walledFolder !== null) hasWalled = true;
     if (outcome.outsideReach) hasOutsideReach = true;
     if (outcome.goneUnderWall) hasGoneUnderWall = true;
   }
-  const hasWalled = walledFolders.size > 0;
-  const withheldDocs =
-    sources.reach == null
-      ? [...walledFolders].map((folder) => withheldDocument(folder, sources.t))
-      : [];
+  const withheldDocs = sources.reach == null && hasWalled ? [withheldDocument(sources.t)] : [];
   const [first, ...rest] = kept;
   if (!first) {
     return {
@@ -387,7 +381,6 @@ function resolvePassages(
       hasWalled,
       hasOutsideReach,
       hasGoneUnderWall,
-      walledFolders,
     };
   }
   const toRecord = ({ citation, wholePassage }: PassageCandidate): RecordDocument => ({
@@ -402,7 +395,6 @@ function resolvePassages(
     hasWalled,
     hasOutsideReach,
     hasGoneUnderWall,
-    walledFolders,
   };
 }
 
@@ -664,23 +656,21 @@ export function readRecord(sources: RecordSources): {
         gate,
         staleForReach,
       );
-      const allWalled = staleForReach ? new Set<string>() : markWall.walledFolders;
       hasWalled = hasWalled || resolved.hasWalled;
       hasOutsideReach = hasOutsideReach || resolved.hasOutsideReach;
       hasGoneUnderWall = hasGoneUnderWall || resolved.hasGoneUnderWall;
       evidence = resolved.evidence;
       judgedOn = resolved.judgedOn;
       moreEvidence = [...resolved.moreEvidence];
-      if (sources.reach == null && !staleForReach && allWalled.size > 0) {
-        const extra = [...allWalled]
-          .filter((folder) => !resolved.walledFolders.has(folder))
-          .map((folder) => withheldDocument(folder, sources.t));
-        if (evidence === null && extra.length > 0) {
-          evidence = extra[0] ?? null;
-          moreEvidence.push(...extra.slice(1));
-        } else {
-          moreEvidence.push(...extra);
-        }
+      if (
+        sources.reach == null &&
+        !staleForReach &&
+        !resolved.hasWalled &&
+        markWall.walledFolders.size > 0
+      ) {
+        const extra = withheldDocument(sources.t);
+        if (evidence === null) evidence = extra;
+        else moreEvidence.push(extra);
       }
       says =
         staleForReach || hasWalled || hasOutsideReach || hasGoneUnderWall || unproven
@@ -874,7 +864,7 @@ export function readRecord(sources: RecordSources): {
         origin,
         evidence: citeWithheld
           ? citeWalled !== null && sources.reach == null
-            ? withheldDocument(citeWalled, sources.t)
+            ? withheldDocument(sources.t)
             : null
           : recordCiteDocumentOf(cite, sources),
         covered: citeWithheld ? null : (cite.covered ?? null),
@@ -1056,7 +1046,7 @@ function citationRecordFields(
     return {
       evidence:
         gated.own.walledFolder !== null && sources.reach == null
-          ? withheldDocument(gated.own.walledFolder, sources.t)
+          ? withheldDocument(sources.t)
           : null,
       says: null,
     };

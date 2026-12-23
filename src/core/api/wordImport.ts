@@ -1,4 +1,4 @@
-import type { SavedExport, SavedFile } from "./exports";
+import type { SavedExport, SavedFile, UnnamedSources } from "./exports";
 
 /** What saving a comparison table as an Excel workbook did (`CoreApi.saveComparisonExport`). */
 export type SavedComparisonExport =
@@ -9,6 +9,7 @@ export type SavedComparisonExport =
       unverifiedCitations: number;
       /** The columns the file leaves out, for the app to say so. */
       hiddenColumns: number;
+      unnamedSources?: UnnamedSources;
     }
   | Exclude<SavedExport, { status: "saved" }>;
 

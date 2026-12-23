@@ -13,6 +13,7 @@ import {
 } from "../../documents/formats/xml";
 import { PackagePartError } from "../packagePatch/package";
 import { applySplices, endOf, type Splice, startOf } from "../packagePatch/text";
+import { writeCells } from "./chartFormulas";
 import { type Deck, PRESENTATION_RELATIONSHIPS } from "./deck";
 import { shapeById } from "./shapes";
 import { formulaCells, Workbook } from "./workbook";
@@ -199,7 +200,6 @@ export async function setChartValues(
   if (!bytes) throw new PackagePartError(embedded, "is missing.");
   const part = await deck.pkg.part(chartPart);
   if (!part) throw new PackagePartError(chartPart, "is missing.");
-  const workbook = Workbook.open(bytes);
   const splices: Splice[] = [];
   const cells = new Map<string, Map<string, number>>();
   valueElements(part.root).forEach((element, index) => {
@@ -222,9 +222,8 @@ export async function setChartValues(
       cells.set(sheet, sheetCells);
     }
   });
-  for (const [sheet, written] of cells) await workbook.writeNumbers(sheet, written);
+  splices.push(...(await writeCells(deck, { chartPart, root: part.root, embedded }, bytes, cells)));
   deck.pkg.set(chartPart, applySplices(part.text, splices));
-  deck.pkg.set(embedded, await workbook.save());
 }
 
 /**
@@ -336,9 +335,8 @@ export async function setChartSeriesValues(
   }
 
   if (written.size > 0) {
-    const workbook = Workbook.open(bytes);
-    await workbook.writeNumbers(sheet, written);
-    deck.pkg.set(embedded, await workbook.save());
+    const where = { chartPart, root: part.root, embedded };
+    splices.push(...(await writeCells(deck, where, bytes, new Map([[sheet, written]]))));
   }
   if (splices.length > 0) deck.pkg.set(chartPart, applySplices(part.text, splices));
   return {

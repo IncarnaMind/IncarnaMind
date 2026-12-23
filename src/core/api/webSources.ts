@@ -5,6 +5,7 @@ import type {
   SavedExport,
   SavedFile,
   SentenceChecksExported,
+  UnnamedSources,
 } from "./exports";
 import type { ExternalService } from "./providers";
 import type { WordCellLook, WordParagraphLook, WordRunLook, WordTableLook } from "./wordImport";
@@ -71,6 +72,25 @@ export interface WordExportLoss {
   text: string;
 }
 
+/** Figures the User corrected in the text that the file still says elsewhere, and where that is. */
+export interface LeftFigures {
+  /** Each as it was written: "4.2 million". */
+  figures: string[];
+  places: (
+    | "header"
+    | "footer"
+    | "textBox"
+    | "control"
+    | "table"
+    | "chart"
+    | "diagram"
+    | "footnote"
+    | "endnote"
+    | "description"
+    | "title"
+  )[];
+}
+
 /** What exporting a Mind imported from a Word file does with the original (#105). */
 export interface WordExportReport {
   /** What couldn't be kept: the Saved line lists it. */
@@ -83,6 +103,8 @@ export interface WordExportReport {
   furnitureParts: string[];
   /** The User's edits since the import are in the file as tracked changes. */
   editsTracked?: true;
+  /** Absent for none. */
+  leftFigures?: LeftFigures;
 }
 
 /** A Mind exported as a file, for the host to save where the User chooses. */
@@ -114,6 +136,7 @@ export interface MindExport extends MindExportPreview {
    * share page, a source pack.
    */
   footnotes: number;
+  unnamedSources?: UnnamedSources;
   /** The comments from an earlier check it was exported without, that the Mind's Word file holds; absent for none. */
   earlierCheckComments?: number;
 }
@@ -144,6 +167,7 @@ export type SavedMindExport =
         | "markAiText"
         | "footnotes"
         | "earlierCheckComments"
+        | "unnamedSources"
       >)
   | Exclude<SavedExport, { status: "saved" }>;
 

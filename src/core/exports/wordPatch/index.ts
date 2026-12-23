@@ -66,6 +66,7 @@ import { figureWithheldText } from "../figures";
 import type { ExportLabels } from "../labels";
 import { noteChecks } from "../noteChecks";
 import { checkWellFormed, PackagePartError, PackageWriter } from "../packagePatch/package";
+import { updateProperties } from "../packagePatch/properties";
 import {
   appendInside,
   applySplices,
@@ -91,6 +92,7 @@ import { annotateKeptCitations, recordKeptCitationBookmarks } from "./citationRo
 import { styleWritten, type Written } from "./citations";
 import { DocumentPatch } from "./document";
 import { refreshFields } from "./fields";
+import { leftFiguresOf } from "./leftFigures";
 import {
   type Counterpart,
   changesWithin,
@@ -111,6 +113,7 @@ import {
   RELATIONSHIP_TYPES,
   reserveIds,
 } from "./parts";
+import { rewordedParagraphs, rewordRepeatedTitles } from "./repeatedTitles";
 import {
   commentLosses,
   furnitureParts,
@@ -546,6 +549,24 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     input.takeOut ?? new Set(),
   );
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
+  // With the User's edits tracked, the file still reads the old words until they are accepted.
+  const reworded =
+    text === base.text || input.review.trackAs !== null
+      ? null
+      : rewordedParagraphs(importedByPlace, current, (node) => sourceOf(node)?.n ?? null);
+  if (reworded) await rewordRepeatedTitles(writer, pkg.part, documentRelationships, reworded);
+  await updateProperties(writer, reworded);
+  // Tracked or not: accepting the changes leaves a header as it is.
+  const leftFigures =
+    text !== base.text &&
+    (await leftFiguresOf(
+      writer,
+      pkg.part,
+      documentRelationships,
+      importedByPlace,
+      current,
+      (node) => sourceOf(node)?.n ?? null,
+    ));
 
   const report: WordExportReport = {
     notKept: [
@@ -559,6 +580,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     ...(holdsUserEdits(review, text, [...notes.footnote, ...notes.endnote]) && {
       editsTracked: true as const,
     }),
+    ...(leftFigures && { leftFigures }),
   };
   const patched = await writer.write(deflateRawSync, checkWellFormed);
   const data = (await citationTracker?.readBack(patched)) ?? patched;
