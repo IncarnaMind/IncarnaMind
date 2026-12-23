@@ -23,7 +23,7 @@ export function tablePicture(
     context.strokeStyle = "#8a97a6";
     context.strokeRect(0.04 * WIDTH, top, 0.92 * WIDTH, 0.15 * HEIGHT);
     context.fillStyle = "#1d2733";
-    context.font = `${row === 0 ? "bold " : ""}36px "Helvetica Neue", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif`;
+    context.font = `${row === 0 ? "bold " : ""}36px "Helvetica Neue", "Hiragino Sans GB", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif`;
     for (const [column, text] of cells.entries()) {
       context.fillText(text, (column === 0 ? 0.06 : 0.66) * WIDTH, top + 0.077 * HEIGHT);
     }
