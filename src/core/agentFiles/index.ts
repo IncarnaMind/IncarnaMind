@@ -9,6 +9,7 @@ import { FILE_CHECK_PREFIX, isFileCheckTarget } from "../../shared/fileCheckTarg
 import type { HandedFile } from "../api";
 import { NotFoundError } from "../errors";
 import type { Database } from "../storage";
+import { createReplacedEdits, editReplacedBy } from "./replacedEdit";
 import {
   type FileRow,
   LIVE,
@@ -50,8 +51,11 @@ export function createAgentFiles(options: { db: Database; now(): string; newId()
       .all<FileRow>(`SELECT ${LIVE} AND f.document_id = ? ORDER BY f.created_at`, [documentId])
       .map(toFile);
 
+  const replacedEdits = createReplacedEdits({ db, now });
+
   return {
     get,
+    replacedEdits,
 
     list: (): StoredHandedFile[] =>
       db.all<FileRow>(`SELECT ${LIVE} ORDER BY f.updated_at DESC, f.rowid DESC`).map(toFile),
@@ -180,10 +184,13 @@ export function createAgentFiles(options: { db: Database; now(): string; newId()
       const id = newId();
       db.transaction(() => {
         const number = (requireFile(fileId).version ?? 0) + 1;
+        const replaced = editReplacedBy({ fromDisk: false, ...input }, versions(fileId));
+        // Editing goes on from the version shown, whose line about the edit before was in view.
+        if (input.agent === "" && !input.fromDisk) replacedEdits.seen(fileId);
         db.run(
           `INSERT INTO agent_file_versions (id, file_id, number, content_hash, size, file, agent,
-             from_disk, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             from_disk, replaced_edit, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             id,
             fileId,
@@ -193,6 +200,7 @@ export function createAgentFiles(options: { db: Database; now(): string; newId()
             input.file,
             input.agent,
             input.fromDisk ? 1n : 0n,
+            replaced === null ? null : BigInt(replaced),
             at,
             at,
           ],

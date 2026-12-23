@@ -24,8 +24,11 @@ export interface CheckMarks {
 export interface CheckItemsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content" | "used">;
   document(documentId: string): Document;
-  /** Reads a file an agent handed over again where the agent keeps it: a change is its next version (#5002). */
-  readAgain(documentId: string): Promise<unknown>;
+  /**
+   * Reads a file an agent handed over again where the agent keeps it: a change is its next version
+   * (#5002). Null for any other file; rejects once the core closes.
+   */
+  readAgain(documentId: string): Promise<unknown> | null;
   makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   /** Resolves once a new version of a checked file holds the results that still speak for it. */
   keepResults(documentId: string, contentHash: string): Promise<void>;

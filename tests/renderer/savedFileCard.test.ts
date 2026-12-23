@@ -522,7 +522,10 @@ describe("the card of a file the User's AI saved or handed over", () => {
       () => Promise.resolve(),
       () => Promise.resolve(),
       undefined,
-      { saveHandedFileCopy: copied, readHandedFile: async () => ({ onDisk: "now" }) },
+      {
+        saveHandedFileCopy: copied,
+        readHandedFile: async () => ({ onDisk: "now", replacedEdit: null }),
+      },
     );
     const { documentOf } = await import("../helpers/storeDocuments");
     const { useHandedOnDisk } = await import("../../src/renderer/src/handedOnDisk");

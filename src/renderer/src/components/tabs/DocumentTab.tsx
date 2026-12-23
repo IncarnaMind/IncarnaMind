@@ -19,6 +19,7 @@ import { CitedVersionView } from "../../viewer/CitedVersionView";
 import { DocumentView } from "../../viewer/DocumentView";
 import { useSettledTarget } from "../../viewer/openedForLine";
 import { type PlaceMemory, PlaceMemoryContext, type ViewPlace } from "../../viewer/place";
+import { ReplacedEditLine } from "../../viewer/ReplacedEditLine";
 import { SelectionMenu } from "../../viewer/SelectionMenu";
 import { type SelectionReader, SelectionReaderContext } from "../../viewer/selectedText";
 import { steadyVersion, useHandVersions, wroteByHand } from "../../viewer/slides/handVersions";
@@ -336,6 +337,9 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                 >
                   <DocumentToolbar key={documentId} showingCited={showingCited}>
                     <ActionProblemLine place="viewer" className="px-4 py-1.5" />
+                    {document && !viewingVersion && !showingCited && (
+                      <ReplacedEditLine document={document} tabId={tab.id} />
+                    )}
                     {!document ? (
                       <DocumentRemoved quote={target.quote} unlinked={unlinked} />
                     ) : viewingVersion ? (

@@ -121,7 +121,10 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
       .toBe("checked");
     const asked = calls.length;
     await writeFile(path, CHANGED);
-    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: hashBytes(CHANGED) });
+    expect(await core.readHandedFile(documentId)).toEqual({
+      onDisk: hashBytes(CHANGED),
+      replacedEdit: null,
+    });
     expect(await hashNow()).toBe(hashBytes(CHANGED));
     expect(await versions()).toEqual(["1 ai", "2 disk"]);
     await expect
@@ -169,7 +172,10 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
     const { core, path, documentId } = await handed({ adapters: { canvasFiles } });
     await core.readHandedFile(documentId);
     read.length = 0;
-    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: hashBytes(DECK) });
+    expect(await core.readHandedFile(documentId)).toEqual({
+      onDisk: hashBytes(DECK),
+      replacedEdit: null,
+    });
     expect(read).toEqual([]);
     await writeFile(path, CHANGED);
     await core.readHandedFile(documentId);
@@ -184,7 +190,7 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
     });
     await writeFile(path, CHANGED);
     online = true;
-    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null });
+    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null, replacedEdit: null });
     expect(await versions()).toEqual(["1 ai"]);
     online = false;
     await core.readHandedFile(documentId);
@@ -210,13 +216,13 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
       await unchanged();
     }
     await rm(path);
-    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null });
+    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null, replacedEdit: null });
     await unchanged();
     const elsewhere = join(await createSourceFolder(), "Other.pptx");
     await writeFile(elsewhere, CHANGED);
     if (process.platform !== "win32") {
       await symlink(elsewhere, path);
-      expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null });
+      expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null, replacedEdit: null });
       await unchanged();
       await rm(path);
     }
@@ -336,8 +342,86 @@ describe("a file an agent handed over, read again where it is (#5002)", () => {
     });
     await core.assignDocumentGroup(documentId, legal.id);
     await writeFile(path, CHANGED);
-    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null });
+    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null, replacedEdit: null });
     expect(await versions()).toEqual(["1 ai"]);
+  }, 60_000);
+});
+
+describe("the User's own slide edit, once another version stands over it (#5002)", () => {
+  const edited = async (set: Awaited<ReturnType<typeof handed>>, south: string) => {
+    const edit = await set.core.editDeck({
+      documentId: set.documentId,
+      sittingId: null,
+      shown: await set.hashNow(),
+      edits: [
+        {
+          kind: "text",
+          slide: 2,
+          shape: "3",
+          paragraphs: [
+            { source: 0, runs: [{ source: { paragraph: 0, run: 0 }, text: NORTH }] },
+            { source: 1, runs: [{ source: { paragraph: 1, run: 0 }, text: south }] },
+          ],
+        },
+      ],
+    });
+    if (edit.kind !== "saved") throw new Error(`Not saved: ${edit.why}`);
+    await expect.poll(set.hashNow).toBe(hashBytes(edit.bytes));
+    return edit;
+  };
+  const bytesOf = async ({ core, documentId }: Awaited<ReturnType<typeof handed>>, n: number) => {
+    await core.setOutputLocation(await createSourceFolder());
+    const saved = await core.saveHandedFileCopy({ documentId, version: { number: n } });
+    return hashBytes(await readFile(saved.path));
+  };
+  const replaced = async ({ core, documentId }: Awaited<ReturnType<typeof handed>>) =>
+    (await core.readHandedFile(documentId)).replacedEdit;
+
+  // protects=#5002: a slide the User corrected here never goes out of view without a word; fails_when=the file saved from Finder replaces their edit and the read says nothing, says it again once seen, or the edit's bytes are lost
+  test("a file changed on the disk says which version the edit is in, until it was seen", async () => {
+    const set = await handed();
+    const { core, path, documentId, hashNow, versions } = set;
+    const edit = await edited(set, "The south quay holds 19 boats.");
+    expect(await replaced(set)).toBeNull();
+    await writeFile(path, CHANGED);
+    expect(await core.readHandedFile(documentId)).toEqual({
+      onDisk: hashBytes(CHANGED),
+      replacedEdit: 2,
+    });
+    expect(await versions()).toEqual(["1 ai", "2 user", "3 disk"]);
+    expect(await hashNow()).toBe(hashBytes(CHANGED));
+    expect(await bytesOf(set, 2)).toBe(hashBytes(edit.bytes));
+    // Another version after it: the edit is where it was, and still not told of.
+    await writeFile(path, plainDeck([{ title: "Harbour review" }, { lines: [NORTH] }]));
+    expect(await replaced(set)).toBe(2);
+    await core.seenReplacedEdit(documentId);
+    expect(await replaced(set)).toBeNull();
+    // Nor is a version replaced that wasn't the User's.
+    await writeFile(path, CHANGED);
+    expect(await replaced(set)).toBeNull();
+    expect(await versions()).toHaveLength(5);
+  }, 60_000);
+
+  // protects=#5002: a new version handed over says it too; fails_when=the AI's next version takes the User's edit out of view in silence
+  test("a new version handed over says it too", async () => {
+    const set = await handed();
+    const edit = await edited(set, "The south quay holds 19 boats.");
+    await writeFile(set.path, CHANGED);
+    expect(await set.give()).toMatchObject({ version: 3 });
+    expect(await replaced(set)).toBe(2);
+    expect(await bytesOf(set, 2)).toBe(hashBytes(edit.bytes));
+  }, 60_000);
+
+  // protects=#5002: only an edit is told of; fails_when=the line names a version that holds what the AI made
+  test("an edit undone is no edit", async () => {
+    const set = await handed();
+    const edit = await edited(set, "The south quay holds 19 boats.");
+    const undone = await set.core.undoDeckEdit(edit.sittingId, edit.stepId);
+    expect(undone.kind).toBe("saved");
+    await expect.poll(set.hashNow).toBe(hashBytes(DECK));
+    await writeFile(set.path, CHANGED);
+    expect(await replaced(set)).toBeNull();
+    expect(await set.versions()).toEqual(["1 ai", "2 user", "3 disk"]);
   }, 60_000);
 });
 
@@ -366,7 +450,7 @@ describe("taking an agent's file out (#5002)", () => {
       adapters: { ownAi },
     });
     await writeFile(path, CHANGED);
-    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null });
+    expect(await core.readHandedFile(documentId)).toEqual({ onDisk: null, replacedEdit: null });
     await expect(core.showDocumentInFolder(documentId)).rejects.toThrow(GONE);
     await core.setOutputLocation(await createSourceFolder());
     const saved = await core.saveHandedFileCopy({ documentId, version: null });

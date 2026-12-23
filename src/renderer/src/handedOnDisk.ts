@@ -14,10 +14,14 @@ import { useNotices } from "./notices";
 import { savedFolderLabel } from "./outputFiles";
 import { useAppStore } from "./store";
 
-/** What each file held when it was last read, by its Document: null, it wasn't there. */
-export const useHandedOnDisk = create<{ byDocument: Readonly<Record<string, string | null>> }>(
-  () => ({ byDocument: {} }),
-);
+interface HandedOnDisk {
+  /** What each file held when it was last read, by its Document: null, it wasn't there. */
+  byDocument: Readonly<Record<string, string | null>>;
+  /** The User's own version that one from outside stands over, not yet seen; null for none. */
+  replacedEdit: Readonly<Record<string, number | null>>;
+}
+
+export const useHandedOnDisk = create<HandedOnDisk>(() => ({ byDocument: {}, replacedEdit: {} }));
 
 /** Whether a Document is a file an agent handed over: in a Linked folder it is the User's own file. */
 export const isHandedFile = (
@@ -45,27 +49,47 @@ export const openHandedLabelKey = (kind: Document["kind"]): MessageKey =>
 
 export async function readHandedAgain(documentId: string): Promise<void> {
   try {
-    const { onDisk } = await core.readHandedFile(documentId);
-    useHandedOnDisk.setState(({ byDocument }) =>
-      byDocument[documentId] === onDisk
-        ? {}
-        : { byDocument: { ...byDocument, [documentId]: onDisk } },
-    );
+    const read = await core.readHandedFile(documentId);
+    useHandedOnDisk.setState(({ byDocument, replacedEdit }) => ({
+      ...(byDocument[documentId] !== read.onDisk && {
+        byDocument: { ...byDocument, [documentId]: read.onDisk },
+      }),
+      ...((replacedEdit[documentId] ?? null) !== read.replacedEdit && {
+        replacedEdit: { ...replacedEdit, [documentId]: read.replacedEdit },
+      }),
+    }));
   } catch (error) {
     console.error("The agent's file couldn't be read again.", error);
   }
 }
 
-/** Reads an agent's file again as its item is opened, and each time the window comes to the front. */
+/** The User has seen that their edit was replaced: it isn't said again. */
+export async function seenReplacedEdit(documentId: string): Promise<void> {
+  useHandedOnDisk.setState(({ replacedEdit }) => ({
+    replacedEdit: { ...replacedEdit, [documentId]: null },
+  }));
+  try {
+    await core.seenReplacedEdit(documentId);
+  } catch (error) {
+    console.error("That a replaced edit was seen wasn't kept.", error);
+  }
+}
+
+/**
+ * Reads an agent's file again as its item is opened, each time the window comes to the front, and
+ * as another version is shown, which may stand over an edit of the User's.
+ */
 export function useHandedReadAgain(document: Document | undefined): void {
   const documentId = document && isHandedFile(document) ? document.id : null;
+  const version = document?.contentHash;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another version is what reads it again
   useEffect(() => {
     if (documentId === null) return;
     const read = () => void readHandedAgain(documentId);
     read();
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
-  }, [documentId]);
+  }, [documentId, version]);
 }
 
 /** What a menu open on a Document offers of an agent's file, read again as it opens. */

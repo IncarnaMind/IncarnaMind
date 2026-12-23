@@ -142,6 +142,8 @@ export const messages = {
   "viewer.removed.body": "这个文档已从 IncarnaMind 中删除，因此无法显示。",
   "viewer.removed.quote": "引文：",
   "viewer.removed.unlinked": "所在的关联文件夹已移除；引用中引述的原文仍保留。",
+  "viewer.replacedEdit": "这个文件在电脑上改过。你在这里做的修改在第 {n} 版中",
+  "viewer.replacedEdit.open": "打开第 {n} 版，其中有你的修改",
   "viewer.selection.addToNote": "添加到笔记",
   "viewer.selection.added": "已将引述添加到“{mind}”",
   "viewer.selection.addedNew": "已将引述添加到新的笔记",

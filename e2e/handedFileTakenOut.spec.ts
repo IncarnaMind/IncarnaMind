@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { buildPdf } from "../tests/helpers/pdf";
+import { plainDeck } from "../tests/helpers/pptx";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { documentInAll, openAll, openDocumentFromAll } from "./all";
 import {
@@ -19,6 +20,7 @@ import {
   pathsShown,
   pointAndClick,
   removeDataFolder,
+  setLanguage,
   setWindowSize,
   useOutputLocation,
 } from "./app";
@@ -164,3 +166,85 @@ test("an AI's Word file is opened, copied and corrected outside IncarnaMind", as
   await agent.close();
   await app.close();
 });
+
+const NORTH = "The north quay holds 42 boats.";
+const deck = (south: string) =>
+  plainDeck([{ lines: [NORTH, `The south quay holds ${south}.`] }, { title: "Harbour review" }]);
+
+/*
+ * A slide edited here goes out of view when the AI's file changes, saved in PowerPoint or handed
+ * over once more: one line says so, with the way to the edit.
+ */
+for (const { language, handedOver, line, version } of [
+  {
+    language: "en",
+    handedOver: false,
+    line: "This file changed on your computer. Your edits here are in Version 2 · Open · Dismiss",
+    version: "Version 2",
+  },
+  {
+    language: "zh-CN",
+    handedOver: true,
+    line: "这个文件在电脑上改过。你在这里做的修改在第 2 版中 · 打开 · 关闭",
+    version: "第 2 版",
+  },
+] as const) {
+  test(`a slide edited here, then replaced, says which version it is in (${language})`, async () => {
+    const [data, home, sources] = folders as [string, string, string];
+    const { app, window } = await launchApp(data, { home });
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    const agent = await connectCanvasAgent(window, "Claude Code", "claude-code");
+    await setLanguage(window, language);
+    const path = join(sources, "Harbour review.pptx");
+    await writeFile(path, deck("17 boats"));
+    await callTool(agent, "hand_over_file", { path });
+    await openDocumentFromAll(window, "Harbour review");
+    const viewer = window.getByTestId("viewer");
+    await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
+    const said = window.getByTestId("viewer-replaced-edit");
+    const chip = window.getByTestId("version-chip");
+
+    const edge = viewer
+      .getByTestId("viewer-slide-editor")
+      .first()
+      .locator('[data-shape-id="3"][data-edge="top"]');
+    const box = await edge.boundingBox();
+    if (!box) throw new Error("No box to move.");
+    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await window.mouse.move(from.x, from.y);
+    await window.mouse.down();
+    await window.mouse.move(from.x + 40, from.y + 60, { steps: 6 });
+    await window.mouse.up();
+    await expect(chip).toContainText(version);
+    await expect(said).toHaveCount(0);
+
+    await writeFile(path, deck("19 boats"));
+    if (handedOver) await callTool(agent, "hand_over_file", { path });
+    else await window.evaluate(() => globalThis.dispatchEvent(new Event("focus")));
+    await expect(said).toHaveText(line);
+    await expect(viewer.getByText("19 boats").first()).toBeVisible();
+    await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
+    await shot(window, `replaced-edit-${language}`);
+
+    if (handedOver) {
+      await window.getByTestId("viewer-replaced-edit-dismiss").click();
+    } else {
+      await window.getByTestId("viewer-replaced-edit-open").click();
+      await expect(viewer.getByText("17 boats").first()).toBeVisible();
+      await shot(window, `replaced-edit-opened-${language}`);
+    }
+    await expect(said).toHaveCount(0);
+    // Said once: coming back to the window, or to the file, doesn't say it again.
+    await window.evaluate(() => globalThis.dispatchEvent(new Event("focus")));
+    const left = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const file = (await core.listDocuments()).find((each) => each.handedBy !== null);
+      return file ? (await core.readHandedFile(file.id)).replacedEdit : "gone";
+    });
+    expect(left).toBeNull();
+    await expect(said).toHaveCount(0);
+    await agent.close();
+    await app.close();
+  });
+}

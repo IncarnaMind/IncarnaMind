@@ -199,7 +199,7 @@ describe("earlier check Notes and non-mark file check UI (#4170)", () => {
 
     for (const [kind, expected] of [
       ["pdf", null],
-      ["docx", null],
+      ["docx", "word"],
       ["web", null],
       ["pptx", "deck"],
       ["xlsx", "workbook"],

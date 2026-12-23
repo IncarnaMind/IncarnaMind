@@ -12,6 +12,7 @@ export function apiHandedFiles(
 ): Pick<
   Core,
   | "readHandedFile"
+  | "seenReplacedEdit"
   | "saveHandedFileCopy"
   | "openDocumentInApp"
   | "showDocumentInFolder"
@@ -24,6 +25,14 @@ export function apiHandedFiles(
     documents.get(documentId).linkedFolderId === null
       ? (handedFiles.holding(documentId).at(-1) ?? null)
       : null;
+
+  /** Null too while the Document holds that edit: a hand-over part way, or one it couldn't read. */
+  function replacedEditOf(documentId: string): number | null {
+    const file = handedAs(documentId);
+    const number = file && handedFiles.replacedEdits.of(file.id);
+    const edit = file && handedFiles.versions(file.id).find((each) => each.number === number);
+    return edit && edit.contentHash !== documents.get(documentId).contentHash ? edit.number : null;
+  }
 
   /** The file to open or show: an agent's where the agent keeps it, never IncarnaMind's copy of it. */
   async function pathOf(documentId: string): Promise<string> {
@@ -50,9 +59,15 @@ export function apiHandedFiles(
       }
       return agentAsk.ask(input);
     },
-    readHandedFile: async (documentId) => ({
-      onDisk: handedAs(documentId) ? await handedOnDisk.readAgain(documentId) : null,
-    }),
+    readHandedFile: async (documentId) => {
+      if (!handedAs(documentId)) return { onDisk: null, replacedEdit: null };
+      const onDisk = await handedOnDisk.readAgain(documentId);
+      return { onDisk, replacedEdit: replacedEditOf(documentId) };
+    },
+    seenReplacedEdit: async (documentId) => {
+      const file = handedAs(documentId);
+      if (file) handedFiles.replacedEdits.seen(file.id);
+    },
     saveHandedFileCopy: async ({ documentId, version: asked }) => {
       const file = handedAs(documentId);
       if (!file) throw new NotFoundError({ key: "error.handedFile.notFound" });

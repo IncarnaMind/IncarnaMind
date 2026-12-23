@@ -234,9 +234,15 @@ export interface AgentsCoreApi {
   /**
    * Reads a file an agent handed over again, where the agent keeps it (#5002): when it holds
    * something else now, that is its next version. `onDisk` is the hash of what is there, null when
-   * the file is gone, may not be read or isn't an agent's. Never rejects for the file.
+   * the file is gone, may not be read or isn't an agent's. `replacedEdit` is the number of the
+   * User's own version, edited here, that a version from outside stands over now, until
+   * `seenReplacedEdit`; null for none. Never rejects for the file.
    */
-  readHandedFile(documentId: string): Promise<{ onDisk: string | null }>;
+  readHandedFile(
+    documentId: string,
+  ): Promise<{ onDisk: string | null; replacedEdit: number | null }>;
+  /** The User has seen that their edit of a handed-over file was replaced: it isn't said again. */
+  seenReplacedEdit(documentId: string): Promise<void>;
   /**
    * Saves a version of a file an agent handed over as a file of the User's (#5002), byte for byte:
    * the one with this number or hash, or, given null, the one its Document holds once it is read
@@ -386,6 +392,7 @@ export const agentsCoreApiMethods: Record<keyof AgentsCoreApi, true> = {
   ownAiRunsHere: true,
   handedFileOf: true,
   readHandedFile: true,
+  seenReplacedEdit: true,
   saveHandedFileCopy: true,
   editDeck: true,
   undoDeckEdit: true,

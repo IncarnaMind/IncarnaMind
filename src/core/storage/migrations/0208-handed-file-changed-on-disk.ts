@@ -3,9 +3,10 @@ import type { Migration } from "./types";
 export const migration: Migration = {
   version: 208,
   description:
-    "Mark a handed-over file's version read again from its path, and keep an agent's file from being taken for one IncarnaMind wrote (#5002)",
+    "Mark a handed-over file's version read again from its path and the User's edit a version replaced, and keep an agent's file from being taken for one IncarnaMind wrote (#5002)",
   sql: `
     ALTER TABLE agent_file_versions ADD COLUMN from_disk INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE agent_file_versions ADD COLUMN replaced_edit INTEGER;
 
     -- "Save a copy" records an agent's file's bytes in own_files, so the copy is never evidence
     -- (migration 50). The agent's own Document holds the same bytes, and stays the agent's.

@@ -146,6 +146,8 @@ export const messages = {
   "viewer.removed.quote": "The quoted text:",
   "viewer.removed.unlinked":
     "Its Linked folder was unlinked; the text your Citation quotes is kept.",
+  "viewer.replacedEdit": "This file changed on your computer. Your edits here are in Version {n}",
+  "viewer.replacedEdit.open": "Open Version {n}, with your edits",
   "viewer.selection.addToNote": "Add to note",
   "viewer.selection.added": "Added a quote to “{mind}”",
   "viewer.selection.addedNew": "Added a quote to a new note",
