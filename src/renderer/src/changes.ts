@@ -4,7 +4,13 @@
  * a rename by the other name, a delete by `restore`. Each says what happened in the words of the undo
  * line, and what it was, for the Edit menu.
  */
-import type { ExpiredAudio, RestoreRef, RestoreResult } from "../../core/api";
+import type {
+  Document,
+  ExpiredAudio,
+  NewVersionMade,
+  RestoreRef,
+  RestoreResult,
+} from "../../core/api";
 import { useAllView } from "./allView";
 import { core } from "./core";
 import { languageNow } from "./i18n";
@@ -135,6 +141,34 @@ export function documentsAdded(
       await core.restore(taken);
       // Some may have been deleted before the Undo: it brought back only the others.
       added = new Set(taken.map((ref) => ref.id));
+    },
+  };
+}
+
+/**
+ * A checked file that took the file just added as its new version (#5011): undone by putting both
+ * files back, done again by taking it once more. Its line offers the check of what changed.
+ */
+export function newVersionMade(
+  before: string,
+  made: NewVersionMade,
+  { make, check }: { make: () => Promise<unknown>; check: (document: Document) => void },
+): Undoable {
+  const { document, addedId } = made;
+  return {
+    said: (t) =>
+      document.name === before
+        ? t("undo.newVersion", { name: before })
+        : t("undo.newVersion.renamed", { name: before, document: document.name }),
+    name: (t) => t("undo.newVersionOf", { name: before }),
+    also: {
+      label: (t) => t("checks.file.checkNew"),
+      testId: "check-new-version",
+      run: () => check(document),
+    },
+    undo: () => core.takeBackNewVersion({ documentId: document.id, addedId, before: made.before }),
+    redo: async () => {
+      await make();
     },
   };
 }

@@ -403,6 +403,7 @@ describe("Edit as a note", () => {
   test("real Word files keep every result", async () => {
     const { core, checked } = await checkedFilesCore(
       SOURCE,
+      // By the sentence, not its number: parts checked at once are numbered as they come.
       ({ length }) =>
         ["not found", "supported", "nothing to check", "contradicted"][length % 4] ?? "",
     );

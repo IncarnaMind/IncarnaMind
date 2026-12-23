@@ -15,6 +15,7 @@ import { apiLinkedFolders } from "./core/apiLinkedFolders";
 import { apiMeetings } from "./core/apiMeetings";
 import { apiMindStyle } from "./core/apiMindStyle";
 import { apiMinds } from "./core/apiMinds";
+import { apiNewVersions } from "./core/apiNewVersions";
 import { apiOwnAi } from "./core/apiOwnAi";
 import { apiProviders } from "./core/apiProviders";
 import { apiSettingsPrivacy } from "./core/apiSettingsPrivacy";
@@ -106,6 +107,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ...apiConversations(ctx),
     ...apiSettingsPrivacy(ctx),
     ...apiDocuments(ctx),
+    ...apiNewVersions(ctx),
     ...apiLinkedFolders(ctx),
     ...apiLibrary(ctx),
     ...apiCitations(ctx),
