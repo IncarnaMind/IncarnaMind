@@ -39,7 +39,8 @@ import { FileCheckList, type ListKind } from "./FileCheckList";
 import { FixedSinceLine } from "./FixedSinceLine";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { showClaim } from "./fileClaims";
-import { firstToLook, opensInPlace } from "./firstToLook";
+import { lookOrder, nextPlace, rememberLooked } from "./lookOrder";
+import { opensInPlace } from "./opensInPlace";
 import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
 import { useItemCardProblem } from "./useItemCardProblem";
 
@@ -251,15 +252,19 @@ export function ItemCheckButton({
     );
     return claim && counted.find((each) => each.checkId === claim.check.id);
   };
-  const first = file && !unreadable ? firstToLook(file, t, language) : null;
-  const openFirst = () => {
-    if (!file || !first) return;
-    if (!opensInPlace(listKind, file)) return shownAt(first.page, first.words);
+  const toLook = file && !unreadable ? lookOrder(file, t, language) : [];
+  const openNext = () => {
+    const next = file && nextPlace(file, toLook, tab);
+    if (!next) return;
+    if (!opensInPlace(listKind, file)) {
+      rememberLooked(tab, next);
+      return shownAt(next.page, next.words);
+    }
     setOpen(false);
-    showClaim(tab, first.checkId);
+    showClaim(tab, next.checkId);
   };
   const goToNext = (row: CheckRow, places: readonly number[]) => {
-    if (row === "look") return openFirst();
+    if (row === "look") return openNext();
     const last = lastShown.current?.row === row ? lastShown.current.place : -1;
     const marked = places.filter((place) => markAt(place) !== undefined);
     const next = marked.find((place) => place > last) ?? marked[0];
@@ -299,7 +304,7 @@ export function ItemCheckButton({
             onRow={goToNext}
             canGo={(places, row) =>
               row === "look"
-                ? first !== null
+                ? toLook.length > 0
                 : (listKind === null || listKind === "word") &&
                   places.some((place) => markAt(place) !== undefined)
             }

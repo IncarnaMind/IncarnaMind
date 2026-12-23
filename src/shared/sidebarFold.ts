@@ -264,6 +264,7 @@ export function predictViewerBesideNote(
     }
 
     case "keep":
+    case "looked":
     case "pin": {
       return findTab(groups, change.tabId) ? result() : null;
     }

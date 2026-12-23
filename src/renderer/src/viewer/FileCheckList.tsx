@@ -4,6 +4,7 @@
  * rest are listed too, but for a Word file, whose text has them beside it. A workbook's formulas worked out again follow (#3278).
  */
 
+import { Fragment } from "react";
 import { type FormulaResult, formulaResults } from "../../../shared/formulaResults";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { sheetNameOfHeader } from "../../../shared/workbookTable";
@@ -13,7 +14,8 @@ import { useCardPlace } from "../editor/checkPlace";
 import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
 import { showClaim } from "./fileClaims";
-import { opensInPlace } from "./firstToLook";
+import { lookOrder, rememberLooked } from "./lookOrder";
+import { opensInPlace } from "./opensInPlace";
 
 export const MARK_ICON = {
   supported: "supported",
@@ -52,10 +54,15 @@ export function FileCheckList({
   onShown(): void;
 }) {
   const t = useT();
+  const language = useLanguage();
   const { verification } = file;
   const tab = useCardPlace(file.checkDoc.targetId);
   const press = (row: { checkId: string; page: number | null }, words: string) => {
-    if (!opensInPlace(kind, file)) return goTo(row.page, words);
+    if (!opensInPlace(kind, file)) {
+      const place = lookOrder(file, t, language).find((each) => each.checkId === row.checkId);
+      if (place) rememberLooked(tab, place);
+      return goTo(row.page, words);
+    }
     onShown();
     showClaim(tab, row.checkId);
   };
@@ -76,29 +83,37 @@ export function FileCheckList({
     const header = held?.split("\n", 1)[0] ?? "";
     return sheetNameOfHeader(header) ?? (verification?.workbook?.sheet || null);
   };
+  const underHeadings = kind === "word" || kind === "canvas" || kind === "file";
   return (
-    <>
+    <div className="file-check-places thin-scrollbar">
       {shown.length > 0 && (
         <div className="check-rows" data-testid="file-check-list">
-          {shown.map((mark) => {
+          {shown.map((mark, at) => {
             const place = where(mark);
+            const heading = underHeadings && mark.under !== shown[at - 1]?.under && mark.under;
             return (
-              <button
-                key={mark.checkId}
-                type="button"
-                data-testid="file-check-item"
-                data-state={mark.state}
-                className="check-row"
-                onClick={() => press(mark, mark.text)}
-              >
-                <span className="check-row-mark">
-                  <ClaimMarkIcon state={MARK_ICON[mark.state]} className="mind-health-icon" />
-                </span>
-                <span className="check-row-text">
-                  {place && <span className="file-check-place">{place}</span>}
-                  {mark.row ?? mark.text}
-                </span>
-              </button>
+              <Fragment key={mark.checkId}>
+                {heading && (
+                  <p data-testid="file-check-heading" className="file-check-heading">
+                    {heading}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  data-testid="file-check-item"
+                  data-state={mark.state}
+                  className="check-row"
+                  onClick={() => press(mark, mark.text)}
+                >
+                  <span className="check-row-mark">
+                    <ClaimMarkIcon state={MARK_ICON[mark.state]} className="mind-health-icon" />
+                  </span>
+                  <span className="check-row-text">
+                    {place && <span className="file-check-place">{place}</span>}
+                    <span className="file-check-words">{mark.shown ?? mark.row ?? mark.text}</span>
+                  </span>
+                </button>
+              </Fragment>
             );
           })}
         </div>
@@ -110,7 +125,7 @@ export function FileCheckList({
           onPress={(result) => press(result, result.quote)}
         />
       )}
-    </>
+    </div>
   );
 }
 

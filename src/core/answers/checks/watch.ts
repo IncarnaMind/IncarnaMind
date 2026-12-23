@@ -289,7 +289,7 @@ export function createContradictionWatch(options: WatchOptions) {
           context: sentence.context,
           scope,
           ...checkedFigures(sentence),
-          ...(sentence.projection && { said: sentence.projection.text }),
+          ...(sentence.projection && { said: sentence.projection.said }),
           framing: read.framings.get(sentence),
         },
       ];

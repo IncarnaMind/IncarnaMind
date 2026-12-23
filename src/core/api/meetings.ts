@@ -78,6 +78,15 @@ export interface DocumentPlace {
   };
 }
 
+/** Where the User has got to in what a file's check asks them to look at (#5037), in its card's order. */
+export interface LookedPlace {
+  checkId: string;
+  /** Its part of the list: the contradicted come before the rest, and a workbook's formulas last. */
+  rank: number;
+  /** Which of the file's results it was, to go on from there once it is settled or gone. */
+  at: number;
+}
+
 export interface LayoutTab {
   id: string;
   item: TabItem;
@@ -92,6 +101,8 @@ export interface LayoutTab {
   place: DocumentPlace | null;
   /** How many times it was opened with a place: each time, the viewer goes there again. */
   opened: number;
+  /** The place of its file's check last gone to, kept with the tab. */
+  looked?: LookedPlace;
 }
 
 export interface LayoutGroup {
@@ -165,6 +176,8 @@ export type LayoutChange =
   /** A preview becomes a normal tab. */
   | { type: "keep"; tabId: string }
   | { type: "pin"; tabId: string; pinned: boolean }
+  /** A place of the check of a tab's file was gone to. */
+  | { type: "looked"; tabId: string; looked: LookedPlace }
   | { type: "focus"; groupId: string }
   /** The groups' widths, left to right, in any unit: they are made shares of 1. */
   | { type: "resize"; widths: number[] }

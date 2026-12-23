@@ -44,6 +44,7 @@ import {
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { sentenceFigureContext, writeSentenceCheck } from "./editor/figurePlaces";
 import { checkedRowWords } from "./editor/rowResults";
+import { saidOf } from "./editor/saidWords";
 import { canRewrite, holdsWordValue } from "./editor/wordValues";
 import { requestEdit } from "./editWithAi";
 import { translateNow } from "./i18n";
@@ -265,7 +266,7 @@ export function fixQuoteOf(editor: Editor, claim: ShownClaim): string | null {
  */
 export function askedSentenceOf(editor: Editor, claim: ShownClaim): AskedSentence | null {
   const verdict = askVerdictOf(editor, claim);
-  const sentence = comparableSentence(checkedRowWords(editor, claim) ?? claim.sentence.text);
+  const sentence = comparableSentence(checkedRowWords(editor, claim) ?? saidOf(claim));
   const quote = verdict === "not-found" ? null : fixQuoteOf(editor, claim);
   if (!verdict || !sentence) return null;
   return { sentence, verdict, checkId: claim.check.id, ...(quote && { quote }) };

@@ -564,6 +564,7 @@ export function readRecord(sources: RecordSources): {
     from,
     to,
     sentence,
+    said,
     cited,
     citations,
     place,
@@ -616,7 +617,8 @@ export function readRecord(sources: RecordSources): {
       staleForReach || staleResult
         ? undefined
         : (headUnsupportedWord(shown, check, cited.length) ?? undefined);
-    const partRows = staleForReach || staleResult ? null : sentencePartRows(check);
+    const asSaid = check.text === sentence ? { ...check, text: said } : check;
+    const partRows = staleForReach || staleResult ? null : sentencePartRows(asSaid);
     const fixedNoReading = shown.state === "not-checked" && NO_READING_REASONS.has(shown.reason);
     const markWall = evaluateSentenceMarkWall(fragment.doc, check, gate, fixedNoReading);
     const { solePart, unproven, checkLevelExtraRefs, markExtraRefs } = markWall;
@@ -686,7 +688,7 @@ export function readRecord(sources: RecordSources): {
         buildPartItem(
           part,
           label,
-          check,
+          asSaid,
           sources,
           gate,
           staleForReach,
@@ -795,7 +797,7 @@ export function readRecord(sources: RecordSources): {
     const change = row === "look" && !isWithheld ? readClaimChange(check.change) : null;
     sentences.push({
       kind: "sentence",
-      text: recordSentence(sentence),
+      text: recordSentence(said),
       result,
       ...(verdictWord && { verdictWord }),
       ...(kept && { kept: true as const }),
@@ -843,7 +845,7 @@ export function readRecord(sources: RecordSources): {
       } = gateRecordCite(cite, gate, documents);
       recordCites.push({
         kind: "record-cite",
-        sentence: recordSentence(sentence),
+        sentence: recordSentence(said),
         raw: cite.raw,
         from: cite.from ?? null,
         to: cite.to ?? null,

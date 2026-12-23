@@ -117,7 +117,7 @@ import {
   forgetAsked,
   referenceQuestionsOf,
 } from "./referenceQuestions";
-import { rowCovered, rowKeyOf } from "./rowResults";
+import { rowCovered, rowKeyOf, rowKeysSaying } from "./rowResults";
 import { contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
@@ -2453,8 +2453,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 }
               } else {
                 addSkip(item.sentence.key);
-                const row = verification && rowKeyOf(item.sentence.element);
-                if (row) addSkip(row);
+                if (verification)
+                  for (const row of rowKeysSaying(lines, item.sentence.key)) addSkip(row);
               }
               unmarkSentence(
                 item.sentence.element,

@@ -2,17 +2,18 @@
  * Going to a check's result on a sheet or a slide (#4972): its row in the check card, and Next on
  * the sentence's card, ask the tab's viewer to bring the place into view and open the card there.
  */
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { create } from "zustand";
-import type { Document } from "../../../core/api";
-import { setClaimFocus, setOpenClaim } from "../checks";
+import type { Document, LookedPlace } from "../../../core/api";
+import { setClaimFocus, setOpenClaim, useChecks } from "../checks";
 import { commands } from "../commands/registry";
 import type { FileCard } from "../editor/fileCardContext";
-import type { FileCheckMark } from "../fileCheck";
-import { useT } from "../i18n";
+import type { FileCheckMark, FileCheckView } from "../fileCheck";
+import { useLanguage, useT } from "../i18n";
 import { useAppStore } from "../store";
 import { useWalls } from "../turnWall";
 import { keptInsideName } from "../walls";
+import { lookOrder, rememberLooked } from "./lookOrder";
 import { useCanOpenExternally } from "./openExternally";
 import { checkedLine } from "./openedForLine";
 import { useVersionContentHash } from "./useDocumentFile";
@@ -22,7 +23,7 @@ interface AskedPlace {
   checkId: string;
 }
 
-/** What Next goes round: a result, and whether it needs a look. */
+/** A result as its viewer has it, in the file's own order. */
 type Result = Pick<FileCheckMark, "checkId" | "state"> &
   Partial<Pick<FileCheckMark, "text" | "row">>;
 
@@ -47,19 +48,47 @@ export const placeShown = (tab: string) =>
 export const needsLook = (mark: Result): boolean =>
   mark.state === "look" || mark.state === "contradicted";
 
-/** The others that need a look, in the file's order from the one after `checkId`, round to the first. */
-const othersToLook = (marks: readonly Result[], checkId: string): Result[] => {
-  const at = marks.findIndex((mark) => mark.checkId === checkId);
-  return [...marks.slice(at + 1), ...marks.slice(0, Math.max(at, 0))].filter(needsLook);
-};
+/** `places` from the one after `at`, round to the one before it. */
+const roundFrom = <Place>(places: readonly Place[], at: number): Place[] => [
+  ...places.slice(at + 1),
+  ...places.slice(0, Math.max(at, 0)),
+];
 
-export const nextToLook = (marks: readonly Result[], checkId: string): Result | undefined =>
-  othersToLook(marks, checkId)[0];
+/**
+ * The places Previous and Next go to from a result's card, in the order the check card lists them;
+ * from one that needs no look, the nearest before and after it in the file. `shown`: those the
+ * viewer can bring into view.
+ */
+export function placesBeside(
+  order: readonly LookedPlace[],
+  shown: readonly Result[],
+  checkId: string,
+): { next: string; previous: string; at: { place: number; count: number } | null } | null {
+  const reached = new Set(shown.map((each) => each.checkId));
+  const place = order.findIndex((each) => each.checkId === checkId);
+  const others =
+    place >= 0
+      ? roundFrom(order, place).filter((each) => reached.has(each.checkId))
+      : roundFrom(
+          shown,
+          shown.findIndex((each) => each.checkId === checkId),
+        ).filter(needsLook);
+  const [next, previous] = [others[0], others.at(-1)];
+  return next && previous
+    ? {
+        next: next.checkId,
+        previous: previous.checkId,
+        at: place >= 0 ? { place: place + 1, count: order.length } : null,
+      }
+    : null;
+}
 
 /** What the sentence cards of a file's viewer offer. */
 export function useFileCard(
   document: Document,
   tab: string,
+  file: FileCheckView | null,
+  /** The results its viewer can show. */
   marks: readonly Result[],
   placeOf: (checkId: string) => string | null,
 ): FileCard {
@@ -67,20 +96,26 @@ export function useFileCard(
   const oldVersion = useVersionContentHash() !== null;
   const walls = useWalls();
   const opens = useCanOpenExternally(document);
+  const language = useLanguage();
+  const order = useMemo(() => (file ? lookOrder(file, t, language) : []), [file, t, language]);
+  const opened = useChecks((state) => state.openClaim[tab] ?? null);
+  useEffect(() => {
+    const place = order.find((each) => each.checkId === opened);
+    if (place) rememberLooked(tab, place);
+  }, [order, opened, tab]);
   return useMemo(
     () => ({
       placeOf,
       keptInside: (documentId) => keptInsideName(walls, documentId, null),
       beside(checkId) {
-        const others = othersToLook(marks, checkId);
-        const next = others[0];
-        const previous = others.at(-1);
-        return next && previous
-          ? {
-              next: () => showClaim(tab, next.checkId),
-              previous: () => showClaim(tab, previous.checkId),
-            }
-          : null;
+        const places = placesBeside(order, marks, checkId);
+        return (
+          places && {
+            next: () => showClaim(tab, places.next),
+            previous: () => showClaim(tab, places.previous),
+            at: places.at,
+          }
+        );
       },
       lineOf(checkId) {
         const mark = marks.find((each) => each.checkId === checkId);
@@ -106,6 +141,6 @@ export function useFileCard(
             }
           : null,
     }),
-    [document, tab, marks, placeOf, walls, oldVersion, opens, t],
+    [document, tab, order, marks, placeOf, walls, oldVersion, opens, t],
   );
 }

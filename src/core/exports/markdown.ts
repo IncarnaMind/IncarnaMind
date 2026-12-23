@@ -26,6 +26,7 @@ import {
   tableLayout,
 } from "../mindText";
 import { tabHeading } from "../noteTabs";
+import { readRaised } from "../raisedDigits";
 import { changedContent, changeEnding, changeSpans } from "../shownChanges";
 import { markRun } from "./citations";
 import type { ExportLabels } from "./labels";
@@ -550,7 +551,7 @@ class MarkdownWriter {
       }
       out += item.marks.code
         ? codeSpan(text, context.table)
-        : escapeMarkdownText(text, context.table);
+        : escapeMarkdownText(readRaised(text, item.marks.vertical), context.table);
     }
     closeFrom(0);
     return out;
