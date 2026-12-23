@@ -5,7 +5,7 @@
 import { basename, dirname, join } from "node:path";
 import type { Database } from "../storage";
 import { pathKey } from "./batchFound";
-import { iCloudStubTarget, isLegacyCopy, kindOf, relativePath } from "./files";
+import { iCloudStubTarget, isLegacyCopy, isPathHere, kindOf, relativePath } from "./files";
 import { insideRange } from "./libraryHelpers";
 import { createSoonLooks } from "./soonLooks";
 import type { FolderFailureKind, FolderWatcher, WatchFolder } from "./watcher";
@@ -111,7 +111,7 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
       `SELECT path FROM documents
        WHERE deleted_at IS NULL AND linked_folder_id IS NULL AND file_status <> 'unavailable'`,
     )) {
-      if (!isLegacyCopy(opts.dataDir, path) && !opts.ownerOf(path, linked)) {
+      if (isPathHere(path) && !isLegacyCopy(opts.dataDir, path) && !opts.ownerOf(path, linked)) {
         wanted.add(dirname(path));
       }
     }

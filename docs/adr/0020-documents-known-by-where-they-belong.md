@@ -52,8 +52,10 @@ Files stay where the User keeps them, and IncarnaMind still only reads them (ADR
 
 - **Migration 58** adds `source_kind` and `relative_path` to `documents`, fills them in for every Document of a Linked folder from its path (on macOS, Linux and Windows), adds `documents_by_place`, and the `workspace` table. The core marks the files in the data folder at its next start, since only it knows where the data folder is. No file is read and no Document is processed again, and Citations stay found.
 - **A Document the User removed from a Linked folder** stays out by its relative path, so it stays out wherever the folder is located.
+- **A folder that is wholly empty counts as out of reach** when Documents were in it, since an unmounted drive or an unsynced cloud folder looks the same (#5078). Its Documents become missing only when the User says it is really empty, or once a file is in it again.
+- **A Linked folder out of reach that is added again** from its new place is offered as the one it was, when most of its files are there. **A file added on its own** whose old path is gone is the same Document when its content is the same; a file with that name and other content is another Document. Paths written on another system are never read or watched.
 - **The core's interface** gains `locateLinkedFolder`. `Document.path` and `LinkedFolder.path` are where things are on this computer.
-- **Not built here:** sync itself; locating a file added on its own that is unavailable on another computer (Locate file… in the viewer finds a missing one, as before); Linked folders made inside the data folder, such as the example Documents', which have to be located like any other once the data folder moves.
+- **Not built here:** sync itself; Linked folders made inside the data folder, such as the example Documents', which have to be located like any other once the data folder moves.
 
 ## Considered options
 
