@@ -41,8 +41,9 @@ import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { pendingProposals, proposalRequestOf } from "../../shared/proposals";
 import type { ScopeKind } from "../../shared/searchScope";
+import { sentWords } from "../../shared/sentWords";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
-import { type SourceDocument, sourcesOf } from "../../shared/sources";
+import { type SourceContext, type SourceDocument, sourcesOf } from "../../shared/sources";
 import type { UnitText } from "../../shared/units";
 import { unreadInWord } from "../../shared/unreadWords";
 import { verificationOf } from "../../shared/verification";
@@ -186,6 +187,8 @@ export interface ExportsDependencies {
   pictures?: Pictures;
   /** The package a Mind was imported from (#104); throws if it is gone. */
   wordPackage(mindId: string): Promise<Uint8Array>;
+  /** The name the User gave themselves (`UserSettings.authorName`), which stands for "Me". */
+  userName?(): string | null;
   /** The name the User's edits go under as tracked changes in a Word file (`Settings.author`). */
   author(): string;
   /** The walled Folder that keeps a Document inside it, seen from this Note; null when it may read it. */
@@ -620,11 +623,17 @@ export function createExports(deps: ExportsDependencies) {
     };
   };
 
+  const sourcesIn = ({ language, documents }: Prepared): SourceContext => ({
+    language,
+    documents,
+    sentBy: { userName: deps.userName?.() ?? null },
+  });
+
   const shareBlocks = (prepared: Prepared) => {
-    const { bibliography, blocks, language, documents } = prepared;
+    const { bibliography, blocks, language } = prepared;
     return withFigureNotes(
       bibliography
-        ? addSources(blocks, { language, documents }, translate(language, "bibliography.title"))
+        ? addSources(blocks, sourcesIn(prepared), translate(language, "bibliography.title"))
         : blocks,
       figureWritingOf(prepared),
     );
@@ -639,7 +648,7 @@ export function createExports(deps: ExportsDependencies) {
 
   const shareCards = async (prepared: Prepared, blocks: readonly Block[]) => {
     const { language, documents, mindId } = prepared;
-    const t: Translate = (key, params) => translate(language, key, params);
+    const t = sentWords(language, deps.userName?.() ?? null);
     const kept = deps.keptCitationTexts();
     const recheck = (attributes: Partial<CitationAttributes>, documentId: string) =>
       deps.recheckCitation(
@@ -847,7 +856,7 @@ export function createExports(deps: ExportsDependencies) {
 
   /** The Blocks a file or a printed page shows: a citation style's, with its Bibliography and notes. */
   const styledBlocks = async (prepared: Prepared, thin: ThinEntries) => {
-    const { language, style, documents } = prepared;
+    const { language, style } = prepared;
     const figures = figureWritingOf(prepared);
     const { labels } = figures;
     const blocks =
@@ -857,14 +866,14 @@ export function createExports(deps: ExportsDependencies) {
             prepared.listed
               ? listCitations(
                   prepared.blocks,
-                  { language, documents },
+                  sourcesIn(prepared),
                   translate(language, "bibliography.title"),
                   labels.unverified,
                 )
               : prepared.bibliography
                 ? addSources(
                     prepared.blocks,
-                    { language, documents },
+                    sourcesIn(prepared),
                     translate(language, "bibliography.title"),
                   )
                 : prepared.blocks,
@@ -1088,7 +1097,7 @@ export function createExports(deps: ExportsDependencies) {
     forAgent: boolean,
   ): Promise<MindExport> {
     if (word.importing) throw new TranslatableError({ key: "error.export.wordImporting" });
-    const { language, style, documents } = prepared;
+    const { language, style } = prepared;
     // A copy of the Mind as it is now: typing while the file is written doesn't change it.
     const state = deps.read(prepared.mindId, (blocks) =>
       blocks.doc ? Y.encodeStateAsUpdate(blocks.doc) : null,
@@ -1107,7 +1116,7 @@ export function createExports(deps: ExportsDependencies) {
           bibliography: prepared.bibliography,
           listed: prepared.listed,
           bibliographyHeading: translate(language, "bibliography.title"),
-          sources: { language, documents },
+          sources: sourcesIn(prepared),
           formatCitations: thin.format,
           figures: figureWritingOf(prepared),
           withPictures: (blocks) => withPictures(blocks, language, deps),
@@ -1296,10 +1305,10 @@ export function footnoteOf(
   documents: readonly LiveDocument[],
   kept: readonly KeptCitationText[],
   language: Language,
-  { readableQuote }: Pick<ExportsDependencies, "readableQuote">,
+  { readableQuote, userName }: Pick<ExportsDependencies, "readableQuote" | "userName">,
   gate?: WallGate,
 ): Footnote {
-  const t: Translate = (key, params) => translate(language, key, params);
+  const t = sentWords(language, userName?.() ?? null);
   const ofLibrary = citationLocation(attributes);
   // The Library's facts are no Document's: the note names where they came from (#2525).
   if (ofLibrary?.kind === "library") {

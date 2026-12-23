@@ -118,6 +118,7 @@ import {
   referenceQuestionsOf,
 } from "./referenceQuestions";
 import { rowCovered, rowKeyOf } from "./rowResults";
+import { capMap, type TranscriptSearched } from "./searchedTranscripts";
 import { contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
@@ -181,7 +182,7 @@ export type Worked =
 export type { CantCheckCites };
 
 /** One result of a report, with what its `rows` says each row without figures applies to (#3986). */
-export interface JudgedSentence extends WorkbookRowsApplying {
+export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched {
   /** The sentence's number in the task. */
   n: number;
   verdict: JudgedVerdict;
@@ -1222,13 +1223,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     );
   const unkeptByRun = new Map<string, { mindId: string; ids: Set<string> }>();
   const openingTies = createOpeningTies();
-  const capMap = <V>(map: Map<string, V>) => {
-    while (map.size > TASKS_KEPT) {
-      const oldest = map.keys().next().value;
-      if (oldest === undefined) break;
-      map.delete(oldest);
-    }
-  };
   const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
     task: string,
@@ -2214,7 +2208,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             if (!unkeptRun) {
               unkeptRun = { mindId, ids: new Set() };
               unkeptByRun.set(effectiveRunKey, unkeptRun);
-              capMap(unkeptByRun);
+              capMap(unkeptByRun, TASKS_KEPT);
             }
             unkeptRun.ids.add(id);
             evidenceUnkept.push({ n, cite, reason, ended: true });
@@ -2366,13 +2360,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 if (!runPrevInvalid) {
                   runPrevInvalid = new Map();
                   prevInvalidByRun.set(effectiveRunKey, runPrevInvalid);
-                  capMap(prevInvalidByRun);
+                  capMap(prevInvalidByRun, TASKS_KEPT);
                 }
                 runPrevInvalid.set(id, badEvidence.reason);
                 if (!unrepaired) {
                   unrepaired = new Map();
                   unrepairedByRun.set(effectiveRunKey, unrepaired);
-                  capMap(unrepairedByRun);
+                  capMap(unrepairedByRun, TASKS_KEPT);
                 }
                 // A new reason restarts the count, not the marks a newer verdict is measured
                 // against: those are the first unrepaired refusal's (#3961).

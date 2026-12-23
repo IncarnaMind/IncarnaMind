@@ -182,6 +182,7 @@ async function card(
   language: Language,
   check: ClaimCheckAttributes,
   shown: Record<string, unknown> = { state: check.state },
+  mindId: string | null = null,
 ) {
   const editor = await noteWith(language);
   const claim = {
@@ -198,42 +199,47 @@ async function card(
   const { ClaimCard }: { ClaimCard: ComponentType<Record<string, unknown>> } = await import(
     cardPath
   );
+  const { MindIdContext } = await import("../../src/renderer/src/editor/mindContext");
   await act(() =>
     root?.render(
-      createElement(ClaimCard, {
-        rootRef: { current: null },
-        claim,
-        heading: "Supported",
-        onSourcePickerChange: noop,
-        checking: false,
-        verified: null,
-        cited: [],
-        fixes: false,
-        notFound: false,
-        keep: false,
-        corrections: [],
-        editor,
-        decision: { kind: "none" },
-        added: 0,
-        onAdd: noop,
-        onWiden: noop,
-        onReplace: noop,
-        partCitations: { claim, onAdd: noop, onWiden: noop, onReplace: noop },
-        onCheckAgain: noop,
-        onCheckPart: noop,
-        onUseWording: noop,
-        onOpen: noop,
-        onFix: noop,
-        onFindSources: noop,
-        onSearchWeb: noop,
-        onRemove: noop,
-        onCut: noop,
-        onCutSentence: noop,
-        onKeep: noop,
-        onCorrect: noop,
-        use: false,
-        onUse: noop,
-      }),
+      createElement(
+        MindIdContext.Provider,
+        { value: mindId },
+        createElement(ClaimCard, {
+          rootRef: { current: null },
+          claim,
+          heading: "Supported",
+          onSourcePickerChange: noop,
+          checking: false,
+          verified: null,
+          cited: [],
+          fixes: false,
+          notFound: false,
+          keep: false,
+          corrections: [],
+          editor,
+          decision: { kind: "none" },
+          added: 0,
+          onAdd: noop,
+          onWiden: noop,
+          onReplace: noop,
+          partCitations: { claim, onAdd: noop, onWiden: noop, onReplace: noop },
+          onCheckAgain: noop,
+          onCheckPart: noop,
+          onUseWording: noop,
+          onOpen: noop,
+          onFix: noop,
+          onFindSources: noop,
+          onSearchWeb: noop,
+          onRemove: noop,
+          onCut: noop,
+          onCutSentence: noop,
+          onKeep: noop,
+          onCorrect: noop,
+          use: false,
+          onUse: noop,
+        }),
+      ),
     ),
   );
 }
@@ -340,6 +346,35 @@ describe.each(["en", "zh-CN"] as const)("a part's reason (%s)", (language) => {
         : t("claim.noPassage", { scope: t("composer.scope.all") }),
     );
     expect(line?.className).toBe(found ? "claim-card-problem" : "meta-line claim-card-none");
+  });
+
+  // protects=a sentence of a meeting's notes found nowhere says the Transcript was searched beside the Documents, and one the check didn't search it for, or that read another call's, doesn't (#5036); fails_when=the card says "No passage found in “All Documents”" alone, or names a Transcript nobody searched
+  test.each([
+    { read: "own", inTranscript: true },
+    { read: "other", inTranscript: false },
+    { read: null, inTranscript: false },
+  ])("a sentence found nowhere, the Transcript read: $read", async ({ read, inTranscript }) => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { documents } = useAppStore.getState();
+    useAppStore.setState({
+      documents: [
+        { id: "own", name: "Call", meetingMindId: "note" },
+        { id: "other", name: "Call", meetingMindId: "another" },
+      ],
+    } as never);
+    try {
+      const unsupported = { word: "not-found", reason: null, covered: null, uncovered: null };
+      const versions = read ? [{ documentId: read, contentHash: "v1" }] : [];
+      const check = { ...checkOf([]), state: "unsupported", unsupported, versions };
+      await card(language, check as ClaimCheckAttributes, undefined, "note");
+      expect(container.querySelector('[data-testid="claim-nothing"]')?.textContent).toBe(
+        t(inTranscript ? "claim.noPassage.transcript" : "claim.noPassage", {
+          scope: t("composer.scope.all"),
+        }),
+      );
+    } finally {
+      useAppStore.setState({ documents });
+    }
   });
 });
 

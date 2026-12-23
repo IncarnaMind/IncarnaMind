@@ -65,7 +65,7 @@ const storeState = vi.hoisted(() => ({
   documents: [] as { id: string; contentHash: string; name?: string }[],
   minds: [] as { id: string; folderId: string | null }[],
   keptCitationTexts: [],
-  settings: { language: "en" as "en" | "zh-CN" },
+  settings: { language: "en" as "en" | "zh-CN", user: { authorName: null as string | null } },
   reportError: vi.fn(),
 }));
 
@@ -407,7 +407,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=when Library state is null or undefined, CopyCitations fails closed and strips walled verdict words, quotes, source names, and locations from clipboard HTML and plain text (#4059); fails_when=missing library state lets a walled Citation's verdict, quote, document name, or location into clipboard output.
   test("fails closed on clipboard copy when Library state is null or undefined (F1, F4)", () => {
     storeState.documents = [secretDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
 
     const content: JSONContent = {
       type: "doc",
@@ -464,7 +464,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=copying or dragging formula, workbook, and Analysis calculated Figures plus bound Analysis tables that draw on a walled Document flattens them to plain visible text with no embedded data-figure, data-incarnamind-figure-runs, or data-analysis-table metadata, while open Figures keep their metadata (#4059); fails_when=copy or drag leaves walled source metadata in data-figure, data-incarnamind-figure-runs, or data-analysis-table.
   test("flattens walled formula, workbook, and Analysis figures and drops blocked runs/table bindings on copy and drag (F3)", () => {
     storeState.documents = [secretDoc, openDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     const secretAnalysis = analysisFixture(secretCitation, "run-secret", "$914,200");
     const openAnalysis = analysisFixture(openCitation, "run-open", "$100,000");
 
@@ -714,7 +714,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=clipboard HTML and plain text withhold walled Citation document name and location, showing "Kept inside <Folder>" instead (#4059); fails_when=clipboard footnotes or plain-text Sources reveal a walled Document's name or page number.
   test("withholds walled Citation source name and location in clipboard HTML and plain text (F4)", () => {
     storeState.documents = [secretDoc, openDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     storeState.library = {
       groups: [{ id: "wall-1", name: "Private Folder", parentId: null, keepInside: true }],
       documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
@@ -759,10 +759,52 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(text).toContain("Open Report, p. 2");
   });
 
+  // protects=copied text names the User where a cited line is theirs, and gives an unnamed Speaker's line by its time alone, as a sent file does (#5036); fails_when=text pasted into a mail says "Me", "Them" or "Speaker 2".
+  test.each([
+    { language: "en" as const, unnamed: /Me|Them|Speaker/ },
+    { language: "zh-CN" as const, unnamed: /我|对方|发言人/ },
+  ])("copied text says who spoke as its reader knows them ($language)", (example) => {
+    storeState.documents = [openDoc];
+    storeState.settings = { language: example.language, user: { authorName: "Alex Berg" } };
+    const said = (id: string, speaker: string, from: number) => ({
+      type: CITATION_NODE,
+      attrs: {
+        ...openCitation,
+        id,
+        location: { kind: "time", from, to: from + 1_000, speaker },
+      },
+    });
+    const editor = mountEditor({
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Offer " },
+              said("said-1", "Me", 63_000),
+              { type: "text", text: " Fee " },
+              said("said-2", "Speaker 2", 125_000),
+              { type: "text", text: " Depots " },
+              said("said-3", "Them", 187_000),
+            ],
+          },
+        ],
+      },
+    });
+    const { text } = editor.view.serializeForClipboard(
+      editor.state.doc.slice(0, editor.state.doc.content.size),
+    );
+    expect(text).toContain("Alex Berg · 1:03");
+    expect(text).toContain("2:05");
+    expect(text).toContain("3:07");
+    expect(text).not.toMatch(example.unnamed);
+  });
+
   // protects=clipboard and drag use an allowlist sanitizer so Charts embedding walled Citations or figures AND any unknown/future custom node type carrying embedded source data are flattened to visible readable text with zero structured metadata leaked (#4059, D2); fails_when=copy or drag leaves data-data on a walled Chart or leaves embedded source attributes on an unknown node type.
   test("allowlist sanitizer flattens walled Charts and unknown custom nodes on copy and drag (D2)", () => {
     storeState.documents = [secretDoc, openDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
 
     const CustomSourceWidget = Node.create({
       name: "customSourceWidget",
@@ -917,7 +959,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=walled DocumentChips and ComparisonRows are flattened/redacted on copy while open ones stay intact (#4059, D2); fails_when=a walled DocumentChip or ComparisonRow leaks documentId or documentName into clipboard HTML or text.
   test("redacts walled DocumentChips and ComparisonRows on copy while keeping open ones (D2)", () => {
     storeState.documents = [secretDoc, openDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     storeState.library = {
       groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
       documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
@@ -997,7 +1039,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       { id: "mind-outside", folderId: null },
       { id: "mind-inside", folderId: "wall-1" },
     ];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
 
     const writtenTexts: string[] = [];
     const writtenItems: Record<string, string>[] = [];
@@ -1136,7 +1178,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=for every walled node, copy and drag enforce a per-attribute allowlist so only non-source/non-model structural attributes and the withheld Folder label survive — never data-message on a walled Comparison cell, data-kept-over on a walled Citation, or citationSupport/toolCalls/scope on Answer/Question (#4059, R1); fails_when=any walled ComparisonCell keeps data-message/data-resets-at/data-fill-id, any walled Citation keeps data-kept-over, or Answer/Question keeps source/model attributes on copy or drag.
   test("enforces a per-attribute allowlist on walled Comparison cells, Citations, Questions, and Answers on copy and drag (R1)", () => {
     storeState.documents = [secretDoc, openDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     storeState.library = {
       groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
       documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
@@ -1415,7 +1457,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=copying a walled calculated figure keeps only the sanitized form on the system clipboard, restores the original figure when pasted back into the SAME Note (including Analysis figures), and pastes only the sanitized form into another Note or when the clipboard changed in between (#4059, R2); fails_when=same-Note paste loses the walled figure, system clipboard carries the original figure, another Note restores the figure, or a changed clipboard still restores it.
   test("restores walled calculated figures on same-Note paste while keeping system clipboard and other-Note pastes sanitized (R2)", async () => {
     storeState.documents = [secretDoc, openDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     storeState.reportError.mockClear();
     storeState.library = {
       groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
@@ -1709,7 +1751,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     canaryRun.run.code = `result("total", 914200) # ${CANARY}`;
 
     storeState.documents = [secretCanaryDoc, openDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     storeState.library = {
       groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
       documentWalls: { [secretCanaryDoc.id]: { wallId: "wall-1", byUser: true } },
@@ -2790,7 +2832,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=closing a Note clears its last-copy record, restoring a copy requires our in-memory random HTML mark (not identical visible bytes alone), repeated pastes into the same open Note work, and every pasted Citation under a wall gets a fresh id whether or not the original still exists (#4059, R2 & R3); fails_when=closing the Note leaves restore active, byte-equal external HTML without our random mark restores, or a cut/deleted Citation keeps its old id on paste under a wall.
   test("clears last-copy on Note close, requires random HTML mark for restore, and assigns fresh Citation ids under a wall (R2 & R3)", () => {
     storeState.documents = [secretDoc, openDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     storeState.library = {
       groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
       documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
@@ -2991,7 +3033,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=with no wall active OR under an unrelated wall, CopyCitations plain-text and open Comparison table copy output matches `main` exactly across partial selections of lists (including empty leading items and selectAll), tables (partial cell, cross-cell, CellSelection), code blocks (including leading/trailing newlines), CJK text, and edited open Comparison cells pasted into another Note (#4059); fails_when=no-wall or unrelated-wall copy drops leading/trailing newlines, drops questionId on open Comparison cells, or diverges from `main`'s clipboard serialization.
   test("no-wall and unrelated-wall open copy match main exactly for partial selections of lists, tables, code, CJK, and open Comparison tables", () => {
     storeState.documents = [openDoc, secretDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
 
     const content: JSONContent = {
       type: "doc",
@@ -3304,7 +3346,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=with an unrelated wall present, cutting and copying ordinary text from a Word-imported footnote or endnote with no Citations in FootnoteText or in the Note editor equals main and never writes "[Kept inside its Folder]", while a footnote holding a walled Citation is still withheld whole (#4059); fails_when=a Word source or endnote marker causes cut or copy of an open footnote to put "[Kept inside its Folder]" on the clipboard.
   test("cuts and copies ordinary text from a Word-imported footnote without Citations identically to main under an unrelated wall", () => {
     storeState.documents = [openDoc, secretDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     storeState.minds = [{ id: "mind-fn-cut", folderId: null }];
 
     const noteContent: JSONContent = {
@@ -3429,7 +3471,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=a mixed Comparison table (open row + walled row) keeps User-typed title, instruction, questions, and the open row's questionId and edited Answer on copy and paste into another Note while withholding only the walled row's Document name and cells (#4059); fails_when=a walled row causes mixed Comparison copy to lose title, instruction, questions, or open cell questionId so Markdown drops the edited open Answer.
   test("copies and pastes a mixed Comparison table keeping User-typed fields and open rows whole while withholding walled rows", () => {
     storeState.documents = [openDoc, secretDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
 
     const mixedTableContent: JSONContent = {
       type: "doc",
@@ -3575,7 +3617,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
   // protects=with an unrelated wall present, copy and cut of an open-only Note (User-typed links in body and Answer prose, lists, partial table selections, footnotes including Word-imported footnotes, open Citations, open figures, and a fully open Comparison) produce byte-identical HTML and plain text to main's code path (#4059); fails_when=an unrelated wall strips link destinations, alters ProseMirror slice context, appends data-incarnamind-copy to open copies, or changes copy/cut bytes from main.
   test("unrelated-wall copy and cut of an open-only Note give byte-identical HTML and plain text to main", () => {
     storeState.documents = [openDoc, secretDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     const openAnalysis = analysisFixture(openCitation, "run-open-parity", "$100,000");
 
     const openContent: JSONContent = {
@@ -4015,7 +4057,7 @@ describe("a copied check's kept verdict under a wall (#4346)", () => {
     ],
   ])("drops the check when %s are walled", (_, kept) => {
     storeState.documents = [secretDoc, openDoc];
-    storeState.settings = { language: "en" };
+    storeState.settings = { language: "en", user: { authorName: null } };
     storeState.library = {
       groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
       documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },

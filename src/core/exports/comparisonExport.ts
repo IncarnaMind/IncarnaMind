@@ -8,6 +8,7 @@ import { citationState, citedLocation, citedName, shownDocumentName } from "../.
 import { comparisonQuestionsOf, comparisonTitleOf } from "../../shared/comparisons";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { readableQuoteText } from "../../shared/readableQuote";
+import { sentWords } from "../../shared/sentWords";
 import { comparisonCellContent, comparisonCellMarksNow, signOffsOf } from "../../shared/signOffs";
 import { findBlock, nodeOf } from "../answers/blocks";
 import { type CitationAttributes, COMPARISON_TABLE_NODE } from "../api";
@@ -39,6 +40,7 @@ export type ComparisonExportDependencies = Pick<
   | "citationStyle"
   | "keptInside"
   | "hasWall"
+  | "userName"
   | "now"
 >;
 
@@ -172,7 +174,11 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
             t,
             language,
           ),
-          location: citedLocation(attributes, t, documents),
+          location: citedLocation(
+            attributes,
+            sentWords(language, deps.userName?.() ?? null),
+            documents,
+          ),
           quote: attributes.quote
             ? (deps.readableQuote(attributes) ?? readableQuoteText(attributes.quote))
             : null,
