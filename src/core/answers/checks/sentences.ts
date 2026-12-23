@@ -60,6 +60,7 @@ import {
 } from "../../api";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
 import type { NoteParagraph, RecordCiteNote, RecordCitePlace } from "../../recordCites/referents";
+import { earlierCutsOf } from "./earlierCuts";
 import {
   type FigureOccurrence,
   figuresInMind,
@@ -362,6 +363,7 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
     waitingProposals: waitingProposalRanges(element),
     workbookCell: inWorkbookCell,
     footnote: isFootnote(element),
+    results: earlierCutsOf(element),
   });
   const spans = frame.spans.map((span) => ({
     ...span,

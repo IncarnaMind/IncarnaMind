@@ -56,6 +56,7 @@ import {
   type NoteParagraphs,
   partsFigureContext,
 } from "../calculations";
+import { earlierCutsKey } from "./earlierCuts";
 import { holderOf, isFootnote, notedWords } from "./footnotes";
 import { plainWords, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { splitSectionLines } from "./sectionLines";
@@ -1303,9 +1304,11 @@ const readFiguresOf = perBlockText(
 function blockKey(block: Y.XmlElement, noteKey: string): string {
   // A table's cells are read with the caption before it, which is a Block of its own.
   const before = block.prevSibling;
+  // The figures are kept while only marks change, which can change where a sentence is cut (#5013).
+  const key = `${noteKey}\u0000${earlierCutsKey(block)}`;
   return block.nodeName === "table" && before instanceof Y.XmlElement && before.nodeName !== "table"
-    ? `${noteKey}\u0000${plainWords(before)}`
-    : noteKey;
+    ? `${key}\u0000${plainWords(before)}`
+    : key;
 }
 
 function isRetainedAnalysisTable(block: Y.XmlElement): boolean {

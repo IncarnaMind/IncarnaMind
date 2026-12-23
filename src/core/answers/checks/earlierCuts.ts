@@ -1,0 +1,67 @@
+/** The Blocks an earlier check's results keep cut as they were when it read them (#5013). */
+import * as Y from "yjs";
+import { resultsInText } from "../../../shared/claimSentences";
+import { madeForFootnote } from "../../../shared/footnoteChecks";
+import { inlineRange, projectInlineText } from "../../../shared/inlineText";
+import { countingCheckOf } from "../../../shared/markKeys";
+import { perBlock, perElement } from "../../../shared/memo";
+import { type PlacedResult, sentenceSpansWith } from "../../../shared/sentenceCuts";
+import { type SentenceSpan, sentenceSpans } from "../../../shared/sentences";
+import { CALCULATED_FIGURE_NODE, CLAIM_CHECK_MARK, FOOTNOTE_NODE } from "../../api";
+import { layout, textBlocksOf } from "../../proposals/write";
+import { inlinePieces, type Run } from "./inlinePieces";
+
+/** The results on a Block's text, in order, by their places in it. */
+function resultsOn(element: Y.XmlElement): PlacedResult[] {
+  const found = new Map<string, PlacedResult>();
+  const add = (check: unknown, from: number, to: number) => {
+    if (typeof check !== "object" || check === null) return;
+    const { id, text } = check as { id?: unknown; text?: unknown };
+    if (typeof id !== "string" || typeof text !== "string") return;
+    if (element.nodeName === FOOTNOTE_NODE && !madeForFootnote(check)) return;
+    const known = found.get(id);
+    if (known) known.to = to;
+    else found.set(id, { from, to, text });
+  };
+  for (const { node, start } of layout(element)) {
+    if (node instanceof Y.XmlElement) {
+      if (node.nodeName === CALCULATED_FIGURE_NODE)
+        add(node.getAttribute(CLAIM_CHECK_MARK), start, start + 1);
+      continue;
+    }
+    let from = start;
+    for (const { insert, attributes } of node.toDelta() as Run[]) {
+      const to = from + (typeof insert === "string" ? insert.length : 1);
+      if (attributes && !(typeof insert === "string" && insert.trim() === ""))
+        add(countingCheckOf(attributes)?.attrs, from, to);
+      from = to;
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * Where the sentences of a Block's text are while an earlier check's results keep some of them cut
+ * as they were; none for any other Block.
+ */
+export const earlierCutsOf = perElement((element): readonly SentenceSpan[] => {
+  const results = resultsOn(element);
+  if (results.length === 0) return [];
+  const projection = projectInlineText(inlinePieces(element));
+  const { text } = projection;
+  const spans = sentenceSpansWith(text, resultsInText(projection, results));
+  const now = sentenceSpans(text);
+  const same = (span: SentenceSpan, index: number) =>
+    span.from === now[index]?.from && span.to === now[index]?.to;
+  if (spans.length === now.length && spans.every(same)) return [];
+  return spans.flatMap(({ from, to }) => inlineRange(projection, from, to) ?? []);
+});
+
+/** `earlierCutsOf` each text in a top-level Block, as one key; "" where there are none. */
+export const earlierCutsKey = perBlock((block): string =>
+  textBlocksOf(block, { notes: true })
+    .flatMap(({ element }, index) =>
+      earlierCutsOf(element).map(({ from, to }) => `${index}:${from}-${to}`),
+    )
+    .join(),
+);

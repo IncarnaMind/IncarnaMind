@@ -8,7 +8,8 @@ import {
 } from "./inlineText";
 import { readNote } from "./noteSources";
 import { ENDS_A_SENTENCE } from "./saidIn";
-import { INLINE_NODE, sentenceSpans } from "./sentences";
+import { type PlacedResult, sentenceSpansWith } from "./sentenceCuts";
+import { INLINE_NODE } from "./sentences";
 import { workbookCellSpans } from "./workbookTable";
 
 export interface WaitingProposalRange {
@@ -67,6 +68,22 @@ function holesOf(
   return found;
 }
 
+/** Results by their places in the pieces, as places in the projection's text. */
+export function resultsInText(
+  { starts, ends }: InlineTextProjection,
+  results: readonly PlacedResult[],
+): PlacedResult[] {
+  let at = 0;
+  return results.flatMap((result) => {
+    while (at < starts.length && (starts[at] ?? -1) < result.from) at++;
+    const from = at;
+    let to = from;
+    for (; at < ends.length && (ends[at] ?? -1) <= result.to; at++)
+      if (ends[at] !== null) to = at + 1;
+    return to > from ? [{ ...result, from, to }] : [];
+  });
+}
+
 /**
  * Projects a block's inline pieces (waiting proposals included), finds sentence
  * boundaries identically in core and renderer, and marks any span that touches
@@ -78,20 +95,24 @@ export function claimSentenceFrame(
     waitingProposals = [],
     workbookCell = false,
     footnote = false,
+    results = [],
   }: {
     waitingProposals?: readonly WaitingProposalRange[];
     workbookCell?: boolean;
     footnote?: boolean;
+    /** The checks' results on the block, in order, by their places in `pieces`. */
+    results?: readonly PlacedResult[];
   } = {},
 ): ClaimSentenceFrame {
   const projection = projectInlineText(pieces);
   const { text } = projection;
   const citations = pieces.filter((piece) => piece.kind === "citation");
+  const cut = () => sentenceSpansWith(text, resultsInText(projection, results));
   const rawSpans = workbookCell
     ? workbookCellSpans(text)
     : footnote
-      ? readNote(text).asked
-      : sentenceSpans(text);
+      ? readNote(text, cut()).asked
+      : cut();
   const holes = holesOf(projection, pieces, rawSpans);
   const holed: ClaimSentenceFrame["holed"] = [];
   const occurrences = new Map<string, number>();

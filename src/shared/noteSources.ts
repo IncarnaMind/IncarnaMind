@@ -73,8 +73,10 @@ const isWhenRead = (words: string): boolean =>
  * figure or a date, and is named otherwise. What follows an author and a year may be the title or
  * the journal: passed over while nothing else is said, and named otherwise.
  */
-export function readNote(text: string): { asked: SentenceSpan[]; unread: string | null } {
-  const spans = sentenceSpans(text);
+export function readNote(
+  text: string,
+  spans: SentenceSpan[] = sentenceSpans(text),
+): { asked: SentenceSpan[]; unread: string | null } {
   const wordsOf = (span: SentenceSpan) => text.slice(span.from, span.to);
   if (!spans.some((span) => isSource(wordsOf(span)))) return { asked: spans, unread: null };
   const asked: SentenceSpan[] = [];

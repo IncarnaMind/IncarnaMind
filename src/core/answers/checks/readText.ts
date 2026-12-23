@@ -1,7 +1,8 @@
 /** A Block's words as checks read them: a Word file's own tracked changes as if accepted (#4978). */
 import * as Y from "yjs";
 import { chartCheckText, readChart } from "../../../shared/charts";
-import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
+import { sentenceSpansWith } from "../../../shared/sentenceCuts";
+import { INLINE_NODE } from "../../../shared/sentences";
 import {
   CALCULATED_FIGURE_NODE,
   CHART_NODE,
@@ -12,6 +13,7 @@ import {
 } from "../../api";
 import { plainText } from "../../mindText";
 import { layout } from "../../proposals/write";
+import { earlierCutsOf } from "./earlierCuts";
 import { inlinePieces, isInText, isRemoved, type Run } from "./inlinePieces";
 
 /** A Block's whole text, an inline node as U+FFFC and a line break as "\n": what every place in it counts by. */
@@ -69,8 +71,13 @@ export function readTextOf(element: Y.XmlElement): ReadText {
 /** The sentences of `read`, a Block's text, by their offsets in it. */
 export function sentenceSpansIn(element: Y.XmlElement, read: ReadText) {
   if (element.nodeName === CHART_NODE) return [{ from: 0, to: 1 }];
-  return sentenceSpans(
+  const kept = earlierCutsOf(element).flatMap(({ from, to }) => {
+    const [start, last] = [read.offsetOf(from), read.offsetOf(to - 1)];
+    return start === null || last === null ? [] : [{ from: start, to: last + 1 }];
+  });
+  return sentenceSpansWith(
     read.text,
+    kept,
     layout(element).flatMap(({ node, start }) =>
       node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE
         ? (read.offsetOf(start) ?? [])
