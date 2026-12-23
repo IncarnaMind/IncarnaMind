@@ -1,4 +1,4 @@
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, statfsSync } from "node:fs";
 import { DataFromNewerVersionError } from "../core/errors";
 import type { Language } from "../core/language";
 import { heldByAnotherProcess } from "../core/storage";
@@ -51,13 +51,33 @@ export function updateStartupDialog(
   };
 }
 
+/** SQLite says "disk I/O error", not "full", when the files it opens the database with don't fit. */
+const ROOM_TO_OPEN = 1024 * 1024;
+
 /** Words for a start the data folder refuses, by its disk or its permissions; null for any other. */
-export function folderRefused(error: unknown, language: Language, folder: string): string | null {
+export function folderRefused(
+  error: unknown,
+  language: Language,
+  folder: string,
+  freeBytes = freeBytesAt,
+): string | null {
   const reason = unsavedReason(error);
-  if (reason === "full") return translate(language, "error.startup.full");
+  if (reason === "full" || (reason === "io" && freeBytes(folder) < ROOM_TO_OPEN)) {
+    return translate(language, "error.startup.full");
+  }
   return reason === "readOnly" || !writable(folder)
     ? translate(language, "error.startup.readOnly", { folder })
     : null;
+}
+
+function freeBytesAt(folder: string): number {
+  try {
+    const { bavail, bsize } = statfsSync(folder);
+    return bavail * bsize;
+  } catch (error) {
+    console.error("startup: the room left on the disk couldn't be read", error);
+    return Number.POSITIVE_INFINITY;
+  }
 }
 
 function writable(folder: string): boolean {

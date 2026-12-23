@@ -120,7 +120,11 @@ describe("startupDialog", () => {
       expect(startupDialog(full, "zh-CN", folder).detail).toBe(
         "磁盘已满。请先腾出一些空间，再重新打开 IncarnaMind。数据不会丢失。",
       );
-      expect(folderRefused(new Error("disk I/O error"), "en", folder)).toBeNull();
+      const io = sqliteError(10, "disk I/O error");
+      expect(folderRefused(io, "en", folder, () => 100 * 1024)).toBe(
+        startupDialog(full, "en", folder).detail,
+      );
+      expect(folderRefused(io, "en", folder, () => 10 ** 9)).toBeNull();
     } finally {
       await rm(folder, { recursive: true });
     }
