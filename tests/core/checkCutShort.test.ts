@@ -158,7 +158,8 @@ describe("a check on the User's own AI that is cut short", () => {
       return ends.at(-1);
     };
     expect(await check()).toMatchObject({ outcome: "failed", problem: "disk-full" });
-    expect(refused).toBeLessThan(3);
+    // Each of the check's four runs may have had a report on its way when the disk filled.
+    expect(refused).toBeLessThanOrEqual(4);
     (free as (() => void) | null)?.();
     refused = 1;
     const before = [...kept];
