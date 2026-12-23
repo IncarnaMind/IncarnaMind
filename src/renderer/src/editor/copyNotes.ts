@@ -30,6 +30,7 @@ import { translate } from "../../../shared/i18n";
 import type { Translate } from "../../../shared/locations";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { type SourceContext, sourceText } from "../../../shared/sources";
+import { withListText } from "./listText";
 import { tableText } from "./tableText";
 import { FALLBACK_END, FALLBACK_START } from "./wordFootnoteMarks";
 
@@ -498,7 +499,7 @@ export function copiedText(
   const body = getTextBetween(
     copied,
     { from: 0, to: copied.content.size },
-    { textSerializers },
+    { textSerializers: withListText(copied, textSerializers) },
   ).replace(/^\n+|\n+$/g, "");
   if (citations.length === 0) return body;
   let highest = 0;

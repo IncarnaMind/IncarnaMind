@@ -56,6 +56,7 @@ import {
   type InternalCopyRecord,
   setLastInternalCopy,
 } from "./lastInternalCopy";
+import { withListText } from "./listText";
 import { NOTE_HTML_TYPE } from "./noteClipboard";
 import { titlePaste } from "./titleLine";
 import { wordFootnoteHtml } from "./wordFootnoteMarks";
@@ -679,7 +680,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             const plain = getTextBetween(
               copied,
               { from, to },
-              { textSerializers: getTextSerializersFromSchema(schema) },
+              { textSerializers: withListText(copied, getTextSerializersFromSchema(schema)) },
             );
             lastRestrictedPlain = restricted ? plain : null;
             return plain;

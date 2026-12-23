@@ -64,6 +64,7 @@ import { InlineImageView } from "./InlineImageView";
 import { ListKeys } from "./listKeys";
 import { MathEditing } from "./MathEditor";
 import { MissingNumberView, missingNumberWordsNow } from "./MissingNumberView";
+import { MarkdownPaste } from "./markdownPaste";
 import { MeetingFillPlace } from "./meetingFillPlace";
 import { MeetingNotes } from "./meetingNotes";
 import type { MindEditorHost } from "./mindEditorHost";
@@ -75,6 +76,7 @@ import { NoteUndoKeys } from "./noteUndoKeys";
 import { pageBreakView } from "./PageBreakView";
 import { PictureView } from "./PictureView";
 import { PageCaret } from "./pageCaret";
+import { PagePaste } from "./pagePaste";
 import { Pictures } from "./pictures";
 import { ProposalReview } from "./proposalReview";
 import { ProposalRewrites } from "./proposalRewrites";
@@ -346,6 +348,8 @@ export function createMindEditor({
       Focus.configure({ className: "has-focus", mode: "shallowest" }),
       TitleLine,
       WordPaste,
+      PagePaste,
+      MarkdownPaste,
       SmartTypography,
       SlashMenu.configure({
         items: (place) => {
