@@ -1369,7 +1369,7 @@ export function createChecks(given: ChecksOptions) {
         queued,
         (sentence, attempt) =>
           attempt(
-            textEnds.given(claimCheck),
+            claimCheck,
             checkRequest(sentence, evidenceScope, ready.prepared, mindId, signal),
           ),
         {

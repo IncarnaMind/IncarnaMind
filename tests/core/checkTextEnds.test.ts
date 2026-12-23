@@ -264,7 +264,7 @@ describe("a Check on the User's own AI", () => {
 });
 
 describe("a check with IncarnaMind's own model", () => {
-  it("is told, apart from what the sentence is judged by", async () => {
+  it("is told in a check of the whole Note, and not in one of a sentence", async () => {
     const calls: ModelCall[] = [];
     const { core, client, mind } = await setUpWithDocuments(checkingModel({}, calls), [
       { name: "Piers.md", contents: EN.join("\n") },
@@ -280,6 +280,10 @@ describe("a check with IncarnaMind's own model", () => {
       from: { blockId: last, offset: 0 },
       to: { blockId: last, offset: 5 },
     });
+    expect(calls.find(isCheckRun)?.prompt).not.toContain("text-ends>");
+
+    calls.length = 0;
+    await core.checkMind({ requestId: randomUUID(), mindId: mind.id, mode: "all" });
     const sent = calls.find(isCheckRun)?.prompt ?? "";
     const told = sent.match(/<text-ends>\n([\s\S]*?)\n<\/text-ends>/u)?.[1];
     expect(told).toMatch(/^Harbour\n5 January 2026\nPier 1 /u);

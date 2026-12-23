@@ -199,7 +199,8 @@ export function createCheckSheets(
   };
   /**
    * What each page of a check of `mind` says beside its sentences: its Folder's Documents read only
-   * in part (#3962), and how the text begins and ends.
+   * in part (#3962), and how the text begins and ends. A check of one sentence is given nothing
+   * else of the Note (#4292).
    */
   const besideCheck = (
     pairing: AdmittedPairing,
@@ -211,7 +212,8 @@ export function createCheckSheets(
         : scopeOf(pairing, undefined);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
     const notRead = notReadSummary(partials);
-    const textEnds = deps.textEnds?.(mind.id);
+    const oneSentence = grant?.kind === "check" && grant.narrow !== undefined;
+    const textEnds = oneSentence ? null : deps.textEnds?.(mind.id);
     return {
       aside: { ...(notRead !== null && { notRead }), ...(textEnds && { textEnds }) },
       notReadIds: partials.map((each) => each.id),
