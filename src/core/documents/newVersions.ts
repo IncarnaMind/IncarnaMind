@@ -69,10 +69,13 @@ export function createNewVersions(deps: NewVersionsDependencies) {
         throw new InvalidInputError({ key: "error.document.notNewVersion" });
       }
       deps.remove(added.id);
-      if (!(await deps.documents.newVersionFrom(older.id, added.path))) {
-        deps.restore(added.id);
-        throw new InvalidInputError({ key: "error.document.notNewVersion" });
+      let taken = false;
+      try {
+        taken = await deps.documents.newVersionFrom(older.id, added.path);
+      } finally {
+        if (!taken) deps.restore(added.id);
       }
+      if (!taken) throw new InvalidInputError({ key: "error.document.notNewVersion" });
       const now = live(older.id);
       if (!now) throw new NotFoundError({ key: "error.document.notFound" });
       return { document: now, addedId: added.id, before: older.path };
