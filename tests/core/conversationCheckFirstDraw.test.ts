@@ -2052,11 +2052,15 @@ describe("Note-conversation small first draw (#4036)", () => {
           while (sentences.length > 0) {
             const results = [];
             for (const s of sentences) {
-              results.push({
-                n: s.n,
-                verdict: "supported",
-                cites: [await citeFor(agent, s.text, cites)],
-              });
+              results.push(
+                s.text === "References"
+                  ? { n: s.n, verdict: "nothing to check", cites: [] }
+                  : {
+                      n: s.n,
+                      verdict: "supported",
+                      cites: [await citeFor(agent, s.text, cites)],
+                    },
+              );
             }
             const next = structured<ReportResult>(
               await agent.callTool({
