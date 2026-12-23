@@ -4,7 +4,7 @@
  * the system's file manager. Pure: no store, no bridge, so the tests import it.
  */
 
-import type { DocumentFileStatus, LinkedFolder } from "../../core/api";
+import type { Document, LinkedFolder } from "../../core/api";
 import type { Language } from "../../core/language";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 
@@ -200,9 +200,14 @@ export function unreadableFoldersMessageKey(
  * What a Document's row says at its end about its file, and why its file
  * can't be opened or shown: nothing for a file that is where it was.
  */
-export function fileStatusLabel(
-  fileStatus: DocumentFileStatus,
-): { short: MessageKey; full: MessageKey; reason: MessageKey } | null {
+export function fileStatusLabel({
+  fileStatus,
+  fileBlocked,
+}: Pick<Document, "fileStatus" | "fileBlocked">): {
+  short: MessageKey;
+  full: MessageKey;
+  reason: MessageKey;
+} | null {
   switch (fileStatus) {
     case "missing":
       return {
@@ -211,6 +216,20 @@ export function fileStatusLabel(
         reason: "documents.file.missingReason",
       };
     case "unavailable":
+      if (fileBlocked === "held") {
+        return {
+          short: "documents.fileShort.held",
+          full: "documents.file.held",
+          reason: "documents.file.heldReason",
+        };
+      }
+      if (fileBlocked === "refused") {
+        return {
+          short: "documents.fileShort.unavailable",
+          full: "documents.file.refused",
+          reason: "documents.file.refusedReason",
+        };
+      }
       return {
         short: "documents.fileShort.unavailable",
         full: "documents.file.unavailable",

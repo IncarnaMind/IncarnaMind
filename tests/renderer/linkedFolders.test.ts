@@ -227,11 +227,11 @@ describe("names and labels", () => {
   });
 
   test("a Document's file status: words for missing and unavailable, nothing when it's there", () => {
-    expect(fileStatusLabel("available")).toBeNull();
-    const missing = fileStatusLabel("missing");
+    expect(fileStatusLabel({ fileStatus: "available" })).toBeNull();
+    const missing = fileStatusLabel({ fileStatus: "missing" });
     expect(missing && en(missing.short)).toBe("Missing");
     expect(missing && en(missing.reason)).toBe("The file is missing from its folder.");
-    const unavailable = fileStatusLabel("unavailable");
+    const unavailable = fileStatusLabel({ fileStatus: "unavailable" });
     expect(unavailable && en(unavailable.short)).toBe("Unavailable");
     expect(unavailable && en(unavailable.reason)).toBe("The file can’t be reached right now.");
   });

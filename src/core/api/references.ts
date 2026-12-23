@@ -160,6 +160,12 @@ export interface Document {
   /** Where the file is: see `DocumentFileStatus`. */
   fileStatus: DocumentFileStatus;
   /**
+   * With `fileStatus` "unavailable", for a file that is there: "held" while another program keeps
+   * everybody else from reading it (Windows), "refused" when it can't be opened for another
+   * reason. Absent when its place can't be reached.
+   */
+  fileBlocked?: "held" | "refused";
+  /**
    * Its file is IncarnaMind's own, inside the data folder: a saved web page's
    * snapshot, or a Meeting's Transcript. It is not a file the User keeps on
    * this computer, so it has no path to show and no app to open it in (#763).

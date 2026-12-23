@@ -83,7 +83,17 @@ export type FileCheckMade =
   /** The range isn't one ("B2:M40"), or the sheet isn't in the workbook (#3278). */
   | { ok: false; reason: "range" }
   /** The file can't be read, needs a password, or holds no text (a scan nothing could read, a deck of pictures). */
-  | { ok: false; reason: "unreadable" | "password-protected" | "no-text" };
+  | { ok: false; reason: "unreadable" | "password-protected" | "no-text" }
+  /**
+   * The file was saved again since it was read, and what it holds now couldn't be read: another
+   * program holds it, it is online-only, or it can't be opened.
+   */
+  | {
+      ok: false;
+      reason: "saved-again";
+      name: string;
+      why: "held" | "online-only" | "refused";
+    };
 
 /** What a file's check run did: its claims checked, or why it didn't run. */
 export type FileCheckResult =
@@ -113,13 +123,16 @@ export type OwnAiNoteCheckStart = (
   allDocuments?: boolean,
 ) => Promise<OwnAiCheckStart>;
 
-/** The Check in a Note's conversation, where no program of the User's runs a background Check. */
 /** How far a run in progress is, over all it was given. */
 export interface RunProgress {
   done: number;
   total: number;
 }
 
+/** The checks that run now, by target, with how far each says it is. */
+export type RunningChecks = ReadonlyMap<string, RunProgress | undefined>;
+
+/** The Check in a Note's conversation, where no program of the User's runs a background Check. */
 export interface ConversationChecks {
   /** After the background Check's answer `before`; null when that answer stands. */
   checkWhole(

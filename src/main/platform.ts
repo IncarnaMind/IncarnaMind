@@ -64,6 +64,7 @@ import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
 import { cliSearchFolders } from "./cliPresence";
+import { isWindowsPlaceholder } from "./cloudPlaceholders";
 import { createHostConversationFilesAdapters } from "./conversationFilesHost";
 import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
@@ -1342,5 +1343,6 @@ export async function createElectronAdapters(
       textRecognitionModelSource: { baseUrl: "http://localhost/", files: [] },
     }),
     ...(deckFiles && { deckFiles }),
+    ...(isWindowsPlaceholder && { linkedFolders: { isCloudPlaceholder: isWindowsPlaceholder } }),
   };
 }

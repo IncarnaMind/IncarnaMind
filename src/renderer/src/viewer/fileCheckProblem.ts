@@ -66,6 +66,11 @@ export function fileCheckProblem(
             next: "add-documents",
             folderId: outcome.folderId,
           };
+    case "saved-again":
+      return {
+        words: t(`error.check.savedAgain.${outcome.why}`, { name: outcome.name }),
+        next: "again",
+      };
     case "own-ai-refused":
       return {
         words: t(ownCheckProblemKey(outcome.problem, outcome.client, { item: true }), {

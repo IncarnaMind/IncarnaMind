@@ -6,6 +6,7 @@ import type {
   OwnAiCheckStart,
   RunningNoteCheck,
 } from "../../api";
+import type { CheckedFileNow } from "./checkedFileNow";
 import type { FileChecks } from "./fileChecks";
 import type { ConversationChecks, OwnAiNoteCheckStart, RunProgress } from "./itemTypes";
 import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
@@ -27,10 +28,10 @@ export interface CheckItemsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content" | "used">;
   document(documentId: string): Document;
   /**
-   * Reads a file an agent handed over again where the agent keeps it: a change is its next version
-   * (#5002). Null for any other file; rejects once the core closes.
+   * Reads the file again, where the agent that handed it over keeps it too: a change is its next
+   * version (#5002). Resolves with why that couldn't be done; rejects once the core closes.
    */
-  readAgain(documentId: string): Promise<unknown> | null;
+  readAgain: CheckedFileNow["readAgain"];
   makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   /** Resolves once a new version of a checked file holds the results that still speak for it. */
   keepResults(documentId: string, contentHash: string): Promise<void> | undefined;

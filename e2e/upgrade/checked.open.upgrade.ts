@@ -65,6 +65,13 @@ function lostOf(before: ShownItem, after: ShownItem): string[] {
     .map(({ on }) => on);
 }
 
+/** Whether an item is checked, its check is stored, and any result of it shows. */
+const checkSeen = ({ state, read, marks }: ShownItem) => ({
+  kind: state?.kind,
+  stored: read !== null,
+  shown: marks.length > 0,
+});
+
 for (const language of ["en", "zh-CN"] as const) {
   const profile = CHECKED_PROFILES[language];
   test(`the morning after, ${profile}`, async () => {
@@ -142,6 +149,8 @@ for (const language of ["en", "zh-CN"] as const) {
       for (const item of before.items) {
         const after = items.find(({ id }) => id === item.id);
         if (!after) throw new Error(`${item.name} wasn't looked at.`);
+        // Without its check, the comparison below would have nothing to miss.
+        expect(checkSeen(after), item.name).toEqual(checkSeen(item));
         if (item.kind === "note") expect(after.read, item.name).toEqual(item.read);
         else expect(lostOf(item, after), item.name).toEqual([]);
         if (item.name === w.notes.late)

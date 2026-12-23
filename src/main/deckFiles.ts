@@ -3,51 +3,14 @@
  * cloud-placeholder detection (never hydrating the file), and in test builds supports
  * `INCARNAMIND_TEST_DECK_FILES` so smoke tests inject file-system failures without `chmod`.
  */
-import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { promisify } from "node:util";
+import { readFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import type { DeckFiles } from "../core/adapters";
-import { createNodeDeckFiles, isWindowsCloudAttributes } from "../core/decks/places";
+import { createNodeDeckFiles } from "../core/decks/places";
 import { markReplaceStage } from "../core/fileNames";
+import { isWindowsPlaceholder } from "./cloudPlaceholders";
 
-const execFileAsync = promisify(execFile);
-
-function powershellPath(): string {
-  const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows";
-  const systemPowershell = join(
-    systemRoot,
-    "System32",
-    "WindowsPowerShell",
-    "v1.0",
-    "powershell.exe",
-  );
-  return existsSync(systemPowershell) ? systemPowershell : "powershell.exe";
-}
-
-/** Queries Win32 `FileAttributes` without opening or hydrating a cloud placeholder. */
-async function windowsCloudPlaceholder(path: string): Promise<boolean> {
-  if (process.platform !== "win32") return false;
-  try {
-    const { stdout } = await execFileAsync(
-      powershellPath(),
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "[int][System.IO.File]::GetAttributes($env:INCARNAMIND_CHECK_PATH)",
-      ],
-      {
-        env: { ...process.env, INCARNAMIND_CHECK_PATH: path },
-        timeout: 3_000,
-        windowsHide: true,
-      },
-    );
-    return isWindowsCloudAttributes(Number(stdout.trim()));
-  } catch {
-    return false;
-  }
-}
+const windows = isWindowsPlaceholder && { windowsCloudPlaceholder: isWindowsPlaceholder };
 
 type TestDeckFault =
   | "read-only"
@@ -81,11 +44,11 @@ export function createHostDeckFiles(): Partial<DeckFiles> | undefined {
     import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_DECK_FILES : undefined;
   if (!testSpec) {
     if (process.platform !== "win32") return undefined;
-    return createNodeDeckFiles({ detectDataless: false, windowsCloudPlaceholder });
+    return createNodeDeckFiles({ detectDataless: false, ...windows });
   }
   const base = createNodeDeckFiles({
     detectDataless: process.platform === "darwin",
-    windowsCloudPlaceholder,
+    ...windows,
   });
   const faultFor = (path: string): TestDeckFault | undefined => {
     const rules = readTestRules(testSpec);

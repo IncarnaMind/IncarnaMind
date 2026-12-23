@@ -114,7 +114,7 @@ export interface WatchOptions extends CheckRuns {
   ): EvidenceScope;
   searchableCount(documentIds: readonly string[] | null): number;
   /** Settles once `evidenceScope` can tell every copy of a cited Document by its text, or `stop` aborts (#2216). */
-  evidenceReady(stop: AbortSignal, mindId: string): Promise<void>;
+  evidenceReady(stop: AbortSignal, mindId: string, allDocuments: boolean): Promise<void>;
   /** Every live Document's current version, for telling a new one when it arrives. */
   documentVersions(): ReadonlyMap<string, string>;
   /** The Documents usable while their scanned pages are still read (#3289). */
@@ -617,7 +617,7 @@ export function createContradictionWatch(options: WatchOptions) {
       const { requestId, mindId } = input;
       const tracked = options.track(requestId, mindId, "contradiction-watch");
       try {
-        await options.evidenceReady(tracked.signal, mindId);
+        await options.evidenceReady(tracked.signal, mindId, false);
         if (tracked.signal.aborted) return { kind: "cancelled" };
         const ready = plan(mindId);
         if (ready.kind !== "ready") return ready;

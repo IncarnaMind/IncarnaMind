@@ -97,7 +97,7 @@ export function PageMenu({
   const original = useAppStore((state) =>
     origin?.documentId ? state.documents.find((each) => each.id === origin.documentId) : undefined,
   );
-  const away = original ? fileStatusLabel(original.fileStatus) : null;
+  const away = original ? fileStatusLabel(original) : null;
   const writer = noteWriterOf(doc);
   const snapshotAt = useMindSource(mindId)?.yourNote?.snapshotAt;
   const otherExamples = useAppStore(

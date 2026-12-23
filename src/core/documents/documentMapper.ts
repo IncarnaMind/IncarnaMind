@@ -11,6 +11,7 @@ import { referenceOf } from "../referenceRecords/store";
 import { foundSourceOf } from "../sources/store";
 import type { Database } from "../storage";
 import { tagsOfDocument } from "../tags";
+import type { BlockedFile } from "./blockedFiles";
 import { isPlaceholderDate } from "./creationDate";
 import { fileCreatedAt, parseFileProperties } from "./fileProperties";
 import { tooLargeLimit } from "./formats/errors";
@@ -78,6 +79,14 @@ export const countedOf = (
 ): Pick<Document, "counted"> =>
   row.own_file === null && row.counted_as_evidence === 1 ? { counted: true } : {};
 
+const fileBlockedOf = (
+  row: Pick<DocumentMapperRow, "file_status">,
+  blocked: BlockedFile | undefined,
+): Pick<Document, "fileBlocked"> =>
+  row.file_status === "unavailable" && (blocked?.why === "held" || blocked?.why === "refused")
+    ? { fileBlocked: blocked.why }
+    : {};
+
 export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   db: Database;
   log: Logger;
@@ -90,6 +99,7 @@ export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   failureOfStored(stored: string | null): Pick<DocumentFailure, "reason" | "contentKind">;
   unreadPages(row: TRow): number[];
   ownFileOf(row: TRow): Document["ownFile"];
+  blockedAt(path: string): BlockedFile | undefined;
 }
 
 export function createDocumentMapper<TRow extends DocumentMapperRow>(
@@ -151,6 +161,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       ...(transcript && { transcript }),
       path: row.path,
       fileStatus: row.file_status as DocumentFileStatus,
+      ...fileBlockedOf(row, deps.blockedAt(row.path)),
       keptByApp: row.source_kind === "data-folder",
       linkedFolderId: row.linked_folder_id,
       size: row.size,

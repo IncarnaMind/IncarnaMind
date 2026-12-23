@@ -22,7 +22,7 @@ import { InvalidInputError, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { type PressedCheck, parseItem, parsePress } from "./checkItemInput";
 import type { CheckItemsOptions } from "./checkItemsOptions";
-import type { RunProgress } from "./itemTypes";
+import type { RunningChecks, RunProgress } from "./itemTypes";
 import { publicFileCheckMade } from "./verifyUnits";
 
 export function createCheckItems(options: CheckItemsOptions) {
@@ -69,12 +69,14 @@ export function createCheckItems(options: CheckItemsOptions) {
   ): Promise<CheckItemStart> {
     let item = shown;
     const shownHash = versionOf(shown);
-    const readAgain =
-      shownHash === options.document(shown.documentId).contentHash
-        ? options.readAgain(shown.documentId)
-        : null;
-    if (readAgain) {
-      await readAgain;
+    if (shownHash === options.document(shown.documentId).contentHash) {
+      const shownTarget = targetOfVersion(shown.documentId, shownHash);
+      const refused = await options.readAgain(shown.documentId, stop);
+      // The core may be closing: nothing more is read.
+      if (stop.aborted && shownTarget !== null) {
+        return { kind: "app", targetId: shownTarget, result: { kind: "cancelled" } };
+      }
+      if (refused) return { kind: "refused", made: refused };
       item = { kind: "file", documentId: shown.documentId };
       const press = presses.get(input.requestId);
       if (press) press.key = keyOf(item);
@@ -202,10 +204,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     }
   }
 
-  const stateOf = (
-    item: CheckItem,
-    running: ReadonlyMap<string, RunProgress | undefined>,
-  ): CheckItemState => {
+  const stateOf = (item: CheckItem, running: RunningChecks): CheckItemState => {
     const targetId = targetOf(item);
     if (targetId === null && item.kind === "file") keepResults(item);
     const marks = targetId === null ? null : options.marksOf(targetId);

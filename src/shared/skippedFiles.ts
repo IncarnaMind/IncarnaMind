@@ -62,6 +62,7 @@ const REASON_STEPS: Readonly<Partial<Record<SkipReason, MessageKey>>> = {
   "no-extension": "skipped.next.noExtension",
   "extension-spaces": "skipped.next.extensionSpaces",
   unreadable: "skipped.next.unreadable",
+  "in-use": "skipped.next.inUse",
 };
 
 /**
