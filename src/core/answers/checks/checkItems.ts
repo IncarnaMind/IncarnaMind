@@ -139,7 +139,7 @@ export function createCheckItems(options: CheckItemsOptions) {
 
   /** Whether a run of the target goes on, not one being stopped, or an earlier press is still starting one. */
   const goesOn = (targetId: string, requestId: string): boolean => {
-    if (options.ownAi.isRunning(targetId) || runningInApp().includes(targetId)) return true;
+    if (options.ownAi.checkInProgress(targetId) || runningInApp().includes(targetId)) return true;
     const pressed = [...presses.values()];
     const own = presses.get(requestId);
     return pressed
@@ -314,7 +314,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       if (!Array.isArray(given)) throw new InvalidInputError({ key: "error.check.item" });
       const running = new Set([
         ...runningInApp(),
-        ...options.ownAi.running().map((run) => run.mindId),
+        ...options.ownAi.runningChecks().map((run) => run.mindId),
       ]);
       return given.map((each) => stateOf(parseItem(each), running));
     },

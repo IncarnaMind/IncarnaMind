@@ -182,16 +182,13 @@ export function setupOwnAiChecks(ctx: Stage33) {
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
+      ...ownAiChecks,
       check: (targetId, pairingId, again, allDocuments) =>
         agents.oneOffUses.press(targetId, pairingId, () =>
           ownAiChecks.check(targetId, pairingId, again, allDocuments),
         ),
       checkReply: async (turnId, pairingId) =>
         ownAiChecks.checkReply(late.replyToCheck(turnId), pairingId),
-      stop: (targetId) => ownAiChecks.stop(targetId),
-      stopReply: (turnId) => ownAiChecks.stopReply(turnId),
-      running: () => ownAiChecks.runningChecks(),
-      isRunning: (targetId) => ownAiChecks.checkInProgress(targetId) !== undefined,
     },
     inConversation: () => late.acpNarrowChecks,
     checkers: createItemCheckers({
