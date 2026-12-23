@@ -810,8 +810,10 @@ test("a sent request shows when it was sent, Send again, Edit and Copy while it 
     await ended(window, mindId, before);
     await expect(panel.locator(".note-column-bubble")).toHaveText([asked, asked]);
     // The turns overflow the box: the new request starts 8px under the top row, the one before
-    // scrolled away above it, rather than its tail left between them.
-    const placed = await panel.evaluate((element) => {
+    // scrolled away above it, rather than its tail left between them. Read once a frame is drawn:
+    // within a frame the box grows with the reply first and scrolls to the request after.
+    const placed = await panel.evaluate(async (element) => {
+      await new Promise((drawn) => requestAnimationFrame(() => setTimeout(drawn)));
       const head = element.querySelector('[data-testid="note-ask-panel-head"]');
       const turns = Array.from(element.querySelectorAll('[data-testid="note-column-turn"]'));
       const [older, newest] = [turns.at(-2), turns.at(-1)];
