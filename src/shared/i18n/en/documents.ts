@@ -24,11 +24,18 @@ export const messages = {
   "documents.failure.tooLarge": "the file is too large to open",
   "documents.failure.tooLargeLimit": "the file is too large to open (limit {limit})",
   "documents.failure.unreadable": "the file couldn’t be read",
+  "documents.file.held": "Another app is using the file. Still searched from saved text.",
+  "documents.file.heldReason":
+    "Another app is using the file. Close it there or wait a moment, then try again.",
   "documents.file.missing": "File missing: Citations keep its text; searches skip it.",
   "documents.file.missingReason": "The file is missing from its folder.",
+  "documents.file.refused":
+    "The file can’t be opened (in use, or no permission?). Still searched from saved text.",
+  "documents.file.refusedReason": "The file can’t be opened right now.",
   "documents.file.unavailable":
     "Can’t reach the file (drive unplugged?). Still searched from saved text.",
   "documents.file.unavailableReason": "The file can’t be reached right now.",
+  "documents.fileShort.held": "In use",
   "documents.fileShort.missing": "Missing",
   "documents.fileShort.unavailable": "Unavailable",
   "documents.forgetPasswordAction": "Forget password",

@@ -606,6 +606,7 @@ describe("Check search edge cases, parity, caps, and option wiring (#4346)", () 
           rememberImported: () => undefined,
         },
         checkedFiles: { sharing: () => [] },
+        documentsCurrent: async () => {},
         textFingerprinted: async () => undefined,
         readImported: () => null,
         log: { info: () => undefined, warn: () => undefined, error: () => undefined },

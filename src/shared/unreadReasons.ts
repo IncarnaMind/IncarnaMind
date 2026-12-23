@@ -18,6 +18,9 @@ export const UNREAD_REASON_KEYS: Record<UnreadReason, MessageKey> = {
   empty: "unread.reason.empty",
   "empty-pictures": "unread.reason.emptyPictures",
   "empty-sheets": "unread.reason.emptySheets",
+  "changed-held": "unread.reason.changedHeld",
+  "changed-online": "unread.reason.changedOnline",
+  changed: "unread.reason.changed",
 };
 
 const MAIL_EXTENSIONS: ReadonlySet<string | null> = new Set([".eml", ".msg"]);

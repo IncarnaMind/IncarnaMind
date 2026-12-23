@@ -428,6 +428,7 @@ describe("A read of the kept file that fails", () => {
       db,
       textCopies: createTextCopies(db, () => new Date().toISOString()),
       checkedFiles: { sharing: () => [] },
+      documentsCurrent: async () => {},
       textFingerprinted: () => Promise.resolve(),
       readImported: () => {
         reads += 1;

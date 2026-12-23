@@ -5,6 +5,7 @@ import type { AgentCheckFrame } from "../../agents/access";
 import { replyTurnIdOf } from "../../agents/askedChecks";
 import { selectSearchedCheckPassages } from "../../agents/diversePassages";
 import { searchTextForSentence } from "../../agents/preloadCheckPassages";
+import { takeTurns } from "../../agents/workbookRowPassages";
 import type { ClaimCheckAttributes, Document, PictureNotRead } from "../../api";
 import type { WindowedPassage } from "../../documents/search";
 import { InvalidInputError, isRecord } from "../../errors";
@@ -37,7 +38,8 @@ const CANDIDATES = 30;
 
 interface Asked {
   check: ClaimCheckAttributes;
-  query: string;
+  /** Its own words' search, and the one with its Note's opening lines, as the check searched. */
+  queries: { own: string; framed: string };
 }
 
 function askedOf(blocks: Y.XmlFragment, checkId: string, title: string): Asked | null {
@@ -50,18 +52,19 @@ function askedOf(blocks: Y.XmlFragment, checkId: string, title: string): Asked |
     title,
   )(marked.element);
   const frames = new Map<number, AgentCheckFrame>(frame ? [[1, { id: 1, ...frame }]] : []);
+  const sentence = {
+    n: 1,
+    text: marked.check.text,
+    ...(frame && { frame: 1 }),
+    ...(row !== undefined && { row }),
+    ...(column !== undefined && { column }),
+  };
   return {
     check: marked.check,
-    query: searchTextForSentence(
-      {
-        n: 1,
-        text: marked.check.text,
-        ...(frame && { frame: 1 }),
-        ...(row !== undefined && { row }),
-        ...(column !== undefined && { column }),
-      },
-      frames,
-    ),
+    queries: {
+      own: searchTextForSentence(sentence, frames, { opening: false }),
+      framed: searchTextForSentence(sentence, frames),
+    },
   };
 }
 
@@ -118,7 +121,7 @@ export function createPictureNotRead(options: PictureNotReadOptions) {
       askedOf(blocks, checkId, options.titleOf(targetId)),
     );
     if (!asked) return null;
-    const { check, query } = asked;
+    const { check, queries } = asked;
     const { scope } = options.scopeOf(targetId, check.scope.widened).check;
     const since = options.documentsSince(targetId).get(checkId);
     const later = new Set([...(since?.added ?? []), ...(since?.changed ?? [])]);
@@ -126,9 +129,12 @@ export function createPictureNotRead(options: PictureNotReadOptions) {
     const reach = options
       .searched(scope.documentIds)
       .filter((id) => !later.has(id) && (!within || within.has(id)));
-    const found = options
-      .passagesByWords(query, CANDIDATES, reach)
-      .map((passage, rank) => ({ ...passage, rank }));
+    const search = (query: string) =>
+      options
+        .passagesByWords(query, CANDIDATES, reach)
+        .map((passage, rank) => ({ ...passage, rank }));
+    const { own, framed } = queries;
+    const found = own === framed ? search(own) : takeTurns(search(own), search(framed));
     const passages = selectSearchedCheckPassages(found, new Set(reach));
     for (const documentId of new Set(passages.map((each) => each.documentId))) {
       const { name, kind, contentHash } = options.document(documentId);

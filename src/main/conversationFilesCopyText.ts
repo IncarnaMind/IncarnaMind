@@ -1,5 +1,6 @@
 import { lstat, rename, rm } from "node:fs/promises";
 import type { ConversationFileSyncItem } from "../core/agents/conversationFilesAdapter";
+import { isHeldToReplace } from "../core/heldFile";
 import { errorCode, type ManifestEntry, writeOwnerFile } from "./conversationFilesIo";
 import { copyTempPath, WRITE_PIECE_CHARS, WriteStopped } from "./conversationFilesWritePieces";
 
@@ -87,9 +88,6 @@ export async function batchToWrite(
   return stillReadable(prepared, overTurns, write.readable);
 }
 
-/** A copy that could not take the place of the one before, which a program holds open on Windows. */
-const HELD = new Set(["EPERM", "EBUSY", "EACCES"]);
-
 /**
  * Writes a copy; null when stopped between two pieces or before it is put in place, "kept" when
  * the copy before could not be replaced (#4392). One of more than a piece is written beside it and
@@ -121,7 +119,7 @@ export async function writeCopy(
   } catch (error) {
     await rm(temp, { force: true });
     if (error instanceof WriteStopped) return null;
-    if (HELD.has(errorCode(error))) return "kept";
+    if (isHeldToReplace(error)) return "kept";
     throw error;
   }
   // A rename may change the file's change time, which the manifest checks it by.

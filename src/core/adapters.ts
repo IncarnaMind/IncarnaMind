@@ -245,7 +245,8 @@ export type NamedFile =
    * `file`: the file itself, the same by every path to it, a hard link's among them.
    */
   | { kind: "read"; bytes: Uint8Array; path: string; file?: string }
-  | { kind: "unreadable" }
+  /** `held`: another program has it open and lets nobody read it. */
+  | { kind: "unreadable"; held?: true }
   | { kind: "too-large" };
 
 /**
@@ -301,6 +302,12 @@ export interface LinkedFolderOptions {
    * placeholders (dataless files). Defaults to true on macOS only.
    */
   detectDatalessFiles?: boolean;
+  /**
+   * Whether a file whose size is set but whose stored blocks are none is a cloud placeholder, for
+   * a system where such a file may also be an ordinary small one (Windows). It must not read the
+   * file, which would download it. A folder's files are asked about together, in one go.
+   */
+  isCloudPlaceholder?: (path: string, size: number) => Promise<boolean>;
   /**
    * Starts watching a folder: a Linked folder at any depth, a folder holding
    * files added on their own without its subfolders. Defaults to `fs.watch`;

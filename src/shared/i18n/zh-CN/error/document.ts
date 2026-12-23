@@ -3,6 +3,7 @@ import type { messages as english } from "../../en/error/document";
 export const messages = {
   "error.document.fileCantOpen": "无法打开这个文档的文件。",
   "error.document.fileGone": "这个文档的文件已不在原处，无法读取。",
+  "error.document.fileHeld": "另一个应用正在使用“{name}”。请在那里关闭它或稍等片刻，然后重试。",
   "error.document.fileMissing": "找不到这个文档的文件。",
   "error.document.fileUnavailable": "暂时无法访问这个文档的文件。",
   "error.document.gone": "这个文档已不存在。",

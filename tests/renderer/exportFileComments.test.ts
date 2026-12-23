@@ -360,6 +360,30 @@ describe("Saved line disclosure for original Word file comments (#3821)", () => 
   });
 });
 
+describe("An export that fails", () => {
+  // protects=an export of a file another app holds offers Try again, as another folder wouldn't help, and any other failure still offers another folder; fails_when=the held file's line offers to change the output location; no_claim=the words of the core's error.
+  test.each(["en", "zh-CN"] as const)("offers what helps (%s)", async (language) => {
+    state.language = language;
+    const failed: ExportResult = {
+      mindId: MIND.id,
+      state: "failed",
+      format: "docx",
+      message: "…",
+    };
+    const offered = async (result: ExportResult) => {
+      await act(() => {
+        useExports.setState({ result });
+        root?.render(createElement(ExportResultLine, { mindId: MIND.id }));
+      });
+      return ["export-try-again", "export-change-location"].filter((id) =>
+        container.querySelector(`[data-testid="${id}"]`),
+      );
+    };
+    expect(await offered({ ...failed, sourceHeld: true })).toEqual(["export-try-again"]);
+    expect(await offered(failed)).toEqual(["export-change-location"]);
+  });
+});
+
 describe("Export dialog Include questions visibility (#4303)", () => {
   for (const language of ["en", "zh-CN"] as const) {
     test(`hides Include questions when the Note has no Question blocks, and shows it when it has one (${language})`, async () => {

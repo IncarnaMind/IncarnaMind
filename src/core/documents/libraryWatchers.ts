@@ -190,6 +190,11 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
   const settling = (id: string, path: string): boolean =>
     watchers.get(id)?.waiting?.(path) ?? false;
 
+  const settlingPaths = (): string[] =>
+    [...watchers.values(), ...singleWatchers.values()].flatMap(
+      (watcher) => watcher.waitingPaths?.() ?? [],
+    );
+
   return {
     start,
     stop,
@@ -198,6 +203,7 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
     checkNow,
     closeAll,
     settling,
+    settlingPaths,
     lookSoon: soonLooks.start,
   };
 }
