@@ -405,7 +405,13 @@ async function runTurn(message) {
         content: [{ type: "tool_use", id, name: `mcp__incarnamind__${name}`, input: toolArgs }],
       },
     });
+    const from = Date.now();
     const res = await agent.callTool({ name, arguments: toolArgs });
+    if (existsSync(join(scenarioDir, "calls.jsonl")))
+      appendFileSync(
+        join(scenarioDir, "calls.jsonl"),
+        `${JSON.stringify({ pid: process.pid, tool: name, from, to: Date.now() })}\n`,
+      );
     say({
       type: "user",
       message: {
