@@ -13,6 +13,7 @@ export const messages = {
   "skipped.next.docx": "请在 Word 中另存为 .docx，然后再添加",
   "skipped.next.extensionSpaces": "文件名在 {ext} 后有空格：请删除空格，然后再添加",
   "skipped.next.keynote": "请从 Keynote 导出为 PDF，然后再添加",
+  "skipped.next.mail": "暂不支持读取邮件：请另存为 PDF 后添加，或把正文粘贴到笔记中",
   "skipped.next.noExtension": "文件名没有扩展名（如 .pdf）：请重命名，然后再添加",
   "skipped.next.numbers": "请从 Numbers 导出为 PDF，然后再添加",
   "skipped.next.other":

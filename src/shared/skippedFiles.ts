@@ -40,6 +40,8 @@ const STEPS: Readonly<Record<string, Step>> = {
   ".numbers": { convert: null, message: "skipped.next.numbers" },
   ".key": { convert: null, message: "skipped.next.keynote" },
   ".caj": { convert: null, message: "skipped.next.caj" },
+  ".eml": { convert: null, message: "skipped.next.mail" },
+  ".msg": { convert: null, message: "skipped.next.mail" },
 };
 
 /** The extension of a file's name, lower case with its dot; "" when it has none. */

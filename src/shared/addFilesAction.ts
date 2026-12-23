@@ -51,6 +51,8 @@ export const ADDABLE_EXTENSIONS: readonly string[] = [
   "numbers",
   "key",
   "wpd",
+  "eml",
+  "msg",
 ];
 
 /** The file input's `accept`: every extension the pickers offer. */

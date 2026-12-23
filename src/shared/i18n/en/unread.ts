@@ -45,6 +45,8 @@ export const messages = {
   "unread.reason.emptySheets": "Its sheets have no cells with anything in them.",
   "unread.reason.format":
     "Format not read yet ({extension}). Convert it to PDF, Word, PowerPoint or Excel.",
+  "unread.reason.mail":
+    "Mail isn’t read yet ({extension}). Save it as PDF, or paste its text into a note.",
   "unread.reason.misnamed":
     "Its name doesn’t match its content: rename it to end in {extension}, then add it again.",
   "unread.reason.olderOffice": "An older Office file: save it as {extension}, then add it again.",

@@ -8,6 +8,11 @@ export interface BroughtIn {
   linkedFolderId?(): string;
 }
 
+export const stillBeingRead = (documents: readonly Document[], ids: ReadonlySet<string>): boolean =>
+  documents.some(
+    ({ id, status }) => ids.has(id) && (status === "queued" || status === "extracting"),
+  );
+
 const DRAFT_KINDS = ["docx", "pptx", "xlsx"] as const;
 
 /** PDFs beside one workbook: as often the sources as what is to be checked (#4992). */
