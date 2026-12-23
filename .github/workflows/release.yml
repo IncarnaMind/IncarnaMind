@@ -55,6 +55,7 @@ jobs:
             echo "A release for $GITHUB_REF_NAME exists already; the builds upload to it."
           else
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+              --notes "$(cat .github/release-intro.md)" \
               --title "IncarnaMind ${GITHUB_REF_NAME#v}"
           fi
 

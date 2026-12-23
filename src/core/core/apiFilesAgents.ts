@@ -151,7 +151,7 @@ export function apiFilesAgents(
     },
     getClaudeCodeInstallAvailability: () => claudeCodeInstall.availability(),
     getClaudeCodeInstallState: async () => claudeCodeInstall.state(),
-    installClaudeCode: () => claudeCodeInstall.install(),
+    installClaudeCode: (options) => claudeCodeInstall.install({ update: options?.update === true }),
     openClaudeCodeSignIn: () => {
       ownAiConversations.invalidatePreflight("claude-code");
       return claudeCodeInstall.openSignIn();

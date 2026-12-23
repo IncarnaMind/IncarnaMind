@@ -22,12 +22,14 @@ export const messages = {
     "It keeps a copy of that file as it is now at {path}, until you disconnect.",
   "agents.connect.body":
     "It can read the Folders you share, with the Folders inside them, and the notes, meetings and Canvases in them, with each meeting’s Transcript and the speakers’ names it holds; with Not in a Folder, also the notes and Canvases it writes there. All your Documents and notes means every Folder, those you make later too, and what is in no Folder, your notes there included, but not the examples: once you ask it something in an example or press Check there with it, it reads that example’s note, with anything you typed in it, and the example’s own Documents, for as long as IncarnaMind keeps that request. A Folder that keeps its work inside it is never part of that, and is shared only on its own. Listing them sends each Folder’s name, internal id and place among them, the name, kind and internal id of each Document in it, each note’s name, internal id and last-change time, with when a meeting started, and each Canvas’s title, internal id, version and last-change time; reading a Canvas sends its HTML and its files’ names, kinds and sizes. IncarnaMind can also run code for it on this computer: over a sheet or CSV file in those Folders, sending it what the code gives, and over the names, kinds and Folders of what it may read, sending it only the numbers. Everything you ask and everything it lists or reads go to the AI model {agent} uses, under that service’s terms; some plans may train on it.",
+  "agents.connect.anyway": "Connect anyway",
   "agents.connect.cancel": "Cancel",
   "agents.connect.codexInstructions":
     "In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",
   "agents.connect.details": "Details",
   "agents.connect.fileChange": "IncarnaMind adds these lines to {path}:",
   "agents.connect.folders": "What it may read",
+  "agents.connect.getApp": "Get the app",
   "agents.connect.name": "Name",
   "agents.connect.namePlaceholder": "My agent",
   "agents.connect.noneYet": "No Documents yet: it reads those added outside a Folder.",

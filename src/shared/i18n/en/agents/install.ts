@@ -3,6 +3,8 @@ export const messages = {
   "agents.install.connectYourAi": "Connect your AI",
   "agents.install.disclosure":
     "Downloads and installs Claude Code from Anthropic into your user folder.",
+  "agents.install.failed.blocked":
+    "Couldn’t reach Anthropic. It may be blocked on this network or not offered in your country.",
   "agents.install.failed.checksum": "The installer’s verification check didn’t match.",
   "agents.install.failed.generic":
     "Anthropic’s installer didn’t finish. Try again, or follow Anthropic’s own instructions.",
@@ -12,6 +14,8 @@ export const messages = {
   "agents.install.failed.localModeAction": "Turn it off and install",
   "agents.install.failed.network":
     "Couldn’t reach Anthropic’s installer. Check your internet connection.",
+  "agents.install.failed.noPlan":
+    "Claude Code needs a paid Claude plan, which this account doesn’t have.",
   "agents.install.failed.retry": "Try again",
   "agents.install.failed.root":
     "Run IncarnaMind as your normal user account to install Claude Code.",
@@ -24,7 +28,6 @@ export const messages = {
   "agents.install.jobs.title": "Background note checks",
   "agents.install.noPlan.keepAsking.desktop": "Keep asking through your desktop app",
   "agents.install.noPlan.keepAsking.named": "Keep asking through {agent}",
-  "agents.install.noPlan.title": "Your Anthropic plan doesn’t include Claude Code.",
   "agents.install.noPlan.tryOther": "Try another account",
   "agents.install.progress.cancel": "Cancel",
   "agents.install.progress.detail":
@@ -40,5 +43,10 @@ export const messages = {
   "agents.install.signIn.notYet":
     "Sign-in hasn’t finished yet. Finish signing in in your browser, then try again.",
   "agents.install.signIn.reopen": "Open sign-in again",
+  "agents.install.signIn.signedIn": "Signed in to Claude Code.",
   "agents.install.signIn.title": "Sign in to Claude Code in your browser",
+  "agents.install.update": "Update from Anthropic",
+  "agents.install.update.done": "Claude Code is updated.",
+  "agents.install.update.running": "Updating Claude Code from Anthropic…",
+  "agents.install.useAnother": "Use another app",
 } as const satisfies Record<string, string>;

@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { showAppearance } from "./appearance";
 import { AppShell } from "./components/AppShell";
+import { FocusAfterSetup } from "./components/firstRun/FocusAfterSetup";
 import { ProblemMark } from "./components/ProblemLine";
 import { useLanguage, useT } from "./i18n";
 import { setMotionPreference } from "./motion";
@@ -62,6 +63,11 @@ export function App() {
   const appearance = useAppStore((state) => state.settings?.device.appearance ?? "system");
   useEffect(() => showAppearance(appearance), [appearance]);
 
+  const [afterSetup, setAfterSetup] = useState(false);
+  useEffect(() => {
+    if (setup) setAfterSetup(true);
+  }, [setup]);
+
   // The frame shows at once; the data fills it in as it arrives.
   if (status.kind === "loading") return <AppShell />;
   if (setup?.from === "work") {
@@ -87,6 +93,7 @@ export function App() {
   return (
     <Suspense fallback={<AppShell />}>
       <Workspace />
+      {afterSetup && <FocusAfterSetup />}
     </Suspense>
   );
 }

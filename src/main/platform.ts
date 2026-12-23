@@ -25,13 +25,13 @@ import {
   type Transcriber,
   type UsageDataSender,
 } from "../core";
+import type { SystemCalendar } from "../core/adapters";
 import type {
   ClaudeCodeAdapterInstallResult,
   ClaudeCodeAuthCheck,
   ClaudeCodeInstaller,
   ClaudeCodeSignInResult,
-  SystemCalendar,
-} from "../core/adapters";
+} from "../core/agents/claudeCodeInstaller";
 import { runAnalysis } from "../core/analysis";
 import type { AgentToolName, SandboxProblem } from "../core/api";
 import { calendarStandIns, GOOGLE_CALENDAR, MICROSOFT_CALENDAR } from "../core/calendars/endpoints";
@@ -173,6 +173,8 @@ async function openAgentLink(url: string): Promise<void> {
   if (!AGENT_LINK_SCHEMES.has(protocol)) throw new Error(`Refusing to open a ${protocol} link.`);
   await shell.openExternal(url);
 }
+
+const takesAgentLink = (url: string): boolean => app.getApplicationNameForProtocol(url) !== "";
 
 /**
  * Documents' files, opened in their default app or shown in the file
@@ -1038,6 +1040,10 @@ function testClaudeCodeInstaller(origin: string | undefined, home: string): Clau
       const data = (await response.json()) as { binary?: string | null };
       return typeof data.binary === "string" ? data.binary : null;
     },
+    async updatable() {
+      const response = await fetch(`${base}/find`);
+      return ((await response.json()) as { updatable?: boolean }).updatable === true;
+    },
     async install({ signal, onStage }) {
       onStage?.("downloading");
       try {
@@ -1257,6 +1263,7 @@ export async function createElectronAdapters(
       isHostedDescendant: isInHostedProcessTree,
       version: app.getVersion(),
       openLink: openAgentLink,
+      takesLink: takesAgentLink,
       applications:
         testAgentApplications ?? appFolders(process.platform, homeFolder(), process.env),
       commandFolders: cliFolders,

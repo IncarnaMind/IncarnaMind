@@ -4,6 +4,8 @@ export const messages = {
   "agents.install.action": "安装 Claude Code",
   "agents.install.connectYourAi": "连接你的 AI",
   "agents.install.disclosure": "从 Anthropic 下载并安装 Claude Code 到你的用户文件夹。",
+  "agents.install.failed.blocked":
+    "无法连接 Anthropic。可能被当前网络拦截，或不在你所在的国家/地区提供。",
   "agents.install.failed.checksum": "安装程序校验未通过。",
   "agents.install.failed.generic":
     "Anthropic 安装程序未能完成。请重试，或按 Anthropic 官方说明安装。",
@@ -11,6 +13,7 @@ export const messages = {
   "agents.install.failed.localMode": "已开启“所有内容都留在这台电脑上”，未进行下载。",
   "agents.install.failed.localModeAction": "关闭并安装",
   "agents.install.failed.network": "无法连接 Anthropic 安装服务。请检查网络。",
+  "agents.install.failed.noPlan": "Claude Code 需要 Claude 付费套餐，这个账号没有。",
   "agents.install.failed.retry": "重试",
   "agents.install.failed.root": "请使用普通用户账号运行 IncarnaMind 后再安装 Claude Code。",
   "agents.install.failed.signIn": "浏览器中的 Anthropic 登录没有完成。",
@@ -22,7 +25,6 @@ export const messages = {
   "agents.install.jobs.title": "后台核对笔记",
   "agents.install.noPlan.keepAsking.desktop": "继续通过桌面应用提问",
   "agents.install.noPlan.keepAsking.named": "继续通过 {agent} 提问",
-  "agents.install.noPlan.title": "你当前的 Anthropic 套餐不包含 Claude Code。",
   "agents.install.noPlan.tryOther": "换一个账号",
   "agents.install.progress.cancel": "取消",
   "agents.install.progress.detail":
@@ -35,5 +37,10 @@ export const messages = {
   "agents.install.signIn.done": "我已登录",
   "agents.install.signIn.notYet": "尚未检测到登录完成。请在浏览器中完成登录后重试。",
   "agents.install.signIn.reopen": "重新打开登录页",
+  "agents.install.signIn.signedIn": "已登录 Claude Code。",
   "agents.install.signIn.title": "请在浏览器中登录 Claude Code",
+  "agents.install.update": "从 Anthropic 更新",
+  "agents.install.update.done": "Claude Code 已更新。",
+  "agents.install.update.running": "正在从 Anthropic 更新 Claude Code…",
+  "agents.install.useAnother": "换用其他应用",
 } satisfies Record<keyof typeof english, string>;
