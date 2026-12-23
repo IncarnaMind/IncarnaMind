@@ -3,6 +3,8 @@
  * beside, so each sentence that needs a look is a row here, with its slide or cell, and goes there. With every
  * result shown, the rest are listed too. A workbook's formulas worked out again follow (#3278).
  */
+
+import { type FormulaResult, formulaResults } from "../../../shared/formulaResults";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { sheetNameOfHeader } from "../../../shared/workbookTable";
 import { ClaimMarkIcon, type ClaimMarkState } from "../components/icons";
@@ -11,7 +13,7 @@ import { useCardPlace } from "../editor/checkPlace";
 import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
 import { showClaim } from "./fileClaims";
-import { type FormulaResult, formulaResults } from "./formulaResults";
+import { opensInPlace } from "./firstToLook";
 
 export const MARK_ICON = {
   supported: "supported",
@@ -52,10 +54,8 @@ export function FileCheckList({
   const t = useT();
   const { verification } = file;
   const tab = useCardPlace(file.checkDoc.targetId);
-  // A workbook checked before its cells kept their addresses is gone to by its words.
-  const inPlace = kind === "deck" || (kind === "workbook" && verification?.workbook?.cells);
   const press = (row: { checkId: string; page: number | null }, words: string) => {
-    if (!inPlace) return goTo(row.page, words);
+    if (!opensInPlace(kind, file)) return goTo(row.page, words);
     onShown();
     showClaim(tab, row.checkId);
   };

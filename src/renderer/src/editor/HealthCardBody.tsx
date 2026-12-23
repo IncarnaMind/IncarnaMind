@@ -148,7 +148,7 @@ export function HealthCardBody({
   /** Goes to the row's next sentence; none: the rows only count. */
   onRow: ((row: CheckRow, places: readonly number[]) => void) | null;
   /** Whether a row has somewhere to go; by default, any place. */
-  canGo?: (places: readonly number[]) => boolean;
+  canGo?: (places: readonly number[], row: CheckRow) => boolean;
   problem: CardProblem | CardNeedsAi | null;
   /** That nothing comes from the program checking it (#4995). */
   silent?: string | null | undefined;
@@ -210,7 +210,7 @@ export function HealthCardBody({
                 type="button"
                 data-testid={`${testId}-health-${row}`}
                 data-count={count}
-                disabled={onRow === null || !canGo(places)}
+                disabled={onRow === null || !canGo(places, row)}
                 className="check-row"
                 onClick={() => onRow?.(row, places)}
               >

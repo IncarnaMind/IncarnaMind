@@ -220,6 +220,7 @@ const {
     ask: { agent: AgentPairing; count: number };
     primary: boolean;
     disabled: boolean;
+    corrections?: boolean;
     onAsked(): void;
   }>;
   useAskAll(
@@ -1121,6 +1122,56 @@ describe("Fix all button count matches the path taken on a 132-sentence Note (#8
         expect(confirmation).not.toBeNull();
         const text = confirmation ? translate(lang, confirmation.message, confirmation.params) : "";
         expect(text).toBe(expectedNotice);
+      } finally {
+        await mounted.unmount();
+        editor.destroy();
+      }
+    },
+  );
+
+  // protects=a file's request says it holds the first 30 of its sentences and where all of them are, and never talks of accepting changes, which a file has none of (#4992); fails_when=the rest is dropped in silence, or the notice is a Note's
+  test.each([
+    [
+      "en",
+      "Ask Claude Code for corrections",
+      "Opened Claude Code with the first 30 of 132 sentences. Send it there. “Copy corrections” gives you all of them.",
+    ],
+    [
+      "zh-CN",
+      "请 Claude Code 给出更正",
+      "已打开 Claude Code，先填入 132 句里的前 30 句，在那里发送即可。“复制更正”可以一次复制全部。",
+    ],
+  ] as const)(
+    "asks for a file's corrections and says how many were sent (%s)",
+    async (lang, expectedButton, expectedNotice) => {
+      setLanguage(lang);
+      const editor = editorWithFlaggedSentences(132);
+      bridge.askAgent.mockResolvedValue({ kind: "opened" as const });
+      const Harness = () => {
+        const ask = useAskAll(editor, "mind-1", true);
+        if (!ask) return null;
+        return createElement(AskAgentAllButton, {
+          editor,
+          mindId: "mind-1",
+          ask,
+          primary: false,
+          disabled: false,
+          corrections: true,
+          onAsked: () => undefined,
+        });
+      };
+      const mounted = await mount(createElement(Harness));
+      try {
+        const button = mounted.container.querySelector<HTMLElement>(
+          '[data-testid="badge-ask-agent-all"]',
+        );
+        expect(button?.textContent).toBe(expectedButton);
+        await act(async () => button?.click());
+        expect(bridge.askInNote).not.toHaveBeenCalled();
+        const confirmation = useNotices.getState().confirmation;
+        expect(confirmation && translate(lang, confirmation.message, confirmation.params)).toBe(
+          expectedNotice,
+        );
       } finally {
         await mounted.unmount();
         editor.destroy();

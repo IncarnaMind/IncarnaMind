@@ -223,6 +223,12 @@ export interface SettingsCoreApi {
    */
   saveCheckRecord(mindId: string): Promise<SavedCheckRecord>;
   /**
+   * A checked file's corrections as plain text (#4992), in the file's order: each line that needs a
+   * look, where it stands, and what to write instead or what is wrong with it. A Document kept
+   * inside its Folder gives neither its name, its words nor the change.
+   */
+  fileCorrections(targetId: string): Promise<string>;
+  /**
    * Saves a comparison table as an Excel workbook (#132) into the Output location, as
    * `saveMindExport` does. A Document a row, a Question a column: each cell its Answer's text,
    * or a number or date with its words as written in its note when the Answer is a single
@@ -407,6 +413,7 @@ export const settingsCoreApiMethods: Record<keyof SettingsCoreApi, true> = {
   restoreMindExport: true,
   setCheckComments: true,
   saveCheckRecord: true,
+  fileCorrections: true,
   saveComparisonExport: true,
   saveComparisonCsvExport: true,
   formatCitations: true,
