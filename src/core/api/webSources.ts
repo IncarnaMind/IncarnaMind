@@ -5,6 +5,7 @@ import type {
   SavedExport,
   SavedFile,
   SentenceChecksExported,
+  UnnamedSources,
 } from "./exports";
 import type { ExternalService } from "./providers";
 import type { WordCellLook, WordParagraphLook, WordRunLook, WordTableLook } from "./wordImport";
@@ -114,6 +115,7 @@ export interface MindExport extends MindExportPreview {
    * share page, a source pack.
    */
   footnotes: number;
+  unnamedSources?: UnnamedSources;
   /** The comments from an earlier check it was exported without, that the Mind's Word file holds; absent for none. */
   earlierCheckComments?: number;
 }
@@ -144,6 +146,7 @@ export type SavedMindExport =
         | "markAiText"
         | "footnotes"
         | "earlierCheckComments"
+        | "unnamedSources"
       >)
   | Exclude<SavedExport, { status: "saved" }>;
 

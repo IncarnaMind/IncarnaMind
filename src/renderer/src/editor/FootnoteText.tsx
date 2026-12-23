@@ -19,7 +19,7 @@ import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { type Ref, useContext, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { BLOCK_ID_ATTRIBUTE, FOOTNOTE_NODE } from "../../../core/api";
-import { withheldDocumentLabel } from "../../../core/checkRecord/wallGate";
+import { withheldDocumentLabel } from "../../../core/checkRecord/withheldLabel";
 import { translate } from "../../../shared/i18n";
 import type { Translate } from "../../../shared/locations";
 import { languageNow } from "../i18n";
@@ -30,7 +30,7 @@ import { Citation } from "./citationSchema";
 import { ClaimCheck } from "./claimChecks";
 import { contentDifference } from "./contentDifference";
 import { gateCopiedCitations } from "./copyNotes";
-import { inspectFootnoteWall, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
+import { isFootnoteWalled, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
 import { FOOTNOTE_CONTENT } from "./footnoteSchema";
 import { InFootnoteContext, MindIdContext } from "./mindContext";
 import { NoteClipboard } from "./noteClipboard";
@@ -129,21 +129,11 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
       const gate = rendererWallGate(library, store.documents, folderId);
       const language = languageNow();
       const t: Translate = (key, params) => translate(language, key, params);
-      const walledFolderNames = new Set(
-        (library?.groups ?? []).filter((group) => group.keepInside).map((group) => group.name),
-      );
-      const validWithheldLabels = new Set<string>(
-        libraryLoaded
-          ? [...walledFolderNames].map((folder) => withheldDocumentLabel(folder, t))
-          : [],
-      );
       return {
         schema,
         gate,
         libraryLoaded,
         documents: store.documents,
-        walledFolderNames,
-        validWithheldLabels,
         language,
         t,
         restricted: !libraryLoaded || !gate.seesAllDocuments,
@@ -174,30 +164,10 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
       const fullFootnote = footnoteNodeById(footnoteId);
       if (fullFootnote) candidates.push(fullFootnote);
       if (!this.editor.isDestroyed) candidates.push(this.editor.state.doc);
-      if (candidates.length === 0) {
-        return Fragment.from(schema.text(`[${withheldDocumentLabel("", state.t)}]`));
-      }
-      let walled = false;
-      const labels = new Set<string>();
-      for (const candidate of candidates) {
-        const wall = inspectFootnoteWall(
-          candidate,
-          state.gate,
-          state.libraryLoaded,
-          state.validWithheldLabels,
-          state.t,
-        );
-        if (wall.walled) {
-          walled = true;
-          for (const label of wall.labels) labels.add(label);
-        }
-      }
-      if (!walled) return null;
-      const labelText =
-        labels.size > 0
-          ? [...labels].join(state.t("export.parts.separator"))
-          : withheldDocumentLabel("", state.t);
-      return Fragment.from(schema.text(`[${labelText}]`));
+      const walled =
+        candidates.length === 0 ||
+        candidates.some((each) => isFootnoteWalled(each, state.gate, state.libraryLoaded));
+      return walled ? Fragment.from(schema.text(`[${withheldDocumentLabel(state.t)}]`)) : null;
     };
 
     const base = DOMSerializer.fromSchema(this.editor.schema);
@@ -213,19 +183,12 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
               gate: state.gate,
               libraryLoaded: state.libraryLoaded,
               documents: state.documents,
-              walledFolderNames: state.walledFolderNames,
               language: state.language,
               figureRuns: () => [],
             })
           : fragment);
       const out = base.serializeFragment(safe, options, target);
-      gateCopiedCitations(
-        out,
-        safe,
-        state.gate,
-        state.language,
-        state.libraryLoaded ? state.walledFolderNames : undefined,
-      );
+      gateCopiedCitations(out, safe, state.gate, state.language);
       return out;
     };
 
@@ -243,7 +206,6 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
               gate: state.gate,
               libraryLoaded: state.libraryLoaded,
               documents: state.documents,
-              walledFolderNames: state.walledFolderNames,
               language: state.language,
               figureRuns: () => [],
             });
@@ -261,7 +223,6 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
                     gate: state.gate,
                     libraryLoaded: state.libraryLoaded,
                     documents: state.documents,
-                    walledFolderNames: state.walledFolderNames,
                     language: state.language,
                     figureRuns: () => [],
                   })

@@ -7,6 +7,7 @@ import type { CheckRecordFailure, CheckRecordFormat, SavedFile } from "../api";
 import { formatScheduleModel } from "../chatModelNames";
 import { fileCorrections } from "../checkRecord/corrections";
 import { createWallGate } from "../checkRecord/wallGate";
+import { unnamedSourcesOf } from "../checkRecord/withheldLabel";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { figureScheduleBook } from "../exports/figureScheduleBook";
 import { ownFileOf } from "../exports/ledger";
@@ -184,7 +185,8 @@ export function apiExports(
       const saved: { format: CheckRecordFormat; file: SavedFile }[] = [];
       const failures: CheckRecordFailure[] = [];
       let firstError: unknown;
-      for (const { format, make } of await checkRecord.files(mindId)) {
+      const { record, makers } = await checkRecord.files(mindId);
+      for (const { format, make } of makers) {
         try {
           const { fileName, data } = await make();
           const result = await saveExport(fileName, data, mindId);
@@ -206,6 +208,7 @@ export function apiExports(
         file: first.file,
         withCsv: first.format === "pdf" && saved.some((each) => each.format === "csv"),
         failures,
+        ...(record.unnamedSources && { unnamedSources: record.unnamedSources }),
       };
     },
     saveFigureScheduleExport: async (mindId) => {
@@ -213,40 +216,39 @@ export function apiExports(
       if (schedule.progress) throw new InvalidInputError({ key: "error.figure.checking" });
       const providers = await chat.list();
       const liveDocs = documents.names();
+      const gate = createWallGate({
+        documents: liveDocs,
+        keptInside: (documentId) =>
+          mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+        hasWall: hasWallOutside(mindId),
+      });
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
         documents: liveDocs,
         userName: settings.get().user.authorName,
         modelName: (model) => formatScheduleModel(providers, model, settings.get().language),
-        gate: createWallGate({
-          documents: liveDocs,
-          keptInside: (documentId) =>
-            mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
-          hasWall: hasWallOutside(mindId),
-        }),
+        gate,
       });
       const bytes = writeXlsx(book, deflateRawSync, { author: "IncarnaMind", created: now() });
       const name = translate(settings.get().language, "figures.exportName", {
         name: schedule.name,
       });
-      return saveExport(`${safeFileName(name, "Note")}.xlsx`, bytes, mindId);
+      const saved = await saveExport(`${safeFileName(name, "Note")}.xlsx`, bytes, mindId);
+      return saved.status === "saved" ? { ...saved, ...unnamedSourcesOf(gate) } : saved;
     },
     saveComparisonExport: async (input) => {
       const ref: Record<string, unknown> = isRecord(input) ? input : {};
-      const { fileName, data, unverifiedCitations, hiddenColumns } = comparisonExport.workbook(
-        ref.mindId,
-        ref.tableId,
-      );
+      const { fileName, data, ...said } = comparisonExport.workbook(ref.mindId, ref.tableId);
       const saved = await saveExport(
         fileName,
         data,
         typeof ref.mindId === "string" ? ref.mindId : null,
       );
-      return saved.status === "saved" ? { ...saved, unverifiedCitations, hiddenColumns } : saved;
+      return saved.status === "saved" ? { ...saved, ...said } : saved;
     },
     saveComparisonCsvExport: async (input) => {
       const ref: Record<string, unknown> = isRecord(input) ? input : {};
-      const { fileName, data, unverifiedCitations, hiddenColumns } = comparisonExport.csv(
+      const { fileName, data, ...said } = comparisonExport.csv(
         ref.mindId,
         ref.tableId,
         ref.documentIds,
@@ -256,7 +258,7 @@ export function apiExports(
         data,
         typeof ref.mindId === "string" ? ref.mindId : null,
       );
-      return saved.status === "saved" ? { ...saved, unverifiedCitations, hiddenColumns } : saved;
+      return saved.status === "saved" ? { ...saved, ...said } : saved;
     },
     saveSkillExport: async (skillId) => {
       const { fileName, data } = await skills.exportZip(skillId);

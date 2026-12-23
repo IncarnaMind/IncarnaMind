@@ -11,7 +11,6 @@ import { liveDocumentOf } from "../../shared/citations";
 import { partCitations, restsOnPassage } from "../../shared/claimParts";
 import { partQuotes } from "../../shared/claimReason";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
-import type { Translate } from "../../shared/locations";
 import type { SourceDocument } from "../../shared/sources";
 import type {
   CheckedVersion,
@@ -19,7 +18,6 @@ import type {
   ClaimCheckAttributes,
   ClaimCheckFailure,
   ClaimCheckPart,
-  FigureScheduleRow,
   RecordCiteResult,
 } from "../api";
 
@@ -99,6 +97,8 @@ export interface WallGate {
   keptInside(id: string): string | null;
   checkId(id: string, contentHash?: string): WallCheckOutcome;
   checkCitation(citation: Partial<CitationAttributes>): WallCheckOutcome & { hasIdentity: boolean };
+  /** The walled Documents asked about so far, by id, each with the Folder that keeps it. */
+  readonly walled: ReadonlyMap<string, string>;
 }
 
 export interface WallGateSources {
@@ -142,6 +142,13 @@ export function createWallGate(sources: WallGateSources): WallGate {
   const hasWall = sources.reach != null || sources.hasWall === true || anyDocWalled;
   const seesAllDocuments = !anyDocWalled && !anyDocOutsideReach && sources.hasWall !== true;
 
+  const walled = new Map<string, string>();
+  const folderOf = (id: string, liveId = id): string | null => {
+    const folder = keptInside(liveId) ?? (liveId === id ? null : keptInside(id));
+    if (folder !== null) walled.set(liveId, folder);
+    return folder;
+  };
+
   const checkId = (id: string, contentHash?: string): WallCheckOutcome => {
     if (id === "" || isLibraryDocumentId(id)) {
       return { walledFolder: null, outsideReach: false, goneUnderWall: false };
@@ -151,11 +158,11 @@ export function createWallGate(sources: WallGateSources): WallGate {
       sources.documents,
     );
     if (live) {
-      const folder = keptInside(live.id) ?? (live.id !== id ? keptInside(id) : null);
+      const folder = folderOf(id, live.id);
       const outsideReach = sources.reach != null && !sources.reach.has(live.id);
       return { walledFolder: folder, outsideReach, goneUnderWall: false };
     }
-    const folder = keptInside(id);
+    const folder = folderOf(id);
     const outsideReach = sources.reach != null && !sources.reach.has(id);
     return { walledFolder: folder, outsideReach, goneUnderWall: hasWall };
   };
@@ -169,12 +176,11 @@ export function createWallGate(sources: WallGateSources): WallGate {
     }
     const live = liveDocumentOf(citation, sources.documents);
     if (live) {
-      const folder =
-        keptInside(live.id) ?? (rawId !== "" && live.id !== rawId ? keptInside(rawId) : null);
+      const folder = folderOf(rawId || live.id, live.id);
       const outsideReach = sources.reach != null && !sources.reach.has(live.id);
       return { walledFolder: folder, outsideReach, goneUnderWall: false, hasIdentity: true };
     }
-    const folder = rawId !== "" ? keptInside(rawId) : null;
+    const folder = rawId !== "" ? folderOf(rawId) : null;
     const outsideReach = sources.reach != null && (rawId === "" || !sources.reach.has(rawId));
     const hasIdentity =
       rawId !== "" || (typeof citation.documentName === "string" && citation.documentName !== "");
@@ -187,7 +193,15 @@ export function createWallGate(sources: WallGateSources): WallGate {
   };
 
   const hidesUnknownReads = !seesAllDocuments || sources.reach != null;
-  return { hasWall, seesAllDocuments, hidesUnknownReads, keptInside, checkId, checkCitation };
+  return {
+    hasWall,
+    seesAllDocuments,
+    hidesUnknownReads,
+    keptInside,
+    checkId,
+    checkCitation,
+    walled,
+  };
 }
 
 export function addRef(
@@ -469,93 +483,4 @@ export function gateOutsideScopeDetail(
       : detail;
   }
   return gate.hasWall ? null : detail;
-}
-
-/** Shared wording for a walled source Document when the reader has no `reach` restriction (#4050). */
-export function withheldDocumentLabel(folder: string, t: Translate): string {
-  return folder.trim() !== ""
-    ? t("citation.reason.kept-inside", { folder })
-    : t("checkRecord.keptInsideUnnamed");
-}
-
-export type RecordFigureRow = FigureScheduleRow & {
-  /**
-   * Present when any source behind this Figure schedule row is walled or outside the reader's
-   * reach (#4050): holds the same withheld-Document label other record rows use (`null` when a
-   * `reach` restricts the reader or the Document is gone under a wall).
-   */
-  withheldDocument?: string | null;
-};
-
-/**
- * Runs a Figure schedule row's source citations through the same `WallGate` used for check record
- * reasons (#4050). When blocked, withholds source value, Document, location, difference and reason
- * while keeping the Note's own figure and the verdict.
- */
-export function gateFigureScheduleRow(
-  row: FigureScheduleRow,
-  gate: WallGate,
-  reach: ReadonlySet<string> | null | undefined,
-  t: Translate,
-): RecordFigureRow {
-  const candidates: { citation: Partial<CitationAttributes> }[] = [];
-  const push = (citation: Partial<CitationAttributes> | null | undefined) => {
-    if (citation) candidates.push({ citation });
-  };
-  push(row.source);
-  push(row.sourceInput?.citation);
-  push(row.sourceInput?.unitStatement?.citation);
-  for (const input of row.calculated?.figure.inputs ?? []) {
-    push(input.citation);
-    push(input.unitStatement?.citation);
-  }
-  const workbook = row.calculated?.figure.workbook;
-  if (workbook) {
-    push(workbook.cell.input?.citation);
-    push(workbook.cell.input?.unitStatement?.citation);
-    push(workbook.text?.citation);
-  }
-  for (const proof of row.sourceFooting ?? []) {
-    for (const input of proof.inputs) {
-      push(input.citation);
-      push(input.unitStatement?.citation);
-    }
-  }
-  for (const citation of row.analysisRecord?.citations ?? []) push(citation);
-
-  const wall = evaluateWall(candidates, gate);
-  const blocked =
-    wall.candidatesBlocked ||
-    wall.walledFolders.size > 0 ||
-    wall.hasOutsideReach ||
-    wall.hasGoneUnderWall;
-  if (!blocked) return row;
-
-  const withheldDocument =
-    reach == null && wall.walledFolders.size > 0
-      ? [...wall.walledFolders]
-          .map((folder) => withheldDocumentLabel(folder, t))
-          .join(t("export.parts.separator"))
-      : null;
-
-  return {
-    ...row,
-    source: null,
-    sourceInput: null,
-    sourceValue: null,
-    sourceShown: null,
-    roundedFrom: null,
-    difference: null,
-    statedUnit: undefined,
-    sourceFooting: [],
-    reason: null,
-    analysisRecord: undefined,
-    calculated: row.calculated
-      ? {
-          ...row.calculated,
-          figure: { ...row.calculated.figure, inputs: [], workbook: undefined },
-        }
-      : null,
-    withheldDocument,
-  };
 }

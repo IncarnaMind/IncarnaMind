@@ -152,20 +152,35 @@ describe("what exports keep of a Mind's font", () => {
     );
   });
 
-  test("Word is told which text is Chinese, whatever language the app is in", async () => {
-    const { core } = await setUp();
-    const languages = async (text: string) => {
+  test.each([
+    ["en", "Neap tides are weak and they come twice in the month.", false],
+    ["zh-CN", "Neap tides are weak and they come twice in the month.", false],
+    ["en", "小潮较弱，每月出现两次，最强的潮汐在满月之后到来。", true],
+    ["zh-CN", "小潮较弱，每月出现两次，最强的潮汐在满月之后到来。", true],
+    ["zh-CN", "小潮は弱く、月に二回あります。最も強い潮は満月の後に来ます。", false],
+    ["zh-CN", "소조는 약하고 한 달에 두 번 옵니다.", false],
+    // Too short to tell: the app's language says.
+    ["zh-CN", "Tides 2026", true],
+    ["en", "Tides 2026", false],
+  ] as const)(
+    "Word gets Chinese faces and language for a Chinese Note alone (%s: %s)",
+    async (language, text, chinese) => {
+      const { core } = await setUp();
+      await core.updateSettings({ user: { language } });
       const mind = await core.createMind({ title: "Tides" });
       const client = await connectToMind(core, mind.id);
       writeMind(client, [{ type: "paragraph", content: [{ type: "text", text }] }]);
+      await client.settled();
       const files = unzip((await core.exportMind(mind.id, { format: "docx" })).data);
-      return /<w:lang [^>]*>/.exec(part(files, "word/styles.xml"))?.[0];
-    };
-    expect(await languages("Neap tides are weak.")).toBe('<w:lang w:val="en-US"/>');
-    expect(await languages("小潮较弱，每月出现两次，最强的潮汐在满月之后到来。")).toBe(
-      '<w:lang w:val="en-US" w:eastAsia="zh-CN"/>',
-    );
-  });
+      const styles = part(files, "word/styles.xml");
+      expect(/<w:lang [^>]*>/.exec(styles)?.[0]).toBe(
+        chinese ? '<w:lang w:val="en-US" w:eastAsia="zh-CN"/>' : '<w:lang w:val="en-US"/>',
+      );
+      expect(/<w:rPrDefault><w:rPr>(<w:rFonts [^>]*\/>)/.exec(styles)?.[1]).toBe(
+        `<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"${chinese ? ' w:eastAsia="等线"' : ""} w:cs="Calibri"/>`,
+      );
+    },
+  );
 
   test("Word's footnotes name no face of their own, so they are in the Mind's font", async () => {
     const { core } = await setUp();

@@ -1,6 +1,13 @@
-import type { ExportMindOptions, ExportPreferences, SentenceChecksExported } from "../../core/api";
+import type {
+  ExportMindOptions,
+  ExportPreferences,
+  SentenceChecksExported,
+  UnnamedSources,
+} from "../../core/api";
+import type { Language } from "../../core/language";
 import { optionsFor } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
+import { unitsOf } from "../../shared/i18n/join";
 import type { Translate } from "../../shared/locations";
 
 /** A Word file with choices of its own: a checked file with its check comments (#4170), or a clean copy. */
@@ -138,6 +145,25 @@ export function myCommentsPart(count: number, shown: boolean, t: Translate): str
 export function fileCommentsPart(count: number, t: Translate): string | null {
   if (count === 0) return null;
   return count === 1 ? t("export.fileComments.one") : t("export.fileComments.other", { count });
+}
+
+/** The Saved line's part on the sources the file doesn't name, with the Folders they are kept inside. */
+export function unnamedSourcesPart(
+  sources: UnnamedSources | undefined,
+  t: Translate,
+  language: Language,
+): string | null {
+  if (!sources) return null;
+  const folders =
+    sources.folders.length === 0
+      ? t("export.unnamedSources.someFolder")
+      : unitsOf(
+          sources.folders.map((folder) => t("export.unnamedSources.folder", { folder })),
+          language,
+        );
+  return sources.count === 1
+    ? t("export.unnamedSources.one", { folders })
+    : t("export.unnamedSources.other", { count: sources.count, folders });
 }
 
 /** The Saved line's part on the comments from an earlier check a Word file was written without. */

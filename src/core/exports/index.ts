@@ -83,9 +83,13 @@ import {
   gateCitation,
   isWallBlocked,
   type WallGate,
-  withheldDocumentLabel,
 } from "../checkRecord/wallGate";
 import { wallWording } from "../checkRecord/wallWording";
+import {
+  keptInsideLabel,
+  unnamedSourcesOf,
+  withheldDocumentLabel,
+} from "../checkRecord/withheldLabel";
 import { citedPageKey } from "../citedPages";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { safeFileName } from "../fileNames";
@@ -156,7 +160,12 @@ export interface ExportsDependencies {
   /** A Folder's, Tag's or Document's name; null for one that isn't there. */
   scopeItemName(kind: ScopeKind, id: string): string | null;
   /** The Mind's citation style (#289), and the language its text is in, which a style may take. */
-  citationStyle(mindId: string): { style: ResolvedCitationStyle; textLanguage: Language };
+  citationStyle(mindId: string): {
+    style: ResolvedCitationStyle;
+    textLanguage: Language;
+    /** Its Chinese characters are Chinese, not Japanese or Korean: the text says so, or nothing says otherwise. */
+    chineseFonts: boolean;
+  };
   /** The family the Mind's font is written as in Word and HTML; null: the default. */
   font(mindId: string): string | null;
   /** The Mind's line spacing, a multiple of a single line; null: its text size's own. */
@@ -258,6 +267,7 @@ interface Prepared {
   language: Language;
   style: ResolvedCitationStyle;
   textLanguage: Language;
+  chineseFonts: boolean;
   documents: readonly (SourceDocument & Pick<Document, "reference">)[];
   bibliography: boolean;
   listed: boolean;
@@ -293,16 +303,20 @@ export function createExports(deps: ExportsDependencies) {
     const { format, includeQuestions, cleanCopy } = parsed;
     const mind = deps.mind(mindId);
     const language = deps.language();
-    const { style, textLanguage } = deps.citationStyle(mind.id);
+    const { style, textLanguage, chineseFonts } = deps.citationStyle(mind.id);
     const documents = deps.liveDocuments();
     const kept = deps.keptCitationTexts();
-    const gate = createWallGate({
-      documents,
-      keptInside: deps.keptInside
-        ? (documentId) => deps.keptInside?.(mind.id, documentId) ?? null
-        : null,
-      ...(deps.hasWall !== undefined && { hasWall: deps.hasWall(mind.id) }),
-    });
+    const gateOf = () =>
+      createWallGate({
+        documents,
+        keptInside: deps.keptInside
+          ? (documentId) => deps.keptInside?.(mind.id, documentId) ?? null
+          : null,
+        ...(deps.hasWall !== undefined && { hasWall: deps.hasWall(mind.id) }),
+      });
+    const gate = gateOf();
+    // What a check read isn't a source of the file: its own gate, so the Saved line doesn't count it.
+    const checksGate = gateOf();
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
     let checkedOf: (attributes: Partial<CitationAttributes>) => string[] = () => [];
     const footnote = (attributes: Record<string, unknown>): Footnote => {
@@ -344,7 +358,7 @@ export function createExports(deps: ExportsDependencies) {
         if (gated.ownBlocked) {
           return {
             documentId: null,
-            documentName: withheldDocumentLabel(gated.own.walledFolder ?? "", t),
+            documentName: withheldDocumentLabel(t),
             location: null,
             contentHash: null,
           };
@@ -360,9 +374,7 @@ export function createExports(deps: ExportsDependencies) {
       comparisonRowName: (documentId) => {
         if (documentId === "") return undefined;
         const outcome = gate.checkId(documentId);
-        return isWallBlocked(outcome)
-          ? withheldDocumentLabel(outcome.walledFolder ?? "", t)
-          : undefined;
+        return isWallBlocked(outcome) ? withheldDocumentLabel(t) : undefined;
       },
       // A table whose cells the User changed is no longer all the Analysis's: no note says it is.
       tableNote: (run, table) => {
@@ -430,13 +442,14 @@ export function createExports(deps: ExportsDependencies) {
       readOptions.sentenceChecks = failedSentences(fragment, {
         versions: versionsWithLibrary(documents, deps.libraryVersion?.(mind.id)),
         documents,
-        gate,
+        gate: checksGate,
         folderId: mind.folderId,
         scope: doc ? mindScopeOf(doc) : null,
         title: resolvedTitle,
         scopeItemName: deps.scopeItemName,
         withholdsNote: (element) => (readOptions.withheldFootnote?.(element) ?? null) !== null,
-        sourceOf: (passage) => footnoteOf(passage, documents, kept, language, deps, gate).source,
+        sourceOf: (passage) =>
+          footnoteOf(passage, documents, kept, language, deps, checksGate).source,
         quoteOf: (passage) => {
           const location = citationLocation(passage);
           const t: Translate = (key, params) => translate(language, key, params);
@@ -558,6 +571,7 @@ export function createExports(deps: ExportsDependencies) {
       language,
       style,
       textLanguage,
+      chineseFonts,
       documents,
       bibliography: deps.bibliography(mind.id),
       listed,
@@ -820,7 +834,7 @@ export function createExports(deps: ExportsDependencies) {
         shared = {
           documentId,
           name: gated.ownBlocked
-            ? withheldDocumentLabel(gated.own.walledFolder ?? "", t)
+            ? keptInsideLabel(gated.own.walledFolder ?? "", t)
             : citedName(
                 {
                   ...attributes,
@@ -941,133 +955,138 @@ export function createExports(deps: ExportsDependencies) {
       named?: Set<string>,
     ): Promise<MindExport> {
       const prepared = prepare(mindId, options, othersComments, named);
-      const { title, preview, language, format, documents } = prepared;
-      if ((format === "pdf" || format === "source-pack") && !deps.printer) {
-        throw new TranslatableError({ key: "error.checkRecord.noPdf" });
-      }
-      if (format === "source-pack") return sourcePack(prepared);
-      const thin = thinEntries(
-        (request) => deps.formatCitations({ ...request, language: prepared.textLanguage }),
-        documents,
-      );
-      if (format === "docx" && prepared.word) {
-        return exportIntoWord(prepared, prepared.word, thin, named !== undefined);
-      }
-      if (format === "share-page" && prepared.options.citationCards) {
-        return {
-          ...preview,
-          footnotes: 0,
-          data: await sharePage(prepared),
-          word: null,
-          needsDetails: [],
-          ...reviewOf(prepared, [], 0),
-        };
-      }
-      const { blocks, labels } = await styledBlocks(prepared, thin);
-      let data: Uint8Array;
-      let files: readonly ExportFile[] = [];
-      let commented: readonly FailedSentence[] = [];
-      let checkComments = 0;
-      let footnotes = 0;
-      let aiTextMarked = false;
-      /** Comments a new .docx has no words for, told before saving like a Word file's losses (#328). */
-      let lostComments: MindComment[] = [];
-      if (format === "markdown") {
-        ({ data, files, footnotes } = encodeMarkdownExport(blocks, labels));
-      } else if (format === "docx") {
-        const [{ renderDocx }, drawn] = await Promise.all([
-          import("./docx"),
-          withPictures(blocks, language, deps),
-        ]);
-        const citationMarks = deps.wordCitationTracker?.(prepared.mindId) ?? undefined;
-        ({ data, commented, checkComments, footnotes, aiTextMarked, lostComments } = renderDocx(
-          drawn,
-          {
-            title,
-            labels,
-            chinese: language === "zh-CN" || prepared.textLanguage === "zh-CN",
-            paper: deps.paper(),
-            created: deps.now(),
-            review: reviewChoices(prepared, false),
-            comments: prepared.comments,
-            font: prepared.font,
-            lineSpacing: prepared.lineSpacing,
-            marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
-            citationMarks,
-          },
-        ));
-        if (citationMarks) data = await citationMarks.readBack(data);
-        citationMarks?.commit();
-      } else if (format === "html" || format === "share-page") {
-        const [{ renderHtml }, drawn] = await Promise.all([
-          import("./html"),
-          withPictures(blocks, language, deps),
-        ]);
-        data = new TextEncoder().encode(
-          renderHtml(drawn, labels, {
-            language,
-            name: preview.fileName.slice(0, -".html".length),
-            font: prepared.font,
-            lineSpacing: prepared.lineSpacing,
-          }),
-        );
-      } else {
-        // Charts as Word has them: the picture, drawn at twice its size, else the table of values.
-        const [{ renderPrintHtml }, { bodyFamily }, drawn] = await Promise.all([
-          import("./printHtml"),
-          import("./html"),
-          withPictures(blocks, language, deps),
-        ]);
-        const { body, notes, footnotes: printedFootnotes } = renderPrintHtml(drawn, labels);
-        const marks = prepared.marks ?? DEFAULT_PRINTED_MARKS;
-        data = await printedPdf(deps.printer as Printer, {
-          language,
-          paper: deps.paper(),
-          title: preview.fileName.slice(0, -".pdf".length),
-          ...(prepared.font !== null && { fontFamily: bodyFamily(prepared.font) }),
-          body,
-          notes,
-          pageNumbers: marks.pageNumbers,
-          ...(marks.watermark !== null && { watermark: marks.watermark }),
-        });
-        footnotes = printedFootnotes;
-      }
-      const markAiText =
-        format === "docx"
-          ? prepared.options.markAiText
-            ? aiTextMarked
-              ? true
-              : null
-            : false
-          : null;
-      return {
-        ...preview,
-        markAiText,
-        // A comment whose words the text lost isn't in the file, so the Saved line doesn't count it.
-        myComments: preview.myComments - lostMine(lostComments),
-        footnotes,
-        data,
-        // A new Word file says what it couldn't keep too, as an imported one does (#328).
-        word:
-          lostComments.length === 0
-            ? null
-            : {
-                notKept: lostComments.map((comment) => ({
-                  key: `comment:${comment.id}`,
-                  kind: "comment" as const,
-                  author: comment.author,
-                  text: comment.text.slice(0, 120),
-                })),
-                unknownParts: [],
-                keptFurniture: [],
-                furnitureParts: [],
-              },
-        needsDetails: [...thin.documents],
-        ...(files.length > 0 && { files }),
-        ...reviewOf(prepared, commented, checkComments),
-      };
+      const file = await write(prepared, named !== undefined);
+      return { ...file, ...unnamedSourcesOf(prepared.gate) };
     },
   };
+
+  async function write(prepared: Prepared, forAgent: boolean): Promise<MindExport> {
+    const { title, preview, language, format, documents } = prepared;
+    if ((format === "pdf" || format === "source-pack") && !deps.printer) {
+      throw new TranslatableError({ key: "error.checkRecord.noPdf" });
+    }
+    if (format === "source-pack") return sourcePack(prepared);
+    const thin = thinEntries(
+      (request) => deps.formatCitations({ ...request, language: prepared.textLanguage }),
+      documents,
+    );
+    if (format === "docx" && prepared.word) {
+      return exportIntoWord(prepared, prepared.word, thin, forAgent);
+    }
+    if (format === "share-page" && prepared.options.citationCards) {
+      return {
+        ...preview,
+        footnotes: 0,
+        data: await sharePage(prepared),
+        word: null,
+        needsDetails: [],
+        ...reviewOf(prepared, [], 0),
+      };
+    }
+    const { blocks, labels } = await styledBlocks(prepared, thin);
+    let data: Uint8Array;
+    let files: readonly ExportFile[] = [];
+    let commented: readonly FailedSentence[] = [];
+    let checkComments = 0;
+    let footnotes = 0;
+    let aiTextMarked = false;
+    /** Comments a new .docx has no words for, told before saving like a Word file's losses (#328). */
+    let lostComments: MindComment[] = [];
+    if (format === "markdown") {
+      ({ data, files, footnotes } = encodeMarkdownExport(blocks, labels));
+    } else if (format === "docx") {
+      const [{ renderDocx }, drawn] = await Promise.all([
+        import("./docx"),
+        withPictures(blocks, language, deps),
+      ]);
+      const citationMarks = deps.wordCitationTracker?.(prepared.mindId) ?? undefined;
+      ({ data, commented, checkComments, footnotes, aiTextMarked, lostComments } = renderDocx(
+        drawn,
+        {
+          title,
+          labels,
+          chinese: prepared.chineseFonts,
+          paper: deps.paper(),
+          created: deps.now(),
+          review: reviewChoices(prepared, false),
+          comments: prepared.comments,
+          font: prepared.font,
+          lineSpacing: prepared.lineSpacing,
+          marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
+          citationMarks,
+        },
+      ));
+      if (citationMarks) data = await citationMarks.readBack(data);
+      citationMarks?.commit();
+    } else if (format === "html" || format === "share-page") {
+      const [{ renderHtml }, drawn] = await Promise.all([
+        import("./html"),
+        withPictures(blocks, language, deps),
+      ]);
+      data = new TextEncoder().encode(
+        renderHtml(drawn, labels, {
+          language,
+          name: preview.fileName.slice(0, -".html".length),
+          font: prepared.font,
+          lineSpacing: prepared.lineSpacing,
+        }),
+      );
+    } else {
+      // Charts as Word has them: the picture, drawn at twice its size, else the table of values.
+      const [{ renderPrintHtml }, { bodyFamily }, drawn] = await Promise.all([
+        import("./printHtml"),
+        import("./html"),
+        withPictures(blocks, language, deps),
+      ]);
+      const { body, notes, footnotes: printedFootnotes } = renderPrintHtml(drawn, labels);
+      const marks = prepared.marks ?? DEFAULT_PRINTED_MARKS;
+      data = await printedPdf(deps.printer as Printer, {
+        language,
+        paper: deps.paper(),
+        title: preview.fileName.slice(0, -".pdf".length),
+        ...(prepared.font !== null && { fontFamily: bodyFamily(prepared.font) }),
+        body,
+        notes,
+        pageNumbers: marks.pageNumbers,
+        ...(marks.watermark !== null && { watermark: marks.watermark }),
+      });
+      footnotes = printedFootnotes;
+    }
+    const markAiText =
+      format === "docx"
+        ? prepared.options.markAiText
+          ? aiTextMarked
+            ? true
+            : null
+          : false
+        : null;
+    return {
+      ...preview,
+      markAiText,
+      // A comment whose words the text lost isn't in the file, so the Saved line doesn't count it.
+      myComments: preview.myComments - lostMine(lostComments),
+      footnotes,
+      data,
+      // A new Word file says what it couldn't keep too, as an imported one does (#328).
+      word:
+        lostComments.length === 0
+          ? null
+          : {
+              notKept: lostComments.map((comment) => ({
+                key: `comment:${comment.id}`,
+                kind: "comment" as const,
+                author: comment.author,
+                text: comment.text.slice(0, 120),
+              })),
+              unknownParts: [],
+              keptFurniture: [],
+              furnitureParts: [],
+            },
+      needsDetails: [...thin.documents],
+      ...(files.length > 0 && { files }),
+      ...reviewOf(prepared, commented, checkComments),
+    };
+  }
 
   /** What a Word file says for review (#107): the User's edits are tracked only in a file of theirs. */
   function reviewChoices(prepared: Prepared, imported: boolean): ReviewChoices {
@@ -1329,7 +1348,7 @@ export function footnoteOf(
       : null;
   if (gated?.ownBlocked) {
     return {
-      source: withheldDocumentLabel(gated.own.walledFolder ?? "", t),
+      source: withheldDocumentLabel(t),
       unverified,
       ...(failed && { failed }),
     };

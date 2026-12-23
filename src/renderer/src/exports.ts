@@ -11,6 +11,7 @@ import {
   type SavedExport,
   type SavedMindExport,
   type SentenceChecksExported,
+  type UnnamedSources,
   type WordExportLoss,
 } from "../../core/api";
 import {
@@ -114,6 +115,8 @@ export type ExportResult = { tableId?: string } & (
       unverified: number;
       /** The comparison-table columns the file leaves out, for the line to say. */
       hiddenColumns: number;
+      /** The Documents the file leaves unnamed, kept inside a Folder, which only the line names. */
+      unnamedSources?: UnnamedSources;
       /** Made by Verify from someone else's file: its comments have their own choice (#110). */
       othersFile: boolean;
       /** Written again beside this file, which the User had changed (#110); null otherwise. */
@@ -372,6 +375,7 @@ export function savedResult(
       at: Date.now(),
       unverified: "unverifiedCitations" in saved ? saved.unverifiedCitations : 0,
       hiddenColumns: "hiddenColumns" in saved ? saved.hiddenColumns : 0,
+      ...(saved.unnamedSources && { unnamedSources: saved.unnamedSources }),
       othersFile: "othersFile" in saved && saved.othersFile,
       changedFile: ("changedFile" in saved && saved.changedFile) || null,
       checks: "sentenceChecks" in saved ? saved.sentenceChecks : NO_CHECKS,

@@ -168,6 +168,8 @@ export const NEW_DOCUMENT_STYLE_IDS: Readonly<Record<StyleRole, string>> = {
 const COMMENT_ROLES: ReadonlySet<StyleRole> = new Set(["commentText", "commentReference"]);
 
 const DEFAULT_BODY_FONT = "Calibri";
+/** Word's own Chinese face beside Calibri: with none named, each program picks its own, often a serif. */
+const DEFAULT_CHINESE_FONT = "等线";
 
 export function stylesPart(
   chinese: boolean,
@@ -177,7 +179,7 @@ export function stylesPart(
 ): string {
   const fonts =
     font === null
-      ? `<w:rFonts w:ascii="${DEFAULT_BODY_FONT}" w:hAnsi="${DEFAULT_BODY_FONT}" w:cs="${DEFAULT_BODY_FONT}"/>`
+      ? `<w:rFonts w:ascii="${DEFAULT_BODY_FONT}" w:hAnsi="${DEFAULT_BODY_FONT}"${chinese ? ` w:eastAsia="${DEFAULT_CHINESE_FONT}"` : ""} w:cs="${DEFAULT_BODY_FONT}"/>`
       : fontsXml(font);
   const bases: StyleBases = {
     paragraph: "Normal",

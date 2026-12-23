@@ -1,5 +1,7 @@
 import type * as Y from "yjs";
-import { isWallBlocked, type WallGate, withheldDocumentLabel } from "./wallGate";
+import type { Translate } from "../../shared/locations";
+import { isWallBlocked, type WallGate } from "./wallGate";
+import { keptInsideLabel, withheldDocumentLabel } from "./withheldLabel";
 
 export interface WallWording {
   withheldLabel: (folder: string) => string;
@@ -7,10 +9,16 @@ export interface WallWording {
   partsSeparator: string;
 }
 
-export const wallWording = (t: Parameters<typeof withheldDocumentLabel>[1]): WallWording => ({
-  withheldLabel: (folder) => withheldDocumentLabel(folder, t),
+export const wallWording = (t: Translate): WallWording => ({
+  withheldLabel: () => withheldDocumentLabel(t),
   deletedLabel: t("checkRecord.documentDeleted"),
   partsSeparator: t("export.parts.separator"),
+});
+
+/** `wallWording` for the User's own AI, which is told which Folder keeps a Document inside it. */
+export const agentWallWording = (t: Translate): WallWording => ({
+  ...wallWording(t),
+  withheldLabel: (folder) => keptInsideLabel(folder, t),
 });
 
 /**

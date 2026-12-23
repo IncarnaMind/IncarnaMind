@@ -287,6 +287,39 @@ describe("Export dialog disclosure for original Word file comments (#3821)", () 
   });
 });
 
+describe("Saved line on the sources a file doesn't name", () => {
+  test.each([
+    ["en", { count: 1, folders: ["Client A"] }, "1 source not named: kept inside Client A"],
+    [
+      "en",
+      { count: 3, folders: ["Client A", "Client B"] },
+      "3 sources not named: kept inside Client A, Client B",
+    ],
+    ["en", { count: 1, folders: [] }, "1 source not named: kept inside its Folder"],
+    ["zh-CN", { count: 1, folders: ["客户甲"] }, "有 1 个来源未写出名称：仅在“客户甲”内使用"],
+    [
+      "zh-CN",
+      { count: 3, folders: ["客户甲", "客户乙"] },
+      "有 3 个来源未写出名称：仅在“客户甲”、“客户乙”内使用",
+    ],
+  ] as const)("%s: %o", async (language, { count, folders }, said) => {
+    state.language = language;
+    await act(() => {
+      useExports.setState({
+        result: {
+          ...BASE_SAVED,
+          at: Date.now(),
+          unnamedSources: { count, folders: [...folders] },
+        },
+      });
+      root?.render(createElement(ExportResultLine, { mindId: BASE_SAVED.mindId }));
+    });
+    expect(container.querySelector('[data-testid="export-unnamed-sources"]')?.textContent).toBe(
+      said,
+    );
+  });
+});
+
 describe("Saved line disclosure for original Word file comments (#3821)", () => {
   test("shows kept file comments alongside left-out user comments in EN and zh-CN", async () => {
     await act(() => {

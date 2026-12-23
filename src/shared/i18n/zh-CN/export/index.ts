@@ -63,6 +63,7 @@ import { messages as trackedMessages } from "./tracked";
 import { messages as tryAgainMessages } from "./tryAgain";
 import { messages as unmarkedMessages } from "./unmarked";
 import { messages as unnamedDocumentMessages } from "./unnamedDocument";
+import { messages as unnamedSourcesMessages } from "./unnamedSources";
 import { messages as unverifiedMessages } from "./unverified";
 import { messages as watermarkMessages } from "./watermark";
 import { messages as wordMessages } from "./word";
@@ -133,6 +134,7 @@ export const messages = {
   ...tryAgainMessages,
   ...unmarkedMessages,
   ...unnamedDocumentMessages,
+  ...unnamedSourcesMessages,
   ...unverifiedMessages,
   ...watermarkMessages,
   ...wordMessages,

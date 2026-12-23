@@ -12,6 +12,7 @@ import {
   suggestedLeftOut,
   trackedChanges,
   unmarkedChecks,
+  unnamedSourcesPart,
 } from "../exportChecks";
 import { useExportDialog } from "../exportDialog";
 import { includeMyComments } from "../exportRewrites";
@@ -131,6 +132,7 @@ function ResultBody({
 }) {
   const t = useT();
   const dismiss = useExports((state) => state.dismiss);
+  const language = useLanguage();
   const { problem: error, run } = useSavedFileActions(t);
   const held = useHeld(line, { focusHolds: true });
   // Someone else's Word file with no comments says so quietly, before Change, not as a warning (#110).
@@ -150,6 +152,10 @@ function ResultBody({
                       : "export.hiddenColumns.other",
                     { count: result.hiddenColumns },
                   ),
+          },
+          {
+            testId: "export-unnamed-sources",
+            text: unnamedSourcesPart(result.unnamedSources, t, language),
           },
           { testId: "export-edits-tracked", text: result.editsTracked && t("export.editsTracked") },
           {

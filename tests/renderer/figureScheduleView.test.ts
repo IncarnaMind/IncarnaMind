@@ -924,7 +924,7 @@ test("withholds walled workbook cell-input formulas and walled Analysis differen
     expect(state.copied).toHaveBeenCalled();
     const [plain = "", html = ""] = (state.copied.mock.calls.at(-1) ?? []) as [string?, string?];
     for (const payload of [plain, html]) {
-      expect(payload).toContain("Kept inside Vault");
+      expect(payload).toContain("Kept inside its Folder");
       expect(payload).toContain("Total: 10");
       expect(payload).not.toContain("SecretSheet");
       expect(payload).not.toContain("SUM(B2:B3)");
@@ -1030,7 +1030,7 @@ test("withholds source-only labels on blocked omitted footing rows while keeping
     expect(state.copied).toHaveBeenCalled();
     const [plain = "", html = ""] = (state.copied.mock.calls.at(-1) ?? []) as [string?, string?];
     for (const payload of [plain, html]) {
-      expect(payload).toContain("Kept inside Vault");
+      expect(payload).toContain("Kept inside its Folder");
       expect(payload).not.toContain("Confidential Side-Letter Debt");
       expect(payload).toContain("Open Footing Line");
     }
