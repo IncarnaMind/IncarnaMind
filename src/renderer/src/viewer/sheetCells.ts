@@ -57,7 +57,7 @@ export function cellMarksOf(
   marks: CellMarks;
   cells: ReadonlyMap<string, CellPlace>;
   results: readonly ({ checkId: string; state: FileMarkState } & Partial<
-    Pick<FileCheckMark, "text" | "row">
+    Pick<FileCheckMark, "text" | "row" | "outdatedLook">
   >)[];
 } {
   const marks = new Map<string, Map<number, CellMark>>();
@@ -94,11 +94,12 @@ export function cellMarksOf(
       label: text,
     });
   }
-  const lines = file.marks.map(({ checkId, state, page, text, row }) => ({
+  const lines = file.marks.map(({ checkId, state, page, text, row, outdatedLook }) => ({
     checkId,
     state,
     page,
     text,
+    ...(outdatedLook && { outdatedLook }),
     ...(row && { row }),
   }));
   const results = [

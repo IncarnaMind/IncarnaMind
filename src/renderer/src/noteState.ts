@@ -86,6 +86,8 @@ export interface NoteState {
   toCheck: number;
   /** The sentences the card's not-checked row counts, which a Note that needs a look names too (#3358). */
   notChecked: number;
+  /** The results out of date since, by a change to what they rest on, and those of them in `look`. */
+  outdated?: { all: number; look: number };
   /** Retryable failed checks inside `notChecked` (e.g. no-evidence), not caused by a later edit. */
   unsettledFailed?: number;
   /** The places that say something and no check reads (#4978): with one, never the green. */
@@ -132,6 +134,9 @@ export function noteStateOf(
     canBeCited: health.notYetCited.length + health.citable.length,
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
+    ...(health.outdated && {
+      outdated: { all: health.outdated.length, look: health.outdatedLook?.length ?? 0 },
+    }),
     ...(unsettledFailed > 0 && { unsettledFailed }),
     ...namedUnreadPlaces(health),
   };
@@ -154,7 +159,12 @@ export function noteStateOf(
     };
   }
   if (look > 0) {
-    const mark: NoteStateMark = health.unsupported.length > 0 ? "unsupported" : "notFound";
+    const mark: NoteStateMark =
+      health.unsupported.length > 0
+        ? "unsupported"
+        : health.outdatedLook?.length === look
+          ? "recheck"
+          : "notFound";
     return {
       ...base,
       kind: "needs-look",
@@ -276,6 +286,18 @@ export function notCheckedOf(state: NoteState): number {
   return state.notChecked > 0 ? state.notChecked : state.toCheck;
 }
 
+/** Whether the sentences the not-checked row counts are all ones to check again: out of date, none never checked. */
+export const allOutdated = ({ notChecked, outdated }: NoteState): boolean =>
+  notChecked > 0 && outdated !== undefined && outdated.all - outdated.look === notChecked;
+
+/** That row in words, as every line that names it says it. */
+export function notCheckedWords(state: NoteState, t: Translate, language: Language): string {
+  const row = allOutdated(state) ? "checks.row.outdated" : "checks.row.notChecked";
+  return t(state.notChecked === 1 ? `${row}.one` : row, {
+    count: new Intl.NumberFormat(language).format(state.notChecked),
+  });
+}
+
 /** A workbook's formulas that differ from their saved result or leave a figure out, which `noteStateOf` counts as needing a look. */
 export const differsOf = (verification: Verification | null): number =>
   (verification?.workbook?.differs.length ?? 0) + (verification?.workbook?.leftOut?.length ?? 0);
@@ -308,11 +330,13 @@ export function noteStateParts(
               : "health.state.notRecalculated",
             { count: count(state.notRecalculated) },
           )
-        : notCheckedOf(state) > 0
-          ? t(notCheckedOf(state) === 1 ? "health.toCheck.one" : "health.toCheck", {
-              count: count(notCheckedOf(state)),
-            })
-          : t("health.state.notChecked"),
+        : allOutdated(state)
+          ? notCheckedWords(state, t, language)
+          : notCheckedOf(state) > 0
+            ? t(notCheckedOf(state) === 1 ? "health.toCheck.one" : "health.toCheck", {
+                count: count(notCheckedOf(state)),
+              })
+            : t("health.state.notChecked"),
       ...citable,
       ...unreadPlacesParts(state, t, language),
     ];
@@ -324,12 +348,7 @@ export function noteStateParts(
           count: count(state.look),
         }),
       );
-      if (state.notChecked > 0)
-        parts.push(
-          t(state.notChecked === 1 ? "checks.row.notChecked.one" : "checks.row.notChecked", {
-            count: count(state.notChecked),
-          }),
-        );
+      if (state.notChecked > 0) parts.push(notCheckedWords(state, t, language));
       if (state.cantCheck > 0)
         parts.push(
           t(state.cantCheck === 1 ? "checks.row.cantCheck.one" : "checks.row.cantCheck", {

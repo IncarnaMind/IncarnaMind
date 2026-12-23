@@ -19,6 +19,8 @@ export interface CheckMarks {
   at: string | null;
   /** No check read it all, and sentences still wait (#4995). */
   partly: boolean;
+  /** Out of date since, and not in `look`. */
+  outdated: number;
 }
 
 export interface CheckItemsOptions {

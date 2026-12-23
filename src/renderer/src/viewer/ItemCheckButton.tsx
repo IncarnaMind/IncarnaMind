@@ -12,7 +12,7 @@ import { buttonStyle } from "../components/ui";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
-import { cardStageOf } from "../editor/checkCardStage";
+import { askedAgain, cardStageOf } from "../editor/checkCardStage";
 import { useCardPlace } from "../editor/checkPlace";
 import { HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
@@ -31,7 +31,7 @@ import {
 import { useLanguage, useT } from "../i18n";
 import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
 import { itemKey, stopItemCheck, useItemChecks } from "../itemCheck";
-import { differsOf } from "../noteState";
+import { allOutdated, differsOf } from "../noteState";
 import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
 import { FileAskAll } from "./FileAskAll";
@@ -245,6 +245,8 @@ export function ItemCheckButton({
     onClose: () => setOpen(false),
   });
   const running = progress !== null;
+  const itemState = evaluation?.state ?? null;
+  const again = askedAgain(itemState);
   const markAt = (place: number) => {
     const claim = evaluation?.claims.find(
       (each) => each.sentence.from <= place && place < each.sentence.to,
@@ -306,7 +308,9 @@ export function ItemCheckButton({
             problem={cardProblem}
             silent={asked?.silent}
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
-            onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
+            outdated={itemState !== null && allOutdated(itemState)}
+            again={again}
+            onAgain={!running && !cardProblem ? () => runCheck(!unfinished && again === 0) : null}
           >
             {!unreadable && !running && file && <FixedSinceLine file={file} />}
             {!unreadable && !running && health && (

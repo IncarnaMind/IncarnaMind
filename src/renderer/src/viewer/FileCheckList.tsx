@@ -12,7 +12,7 @@ import { MetaLine } from "../components/MetaLine";
 import { useCardPlace } from "../editor/checkPlace";
 import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
-import { showClaim } from "./fileClaims";
+import { countsAsLook, showClaim } from "./fileClaims";
 import { opensInPlace } from "./firstToLook";
 
 export const MARK_ICON = {
@@ -62,10 +62,7 @@ export function FileCheckList({
     showClaim(tab, row.checkId);
   };
   const shown = file.marks
-    .filter(
-      (each) =>
-        (everyResult && kind !== "word") || each.state === "look" || each.state === "contradicted",
-    )
+    .filter((each) => (everyResult && kind !== "word") || countsAsLook(each))
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
   const where = (mark: FileCheckMark): string | null => {
     const cell = mark.blockId

@@ -22,7 +22,7 @@ import { useLanguage, useT } from "../i18n";
 import { focusNoteScope } from "../keptScope";
 import { turnOffLocalMode } from "../localMode";
 import { startMindCheck, useMindCheck, useMindCheckRun } from "../mindCheck";
-import { type NoteState, unreadForCard } from "../noteState";
+import { allOutdated, type NoteState, unreadForCard } from "../noteState";
 import { useLocalModelSaved } from "../savedProviders";
 import { useEmptyScopeLine } from "../scopeDocuments";
 import { useAppStore } from "../store";
@@ -37,7 +37,7 @@ import { roomBeside, textUnder } from "./checkCardHold";
 import { type CardStage, readLess, rowShownAt } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
 import { coverageOf, markKeyOf, sameCoverage, shownClaims } from "./claimChecks";
-import { ROW_WORDS, RowMark } from "./HealthCardBody";
+import { OUTDATED_WORDS, ROW_WORDS, RowMark } from "./HealthCardBody";
 import { type CheckRow, checkRows, type NoteHealth as Health } from "./healthCounts";
 import { CheckedMore } from "./MindCheckLine";
 import { useRunModel } from "./ModelChip";
@@ -120,8 +120,11 @@ export function HealthCard({
   ].filter((words): words is string => typeof words === "string");
   const signedOff = useSignOffCounts(editor);
 
-  const rowText = (row: CheckRow, count: number) =>
-    t(count === 1 ? `${ROW_WORDS[row]}.one` : ROW_WORDS[row], { count: format(count) });
+  const outdated = state !== null && allOutdated(state);
+  const rowText = (row: CheckRow, count: number) => {
+    const key = row === "toCheck" && outdated ? OUTDATED_WORDS[ROW_WORDS[row]] : ROW_WORDS[row];
+    return t(count === 1 ? `${key}.one` : key, { count: format(count) });
+  };
   const rows = checkRows(health);
   const placesOf = (row: CheckRow): readonly number[] =>
     rows.find((each) => each.row === row)?.places ?? [];
@@ -252,7 +255,7 @@ export function HealthCard({
         onClick={() => goToNext(part)}
       >
         <span className="check-row-mark">
-          <RowMark row={part} />
+          <RowMark row={part} outdated={outdated} />
         </span>
         <span className="check-row-text">
           <Counted text={text} count={format(count)} />

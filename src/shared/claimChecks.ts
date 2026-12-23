@@ -449,6 +449,35 @@ export type ClaimCheckShown =
   /** `framedOtherwise`: what a file's check read around it, such as its row's other cells, has changed. */
   | { state: "kept"; framedOtherwise?: true };
 
+/** Why a result no longer holds though its writer changed nothing it reads. */
+const OUT_OF_DATE: ReadonlySet<RecheckReason> = new Set([
+  "new-version",
+  "document-removed",
+  "library",
+  "scope",
+  "search-scope",
+  "figures",
+]);
+
+/** Whether what a result rests on, or where it looked, has changed since the check. */
+export const isOutOfDate = (shown: ClaimCheckShown): boolean =>
+  shown.state === "needs-recheck" && OUT_OF_DATE.has(shown.why);
+
+/**
+ * Whether an out-of-date result was one that needs a look: it goes on needing one until it is asked
+ * again. Not where it looked somewhere else, which may hold what it didn't find (#2313).
+ */
+export const outOfDateLook = (
+  shown: ClaimCheckShown,
+  check: Pick<ClaimCheckAttributes, "state" | "unsupported">,
+): boolean =>
+  isOutOfDate(shown) &&
+  shown.state === "needs-recheck" &&
+  shown.why !== "scope" &&
+  shown.why !== "search-scope" &&
+  (check.state === "contradicted" ||
+    (check.state === "unsupported" && check.unsupported?.word !== "own-view"));
+
 /**
  * The failures a check on the same sentence and Documents cannot settle: the Citation it needs
  * is kept inside another Folder or outside the Note's Search scope (#3083), or the sentence

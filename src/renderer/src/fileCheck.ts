@@ -6,6 +6,7 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { useContext, useMemo } from "react";
 import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
+import { outOfDateLook } from "../../shared/claimChecks";
 import { claimHeadStateKey } from "../../shared/claimReason";
 import type { MessageKey } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
@@ -54,6 +55,8 @@ export interface FileCheckMark {
   /** Its whole row, where one result stands for a table's row: "All stations · 194,500". */
   row?: string;
   state: FileMarkState;
+  /** Out of date, of a result that needed a look and is still counted so (`outOfDateLook`). */
+  outdatedLook?: true;
   /** The page, slide or sheet page the sentence came from; null where the file has none. */
   page: number | null;
   /** What its card is headed with. */
@@ -120,6 +123,7 @@ export function fileCheckMarks(
         text,
         ...(row !== undefined && { row }),
         state,
+        ...(outOfDateLook(claim.shown, claim.check) && { outdatedLook: true as const }),
         page,
         heading: claimHeadStateKey(claim.shown, claim.check, 0, markOf(claim)),
         quiet: !markShown(claim, false),

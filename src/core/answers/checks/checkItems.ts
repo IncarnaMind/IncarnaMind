@@ -217,6 +217,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       look,
       checkedAt: marks.at,
       ...(marks.partly && { partly: true as const }),
+      ...(marks.outdated > 0 && { outdated: marks.outdated }),
     };
   };
 
