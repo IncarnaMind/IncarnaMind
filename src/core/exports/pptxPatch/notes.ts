@@ -118,7 +118,7 @@ async function addNotesSlide(
   return notes;
 }
 
-function notesBody(root: XmlElement): XmlElement | undefined {
+export function notesBody(root: XmlElement): XmlElement | undefined {
   return descendants(root, "p:sp").find((shape) => placeholderOf(shape)?.type === "body");
 }
 

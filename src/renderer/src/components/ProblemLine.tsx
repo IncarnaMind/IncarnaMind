@@ -16,6 +16,13 @@ export function ProblemMark({ className = "mr-1.5 inline align-[-2px]" }: { clas
   );
 }
 
+export const AttentionDot = () => (
+  <span
+    aria-hidden="true"
+    className="mr-2 inline-block size-1.5 rounded-full bg-attention align-[2px]"
+  />
+);
+
 /** The one action a problem offers. */
 export interface ProblemAction {
   label: string;
