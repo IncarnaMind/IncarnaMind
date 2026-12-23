@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getSchema } from "@tiptap/core";
-import { DOMParser as ProseMirrorDOMParser, type Node as ProseMirrorNode } from "@tiptap/pm/model";
+import {
+  DOMSerializer,
+  Fragment,
+  DOMParser as ProseMirrorDOMParser,
+  type Node as ProseMirrorNode,
+} from "@tiptap/pm/model";
 import { DOMParser, parseHTML } from "linkedom";
 import { beforeEach, expect, test, vi } from "vitest";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
@@ -119,4 +124,29 @@ test("part of a table, which comes without its table, is left as it is", () => {
   const cells =
     '<meta charset="utf-8"><tr><td><a class="x" href="https://a.example">1</a></td></tr>';
   expect(fromPage(cells)).toBe(cells);
+});
+
+// protects=a mail's quote says it is one, in a mail copied from Apple Mail and NetEase's page, and a quote the writer made in Gmail doesn't (#5028); fails_when=the mail answered is checked as the User's words, or the User's own quote isn't checked
+test.each([
+  ["apple-mail-reply-en", "Hi Jo,"],
+  ["netease-reply-zh", "请问2025年渡轮的乘客有多少？"],
+  ["gmail-draft-en", "Hi Jo,"],
+])("%s: the mail answered is a mail's quote", (name, first) => {
+  const [quote, ...more] = typed(pasted(copied(name)), "blockquote");
+  expect(more).toEqual([]);
+  expect(quote?.attrs.mail).toBe(true);
+  expect(quote?.firstChild?.textContent.trim()).toBe(first);
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const html = DOMSerializer.fromSchema(getSchema(noteExtensions())).serializeFragment(
+    Fragment.from(quote ?? []),
+    { document: document as unknown as Document },
+  );
+  document.body.append(html as unknown as Parameters<typeof document.body.append>[0]);
+  expect(typed(pasted(document.body.innerHTML), "blockquote")[0]?.attrs.mail).toBe(true);
+});
+
+test("a quote made with Gmail's own button is the User's", () => {
+  const own =
+    '<div>As the report says:</div><blockquote class="gmail_quote" style="margin:0px 0px 0px 40px">218,600 people.</blockquote>';
+  expect(typed(pasted(own), "blockquote")[0]?.attrs.mail).toBeNull();
 });

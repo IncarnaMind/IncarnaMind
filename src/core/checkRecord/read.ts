@@ -924,7 +924,13 @@ export function readRecord(sources: RecordSources): {
       continue;
     const tableRow = verification ? tableClaim(sentence, workbookCells, tableCache) : null;
     if (tableRow === "not-a-claim") continue;
-    if (tableRow && !workbookCells && skipped.has(rowKeyOf(sentence.element) ?? "")) continue;
+    if (
+      tableRow &&
+      !workbookCells &&
+      (skipped.has(rowKeyOf(sentence.element) ?? "") ||
+        isSkippedLine(skipped, sentence.blockId, sentenceKey(tableRow.claim)))
+    )
+      continue;
     const workbookClaim = workbookCells && tableRow?.claim;
     const isWorkbookCell = perCellWorkbook && workbookClaim !== undefined;
     const chart = sentence.element.nodeName === CHART_NODE;

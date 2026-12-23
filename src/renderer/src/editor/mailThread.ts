@@ -1,5 +1,10 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type LeftOutRange, mailThreadIn, type ThreadBlock } from "../../../shared/mailThread";
+import {
+  type LeftOutRange,
+  MAIL_QUOTE_ATTRIBUTE,
+  mailThreadIn,
+  type ThreadBlock,
+} from "../../../shared/mailThread";
 import { INLINE_NODE } from "../../../shared/sentences";
 
 /** A line's text as the core's check reads it: an inline node as U+FFFC, a line break as "\n". */
@@ -18,19 +23,21 @@ export function mailThreadOnPage(
   if (known) return known;
   const nodes: ProseMirrorNode[] = [];
   const blocks: ThreadBlock[] = [];
-  const read = (node: ProseMirrorNode, quoted: boolean) => {
+  const read = (node: ProseMirrorNode, quoted: boolean, mail: boolean) => {
     node.forEach((child) => {
       if (!child.isTextblock) {
-        read(child, quoted || child.type.name === "blockquote");
+        const isQuote = child.type.name === "blockquote";
+        const isMail = isQuote && Boolean(child.attrs[MAIL_QUOTE_ATTRIBUTE]);
+        read(child, quoted || isQuote, mail || isMail);
         return;
       }
       const heading = child.type.name === "heading";
       if (!heading && child.type.name !== "paragraph") return;
       nodes.push(child);
-      blocks.push({ text: lineText(child), heading, quoted });
+      blocks.push({ text: lineText(child), heading, quoted, mail });
     });
   };
-  read(doc, false);
+  read(doc, false, false);
   const thread = new Map(
     [...mailThreadIn(blocks)].flatMap(([at, ranges]) => {
       const node = nodes[at];

@@ -26,6 +26,8 @@ test("a guarded app leaves the computer's clipboard as it was, whatever is copie
       await editor.press("ControlOrMeta+a");
       await editor.press("ControlOrMeta+c");
       await editor.press("ControlOrMeta+x");
+      await editor.press("Control+Insert");
+      await editor.press("Shift+Delete");
       await window.evaluate(async (text) => {
         document.execCommand("copy");
         await navigator.clipboard.writeText(text);

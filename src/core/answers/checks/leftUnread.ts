@@ -1,5 +1,5 @@
 /** What a check leaves unread of a file, told to the User beside what it found (#4992). */
-import type { UnitText } from "../../../shared/units";
+import { isPrintedName, type UnitText } from "../../../shared/units";
 import type { FileUnread, UnreadPicture } from "../../../shared/verification";
 import type { SlideOutline } from "../../documents/formats/pptx";
 import { couldHoldAChart, type DrawnPage } from "../../documents/largePictures";
@@ -44,15 +44,22 @@ function unreadOfPdf(
   drawn: ReadonlyMap<number, DrawnPage>,
 ): FileUnread {
   const pages: number[] = [];
+  const printed: Record<string, string> = {};
   const pictures: number[] = [];
   for (const { page, kind, label, text } of units) {
     if (kind !== "page" || page === null) continue;
     const shown = drawn.get(page);
-    if (label?.scan?.unread || (text.trim() === "" && (label?.pending || shown?.drawn)))
+    if (label?.scan?.unread || (text.trim() === "" && (label?.pending || shown?.drawn))) {
       pages.push(page);
-    else if (shown && !label?.scan) pictures.push(...Array(shown.pictures).fill(page));
+      const name = label?.printed;
+      if (isPrintedName(name) && name !== String(page)) printed[page] = name;
+    } else if (shown && !label?.scan) pictures.push(...Array(shown.pictures).fill(page));
   }
-  return { pages, pictures: onPages(pictures) };
+  return {
+    pages,
+    ...(Object.keys(printed).length > 0 && { printed }),
+    pictures: onPages(pictures),
+  };
 }
 
 export async function leftUnreadOf(
