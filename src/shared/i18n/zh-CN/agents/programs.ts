@@ -34,7 +34,7 @@ export const messages = {
   "agents.programs.consent.kimi":
     "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。它可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它读取的内容会发给 Kimi Code 使用的 AI 模型。",
   "agents.programs.consent.opencode":
-    "笔记请求在笔记的对话里运行 OpenCode。它可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它读取的内容会发给 OpenCode 使用的 AI 模型；未在 OpenCode 中设置 AI 模型时，会发往 OpenCode 自己的服务器（opencode.ai）。",
+    "核对和笔记请求在后台运行 OpenCode。它可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它读取的内容会发给 OpenCode 使用的 AI 模型；未在 OpenCode 中设置 AI 模型时，会发往 OpenCode 自己的服务器（opencode.ai）。",
   "agents.programs.consent.qwen":
     "笔记请求在笔记的对话里运行 Qwen Code；可以直接在对话里让它核对，后台核对仅在已验证版本且有 API 密钥时可用。它可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它读取的内容会发给 Qwen Code 使用的 AI 模型。",
   "agents.programs.external.configured": "已配置",

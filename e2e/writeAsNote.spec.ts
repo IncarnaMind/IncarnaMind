@@ -51,7 +51,7 @@ const WORDS = {
     question: "When do spring tides happen?",
     plain: "Add to note",
     startGuide: "Start in three steps",
-    answerGuide: "ask your AI about your Documents, with every quote checked.",
+    answerGuide: "ask your AI about your Documents. Then press Check to check the note.",
     addDocuments: "Add Documents…",
   },
   "zh-CN": {
@@ -59,7 +59,7 @@ const WORDS = {
     question: "大潮 tides 什么时候出现？",
     plain: "添加到笔记",
     startGuide: "三步开始",
-    answerGuide: "让你的 AI 基于文档回答，每条引文都会核对。",
+    answerGuide: "让你的 AI 基于文档回答，再点“核对”检查整篇笔记。",
     addDocuments: "添加文档…",
   },
 } as const;
