@@ -13,7 +13,7 @@ import { useMeetings } from "../meetings";
 import { clockTime } from "../meetingTime";
 import { showMeetingNoteView } from "../meetingViews";
 import { useModelNames, useServiceName } from "../modelNames";
-import { useNoAiForNote } from "../ownAiPanel";
+import { useNoAiForNote, useNoteReadSinceStop } from "../ownAiPanel";
 import { answerProblem } from "../problems";
 import { speechModelDownload } from "../speechModelDownload";
 import { useAppStore } from "../store";
@@ -127,6 +127,7 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
   const provider = useProviderProblem(meeting.fill?.problem);
   const noModel = useNoModel();
   const noAi = useNoAiForNote(meeting.mindId) && noModel;
+  const readNow = useNoteReadSinceStop(meeting);
   const memoNotesAsked = useNotesAsked(
     meeting,
     meeting.kind === "memo" && meeting.fill?.state === "own-ai",
@@ -144,6 +145,7 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
     if (meeting.kind === "meeting" || memoNotesAsked !== false) return null;
     return <MeetingAgentNotes meeting={meeting} agentId={fill.agentId} />;
   }
+  if (readNow) return null;
   const words = WORDS[meeting.kind];
   const again = (label: string): ProblemAction => ({
     label,

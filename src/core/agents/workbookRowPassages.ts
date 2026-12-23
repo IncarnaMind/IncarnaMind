@@ -105,6 +105,27 @@ const byRank = <P extends DiversePassageCandidate>(passages: readonly P[]): P[] 
     (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
   );
 
+/**
+ * One ranking from two searches, each giving its best in turn. A Note's opening lines can tell two
+ * Documents apart, and can also be about something else than the sentence, such as what the User
+ * typed during a meeting.
+ */
+function takeTurns<P extends WorkbookPassageCandidate>(
+  first: readonly P[],
+  second: readonly P[],
+): P[] {
+  const best = new Map<string, P>();
+  const [own, framed] = [byRank(first), byRank(second)];
+  for (let at = 0; at < Math.max(own.length, framed.length); at += 1) {
+    for (const passage of [own[at], framed[at]]) {
+      if (passage && !best.has(passage.passageId)) {
+        best.set(passage.passageId, { ...passage, rank: best.size + 1 });
+      }
+    }
+  }
+  return [...best.values()];
+}
+
 const TURN_YIELD_MS = 15;
 
 /**
@@ -125,21 +146,23 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   let turnStarted = Date.now();
   const found: (readonly P[])[] = [];
   const byQuery = new Map<string, readonly P[]>();
+  const searched = async (query: string): Promise<readonly P[]> => {
+    const cached = byQuery.get(query);
+    if (cached !== undefined) return cached;
+    turnStarted = await yieldTurnIfLong(turnStarted);
+    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
+    byQuery.set(query, hits);
+    return hits;
+  };
   for (const sentence of sentences) {
     if (deps.scope.length === 0) {
       found.push([]);
       continue;
     }
-    const query = searchTextForSentence(sentence, deps.frameById);
-    const cached = byQuery.get(query);
-    if (cached !== undefined) {
-      found.push(cached);
-      continue;
-    }
-    turnStarted = await yieldTurnIfLong(turnStarted);
-    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
-    byQuery.set(query, hits);
-    found.push(hits);
+    const framed = searchTextForSentence(sentence, deps.frameById);
+    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
+    const hits = await searched(own);
+    found.push(own === framed ? hits : takeTurns(hits, await searched(framed)));
   }
   await yieldTurnIfLong(turnStarted);
   const state = deps.refreshScope();

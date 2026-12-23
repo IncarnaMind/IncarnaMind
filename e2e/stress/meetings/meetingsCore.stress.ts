@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import type { SystemCalendarEvent } from "../../../src/core/adapters";
-import type { CoreBridge } from "../../../src/core/api";
+import { type CoreBridge, NOT_IN_A_FOLDER_ID } from "../../../src/core/api";
 import { listParts, meetingFolder } from "../../../src/core/meetings/audioFiles";
 import { translate } from "../../../src/shared/i18n";
 import { openFromAllByKey } from "../../all";
@@ -756,6 +756,16 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
         path: join(OWN_AI_STILLS_DIR, `stopped-${mode}-en-1100.png`),
         animations: "disabled",
       });
+      if (mode === "unshared-own-ai") {
+        await w2.evaluate(async (notInAFolder) => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const [pairing] = await core.listAgentsToAsk(null);
+          if (!pairing) throw new Error("No AI is connected.");
+          await core.updateAgent(pairing.id, { folderIds: [notInAFolder] });
+        }, NOT_IN_A_FOLDER_ID);
+        await expect(w2.getByTestId("meeting-write-notes")).toBeVisible();
+        await expect(fillLine).toHaveCount(0);
+      }
     } finally {
       await closeMeetingApp(a2, dir);
       await removeStressFolder(bin);
