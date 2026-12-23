@@ -5,7 +5,7 @@ const ONLINE_ONLY = 0x401620;
 const PLAIN = 0x20;
 
 // protects=a folder of thousands of files starts one process, not one each, and each file gets its own answer; fails_when=the attributes are asked file by file, or answers are swapped; no_claim=the attributes real OneDrive sets.
-test("files asked about together are told apart in one look", async () => {
+test("files asked about together are told apart in one look, and the stored ones only once", async () => {
   const attributes = vi.fn(async (paths: readonly string[]) =>
     paths.map((path) => (path.includes("online") ? ONLINE_ONLY : PLAIN)),
   );
@@ -14,10 +14,15 @@ test("files asked about together are told apart in one look", async () => {
     at % 3 === 0 ? `C:\\资料\\online ${at}.docx` : `C:\\资料\\small ${at}.txt`,
   );
 
-  const told = await Promise.all(names.map(isPlaceholder));
-
-  expect(told).toEqual(names.map((name) => name.includes("online")));
+  const online = names.map((name) => name.includes("online"));
+  expect(await Promise.all(names.map((name) => isPlaceholder(name, 40)))).toEqual(online);
   expect(attributes).toHaveBeenCalledTimes(1);
+
+  // Looked at again: only those that weren't stored here, or whose size is another, are asked about.
+  expect(await Promise.all(names.map((name) => isPlaceholder(name, 40)))).toEqual(online);
+  expect(attributes.mock.lastCall?.[0]).toHaveLength(1_000);
+  expect(await isPlaceholder("C:\\资料\\small 1.txt", 40_000)).toBe(false);
+  expect(attributes.mock.lastCall?.[0]).toEqual(["C:\\资料\\small 1.txt"]);
 });
 
 // protects=a file whose attributes can't be told is read as any other, and the next look asks again; fails_when=one failure rejects or sticks; no_claim=why Windows wouldn't tell.
@@ -29,11 +34,10 @@ test("a file whose attributes can't be told isn't taken for an online-only one",
     .mockResolvedValueOnce([-1, ONLINE_ONLY]);
   const isPlaceholder = createCloudPlaceholderCheck(attributes);
 
-  expect(await isPlaceholder("C:\\a.docx")).toBe(false);
+  expect(await isPlaceholder("C:\\a.docx", 40_000)).toBe(false);
   expect(warn).toHaveBeenCalledOnce();
-  expect(await Promise.all([isPlaceholder("C:\\gone.docx"), isPlaceholder("C:\\b.docx")])).toEqual([
-    false,
-    true,
-  ]);
+  expect(
+    await Promise.all([isPlaceholder("C:\\gone.docx"), isPlaceholder("C:\\a.docx", 40_000)]),
+  ).toEqual([false, true]);
   warn.mockRestore();
 });

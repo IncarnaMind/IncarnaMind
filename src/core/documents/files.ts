@@ -155,7 +155,7 @@ export interface OnlineOnlyCheck {
   /** Zero blocks is enough (macOS). */
   detectDataless: boolean;
   /** Asked of a file with zero blocks (Windows): see `LinkedFolderOptions.isCloudPlaceholder`. */
-  isCloudPlaceholder?: ((path: string) => Promise<boolean>) | undefined;
+  isCloudPlaceholder?: ((path: string, size: number) => Promise<boolean>) | undefined;
 }
 
 /** Whether the file at `path` is a cloud placeholder, told without reading it. */
@@ -165,7 +165,7 @@ export async function isOnlineOnly(
   stats: Pick<Stats, "size" | "blocks">,
 ): Promise<boolean> {
   if (!isDataless(stats)) return false;
-  return check.detectDataless || ((await check.isCloudPlaceholder?.(path)) ?? false);
+  return check.detectDataless || ((await check.isCloudPlaceholder?.(path, stats.size)) ?? false);
 }
 
 /** Names never indexed in a Linked folder, wherever they are. Hidden names (".git") are left out too. */

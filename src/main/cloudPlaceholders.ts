@@ -55,28 +55,48 @@ const TOGETHER_MS = 25;
 
 /**
  * Whether a file on Windows is a cloud placeholder (OneDrive's online-only files), told without
- * downloading it. Calls made together are answered by one process; false when it can't be told.
+ * downloading it; false when it can't be told. One process at a time answers all that wait.
+ *
+ * Of the files stored here, only those small enough for NTFS to keep in its own table are asked
+ * about. One told to be stored isn't asked about again at the same `size`.
  */
 export function createCloudPlaceholderCheck(attributes = windowsAttributes) {
-  let asked: { path: string; answer: (is: boolean) => void }[] = [];
+  let asked: { path: string; answer: (is: boolean | null) => void }[] = [];
+  let looking = false;
+  const stored = new Set<string>();
+
   const look = async () => {
     const batch = asked;
     asked = [];
     try {
       const told = await attributes(batch.map(({ path }) => path));
       batch.forEach(({ answer }, at) => {
-        answer(isWindowsCloudAttributes(told[at] ?? -1));
+        const its = told[at] ?? -1;
+        answer(its < 0 ? null : isWindowsCloudAttributes(its));
       });
     } catch (error) {
       console.warn(`Couldn't tell which of ${batch.length} files are online-only.`, error);
-      for (const { answer } of batch) answer(false);
+      for (const { answer } of batch) answer(null);
     }
+    looking = false;
+    lookSoon();
   };
-  return (path: string): Promise<boolean> =>
-    new Promise((answer) => {
-      if (asked.length === 0) setTimeout(() => void look(), TOGETHER_MS);
+  const lookSoon = () => {
+    if (looking || asked.length === 0) return;
+    looking = true;
+    setTimeout(() => void look(), TOGETHER_MS);
+  };
+
+  return async (path: string, size?: number): Promise<boolean> => {
+    const file = `${size}:${path}`;
+    if (size !== undefined && stored.has(file)) return false;
+    const is = await new Promise<boolean | null>((answer) => {
       asked.push({ path, answer });
+      lookSoon();
     });
+    if (is === false && size !== undefined) stored.add(file);
+    return is ?? false;
+  };
 }
 
 export const isWindowsPlaceholder =

@@ -1158,14 +1158,15 @@ export function createLibrary(options: LibraryOptions) {
         );
     const singlePaths = new Set(singles.map((row) => row.path));
     // Paths reported in a folder of files added on their own, with no Document there.
-    const arrivals: Found[] = [];
+    const came: Promise<Found>[] = [];
     for (const path of request.all ? [] : request.paths) {
       const kind = kindOf(path);
       if (!kind || ownerOf(path, linked) || singlePaths.has(path) || documentAt(path)) continue;
       const info = await statFile(path).catch(() => undefined);
-      const file = info && (await foundAt(path, kind, info, null));
-      if (file && !file.onlineOnly) arrivals.push(file);
+      if (info) came.push(foundAt(path, kind, info, null));
     }
+    const arrivals = (await Promise.all(came)).filter((file) => !file.onlineOnly);
+    const there: Promise<Found>[] = [];
     for (const row of singles) {
       if (known.has(row.path) || ownerOf(row.path, linked)) continue;
       known.set(row.path, row);
@@ -1180,9 +1181,11 @@ export function createLibrary(options: LibraryOptions) {
       }
       if (closed) return;
       if (info) {
-        found.set(row.path, await foundAt(row.path, row.kind as DocumentKind, info, null));
+        there.push(foundAt(row.path, row.kind as DocumentKind, info, null));
       }
     }
+    for (const file of await Promise.all(there)) found.set(file.path, file);
+    if (closed) return;
 
     // Known files first: what is gone is known before new files are matched against it.
     const removed: FileRow[] = [];
