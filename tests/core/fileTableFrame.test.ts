@@ -131,17 +131,8 @@ test("a table of words is given without headings, since none can be told", async
   expect(frameOf("乙方")?.headers).toBeUndefined();
 });
 
-test("a row's result needs a new check once a heading it was given changes", async () => {
-  const { core, documentId } = await checked(
-    [
-      paragraph("单位：万吨"),
-      table([
-        ["港区", "9月", "1—9月"],
-        ["第4港区", "1,139", "1,033"],
-        ["第5港区", "1,207", "1,101"],
-      ]),
-    ].join(""),
-  );
+/** The checked file as a Note to edit, and what its claims show now. */
+async function asNote({ core, documentId }: Awaited<ReturnType<typeof checked>>) {
   const made = await core.editFileAsNote({ kind: "file", documentId });
   if (made.kind !== "opened") throw new Error(`No Note was made: ${made.kind}`);
   const mindId = made.mind.id;
@@ -160,11 +151,50 @@ test("a row's result needs a new check once a heading it was given changes", asy
       judgedNow,
     }).claims.map(({ shown }) => shown.state);
   };
+  return { client, states };
+}
+
+test("a row's result needs a new check once a heading it was given changes", async () => {
+  const { client, states } = await asNote(
+    await checked(
+      [
+        paragraph("单位：万吨"),
+        table([
+          ["港区", "9月", "1—9月"],
+          ["第4港区", "1,139", "1,033"],
+          ["第5港区", "1,207", "1,101"],
+        ]),
+      ].join(""),
+    ),
+  );
   expect(await states()).toEqual(["supported"]);
   const heading = [...client.blocks.createTreeWalker((node) => node instanceof Y.XmlText)].find(
     (node) => String(node) === "9月",
   ) as Y.XmlText;
   heading.delete(0, 1);
   heading.insert(0, "8");
+  expect(await states()).toEqual(["needs-recheck"]);
+});
+
+test("a row given without headings needs a new check once its table has them", async () => {
+  const { client, states } = await asNote(
+    await checked(
+      table([
+        ["第4港区", "1,139", "1,033"],
+        ["第5港区", "1,207", "1,101"],
+        ["第6港区", "1,315", "1,220"],
+      ]),
+    ),
+  );
+  expect(await states()).toEqual(["supported"]);
+  const rows = client.blocks.querySelector("table") as Y.XmlElement;
+  const headings = (rows.get(0) as Y.XmlElement).clone();
+  rows.insert(0, [headings]);
+  const words = [...headings.createTreeWalker((node) => node instanceof Y.XmlText)] as Y.XmlText[];
+  ["港区", "8月", "1—8月"].forEach((heading, at) => {
+    const word = words[at] as Y.XmlText;
+    word.delete(0, word.length);
+    word.insert(0, heading);
+  });
   expect(await states()).toEqual(["needs-recheck"]);
 });

@@ -90,10 +90,11 @@ function fileTableFrame(
  * which its result keeps (`JudgedWithKind`).
  */
 export function rowGivenWith(element: Y.XmlElement, tableCache?: TableCache): JudgedWith {
-  const { headers = "", rowLine = "" } = fileTableFrame(element, tableCache);
-  return headers || rowLine
-    ? { table: targetHash(JSON.stringify([headers, rowLine]).normalize("NFC")) }
-    : {};
+  const found = tableRowFrame(element, tableCache);
+  if (!found) return {};
+  const { headers, rowLines } = tableRead(found.table);
+  const given = [headers, rowLines[found.rowIndex] ?? ""];
+  return { table: targetHash(JSON.stringify(given).normalize("NFC")) };
 }
 
 /** `sentenceContext` for a line of a Word file, a PDF or a deck. */
