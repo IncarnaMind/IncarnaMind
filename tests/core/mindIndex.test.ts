@@ -111,6 +111,27 @@ describe("searching inside Minds", () => {
     expect(await ids("parks windless")).toEqual([together, parks]);
   });
 
+  // protects=a sentence remembered word for word is found first, in Notes and in Documents (#5078); fails_when=a text that repeats its words apart from each other comes above the one that has the sentence.
+  test("the exact words typed come first, before texts that hold them apart", async () => {
+    const core = startCore(await createTempDataFolder());
+    const apart =
+      "Notice to the landlord. The period of the lease. A notice, a period, a notice: the period of notice.";
+    const exact = `${"The tenant keeps the garden and the shed in order. ".repeat(6)}The notice period is ninety days.`;
+    await mindWith(core, [note(apart)]);
+    const [wanted] = await mindWith(core, [note(exact)]);
+    expect((await core.searchMinds("notice period")).map((each) => each.mindId)[0]).toBe(wanted);
+
+    const sources = await createSourceFolder();
+    const documents = await addAndProcess(core, [
+      await writeSourceFile(sources, "Apart.md", `${apart}\n`),
+      await writeSourceFile(sources, "Exact.md", `${exact}\n`),
+    ]);
+    const found = await core.searchDocumentText("notice period");
+    expect(found).toHaveLength(2);
+    expect(found[0]?.documentId).toBe(documents.find((each) => each.name === "Exact")?.id);
+    expect(marked(found[0] as DocumentTextMatch)).toEqual(["notice period"]);
+  });
+
   test("words just typed are found at once, and words taken out are not", async () => {
     const core = startCore(await createTempDataFolder());
     const [id, client] = await mindWith(core, [note("Tides in Bergen")]);

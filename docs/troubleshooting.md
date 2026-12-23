@@ -45,6 +45,18 @@ Test builds are not yet signed on every platform (see the [code signing policy](
 - **Not signed in — what you see:** `Claude Code isn’t signed in on this computer.` or `Claude Code isn’t signed in on this computer. Sign in to Claude Code in a terminal.` (with your program's name).
 - **What to do:** click `Sign in` when offered and finish in your browser; the line then says `Signed in to Claude Code.` For another program, sign in there. Then send your message again, or click `Try again`.
 
+## Moving to a new computer
+
+Everything you keep in IncarnaMind is in its data folder: `Settings` › `General` › `Open data folder`. Your own files stay where they are, so move those too.
+
+1. On the old computer, quit IncarnaMind and copy the data folder.
+2. On the new one, install IncarnaMind, open it once, click `Open data folder`, and quit. Put the copy in that folder's place, then open IncarnaMind again.
+3. **Files you linked with their folder:** if the folder is at another place now, choose `Locate folder…` in its menu in the sidebar. `Link a folder…` works too: IncarnaMind says `This is your Linked folder`.
+4. **Files you added on their own:** add them again, all at once. Each is found as the file it was, with its Citations and highlights, as long as its content is the same. Or open one and click `Locate file…`.
+5. Enter your API keys again, and sign in to your AI program and calendars there. Keys are locked to the old computer.
+
+This works between macOS, Windows and Linux too.
+
 ## See also
 
 - [Quick start](quick-start.md)
