@@ -9,10 +9,15 @@ import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
 import { useChecks } from "../checks";
 import { buttonStyle } from "../components/ui";
+import {
+  addedChecksOf,
+  DocumentsSinceLine,
+  useWatchDocumentsSince,
+} from "../editor/AddedDocumentsLine";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
-import { cardStageOf } from "../editor/checkCardStage";
+import { askedAgain, cardStageOf } from "../editor/checkCardStage";
 import { useCardPlace } from "../editor/checkPlace";
 import { HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
@@ -31,6 +36,7 @@ import {
 import { useLanguage, useT } from "../i18n";
 import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
 import { itemKey, stopItemCheck, useItemChecks } from "../itemCheck";
+import { allOutdated } from "../notCheckedWords";
 import { differsOf } from "../noteState";
 import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
@@ -184,12 +190,22 @@ export function ItemCheckButton({
   // With nothing left to ask, the check that broke was of all of it again.
   const asksAll = askedFailed && health !== null && health.toCheck.length === 0;
 
-  const runCheck = (again = false, pairingId?: string) => {
+  useWatchDocumentsSince(
+    file ? targetId : null,
+    evaluation ? addedChecksOf(evaluation, evaluation.claims) : "",
+    progress !== null,
+  );
+
+  const runCheck = (again = false, pairingId?: string, added = false) => {
     setOpen(false);
     void (async () => {
       const page = file === null && readPage ? await readPage() : undefined;
       if (page !== null)
-        await pressCheckFrom(item, page, { again, ...(pairingId !== undefined && { pairingId }) });
+        await pressCheckFrom(item, page, {
+          again,
+          ...(added && { added }),
+          ...(pairingId !== undefined && { pairingId }),
+        });
     })();
   };
   const checkNewVersion = () => {
@@ -246,6 +262,8 @@ export function ItemCheckButton({
     onClose: () => setOpen(false),
   });
   const running = progress !== null;
+  const itemState = evaluation?.state ?? null;
+  const again = askedAgain(itemState);
   const markAt = (place: number) => {
     const claim = evaluation?.claims.find(
       (each) => each.sentence.from <= place && place < each.sentence.to,
@@ -310,8 +328,17 @@ export function ItemCheckButton({
             problem={cardProblem}
             silent={asked?.silent}
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
-            onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
+            outdated={itemState !== null && allOutdated(itemState)}
+            again={again}
+            onAgain={!running && !cardProblem ? () => runCheck(!unfinished && again === 0) : null}
           >
+            {!unreadable && !running && file && (
+              <DocumentsSinceLine
+                targetId={file.checkDoc.targetId}
+                closed={file.checkDoc.targetId}
+                onCheck={() => runCheck(false, undefined, true)}
+              />
+            )}
             {!unreadable && !running && file && <FixedSinceLine file={file} />}
             {!unreadable && !running && health && (
               <div className="check-rows">

@@ -29,9 +29,9 @@ import { citationState, type LiveDocument } from "../../shared/citations";
 import { checkSearchedNarrowerThanAll } from "../../shared/claimChecks";
 import { formatDateTime } from "../../shared/dates";
 import { keptBinding } from "../../shared/figureRuns";
-import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
+import { versionsNow } from "../../shared/readAlike";
 import { checkUnreadOf } from "../../shared/unreadFiles";
 import { namedUnreadPlaces, type UnreadPlace, unreadPlacesParts } from "../../shared/unreadWords";
 import { type Verification, verificationOf } from "../../shared/verification";
@@ -41,6 +41,7 @@ import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/
 import { countedLinesOf } from "./editor/healthInput";
 import { noteExtensions } from "./editor/noteSchema";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
+import { allOutdated, notCheckedOf, notCheckedWords, type Translate } from "./notCheckedWords";
 import { keptInsideName } from "./walls";
 
 export type NoteStateKind = "not-checked" | "needs-look" | "not-yet-cited" | "checked";
@@ -87,6 +88,8 @@ export interface NoteState {
   toCheck: number;
   /** The sentences the card's not-checked row counts, which a Note that needs a look names too (#3358). */
   notChecked: number;
+  /** The results out of date since, by a change to what they rest on, and those of them in `look`. */
+  outdated?: { all: number; look: number };
   /** Retryable failed checks inside `notChecked` (e.g. no-evidence), not caused by a later edit. */
   unsettledFailed?: number;
   /** The places that say something and no check reads (#4978): with one, never the green. */
@@ -133,6 +136,9 @@ export function noteStateOf(
     canBeCited: health.notYetCited.length + health.citable.length,
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
+    ...(health.outdated && {
+      outdated: { all: health.outdated.length, look: health.outdatedLook?.length ?? 0 },
+    }),
     ...(unsettledFailed > 0 && { unsettledFailed }),
     ...namedUnreadPlaces(health),
   };
@@ -155,7 +161,12 @@ export function noteStateOf(
     };
   }
   if (look > 0) {
-    const mark: NoteStateMark = health.unsupported.length > 0 ? "unsupported" : "notFound";
+    const mark: NoteStateMark =
+      health.unsupported.length > 0
+        ? "unsupported"
+        : health.outdatedLook?.length === look
+          ? "recheck"
+          : "notFound";
     return {
       ...base,
       kind: "needs-look",
@@ -266,22 +277,9 @@ export function unreadForCard(
 
 export type NoteReading = ReturnType<typeof readNoteState>;
 
-/**
- * The sentences a Note says are not checked yet, the one count Home's row and both Check buttons
- * say (#3986): the card's not-checked row; in a Note not checked whose every sentence left is one
- * a check couldn't settle, those; none while it says the figures not recalculated instead.
- */
-export function notCheckedOf(state: NoteState): number {
-  if (state.kind !== "not-checked") return state.notChecked;
-  if (state.notRecalculated > 0) return 0;
-  return state.notChecked > 0 ? state.notChecked : state.toCheck;
-}
-
 /** A workbook's formulas that differ from their saved result or leave a figure out, which `noteStateOf` counts as needing a look. */
 export const differsOf = (verification: Verification | null): number =>
   (verification?.workbook?.differs.length ?? 0) + (verification?.workbook?.leftOut?.length ?? 0);
-
-type Translate = (key: MessageKey, params?: MessageParams) => string;
 
 /** The state's words, part by part: "Checked 14:25", "3 files couldn't be read" (#740, D261). */
 export function noteStateParts(
@@ -309,11 +307,13 @@ export function noteStateParts(
               : "health.state.notRecalculated",
             { count: count(state.notRecalculated) },
           )
-        : notCheckedOf(state) > 0
-          ? t(notCheckedOf(state) === 1 ? "health.toCheck.one" : "health.toCheck", {
-              count: count(notCheckedOf(state)),
-            })
-          : t("health.state.notChecked"),
+        : allOutdated(state)
+          ? notCheckedWords(state, t, language)
+          : notCheckedOf(state) > 0
+            ? t(notCheckedOf(state) === 1 ? "health.toCheck.one" : "health.toCheck", {
+                count: count(notCheckedOf(state)),
+              })
+            : t("health.state.notChecked"),
       ...citable,
       ...unreadPlacesParts(state, t, language),
     ];
@@ -325,12 +325,7 @@ export function noteStateParts(
           count: count(state.look),
         }),
       );
-      if (state.notChecked > 0)
-        parts.push(
-          t(state.notChecked === 1 ? "checks.row.notChecked.one" : "checks.row.notChecked", {
-            count: count(state.notChecked),
-          }),
-        );
+      if (state.notChecked > 0) parts.push(notCheckedWords(state, t, language));
       if (state.cantCheck > 0)
         parts.push(
           t(state.cantCheck === 1 ? "checks.row.cantCheck.one" : "checks.row.cantCheck", {
@@ -525,10 +520,7 @@ function evaluateParsedNote(
 ): NoteReading {
   const { claims, kept } = claimsOf(parsed.root, {
     footing: parsed.footing,
-    versions:
-      documents === null
-        ? null
-        : new Map(documents.map((document) => [document.id, document.contentHash])),
+    versions: documents === null ? null : versionsNow(documents),
     folderId,
     scope: parsed.scope,
     figurePlaces: parsed.figurePlaces,
@@ -645,10 +637,7 @@ export async function decodeHomeSnapshot(
       const keptInside = (documentId: string) => keptInsideName(library, documentId, folderId);
       const { claims, kept } = claimsOf(parsed.root, {
         footing: parsed.footing,
-        versions:
-          documents === null
-            ? null
-            : new Map(documents.map((document) => [document.id, document.contentHash])),
+        versions: documents === null ? null : versionsNow(documents),
         folderId,
         scope: parsed.scope,
         figurePlaces: parsed.figurePlaces,

@@ -58,6 +58,21 @@ describe("the places of a file's check that need a look (#5040)", () => {
     expect(placesBeside(order.slice(0, 1), marks, "total")).toBeNull();
   });
 
+  // protects=a place whose source changed since is still gone to, as the card counts it (#5027); fails_when=the card says 5 need a look and Next shows 4
+  test("one out of date is among them, after the rest; one that was supported is not", () => {
+    const changed = [{ ...mark("old", "recheck"), outdatedLook: true }, ...marks];
+    const all = lookOrder({ marks: [mark("fine then", "recheck"), ...changed] }, String, "en");
+    expect(all.map((each: { checkId: string }) => each.checkId)).toEqual([
+      "total",
+      "sum",
+      "partly",
+      "missing",
+      "old",
+    ]);
+    expect(placesBeside(all, changed, "missing")?.next).toBe("old");
+    expect(placesBeside(all, changed, "fine")?.previous).toBe("partly");
+  });
+
   // protects=a supported sentence's card leads to the nearest places in the file, with no count; fails_when=it goes to the list's first or pretends to be one of them
   test("from a sentence that needs no look they go to the nearest", () => {
     expect(beside("fine")).toEqual({ next: "total", previous: "partly", at: null });

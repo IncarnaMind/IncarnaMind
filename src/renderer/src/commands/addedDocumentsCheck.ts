@@ -1,4 +1,4 @@
-import { documentsAdded, useAddedDocuments } from "../addedDocuments";
+import { useAddedDocuments } from "../addedDocuments";
 import { useChecks } from "../checks";
 import { startMindCheck } from "../mindCheck";
 import { noteHandle } from "./handles";
@@ -8,7 +8,7 @@ function withAdded(): string | null {
   const note = noteHandle.current;
   if (!note || note.editor.isDestroyed || useChecks.getState().running[note.mindId]) return null;
   const added = useAddedDocuments.getState().byMind[note.mindId];
-  return documentsAdded(added).length > 0 ? note.mindId : null;
+  return Object.keys(added ?? {}).length > 0 ? note.mindId : null;
 }
 
 export const addedDocumentsCheck: Command = {

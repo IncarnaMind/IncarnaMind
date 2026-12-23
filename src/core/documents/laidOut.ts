@@ -17,7 +17,7 @@ import { unreadMessage } from "./unreadMessage";
 
 /** A PDF's page with text of its own, not read from its picture. */
 export const ownText = (unit: { label?: UnitLabel | null; text: string }) =>
-  !unit.label?.scan && !unit.label?.pending && unit.text.trim() !== "";
+  !unit.label?.scan && unit.text.trim() !== "";
 
 export function processedOf(
   kind: DocumentKind,

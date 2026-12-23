@@ -1,6 +1,7 @@
 /**
  * The places of a file its check asks the User to look at, in the order its card lists them (#5040):
- * the contradicted first, then the rest, each in the file's order, and a workbook's formulas last.
+ * the contradicted first, then the rest, then those out of date, each in the file's order, and a
+ * workbook's formulas last.
  * Previous and Next go through them in this order, and the count of the card goes on in it from the
  * place last gone to, which the tab keeps over a restart.
  */
@@ -8,7 +9,7 @@ import type { LookedPlace } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import { formulaResults } from "../../../shared/formulaResults";
 import type { Translate } from "../../../shared/locations";
-import type { FileCheckView } from "../fileCheck";
+import type { FileCheckView, FileMarkState } from "../fileCheck";
 import { useAppStore } from "../store";
 import { cellMarksOf } from "./sheetCells";
 
@@ -18,18 +19,24 @@ export interface LookPlace extends LookedPlace {
   words: string;
 }
 
-const FORMULAS = 2;
+const RANK: Partial<Record<FileMarkState, number>> = { contradicted: 0, look: 1, recheck: 2 };
+const FORMULAS = 3;
 
 export function lookOrder(file: FileCheckView, t: Translate, language: Language): LookPlace[] {
   const placesOf = (
-    results: readonly { checkId: string; state: string; page: number | null; words: string }[],
+    results: readonly {
+      checkId: string;
+      state: FileMarkState;
+      outdatedLook?: true;
+      page: number | null;
+      words: string;
+    }[],
     first: number,
   ) =>
-    results.flatMap(({ checkId, state, page, words }, at) =>
-      state === "contradicted" || state === "look"
-        ? [{ checkId, rank: first + (state === "look" ? 1 : 0), at, page, words }]
-        : [],
-    );
+    results.flatMap(({ checkId, state, outdatedLook, page, words }, at) => {
+      const rank = state === "recheck" && !outdatedLook ? undefined : RANK[state];
+      return rank === undefined ? [] : [{ checkId, rank: first + rank, at, page, words }];
+    });
   const marks = file.marks.map((mark) => ({ ...mark, words: mark.text }));
   const formulas = formulaResults(file, t, language).map((each) => ({
     ...each,

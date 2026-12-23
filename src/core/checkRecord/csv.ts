@@ -73,13 +73,16 @@ function checkerCells(item: RecordItem, t: Translator): (string | null)[] {
   ];
 }
 
+const versionsOf = ({ sha256, sha256Now }: RecordDocument, t: Translator) =>
+  sha256Now ? `${sha256}; ${t("checkRecord.readsTheSame")} ${sha256Now}` : sha256;
+
 function evidenceCells(evidence: RecordDocument | null, t: Translator): (string | number | null)[] {
   if (!evidence) return [null, null, null, null, null, null];
   return [
     evidence.name,
     evidence.deleted ? t("checkRecord.documentDeleted") : evidence.file,
     evidence.size,
-    evidence.sha256,
+    versionsOf(evidence, t),
     evidence.location,
     evidence.quote,
   ];
@@ -210,7 +213,7 @@ function recordCiteRow(
     evidence?.name ?? null,
     evidence?.deleted ? t("checkRecord.documentDeleted") : (evidence?.file ?? null),
     evidence?.size ?? null,
-    evidence?.sha256 ?? null,
+    evidence ? versionsOf(evidence, t) : null,
     evidence?.location ?? null,
     evidence?.quote ?? null,
     item.covered,

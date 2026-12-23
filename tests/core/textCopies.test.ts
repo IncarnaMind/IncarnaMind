@@ -649,9 +649,9 @@ describe("Fingerprinting what an older version stored", () => {
     const cleared = openDatabase(join(dataDir, DATABASE_FILE));
     cleared.run("DELETE FROM text_fingerprints");
     cleared.close();
+    const again = startCore(dataDir);
     rename("text_fingerprints", "text_fingerprints_unreadable");
     const reported = vi.spyOn(console, "error").mockImplementation(() => {});
-    const again = startCore(dataDir);
     try {
       const noTable = (call: unknown[]) => String(call[0]).includes("text_fingerprints");
       await again.fillTextFingerprints();

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { ClaimCheckAttributes, FigureCheckAttributes } from "../../src/core/api";
-import { addedCouldChange, claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
+import { claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
 import { readFigures } from "../../src/shared/figures";
+import { addedCouldChange } from "../../src/shared/outOfDate";
 
 const ABSENCE: ClaimCheckAttributes = {
   id: "c1",

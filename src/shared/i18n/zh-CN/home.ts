@@ -16,6 +16,8 @@ export const messages = {
   "home.paste": "也可以直接粘贴要核对的文字。",
   "home.newMind.more": "更多新建方式",
   "home.next.check": "核对“{mind}”",
+  "home.next.checkAgain": "重新核对“{mind}”中的 {count} 处",
+  "home.next.checkAgain.one": "重新核对“{mind}”中的 1 处",
   "home.next.command": "完成首页的下一步",
   "home.next.export": "将“{mind}”导出为 Word",
   "home.next.exported": "打开导出的 Word 文件",

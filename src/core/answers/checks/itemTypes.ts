@@ -47,6 +47,11 @@ export interface CheckItemInput {
   pairingId?: string;
   /** Check every sentence again, even those that already hold a result. */
   again?: boolean;
+  /**
+   * For a file or a Canvas: besides what is out of date or was never checked, check again the
+   * results a Document added or changed since could change (`documentsAddedSinceChecks`).
+   */
+  added?: boolean;
 }
 
 /** What making a file's check document did (#4170). */
@@ -145,6 +150,8 @@ export interface CheckItemState {
   checkedAt: string | null;
   /** Checked in part: sentences still wait for a check that reads them all (#4995). */
   partly?: true;
+  /** The results out of date since, by a change to what they rest on; those in `look` not among them. */
+  outdated?: number;
 }
 
 /** Of the lines that needed a look in the last checked version of a file, what became by this one. */

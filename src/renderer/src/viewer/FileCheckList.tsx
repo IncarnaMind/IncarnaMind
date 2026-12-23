@@ -14,7 +14,7 @@ import { MetaLine } from "../components/MetaLine";
 import { useCardPlace } from "../editor/checkPlace";
 import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
-import { showClaim } from "./fileClaims";
+import { countsAsLook, showClaim } from "./fileClaims";
 import { lookOrder, rememberLooked } from "./lookOrder";
 import { marksBesideText, opensInPlace } from "./opensInPlace";
 import { usePrintedPages } from "./usePrintedPages";
@@ -26,12 +26,14 @@ export const MARK_ICON = {
   "own-view": "own-view",
   checking: "checking",
   "not-checked": "not-checked",
+  recheck: "needs-recheck",
 } as const satisfies Record<FileCheckMark["state"], ClaimMarkState>;
 
 const ORDER: readonly FileCheckMark["state"][] = [
   "contradicted",
   "look",
   "checking",
+  "recheck",
   "not-checked",
   "own-view",
   "supported",
@@ -70,12 +72,7 @@ export function FileCheckList({
     showClaim(tab, row.checkId);
   };
   const shown = file.marks
-    .filter(
-      (each) =>
-        (everyResult && !marksBesideText(kind)) ||
-        each.state === "look" ||
-        each.state === "contradicted",
-    )
+    .filter((each) => (everyResult && !marksBesideText(kind)) || countsAsLook(each))
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
   const sheetOf = ({ page }: { page: number | null }): string | null => {
     const header = verification?.sheets?.[String(page)]?.split("\n", 1)[0] ?? "";

@@ -11,6 +11,8 @@ export interface CheckMarksOptions {
     checking: number;
     judged: number;
     needLook: readonly { result: string }[];
+    /** Its results out of date, and how many of them needed a look. */
+    outdated: { all: number; look: number };
     formulas: { differ: readonly unknown[] } | null;
   };
   peek<T>(targetId: string, read: (fragment: Y.XmlFragment) => T): T;
@@ -32,10 +34,11 @@ export function createCheckMarks({ marked, peek, unmarked }: CheckMarksOptions) 
   };
   return (targetId: string): CheckMarks | null => {
     try {
-      const { checking, judged, needLook, formulas } = marked(targetId);
+      const { checking, judged, needLook, outdated, formulas } = marked(targetId);
       // As the file's own card counts: what a check couldn't settle apart, a formula that differs in.
       const look =
         needLook.filter(({ result }) => result !== "not-checked").length +
+        outdated.look +
         (formulas?.differ.length ?? 0);
       const { at, doc } = peek(targetId, (fragment) => ({
         at: newestCheckedAt(fragment, ({ state }) => state !== "checking"),
@@ -46,7 +49,7 @@ export function createCheckMarks({ marked, peek, unmarked }: CheckMarksOptions) 
             : null,
       }));
       const partly = judged > 0 && doc !== null && unmarkedIn(targetId, doc) > 0;
-      return { checking, judged, look, at, partly };
+      return { checking, judged, look, at, partly, outdated: outdated.all - outdated.look };
     } catch (error) {
       if (error instanceof NotFoundError) return null;
       throw error;

@@ -128,7 +128,7 @@ test("a sentence nothing supported is offered a check again once a Document is a
     })
     .toBe(1);
   await expect(line).toHaveText(
-    /^1 Document added since these checks\s*·\s*Check again\s*·\s*Close$/,
+    /^“Seabirds” added since these checks\s*·\s*Check again\s*·\s*Close$/,
   );
   await motionSettled(window);
   await screenshot(window, "added-line-en");
@@ -146,7 +146,7 @@ test("a sentence nothing supported is offered a check again once a Document is a
 
   await setLanguage(window, "zh-CN");
   await checkCard(window);
-  await expect(line).toHaveText(/^核对之后新增了 1 个文档\s*·\s*重新核对\s*·\s*关闭$/);
+  await expect(line).toHaveText(/^核对后新增了“Seabirds”\s*·\s*重新核对\s*·\s*关闭$/);
   const box = await line.boundingBox();
   const lineHeight = await line.evaluate((element) =>
     Number.parseFloat(getComputedStyle(element).lineHeight),

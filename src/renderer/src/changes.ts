@@ -161,11 +161,13 @@ export function newVersionMade(
         ? t("undo.newVersion", { name: before })
         : t("undo.newVersion.renamed", { name: before, document: document.name }),
     name: (t) => t("undo.newVersionOf", { name: before }),
-    also: {
-      label: (t) => t("checks.file.checkNew"),
-      testId: "check-new-version",
-      run: () => check(document),
-    },
+    ...(made.checked && {
+      also: {
+        label: (t) => t("checks.file.checkNew"),
+        testId: "check-new-version",
+        run: () => check(document),
+      },
+    }),
     undo: () => core.takeBackNewVersion({ documentId: document.id, addedId, before: made.before }),
     redo: async () => {
       await make();

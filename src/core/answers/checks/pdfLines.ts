@@ -68,10 +68,10 @@ const PAGE_MARKS = [
   /\s(?:第\s*(\d{1,4})\s*页(?:\s*[,，/]?\s*共\s*\d{1,4}\s*页)?|Page (\d{1,4}) of \d{1,4}|[—–-]\s*(\d{1,4})\s*[—–-])\s*$/u,
 ];
 
-/** A running line's words with their signs: "-12%" on one page isn't "12%" on the other. */
+/** A running line's words with their signs: "-$12" on one page isn't "$12" on the other. */
 const signed = (line: string): string =>
   normaliseText(line)
-    .replace(/\s+|-(?!\s*\d)/gu, "")
+    .replace(/(?<=\p{L})-\s*(?=\p{L})|\s+/gu, "")
     .toLowerCase();
 
 /** A line's words without its page's number, and whether it had it. */

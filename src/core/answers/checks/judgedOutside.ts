@@ -68,6 +68,7 @@ import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
+import type { AskedAgain } from "./askedAgain";
 import { askAgainByChangedRows, drawAgain, rowsReader } from "./changedRows";
 import { askedIn, askedOf } from "./checkingMark";
 import {
@@ -512,6 +513,8 @@ export interface JudgedOutsideOptions {
   /** The Library's lists as the Note's own Check counts them, for stamping `library-unsettled` (#2525). */
   libraryLists?(mindId: string | null): LibraryLists;
   searched: Searched;
+  /** The results a press asks for again though they stand. */
+  askedAgain?: Pick<AskedAgain, "has">;
   /** Whether the Document is a file an agent cited by its path: evidence for what cites it (#3509). */
   citedOutside(documentId: string): boolean;
   /** Throws unless the Mind exists and this version may write to it. */
@@ -1078,7 +1081,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }
       return !marks.some(
         ({ check }) =>
-          isSettled(check) && read()?.ofSentence(sentence, check).state !== "needs-recheck",
+          isSettled(check) &&
+          !options.askedAgain?.has(check.id) &&
+          read()?.ofSentence(sentence, check).state !== "needs-recheck",
       );
     };
   };

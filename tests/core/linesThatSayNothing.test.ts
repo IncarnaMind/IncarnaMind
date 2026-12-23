@@ -97,6 +97,12 @@ test.each([
     keeps: ["Operating margin was -12%", "Operating margin was 12%"],
   },
   {
+    of: "lines alike but for a minus sign before a currency",
+    first: ["Net profit was -$12 million", "Cargo rose to 28 million tonnes."],
+    second: ["Net profit was $12 million", "Delays fell to two days."],
+    keeps: ["Net profit was -$12 million", "Net profit was $12 million"],
+  },
+  {
     of: "lines alike but for a number a wide gap sets apart, as a table's row is",
     first: ["Cranes out of use    1", "Cargo rose to 28 million tonnes."],
     second: ["Cranes out of use    2", "Delays fell to two days."],
