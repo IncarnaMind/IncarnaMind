@@ -1735,7 +1735,10 @@ export function workbookBases(
   };
 }
 
-function resolveFileAlone(bases: WorkbookBases, skipsOf: SkipMatcher): ResolvedWorkbookBasis {
+export function resolveFileAlone(
+  bases: WorkbookBases,
+  skipsOf: SkipMatcher,
+): ResolvedWorkbookBasis {
   const items = new Map<string, WorkbookItemBasis>();
   const activeSkippedItems = new Set<string>();
   const validSkipKeys = new Set<string>();
@@ -1849,30 +1852,6 @@ export function resolveWorkbookBasis(
   importedPages?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
   return resolveBases(workbookBases(tables, storedSheets, importedPages), skipped);
-}
-
-/**
- * Resolves carried per-cell skips and standing bases for a new version of a workbook (`carryChecks`),
- * matching by `(cellRef, sentenceIndex)` and exact `basisHash` so unchanged framing carries and
- * any changed unit row or Cover/Notes sheet invalidates dependent rows; one whose row has moved, by
- * how it reads (`skippedReadsAs`).
- */
-export function resolveWorkbookBasisForCarry(
-  tables: readonly WorkbookTableInput[],
-  storedSheets: Readonly<Record<string, string>> | undefined,
-  fromSkippedByCell: ReadonlyMap<string, ReadonlySet<string>>,
-  importedPages?: ReadonlySet<string>,
-  skippedReadsAs: ReadonlySet<string> = new Set(),
-): ResolvedWorkbookBasis {
-  return resolveFileAlone(
-    workbookBases(tables, storedSheets, importedPages),
-    ({ item, basisHash, skipKey, readsAs }) =>
-      (item.cell.cellRef &&
-        fromSkippedByCell.get(`${item.cell.cellRef}\u0000${item.sentenceIndex}`)?.has(basisHash)) ||
-      (skippedReadsAs.size > 0 && skippedReadsAs.has(readsAs()))
-        ? [skipKey]
-        : [],
-  );
 }
 
 /**

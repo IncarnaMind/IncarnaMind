@@ -251,7 +251,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const single = await textFiles("Harbour");
       await pick(window, single);
       const action = window.getByTestId("open-added-documents");
-      await expect(action).toContainText(language === "en" ? "Open Harbour" : "打开「Harbour");
+      await expect(action).toContainText(language === "en" ? "Open Harbour" : "打开“Harbour");
       await expect(window.getByTestId("mind-editor")).toBeVisible();
       await capture(window, `added-single-${language}`);
       await action.click();

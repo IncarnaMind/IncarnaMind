@@ -65,10 +65,9 @@ import {
   SHEET_HEADER_HEIGHT,
   SHEET_ROW_HEADER_WIDTH,
 } from "./sheetCaptureSlice";
-import { type CellPlace, cellBox } from "./sheetCells";
+import { type CellPlace, cellBox, cellCheckLook } from "./sheetCells";
 import {
   CellCheckIcon,
-  cellCheckLook,
   closeCellCard,
   openCellCard,
   type SheetCheck,
@@ -1255,13 +1254,33 @@ function Grid({
         // A filled cell keeps its fill, washed over.
         shadows.push("inset 0 0 0 9999px var(--quote-overlay)");
       }
+      const centred = model.look?.centred.has(at) ?? false;
+      const align =
+        horizontal === "general"
+          ? centred
+            ? "center"
+            : numeric
+              ? "right"
+              : "left"
+          : horizontal === "centerContinuous"
+            ? "center"
+            : horizontal === "fill"
+              ? "left"
+              : horizontal === "distributed"
+                ? "justify"
+                : horizontal;
+      const indent = (style?.indent ?? 0) * INDENT;
       const checked = capturePlan ? undefined : checkMarks?.get(at);
       const checkLook = checked
         ? cellCheckLook(checked, {
             filled: css.background !== undefined,
-            textWidth: textWidthOf(layout),
+            textWidth: textWidthOf(layout) + indent,
             width,
-            right: horizontal === "general" ? numeric : horizontal === "right",
+            align,
+            under: {
+              left: column === 0 || column === model.frozen.columns,
+              top: [0, rows.start(firstBody)].includes(rows.start(row)),
+            },
           })
         : null;
       if (checkLook?.shadow) shadows.push(checkLook.shadow);
@@ -1281,7 +1300,8 @@ function Grid({
         css.position = "sticky";
         if (frozen) css.top = HEADER_HEIGHT + rows.start(row);
         if (column < model.frozen.columns) css.left = ROW_HEADER_WIDTH + columns.start(column);
-        css.zIndex = frozen && column < model.frozen.columns ? 4 : frozen ? 3 : 2;
+        const over = checkLook?.icon?.corner ? 1 : 0;
+        css.zIndex = frozen && column < model.frozen.columns ? 5 : (frozen ? 3 : 2) + over;
         if (!css.background) {
           css.background = isHighlighted
             ? "var(--quote-wash)"
@@ -1297,23 +1317,7 @@ function Grid({
       if (clampedWidth !== undefined) wrapsClamped = true;
       const borderRight = edges.right && edges.right !== "grid" ? borderWidth(edges.right) : 0;
       const borderBottom = edges.bottom && edges.bottom !== "grid" ? borderWidth(edges.bottom) : 0;
-      const centred = model.look?.centred.has(at) ?? false;
-      const align =
-        horizontal === "general"
-          ? centred
-            ? "center"
-            : numeric
-              ? "right"
-              : "left"
-          : horizontal === "centerContinuous"
-            ? "center"
-            : horizontal === "fill"
-              ? "left"
-              : horizontal === "distributed"
-                ? "justify"
-                : horizontal;
       const vertical = style?.vertical ?? "bottom";
-      const indent = (style?.indent ?? 0) * INDENT;
       const boxStyle: CSSProperties = {
         ...(clampedWidth === undefined && { height: Math.max(0, boxHeight - borderBottom) }),
         width: Math.max(0, (clampedWidth ?? width) - borderRight),
@@ -1362,7 +1366,7 @@ function Grid({
               />
             </div>
           )}
-          {checked && checkLook?.icon && <CellCheckIcon mark={checked} side={checkLook.icon} />}
+          {checked && checkLook?.icon && <CellCheckIcon mark={checked} at={checkLook.icon} />}
         </td>,
       );
       // The columns its text spilled over are drawn by it (a merge's are skipped above).

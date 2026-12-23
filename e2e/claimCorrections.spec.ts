@@ -267,7 +267,7 @@ for (const [language, width] of [
     await expect(firstLine).toContainText("38.6%");
     await expect(firstLine).not.toContainText("36.8%");
     await expect(firstLine.getByTestId("citation")).toHaveCount(1);
-    await expect(firstLine.locator("[data-generated]")).toHaveText("38.6%");
+    await expect(firstLine.locator("[data-generated]")).toHaveCount(0);
     await expect(marks.nth(0)).toHaveAttribute("data-check", "needs-recheck");
     await expect(window.getByTestId("undo-line")).toContainText(
       translate(language, "claim.usedDocumentWording"),

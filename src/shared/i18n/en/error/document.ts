@@ -13,7 +13,9 @@ export const messages = {
   "error.document.notFailed": "Only a Document that failed to process can be retried.",
   "error.document.notFound": "There is no such Document.",
   "error.document.notLocked": "This PDF isn’t locked: it opens without a password.",
+  "error.document.notNewVersion": "That file can’t be the new version of this Document.",
   "error.document.notPdf": "Only a PDF is opened with a password.",
+  "error.document.olderGone": "The older file isn’t there any more, so the new version stays.",
   "error.document.passwordMissing": "Type the PDF’s password to open it.",
   "error.document.readHiddenSheets": "readHiddenSheets must be true or false.",
 } as const satisfies Record<string, string>;

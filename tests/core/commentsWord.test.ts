@@ -456,8 +456,9 @@ describe("comments in Word, in and out (#328)", () => {
 
     const left = await core.exportMind(mindId, { format: "docx" });
     expect(left.myComments).toBe(2);
-    expect(left.myCommentsShown).toBe(false);
-    expect(left.myCommentsOptional).toBe(true);
+    expect(left.myCommentsLeftOut).toBe(2);
+    expect(left.myCommentsOptional).toBe(2);
+    expect(left.fromSomeoneElse).toBe(true);
     expect(left.fileComments).toBe(3);
     const without = unzip(left.data).get("word/comments.xml")?.toString("utf8") ?? "";
     expect(without).not.toContain("My own note to self.");
@@ -469,7 +470,7 @@ describe("comments in Word, in and out (#328)", () => {
 
     const asked = await core.exportMind(mindId, { format: "docx", includeMyComments: true });
     expect(asked.myComments).toBe(2);
-    expect(asked.myCommentsShown).toBe(true);
+    expect(asked.myCommentsLeftOut).toBe(0);
     expect(asked.fileComments).toBe(3);
     const with_ = unzip(asked.data).get("word/comments.xml")?.toString("utf8") ?? "";
     expect(with_).toContain("My own note to self.");
@@ -596,7 +597,7 @@ describe("comments in Word, in and out (#328)", () => {
       replies: [],
     });
     await client.settled();
-    const result = await core.exportMind(mind.id, { format: "docx" });
+    const result = await core.exportMind(mind.id, { format: "docx", includeMyComments: true });
     const files = unzip(result.data);
     const document = files.get("word/document.xml")?.toString("utf8") ?? "";
     const comments = files.get("word/comments.xml")?.toString("utf8") ?? "";
@@ -650,7 +651,7 @@ describe("comments in Word, in and out (#328)", () => {
     await client.settled();
     const result = await core.exportMind(mind.id, { format: "docx", includeMyComments: false });
     expect(result.myComments).toBe(1);
-    expect(result.myCommentsShown).toBe(false);
+    expect(result.myCommentsLeftOut).toBe(1);
     const comments = unzip(result.data).get("word/comments.xml")?.toString("utf8") ?? "";
     expect(comments).toContain("The file's.");
     expect(comments).not.toContain("Mine.");
@@ -699,11 +700,10 @@ describe("comments in Word, in and out (#328)", () => {
     });
     await client.settled();
 
-    const result = await core.exportMind(mind.id, { format: "docx" });
-    // The User's own Note always includes their comments and replies, and offers no choice.
+    const result = await core.exportMind(mind.id, { format: "docx", includeMyComments: true });
     expect(result.myComments).toBe(2);
-    expect(result.myCommentsShown).toBe(true);
-    expect(result.myCommentsOptional).toBe(false);
+    expect(result.myCommentsLeftOut).toBe(0);
+    expect(result.fromSomeoneElse).toBe(false);
     expect(result.fileComments).toBe(0);
     // The comment with no words left is said before saving, as an imported file's is.
     expect(result.word?.notKept).toMatchObject([
@@ -1159,7 +1159,7 @@ describe("comments in Word, in and out (#328)", () => {
     });
     await client.settled();
 
-    const result = await core.exportMind(mind.id, { format: "docx" });
+    const result = await core.exportMind(mind.id, { format: "docx", includeMyComments: true });
     const files = unzip(result.data);
     const document = files.get("word/document.xml")?.toString("utf8") ?? "";
     const comments = files.get("word/comments.xml")?.toString("utf8") ?? "";

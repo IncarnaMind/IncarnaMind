@@ -171,3 +171,53 @@ export function cellBox(
   });
   return x && y ? { top: y.start, left: x.start, height: y.size, width: x.size } : null;
 }
+
+/** What a mark's icon takes of its cell: 11px, and 3px each side. */
+const ICON_ROOM = 17;
+
+export interface CellIconPlace {
+  side: "left" | "right";
+  /** On this corner of the cell, over its neighbours' edges, where its text leaves no room in it. */
+  corner?: "top" | "bottom";
+}
+
+/**
+ * How a marked cell is drawn: washed as a sentence is, its icon at the side its text leaves free.
+ * Where that has no room, a result that needs a look has its icon on a corner that shows (#5002),
+ * and one with no wash of its own a line along its foot. `under`: its sides beneath a header or a
+ * frozen pane.
+ */
+export function cellCheckLook(
+  mark: CellMark,
+  cell: {
+    filled: boolean;
+    textWidth: number;
+    width: number;
+    align: string;
+    under: { left: boolean; top: boolean };
+  },
+): { className: string; shadow: string | null; icon: CellIconPlace | null } {
+  const oneSided = cell.align === "left" || cell.align === "right";
+  const room =
+    cell.textWidth === 0 || cell.textWidth + (oneSided ? 1 : 2) * ICON_ROOM + 3 <= cell.width;
+  const washed = mark.wash === "unsupported" || mark.wash === "contradicted";
+  const free = cell.align === "right" ? "left" : "right";
+  const corner = !room && washed;
+  return {
+    className: `viewer-cell--check ${mark.wash ? `claim-wash claim-wash--${mark.wash}` : ""} ${corner ? "viewer-cell--check-corner" : ""}`,
+    shadow:
+      washed && cell.filled
+        ? `inset 0 0 0 9999px var(--check-overlay-${mark.wash})`
+        : washed || room
+          ? null
+          : "inset 0 -2px 0 var(--check-line)",
+    icon: room
+      ? { side: free }
+      : corner
+        ? {
+            side: cell.under.left ? "right" : free,
+            corner: cell.under.top ? "bottom" : "top",
+          }
+        : null,
+  };
+}

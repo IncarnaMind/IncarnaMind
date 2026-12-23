@@ -48,16 +48,23 @@ export const openHandedLabelKey = (kind: Document["kind"]): MessageKey =>
   OPEN_LABELS[kind] ?? "documents.copy.open";
 
 export async function readHandedAgain(documentId: string): Promise<void> {
+  const editBefore = useHandedOnDisk.getState().replacedEdit[documentId] ?? null;
   try {
     const read = await core.readHandedFile(documentId);
-    useHandedOnDisk.setState(({ byDocument, replacedEdit }) => ({
-      ...(byDocument[documentId] !== read.onDisk && {
-        byDocument: { ...byDocument, [documentId]: read.onDisk },
-      }),
-      ...((replacedEdit[documentId] ?? null) !== read.replacedEdit && {
-        replacedEdit: { ...replacedEdit, [documentId]: read.replacedEdit },
-      }),
-    }));
+    useHandedOnDisk.setState(({ byDocument, replacedEdit }) => {
+      const edit = replacedEdit[documentId] ?? null;
+      // Dismissed while this was read, which may have begun before the core was told.
+      const dismissed = edit === null && editBefore !== null && editBefore === read.replacedEdit;
+      return {
+        ...(byDocument[documentId] !== read.onDisk && {
+          byDocument: { ...byDocument, [documentId]: read.onDisk },
+        }),
+        ...(edit !== read.replacedEdit &&
+          !dismissed && {
+            replacedEdit: { ...replacedEdit, [documentId]: read.replacedEdit },
+          }),
+      };
+    });
   } catch (error) {
     console.error("The agent's file couldn't be read again.", error);
   }

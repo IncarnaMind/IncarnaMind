@@ -277,12 +277,12 @@ export function PartQuote({
     if (!citation.documentId || library) return;
     if (property) return showFileProperties(citation.documentId, onOpen);
     const cited = { ...citation, documentId: state.documentId ?? citation.documentId };
-    if (claim) fileCard?.opened(claim.check.id, cited.documentId, cited.quote);
     void openCited(cited, {
       origin,
       check: evidenceCheck(claim, citation, state.check),
       withQuote: quoteSaysSo(state.check),
       label: where,
+      line: claim && fileCard?.lineOf(claim.check.id),
     });
     onOpen();
   };

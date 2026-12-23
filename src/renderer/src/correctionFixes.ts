@@ -1,6 +1,6 @@
 /**
  * Corrects a confirmed contradiction from the Documents (#1481): the old words become the newest
- * Document's wording as AI text, cited at the sentence's end, and then the sentence is checked
+ * Document's wording, cited at the sentence's end, and then the sentence is checked
  * again like any edit, so the verdict is the model's. One sentence from its card or ⌘K, or every
  * one from the check badge, each one step of Undo.
  */
@@ -22,6 +22,7 @@ import {
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { checkedCitation } from "../../shared/claimParts";
 import { INLINE_NODE } from "../../shared/sentences";
+import { standsIn } from "../../shared/sourceWords";
 import { checkAgain, checkRestorer, fixesFree } from "./checks";
 import { core } from "./core";
 import { citationsOf } from "./editor/alreadyCited";
@@ -180,8 +181,9 @@ export function blockIdAt(doc: ProseMirrorNode, from: number): string | null {
 }
 
 /**
- * Writes each plan's wording over its old words as AI text, and the Citations it adds at its
- * sentence's end, in `tr`; false when the Note's schema can't hold them.
+ * Writes each plan's wording over its old words, and the Citations it adds at its sentence's end,
+ * in `tr`; false when the Note's schema can't hold them. Words that stand in the quote are the
+ * source's, put in by the User; any other are the AI's, and marked so.
  */
 export function writeCorrections(tr: Transaction, plans: readonly CorrectionPlan[]): boolean {
   const citationType = tr.doc.type.schema.nodes[CITATION_NODE];
@@ -191,7 +193,8 @@ export function writeCorrections(tr: Transaction, plans: readonly CorrectionPlan
   for (const plan of [...plans].sort((a, b) => b.claim.sentence.from - a.claim.sentence.from)) {
     for (const edit of [...plan.edits].sort((a, b) => b.from - a.from)) {
       tr.insertText(edit.choice.wording, edit.from, edit.to);
-      tr.addMark(edit.from, edit.from + edit.choice.wording.length, generated.create());
+      if (!standsIn(edit.evidence.quote, edit.choice.wording))
+        tr.addMark(edit.from, edit.from + edit.choice.wording.length, generated.create());
     }
     if (plan.cites.length === 0) continue;
     // Where Add as Citation puts it: at the sentence's end, before its closing punctuation.
