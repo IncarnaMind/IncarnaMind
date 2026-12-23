@@ -19,7 +19,7 @@ import type { TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
 import { rowCellsOf, type SelectedSentence, wordsOf, workbookCellsOfCheck } from "./sentences";
 import { inTextBox } from "./textBox";
-import { firstCellText, tableGridHeadings } from "./verifyTableGrid";
+import { firstCellText, MAY_HEAD_ATTRIBUTE, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf } from "./workbookCellTree";
 
 const cell = (type: string, text: string, right: boolean | undefined): NodeJSON => ({
@@ -28,9 +28,14 @@ const cell = (type: string, text: string, right: boolean | undefined): NodeJSON 
   content: [{ type: "paragraph", ...(text !== "" && { content: [{ type: "text", text }] }) }],
 });
 
-/** A table of cells as the Mind keeps it: its headings a row of header cells, its figures to the right. */
-export function tableNode({ headings, rows, numeric }: TableGrid): NodeJSON {
+/**
+ * A table of cells as the Mind keeps it, its figures to the right. Its headings are a row of header
+ * cells, never asked about, only where they leave the first cell blank or are `sure`: any other
+ * may be a row that says something, as "Client | Fernway Ltd" over "Fee | £4,000" is (#3318).
+ */
+export function tableNode({ headings, rows, numeric }: TableGrid, sure = false): NodeJSON {
   const headed = headings.some((heading) => heading !== "");
+  const mayHead = !sure && headings[0] !== "";
   return {
     type: "table",
     content: [
@@ -38,7 +43,10 @@ export function tableNode({ headings, rows, numeric }: TableGrid): NodeJSON {
         ? [
             {
               type: "tableRow",
-              content: headings.map((text, column) => cell("tableHeader", text, numeric[column])),
+              ...(mayHead && { attrs: { [MAY_HEAD_ATTRIBUTE]: true } }),
+              content: headings.map((text, column) =>
+                cell(mayHead ? "tableCell" : "tableHeader", text, numeric[column]),
+              ),
             },
           ]
         : []),

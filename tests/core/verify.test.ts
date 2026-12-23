@@ -520,9 +520,9 @@ describe("Check a file", () => {
       );
     const balance = cells(blocks[3]);
     expect(balance[0]).toEqual([
-      ["tableHeader", "项目"],
-      ["tableHeader", "期末余额"],
-      ["tableHeader", "期初余额"],
+      ["tableCell", "项目"],
+      ["tableCell", "期末余额"],
+      ["tableCell", "期初余额"],
     ]);
     expect(balance[3]).toEqual([
       ["tableCell", "固定资产"],

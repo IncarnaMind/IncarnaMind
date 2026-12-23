@@ -13,7 +13,7 @@ import {
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
-import { spanOf, tableGridHeadings } from "./verifyTableGrid";
+import { MAY_HEAD_ATTRIBUTE, spanOf, tableGridHeadings } from "./verifyTableGrid";
 import { type TableCache, tableRowFrame } from "./verifyTables";
 
 const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
@@ -21,7 +21,9 @@ const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
 /** What a table's rows are read with beside their claims. */
 interface TableRead {
   /** The column headings, found by the cells, of a table whose file marks no heading row. */
-  headers: string;
+  headings: string;
+  /** The first row, where it may name the columns or be a row like the others (#3318). */
+  firstRow: string;
   /** Each row whole, where its claim leaves out what places its values. */
   rowLines: readonly (string | null)[];
 }
@@ -57,8 +59,10 @@ const tableRead = perBlockText((table: Y.XmlElement): TableRead => {
   const isMarked = marked.some(Boolean);
   const headings = isMarked ? [] : (cellTable(own, { covered })?.headings ?? []);
   const found = headings.some(Boolean);
+  const mayHead = rows[0]?.getAttribute(MAY_HEAD_ATTRIBUTE) !== undefined;
   return {
-    headers: found ? line(headings) : "",
+    headings: found ? line(headings) : "",
+    firstRow: mayHead ? line(marked) : found && headings[0] !== "" ? line(headings) : "",
     rowLines: grid.map((words, at) =>
       fromAbove[at] || (found && words.includes("")) ? line(words) : null,
     ),
@@ -69,18 +73,18 @@ const tableRead = perBlockText((table: Y.XmlElement): TableRead => {
 function fileTableFrame(
   element: Y.XmlElement,
   tableCache?: TableCache,
-): { table?: string; headers?: string; rowLine?: string } {
+): { table?: string; headers?: string; firstRow?: string; rowLine?: string } {
   const found = tableRowFrame(element, tableCache);
   if (!found) return {};
   const { table, rowIndex, captionBlock, caption, section } = found;
   const shownCaption =
     captionBlock && captionBlock.nodeName !== "heading" && !leftOut(captionBlock) ? caption : "";
   const label = clipLabel([shownCaption, section].filter(Boolean).join(" › "));
-  const { headers, rowLines } = tableRead(table);
+  const { headings, firstRow, rowLines } = tableRead(table);
   const rowLine = rowLines[rowIndex];
   return {
     ...(label && { table: label }),
-    ...(headers && { headers }),
+    ...(firstRow ? { firstRow } : headings && { headers: headings }),
     ...(rowLine && { rowLine }),
   };
 }
@@ -92,8 +96,8 @@ function fileTableFrame(
 export function rowGivenWith(element: Y.XmlElement, tableCache?: TableCache): JudgedWith {
   const found = tableRowFrame(element, tableCache);
   if (!found) return {};
-  const { headers, rowLines } = tableRead(found.table);
-  const given = [headers, rowLines[found.rowIndex] ?? ""];
+  const { headings, rowLines } = tableRead(found.table);
+  const given = [headings, rowLines[found.rowIndex] ?? ""];
   return { table: targetHash(JSON.stringify(given).normalize("NFC")) };
 }
 

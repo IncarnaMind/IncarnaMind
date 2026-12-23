@@ -90,10 +90,10 @@ test("a row is given with its table's unit line and the headings its file doesn'
   expect(frameOf("第4港区")).toEqual({
     above: "表1 分港区货物吞吐量",
     table: "单位：万吨",
-    headers: "| 港区 | 9月 | 1—9月 | 同比 |",
+    firstRow: "| 港区 | 9月 | 1—9月 | 同比 |",
   });
   expect(frameOf("第5港区")).toMatchObject({
-    headers: "| 港区 | 9月 | 1—9月 | 同比 |",
+    firstRow: "| 港区 | 9月 | 1—9月 | 同比 |",
     rowLine: "| 第5港区 | 1,207 |  | 6.1% |",
   });
   // The unit has nothing of its own to judge: "单位：亿吨" was called contradicted by a source in 万吨.
@@ -131,7 +131,7 @@ test("a row under a merged cell is given whole, and merged headings each over th
   );
   expect(frameOf("July")).toEqual({
     table: "Amounts in EUR thousand",
-    headers: "| Terminal | Period | Cost Internal | Cost External |",
+    firstRow: "| Terminal | Period | Cost Internal | Cost External |",
   });
   expect(frameOf("August")).toMatchObject({ rowLine: "| North | August | 432 | 88 |" });
 });

@@ -268,6 +268,8 @@ export interface CheckTask {
   sums?: boolean;
   /** True when any open sentence names a clause of its own text (#5090). */
   clauses?: boolean;
+  /** True when any open sentence is of a table whose first row may be its headings (#3318). */
+  firstRow?: boolean;
   /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
   referenceOffer?: OfferedEntry[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */

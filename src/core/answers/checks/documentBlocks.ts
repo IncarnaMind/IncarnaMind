@@ -21,6 +21,8 @@ export interface DocumentBlock {
 
 interface ReadBlock {
   grid?: TableGrid;
+  /** Its headings are the table's of the page before, which its own Block asks about. */
+  carried?: boolean;
   text?: PageParagraph;
   first?: number;
   running?: true;
@@ -98,14 +100,15 @@ export function documentBlocks(
       const grid = carried ? { ...part.grid, headings: carried } : part.grid;
       blocks.push({
         grid,
+        carried: carried !== null,
         pages: [...(headed || carried ? [unit.page] : []), ...part.grid.rows.map(() => unit.page)],
       });
     });
     if (unit.kind === "page") joinOverPage(blocks, startsAt, unit.page);
     else if (followsOn(pages[at - 1], unit)) joinOverPage(blocks, startsAt, unit.page, linesRunOn);
   }
-  return blocks.map(({ grid, text, first, pages: shown }) => ({
-    node: grid ? tableNode(withIdeographs(grid)) : paragraphNode(text),
+  return blocks.map(({ grid, carried, text, first, pages: shown }) => ({
+    node: grid ? tableNode(withIdeographs(grid), carried) : paragraphNode(text),
     pages: shown,
     ...(first !== undefined && { first }),
   }));
