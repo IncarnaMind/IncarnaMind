@@ -548,6 +548,15 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       finish("You've hit your limit · resets 2am", true);
       return;
     }
+    if (cfg.failAfter && round >= cfg.failAfter.parts) {
+      say({
+        type: "assistant",
+        error: "unknown",
+        message: { content: [{ type: "text", text: cfg.failAfter.says }] },
+      });
+      finish(cfg.failAfter.says, true);
+      return;
+    }
     if (typeof cfg.batchDelayMs === "number" && cfg.batchDelayMs > 0) {
       await sleep(cfg.batchDelayMs);
     }

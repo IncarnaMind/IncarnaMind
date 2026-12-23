@@ -46,6 +46,7 @@ import {
 } from "./ownCheckFeedback";
 import {
   checkCameBack,
+  haltOf,
   lostConnection,
   PROBLEM_OF,
   resolveOwnCheckOutcome,
@@ -479,12 +480,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           clock.judged(call.checkReport.verdicts.map(({ id }) => id));
         }
       }
-      if (
-        call.tool === "check_mind_yourself" &&
-        call.outcome === "refused" &&
-        call.problem === "outside-scope"
-      ) {
-        lost ??= "beyond-reach";
+      const halt = haltOf(call);
+      if (halt) {
+        lost ??= halt;
         stop.abort();
       }
       if (isNewerVersionCheckStop(call, target.scopeMindId)) {

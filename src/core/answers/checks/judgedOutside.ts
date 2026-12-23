@@ -1887,7 +1887,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const id = lineId(line);
           total += 1;
           if (share.landed.has(id)) done += 1;
-          else if (!share.refused.has(id) && !share.held.has(id)) pending += 1;
+          else if (share.refused.has(id) || share.held.has(id)) continue;
+          // The same words had nothing to check elsewhere, so no page gives this copy any more.
+          else if (isLineSkipped(line, skipped, resolvedBasis)) done += 1;
+          else pending += 1;
         }
         return { done, total, pending };
       });

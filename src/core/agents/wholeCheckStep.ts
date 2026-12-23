@@ -38,6 +38,7 @@ const CHECK_STEP_PROBLEMS = new Set<string>([
   "offline",
   "refused",
   "evidence-unkept",
+  "disk-full",
   "partly-checked",
   "changed",
   "too-much",

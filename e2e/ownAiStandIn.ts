@@ -130,6 +130,8 @@ export interface OwnAiCheckConfig {
   /** Reaches the plan's limit after this many parts of the check, resetting at `resetsAt`. */
   limitAfter?: number;
   resetsAt?: string;
+  /** Ends with an error of the program's, in the words `says`, after this many parts of the check. */
+  failAfter?: { parts: number; says: string };
   holdFile?: string;
   stepFile?: string;
   readyFile?: string;

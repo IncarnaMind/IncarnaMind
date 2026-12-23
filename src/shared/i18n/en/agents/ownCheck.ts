@@ -24,6 +24,8 @@ export const messages = {
     "This version of {agent} can’t run background checks. Ask it in {agent} instead.",
   "agents.ownCheck.problem.compaction":
     "The check stopped: {agent} spent ten minutes condensing its conversation. Try again.",
+  "agents.ownCheck.problem.disk-full":
+    "The check stopped because the disk is full. Free up space, then try again.",
   "agents.ownCheck.problem.evidence-unkept":
     "IncarnaMind couldn’t keep the evidence for part of this check. The other marks stand.",
   "agents.ownCheck.problem.evidence-unkept.many":

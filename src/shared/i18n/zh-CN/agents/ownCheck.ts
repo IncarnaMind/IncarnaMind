@@ -23,6 +23,7 @@ export const messages = {
   "agents.ownCheck.problem.check-unsupported.item":
     "这个版本的 {agent} 不能在这里运行后台核对。请改在 {agent} 中让它核对。",
   "agents.ownCheck.problem.compaction": "核对已停止：{agent} 压缩对话十分钟仍未完成。再试一次。",
+  "agents.ownCheck.problem.disk-full": "磁盘已满，核对已停止。请腾出空间，然后再试一次。",
   "agents.ownCheck.problem.evidence-unkept":
     "IncarnaMind 未能保留部分句子的依据。其余标记保持不变。",
   "agents.ownCheck.problem.evidence-unkept.many":

@@ -105,6 +105,7 @@ export type NoteTurnProblem =
       | "partly-checked"
       | "changed"
       | "evidence-unkept"
+      | "disk-full"
       | "check-unsupported"
       | "managed-settings"
     >
