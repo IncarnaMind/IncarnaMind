@@ -27,8 +27,9 @@ const WHEEL_QUIET_MS = 140;
  * its right (#3765). The tabs are cut to that room only while a run is on or its room is held:
  * beside a resting Check they take what it leaves (#3957). Short even of those steps, the Note's
  * Check gives up its word, keeping its mark and number (`data-check-compact`, #3794): at rest only
- * without room for the word Check itself (#4163). Only then the shown tab goes under its least
- * width down to its icon and ✕. Short even of those, the Note's other controls give up their room,
+ * without room for the word Check itself (#4163). Then "+" leaves (`data-new-away`), its shortcut and
+ * the sidebar's still there, as beside Windows' window buttons in the smallest window. Only then the
+ * shown tab goes under its least width down to its icon and ✕. Short even of those, the Note's other controls give up their room,
  * and then the Check its start, keeping its end, where its number or its Stop is. The shown tab,
  * the Check and the ⋯ never leave (#3765).
  * Returns how many tabs it hides, so the strip can offer them in a list (#2244).

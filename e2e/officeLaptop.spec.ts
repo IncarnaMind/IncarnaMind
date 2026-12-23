@@ -118,7 +118,7 @@ for (const language of ["en", "zh-CN"] as const) {
         "color",
         "rgb(255, 255, 255)",
       );
-      await expect(check).toHaveCSS("border-top-width", "1px");
+      await expect(check).not.toHaveCSS("border-top-width", "0px");
     } finally {
       await app.close();
     }

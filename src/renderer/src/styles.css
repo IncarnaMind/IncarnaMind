@@ -1221,7 +1221,8 @@
     display: flex;
   }
   /* Short of room, Version leaves first and then Export, both in the ⋯ menu: the shown tab keeps
-     its least width, Check its word (#3765, #4163, #4189). */
+     its least width, Check its word (#3765, #4163, #4189). "+" leaves last. */
+  .tab-strip[data-new-away] .tab-new,
   .tab-strip[data-version-away] .version-chip,
   .tab-strip[data-tight] .tab-export {
     display: none;

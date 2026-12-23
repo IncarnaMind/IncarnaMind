@@ -147,7 +147,7 @@ export function tryCachedStripFit(
 }
 
 /** The steps a strip short of room takes, in order, each leaving the ones before it on (styles.css). */
-const STEPS = ["checkUnheld", "versionAway", "tight", "checkCompact"] as const;
+const STEPS = ["checkUnheld", "versionAway", "tight", "checkCompact", "newAway"] as const;
 
 /** Measures and applies the full strip fit (its steps, squeezed, cut) and returns a cacheable snapshot. */
 export function fitStripLayout(
@@ -205,7 +205,7 @@ export function fitStripLayout(
   const takes = (step: (typeof STEPS)[number]) => {
     if (step === "checkUnheld")
       return Boolean(controls?.querySelector(".note-check[data-held]:not([data-running])"));
-    return step !== "checkCompact" || Boolean(check);
+    return (step !== "checkCompact" && step !== "newAway") || Boolean(check);
   };
   let short = cramped();
   let stepped = false;
