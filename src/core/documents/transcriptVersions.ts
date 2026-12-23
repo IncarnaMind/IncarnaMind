@@ -2,7 +2,7 @@ import { transcriptCueLines, type UnitKind, type UnitText } from "../../shared/u
 import type { TranscriptLinePlace, TranscriptVersions } from "../api";
 import type { Database } from "../storage";
 
-const COMPARED_KEPT = 500;
+const COMPARED_KEPT = 5_000;
 
 /** Past this many lines gone a version is told as changed: each list goes to the window with every event (#5048). */
 const GONE_TOLD = 50;

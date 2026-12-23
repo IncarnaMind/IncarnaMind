@@ -70,7 +70,10 @@ async function chosenAgent(
 ): Promise<AgentPairing | null> {
   const documentId = transcript?.documentId ?? undefined;
   const allowed = await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : []));
-  const chosen = allowed.find((pairing) => pairing.id === agentId);
+  // One not let in from its own app may still run in the Note's conversation, by its own consent.
+  const chosen =
+    allowed.find((pairing) => pairing.id === agentId) ??
+    (await core.listNoteAgents(mindId)).find((pairing) => pairing.id === agentId);
   if (chosen) return chosen;
   // With no AI to ask at all, the notice says why, as the Note's foot does (#4319).
   if (allowed.length === 0 && (await core.listAgentsToAsk(null)).length === 0) {

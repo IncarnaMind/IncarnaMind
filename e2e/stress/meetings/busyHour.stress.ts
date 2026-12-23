@@ -661,7 +661,7 @@ for (const busy of [false, true]) {
       await pause(3_000);
       const left = {
         programs: runningPrograms(stage),
-        app: appPids.filter(processRunning),
+        app: appPids.filter(ownRunning),
       };
       const playedSec = {
         microphone: (played.microphone ?? 0) / SAMPLE_RATE,
@@ -687,6 +687,9 @@ for (const busy of [false, true]) {
       expect.soft(text.replaceAll("\u00a0", " "), "what was typed").toContain(typed.trim());
       expect.soft(left, "processes left after quitting").toEqual({ programs: [], app: [] });
       expect.soft(gaps, "gaps in the Transcript").toEqual([]);
+      for (const side of ["microphone", "system"] as const) {
+        expect.soft(kept[side], `the ${side}'s sound kept`).toBeCloseTo(playedSec[side], 1);
+      }
       if (states) {
         expect.soft(states.report?.look, "the report's wrong lines").toBe(WRONG.report);
         expect.soft(states.deck?.look, "the deck's wrong lines").toBe(WRONG.deck);
@@ -818,8 +821,9 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
     await pause(3_000);
     const left = {
       programs: runningPrograms(stage),
-      app: appPids.filter(processRunning),
+      app: appPids.filter(ownRunning),
     };
+    expect.soft(left, "processes left after quitting").toEqual({ programs: [], app: [] });
 
     const opened = await launchMeetingApp(dataDir, {
       ownAi: join(folders[1] ?? "", "claude"),
@@ -898,6 +902,7 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
     await app.evaluate(({ powerMonitor }) => void powerMonitor.emit("resume"));
     await pause(3_000);
     const awake = await checkStates(reopened);
+    expect.soft([awake.report?.kind, awake.deck?.kind]).toEqual(["checking", "checking"]);
     await configure(stage, {});
     await rm(hold);
     await expect
@@ -905,9 +910,11 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
         timeout: 4 * 60_000,
       })
       .not.toContain("checking");
+    const after = await checkStates(reopened);
+    expect.soft([after.report?.kind, after.deck?.kind]).toEqual(["checked", "checked"]);
     report.sleep = {
       awake,
-      after: await checkStates(reopened),
+      after,
       report: await said(reopened, "report", "busy-awake-zh-report"),
     };
   } finally {

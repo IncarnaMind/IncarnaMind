@@ -45,6 +45,7 @@ const ask = vi.hoisted(() => vi.fn<typeof askInNote>());
 const askByPairing = vi.hoisted(() => vi.fn<typeof askAgent>());
 const link = vi.hoisted(() => vi.fn<typeof askFirstAgent>());
 const listAgentsToAsk = vi.hoisted(() => vi.fn<() => Promise<AgentPairing[]>>());
+const listNoteAgents = vi.hoisted(() => vi.fn<() => Promise<AgentPairing[]>>());
 const followMeetingFillUndo = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const fillMeetingNotes = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const check = vi.hoisted(() => vi.fn<typeof checkFromAssistant>());
@@ -61,7 +62,7 @@ const storeState = vi.hoisted(() => ({
   layout: null as WindowLayout | null,
 }));
 vi.mock("../../src/renderer/src/core", () => ({
-  core: { listAgentsToAsk, followMeetingFillUndo, fillMeetingNotes },
+  core: { listAgentsToAsk, listNoteAgents, followMeetingFillUndo, fillMeetingNotes },
 }));
 vi.mock("../../src/renderer/src/meetingFillSteps", () => ({
   letGoOfUndoneFill: () => false,
@@ -169,6 +170,8 @@ beforeEach(() => {
   applied.mockResolvedValue(undefined);
   link.mockResolvedValue("asked");
   askByPairing.mockResolvedValue(true);
+  listNoteAgents.mockReset();
+  listNoteAgents.mockResolvedValue([]);
   listAgentsToAsk.mockReset();
   listAgentsToAsk.mockResolvedValue([
     { id: "agent-1" },
