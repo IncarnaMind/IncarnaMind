@@ -1,9 +1,10 @@
 import { sumComment } from "../../shared/checkedSums";
 import { unsupportedReasonText } from "../../shared/claimReason";
 import { formatDate } from "../../shared/dates";
+import { HEAD_WORDS } from "../../shared/headWords";
 import { translate } from "../../shared/i18n";
 import { listOf } from "../../shared/i18n/join";
-import { HEAD_WORDS, recordCiteResultLabel } from "../checkRecord/labels";
+import { recordCiteResultLabel } from "../checkRecord/labels";
 import type { Language } from "../language";
 import type { FailedSentence, Footnote, RecordCiteComment } from "../mindText";
 import type { NotedChange } from "../shownChanges";
@@ -69,6 +70,12 @@ const FULL_WIDTH_END = /[\u3000-\u303f\uff00-\uffef]$/;
 export function exportLabels(language: Language): ExportLabels {
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(language, key, params);
+  // A comment is read by whoever gets the file, to whom the card's "your Documents" is wrong (#5017).
+  const forReader: typeof t = (key, params) =>
+    t(
+      key === "claim.unsupported.documentsCover" ? "export.comment.sentence.documentsCover" : key,
+      params,
+    );
   const withPassage = (
     said: string,
     passage: { quote: string | null; source: string } | null,
@@ -179,7 +186,7 @@ export function exportLabels(language: Language): ExportLabels {
       if (sentence.named) {
         const { word, why } = sentence.named;
         const verdict = t(HEAD_WORDS[word]);
-        const reason = unsupportedReasonText(t, language, why, false, true);
+        const reason = unsupportedReasonText(forReader, language, why, false, true);
         return done(
           withPassage(
             reason ? t("export.comment.sentence.verdict", { verdict, reason }) : verdict,

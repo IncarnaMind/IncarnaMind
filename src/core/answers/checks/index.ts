@@ -125,7 +125,7 @@ import {
 } from "./claimCheck";
 import { searchableIdsOf } from "./claimCheckDocuments";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
-import { enrichOutsideResult } from "./excludedOutside";
+import { enrichOutsideResult, firstSharedText } from "./excludedOutside";
 import { routeCheckContent, withFileChecks } from "./fileChecks";
 import type { FileShapes } from "./fileShapes";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
@@ -1169,8 +1169,12 @@ export function createChecks(given: ChecksOptions) {
     const empty = (): NoDocuments => {
       const none: NoDocuments = { kind: "no-documents", folderId };
       if (reading > 0) return { ...none, unsearchable: "reading" };
-      const held: NoDocuments = unreadable > 0 ? { ...none, unsearchable: "unreadable" } : none;
-      if (!inChosen || !wanted) return held;
+      const sharedText = unreadable > 0 ? undefined : firstSharedText(scope, options.documents);
+      const held: NoDocuments =
+        unreadable > 0
+          ? { ...none, unsearchable: "unreadable" }
+          : { ...none, ...(sharedText && { sharedText }) };
+      if (!inChosen || !wanted || sharedText) return held;
       if (
         options.documents.searchableCount(
           options.evidence.scope(mindId, options.scopeDocuments(null, mindId), leftOut).documentIds,
@@ -1594,11 +1598,7 @@ export function createChecks(given: ChecksOptions) {
     folderDocuments: (folderId) =>
       options.resolveScope({ folderIds: [folderId], tagIds: [], documentIds: [] }) ?? [],
     evidenceScope: (mindId, documentIds, citedIds) =>
-      options.evidence.scope(
-        mindId,
-        documentIds,
-        leftOutOf(mindId, { documentIds: [...citedIds] }),
-      ),
+      options.evidence.scope(mindId, documentIds, leftOutOf(mindId), citedIds),
     searchableCount: (documentIds) => options.documents.searchableCount(documentIds),
     stillReading: () => options.documents.stillReading(),
     prepare,

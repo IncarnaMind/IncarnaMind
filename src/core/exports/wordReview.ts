@@ -13,6 +13,7 @@
  * here) and then deleted is `w:del` inside `w:ins` (or `w:moveTo`), as Word
  * writes it.
  */
+import { INCARNAMIND } from "../../shared/checkComments";
 import type { MindComment } from "../api";
 import { elements, parseXml, type XmlElement } from "../documents/formats/xml";
 import type { FailedSentence, Footnote, Pending } from "../mindText";
@@ -43,9 +44,6 @@ import {
   escapeXml,
   type WordIds,
 } from "./wordml";
-
-/** The author of IncarnaMind's own changes and comments. */
-export const INCARNAMIND = "IncarnaMind";
 
 /** A tracked change: what it does, by whom, and when (ISO 8601, or null for no date). */
 export interface Tracking {

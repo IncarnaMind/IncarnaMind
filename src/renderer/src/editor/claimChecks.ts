@@ -45,6 +45,7 @@ import {
   workedOutOf,
 } from "../../../shared/claimChecks";
 import { firstReadingOf } from "../../../shared/claimParts";
+import { resultsInText } from "../../../shared/claimSentences";
 import { madeForFootnote } from "../../../shared/footnoteChecks";
 import {
   type InlineTextPiece,
@@ -56,13 +57,15 @@ import {
 import { ySyncOf } from "../../../shared/markKeys";
 import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
-import { sentenceSpans } from "../../../shared/sentences";
+import { sentenceSpansWith } from "../../../shared/sentenceCuts";
+import { numbersItsLine } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
 import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCheckAttrs";
 import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
 import { readPlaces, type Skip } from "./paragraphPlaces";
+import { resultsOn } from "./placedResults";
 import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
 
 /** The room a sentence's check mark takes at the end of its sentence when the Mind's margin folds. */
@@ -123,7 +126,8 @@ function computeClaimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
   addText(raw.text.length);
   const projection = projectInlineText(pieces);
   const citations = pieces.filter((piece) => piece.kind === "citation");
-  const sentences = sentenceSpans(projection.text).flatMap((span, index, all) => {
+  const results = resultsInText(projection, resultsOn(block, pos));
+  const sentences = sentenceSpansWith(projection.text, results).flatMap((span, index, all) => {
     const range = inlineRange(projection, span.from, span.to);
     if (!range) return [];
     const { from, to: end } = range;
@@ -324,6 +328,7 @@ function ownChecksOf(block: ProseMirrorNode): readonly BlockCheck[] {
       const touched = sentences.filter((span) => span.from < spanTo && span.to > spanFrom);
       // As the core reads it: the sentence's end or beginning is in a Word atom (#4978).
       if (touched.length === 0 && holdsWordAtom) continue;
+      if (numbersItsLine(text, markedStart, markedEnd)) continue;
       const start = Math.min(markedStart, touched[0]?.start ?? markedStart);
       const end = Math.max(markedEnd, touched.at(-1)?.end ?? markedEnd);
       const range = inlineRange(places, start, end);

@@ -10,6 +10,7 @@ import { analysisTableNote, tableShownIn } from "../../shared/analysisTables";
 import { layoutChart } from "../../shared/chartLayout";
 import { chartSvg } from "../../shared/chartSvg";
 import { seriesName } from "../../shared/charts";
+import { isEarlierCheckComment } from "../../shared/checkComments";
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import {
   citationState,
@@ -33,12 +34,12 @@ import { propertyWords } from "../../shared/fileProperties";
 import { translate } from "../../shared/i18n";
 import { factWords, sourceWords, versionsWithLibrary } from "../../shared/libraryFacts";
 import { citationLocation, type Translate } from "../../shared/locations";
-import { mindCommentsOf } from "../../shared/mindComments";
+import { lostMine, mindCommentsOf } from "../../shared/mindComments";
 import { mindScopeOf } from "../../shared/mindScope";
 import { missingNumberWords } from "../../shared/missingNumbers";
 import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
-import { pendingProposals } from "../../shared/proposals";
+import { pendingProposals, proposalRequestOf } from "../../shared/proposals";
 import type { ScopeKind } from "../../shared/searchScope";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
 import { type SourceDocument, sourcesOf } from "../../shared/sources";
@@ -51,24 +52,23 @@ import { nodeOf } from "../answers/blocks";
 import { citationSentences } from "../answers/checks/sentences";
 import { unreadOfChecked } from "../answers/checks/unreadPlaces";
 import {
-  CITATION_PLACES,
   type CitationAttributes,
   type CitationFormatRequest,
   type CitationPlace,
   type CitationToRecheck,
   COMPARISON_TABLE_NODE,
-  type CommentMessage,
   type Document,
-  EXPORT_FORMATS,
   type ExportFile,
   type ExportFormat,
   type FormattedCitations,
   type KeptCitationText,
   MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
   type Mind,
   type MindComment,
   type MindExport,
   type MindExportPreview,
+  type ProposalRef,
   type RecheckResult,
   type SharedDocument,
   type SharePagePreview,
@@ -96,6 +96,7 @@ import {
   type Footnote,
   firstLineOf,
   footnotesIn,
+  madeBy,
   type ReadOptions,
   readBlocks,
   reviewReading,
@@ -109,6 +110,8 @@ import { gatedFigureText, withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
 import { picturesBeside } from "./markdown";
 import { encodeMarkdownExport, resolvedCitedWork } from "./markdownFootnotes";
+import { commentsForWord, myCommentsIncluded } from "./noteComments";
+import { parseExportOptions } from "./parseOptions";
 import { sentencesToComment } from "./pieces";
 import { printedPdf } from "./printedPdf";
 import { failedSentences, type ParsedExportOptions } from "./sentenceChecks";
@@ -124,7 +127,6 @@ import { isUnverified, numberCitations, packPages, renderSourcePack } from "./so
 import { type ThinEntries, thinEntries } from "./thinEntries";
 import type { WordCitationTracker } from "./wordCitationTracker";
 import type { ReviewChoices } from "./wordReview";
-import { INCARNAMIND } from "./wordReview";
 
 /** What a footnote needs of a live Document: a web page's site, address and fetch dates. */
 type LiveDocument = SourceDocument;
@@ -263,6 +265,8 @@ interface Prepared {
   attributesOf: ReadonlyMap<Footnote, Partial<CitationAttributes>>;
   /** The Mind's comments (#328), written as Word comments with their threads and resolved state. */
   comments: MindComment[];
+  /** The Word file's comments from an earlier check, which no Word file keeps. */
+  earlierCheckComments: MindComment[];
   gate: WallGate;
 }
 
@@ -282,7 +286,7 @@ export function createExports(deps: ExportsDependencies) {
     named?: Set<string>,
   ): Prepared => {
     const parsed = parseExportOptions(input);
-    const { format, includeQuestions } = parsed;
+    const { format, includeQuestions, cleanCopy } = parsed;
     const mind = deps.mind(mindId);
     const language = deps.language();
     const { style, textLanguage } = deps.citationStyle(mind.id);
@@ -391,6 +395,9 @@ export function createExports(deps: ExportsDependencies) {
       othersComments: noteComments,
       comments,
       fromSomeoneElse,
+      noteIncludesMine,
+      changesBy,
+      suggestedLeftOut,
     } = deps.read(mind.id, (fragment) => {
       const { doc } = fragment;
       const gatedFirstLine =
@@ -407,7 +414,12 @@ export function createExports(deps: ExportsDependencies) {
       // others show someone's changes from the Word file as changes, or accepted (#734). A source
       // pack, a PDF and an HTML file are readings of the Note as the Note shows it, waiting changes
       // included; accepted applies someone else's only (#2292).
-      if (format === "docx" || format === "source-pack" || format === "pdf" || format === "html")
+      if (
+        (format === "docx" && !cleanCopy) ||
+        format === "source-pack" ||
+        format === "pdf" ||
+        format === "html"
+      )
         readOptions.review = reviewReading(fragment);
       else if (doc && fromWord) readOptions.review = theirChangesReading(doc);
       unread = unreadOfChecked(fragment);
@@ -429,7 +441,7 @@ export function createExports(deps: ExportsDependencies) {
           return passage.quote ?? "";
         },
       });
-      checkedOf = checkedLines(fragment, documents, language);
+      if (!cleanCopy) checkedOf = checkedLines(fragment, documents, language);
       const { review } = readOptions;
       const waiting = pendingProposals(fragment);
       return {
@@ -454,6 +466,18 @@ export function createExports(deps: ExportsDependencies) {
           format === "docx" && review ? waiting.filter((each) => !review.skips(each.id)).length : 0,
         othersComments: doc ? (verificationOf(doc)?.comments ?? null) : null,
         fromSomeoneElse: doc !== null && wordOriginOf(doc) === "someone-else",
+        noteIncludesMine: doc !== null && myCommentsIncluded(doc.getMap(MIND_SETTINGS_FIELD)),
+        changesBy:
+          doc && fromWord
+            ? [
+                ...new Set(
+                  waiting
+                    .filter((each) => each.id.startsWith(WORD_CHANGE_ID))
+                    .map((each) => madeBy(proposalRequestOf(doc, each.request)).by ?? ""),
+                ),
+              ]
+            : [],
+        suggestedLeftOut: cleanCopy ? suggestedIn(fragment, waiting) : 0,
         comments: doc ? mindCommentsOf(doc) : [],
       };
     });
@@ -463,25 +487,15 @@ export function createExports(deps: ExportsDependencies) {
     const someoneElses = othersFile || fromSomeoneElse;
     const options: ParsedExportOptions =
       commentsNow !== null ? { ...parsed, commentFailedChecks: commentsNow } : parsed;
-    // The User's own comments and replies, and the assistant's replies written for them, which
-    // someone else's file leaves out unless asked (#328).
-    // Only messages made here: an imported message keeps the file's own place, author and date,
-    // even when the file names no author, and is never the User's (#328).
-    const userMessage = (message: CommentMessage) =>
-      message.word === undefined && message.author === null;
-    const fileMessage = (message: CommentMessage) => message.word !== undefined;
-    const mine = (message: CommentMessage) =>
-      message.word === undefined && (message.author === null || message.author === INCARNAMIND);
-    const messages = comments.flatMap((root) => [root, ...root.replies]);
-    const myComments = messages.filter(userMessage).length;
-    const fileComments = messages.filter(fileMessage).length;
-    const myCommentsShown = format !== "docx" || (options.includeMyComments ?? !someoneElses);
-    const writtenComments =
-      format === "docx" && !myCommentsShown
-        ? comments
-            .filter((root) => !mine(root))
-            .map((root) => ({ ...root, replies: root.replies.filter((reply) => !mine(reply)) }))
-        : comments;
+    // A changed contract never goes back to its author without its changes showing.
+    if (cleanCopy && someoneElses)
+      throw new InvalidInputError({ key: "error.export.cleanCopy.someoneElses" });
+    const earlierCheckComments = cleanCopy ? [] : comments.filter(isEarlierCheckComment);
+    const included = options.includeMyComments ?? noteIncludesMine;
+    const wordComments = commentsForWord(
+      cleanCopy ? [] : comments.filter((each) => !earlierCheckComments.includes(each)),
+      { someoneElses, include: format !== "docx" || included },
+    );
     const shown = withoutEmptyTitle(
       withTabSections(read, (n) => translate(language, "noteTabs.defaultTitle", { n })),
     );
@@ -517,10 +531,13 @@ export function createExports(deps: ExportsDependencies) {
       markAiText: format === "docx" ? options.markAiText === true : null,
       othersFile,
       othersComments: commentsNow === true,
-      myComments,
-      myCommentsShown,
-      myCommentsOptional: someoneElses,
-      fileComments,
+      myComments: wordComments.mine,
+      myCommentsOptional: wordComments.optional,
+      myCommentsLeftOut: format === "docx" && !included ? wordComments.optional : 0,
+      myCommentsIncluded: noteIncludesMine,
+      fromSomeoneElse: someoneElses,
+      fileComments: wordComments.fromFile,
+      ...(cleanCopy && { cleanCopy: { changesBy, suggestedLeftOut } }),
     };
     return {
       format,
@@ -547,7 +564,8 @@ export function createExports(deps: ExportsDependencies) {
           ? printedMarks(deps.exportMarks(mind.id, format), language)
           : null,
       attributesOf,
-      comments: writtenComments,
+      comments: wordComments.written,
+      earlierCheckComments,
       gate,
     };
   };
@@ -1016,9 +1034,7 @@ export function createExports(deps: ExportsDependencies) {
         ...preview,
         markAiText,
         // A comment whose words the text lost isn't in the file, so the Saved line doesn't count it.
-        myComments: preview.myCommentsShown
-          ? preview.myComments - lostMine(lostComments)
-          : preview.myComments,
+        myComments: preview.myComments - lostMine(lostComments),
         footnotes,
         data,
         // A new Word file says what it couldn't keep too, as an imported one does (#328).
@@ -1081,7 +1097,7 @@ export function createExports(deps: ExportsDependencies) {
     try {
       if (state) Y.applyUpdate(doc, state);
       const { exportWordPatch } = await import("./wordPatch");
-      const { data, report, commented, checkComments, footnotes, aiTextMarked } =
+      const { data, report, commented, checkComments, footnotes, aiTextMarked, takenOut } =
         await exportWordPatch({
           bytes: await deps.wordPackage(prepared.mindId),
           blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
@@ -1097,6 +1113,13 @@ export function createExports(deps: ExportsDependencies) {
           withPictures: (blocks) => withPictures(blocks, language, deps),
           review: reviewChoices(prepared, true),
           comments: prepared.comments,
+          takeOut: prepared.options.cleanCopy
+            ? "all"
+            : new Set(
+                prepared.earlierCheckComments.flatMap(({ word }) =>
+                  word ? [String(word.id)] : [],
+                ),
+              ),
           marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
           bodiesOpen: !prepared.gate.hidesUnknownReads && !forAgent,
           citationMarks: (reserved) =>
@@ -1112,14 +1135,12 @@ export function createExports(deps: ExportsDependencies) {
       return {
         ...prepared.preview,
         markAiText: prepared.options.markAiText ? (aiTextMarked ? true : null) : false,
-        myComments: prepared.preview.myCommentsShown
-          ? prepared.preview.myComments - lostMine(lost)
-          : prepared.preview.myComments,
+        myComments: prepared.preview.myComments - lostMine(lost),
         footnotes,
         data,
         word: report,
         needsDetails: [...thin.documents],
-        ...reviewOf(prepared, commented, checkComments),
+        ...reviewOf(prepared, commented, checkComments, prepared.options.cleanCopy ? 0 : takenOut),
       };
     } finally {
       doc.destroy();
@@ -1127,18 +1148,12 @@ export function createExports(deps: ExportsDependencies) {
   }
 }
 
-/** The User's own comments and replies among the comments a file couldn't keep (#328). */
-const lostMine = (lost: readonly MindComment[]): number =>
-  lost.reduce(
-    (count, root) => count + [root, ...root.replies].filter((each) => each.author === null).length,
-    0,
-  );
-
 function reviewOf(
   prepared: Prepared,
   commented: readonly FailedSentence[],
   comments: number,
-): Pick<MindExport, "sentenceChecks" | "trackedChanges"> {
+  takenOut = prepared.earlierCheckComments.length,
+): Pick<MindExport, "sentenceChecks" | "trackedChanges" | "earlierCheckComments"> {
   const asComments = prepared.format === "docx" && prepared.options.commentFailedChecks;
   const counted = asComments ? commented : prepared.failedSentences;
   const count = (check: FailedSentence["check"]) =>
@@ -1159,6 +1174,7 @@ function reviewOf(
       comments: asComments ? comments : 0,
     },
     trackedChanges: prepared.trackedChanges,
+    ...(prepared.format === "docx" && takenOut > 0 && { earlierCheckComments: takenOut }),
   };
 }
 
@@ -1222,55 +1238,10 @@ async function withPictures(
   return inOrder(blocks, visit);
 }
 
-function parseExportOptions(input: unknown): ParsedExportOptions {
-  if (!isRecord(input)) throw new InvalidInputError("Export options must be an object.");
-  const { format, includeQuestions, theirChanges, citationPlace } = input;
-  const choice = (
-    name: "trackChanges" | "markAiText" | "commentFailedChecks" | "citationCards" | "checkedLine",
-    absent = false,
-  ) => {
-    const value = input[name];
-    if (value !== undefined && typeof value !== "boolean") {
-      throw new InvalidInputError({ key: "error.export.choice", values: { name } });
-    }
-    return value ?? absent;
-  };
-  if (!EXPORT_FORMATS.some((each) => each === format)) {
-    throw new InvalidInputError(
-      'The export format must be "markdown", "docx", "pdf", "source-pack", "html" or "share-page".',
-    );
-  }
-  if (includeQuestions !== undefined && typeof includeQuestions !== "boolean") {
-    throw new InvalidInputError("includeQuestions must be true or false.");
-  }
-  if (input.includeMyComments !== undefined && typeof input.includeMyComments !== "boolean") {
-    throw new InvalidInputError({
-      key: "error.export.choice",
-      values: { name: "includeMyComments" },
-    });
-  }
-  if (theirChanges !== undefined && theirChanges !== "shown" && theirChanges !== "accepted") {
-    throw new InvalidInputError({ key: "error.export.theirChanges" });
-  }
-  const place = CITATION_PLACES.find((each) => each === citationPlace);
-  if (citationPlace !== undefined && place === undefined) {
-    throw new InvalidInputError({ key: "error.export.citationPlace" });
-  }
-  // Markdown is an archive, so it keeps Questions; the others are deliverables, so they don't.
-  return {
-    format: format as ExportFormat,
-    includeQuestions: includeQuestions ?? format === "markdown",
-    trackChanges: choice("trackChanges"),
-    markAiText: choice("markAiText"),
-    commentFailedChecks: choice("commentFailedChecks"),
-    citationCards: choice("citationCards", true),
-    checkedLine: choice("checkedLine"),
-    theirChanges: theirChanges ?? "shown",
-    citationPlace: place ?? "footnotes",
-    ...(typeof input.includeMyComments === "boolean" && {
-      includeMyComments: input.includeMyComments,
-    }),
-  };
+/** How many of the changes waiting were suggested by an AI and can still be accepted. */
+function suggestedIn(fragment: Y.XmlFragment, waiting: readonly ProposalRef[]): number {
+  const { skips } = reviewReading(fragment);
+  return waiting.filter((each) => !each.id.startsWith(WORD_CHANGE_ID) && !skips(each.id)).length;
 }
 
 /**
@@ -1289,15 +1260,15 @@ function checkedLines(
   const versions = new Map(documents.map((document) => [document.id, document.contentHash]));
   const t: Translate = (key, params) => translate(language, key, params);
   return (attributes) => {
-    const sentence =
-      typeof attributes.id === "string" ? sentences.get(attributes.id)?.sentence : undefined;
-    if (typeof attributes.id !== "string" || sentence === undefined) return [];
+    if (typeof attributes.id !== "string") return [];
+    const read = sentences.get(attributes.id)?.sentences;
+    if (!read) return [];
     const cited = {
       documentId: attributes.documentId ?? null,
       contentHash: attributes.contentHash ?? null,
       quote: attributes.quote ?? null,
     };
-    return citationMarksNow(marks, attributes.id, sentence, cited, versions, null).map((now) =>
+    return citationMarksNow(marks, attributes.id, read, cited, versions, null).map((now) =>
       checkedByLine(now, (at) => formatDate(at, language), t),
     );
   };

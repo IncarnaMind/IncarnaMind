@@ -63,6 +63,7 @@ import type {
 import type {
   AddFoundSourceResult,
   Document,
+  NewVersionMade,
   ReadCitedPageInput,
   RecheckCitationInput,
   ReferenceFilesResult,
@@ -521,12 +522,28 @@ export interface DocumentsCoreApi {
    */
   searchEvidence(query: string, options?: SearchEvidenceOptions): Promise<EvidenceSearchResult>;
   /**
-   * Counts a Document IncarnaMind wrote as evidence from now on ("Count it"),
-   * or, with false, leaves it out again: its Undo, and its menu. Returns it,
-   * and "document.status" says so. InvalidInputError for a Document
-   * IncarnaMind didn't write.
+   * Counts a Document IncarnaMind wrote, or one the User checked that shares much of a checked
+   * file's text, as evidence from now on ("Count it"), or, with false, leaves it out again: its
+   * Undo, and its menu. Returns it, and "document.status" says so.
    */
   setCountedAsEvidence(documentId: string, counted: boolean): Promise<Document>;
+  /**
+   * The Document an added file may be the corrected draft of (#5011): one the User checked, of the
+   * same kind, that shares its text as "shared-text" says (`EvidenceExclusion`), the closest of
+   * several. Null for none, for a file in a Linked folder, where both files stay, and for one with
+   * a check of its own.
+   */
+  olderVersionOf(documentId: string): Promise<Document | null>;
+  /**
+   * Makes an added file the new version of a Document, in place of the Document the add made: it
+   * keeps its id, Folder, Tags and the results of the lines that didn't change. InvalidInputError
+   * when it can't be.
+   */
+  makeNewVersion(input: { documentId: string; addedId: string }): Promise<NewVersionMade>;
+  /** Undoes `makeNewVersion`: both Documents are back on their own files. InvalidInputError when the older file is gone. */
+  takeBackNewVersion(
+    made: Omit<NewVersionMade, "document"> & { documentId: string },
+  ): Promise<void>;
   /**
    * Keeps a Document as the User's own workings, or with false cites it as any
    * Document again (see `Document.notCited`): its Undo, and its menu. Returns
@@ -691,6 +708,9 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   citePassage: true,
   searchEvidence: true,
   setCountedAsEvidence: true,
+  olderVersionOf: true,
+  makeNewVersion: true,
+  takeBackNewVersion: true,
   setNotCited: true,
   getEmbeddingModel: true,
   downloadEmbeddingModel: true,

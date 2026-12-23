@@ -1,7 +1,9 @@
 import type { ScopeKind } from "../../shared/searchScope";
 import { silentLogger } from "../activityLog";
 import { createAiSdkAnswerEngine } from "../answers";
+import { markedSentences } from "../answers/checks/sentences";
 import type { PassageSearchPlace, SearchScope, UnreadFile } from "../api";
+import { createCheckedFiles } from "../documents/checkedFiles";
 import { createEvidence } from "../documents/evidence";
 import { InvalidInputError, isRecord } from "../errors";
 import { type UnreadPlace, unreadFilesFor } from "../unreadFilesRule";
@@ -82,9 +84,13 @@ export function setupScope(ctx: Stage6) {
     unreadFor({ kind: "note", mindId: mindId ?? null, scope: wanted });
   // What checks and comparison tables search (#80): as Answers do, without IncarnaMind's own
   // files and the document being checked. Answers themselves search everything, as before.
+  const checkedFiles = createCheckedFiles(db, documents.textCopies, (mindId) =>
+    late.content.peek(mindId, (blocks) => markedSentences(blocks).length > 0),
+  );
   const evidence = createEvidence({
     db,
     textCopies: documents.textCopies,
+    checkedFiles,
     textFingerprinted: () => documents.fillTextFingerprints(),
     readImported: (sha256) => {
       const kept = late.wordImports.keptFile(sha256);
@@ -109,6 +115,7 @@ export function setupScope(ctx: Stage6) {
     adapters.answerEngine ?? createAiSdkAnswerEngine({ runEngine: adapters.runEngine });
   return {
     answerEngine,
+    checkedFiles,
     constrainedScope,
     documentsToSearch,
     evidence,

@@ -240,6 +240,12 @@ export interface Document {
    */
   ownFile: OwnFile | null;
   /**
+   * The User counts it as evidence for the checks of a file that shares much of its text, which
+   * leave out what the User checked (`EvidenceExclusion`, "shared-text"). Never set with `ownFile`,
+   * which says so itself.
+   */
+  counted?: true;
+  /**
    * Set when the Document is a copy IncarnaMind converted from another file
    * with the User's own LibreOffice (#762): that file's name, with its
    * extension ("Report.doc"). The original is never changed. Null otherwise.
@@ -404,4 +410,13 @@ export interface ReferenceFilesResult {
   documents: Document[];
   /** Files that couldn't be added. */
   skipped: SkippedFile[];
+}
+
+/** A Document that took a file added since as its new version (`makeNewVersion`). */
+export interface NewVersionMade {
+  document: Document;
+  /** The Document the add had made of the file, deleted: taking it back restores it. */
+  addedId: string;
+  /** The file the Document was before. */
+  before: string;
 }

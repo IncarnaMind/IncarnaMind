@@ -74,6 +74,15 @@ This extends the 2026-11-24 exception to a `.pptx` deck when the User confirms a
 - **No silent overwrite of outside edits.** If the deck on disk changed after the Proposal was made, Confirm proceeds only when every write since was IncarnaMind's own (such as a hand edit or another confirmed Proposal on a different shape) and every targeted shape still matches; any outside save on any slide refuses with nothing written.
 - **Undo and Put back.** Before writing, the previous bytes are written to a bounded Undo snapshot (`deck-proposal-undos/`, verified by hash on Undo), and the deck's kept state stays in `Kept decks/` across restarts for one-step Put back.
 
+### An agent's file is read again where the agent keeps it (2026-12-23, #5002)
+
+A file an agent handed over is a copy in the data folder, so what the User corrected in the agent's own file never arrived. IncarnaMind now reads that one file again by the path it was handed over from.
+
+- **When.** The item is opened, the window comes to the front with it open, its menu opens, and before a check, a question to the agent, and opening, showing or saving a copy of the file. No watcher, and nothing else in its folder is read.
+- **How.** As a hand-over reads it (`readNamed`: a plain file, never through a link, its kind and size). Size and time first, the bytes only when those differ. Never one kept online only, in a Linked folder (its scan follows it, and a paused one is left alone), in a folder of IncarnaMind's own, or behind a Folder wall.
+- **What follows.** Other bytes are the item's next version, "Changed on this computer" in Versions, never named as anyone's work and never checked unasked. The same bytes handed over later are that version. A new version waits for a check that is running. A file that is gone, half written, locked or unreadable replaces nothing.
+- **Reading only.** The agent's file is opened or shown while it holds the version in view; a copy is saved from the version kept in the data folder, through `OutputFiles.save`. IncarnaMind still writes nothing to that path.
+
 ## Considered options
 
 - **Copy every added file** (the previous design): independent of the User's files, but duplicated, stale and never in sync.

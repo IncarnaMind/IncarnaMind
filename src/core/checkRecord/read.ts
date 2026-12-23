@@ -947,17 +947,22 @@ export function readRecord(sources: RecordSources): {
     id: string | undefined,
     attributes: Partial<CitationAttributes> | undefined,
   ): SignOffNow | null => {
-    const sentence = id === undefined ? undefined : signedOff.get(id)?.sentence;
+    const sentences = id === undefined ? undefined : signedOff.get(id)?.sentences;
     const mark =
       id === undefined ? null : signOffOn(marks, { kind: "citation", id }, sources.personId);
-    if (!mark || !attributes || sentence === undefined) return null;
+    if (!mark || !attributes || !sentences) return null;
     const cited = {
       documentId: attributes.documentId ?? null,
       contentHash: attributes.contentHash ?? null,
       quote: attributes.quote ?? null,
     };
     return signOffNow(
-      signOffShown(mark, citationSignOffBasis(sentence, cited), [cited], versions),
+      signOffShown(
+        mark,
+        sentences.map((sentence) => citationSignOffBasis(sentence, cited)),
+        [cited],
+        versions,
+      ),
       sources.personId,
     );
   };

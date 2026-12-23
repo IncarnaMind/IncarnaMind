@@ -269,7 +269,8 @@ describe("Change to… replaces the words and checks the sentence again", () => 
 
     expect(saveCheckpoint).toHaveBeenCalledWith("mind", "accept");
     expect(textOf(editor)).toBe(`The rate is 38.6%${INLINE_NODE}.`);
-    expect(generatedText(editor)).toEqual(["38.6%"]);
+    // The source's own words, put in by the User, aren't AI text.
+    expect(generatedText(editor)).toEqual([]);
     expect(citationsOf(editor)).toEqual([expect.objectContaining({ documentId: "report" })]);
     await vi.waitFor(() =>
       expect(asked.checks).toEqual([
@@ -672,7 +673,7 @@ describe("Change to… replaces the words and checks the sentence again", () => 
     expect(textOf(editor)).toBe(
       `The break fee is $57,000, and the deposit is returned within 30 days${INLINE_NODE}${INLINE_NODE}.\nThe rate is 38.6%${INLINE_NODE}.`,
     );
-    expect(generatedText(editor)).toEqual(["$57,000", "30 days", "38.6%"]);
+    expect(generatedText(editor)).toEqual([]);
     await vi.waitFor(() => expect(asked.checks).toHaveLength(2));
 
     expect(undoManager(editor)?.undoStack).toHaveLength(1);

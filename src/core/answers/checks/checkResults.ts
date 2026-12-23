@@ -73,7 +73,8 @@ export function createCheckResults() {
         each.reason === "own-file" ||
         each.reason === "own-note" ||
         each.reason === "checked-document" ||
-        each.reason === "same-text",
+        each.reason === "same-text" ||
+        each.reason === "shared-text",
     ),
   });
   const notChecked = (

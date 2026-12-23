@@ -116,7 +116,13 @@ describe("a file's check on what the viewer shows (#4972)", () => {
     const change = { replace: "wrong", with: "right" };
     const given = (shown: object, unsupported?: object, kept: string | null = null) =>
       fileCardChange(
-        { placeOf: () => null, beside: () => null, openIn: null, keptInside: () => kept },
+        {
+          placeOf: () => null,
+          beside: () => null,
+          lineOf: () => null,
+          openIn: null,
+          keptInside: () => kept,
+        },
         { shown, check: { change, ...(unsupported && { unsupported }) } } as never,
       );
     expect(given({ state: "unsupported" })).toEqual(change);

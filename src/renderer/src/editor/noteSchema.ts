@@ -50,6 +50,7 @@ import {
 import { LazyCodeBlock } from "./lazyCodeBlock";
 import { BlockMath, InlineMath } from "./mathNodes";
 import { MissingNumber } from "./missingNumberSchema";
+import { NoteClipboard } from "./noteClipboard";
 import { NoteTab } from "./noteTabSchema";
 import { Numbering } from "./numbering";
 import { PageBreak } from "./pageBreakSchema";
@@ -313,5 +314,6 @@ export function noteExtensions({
           ],
         }),
     CopiedBlocks.configure({ types: BLOCK_TYPES }),
+    NoteClipboard,
   ];
 }

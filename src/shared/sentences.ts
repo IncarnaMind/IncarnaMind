@@ -8,11 +8,10 @@
 
 import { recordCiteSpans } from "../core/recordCites/parser";
 import { citedCases } from "./caseCitations";
+import { NAME_REACH, SOURCE_NUMBER, segmentsOf, startsAName, stopGoesOn } from "./sentenceStops";
 
 /** An inline node in a paragraph's text. */
 export const INLINE_NODE = "￼";
-
-const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 
 /** Where a sentence is in its paragraph's text, without the spaces around it. */
 export interface SentenceSpan {
@@ -31,17 +30,14 @@ const isSpace = (char: string | undefined) => char !== undefined && /\s/u.test(c
  */
 export const hasWords = (text: string) => /[\p{L}\p{N}\p{Script=Han}]/u.test(text);
 
-/** A title or an abbreviation the segmenter takes for a sentence's end: "Mr. Smith", "Fig. 2". */
-const ABBREVIATION = /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp)\.$/iu;
+/** The number or letter typed before a heading or a list's line ("1. Summary", "2.1. 全年", "II. Use"): it says nothing to check. */
+const LINE_NUMBER = /^(?:\d{1,3}(?:\.\d{1,3})*|[A-Za-z]|[IVXivx]+)[.．]$/u;
 
-/**
- * A page reference the segmenter ends a sentence at: "at p. 4" is one
- * sentence, but "the plan was p." followed by "4" would not be.
- */
-const PAGE_REFERENCE = /(?:^|\s)(?:p|pp)\.$/iu;
-
-/** A company's abbreviation ends a sentence when a court decision's citation follows it: "…bought from Acme Co. Smith v. Jones, …". */
-const COMPANY_ABBREVIATION = /(?:^|\s)(?:inc|ltd|co|corp)\.$/iu;
+/** Whether the words from `from` to `to` only number the line they start, with more of it to come. */
+export const numbersItsLine = (text: string, from: number, to: number) =>
+  LINE_NUMBER.test(text.slice(from, to)) &&
+  text.slice(text.lastIndexOf("\n", from) + 1, from).trim() === "" &&
+  hasWords(text.slice(to).split("\n", 1)[0] ?? "");
 
 /** The words a brief puts before its cites: "See also Smith Dep. 45:3–12." */
 const CITATION_SIGNAL =
@@ -241,13 +237,24 @@ function enclosedQuotations(text: string): Enclosed[] {
  * sentence too: a stop inside a closed quotation ends nothing, and the one
  * that is its last character ends it when a space comes next (#3019).
  */
-export function sentenceSpans(written: string, figures: readonly number[] = []): SentenceSpan[] {
+export const sentenceSpans = (written: string, figures: readonly number[] = []): SentenceSpan[] =>
+  spansOf(written, figures, false);
+
+/** `sentenceSpans` as checks cut before #5013: where the results they left are. */
+export const earlierSentenceSpans = (
+  written: string,
+  figures: readonly number[] = [],
+): SentenceSpan[] => spansOf(written, figures, true);
+
+function spansOf(written: string, figures: readonly number[], earlier: boolean): SentenceSpan[] {
   // Read as a Citation's marker is: it belongs to the sentence it follows.
-  const text = written.replace(NOTE_NUMBER, (mark) => INLINE_NODE.repeat(mark.length));
+  const asMarker = (mark: string) => INLINE_NODE.repeat(mark.length);
+  const noted = written.replace(NOTE_NUMBER, asMarker);
+  const text = earlier ? noted : noted.replace(SOURCE_NUMBER, asMarker);
   if (figures.length > 0) {
     const characters = text.split("");
     for (const at of figures) if (characters[at] === INLINE_NODE) characters[at] = "0";
-    return sentenceSpans(characters.join(""));
+    return spansOf(characters.join(""), [], earlier);
   }
   const decisions = citedCases(text);
   const records = recordCiteSpans(text);
@@ -275,9 +282,9 @@ export function sentenceSpans(written: string, figures: readonly number[] = []):
     return !enclosed.lastStopEndsSentence || hasWords(text.slice(stop, enclosed.to));
   };
   let englishStop: number | null = null;
-  for (const { segment, index } of segmenter.segment(text)) {
-    let from = index;
-    let to = index + segment.length;
+  for (const { from: start, to: end } of segmentsOf(text, earlier)) {
+    let from = start;
+    let to = end;
     const previous = spans.at(-1);
     while (from < to && (text[from] === INLINE_NODE || isSpace(text[from]))) {
       if (text[from] === INLINE_NODE && previous) previous.to = from + 1;
@@ -285,19 +292,25 @@ export function sentenceSpans(written: string, figures: readonly number[] = []):
     }
     while (to > from && isSpace(text[to - 1])) to--;
     const before = previous && text.slice(previous.from, previous.to);
-    const startsDecision = decisionStarts.has(from);
     const joined =
       before !== undefined &&
-      ((ABBREVIATION.test(before) && !(startsDecision && COMPANY_ABBREVIATION.test(before))) ||
-        (PAGE_REFERENCE.test(before) && /^\d/u.test(text.slice(from, to))) ||
+      (stopGoesOn(before, text.slice(from, from + NAME_REACH), {
+        nextLine: text.slice(previous?.to, from).includes("\n"),
+        startsDecision: decisionStarts.has(from),
+        earlier,
+      }) ||
         (englishStop !== null && goesOnPast(englishStop)));
+    if (numbersItsLine(text, from, to) && (earlier || !startsAName(text, from))) {
+      englishStop = null;
+      continue;
+    }
     if (previous && joined && from < to) previous.to = to;
     else if (previous && overlapsCitation(previous.to, from)) {
       previous.to = to;
     } else if (from < to && hasWords(text.slice(from, to))) spans.push({ from, to });
     else if (previous && from < to) previous.to = to;
-    const stop = ENGLISH_STOP_AT_END.exec(segment);
-    englishStop = stop ? index + stop.index : null;
+    const stop = ENGLISH_STOP_AT_END.exec(text.slice(start, end));
+    englishStop = stop ? start + stop.index : null;
   }
   const kept: SentenceSpan[] = [];
   let recordAt = 0;

@@ -1,6 +1,6 @@
 import { SENTENCE_RESULT_LABELS } from "../../shared/claimChecks";
-import type { HeadVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
+import { HEAD_WORDS } from "../../shared/headWords";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { formatModelAtPlace } from "../../shared/modelName";
 import type { CitationCheck, RecordCiteResult, SignOffNow } from "../api";
@@ -25,13 +25,6 @@ const CITATION_RESULTS: Readonly<Record<CitationCheck | "gone", MessageKey>> = {
   unsupported: "aiStatement.citations.unsupported",
   contradicted: "aiStatement.citations.contradicted",
   checking: "aiStatement.citations.checking",
-};
-
-export const HEAD_WORDS: Readonly<Record<HeadVerdictWord, MessageKey>> = {
-  overstated: "claim.why.overstated",
-  "partly-supported": "claim.why.partly-supported",
-  "units-may-differ": "claim.why.unitsMayDiffer",
-  "doesnt-add-up": "claim.why.doesntAddUp",
 };
 
 /** A result's words match the card's own verdict words, from existing strings. */

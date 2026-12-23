@@ -316,3 +316,111 @@ test("Retry reloads a failed viewer through its place, and keeps indexing retrie
     useAppStore.setState(before);
   }
 });
+
+// protects=#5002: an AI's file is opened where the AI keeps it only while it holds the version in view, and any version can be saved; fails_when=a menu opens another version than the one shown, or a file that is gone offers nothing
+test("an AI's own file is opened, shown and saved as a copy, by where it stands", async () => {
+  const { useAppStore } = await import("../../src/renderer/src/store");
+  const { useHandedOnDisk } = await import("../../src/renderer/src/handedOnDisk");
+  const { useVersionView } = await import("../../src/renderer/src/components/versions/useVersions");
+  const { versionShownOf } = await import("../../src/renderer/src/commands/targets");
+  const { beginWrite, useHandVersions } = await import(
+    "../../src/renderer/src/viewer/slides/handVersions"
+  );
+  const before = useAppStore.getState();
+  const one = selectionOf([doc("a")], "viewer");
+  const FILE_ROWS = ["document.openExternally", "document.showInFolder", "document.saveCopy"];
+  const rows = (ctx: CommandContext = one) =>
+    idsIn(buildMenu("document", ctx)).filter((id) => FILE_ROWS.includes(id));
+  const openLabel = (t: typeof english) => {
+    const entry = buildMenu("document", one)
+      .filter(isMenuItem)
+      .find((each) => each.command.id === "document.openExternally");
+    return entry && menuLabelOf(entry.command, one, t);
+  };
+  const show = (over: Partial<Document>) =>
+    useAppStore.setState({
+      documents: [
+        documentOf("a", {
+          kind: "docx",
+          contentHash: "now",
+          keptByApp: true,
+          handedBy: "Claude",
+          ...over,
+        }),
+      ],
+    });
+  try {
+    show({});
+    useHandedOnDisk.setState({ byDocument: { a: "now" } });
+    expect(rows()).toEqual(FILE_ROWS);
+    for (const [kind, en, zh] of [
+      ["docx", "Open in Word", "在 Word 中打开"],
+      ["xlsx", "Open in Excel", "在 Excel 中打开"],
+      ["pptx", "Open in PowerPoint", "在 PowerPoint 中打开"],
+      ["pdf", "Open in default app", "用默认应用打开"],
+    ] as const) {
+      show({ kind });
+      expect([openLabel(english), openLabel(chinese)]).toEqual([en, zh]);
+    }
+    for (const onDisk of ["another", null]) {
+      useHandedOnDisk.setState({ byDocument: { a: onDisk } });
+      expect(rows()).toEqual(["document.saveCopy"]);
+    }
+    useHandedOnDisk.setState({ byDocument: { a: "now" } });
+    useVersionView.getState().open(
+      "tab-1",
+      { kind: "document", id: "a" },
+      {
+        id: "v1",
+        number: 1,
+        name: null,
+        actor: { kind: "disk", citedCount: 0 },
+        createdAt: "",
+        current: false,
+        canPutBack: true,
+        canRename: false,
+        canCompare: false,
+        autosave: false,
+        check: null,
+      },
+      true,
+      2,
+    );
+    expect(rows({ ...one, tabId: "tab-1" })).toEqual(["document.saveCopy"]);
+    expect(rows()).toEqual(FILE_ROWS);
+    // Opened from a Citation of another version, unless this window's own edits took it on from there.
+    useVersionView.getState().close("tab-1");
+    useAppStore.setState({
+      layout: {
+        focusedGroupId: "group",
+        groups: [
+          {
+            id: "group",
+            activeTabId: "tab-1",
+            tabs: [
+              {
+                id: "tab-1",
+                item: { kind: "document", documentId: "a" },
+                place: { citation: { check: "found", contentHash: "cited" } },
+              },
+            ],
+          },
+        ],
+      } as never,
+    });
+    const inTab = { ...one, tabId: "tab-1" };
+    expect(versionShownOf(inTab, { id: "a", contentHash: "now" })).toEqual({
+      contentHash: "cited",
+    });
+    beginWrite("a", "cited")("now");
+    expect(versionShownOf(inTab, { id: "a", contentHash: "now" })).toBeNull();
+    // A file of the User's own keeps the two it has, wherever it came from.
+    show({ keptByApp: false, linkedFolderId: "linked" });
+    expect(rows()).toEqual(FILE_ROWS.slice(0, 2));
+  } finally {
+    useVersionView.getState().close("tab-1");
+    useHandVersions.setState({ byDocument: {} });
+    useHandedOnDisk.setState({ byDocument: {} });
+    useAppStore.setState(before);
+  }
+});

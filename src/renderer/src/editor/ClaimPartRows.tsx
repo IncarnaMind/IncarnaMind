@@ -40,6 +40,7 @@ import type { CardAction } from "./cardActions";
 import { useReadableQuote } from "./citationScan";
 import type { ShownClaim } from "./claimChecks";
 import { placeWords } from "./claimSentenceMarks";
+import { FileCardContext } from "./fileCardContext";
 import { LibrarySource } from "./LibrarySource";
 import { SignOffsContext, useCitedOrigin } from "./mindContext";
 import { PropertySource, showFileProperties } from "./PropertySource";
@@ -254,6 +255,7 @@ export function PartQuote({
   const speakers = citedSpeakers(citation, documents);
   const where = location ? formatLocation(location, t, { speakers, quote: citation.quote }) : null;
   const records = useContext(SignOffsContext);
+  const fileCard = useContext(FileCardContext);
   const personId = usePersonId();
   const versions = useDocumentVersions();
   const id = typeof citation.id === "string" ? citation.id : null;
@@ -274,15 +276,14 @@ export function PartQuote({
   const open = () => {
     if (!citation.documentId || library) return;
     if (property) return showFileProperties(citation.documentId, onOpen);
-    void openCited(
-      { ...citation, documentId: state.documentId ?? citation.documentId },
-      {
-        origin,
-        check: evidenceCheck(claim, citation, state.check),
-        withQuote: quoteSaysSo(state.check),
-        label: where,
-      },
-    );
+    const cited = { ...citation, documentId: state.documentId ?? citation.documentId };
+    void openCited(cited, {
+      origin,
+      check: evidenceCheck(claim, citation, state.check),
+      withQuote: quoteSaysSo(state.check),
+      label: where,
+      line: claim && fileCard?.lineOf(claim.check.id),
+    });
     onOpen();
   };
   // A part that rests on its Passage shows no quote: its place opens instead (#3118).

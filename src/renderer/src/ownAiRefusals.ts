@@ -41,6 +41,7 @@ export function ownAiRefusalOf(
       kind: "no-documents",
       folderId: start.folderId ?? null,
       ...(start.unsearchable && { unsearchable: start.unsearchable }),
+      ...(start.sharedText && { sharedText: start.sharedText }),
     };
   }
   if (start.problem === "reading") {

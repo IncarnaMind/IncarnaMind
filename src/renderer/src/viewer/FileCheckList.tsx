@@ -1,7 +1,7 @@
 /**
- * What a deck's, a workbook's or a Canvas's check card lists (#4170): none has text to draw marks
- * beside, so each sentence that needs a look is a row here, with its slide or cell, and goes there. With every
- * result shown, the rest are listed too. A workbook's formulas worked out again follow (#3278).
+ * What a Word file's, a deck's, a workbook's or a Canvas's check card lists (#4170): each sentence
+ * that needs a look is a row, with its slide or cell, and goes there. With every result shown, the
+ * rest are listed too, but for a Word file, whose text has them beside it. A workbook's formulas worked out again follow (#3278).
  */
 
 import { type FormulaResult, formulaResults } from "../../../shared/formulaResults";
@@ -33,8 +33,8 @@ const ORDER: readonly FileCheckMark["state"][] = [
   "supported",
 ];
 
-/** What a check card lists: a deck's slides, a workbook's cells, a Canvas's page, or a text/CSV file. */
-export type ListKind = "deck" | "workbook" | "canvas" | "file";
+/** What a check card lists: a Word file's sentences, a deck's slides, a workbook's cells, a Canvas's page, or a text/CSV file. */
+export type ListKind = "word" | "deck" | "workbook" | "canvas" | "file";
 
 export function FileCheckList({
   kind,
@@ -60,14 +60,17 @@ export function FileCheckList({
     showClaim(tab, row.checkId);
   };
   const shown = file.marks
-    .filter((each) => everyResult || each.state === "look" || each.state === "contradicted")
+    .filter(
+      (each) =>
+        (everyResult && kind !== "word") || each.state === "look" || each.state === "contradicted",
+    )
     .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
   const where = (mark: FileCheckMark): string | null => {
     const cell = mark.blockId
       ? (file.cellNames[mark.blockId] ?? verification?.workbook?.cells?.[mark.blockId])
       : undefined;
     if (cell) return cell;
-    if (mark.page === null || kind === "canvas" || kind === "file") return null;
+    if (mark.page === null || kind === "canvas" || kind === "file" || kind === "word") return null;
     if (kind === "deck") return t("viewer.slide.label", { number: String(mark.page) });
     const held = verification?.sheets?.[String(mark.page)];
     const header = held?.split("\n", 1)[0] ?? "";

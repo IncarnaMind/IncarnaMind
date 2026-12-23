@@ -932,6 +932,11 @@ test("the User's own comments in someone else's Word file are off in Export opti
   ).toHaveCount(1);
 
   // Export options: in someone else's file they are off, behind "Include my comments", and on once asked.
+  // Their file has no clean copy to offer: it goes back with its changes showing (#5017).
+  await pointAndClick(window, window.getByTestId("export-mind"));
+  await expect(window.getByTestId("export-as-docx")).toBeVisible();
+  await expect(window.getByTestId("export-as-clean")).toHaveCount(0);
+  await window.keyboard.press("Escape");
   await openExportOptions(window);
   const sheet = window.getByTestId("export-dialog");
   const include = sheet.getByTestId("export-include-my-comments");

@@ -452,7 +452,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
         editorEl.dispatchEvent(event);
         return {
           text: data.getData("text/plain"),
-          html: data.getData("text/html"),
+          html: data.types.map((type) => data.getData(type)).join(""),
           domSelection,
         };
       });

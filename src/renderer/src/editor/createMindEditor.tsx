@@ -21,10 +21,10 @@ import { figureRunsFor } from "../../../shared/figureRuns";
 import { askedInThisWindow } from "../askedChanges";
 import { shortcutLabel } from "../commands/keymap";
 import { citationNumbersShown } from "../commands/page";
-import { commentIdsOf } from "../comments";
 import { meetingTemplateSlashItems } from "../components/meetings/MeetingTemplatePicker";
 import { useConversations } from "../conversations";
 import { core } from "../core";
+import { drawnCommentIds } from "../earlierComments";
 import { translateNow } from "../i18n";
 import { fillNextIn, fillStateIn } from "../meetingFillSteps";
 import { useMeetings } from "../meetings";
@@ -292,7 +292,7 @@ export function createMindEditor({
       Pictures,
       CitationClusters,
       ClaimChecks.configure({ context: () => host.initialClaimContext }),
-      commentDecorations(() => commentIdsOf(doc)),
+      commentDecorations(() => drawnCommentIds(doc)),
       UncheckedFigures,
       SlideBreaks.configure({
         slides: () => (doc ? deckSlides(doc) : null),

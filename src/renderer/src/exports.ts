@@ -4,7 +4,6 @@ import {
   type CitationPlace,
   EXPORT_FORMATS,
   type ExportFormat,
-  type ExportMindOptions,
   type ExportPreferences,
   type MarkAiTextChoice,
   type SavedCheckRecord,
@@ -21,14 +20,14 @@ import {
   withMarking,
 } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
-import { core, files } from "./core";
+import { core } from "./core";
 import { describeError, saveErrorMessage } from "./errors";
 import * as exportChecks from "./exportChecks";
 import { ownMindsOf } from "./home";
 import { translateNow } from "./i18n";
 import { folderName } from "./linkedFolders";
 import { useAppStore } from "./store";
-import { UndoRefused, useUndo } from "./undo";
+import { useUndo } from "./undo";
 
 /** Each format's name, as the options sheet, the menus and ⌘K say it. */
 export const FORMAT_LABELS: Readonly<Record<ExportFormat, MessageKey>> = {
@@ -85,8 +84,10 @@ export interface ExportChanging {
   format: "docx" | "pdf";
   mark: boolean;
   places: CitedCount | null;
-  /** Someone else's Word file: whether it gets check comments (#110). */
+  /** Whether it gets check comments: always asked of someone else's Word file (#110). */
   comments: boolean;
+  /** Whether it shows the User's edits as tracked changes: asked of a file that does. */
+  edits: boolean;
 }
 
 /**
@@ -144,11 +145,15 @@ export type ExportResult = { tableId?: string } & (
       citationPlace: CitationPlace | null;
       /** Whether a Word file marks the text IncarnaMind wrote; null for a format that can't (#1945). */
       markAiText: boolean | null;
-      /** The User's own comments and replies in the Note (#328), and whether the file holds them. */
+      /** The User's own comments and replies in the Note (#328), and how many the file leaves out. */
       myComments: number;
-      myCommentsShown: boolean;
+      myCommentsLeftOut: number;
+      /** A clean copy: whose changes it still shows as tracked, and the suggested changes it left out. */
+      cleanCopy?: { changesBy: string[]; suggestedLeftOut: number };
       /** Comments and replies already in the original Word file, which Word exports keep (#3821). */
       fileComments: number;
+      /** Comments from an earlier check the Word file was written without. */
+      earlierComments?: number;
       /** Open: the choices that made this file, to change and export again (#1945). */
       changing?: ExportChanging;
     }
@@ -199,7 +204,7 @@ function begin(mindId: string, kind: ExportKind, tableId?: string): Settle | nul
   return Object.assign(settle, { back: () => settle(result) });
 }
 
-async function keep(update: (preferences: ExportPreferences) => ExportPreferences) {
+export async function keep(update: (preferences: ExportPreferences) => ExportPreferences) {
   await useAppStore.getState().updateSettings({
     user: { exportOptions: update(exportPreferences()) },
   });
@@ -225,7 +230,7 @@ function changed(
  */
 /** Whether Change has a choice to open for `format`: only Word and PDF place Citations and mark AI text. */
 export const canChangeExport = (format: ExportKind, mindId?: string): format is "docx" | "pdf" =>
-  !exportChecks.isCheckedWordExport(mindId) && (format === "docx" || format === "pdf");
+  exportChecks.wordVariantOf(mindId) === null && (format === "docx" || format === "pdf");
 
 export function changeExportChoices(mindId: string): void {
   const { result } = useExports.getState();
@@ -240,8 +245,12 @@ export function changeExportChoices(mindId: string): void {
       ? { citations: result.citations, documents: result.citedDocuments }
       : null;
   if (!mark && places === null) return;
-  const comments = format === "docx" && result.othersFile;
-  useExports.setState({ result: { ...result, changing: { format, mark, places, comments } } });
+  const comments =
+    format === "docx" && (result.othersFile || exportChecks.hasCheckComments(result.checks));
+  const edits = result.editsTracked;
+  useExports.setState({
+    result: { ...result, changing: { format, mark, places, comments, edits } },
+  });
 }
 
 /** Closes Change without a choice: the Saved line as it was. */
@@ -273,117 +282,6 @@ export async function answerMarkAiText(
     () => keep((now) => withMarking(now, was)),
     () => keep((now) => withMarking(now, answer)),
   );
-}
-
-/** A refusal Undo can try again once the file is back or free; any other never can (#110). */
-const RETRIED_UNDO: readonly MessageKey[] = [
-  "error.export.rewrite.gone",
-  "error.export.rewrite.locked",
-];
-
-/**
- * Picks in Change whether this Note's file, from someone else, gets check comments (#110): the
- * choice is this Note's alone, and the same file is written again, so no second copy sits
- * beside it that could be sent instead. Undo puts both the choice and the file back, by the step
- * the core gave this Change, and Redo writes it again as a new one.
- */
-export async function answerCheckComments(mindId: string, answer: boolean): Promise<void> {
-  const { result } = useExports.getState();
-  if (result?.mindId !== mindId || result.state !== "saved" || result.format !== "docx") return;
-  if (result.checks.commented === answer) return;
-  const previous: ExportResult = { ...result, changing: undefined };
-  // The core keeps the choice once the file holds it; a file the User changed gets one beside it.
-  const write = async () => {
-    const opts = exportChecks.wordOptionsFor(mindId, exportPreferences());
-    const saved = await core.rewriteMindExport(mindId, opts, result.path, answer);
-    useExports.setState({ result: savedResult(mindId, "docx", saved) });
-    return saved.status === "saved" ? saved : null;
-  };
-  try {
-    const first = await write();
-    if (!first) return;
-    let written = first;
-    useUndo.getState().push({
-      said: (t) =>
-        exportChecks.rewrittenLine(
-          t,
-          answer,
-          written.sentenceChecks.comments,
-          written.file.name,
-          written.changedFile ?? null,
-        ),
-      ...(first.changedFile && {
-        also: {
-          label: (t) => t("export.open"),
-          testId: "undo-open-copy",
-          run: () =>
-            void files.openSavedFile(written.file.path).catch((error: unknown) => {
-              useAppStore.getState().reportError(error);
-            }),
-        },
-      }),
-      undo: async () => {
-        try {
-          await core.restoreMindExport(written.file.path, written.step);
-        } catch (error) {
-          const { wording } = describeError(error);
-          if (!wording || !RETRIED_UNDO.includes(wording.key)) throw error;
-          throw new UndoRefused((t) => t(wording.key, wording.values), {
-            label: (t) => t("undo.tryAgain"),
-            run: async () => undefined,
-          });
-        }
-        if (useExports.getState().result?.mindId === mindId) {
-          useExports.setState({ result: { ...previous, at: Date.now() } });
-        }
-      },
-      redo: async () => {
-        written = (await write()) ?? written;
-      },
-    });
-  } catch (failure) {
-    useAppStore.getState().reportError(failure);
-  }
-}
-
-/**
- * "Include them" in the Saved line (#328): someone else's file, written again with the User's
- * own comments and replies, under Undo. The export option stays as it was for the next export.
- */
-export async function includeMyComments(mindId: string): Promise<void> {
-  const { result } = useExports.getState();
-  if (result?.mindId !== mindId || result.state !== "saved" || result.format !== "docx") return;
-  if (result.myCommentsShown || result.myComments === 0) return;
-  const previous: ExportResult = { ...result, changing: undefined };
-  const base = exportChecks.wordOptionsFor(mindId, exportPreferences());
-  const options: ExportMindOptions = { ...base, includeMyComments: true };
-  const write = async () => {
-    const saved = await core.rewriteMindExport(mindId, options, result.path);
-    useExports.setState({ result: savedResult(mindId, "docx", saved) });
-    return saved.status === "saved" ? saved : null;
-  };
-  try {
-    const first = await write();
-    if (!first) return;
-    let written = first;
-    useUndo.getState().push({
-      said: (t) =>
-        t(written.myComments === 1 ? "undo.includedMyComments.one" : "undo.includedMyComments", {
-          count: written.myComments,
-        }),
-      undo: async () => {
-        await core.restoreMindExport(written.file.path, written.step);
-        if (useExports.getState().result?.mindId === mindId) {
-          useExports.setState({ result: { ...previous, at: Date.now() } });
-        }
-      },
-      redo: async () => {
-        written = (await write()) ?? written;
-      },
-    });
-  } catch (failure) {
-    useAppStore.getState().reportError(failure);
-  }
 }
 
 /** Picks where Citations go in Change: keeps it, exports this file again with it, and offers Undo (#1945). */
@@ -432,7 +330,7 @@ const NO_CHECKS: SentenceChecksExported = {
   comments: 0,
 };
 
-function savedResult(
+export function savedResult(
   mindId: string,
   format: ExportKind,
   saved: SavedMindExport | SavedExport | SavedCheckRecord | SavedComparisonExport,
@@ -476,8 +374,10 @@ function savedResult(
       citationPlace: "citationPlace" in saved ? saved.citationPlace : null,
       markAiText: "markAiText" in saved ? saved.markAiText : null,
       myComments: "myComments" in saved ? saved.myComments : 0,
-      myCommentsShown: !("myCommentsShown" in saved) || saved.myCommentsShown,
+      myCommentsLeftOut: "myCommentsLeftOut" in saved ? saved.myCommentsLeftOut : 0,
+      ...("cleanCopy" in saved && { cleanCopy: saved.cleanCopy }),
       fileComments: "fileComments" in saved ? saved.fileComments : 0,
+      ...("earlierCheckComments" in saved && { earlierComments: saved.earlierCheckComments }),
     };
   }
   if (saved.status === "not-allowed") {
@@ -504,14 +404,14 @@ export async function exportMind(
   mindId: string,
   format?: ExportFormat,
   first?: () => Promise<boolean>,
-  checkedWord = false,
+  variant: exportChecks.WordVariant | null = null,
 ): Promise<void> {
   const preferences = exportPreferences();
   const chosen = format ?? preferences.format;
-  exportChecks.markCheckedWordExport(mindId, checkedWord);
-  const options = exportChecks.exportOptionsFor(mindId, chosen, preferences, checkedWord);
+  const options = exportChecks.exportOptionsFor(mindId, chosen, preferences, variant);
   const settle = begin(mindId, chosen);
-  if (exportChecks.savesExportFormat(mindId, chosen, preferences.format, checkedWord)) {
+  if (settle) exportChecks.markWordVariant(mindId, variant);
+  if (exportChecks.savesExportFormat(mindId, chosen, preferences.format, variant)) {
     void useAppStore
       .getState()
       .updateSettings({ user: { exportOptions: { ...preferences, format: chosen } } });
@@ -644,7 +544,7 @@ export function exportAgain(
   if (kind === COMPARISON_EXCEL) return exportComparison(mindId, result.tableId ?? "", first);
   if (kind === FIGURE_SCHEDULE_EXCEL) return exportFigureSchedule(mindId, first);
   if (!isCheckRecord(kind))
-    return exportMind(mindId, kind, first, exportChecks.isCheckedWordExport(mindId));
+    return exportMind(mindId, kind, first, exportChecks.wordVariantOf(mindId));
   return exportCheckRecord(mindId, first);
 }
 

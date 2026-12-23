@@ -118,8 +118,8 @@ describe("Files IncarnaMind wrote aren't evidence", () => {
     ).rejects.toThrow(InvalidInputError);
   });
 
-  test("Count it makes one Document count from then on, and taking it back leaves it out again; only IncarnaMind's files can be counted", async () => {
-    const { core, moon } = await setUp();
+  test("Count it makes one Document count from then on, and taking it back leaves it out again", async () => {
+    const { core } = await setUp();
     const exported = await exportMind(core, "Tides", NOTE);
 
     const announced = nextEvent(core, "document.status");
@@ -134,7 +134,6 @@ describe("Files IncarnaMind wrote aren't evidence", () => {
     expect((await core.setCountedAsEvidence(exported.id, false)).ownFile?.counted).toBe(false);
     expect(evidenceFrom(await core.searchEvidence("spring tides"))).toEqual(["Moon"]);
 
-    await expect(core.setCountedAsEvidence(moon.id, true)).rejects.toThrow(InvalidInputError);
     await expect(
       core.setCountedAsEvidence(exported.id, "yes" as unknown as boolean),
     ).rejects.toThrow(InvalidInputError);

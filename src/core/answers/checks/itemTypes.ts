@@ -114,16 +114,21 @@ export type CheckItemStart =
    * IncarnaMind's own model. For a file, `result` once its run ended; a Note's run is the window's
    * to start, with its questions before a paid run (`checkMind`), as is a reply's.
    */
-  | { kind: "app"; targetId: string; result: FileCheckResult | null }
-  /** The User's own AI, in the background, with nothing opened in its app. */
-  | { kind: "own-ai"; targetId: string; start: OwnAiCheckStart }
-  /**
-   * No model is set up and no AI of the User's runs in the background: the window asks one. For a
-   * file, `conversationOnly` when the User's program checks only in a Note's conversation.
-   */
-  | { kind: "ask"; targetId: string; conversationOnly?: ConversationOnly }
-  /** The file's check couldn't be made: nothing was checked. */
-  | { kind: "refused"; made: Exclude<FileCheckMade, { ok: true }> };
+  (
+    | { kind: "app"; targetId: string; result: FileCheckResult | null }
+    /** The User's own AI, in the background, with nothing opened in its app. */
+    | { kind: "own-ai"; targetId: string; start: OwnAiCheckStart }
+    /**
+     * No model is set up and no AI of the User's runs in the background: the window asks one. For a
+     * file, `conversationOnly` when the User's program checks only in a Note's conversation.
+     */
+    | { kind: "ask"; targetId: string; conversationOnly?: ConversationOnly }
+    /** The file's check couldn't be made: nothing was checked. */
+    | { kind: "refused"; made: Exclude<FileCheckMade, { ok: true }> }
+  ) & {
+    /** The version checked, where the file was read again and held another than was shown (#5002). */
+    contentHash?: string;
+  };
 
 /** Where an item's check stands, as every list shows it (#4170). */
 export interface CheckItemState {
@@ -140,6 +145,16 @@ export interface CheckItemState {
   checkedAt: string | null;
   /** Checked in part: sentences still wait for a check that reads them all (#4995). */
   partly?: true;
+}
+
+/** Of the lines that needed a look in the last checked version of a file, what became by this one. */
+export interface FixedSince {
+  /** Read otherwise now, and supported. */
+  fixed: number;
+  /** Not in the file any more, with nothing in their place. */
+  removed: number;
+  /** All that needed a look. */
+  of: number;
 }
 
 /** A file's or a Canvas's version's check document (#4170). */

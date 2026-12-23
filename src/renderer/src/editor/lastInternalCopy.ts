@@ -13,7 +13,6 @@ export interface InternalCopyRecord {
   noteKey: string | object;
   folderId: string | null;
   sliceJson: unknown;
-  mark: string;
   html: string;
   plain: string;
 }

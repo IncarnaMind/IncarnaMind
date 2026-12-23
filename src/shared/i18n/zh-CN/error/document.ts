@@ -15,7 +15,9 @@ export const messages = {
   "error.document.notFailed": "只有处理失败的文档才能重试。",
   "error.document.notFound": "找不到这个文档。",
   "error.document.notLocked": "这个 PDF 没有加密，不用密码就能打开。",
+  "error.document.notNewVersion": "这个文件不能作为该文档的新版本。",
   "error.document.notPdf": "只有 PDF 可以用密码打开。",
+  "error.document.olderGone": "旧文件已不在原处，因此保留新版本。",
   "error.document.passwordMissing": "输入这个 PDF 的密码才能打开它。",
   "error.document.readHiddenSheets": "readHiddenSheets 必须是 true 或 false。",
 } satisfies Record<keyof typeof english, string>;

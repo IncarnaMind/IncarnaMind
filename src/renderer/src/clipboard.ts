@@ -12,9 +12,10 @@ import type { CalculatedFigureAttributes, RetainedFigureAnalysis } from "../../c
 import { calculatedSources } from "../../shared/figureRuns";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
 import { reportCopyNotice, takeCopyNotice } from "./editor/copyCitations";
-import { wordFootnoteHtml } from "./editor/copyNotes";
 import { isFigureWallBlocked } from "./editor/copySanitizer";
 import { clearLastInternalCopy } from "./editor/lastInternalCopy";
+import { setNoteHtml, shownHtml } from "./editor/noteClipboard";
+import { wordFootnoteHtml } from "./editor/wordFootnoteMarks";
 import { useNotices } from "./notices";
 import { useAppStore } from "./store";
 import { rendererWallGate } from "./walls";
@@ -44,7 +45,7 @@ export async function writeClipboardHtml(
     try {
       await navigator.clipboard.write([
         new ClipboardItem({
-          "text/html": new Blob([html], { type: "text/html" }),
+          "text/html": new Blob([shownHtml(html)], { type: "text/html" }),
           "text/plain": new Blob([plainText], { type: "text/plain" }),
         }),
       ]);
@@ -57,6 +58,42 @@ export async function writeClipboardHtml(
     throw new Error("Clipboard unavailable");
   }
   await writeClipboardText(plainText);
+}
+
+/**
+ * Writes a Note's HTML as a copy in its editor does (`setNoteHtml`). Only a copy event takes a
+ * format of the app's own that a paste can read, so one is asked for; where none comes, the copy
+ * goes as every other app reads it.
+ */
+export async function writeClipboardNote(
+  noteHtml: string,
+  plainText: string,
+  options: { fallbackToText?: boolean } = {},
+): Promise<void> {
+  clearLastInternalCopy();
+  const html = wordFootnoteHtml(noteHtml);
+  if (html === "" || !copiedAsNote(html, plainText)) {
+    await writeClipboardHtml(html, plainText, options);
+  }
+}
+
+function copiedAsNote(html: string, plainText: string): boolean {
+  if (typeof document === "undefined" || typeof document.execCommand !== "function") return false;
+  let written = false;
+  const write = (event: ClipboardEvent) => {
+    if (!event.clipboardData) return;
+    setNoteHtml(event.clipboardData, html);
+    event.clipboardData.setData("text/plain", plainText);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    written = true;
+  };
+  window.addEventListener("copy", write, { capture: true });
+  try {
+    return document.execCommand("copy") && written;
+  } finally {
+    window.removeEventListener("copy", write, { capture: true });
+  }
 }
 
 export async function writeClipboardImage(blob: Blob): Promise<void> {
@@ -115,8 +152,8 @@ export async function copyEditorNode(editor: Editor, node: ProseMirrorNode): Pro
   const { dom, text } = editor.view.serializeForClipboard(new Slice(Fragment.from(node), 0, 0));
   for (const run of dom.querySelectorAll(".citation-glue")) run.replaceWith(...run.childNodes);
   const noticed = takeCopyNotice(dom);
-  const html = withoutInertBrackets(wordFootnoteHtml(dom.innerHTML));
+  const html = withoutInertBrackets(dom.innerHTML);
   const plain = html === "" ? "" : withoutInertBrackets(text.trim());
-  await writeClipboardHtml(html, plain, { fallbackToText: true });
+  await writeClipboardNote(html, plain, { fallbackToText: true });
   if (noticed) reportCopyNotice();
 }

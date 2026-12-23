@@ -1,6 +1,6 @@
 /**
- * A file's Check (#4170), at the right of its tab's toolbar (./ItemCheckButton). A deck's and a
- * workbook's card lists what needs a look; the other kinds show it beside their text.
+ * A file's Check (#4170), at the right of its tab's toolbar (./ItemCheckButton). A Word file's,
+ * a deck's and a workbook's card lists what needs a look; the other kinds show it beside their text.
  */
 import type { Document } from "../../../core/api";
 import { displayName } from "../../../shared/documentNames";
@@ -15,7 +15,8 @@ import { FileCheckMenu } from "./FileCheckMenu";
 import { ItemCheckButton } from "./ItemCheckButton";
 
 const listKindOf = (document: Document): ListKind | null => {
-  if (document.kind === "pdf" || document.kind === "docx" || document.kind === "web") return null;
+  if (document.kind === "pdf" || document.kind === "web") return null;
+  if (document.kind === "docx") return "word";
   if (document.kind === "pptx") return "deck";
   if (document.kind === "xlsx") return "workbook";
   return "file";

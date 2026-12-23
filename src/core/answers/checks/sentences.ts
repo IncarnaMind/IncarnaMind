@@ -28,7 +28,8 @@ import {
 } from "../../../shared/inlineText";
 import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
 import { perBlockText, perElement } from "../../../shared/memo";
-import { onlyNamesItsTable } from "../../../shared/sentences";
+import { sentencesAt } from "../../../shared/sentenceCuts";
+import { numbersItsLine, onlyNamesItsTable } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
@@ -60,6 +61,7 @@ import {
 } from "../../api";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
 import type { NoteParagraph, RecordCiteNote, RecordCitePlace } from "../../recordCites/referents";
+import { earlierCutsOf } from "./earlierCuts";
 import {
   type FigureOccurrence,
   figuresInMind,
@@ -77,7 +79,7 @@ import {
   waitingChangesIn,
   waitingProposalRanges,
 } from "./inlinePieces";
-import { readTextOf, sentenceSpansIn, textOf } from "./readText";
+import { figuresIn, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
 import { updateMarkedChecks } from "./updateChecks";
 import type { WorkbookCells } from "./verifyTables";
@@ -362,6 +364,7 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
     waitingProposals: waitingProposalRanges(element),
     workbookCell: inWorkbookCell,
     footnote: isFootnote(element),
+    results: earlierCutsOf(element),
   });
   const spans = frame.spans.map((span) => ({
     ...span,
@@ -845,7 +848,9 @@ const marksOfElement = perElement((element): readonly MarkedSentence[] => {
       offset += length;
     }
   }
-  const marks = [...found.values()];
+  // Earlier checks read the number typed before a line as a sentence of its own (#4957).
+  const text = found.size > 0 ? textOf(element) : "";
+  const marks = [...found.values()].filter(({ from, to }) => !numbersItsLine(text, from, to));
   if (
     marks.length === 0 ||
     !element
@@ -1119,20 +1124,19 @@ const checkedOfBlock = cachedPerBlockAndRecord(
 
 /**
  * Each Citation's sentence as checks read it, by the Citation's id: what a person's own check of
- * it rests on (#1933), as the editor reads it.
+ * it rests on (#1933), as the editor reads it. `sentences`: with it, the one a mark made before
+ * #5013 rests on, where that was cut differently.
  */
 export function citationSentences(blocks: Y.XmlFragment): Map<
   string,
   {
     sentence: string;
+    sentences: readonly string[];
     citation: Partial<CitationAttributes>;
     element: Y.XmlElement;
   }
 > {
-  const found = new Map<
-    string,
-    { sentence: string; citation: Partial<CitationAttributes>; element: Y.XmlElement }
-  >();
+  const found: ReturnType<typeof citationSentences> = new Map();
   for (const { element } of textBlocks(blocks)) {
     const citations = layout(element).filter(
       ({ node }) => node instanceof Y.XmlElement && node.nodeName === CITATION_NODE,
@@ -1148,6 +1152,7 @@ export function citationSentences(blocks: Y.XmlFragment): Map<
       if (typeof id === "string" && span && node instanceof Y.XmlElement)
         found.set(id, {
           sentence: read.text.slice(span.from, span.to),
+          sentences: sentencesAt(read.text, start, figuresIn(element, read)),
           citation: { ...citationAttributesOf(node.getAttributes()), id },
           element,
         });
@@ -1157,7 +1162,7 @@ export function citationSentences(blocks: Y.XmlFragment): Map<
     for (const citation of check.parts?.flatMap(partCitations) ?? []) {
       if (!("id" in citation) || typeof citation.id !== "string" || found.has(citation.id))
         continue;
-      found.set(citation.id, { sentence, citation, element });
+      found.set(citation.id, { sentence, sentences: [sentence], citation, element });
     }
   }
   return found;

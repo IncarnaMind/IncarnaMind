@@ -70,6 +70,12 @@ export interface DocumentMapperRow {
   updated_at: string;
 }
 
+/** `Document.counted`: a file IncarnaMind wrote says so in `ownFile` itself. */
+export const countedOf = (
+  row: Pick<DocumentMapperRow, "own_file" | "counted_as_evidence">,
+): Pick<Document, "counted"> =>
+  row.own_file === null && row.counted_as_evidence === 1 ? { counted: true } : {};
+
 export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   db: Database;
   log: Logger;
@@ -180,6 +186,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
           : null,
       reference: sides ? (sides.references.get(row.id) ?? null) : referenceOf(db, row.id),
       ownFile: deps.ownFileOf(row),
+      ...countedOf(row),
       convertedFrom: row.converted_from,
       yourNote:
         row.your_note_mind_id === null

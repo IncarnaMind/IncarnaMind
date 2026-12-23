@@ -403,7 +403,9 @@ describe("Edit as a note", () => {
   test("real Word files keep every result", async () => {
     const { core, checked } = await checkedFilesCore(
       SOURCE,
-      (_text, n) => ["not found", "supported", "nothing to check", "contradicted"][n % 4] ?? "",
+      // By the sentence, not its number: parts checked at once are numbered as they come.
+      ({ length }) =>
+        ["not found", "supported", "nothing to check", "contradicted"][length % 4] ?? "",
     );
     const fixtures = join(import.meta.dirname, "../fixtures");
     const files = await createSourceFolder();

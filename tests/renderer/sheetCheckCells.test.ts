@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
 import type { FileCheckMark, FileCheckView } from "../../src/renderer/src/fileCheck";
-import { cellBox, cellMarksOf, placeOfAddress } from "../../src/renderer/src/viewer/sheetCells";
+import {
+  cellBox,
+  cellCheckLook,
+  cellMarksOf,
+  placeOfAddress,
+} from "../../src/renderer/src/viewer/sheetCells";
 import { formulaResults } from "../../src/shared/formulaResults";
 import { translate } from "../../src/shared/i18n";
 
@@ -97,6 +102,37 @@ describe("a workbook's check on its cells (#4972)", () => {
       "left-out:sum",
       "next sheet",
     ]);
+    // The line a source is opened for is known by its words; a formula cell opens none.
+    expect(results.map(({ text }) => typeof text)).toEqual([
+      "undefined",
+      "string",
+      "undefined",
+      "string",
+    ]);
+  });
+
+  // protects=a sign stands in the cell where its text leaves room, else on a corner nothing is drawn over, for a result that needs a look (#5002); fails_when=a full cell has no sign, a sign stands on the text or under a header, or a ✓ is put on a corner
+  test("the sign's place in a cell and on a full one", () => {
+    const icon = (
+      state: "contradicted" | "supported",
+      textWidth: number,
+      align = "right",
+      under = { left: false, top: false },
+    ) =>
+      cellCheckLook(
+        { ...mark(state), state, wash: state === "supported" ? null : state } as never,
+        { filled: false, textWidth, width: 60, align, under },
+      ).icon;
+    expect(icon("contradicted", 40)).toEqual({ side: "left" });
+    expect(icon("contradicted", 40, "left")).toEqual({ side: "right" });
+    expect(icon("contradicted", 40, "center")).toEqual({ side: "right", corner: "top" });
+    expect(icon("contradicted", 50)).toEqual({ side: "left", corner: "top" });
+    expect(icon("contradicted", 50, "right", { left: true, top: true })).toEqual({
+      side: "right",
+      corner: "bottom",
+    });
+    expect(icon("supported", 40)).toEqual({ side: "left" });
+    expect(icon("supported", 50)).toBeNull();
   });
 
   const axes = { rows: axis([20, 20, 0, 20, 20, 20]), columns: axis([50, 50, 50, 50]) };

@@ -31,6 +31,7 @@ import type { Translate } from "../../../shared/locations";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { type SourceContext, sourceText } from "../../../shared/sources";
 import { tableText } from "./tableText";
+import { FALLBACK_END, FALLBACK_START } from "./wordFootnoteMarks";
 
 type Cited = Partial<CitationAttributes>;
 
@@ -168,10 +169,6 @@ export function besideRepeats(fragment: Fragment, numbers: readonly number[]): S
   return repeats;
 }
 
-/** What marks the visible "[n]" to other apps, as comments until `wordFootnoteHtml` writes Word's own. */
-const FALLBACK_START = "[if !supportFootnotes]";
-const FALLBACK_END = "[endif]";
-
 /**
  * A marker and what it points at, as Word's clipboard names a footnote's two ends. Word reads the
  * span `mso-special-character:footnote` as the footnote's own number, which it keeps up to date;
@@ -199,16 +196,6 @@ function marker(document: Document, number: number, end: "reference" | "note"): 
   anchor.append(mark);
   return anchor;
 }
-
-/**
- * Clipboard HTML with the fallback markers written as Word's conditional blocks,
- * `<![if !supportFootnotes]>…<![endif]>`, which Word skips and every other app shows. A DOM
- * serializer can only write them as comments, so this runs on the HTML string.
- */
-export const wordFootnoteHtml = (html: string): string =>
-  html
-    .replaceAll(`<!--${FALLBACK_START}-->`, `<!${FALLBACK_START}>`)
-    .replaceAll(`<!--${FALLBACK_END}-->`, `<!${FALLBACK_END}>`);
 
 /** Not a footnote of its own, so Word can't number it: the first note's number, linked to it. */
 function repeatMarker(document: Document, number: number): HTMLElement {

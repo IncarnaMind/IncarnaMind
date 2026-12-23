@@ -3,7 +3,7 @@ import { cellIndex } from "../../../core/documents/formats/sheetLayout";
 import type { FormulaResult } from "../../../shared/formulaResults";
 import type { MessageKey } from "../../../shared/i18n";
 import { parseCellRef } from "../../../shared/units";
-import type { FileCheckView, FileMarkState } from "../fileCheck";
+import type { FileCheckMark, FileCheckView, FileMarkState } from "../fileCheck";
 import type { Axis } from "./sheetGeometry";
 import type { Merge } from "./sheetModel";
 
@@ -55,7 +55,9 @@ export function cellMarksOf(
 ): {
   marks: CellMarks;
   cells: ReadonlyMap<string, CellPlace>;
-  results: readonly { checkId: string; state: FileMarkState }[];
+  results: readonly ({ checkId: string; state: FileMarkState } & Partial<
+    Pick<FileCheckMark, "text" | "row">
+  >)[];
 } {
   const marks = new Map<string, Map<number, CellMark>>();
   const cells = new Map<string, CellPlace>();
@@ -91,10 +93,20 @@ export function cellMarksOf(
       label: text,
     });
   }
-  const results = [...file.marks, ...formulas]
-    .flatMap(({ checkId, state, page }) => {
-      const at = cells.get(checkId);
-      return at ? [{ checkId, state, page: page ?? 0, at }] : [];
+  const lines = file.marks.map(({ checkId, state, page, text, row }) => ({
+    checkId,
+    state,
+    page,
+    text,
+    ...(row && { row }),
+  }));
+  const results = [
+    ...lines,
+    ...formulas.map(({ checkId, state, page }) => ({ checkId, state, page })),
+  ]
+    .flatMap((result) => {
+      const at = cells.get(result.checkId);
+      return at ? [{ ...result, page: result.page ?? 0, at }] : [];
     })
     .sort((a, b) => a.page - b.page || a.at.row - b.at.row || a.at.column - b.at.column);
   return { marks, cells, results };
@@ -158,4 +170,54 @@ export function cellBox(
     header: headers.width,
   });
   return x && y ? { top: y.start, left: x.start, height: y.size, width: x.size } : null;
+}
+
+/** What a mark's icon takes of its cell: 11px, and 3px each side. */
+const ICON_ROOM = 17;
+
+export interface CellIconPlace {
+  side: "left" | "right";
+  /** On this corner of the cell, over its neighbours' edges, where its text leaves no room in it. */
+  corner?: "top" | "bottom";
+}
+
+/**
+ * How a marked cell is drawn: washed as a sentence is, its icon at the side its text leaves free.
+ * Where that has no room, a result that needs a look has its icon on a corner that shows (#5002),
+ * and one with no wash of its own a line along its foot. `under`: its sides beneath a header or a
+ * frozen pane.
+ */
+export function cellCheckLook(
+  mark: CellMark,
+  cell: {
+    filled: boolean;
+    textWidth: number;
+    width: number;
+    align: string;
+    under: { left: boolean; top: boolean };
+  },
+): { className: string; shadow: string | null; icon: CellIconPlace | null } {
+  const oneSided = cell.align === "left" || cell.align === "right";
+  const room =
+    cell.textWidth === 0 || cell.textWidth + (oneSided ? 1 : 2) * ICON_ROOM + 3 <= cell.width;
+  const washed = mark.wash === "unsupported" || mark.wash === "contradicted";
+  const free = cell.align === "right" ? "left" : "right";
+  const corner = !room && washed;
+  return {
+    className: `viewer-cell--check ${mark.wash ? `claim-wash claim-wash--${mark.wash}` : ""} ${corner ? "viewer-cell--check-corner" : ""}`,
+    shadow:
+      washed && cell.filled
+        ? `inset 0 0 0 9999px var(--check-overlay-${mark.wash})`
+        : washed || room
+          ? null
+          : "inset 0 -2px 0 var(--check-line)",
+    icon: room
+      ? { side: free }
+      : corner
+        ? {
+            side: cell.under.left ? "right" : free,
+            corner: cell.under.top ? "bottom" : "top",
+          }
+        : null,
+  };
 }

@@ -98,7 +98,7 @@ import {
 import { createClosestPassages } from "./closestSearch";
 import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
-import { createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
+import { countedOf, createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
 import { SLOT_COLUMNS } from "./embeddingSlots";
 import { createEmbeddingCoordinator, embedQueryVector } from "./embeddingSwitch";
@@ -240,6 +240,7 @@ type DocumentFromRow = Pick<
   | "fileStatus"
   | "notCited"
   | "ownFile"
+  | "counted"
   | "readHiddenSheets"
   | "meetingMindId"
 >;
@@ -2691,6 +2692,7 @@ export function createDocuments(options: DocumentsOptions) {
         fileStatus: row.file_status as DocumentFileStatus,
         notCited: row.not_cited === 1,
         ownFile: ownFileOf(row),
+        ...countedOf(row),
         readHiddenSheets: row.read_hidden_sheets === 1,
         meetingMindId: row.meeting_mind_id,
       }));
@@ -3979,8 +3981,9 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /**
-     * Counts a Document IncarnaMind wrote as evidence, or leaves it out again
-     * (#80, see `OwnFile`), and says so. InvalidInputError for any other.
+     * Counts a Document IncarnaMind wrote (#80, see `OwnFile`), or one the User checked that
+     * shares much of a checked file's text (#5011), as evidence, or leaves it out again, and
+     * says so.
      */
     setCountedAsEvidence(idInput: unknown, countedInput: unknown): Document {
       const id = parseId(idInput);
@@ -3989,9 +3992,6 @@ export function createDocuments(options: DocumentsOptions) {
       }
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      if (row.own_file === null) {
-        throw new InvalidInputError("Only a file IncarnaMind wrote is left out of evidence.");
-      }
       if ((row.counted_as_evidence === 1) !== countedInput) {
         db.run("UPDATE documents SET counted_as_evidence = ?, updated_at = ? WHERE id = ?", [
           countedInput ? 1 : 0,

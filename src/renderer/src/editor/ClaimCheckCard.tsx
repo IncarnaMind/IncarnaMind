@@ -72,7 +72,6 @@ import {
 } from "../checks";
 import { useChecksWaitForConsent } from "../checksConsent";
 import { requestCitationPicker } from "../citationPick";
-import { CountItLine } from "../components/CountItLine";
 import {
   CalculatorLineIcon,
   CheckedByMeIcon,
@@ -174,6 +173,7 @@ import { ClaimSentence } from "./ClaimSentence";
 import { ClaimSums } from "./ClaimSums";
 import { Working } from "./ClaimWorking";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
+import { CountableLeftOutLine } from "./CountableLeftOutLine";
 import { type CardAction, splitActions } from "./cardActions";
 import {
   cameBack,
@@ -1900,7 +1900,12 @@ export function ClaimCard({
           const how = scanOpenOptions(scanCantCheck, origin, where);
           void openCited(
             { ...evidence, documentId: evidence.documentId },
-            { ...how, check: evidenceCheck(claim, evidence, how.check), inReply: !canEdit },
+            {
+              ...how,
+              check: evidenceCheck(claim, evidence, how.check),
+              inReply: !canEdit,
+              line: fileCard?.lineOf(check.id),
+            },
           );
           onOpen();
         }
@@ -2566,12 +2571,18 @@ export function ClaimCard({
         </p>
       );
     }
+    if (left.reason === "shared-text" && state !== "unsupported") return null;
     return (
-      left.reason === "own-file" &&
+      (left.reason === "own-file" || left.reason === "shared-text") &&
       document && (
-        <CountItLine key={left.documentId} document={document} testId="claim-left-out">
-          {t("evidence.excluded.ownFile", { name })}
-        </CountItLine>
+        <CountableLeftOutLine
+          key={left.documentId}
+          document={document}
+          name={name}
+          reason={left.reason}
+          checking={checking}
+          onCheckAgain={canEdit ? () => onCheckAgain() : undefined}
+        />
       )
     );
   });

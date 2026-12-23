@@ -26,8 +26,10 @@ export const messages = {
   "checks.file.conversationOnly.none": "{agent} can’t check files. Install {names} to check them.",
   "checks.file.editAsNote": "Edit as a note",
   "checks.file.exportWord": "Export to Word with comments",
+  "checks.file.fixed": "{fixed} of {of} fixed",
   "checks.file.more": "More options",
   "checks.file.none": "This file has no sentences to check.",
+  "checks.file.removed": "{count} removed",
   "checks.head.against": "against “{scope}” ({count} Documents)",
   "checks.head.against.all": "against all {count} Documents",
   "checks.head.against.all.none": "no Documents to check against yet",
@@ -65,6 +67,8 @@ export const messages = {
     "Nothing to check against: “{folder}” has no Documents yet.",
   "checks.problem.no-documents.reading":
     "Nothing to check against yet: the Documents are still being read.",
+  "checks.problem.no-documents.sharedText":
+    "Nothing to check against: “{name}” shares much of this text and you checked it, so it isn’t counted.",
   "checks.problem.no-documents.unreadable":
     "Nothing to check against: the Documents couldn’t be read.",
   "checks.problem.no-folder": "Nothing to check against: this note isn’t in a Folder.",

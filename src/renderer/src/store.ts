@@ -43,7 +43,7 @@ import { resolveLanguage } from "../../core/language";
 import { leadGroupOf } from "../../core/workKinds";
 import { displayName } from "../../shared/documentNames";
 import { isProcessing, isSearchable } from "../../shared/documentStatus";
-import type { DocumentLocation } from "../../shared/documentViewer";
+import type { DocumentLocation, ViewerCitation } from "../../shared/documentViewer";
 import { errorForWindow } from "../../shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
@@ -130,6 +130,7 @@ export interface LinkingFolder {
 
 /** What a Document tab shows: its Document, opened at a location. */
 export interface ViewerTarget extends DocumentLocation {
+  citation?: ViewerCitation;
   /** Counts every opening of the tab at a place, so opening it there again re-applies it. */
   request: number;
 }

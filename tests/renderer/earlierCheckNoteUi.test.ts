@@ -152,7 +152,7 @@ describe("earlier check Notes and non-mark file check UI (#4170)", () => {
   // protects=exporting an earlier Word check Note from the result card menu always passes checkComments: true, leaves the User's default export format untouched, and hides Change (#4170); fails_when=checkComments is omitted, default format is overwritten to docx, or Change stays enabled
   test("checked Word export of an earlier Note passes checkComments: true and keeps saved default format", async () => {
     const { canChangeExport, exportMind } = await import("../../src/renderer/src/exports");
-    await exportMind("earlier-note-uuid", "docx", undefined, true);
+    await exportMind("earlier-note-uuid", "docx", undefined, "checked");
 
     expect(mocks.saveMindExport).toHaveBeenCalledWith("earlier-note-uuid", {
       format: "docx",
@@ -199,7 +199,7 @@ describe("earlier check Notes and non-mark file check UI (#4170)", () => {
 
     for (const [kind, expected] of [
       ["pdf", null],
-      ["docx", null],
+      ["docx", "word"],
       ["web", null],
       ["pptx", "deck"],
       ["xlsx", "workbook"],

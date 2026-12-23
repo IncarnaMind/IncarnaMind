@@ -137,6 +137,10 @@ export const BlockMath = Node.create<MathNodeOptions>({
     return ["div", mergeAttributes(HTMLAttributes, { "data-type": "block-math" })];
   },
 
+  renderText({ node }) {
+    return `$${node.attrs.latex}$`;
+  },
+
   addInputRules() {
     return [
       new InputRule({
@@ -263,6 +267,10 @@ export const InlineMath = Node.create<MathNodeOptions>({
 
   renderHTML({ HTMLAttributes }) {
     return ["span", mergeAttributes(HTMLAttributes, { "data-type": "inline-math" })];
+  },
+
+  renderText({ node }) {
+    return `$${node.attrs.latex}$`;
   },
 
   addInputRules() {

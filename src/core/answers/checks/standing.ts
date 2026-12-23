@@ -37,6 +37,7 @@ import {
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { skippedIn } from "../../referenceChecks/list";
+import { WORDS } from "./earlierCuts";
 import { framesAbove } from "./figureOccurrences";
 import {
   createFramingPartsReader,
@@ -426,9 +427,6 @@ export function framingReader(title: string): (element: Y.XmlElement) => string 
   const parts = framingPartsReader(title);
   return (element) => parts(element).legacy;
 }
-
-/** A letter or digit: a line with none states nothing to sort. */
-const WORDS = /[\p{L}\p{N}]/u;
 
 /**
  * The lines a file's check sorts into claims, in the Note's order, each with the claim it is judged

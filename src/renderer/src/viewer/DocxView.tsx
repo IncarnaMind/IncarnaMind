@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { Document } from "../../../core/api";
 import { type DocxResult, extractDocx } from "../../../core/documents/formats/docx";
 import { highlightsOf, useAnnotations, useDocumentAnnotations } from "../annotations";
+import { EarlierCommentsLine } from "../components/EarlierCommentsLine";
 import { ExportResultLine } from "../components/ExportResultLine";
 import { ProblemMark } from "../components/ProblemLine";
 import { useFileCheck } from "../fileCheck";
@@ -11,14 +12,8 @@ import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
 import { markAnnotationsInDom, unmarkAnnotationsInDom } from "./annotationMarks";
 import { useCitedArea, useCitedAreaFailure } from "./citedArea";
 import { renderWord } from "./docxDraw";
-import {
-  type DocxComment,
-  fixSymbols,
-  NOTE_GAP,
-  NOTE_WIDTH,
-  placeComments,
-  takeComments,
-} from "./docxPages";
+import { readEarlierCheck, useDocxNotes } from "./docxEarlierNotes";
+import { type DocxComment, fixSymbols, NOTE_GAP, NOTE_WIDTH, takeComments } from "./docxPages";
 import {
   markQuote,
   quoteNodesIn,
@@ -59,6 +54,8 @@ const NOTE_MARK_GAP = 4;
 interface Loaded {
   bytes: Uint8Array;
   docx: DocxResult;
+  /** The `w:id`s of the comments an earlier check's export left in it. */
+  earlierCheck: ReadonlySet<string>;
 }
 
 /**
@@ -76,6 +73,7 @@ function fitZoom(outer: HTMLElement | null, body: HTMLElement, notes: boolean): 
 const read = async (bytes: Uint8Array): Promise<Loaded> => ({
   bytes,
   docx: await extractDocx(bytes),
+  earlierCheck: await readEarlierCheck(bytes),
 });
 
 /**
@@ -142,6 +140,14 @@ function DocxPages({
   const [place, setPlace] = useState<MarkPlace | null>(null);
   const mark = useMemo(() => quoteMarkOf(target.citation), [target.citation]);
   const comments = useRef<DocxComment[]>([]);
+  const { take: takeNotes, earlier } = useDocxNotes({
+    notes: comments,
+    className: CLASS_NAME,
+    earlierIds: loaded.earlierCheck,
+    host,
+    drawn: rendered === "yes",
+    zoom,
+  });
   const t = useT();
   const fileCheck = useFileCheck(document.id, useVersionContentHash());
   const { docx } = loaded;
@@ -203,10 +209,7 @@ function DocxPages({
         for (const page of body.querySelectorAll<HTMLElement>(`section.${CLASS_NAME}`)) {
           page.dataset.areaUnit = "";
         }
-        comments.current = takeComments(body, CLASS_NAME, (author) =>
-          t("viewer.docx.comment", { author }),
-        );
-        body.classList.toggle("docx-view--notes", comments.current.length > 0);
+        takeNotes(takeComments(body, CLASS_NAME, (author) => t("viewer.docx.comment", { author })));
         // Fitted before anything is placed or scrolled to.
         setZoom(fitZoom(scroller.current, body, comments.current.length > 0));
         setRendered("yes");
@@ -228,12 +231,10 @@ function DocxPages({
     };
   }, [loaded.bytes]);
 
-  // The comments' notes, beside the pages, placed again as the pages zoom.
   useLayoutEffect(() => {
-    const wrapper = host.current?.querySelector<HTMLElement>(`.${CLASS_NAME}-wrapper`);
-    if (!wrapper || rendered !== "yes" || comments.current.length === 0) return;
-    placeComments(wrapper, comments.current, zoom);
-  }, [rendered, zoom]);
+    if (!host.current || rendered !== "yes") return;
+    setZoom(fitZoom(scroller.current, host.current, earlier.open || comments.current.length > 0));
+  }, [earlier.open, rendered]);
 
   /**
    * The heading elements docx-preview drew, in order: those with text, as the outline lists them,
@@ -472,6 +473,7 @@ function DocxPages({
         find={find}
       />
       <QuoteStepsLine stepper={stepper} />
+      {rendered === "yes" && <EarlierCommentsLine {...earlier} className="shrink-0 px-4 py-2" />}
       <div className="relative flex min-h-0 flex-1">
         {find.bar}
         {fileCheck && <ExportResultLine mindId={fileCheck.checkDoc.targetId} />}

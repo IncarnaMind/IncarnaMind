@@ -108,6 +108,7 @@ test("Export opens a short menu: Word and PDF, the last one used first with ⇧�
   await expect(items).toHaveText([
     /^Word \(\.docx\)/,
     "1 sentence not checked yet · Check first",
+    "Word, clean copyNo comments, tracked edits or AI marks",
     "PDF",
     "More formats",
     "Citation styleNumbered (Document and Location)",
@@ -133,13 +134,14 @@ test("Export opens a short menu: Word and PDF, the last one used first with ⇧�
     new RegExp(`^PDF${shortcut.source}`),
     "Word (.docx)",
     "1 sentence not checked yet · Check first",
+    "Word, clean copyNo comments, tracked edits or AI marks",
     "More formats",
     /^Citation style/,
     "Export options…",
   ]);
 
   const moreItem = menu.getByTestId("export-more");
-  for (let step = 0; step < 3; step++) await window.keyboard.press("ArrowDown");
+  for (let step = 0; step < 4; step++) await window.keyboard.press("ArrowDown");
   await expect(moreItem).toBeFocused();
   await window.keyboard.press("ArrowRight");
   const more = window.getByTestId("export-more-menu");
@@ -170,7 +172,7 @@ test("Export opens a short menu: Word and PDF, the last one used first with ⇧�
   await expect(more).toBeVisible();
   await window.keyboard.press("ArrowUp");
   await expect(more).toBeHidden();
-  await expect(menu.getByTestId("export-note-state")).toBeFocused();
+  await expect(menu.getByTestId("export-as-clean")).toBeFocused();
   await expect(menu).toBeVisible();
 
   await window.keyboard.press("ArrowDown");
@@ -189,6 +191,7 @@ test("Export opens a short menu: Word and PDF, the last one used first with ⇧�
     /^Markdown（\.md）/,
     "Word（.docx）",
     "1 句未核对 · 先核对",
+    "Word 清稿不含批注、修订和 AI 标记",
     "PDF",
     "更多格式",
     /^引用格式/,

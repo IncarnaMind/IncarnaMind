@@ -47,6 +47,8 @@ export function fixSymbols(styles: HTMLElement, body: HTMLElement): void {
 
 /** A comment taken out of the pages, to be shown in the margin. */
 export interface DocxComment {
+  /** Its `w:id` in the file; empty when docx-preview left none. */
+  id: string;
   /** An empty mark where its reference was in the text, to place the note level with. */
   anchor: HTMLElement;
   /** The note shown in the margin. */
@@ -74,6 +76,7 @@ export function takeComments(
       continue;
     }
     const document = body.ownerDocument;
+    const id = /^comment #(\S+)/.exec(reference.previousSibling?.nodeValue ?? "")?.[1] ?? "";
     const anchor = document.createElement("span");
     anchor.dataset.commentAnchor = String(comments.length);
     reference.replaceWith(anchor);
@@ -99,7 +102,7 @@ export function takeComments(
     content.className = "docx-note-body";
     content.append(...popover.childNodes);
     note.append(header, content);
-    comments.push({ anchor, note });
+    comments.push({ id, anchor, note });
   }
   return comments;
 }

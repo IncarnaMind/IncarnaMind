@@ -956,8 +956,8 @@ for (const language of ["en", "zh-CN"] as const) {
       const exportMenu = window.getByTestId("export-menu");
       await expect(exportMenu, name).toBeVisible();
       await expect(menu, name).toBeHidden();
-      // Word, the line that starts Check under it (D266), PDF, More formats, Citation style, Export options.
-      await expect(exportMenu.getByRole("menuitem"), name).toHaveCount(6);
+      // Word, the line that starts Check under it, its clean copy, PDF, More formats, Citation style, Export options.
+      await expect(exportMenu.getByRole("menuitem"), name).toHaveCount(7);
       await window.keyboard.press("Escape");
       await expect(exportMenu, name).toBeHidden();
     }

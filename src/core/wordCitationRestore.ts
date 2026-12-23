@@ -85,8 +85,9 @@ function recordFor(
   );
   const [newest] = fitting;
   if (!newest) return null;
-  const sentence = place.sentence();
-  const saved = fitting.find(({ sentences }) => sentences.includes(sentence));
+  const savedOn = (sentence: string) =>
+    fitting.find(({ sentences }) => sentences.includes(sentence));
+  const saved = savedOn(place.sentence()) ?? savedOn(place.earlierSentence());
   return { record: saved ?? newest, sameSentence: saved !== undefined };
 }
 

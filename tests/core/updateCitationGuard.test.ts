@@ -1484,9 +1484,9 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       [
         "p-us-gov",
         "Our office is in the U.S. ",
-        "Government fees apply",
-        "Our office is in the U.K. State fees apply[cite:v2tok].",
-        "Our office is in the U.S. State fees apply[cite:v2tok].",
+        "The fees apply",
+        "Our office is in the U.K. The fees rose[cite:v2tok].",
+        "Our office is in the U.S. The fees rose[cite:v2tok].",
       ],
       [
         "p-us-zh",
@@ -2587,7 +2587,7 @@ describe("#4637 the program names the words its Update replaces", () => {
   const treasuryRewrite =
     "Rates moved. From 2026 the U.K. Treasury sets the rate at 5%[cite:v2tok]. Banks followed.";
 
-  test("a Citation right after an abbreviation: the named sentence is rewritten whole, and without names today's rule refuses", () => {
+  test("a Citation right after an abbreviation: the named sentence is rewritten whole, and without names only one read as cut there refuses", () => {
     expect(propose(approx, approxRewrite)).toMatchObject(outside);
     const acceptedApprox = propose(
       approx,
@@ -2598,7 +2598,7 @@ describe("#4637 the program names the words its Update replaces", () => {
     expect(updateCitationWaits(acceptedApprox.blocks, "req-update", acceptedApprox.guard)).toBe(
       true,
     );
-    expect(propose(treasury, treasuryRewrite)).toMatchObject(outside);
+    expect(propose(treasury, treasuryRewrite)).toMatchObject({ ok: true });
     const acceptedTreasury = propose(
       treasury,
       treasuryRewrite,
@@ -2606,7 +2606,7 @@ describe("#4637 the program names the words its Update replaces", () => {
     );
     expect(acceptedTreasury).toMatchObject({ ok: true });
     expect(updateCitationWaits(acceptedTreasury.blocks, "req-update", acceptedTreasury.guard)).toBe(
-      true,
+      false,
     );
   });
 

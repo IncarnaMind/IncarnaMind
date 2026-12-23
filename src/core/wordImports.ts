@@ -82,6 +82,7 @@ import { redactMessage } from "./redact";
 import type { Database } from "./storage";
 import { takeBlockIds } from "./wordBlockIds";
 import { type RestoredCitations, restoreCheckedCitations } from "./wordCitationRestore";
+import { earlierDraftOf, likelyOrigin } from "./wordFileOwner";
 import { applyLook, clearLook, type LookPlan, planLook } from "./wordLookBackfill";
 import { convertWordParts, needsPartsConverted } from "./wordParts";
 
@@ -190,10 +191,6 @@ async function readWordFile(path: string): Promise<ReadFile | { refusal: WordRef
     return { refusal: refusalOf(error, bytes).reason };
   }
 }
-
-/** Someone else's when the file carries tracked changes or comments, the User's otherwise. */
-const defaultOrigin = (review: WordReview): WordOrigin =>
-  review.changes > 0 || review.comments > 0 ? "someone-else" : "own";
 
 /** Records where each node of a Block came from, with its fingerprint as it now is in the Mind. */
 export function recordSources(doc: Y.Doc, element: Y.XmlElement, structure: WordStructure): void {
@@ -339,29 +336,6 @@ export function createWordImports(options: WordImportsOptions) {
     }
   };
 
-  /**
-   * The Document of the last import of a file of this name into the Folder, added on its
-   * own, which a different file can become a new version of.
-   */
-  const earlierDraft = (
-    fileName: string,
-    path: string,
-    sha256: string,
-    folderId: string | null,
-  ): WordFileCheck["earlierDraft"] => {
-    const row = db.get<{ id: string; name: string }>(
-      `SELECT d.id, d.name FROM word_packages p
-       JOIN documents d ON d.id = p.document_id
-       JOIN minds m ON m.id = p.mind_id
-       WHERE p.file_name = ? AND m.folder_id IS ? AND p.deleted_at IS NULL
-         AND d.deleted_at IS NULL AND d.source_kind = 'file' AND d.path != ?
-         AND d.content_hash != ?
-       ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1`,
-      [fileName, folderId, path, sha256],
-    );
-    return row ? { documentId: row.id, name: row.name } : null;
-  };
-
   /** The Document the original becomes: a new version of an earlier draft's, or its own; or why the Library didn't take it. */
   const addOriginal = async (
     path: string,
@@ -439,13 +413,16 @@ export function createWordImports(options: WordImportsOptions) {
         };
       }
       const sha256 = createHash("sha256").update(read.bytes).digest("hex");
+      const file = { fileName, path, sha256, folderId };
       return {
         fileName,
         refusal: null,
         canConvert: false,
-        origin: defaultOrigin(read.review),
-        ...read.review,
-        earlierDraft: earlierDraft(fileName, path, sha256, folderId),
+        origin: likelyOrigin(db, content, file, read.review),
+        authors: read.review.authors,
+        changes: read.review.changes,
+        comments: read.review.comments,
+        earlierDraft: earlierDraftOf(db, file),
       };
     },
 

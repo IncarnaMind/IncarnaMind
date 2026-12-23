@@ -3,8 +3,12 @@ import type { ChatModelChoice, ChatReadiness, RunStop } from "./accounts";
 import type { AgentPairing } from "./agents";
 import type { SearchScope } from "./comparison";
 import type { ProviderError } from "./consent";
+import type { ExcludedEvidence } from "./documents";
 import type { ContradictionCheckOutcome, WaitingSentences } from "./mindChecks";
 import type { NoteTurnLimit } from "./noteAsk";
+
+/** A Document a check left out as "shared-text", as `ExcludedEvidence` names it. */
+export type SharedTextDocument = Pick<ExcludedEvidence, "documentId" | "documentName">;
 
 /**
  * Why a check IncarnaMind started on the User's own command-line AI (ADR-0032) didn't land: not
@@ -125,12 +129,14 @@ export type CheckSentencesResult =
    * items may be deleted, or, `onlyLeftOut`, hold only what the check leaves out (the file the
    * Mind was made from). `unsearchable`: the scope holds Documents, but none with text yet (#3906):
    * "reading", some are still being read for the first time; "unreadable", none could be read.
+   * `sharedText`: the first Document left out as "shared-text", which the User can count (#5011).
    */
   | {
       kind: "no-documents";
       folderId: string | null;
       chosen?: { scope: SearchScope; onlyLeftOut: boolean };
       unsearchable?: "reading" | "unreadable";
+      sharedText?: SharedTextDocument;
     }
   /** The selection holds no sentence to check, or isn't in the Mind any more. */
   | { kind: "nothing" }
