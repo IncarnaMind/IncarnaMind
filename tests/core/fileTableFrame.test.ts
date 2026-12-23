@@ -76,7 +76,7 @@ async function checked(body: string) {
 }
 
 test("a row is given with its table's unit line and the headings its file doesn't mark", async () => {
-  const { frameOf } = await checked(
+  const { frameOf, given } = await checked(
     [
       paragraph("表1 分港区货物吞吐量"),
       paragraph("单位：万吨"),
@@ -96,6 +96,21 @@ test("a row is given with its table's unit line and the headings its file doesn'
     headers: "| 港区 | 9月 | 1—9月 | 同比 |",
     rowLine: "| 第5港区 | 1,207 |  | 6.1% |",
   });
+  // The unit has nothing of its own to judge: "单位：亿吨" was called contradicted by a source in 万吨.
+  expect(given.map(({ text }) => text)).not.toContain("单位：万吨");
+});
+
+test("a unit that labels a row keeps its row", async () => {
+  const { given } = await checked(
+    [
+      paragraph("Port dues"),
+      table([
+        ["Currency", "July", "August"],
+        ["USD million", "410", "432"],
+      ]),
+    ].join(""),
+  );
+  expect(given.map(({ text }) => text).join("\n")).toContain("410");
 });
 
 test("a row under a merged cell is given whole, and merged headings each over their columns", async () => {

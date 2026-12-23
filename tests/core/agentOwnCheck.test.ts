@@ -4971,6 +4971,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const cnRev = zhTask.sentences.find((each) => each.cell === "CN!B3");
       const symCosts = zhTask.sentences.find((each) => each.cell === "Sym!B4");
       if (!cnRev || !symCosts) throw new Error("CN/Sym cells missing.");
+      // The unit has nothing to judge, and still gives the figures theirs (#5023).
+      expect(zhTask.sentences.map((each) => each.text)).not.toContain("单位：万元");
       await report(agent, zhVer.mind.id, zhTask.task, [
         { n: cnRev.n, verdict: "supported", cites: [cite] },
         { n: symCosts.n, verdict: "supported", cites: [cite] },
@@ -4978,10 +4980,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const zhClient = await connectToMind(core, zhVer.mind.id);
       const zhBlocks = zhClient.doc.getXmlFragment("blocks");
       zhClient.doc.transact(() => {
-        const target = everySentence(zhBlocks, { headings: true }).find(
-          (e) => e.text === "单位：万元",
+        const [textNode] = zhBlocks.createTreeWalker(
+          (node) => node instanceof Y.XmlText && node.toString() === "单位：万元",
         );
-        const textNode = target?.element.toArray()[0];
         if (!(textNode instanceof Y.XmlText)) throw new Error("单位：万元 missing.");
         textNode.delete(0, textNode.length);
         textNode.insert(0, "单位：亿元");

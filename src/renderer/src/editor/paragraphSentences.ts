@@ -19,6 +19,7 @@ import { memoized } from "../../../shared/memo";
 import { sentenceKey } from "../../../shared/mindCheck";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
+import { isUnitLine } from "../../../shared/unitLines";
 import { changeOf } from "../../../shared/wordChanges";
 import { resultsOn } from "./placedResults";
 
@@ -88,10 +89,11 @@ function readParagraphSentences(
   });
   return checkableSentenceSpans(frame).flatMap((span) => {
     const cited = citations.filter((each) => each.pos >= span.from && each.pos < span.extent);
-    // As the core reads it: a sentence that only names its source (#3093), or a line left to be
-    // filled in (#5023), is no check's.
+    // As the core reads it: a sentence that only names its source (#3093), a line left to be
+    // filled in, or one that only gives a table's unit (#5023), is no check's.
     if (
       isLeftBlank(span.text) ||
+      isUnitLine(span.text) ||
       onlyNamesItsSource(
         span.text,
         cited.map((each) => each.attributes),
