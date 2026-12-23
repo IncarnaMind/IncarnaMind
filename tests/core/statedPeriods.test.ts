@@ -71,3 +71,24 @@ test("a month without its year takes the one given beside it, and is no period w
     expect(read && namesPeriod(read, MARCH, undefined), cell).toBe(false);
   }
 });
+
+const YEAR_2026 = { year: 2026 };
+const MAYBE_2026 = { year: 2026, unsure: true };
+
+// protects=a count from 1900 to 2099 isn't taken for a year, and one that can't be told is kept as either (#5038); fails_when=a unit or counted noun after the number is passed over, or a plain year stops being one
+test.each([
+  ["芬威有2026名员工。", []],
+  ["芬威售出2026台，重2026吨。", []],
+  ["营收为2026万元。", []],
+  ["The bridge is 2026 metres long.", []],
+  ["It carried 2026 tonnes in 2025.", [{ year: 2025 }]],
+  ["Fernway employed 2026 people in March 2026.", [MARCH, MAYBE_2026]],
+  ["Headcount came to 2026.", [MAYBE_2026]],
+  ["In 2026 orders rose by 14%.", [MAYBE_2026]],
+  ["Orders rose by 14% in 2026.", [YEAR_2026]],
+  ["In 2026, orders rose by 14%.", [YEAR_2026]],
+  ["Since 2026 the fee has been £40.", [YEAR_2026]],
+  ["2026年订单增长14%。", [YEAR_2026]],
+])("%s keeps its counts apart from its years", (text, periods) => {
+  expect(periodsIn(text).periods).toEqual(periods);
+});

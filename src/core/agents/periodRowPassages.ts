@@ -10,7 +10,14 @@ import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckSentence, AgentPassage } from "./access";
 import { byRank } from "./diversePassages";
 import { PASSAGE_CHARS } from "./passageWindowFormat";
-import { namesPeriod, type Period, periodOfCell, periodsIn, wordsOfPeriod } from "./statedPeriods";
+import {
+  countsLikeYears,
+  namesPeriod,
+  type Period,
+  periodOfCell,
+  periodsIn,
+  wordsOfPeriod,
+} from "./statedPeriods";
 import { FIGURE_SEARCH_PARAMETERS } from "./workbookFigurePassages";
 import type {
   ReadScope,
@@ -55,7 +62,8 @@ const wordsOf = (text: string): string[] =>
 /** A sentence that gives a figure for a period, as the sheets are asked for it. */
 interface PeriodQuestion {
   readonly query: string;
-  readonly periods: readonly Period[];
+  /** The periods it may be about, likeliest first: more than one list where a number may be a year. */
+  readonly readings: readonly (readonly Period[])[];
   /** What the sentence is about: each of its words, with its relatives. */
   readonly subjects: readonly ReadonlySet<string>[];
 }
@@ -66,13 +74,22 @@ const FIGURE = /\d|[〇零一二两三四五六七八九十百千万亿]{2,}/;
 function periodQuestionOf(text: string, heading = ""): PeriodQuestion | null {
   const own = periodsIn(text);
   const above = periodsIn(heading);
-  const periods = own.periods.length > 0 ? own.periods : above.periods;
-  if (periods.length === 0 || !FIGURE.test(own.rest)) return null;
+  const stated = own.periods.filter(({ unsure }) => !unsure);
+  const unsure = own.periods.filter((each) => each.unsure);
+  const figure = FIGURE.test(own.rest);
+  const sure = stated.length > 0 ? stated : above.periods;
+  // A number that may be a year is the sentence's figure where it gives no other.
+  const readings = [
+    ...(figure || unsure.length > 0 ? [sure] : []),
+    ...(figure || unsure.length > 1 ? [unsure] : []),
+  ].filter((each) => each.length > 0);
+  if (stated.length === 0 && figure) readings.reverse();
+  if (readings.length === 0) return null;
   const relatives = [...new Set(wordsOf(`${own.rest} ${above.rest}`))].map(relativesOf);
   if (relatives.length === 0) return null;
   return {
-    query: [...periods.map(wordsOfPeriod), ...relatives.flat()].join(" "),
-    periods,
+    query: [...readings.flat().map(wordsOfPeriod), ...relatives.flat()].join(" "),
+    readings,
     subjects: relatives.map((each) => new Set(each)),
   };
 }
@@ -82,6 +99,8 @@ interface SheetRow {
   readonly line: string;
   readonly cells: readonly string[];
   readonly periods: readonly (Period | null)[];
+  /** Which cells hold a count, though they could be a year. */
+  readonly counts: readonly boolean[];
   readonly words: readonly string[];
 }
 
@@ -98,8 +117,11 @@ interface HeadedRow {
 
 const UNNAMED_SHEET = /^(?:sheet|工作表|table|表)\s*\d*$/iu;
 
-const holdsFigure = ({ cells, periods }: SheetRow) =>
-  cells.some((cell, at) => !periods[at] && looksLikeFigure(cell.trim()));
+/** Whether a row gives a figure, beside the cell at `naming` its period stands in. */
+const holdsFigure = ({ cells, periods, counts }: SheetRow, naming?: number) =>
+  cells.some(
+    (cell, at) => at !== naming && (!periods[at] || counts[at]) && looksLikeFigure(cell.trim()),
+  );
 
 function rowsOfUnit(unit: UnitText, document: string): HeadedRow[] {
   const label = unit.kind === "rows" ? unit.label : undefined;
@@ -114,12 +136,16 @@ function rowsOfUnit(unit: UnitText, document: string): HeadedRow[] {
   const headed: HeadedRow[] = [];
   unit.text.split("\n").forEach((line, at) => {
     const cells = line.split("\t");
-    const periods = cells.map(periodOfCell);
+    const counts = countsLikeYears(cells, head?.cells);
+    const read = cells.map(periodOfCell);
+    const dated = read.some((each, at) => each && !counts[at]);
+    const periods = read.map((each, at) => (dated && counts[at] ? null : each));
     const row: SheetRow = {
       key: `${label.sheet ?? ""}\n${label.rows?.[at] ?? at}`,
       line,
       cells,
       periods,
+      counts,
       words: wordsOf(cells.filter((cell) => !looksLikeFigure(cell.trim())).join(" ")),
     };
     const repeated = label.header === true && at === 0;
@@ -138,9 +164,15 @@ interface Answer extends HeadedRow {
   readonly day: boolean;
 }
 
-function answerOf(headed: HeadedRow, { periods, subjects }: PeriodQuestion): Answer | null {
+function answerOf(
+  headed: HeadedRow,
+  periods: readonly Period[],
+  { subjects }: PeriodQuestion,
+): Answer | null {
   const { row, head, title } = headed;
-  const year = row.periods.find((each) => each?.year && !each.part)?.year ?? headed.year;
+  const year =
+    row.periods.find((each, at) => each?.year && !each.part && !row.counts[at])?.year ??
+    headed.year;
   const names = (cell: Period | null | undefined) =>
     cell != null && periods.some((period) => namesPeriod(cell, period, year));
   const inRow = row.periods.findIndex(names);
@@ -149,7 +181,7 @@ function answerOf(headed: HeadedRow, { periods, subjects }: PeriodQuestion): Ans
       ? inRow
       : (head?.periods.findIndex((cell, at) => names(cell) && /\d/.test(row.cells[at] ?? "")) ??
         -1);
-  if (column < 0 || !holdsFigure(row)) return null;
+  if (column < 0 || !holdsFigure(row, inRow)) return null;
   const about = (words: readonly string[]) =>
     subjects.filter((subject) => words.some((word) => subject.has(word))).length;
   const score = about([...row.words, ...(head?.words ?? [])]) || about(wordsOf(title)) / 100;
@@ -159,7 +191,7 @@ function answerOf(headed: HeadedRow, { periods, subjects }: PeriodQuestion): Ans
 }
 
 /** Whether a sheet gives several days of a month asked for, so that no one of them is the month's. */
-function daily(rows: readonly HeadedRow[], { periods }: PeriodQuestion): boolean {
+function daily(rows: readonly HeadedRow[], periods: readonly Period[]): boolean {
   const days = new Map<string, Set<number>>();
   for (const { row, head } of rows) {
     for (const cell of [...row.periods, ...(head?.periods ?? [])]) {
@@ -222,6 +254,7 @@ function sheetRowReader<P extends WorkbookPassageCandidate>({
  */
 function periodRowsOf<P extends WorkbookPassageCandidate>(
   question: PeriodQuestion,
+  periods: readonly Period[],
   candidates: readonly P[],
   rowsOf: (passage: P) => readonly HeadedRow[],
   given: readonly AgentPassage[],
@@ -244,10 +277,10 @@ function periodRowsOf<P extends WorkbookPassageCandidate>(
     }
     const everyDay = daily(
       [...rows.values()].map(({ headed }) => headed),
-      question,
+      periods,
     );
     const answers = [...rows.values()].flatMap(({ passage, headed }) => {
-      const answer = answerOf(headed, question);
+      const answer = answerOf(headed, periods, question);
       return answer && !(answer.day && everyDay) ? [{ passage, answer }] : [];
     });
     const score = Math.max(...answers.map(({ answer }) => answer.score));
@@ -300,6 +333,15 @@ export async function periodRowFinder<P extends WorkbookPassageCandidate>(
   return (at, { inScope, formatWindow }, given) => {
     const question = questions[at];
     const candidates = byRank(found[at] ?? []).filter((each) => inScope.has(each.documentId));
-    return question ? periodRowsOf(question, candidates, rowsOf, given, formatWindow) : [];
+    const rows = new Map<string, AgentPassage>();
+    for (const periods of question?.readings ?? []) {
+      const answers =
+        question && periodRowsOf(question, periods, candidates, rowsOf, given, formatWindow);
+      for (const row of answers ?? []) {
+        const key = `${row.documentId}\n${row.text}`;
+        if (!rows.has(key)) rows.set(key, row);
+      }
+    }
+    return [...rows.values()].slice(0, PERIOD_ROWS);
   };
 }

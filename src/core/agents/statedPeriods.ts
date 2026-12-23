@@ -10,6 +10,8 @@ export interface Period {
   part?: string;
   /** A day of the month `part` names. */
   day?: number;
+  /** A bare number that may be a year or a count, as in "2026 orders" (#5038). */
+  unsure?: true;
 }
 
 const MONTH_NAMES = [
@@ -46,6 +48,10 @@ const HAN_QUARTER = "(?<q>[一二三四1-4])";
 const HALF = "(?<h>[12])";
 const TO = "\\s*(?:-|–|—|~|～|至|到|to|through|until)\\s*";
 
+function standing(form: string): RegExp {
+  return new RegExp(`(?<![a-z\\d]|\\d[.,/-]|[£$€¥]\\s?)(?:${form})(?![a-z\\d%]|[.,/-]\\d)`, "giu");
+}
+
 /** Finest first, each read out of the text before the next: a date's year is no year of its own. */
 const FORMS = [
   `${YEAR}([-/.])${MONTH_NUMBER}\\2${DAY}`,
@@ -80,11 +86,8 @@ const FORMS = [
   `${FISCAL}${YEAR}`,
   `${FISCAL}${SHORT_YEAR}`,
   `${YEAR}\\s*(?:年度?|财年)`,
-  YEAR,
-].map(
-  (form) =>
-    new RegExp(`(?<![a-z\\d]|\\d[.,/-]|[£$€¥]\\s?)(?:${form})(?![a-z\\d%]|[.,/-]\\d)`, "giu"),
-);
+].map(standing);
+const BARE_YEAR = standing(YEAR);
 /** A whole cell that names a month, quarter or half and leaves its year out. */
 const WITHOUT_YEAR = [
   MONTH,
@@ -122,6 +125,20 @@ function periodOf(found: Found): Period | null {
   };
 }
 
+const COUNTED =
+  /^\s*[多余]?(?:名|人(?![员力事均])|位|家|个|件|台|套|份|户(?!外)|吨|公里|千米|米|元(?!旦)|万|亿|次(?![年月])|天|辆|笔|箱|股(?![东权份本])|[公千]?[斤克]|平方|美元|港元|英镑|欧元|小时|分钟|倍)|^\s?(?:kg|km|m²|m2|sqm|sq|mm|cm|tonnes?|tons?|kilograms?|kilomet(?:er|re)s?|met(?:er|re)s?|miles?|lit(?:er|re)s?|hectares?|acres?|hours?|days?|minutes?|pounds|dollars|euros|yuan)(?![a-z])/iu;
+const BEFORE_A_YEAR =
+  /(?<![a-z])(?:in|since|during|until|till|before|after|year|early|late|mid)[\s-]+$/i;
+const BEFORE_A_NOUN =
+  /^\s*\p{Script=Han}|^\s+(?!(?:the|an?|was|were|is|are|it|its|we|our|they|and|to|from|with|than|as|but|or|at|on|for|of|by|when|while|which)(?![a-z]))[a-z]/iu;
+
+/** What a bare number from 1900 to 2099 is, by what stands on either side of it. */
+function bareYear(before: string, after: string): "year" | "count" | "unsure" {
+  if (COUNTED.test(after)) return "count";
+  if (`${before}${after}`.trim() === "") return "year";
+  return BEFORE_A_YEAR.test(before) && !BEFORE_A_NOUN.test(after) ? "year" : "unsure";
+}
+
 /** The periods `text` states, and `text` without them. */
 export function periodsIn(text: string): { periods: Period[]; rest: string } {
   const periods: Period[] = [];
@@ -134,6 +151,13 @@ export function periodsIn(text: string): { periods: Period[]; rest: string } {
       return " ";
     });
   }
+  const whole = rest;
+  rest = whole.replace(BARE_YEAR, (year: string, _group, at: number) => {
+    const is = bareYear(whole.slice(0, at), whole.slice(at + year.length));
+    if (is === "count") return year;
+    periods.push({ year: Number(year), ...(is === "unsure" && { unsure: true }) });
+    return " ";
+  });
   return { periods, rest };
 }
 
@@ -147,6 +171,35 @@ export function periodOfCell(cell: string): Period | null {
   }
   const { periods } = periodsIn(text);
   return periods.length === 1 ? (periods[0] ?? null) : null;
+}
+
+const YEAR_CELL = /^(?:19|20)\d{2}$/;
+const OF_TIME = /year|period|date|quarter|month|(?<![a-z])[fc]y|[年月日期]|季度|时间/i;
+
+/**
+ * Which of a row's cells hold a count that only looks like a year, such as 2026 under "Employees":
+ * the column's heading says so. Years that follow each other head columns of their own.
+ */
+export function countsLikeYears(
+  cells: readonly string[],
+  headings: readonly string[] | undefined,
+): boolean[] {
+  const years = cells.filter((cell) => YEAR_CELL.test(cell.trim())).map(Number);
+  const [first = 0, second = 0] = years;
+  const run =
+    years.length > 1 &&
+    Math.abs(second - first) === 1 &&
+    years.every((year, at) => year === first + at * (second - first));
+  return cells.map((cell, at) => {
+    const heading = headings?.[at] ?? "";
+    return (
+      !run &&
+      YEAR_CELL.test(cell.trim()) &&
+      /\p{L}/u.test(heading) &&
+      !OF_TIME.test(heading) &&
+      periodOfCell(heading) === null
+    );
+  });
 }
 
 /** The words a sheet may write `period` in, as a search looks for them. */
