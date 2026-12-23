@@ -36,6 +36,7 @@
  */
 import { SIMPLIFIED } from "./hanVariants";
 import { languageSeparators } from "./languageSeparators";
+import { LIST_NUMBER_END, listNumberSpans } from "./listNumbers";
 import { INVISIBLE, normaliseWithOffsets } from "./text";
 
 /** What a figure measures. */
@@ -290,7 +291,7 @@ export function prepare(text: string, midLine = false): Prepared {
     let char = unit.char;
     if (char === " ") {
       if (LINE_BREAK.test(original)) char = "\n";
-      else if (original === " ") char = " ";
+      else if (original === " " || original === LIST_NUMBER_END) char = " ";
       else char = SPACE_LIKE.test(original) ? NBSP : "\t";
     } else if (isFootnoteMark(text, unit.start, unit.end)) {
       char = FOOTNOTE_MARK_CHAR;
@@ -3565,6 +3566,14 @@ const MAY_HOLD_FIGURE = /[\d〇零一二三四五六七八九十百千万亿两]
 export const holdsFigures = (text: string): boolean =>
   MAY_HOLD_FIGURE.test(text) && readFigures(text).length > 0;
 
+/** The numbers Word draws before paragraphs, which are never figures (#5023). */
+function listNumbersIn(text: string, { from }: Prepared): Span[] {
+  return listNumberSpans(text).map(({ start, end }) => ({
+    from: countBefore(from, start),
+    to: countBefore(from, end),
+  }));
+}
+
 function figuresIn(text: string, context: FigureContext): Figure[] {
   const prepared = prepare(text, context.midLine);
   const { s } = prepared;
@@ -3582,7 +3591,8 @@ function figuresIn(text: string, context: FigureContext): Figure[] {
     negativeBrackets: context.negativeBrackets ?? SAYS_BRACKETS_NEGATIVE.test(s),
   };
   const dateSpans = datesIn(s);
-  const blocked = [...statements, ...dateSpans].sort((a, b) => a.from - b.from);
+  const numberSpans = listNumbersIn(text, prepared);
+  const blocked = [...statements, ...dateSpans, ...numberSpans].sort((a, b) => a.from - b.from);
   const dates = new Set(dateSpans);
   const drafts: Draft[] = [];
   let floor = 0;

@@ -43,6 +43,7 @@ export function openPdf(
     standardFontDataUrl: dataUrl("standard_fonts"),
     wasmUrl: dataUrl("wasm"),
     enableXfa: false,
+    fontExtraProperties: true,
   });
 }
 
@@ -60,6 +61,7 @@ export function openPdfBytes(
     standardFontDataUrl: dataUrl("standard_fonts"),
     wasmUrl: dataUrl("wasm"),
     enableXfa: false,
+    fontExtraProperties: true,
   });
 }
 

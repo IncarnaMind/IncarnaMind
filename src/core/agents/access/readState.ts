@@ -1,12 +1,8 @@
 import { repeatedLength } from "../../answers/documentText";
 import { MAX_NAMED_PARTIAL, notReadSummary } from "../../documents/notRead";
 import type { WindowedPassage } from "../../documents/search";
-import {
-  citeSpansOf,
-  formatCitedTimedText,
-  formatCitedWindow,
-  HANDLE_STAND_IN,
-} from "../passageCites";
+import { formatCitedTimedText, formatCitedWindow, HANDLE_STAND_IN } from "../passageCites";
+import { citeSpansOf } from "../passageSentences";
 import { wordsPrint } from "../readParts";
 import { type JsonSize, jsonSize } from "../resultBound";
 import { MAX_SHORT_HANDLE_SENTENCES, SHORT_CHECK_STAND_IN } from "../shortCiteHandles";

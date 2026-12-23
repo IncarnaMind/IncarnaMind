@@ -6,8 +6,10 @@
  *
  * Read: body paragraphs and tables, in order (a table row is one line, its
  * cells separated by tabs), runs, tabs, breaks, hyperlinks, insertions,
- * content controls, and one branch of `mc:AlternateContent`. Left out:
- * deleted text, field instructions and list numbers ("1.", "a)"). Headings
+ * content controls, and one branch of `mc:AlternateContent`. The number Word
+ * draws before a paragraph ("5.2", "第五条") is read before it, outside tables
+ * (./docxNumbers, #5023). Left out: deleted text, field instructions and
+ * bullets. Headings
  * are found from styles.xml, by name ("heading N") or outline level, so
  * localised style ids work. Ported from the office-formats spike.
  *
@@ -23,78 +25,24 @@
  * author. Comments anchored only in headers or footers, which aren't in a
  * Unit's text, are left out.
  */
+
+import { LIST_NUMBER_END, withListNumber } from "../../../shared/listNumbers";
 import {
   type TextUnit,
   UnitBuilder,
   type UnitComment,
   type UnitTable,
 } from "../../../shared/units";
-import { headingLevelOfStyleName } from "../../../shared/wordStyles";
 import { cellTable, headingRowsOf, isFigure, shiftedDigits } from "../tableCells";
+import { drawnNumbers } from "./docxNumbers";
+import { type DocxStyles, docxStyles } from "./docxStyles";
 import { mainRootOf, OfficePackage, partOfType, type Relationships } from "./officePackage";
-import { readStyleTable, type WordStyleTable } from "./wordStyleTable";
+import { readStyleTable } from "./wordStyleTable";
 import { child, elements, local, parseXml, type XmlElement } from "./xml";
 import { openPackage, type ZipArchive } from "./zip";
 
 /** A section longer than this many characters is split into parts at paragraph ends. */
 export const MAX_SECTION_CHARS = 6000;
-
-/**
- * The heading level a paragraph style gives (from 1; 0 for a Title), by its
- * name ("heading N"), so localised style ids work, or its outline level; null
- * for a style that isn't a heading's.
- */
-export function headingLevelOf(style: XmlElement): number | null {
-  const named = headingLevelOfStyleName(child(style, "w:name")?.attrs["w:val"] ?? "");
-  if (named !== null) return named;
-  const outline = child(child(style, "w:pPr") ?? style, "w:outlineLvl")?.attrs["w:val"];
-  if (outline !== undefined && Number(outline) < 9) return Number(outline) + 1;
-  return null;
-}
-
-/** A paragraph's heading level: its own outline level wins over its style chain's; level 9 is body text. */
-export function paragraphHeadingLevel(
-  styles: WordStyleTable,
-  styleId: string | null,
-  pPr: XmlElement | undefined,
-): number | null {
-  const outline = pPr && child(pPr, "w:outlineLvl")?.attrs["w:val"];
-  if (outline !== undefined) return Number(outline) < 9 ? Number(outline) + 1 : null;
-  for (const style of styles.chain("paragraph", styleId)) {
-    const level = headingLevelOf(style.element);
-    if (level !== null) return level;
-  }
-  return null;
-}
-
-/** Style id → heading level (from 1), and the character styles that set a run raised. */
-interface DocxStyles {
-  levels: Map<string, number>;
-  raised: Set<string>;
-}
-
-const setsRaised = (style: XmlElement): boolean => {
-  const rPr = child(style, "w:rPr");
-  const align = rPr && child(rPr, "w:vertAlign")?.attrs["w:val"];
-  const position = Number((rPr && child(rPr, "w:position")?.attrs["w:val"]) ?? 0);
-  return align === "superscript" || position > 0;
-};
-
-function docxStyles(root: XmlElement | undefined): DocxStyles {
-  const table = readStyleTable(root);
-  const levels = new Map<string, number>();
-  const raised = new Set<string>();
-  for (const style of table.styles) {
-    if (style.type === "paragraph") {
-      const level = headingLevelOf(style.element);
-      if (level !== null) levels.set(style.id, level);
-    }
-    if (table.chain(style.type, style.id).some((each) => setsRaised(each.element))) {
-      raised.add(style.id);
-    }
-  }
-  return { levels, raised };
-}
 
 /** The comments a paragraph refers to, by id, in order: by their reference marks, and where their ranges start. */
 interface CommentMarks {
@@ -105,6 +53,8 @@ interface CommentMarks {
 interface Paragraph extends CommentMarks {
   /** Empty only for a paragraph read for the comments it refers to, or for the section it ends. */
   text: string;
+  /** The number Word draws before it; not kept in a cell, whose figures are read by their column. */
+  number?: string;
   /** A table's row: the table, counted in the body from 0, and its cells, one for each column of its grid. */
   row?: { table: number; cells: string[]; covered?: boolean[] };
   /** 0 for a Title, 1–9 for headings, null for body text. */
@@ -228,7 +178,8 @@ function readBlocks(
             : null;
       const sectionEnd = pPr && child(pPr, "w:sectPr");
       const ends = sectionEnd ? { sectionEnd } : {};
-      if (text) out.push({ text, level, ...marks, ...ends });
+      const number = styles.numbers?.get(element);
+      if (text) out.push({ text, level, ...marks, ...ends, ...(number && { number }) });
       else if (refersToComments(marks) || sectionEnd)
         out.push({ text, level: null, ...marks, ...ends });
     } else if (element.name === "w:tbl") {
@@ -503,10 +454,15 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
   const document = mainRootOf(await zip.readText(main), main, "document", "Not a Word document");
   const rels = await pkg.relationships(main);
   const stylesXml = await zip.readText(partOfType(rels, "/styles", "word/styles.xml"));
-  const styles = docxStyles(stylesXml ? parseXml(stylesXml) : undefined);
+  const styleTable = readStyleTable(stylesXml ? parseXml(stylesXml) : undefined);
+  const styles = docxStyles(styleTable);
   const body = child(document, "w:body");
   const paragraphs: Paragraph[] = [];
-  if (body) readBlocks(body, styles, paragraphs);
+  if (body) {
+    const xml = await zip.readText(partOfType(rels, "/numbering", "word/numbering.xml"));
+    const numbers = xml ? drawnNumbers(body, parseXml(xml), styleTable) : undefined;
+    readBlocks(body, { ...styles, numbers }, paragraphs);
+  }
   const comments = readComments(
     await zip.readText(partOfType(rels, "/comments", "word/comments.xml")),
     styles,
@@ -569,23 +525,32 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
   };
 
   let read = 0;
+  // A long section is split where it was before numbers were read, so its Citations keep their part.
+  let length = 0;
   paragraphs.forEach((paragraph, index) => {
     if (paragraph.text) {
+      const text = paragraph.number
+        ? withListNumber(paragraph.number, paragraph.text)
+        : paragraph.text;
       if (paragraph.level !== null && paragraph.level > 0) {
         flush();
         path.length = paragraph.level - 1;
-        path[paragraph.level - 1] = paragraph.text;
+        path[paragraph.level - 1] = text;
         part = 1;
-        headings.push({ level: paragraph.level, text: paragraph.text, unit: units.length + 1 });
-      } else if (
-        builder.text.length + paragraph.text.length > MAX_SECTION_CHARS &&
-        !builder.empty
-      ) {
+        length = 0;
+        headings.push({
+          level: paragraph.level,
+          text: text.replace(LIST_NUMBER_END, " "),
+          unit: units.length + 1,
+        });
+      } else if (length + paragraph.text.length > MAX_SECTION_CHARS && !builder.empty) {
         flush();
         part++;
+        length = 0;
       }
       read++;
-      builder.add(paragraph.text, `p${read}`);
+      length += paragraph.text.length + (builder.empty ? 0 : 1);
+      builder.add(text, `p${read}`);
       if (paragraph.row) {
         const { table } = paragraph.row;
         const index = rowCounts.get(table) ?? 0;

@@ -28,8 +28,9 @@ test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION
  * - Box 2: check_this_note counts agree with the Check card beside the conversation (canBeCited
  *   separate from supported, empty rows omitted rather than reported as 0).
  * - Box 3: the conversation step says "Checking the note" / "Checked the note" (or
- *   "{agent} is checking the note" / "{agent} checked the note" when another program ran the
- *   Check), with no counts and never "Read the check status", in English and Simplified Chinese.
+ *   "{agent} is already checking the note" / "{agent} checked the note" when another program ran
+ *   the Check the request joined, which stays outside the folded steps), with no counts and never
+ *   "Read the check status", in English and Simplified Chinese.
  * - Box 5: when the reply ends while the Check still runs, the step stays checking and updates
  *   live when the Check lands, without reload.
  */
@@ -258,29 +259,27 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
     await waitTurnEnded(window, liveMindId, beforeLive);
 
     // Reply finished while Codex is still checking: pinned step stays running with Codex as subject.
-    const pinnedEn = column
+    const pinned = column
       .getByTestId("note-column-failed-steps")
       .getByTestId("note-column-tool-row");
-    await expect(stepWords(pinnedEn)).toHaveText("Codex is checking the note", { timeout: 15_000 });
-    await expect(pinnedEn).toHaveAttribute("data-state", "running");
+    await expect(stepWords(pinned)).toHaveText("Codex is already checking the note", {
+      timeout: 15_000,
+    });
+    await expect(pinned).toHaveAttribute("data-state", "running");
     await expect(column).not.toContainText("Checked by");
     await shot(window, "conversation-check-live-1440-en");
 
     // Release Codex -> step settles live without reload to "Codex checked the note".
     await writeFile(join(bin, "mode.codex-release"), "1");
-    await expect(pinnedEn).toHaveCount(0, { timeout: 20_000 });
-    const liveFold = column.getByTestId("note-column-steps-toggle").last();
-    await pointAndClick(window, liveFold);
-    await expect(stepWords(column.getByTestId("note-column-tool-row").last())).toHaveText(
-      "Codex checked the note",
-    );
+    await expect(stepWords(pinned)).toHaveText("Codex checked the note", { timeout: 20_000 });
+    await expect(pinned).toHaveAttribute("data-state", "done");
+    await shot(window, "conversation-check-by-another-1440-en");
 
     // 3. Simplified Chinese — Boxes 2, 3, and 5 (including 1440 & 900 stills).
     await setLanguage(window, "zh-CN");
     // Same live turn switches language cleanly too.
-    await expect(stepWords(column.getByTestId("note-column-tool-row").last())).toHaveText(
-      "Codex 已核对笔记",
-    );
+    await expect(stepWords(pinned)).toHaveText("Codex 已核对笔记");
+    await shot(window, "conversation-check-by-another-1440-zh");
     await expect(column).not.toContainText("查看了核对状态");
 
     // Disconnect Codex so Claude Code runs both the conversation and its background Check in ZH.

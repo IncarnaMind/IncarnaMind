@@ -3,11 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { type AgentAccessDeps, forgetTold, MAX_DRAFT_CHARS } from "../../src/core/agents/access";
 import type { ToldVersionsState } from "../../src/core/agents/namedNotePlaces";
-import {
-  citeSpansOf,
-  createPassageCiteRegistry,
-  passageTextHash,
-} from "../../src/core/agents/passageCites";
+import { createPassageCiteRegistry, passageTextHash } from "../../src/core/agents/passageCites";
+import { citeSpansOf } from "../../src/core/agents/passageSentences";
 import { namedNote } from "../../src/core/agents/proposals";
 import { AgentRefusedError } from "../../src/core/agents/refusals";
 import { SHORT_CITE_BIGRAMS, shortCiteCheck } from "../../src/core/agents/shortCiteHandles";

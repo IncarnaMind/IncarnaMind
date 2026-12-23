@@ -6,7 +6,7 @@
  */
 import type { CustomListLevel } from "../../../shared/customNumbering";
 import { type NumberingScheme, schemeOfWordLevels, wordLevel } from "../../../shared/numbering";
-import { headingLevelOf } from "./docx";
+import { headingLevelOf } from "./docxStyles";
 import type { WordStyleTable } from "./wordStyleTable";
 import { child, elements, onOff, type XmlElement } from "./xml";
 

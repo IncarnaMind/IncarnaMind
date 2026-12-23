@@ -6,6 +6,7 @@
  */
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../../shared/aiText";
+import { isLeftBlank } from "../../../shared/blankLines";
 import { chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
 import {
@@ -115,14 +116,14 @@ export interface SelectedSentence {
   projection?: InlineTextProjection;
 }
 
-/** A sentence that only names the Document it cites, which no check reads (#3093), where it stands. */
+/** A sentence no check reads (`statesNothing`), where it stands. */
 export interface SourceNameSpan {
   element: Y.XmlElement;
   from: number;
   to: number;
 }
 
-/** The sentences a selection asks to check, and the name-only ones it touched, whose earlier marks go. */
+/** The sentences a selection asks to check, and those that state nothing it touched, whose earlier marks go. */
 export type SelectedSentences =
   | { ok: true; sentences: SelectedSentence[]; waiting: WaitingSentences; named: SourceNameSpan[] }
   | { ok: false; reason: "nothing"; named: SourceNameSpan[] };
@@ -400,9 +401,12 @@ export const isTableCaption = (element: Y.XmlElement): boolean =>
     .some((node) => node instanceof Y.XmlElement && node.nodeName === ANALYSIS_TABLE_NODE) &&
   onlyNamesItsTable(textOf(element));
 
-/** A sentence that only names the Document it cites says where, not what: no check reads it (#3093). */
-const namesItsSourceOnly = (span: { text: string; citations: readonly CitedSource[] }) =>
-  onlyNamesItsSource(span.text, span.citations);
+/**
+ * A sentence that only names the Document it cites says where, not what (#3093), and a line left to
+ * be filled in says nothing yet (#5023): no check reads either.
+ */
+const statesNothing = (span: { text: string; citations: readonly CitedSource[] }) =>
+  onlyNamesItsSource(span.text, span.citations) || isLeftBlank(span.text);
 
 /** A paragraph no check reads as sentences: a table's heading, an Analysis table's caption or cell. */
 const notSentences = (element: Y.XmlElement) =>
@@ -471,7 +475,7 @@ export function selectedSentences(
           waiting.changeIds.push(...changes.filter((id) => !waiting.changeIds.includes(id)));
           continue;
         }
-        if (namesItsSourceOnly(span)) {
+        if (statesNothing(span)) {
           named.push({ element, from: span.from, to: span.extent });
           continue;
         }
@@ -554,7 +558,7 @@ export function everySentence(
     const frame = claimFrame(element, isPerCellWorkbook);
     const blockFigures = figures?.get(blockId) ?? [];
     return checkableSentenceSpans(frame)
-      .filter((span) => !namesItsSourceOnly(span))
+      .filter((span) => !statesNothing(span))
       .map((span) => ({
         element,
         blockId,
@@ -571,13 +575,13 @@ export function everySentence(
   });
 }
 
-/** Every sentence of the Note that only names the Document it cites (#3093), but those holding a change still waiting. */
+/** Every sentence of the Note that states nothing (`statesNothing`), but those holding a change still waiting. */
 export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   return textBlocks(blocks, { notes: true }).flatMap(({ element, busy }) => {
     if (busy || !isText(element, false)) return [];
     return checkableSentenceSpans(claimFrame(element, isPerCellWorkbook)).flatMap((span) =>
-      namesItsSourceOnly(span) ? [{ element, from: span.from, to: span.extent }] : [],
+      statesNothing(span) ? [{ element, from: span.from, to: span.extent }] : [],
     );
   });
 }

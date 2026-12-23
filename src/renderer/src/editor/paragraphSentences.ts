@@ -1,4 +1,5 @@
 /** The sentences of a Note's paragraph, or of a footnote's text, that a check reads. */
+
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import {
   CALCULATED_FIGURE_NODE,
@@ -6,6 +7,7 @@ import {
   type CitationAttributes,
   FOOTNOTE_NODE,
 } from "../../../core/api";
+import { isLeftBlank } from "../../../shared/blankLines";
 import {
   checkableSentenceSpans,
   claimSentenceFrame,
@@ -86,8 +88,10 @@ function readParagraphSentences(
   });
   return checkableSentenceSpans(frame).flatMap((span) => {
     const cited = citations.filter((each) => each.pos >= span.from && each.pos < span.extent);
-    // As the core reads it: a sentence that only names its source is no check's (#3093).
+    // As the core reads it: a sentence that only names its source (#3093), or a line left to be
+    // filled in (#5023), is no check's.
     if (
+      isLeftBlank(span.text) ||
       onlyNamesItsSource(
         span.text,
         cited.map((each) => each.attributes),

@@ -279,13 +279,8 @@ import {
   RULES_GIVEN,
   rulesGivenLine,
 } from "./ownCheck";
-import {
-  citeSpansOf,
-  createPassageCiteRegistry,
-  HANDLE_STAND_IN,
-  type PassageSentenceSpan,
-  sentenceTag,
-} from "./passageCites";
+import { createPassageCiteRegistry, HANDLE_STAND_IN, sentenceTag } from "./passageCites";
+import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
 import { createPassageWindowFormatter, excerpt, PASSAGE_CHARS } from "./passageWindowFormat";
 import { type DocumentHits, documentHits } from "./phraseMatches";
 import { type PhraseSentence, readPhraseSentences } from "./phraseScan";
