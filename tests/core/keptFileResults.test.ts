@@ -616,6 +616,22 @@ describe("results a checked file keeps (#4972)", () => {
     expect(await check("Plan.docx")).toEqual(["Plover ran 14.", "Heron ran 250."]);
   }, 60_000);
 
+  // protects=#2994: a total's result, which stands on the rows above it, isn't kept once one of them changed; fails_when=a total that no longer adds up keeps "supported" because its own line reads the same
+  test("a total is asked about again once a row above it changed", async () => {
+    const page = (heron: string) =>
+      wordFile({
+        body: table([
+          ["Ferry", "Trips"],
+          ["Kestrel", "100"],
+          ["Heron", heron],
+          ["Total", "300"],
+        ]),
+      });
+    await begin("Plan.docx", page("200"));
+    await save("Plan.docx", page("250"));
+    expect(await check("Plan.docx")).toEqual(["Heron — 250", "Total — 300"]);
+  }, 60_000);
+
   /** One row of All: whether the file counts as checked, and how many of its results need a look. */
   const stateOf = async (name: string) => {
     const { id: documentId } = await fileNamed(name);

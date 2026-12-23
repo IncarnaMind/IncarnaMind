@@ -2,8 +2,9 @@
  * Passage preloading for sealed workbook Checks (#4232):
  * runs each cell's search (reusing identical queries), keeps every Passage holding the cell's row
  * label (covering Passages first, then same-Document corrections and other-Document restatements)
- * while trimming same-Document non-row noise, and returns window spans so `fitWorkbookCheckPassages`
- * deduplicates Passages once per page with in-place window widening.
+ * while trimming same-Document non-row noise, adds those that give the cell another figure, and
+ * returns window spans so `fitWorkbookCheckPassages` deduplicates Passages once per page with
+ * in-place window widening.
  */
 import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckFrame, AgentCheckSentence, AgentPassage } from "./access";
@@ -12,6 +13,8 @@ import {
   type DiversePassageCandidate,
   selectSearchedCheckPassages,
 } from "./diversePassages";
+import { fromHeading, type PassageStatements } from "./passageStatements";
+import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
 import { type SentencePassages, searchTextForSentence } from "./preloadCheckPassages";
 import {
   passageHoldsRow,
@@ -27,6 +30,12 @@ import {
   figureQueryOf,
   shortenedPassagesOf,
 } from "./workbookFigurePassages";
+import {
+  otherFigureFinder,
+  otherFigurePassages,
+  rowPassages,
+  underHeading,
+} from "./workbookOtherFigures";
 import { hasWorkbookCells } from "./workbookPageSize";
 
 export { stripCiteMarkers, workbookPassagesCoverCell };
@@ -34,6 +43,8 @@ export { stripCiteMarkers, workbookPassagesCoverCell };
 export interface PassageWindowSpan {
   readonly start: number;
   readonly end: number;
+  /** Given for another figure than its cell's (#4232): trimming a page passes over it. */
+  readonly correcting?: boolean;
   format(start: number, end: number): AgentPassage;
 }
 
@@ -47,6 +58,7 @@ export interface WorkbookSentencePassages extends SentencePassages {
 
 export interface WorkbookPassageCandidate extends DiversePassageCandidate {
   readonly passageId: string;
+  readonly contentHash?: string;
 }
 
 export interface FormattedPassageWithSpan {
@@ -55,7 +67,7 @@ export interface FormattedPassageWithSpan {
 }
 
 /** What the agent may read now, and how a Passage of it is shown. */
-interface ReadScope<P extends WorkbookPassageCandidate> {
+export interface ReadScope<P extends WorkbookPassageCandidate> {
   readonly inScope: ReadonlySet<string>;
   formatWindow(
     passage: P,
@@ -87,6 +99,12 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
     readonly end: number;
     readonly location?: string | null;
   };
+  /** Where `quote` of the Passage is, as `windowFor` gives it. */
+  locationOf(passage: P, quote: string): string | null | undefined;
+  /** Every Passage of a Document as it is now, in reading order. */
+  passagesOf(documentId: string): readonly P[];
+  /** What a run's earlier pages read. */
+  readonly statements: PassageStatements<P>;
   refreshScope(): ReadScope<P>;
 }
 
@@ -130,59 +148,6 @@ export function takeTurns<P extends WorkbookPassageCandidate>(
     }
   }
   return [...best.values()];
-}
-
-const TURN_YIELD_MS = 15;
-
-/**
- * Yields to the macrotask queue once synchronous work in the current turn passes `TURN_YIELD_MS`.
- * Uses `Date.now()` so fake-timer unit tests (where `Date.now()` stays frozen) never stall.
- */
-export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
-  if (Date.now() - turnStarted < TURN_YIELD_MS) return turnStarted;
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  return Date.now();
-}
-
-const sameMembers = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
-  a.size === b.size && [...a].every((each) => b.has(each));
-
-/**
- * Each sentence's Passages, made with pauses for the rest of the app: a recording and the User's
- * typing go on meanwhile (#5048). What the agent may read is read again after each pause, and all
- * of it is made anew where that changed.
- */
-async function assembled<P extends WorkbookPassageCandidate>(
-  sentences: readonly AgentCheckSentence[],
-  deps: ResolveWorkbookPassagesDeps<P>,
-  started: number,
-  make: (
-    sentence: AgentCheckSentence,
-    at: number,
-    state: ReadScope<P>,
-    cited: ReturnType<ReadScope<P>["resolveCited"]>[number] | undefined,
-  ) => WorkbookSentencePassages,
-): Promise<WorkbookSentencePassages[]> {
-  let turnStarted = await yieldTurnIfLong(started);
-  let state = deps.refreshScope();
-  let ofCitations = state.resolveCited(sentences);
-  let resolved: WorkbookSentencePassages[] = [];
-  for (let at = 0; at < sentences.length; at += 1) {
-    const turn = await yieldTurnIfLong(turnStarted);
-    if (turn !== turnStarted) {
-      turnStarted = turn;
-      const now = deps.refreshScope();
-      if (!sameMembers(now.inScope, state.inScope)) {
-        ofCitations = now.resolveCited(sentences);
-        resolved = [];
-        at = 0;
-      }
-      state = now;
-    }
-    const sentence = sentences[at];
-    if (sentence) resolved.push(make(sentence, at, state, ofCitations[at]));
-  }
-  return resolved;
 }
 
 export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidate>(
@@ -269,7 +234,21 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     foundByForm.push(await searched(query, FIGURE_SEARCH_PARAMETERS));
   }
 
+  const { statements } = deps;
+  statements.trim();
+  const finders = sentences.map((sentence) =>
+    sentence.cell
+      ? otherFigureFinder(sentence, deps.frameById.get(sentence.frame ?? Number.NaN))
+      : null,
+  );
+  const named = await rowPassages(finders, found.map(byRank), deps, async () => {
+    turnStarted = await yieldTurnIfLong(turnStarted);
+  });
+
   return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
+    const formatUnderHeading = underHeading(state.formatWindow, deps);
+    const widened = (passage: P) => (start: number, end: number) =>
+      formatUnderHeading(passage, { start: fromHeading(statements.of(passage), start), end });
     const terms = keywordTerms(queries[at] ?? "");
     const windowOf = memoizedWindowOf(deps.windowFor, terms);
     const inScopeCandidates = (found[at] ?? []).filter((each) =>
@@ -289,7 +268,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
         span: {
           start: win.start,
           end: win.end,
-          format: (start, end) => format(passage, { start, end }),
+          format: widened(passage),
         },
       };
     };
@@ -317,6 +296,21 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
       }
     }
     const selected = selectPassagesForWorkbookCell(sentence, formatted);
+    const correcting = otherFigurePassages(
+      finders[at] ?? null,
+      [...byRank(inScopeCandidates), ...(named[at] ?? [])].filter((each) =>
+        state.inScope.has(each.documentId),
+      ),
+      selected,
+      statements,
+      deps.locationOf,
+    );
+    for (const { passage, shown, location } of correcting) {
+      selected.push({
+        passage: formatUnderHeading(passage, shown, location),
+        span: { ...shown, correcting: true, format: widened(passage) },
+      });
+    }
     const spans = new Map<AgentPassage, PassageWindowSpan>();
     const required = new Set<AgentPassage>();
     for (const item of selected) {

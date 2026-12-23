@@ -123,6 +123,16 @@ export type OwnAiNoteCheckStart = (
   allDocuments?: boolean,
 ) => Promise<OwnAiCheckStart>;
 
+/** What a press asks for beyond what waits for a result. */
+export type AskedOfCheck = Required<Pick<CheckItemInput, "again" | "added" | "allDocuments">>;
+
+/** A check of a whole target that is starting or goes on. */
+export interface CheckGoingOn {
+  asked: AskedOfCheck;
+  ended: Promise<unknown>;
+  isStopping?(): boolean;
+}
+
 /** How far a run in progress is, over all it was given. */
 export interface RunProgress {
   done: number;
@@ -144,6 +154,8 @@ export interface ConversationChecks {
   ): Promise<OwnAiCheckStart | null>;
   stopWhole(mindId: string): void;
   runningWhole(): readonly { mindId: string; progress?: RunProgress }[];
+  /** The Note's check that starts, waits its turn or runs there. */
+  wholeInProgress(mindId: string): CheckGoingOn | undefined;
   /** The installed programs that can check the Note this way. */
   checkers(mindId: string): Promise<AgentPairing[]>;
   conversationOnly(targetId: string, pairingId?: string): Promise<ConversationOnly | null>;

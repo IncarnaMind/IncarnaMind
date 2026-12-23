@@ -3,6 +3,7 @@ import type { messages as english } from "../../en/claim/state";
 export const messages = {
   "claim.state.checking": "正在核对…",
   "claim.state.contradicted": "需要留意：与文档矛盾",
+  "claim.state.doesntAddUp": "需要留意：合计对不上",
   "claim.state.likely.contradicted": "可能与文档矛盾",
   "claim.state.likely.supported": "可能有依据",
   "claim.state.needs-recheck": "需要留意：需重新核对",

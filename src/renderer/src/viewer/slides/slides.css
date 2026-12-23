@@ -277,7 +277,7 @@
   cursor: text;
   caret-color: currentColor;
 }
-/* The lines over a deck edited by hand: a file that can't be written, text past its box, the tip. */
+/* The lines over a deck edited by hand: a file that can't be written, text past its box, an old figure, the tip. */
 .viewer-deck-lines {
   @apply flex flex-col gap-1 px-6 empty:hidden;
 }

@@ -2,7 +2,7 @@
  * Plain data types for AI-proposed changes to a PowerPoint deck (#149 part 2): no Node imports so
  * the renderer, bridge, and other hosts share them cleanly.
  */
-import type { DeckSaved } from "../api";
+import type { DeckSaved, LeftFigures } from "../api";
 import type { Autofit } from "../documents/formats/pptxDrawing";
 import type { ShapeBox, TextFit } from "../exports/pptxPatch/shapeEdit";
 
@@ -135,6 +135,8 @@ export interface DeckProposalAccepted {
   changedSlides: number;
   unchangedSlides: number;
   undoId: string;
+  /** Corrected figures the deck still says where a slide can't be corrected; absent for none. */
+  leftFigures?: LeftFigures;
 }
 
 export interface DeckProposalUndone {

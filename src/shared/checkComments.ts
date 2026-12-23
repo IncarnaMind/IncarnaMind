@@ -27,6 +27,7 @@ const RESULTS: readonly MessageKey[] = [
   ...(Object.keys(commentWords) as (keyof typeof commentWords)[]).filter(
     (key) => !NOT_A_RESULT.has(key),
   ),
+  "figures.foot.comment",
   "unreadPlaces.word",
   "unreadPlaces.word.pictures",
   "unreadPlaces.word.pictures.one",

@@ -195,6 +195,24 @@ export function formatSearchPassage(
   );
 }
 
+/** The label of where `quote` is in a Passage; undefined where it can't be placed. */
+export function quoteLocation(
+  deps: PassageWindowFormatterDeps,
+  passage: WindowedPassage,
+  quote: string,
+): string | null | undefined {
+  const citation = deps.citeSentence(passage, quote);
+  return isLocatedCitation(citation)
+    ? deps.label(
+        citation.location,
+        citation.pageFrom,
+        citation.pageTo,
+        passage.documentId,
+        citation.quote,
+      )
+    : undefined;
+}
+
 /** Window and Citation label for a Passage's best-matching sentence in a Check task. */
 export function searchPassageWindow(
   deps: PassageWindowFormatterDeps,
@@ -242,6 +260,7 @@ export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
       best?: Citation | null,
     ): AgentPassage =>
       formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
+    locationOf: (passage: WindowedPassage, quote: string) => quoteLocation(deps, passage, quote),
     windowFor: (passage: WindowedPassage, terms: readonly string[]) =>
       searchPassageWindow(deps, passage, terms),
     batchWindowFor: () =>

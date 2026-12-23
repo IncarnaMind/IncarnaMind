@@ -169,6 +169,7 @@ export function unnamedSourcesPart(
 
 /** In the order a reader comes to them. */
 const LEFT_IN = [
+  "notes",
   "header",
   "footer",
   "textBox",
@@ -190,6 +191,7 @@ export function leftFiguresLine(
   { figures, places }: LeftFigures,
   t: Translate,
   language: Language,
+  app: "Word" | "PowerPoint" = "Word",
 ): string {
   const named = LEFT_IN.filter((each) => places.includes(each)).map((each) =>
     t(`export.leftFigures.${each}`),
@@ -199,10 +201,11 @@ export function leftFiguresLine(
     language,
   );
   if (figures.length > NAMED)
-    return t("export.leftFigures.count", { count: figures.length, places: where });
+    return t("export.leftFigures.count", { count: figures.length, places: where, app });
   return t(figures.length === 1 ? "export.leftFigures.one" : "export.leftFigures.other", {
     figures: listOf(figures, language),
     places: where,
+    app,
   });
 }
 

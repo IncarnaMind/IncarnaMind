@@ -282,6 +282,7 @@ export const ASK_VERDICTS = [
   "overstated",
   "partly-supported",
   "units-may-differ",
+  "doesnt-add-up",
   "record-cite",
 ] as const;
 

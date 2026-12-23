@@ -146,8 +146,13 @@ export async function fileCorrections(
         const sentence = sentenceOf(item);
         return entryOf(item.blockId, [
           t("corrections.now", { sentence }),
-          ...(item.change ? [changeText(sentence, item.change, t)] : wrongLines(item, t)),
-          ...sourceLines(item, t),
+          ...(item.gap ? [oneLine(item.gap)] : []),
+          ...(item.verdictWord === "doesnt-add-up"
+            ? []
+            : [
+                ...(item.change ? [changeText(sentence, item.change, t)] : wrongLines(item, t)),
+                ...sourceLines(item, t),
+              ]),
         ]);
       }),
       ...formulaResults({ cellNames, verification }, t, language).map((result) =>

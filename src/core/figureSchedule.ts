@@ -85,6 +85,7 @@ import {
   repeatedIds,
   rowOwnerOf,
 } from "./figureScheduleLookups";
+import { withConfirmedGaps } from "./figureScheduleTotals";
 import type { Language } from "./language";
 import { plainText } from "./mindText";
 import { layout as partsOf } from "./proposals/write";
@@ -1035,7 +1036,12 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
   const rows = occurrences.map((occurrence, index): FigureScheduleRow => {
     const state = states[index];
     const existing = state?.finding ?? emptyFinding(occurrence);
-    const footing = live.get(occurrence.id)?.footing ?? [];
+    // A gap the arithmetic leaves open is one once the User's own AI said so (#2994).
+    const footing = withConfirmedGaps(
+      live.get(occurrence.id)?.footing ?? [],
+      occurrence.reading,
+      state?.owner?.check.sums,
+    );
     const finding = {
       ...existing,
       footing,

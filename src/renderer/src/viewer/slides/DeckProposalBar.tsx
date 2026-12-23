@@ -5,7 +5,6 @@
  * and confirms in one press with Undo and one-step Put back.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { create } from "zustand";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -21,29 +20,10 @@ import { pageUndoPlace, UndoRefused, useUndo } from "../../undo";
 import { useVersionContentHash } from "../useDocumentFile";
 import type { DeckShapeTarget } from "./DeckAskBox";
 import { type DeckReceipt, formatDeckPlace, formatDeckReceipt } from "./deckProposalFormat";
+import { setDeckReceipt, useDeckReceipts } from "./deckReceipts";
+import { tookCorrection } from "./leftInDeck";
 
 export { type DeckReceipt, formatDeckPlace, formatDeckReceipt };
-
-/** Keeps the unchanged-slides receipt while the deck's tab stays open (#149 part 2). */
-const useDeckReceipts = create<{ byDocument: Readonly<Record<string, DeckReceipt>> }>(() => ({
-  byDocument: {},
-}));
-
-export function setDeckReceipt(documentId: string, receipt: DeckReceipt | null): void {
-  useDeckReceipts.setState((state) => {
-    if (receipt === null) {
-      if (!(documentId in state.byDocument)) return state;
-      const next = { ...state.byDocument };
-      delete next[documentId];
-      return { byDocument: next };
-    }
-    return { byDocument: { ...state.byDocument, [documentId]: receipt } };
-  });
-}
-
-export function clearDeckReceipt(documentId: string): void {
-  setDeckReceipt(documentId, null);
-}
 
 function isDocumentOpenInLayout(documentId: string): boolean {
   const { layout } = useAppStore.getState();
@@ -180,6 +160,7 @@ export function useDeckProposals({
       setError(null);
       try {
         const accepted = await core.acceptDeckProposal(proposal.id, { fit });
+        tookCorrection(accepted);
         onAccepted(accepted);
         const nextReceipt: DeckReceipt = {
           undoId: accepted.undoId,

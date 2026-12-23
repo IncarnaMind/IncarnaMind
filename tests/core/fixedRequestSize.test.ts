@@ -117,10 +117,10 @@ describe("fixed request size in a Note's conversation (#4213, #4043)", () => {
   // protects=every program's fixed Note-conversation payload (instructions + MCP server instructions + Tool JSON) stays at or below its pinned byte and token ceiling so it can only shrink on purpose; fails_when=new instructions, Tool descriptions, or schema bloat grow the fixed request
   it("pins fixed bytes and estimated tokens per program", async () => {
     const ceilings: Record<MeasuredProgram, { maxBytes: number; maxTokens: number }> = {
-      "claude-code": { maxBytes: 14_608, maxTokens: 3_652 },
-      codex: { maxBytes: 15_137, maxTokens: 3_784 },
-      opencode: { maxBytes: 14_608, maxTokens: 3_652 },
-      antigravity: { maxBytes: 14_262, maxTokens: 3_566 },
+      "claude-code": { maxBytes: 14_662, maxTokens: 3_666 },
+      codex: { maxBytes: 15_191, maxTokens: 3_798 },
+      opencode: { maxBytes: 14_662, maxTokens: 3_666 },
+      antigravity: { maxBytes: 14_316, maxTokens: 3_580 },
     };
 
     for (const program of PROGRAMS) {
@@ -154,7 +154,7 @@ describe("fixed request size in a Note's conversation (#4213, #4043)", () => {
 
     expect(tools).toHaveLength(15);
     expect(instructionsMdBytes).toBeLessThanOrEqual(275);
-    expect(toolFilesBytes).toBeLessThanOrEqual(13_063);
-    expect(instructionsMdBytes + toolFilesBytes).toBeLessThanOrEqual(13_338);
+    expect(toolFilesBytes).toBeLessThanOrEqual(13_119);
+    expect(instructionsMdBytes + toolFilesBytes).toBeLessThanOrEqual(13_394);
   });
 });

@@ -15,7 +15,7 @@ import type {
 } from "../../answers/checks/judgedOutside";
 import type { MindCheckUsage, OutsideCheck } from "../../answers/checks/mindCheck";
 import type { OnlyCheckApi } from "../../answers/checks/onlyScope";
-import type { ReferenceQuestionsApi } from "../../answers/checks/referenceQuestions";
+import type { DirectRefs, ReferenceQuestionsApi } from "../../answers/checks/referenceQuestions";
 import type { AnswerDocuments } from "../../answers/citations";
 import type { Citing } from "../../answers/citing";
 import type {
@@ -62,10 +62,12 @@ import type { AgentReach, AgentWorkings, WorkOutDeps } from "../workings";
 import type { AgentCheckRecord, CheckRuns } from "./checkTypes";
 import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
+import type { UnkeptDeps } from "./unkeptDeps";
 
 export interface AgentAccessDeps
   extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
     OwnChangesAccess,
+    UnkeptDeps,
     revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
@@ -270,6 +272,7 @@ export interface AgentAccessDeps
     peek?: boolean,
     runKey?: string,
     apart?: string,
+    direct?: DirectRefs,
   ): Judged<CheckTask>;
   /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
   checkSheets?(
@@ -304,12 +307,6 @@ export interface AgentAccessDeps
     reportedModel?: string | null,
     allDocuments?: boolean,
   ): Judged<LandedCheck>;
-  /** The Documents a check of `targetId` never takes a sentence's evidence from, by why (#5070). */
-  leftOutOfCheck?(targetId: string): import("./checkedItem").LeftOut;
-  /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
-  finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
-  /** Clears per-run refusal history when a new check starts on the same connection (#3961). */
-  clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare, redoIds?: ReadonlySet<string>): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */

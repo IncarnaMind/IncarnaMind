@@ -265,6 +265,15 @@ export type ClaimJudgment =
       readBeyondEvidence?: readonly string[];
     };
 
+/** A total in a table, as written, and what the rows above it add to, written alike (#2994). */
+export interface CheckedSum {
+  column: string;
+  says: string;
+  adds: string;
+  /** They differ, and the User's own AI said those rows are all of the total's parts. */
+  differs?: true;
+}
+
 /**
  * A sentence's check, as its `CLAIM_CHECK_MARK` stores it in the Mind: the
  * result and what it was made from, so it is known to need a re-check once
@@ -323,6 +332,8 @@ export interface ClaimCheckBasis {
    * and beside the quotes a verdict stands on when those back it alone.
    */
   scanQuotes?: CitationAttributes[];
+  /** What the rows above its totals add to, as the check found them (#2994). */
+  sums?: CheckedSum[];
   /** "supported" and "contradicted": what the Document says, in one plain sentence. */
   says: string | null;
   /** "unsupported": why. */

@@ -19,6 +19,8 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
 import { mindCheckOf } from "../../src/shared/mindCheck";
+import { connectForAskCheck, readAskedCheckLanded, runAskFileCheck } from "./askFileCheck";
+import { readCheckTraceMetrics } from "./checkMarkMetrics";
 import {
   delay,
   readLatestCheckTracePrompt,
@@ -28,7 +30,7 @@ import {
   waitWithTimeout,
 } from "./checkOne";
 import type { LiveProgramId, PromptLang } from "./fixtures";
-import type { LiveCoreHost } from "./hostTypes";
+import type { LiveConversationMode, LiveCoreHost } from "./hostTypes";
 
 const mindSchema = getSchema(noteExtensions());
 
@@ -211,6 +213,8 @@ export interface ReferenceFileRun {
   file: ReferenceFile;
   wallSec: number;
   aiRequests: number;
+  /** IncarnaMind Tools called: a program that checks in its own app shows its prompts, not its model requests. */
+  toolCalls: number;
   tokensIn: number | null;
   tokensOut: number | null;
   sentencesMarked: number;
@@ -317,17 +321,27 @@ function readCheck(state: Uint8Array, entries: readonly string[], sentences: rea
   }
 }
 
+function askFileCheckPrompt(targetId: string, fileName: string, lang: PromptLang): string {
+  if (lang === "zh") {
+    return `请对照我的文档，逐句核对我在 IncarnaMind 中的文件「${fileName}」（mindId: ${targetId}）：先用 check_mind_yourself（传入 mindId: "${targetId}"），再用 report_check（传入 mindId: "${targetId}"）交回你的结果，直到没有剩余句子。最后用一句话告诉我哪些句子需要留意。`;
+  }
+  return `Check my file "${fileName}" in IncarnaMind (mindId: ${targetId}) against my Documents: call check_mind_yourself with mindId "${targetId}", then hand your results back with report_check (mindId: "${targetId}") until no sentences remain. Then tell me in one short line which sentences need a look.`;
+}
+
 export async function runCheckReferencesRepeat(options: {
   repeat: number;
   host: LiveCoreHost;
   programId: LiveProgramId;
+  sealedCheck: boolean;
   docsDir: string;
   runDataDir: string;
   wireOut: string;
   langs: readonly PromptLang[];
+  mode?: LiveConversationMode;
+  model?: string;
   timeoutMs: number;
 }): Promise<ReferenceFileRun[]> {
-  const { host, repeat, wireOut, runDataDir, timeoutMs } = options;
+  const { host, repeat, wireOut, runDataDir, timeoutMs, sealedCheck } = options;
   await host.setAgentsEnabled(true);
   await host.setOwnAiProgram(options.programId as AgentClientId, true);
   const runs: ReferenceFileRun[] = [];
@@ -343,6 +357,14 @@ export async function runCheckReferencesRepeat(options: {
       paths.push(path);
     }
     const folderId = await host.createFolder(`${pack.folder} ${repeat}`);
+    const nonSealedPairingId = sealedCheck
+      ? null
+      : await connectForAskCheck(
+          host,
+          options.programId,
+          [folderId],
+          `${options.programId}-${lang}`,
+        );
     const ids = await host.addDocuments(paths);
     for (const id of ids) await host.assignDocumentGroup(id, folderId);
     added += ids.length;
@@ -365,9 +387,27 @@ export async function runCheckReferencesRepeat(options: {
         if (!documentId) throw new Error(`${file} (${lang}) wasn't added.`);
         const start = await host.checkItem({ item: { kind: "file", documentId } });
         if (start.kind === "ask") {
-          errors.push(
-            `${options.programId} checks a file in its own app, where its entries are checked as sentences as before; this shape measures only a Check the app runs itself`,
-          );
+          const asked = await runAskFileCheck({
+            host,
+            programId: options.programId,
+            targetId: start.targetId,
+            folderId,
+            scratchTitle: lang === "zh" ? `参考文献核对-${file}` : `Reference Check ${file}`,
+            prompt: askFileCheckPrompt(start.targetId, `${lang}-r${repeat}-${file}.md`, lang),
+            pairingId: nonSealedPairingId,
+            ...(options.mode && { mode: options.mode }),
+            ...(options.model && { model: options.model }),
+            timeoutMs,
+          });
+          errors.push(...asked.errors);
+          if (asked.status === "time-limit") {
+            errors.push(`The Check timed out: ${asked.detail}`);
+          } else if (asked.status !== "ended") {
+            if (asked.errors.length === 0)
+              errors.push(`The Check ended ${asked.status}: ${asked.detail}`);
+          } else if (!(await readAskedCheckLanded(runDataDir, start.targetId, since))) {
+            errors.push("The program ended its turn before the Check was done.");
+          }
         } else if (start.kind !== "own-ai" || start.start.kind !== "started") {
           errors.push(`The Check didn't start on the own AI: ${JSON.stringify(start)}`);
         } else {
@@ -388,6 +428,7 @@ export async function runCheckReferencesRepeat(options: {
       await delay(100);
       const stats = sumTokensFromWire((await readWireLines(wireOut)).slice(wireStart));
       const trace = await readLatestCheckTracePrompt(runDataDir, since);
+      const { requestsByTool } = await readCheckTraceMetrics(runDataDir, since);
       const state = documentId ? await host.readFileCheckState(documentId) : null;
       const list = listOf(pack, file);
       const sentences = list.filter((line) => sentencesOf(pack, file).includes(line));
@@ -397,6 +438,7 @@ export async function runCheckReferencesRepeat(options: {
         file,
         wallSec,
         aiRequests: trace.modelRequests > 0 ? trace.modelRequests : stats.aiRequests,
+        toolCalls: Object.values(requestsByTool).reduce((sum, calls) => sum + calls, 0),
         tokensIn: stats.tokensIn,
         tokensOut: stats.tokensOut,
         ...(state
@@ -443,20 +485,20 @@ export function renderCheckReferencesMarkdown(report: CheckReferencesReport): st
     "",
     "## Medians",
     "",
-    "| Lang | File | Seconds | AI requests | Sentences marked | Entries judged | Entries left out | Sentences left out | Sentences sent | Entries sent |",
-    "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    "| Lang | File | Seconds | AI requests | Tool calls | Sentences marked | Entries judged | Entries left out | Sentences left out | Sentences sent | Entries sent |",
+    "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ...cells.map(
       ({ lang, file, runs }) =>
-        `| ${lang} | ${file} | ${median(runs.map((run) => run.wallSec)).toFixed(1)} | ${median(runs.map((run) => run.aiRequests))} | ${median(runs.map((run) => run.sentencesMarked))} | ${median(runs.map((run) => run.entriesJudged))} | ${median(runs.map((run) => run.entriesLeftOut))} | ${median(runs.map((run) => run.sentencesLeftOut))} | ${median(runs.map((run) => run.sentencesSent))} | ${median(runs.map((run) => run.entriesSent))} |`,
+        `| ${lang} | ${file} | ${median(runs.map((run) => run.wallSec)).toFixed(1)} | ${median(runs.map((run) => run.aiRequests))} | ${median(runs.map((run) => run.toolCalls))} | ${median(runs.map((run) => run.sentencesMarked))} | ${median(runs.map((run) => run.entriesJudged))} | ${median(runs.map((run) => run.entriesLeftOut))} | ${median(runs.map((run) => run.sentencesLeftOut))} | ${median(runs.map((run) => run.sentencesSent))} | ${median(runs.map((run) => run.entriesSent))} |`,
     ),
     "",
     "## Runs",
     "",
-    "| Repeat | Lang | File | Seconds | AI requests | Tokens in | Tokens out | Marked | Judged | Left out | Sentences left out | Sentences sent | Entries sent | Errors |",
-    "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+    "| Repeat | Lang | File | Seconds | AI requests | Tool calls | Tokens in | Tokens out | Marked | Judged | Left out | Sentences left out | Sentences sent | Entries sent | Errors |",
+    "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ...report.runs.map(
       (run) =>
-        `| ${run.repeat} | ${run.lang} | ${run.file} | ${run.wallSec} | ${run.aiRequests} | ${run.tokensIn ?? "—"} | ${run.tokensOut ?? "—"} | ${run.sentencesMarked} | ${run.entriesJudged} | ${run.entriesLeftOut} | ${run.sentencesLeftOut} | ${run.sentencesSent} | ${run.entriesSent} | ${run.errors.join("; ") || "—"} |`,
+        `| ${run.repeat} | ${run.lang} | ${run.file} | ${run.wallSec} | ${run.aiRequests} | ${run.toolCalls} | ${run.tokensIn ?? "—"} | ${run.tokensOut ?? "—"} | ${run.sentencesMarked} | ${run.entriesJudged} | ${run.entriesLeftOut} | ${run.sentencesLeftOut} | ${run.sentencesSent} | ${run.entriesSent} | ${run.errors.join("; ") || "—"} |`,
     ),
     "",
   ].join("\n");
