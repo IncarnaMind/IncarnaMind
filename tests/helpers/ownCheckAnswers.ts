@@ -14,7 +14,7 @@ export type Judge = (agent: Agent, given: Given) => Promise<Record<string, unkno
 export async function checkOnOwnAi(
   sentence: string | JSONContent,
   judge: Judge,
-  files: Record<string, string>,
+  files: Record<string, string | Uint8Array>,
   /** How many pages each run answers before it stops. */
   pagesARun = 10,
 ) {

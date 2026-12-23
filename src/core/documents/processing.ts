@@ -283,7 +283,7 @@ export { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
  * since version 12 a quarter-turned page is normalized first (#1819), and
  * since version 29 a page larger than A4 with its own text keeps that text
  * (#3289): the pages still read from pictures are kept as they were read, and
- * since version 41 the lines under a red stamp are read, on pictures too, and a
+ * since version 41 the lines under a red or blue stamp are read, on pictures too, and a
  * page whose fonts don't say what they draw is read from its picture (#5038).
  * Such a PDF processed by an older version is processed again at startup;
  * its pages of text come out as they were. When how pages are read changes

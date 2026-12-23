@@ -74,6 +74,7 @@ import { cellName } from "../../workbooks/parse";
 import { WorkbookEngine } from "../../workbooks/recalculate";
 import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
+import { withItemsOnOneLine } from "../wrappedItems";
 import type { AskedAgain } from "./askedAgain";
 import { carryChecks } from "./carryChecks";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
@@ -926,7 +927,7 @@ export function createVerify(options: VerifyOptions) {
       const doc = blocks.doc;
       if (!doc) return;
       const nodes = markdown
-        ? markdownToBlocks(pages.map((each) => each.text).join("\n\n"))
+        ? markdownToBlocks(withItemsOnOneLine(pages.map((each) => each.text).join("\n\n")))
         : found.map(({ node }) => node);
       const elements = nodes.map((node) => createElement(node));
       const pageByBlock: Record<string, number> = {};

@@ -5,10 +5,10 @@ import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
 import type { Anchor, TextUnit } from "../../../shared/units";
 import type { PagePicture } from "../../adapters";
 import type { ExtractedText, PageReading } from "../extract";
+import { throughColouredInk } from "./colouredInk";
 import { scannedUnit } from "./layout";
 import { picturesWordsWin } from "./lostText";
 import { type CanvasFactory, pagePicture } from "./pages";
-import { throughRedInk } from "./redInk";
 import { anchorsBack, readWithQuarterTurn, turnPicture } from "./rotation";
 
 /** No scanned page can be read now: the text recognition model can't be downloaded or started. */
@@ -84,19 +84,20 @@ export async function readScannedPages(
     if (!unit && !unavailable) {
       const page = await document.getPage(number);
       try {
-        const { picture, redInk } = await pagePicture(page, factory);
+        const { picture, colouredInk } = await pagePicture(page, factory);
         const read = async (readingPicture: PagePicture) => {
           // The core answers no read for a job it has told to stop, so a read asked for now would wait for ever.
           reading.signal.throwIfAborted();
           return reading.read(number, readingPicture);
         };
         const oriented = await readWithQuarterTurn(picture, page.rotate, read);
-        const turnedInk = redInk && {
-          without: turnPicture(redInk.without, oriented.turn),
-          ink: turnPicture(redInk.ink, oriented.turn),
-          hidesLines: redInk.hidesLines,
+        const turnedInk = colouredInk && {
+          without: turnPicture(colouredInk.without, oriented.turn),
+          ink: turnPicture(colouredInk.ink, oriented.turn),
+          print: turnPicture(colouredInk.print, oriented.turn),
+          hidesLines: colouredInk.hidesLines,
         };
-        const lines = await throughRedInk(oriented.lines, turnedInk, (without) =>
+        const lines = await throughColouredInk(oriented.lines, turnedInk, (without) =>
           read(copyOf(without)),
         );
         const scanned = scannedUnit(number, lines, oriented.picture, reading.reader, oriented.turn);
