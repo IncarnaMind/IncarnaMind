@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, test } from "@playwright/test";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { installAgent } from "../tests/helpers/agentInstalls";
-import { createDataFolder, launchApp, removeDataFolder } from "./app";
+import { acceptPlainTextKeys, createDataFolder, launchApp, removeDataFolder } from "./app";
 import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
@@ -48,6 +48,7 @@ test("A question goes to Claude Code with the computer's proxy", async () => {
   });
   app = launched.app;
   const { window } = launched;
+  await acceptPlainTextKeys(window);
   await window.getByTestId("setup-skip").click();
   await window.getByTestId("setup-connect").click();
   const input = window.getByTestId("note-ask-input");
