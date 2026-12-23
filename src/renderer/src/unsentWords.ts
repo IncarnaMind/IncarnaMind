@@ -65,12 +65,15 @@ export function installUnsentWords(): void {
     if (home.askWords !== "") useHomeView.setState(home);
   }
 
+  // Words another window typed are never written back: a late echo would undo what it typed since.
+  let taking = false;
   useNoteColumns.subscribe(({ draftByMind: now }, { draftByMind: before }) => {
-    if (now === before) return;
+    if (taking || now === before) return;
     for (const id of new Set([...Object.keys(before), ...Object.keys(now)]))
       if (now[id] !== before[id]) stored.write(NOTE + id, now[id] ?? null);
   });
   useHomeView.subscribe((now, before) => {
+    if (taking) return;
     if (now.askWords === before.askWords && now.askScope === before.askScope) return;
     if (now.askWords !== "") stored.write(HOME, { words: now.askWords, scope: now.askScope });
     else if (before.askWords !== "") stored.write(HOME, null);
@@ -78,9 +81,14 @@ export function installUnsentWords(): void {
   // A box shown in two windows holds one text: what one sends, the other doesn't offer again.
   addEventListener("storage", ({ key, storageArea }) => {
     if (storageArea !== localStorage) return;
-    if (key === HOME) useHomeView.setState(ofHome());
-    else if (key?.startsWith(NOTE))
-      setNoteDraft(key.slice(NOTE.length), wordsOf(key.slice(NOTE.length)));
+    taking = true;
+    try {
+      if (key === HOME) useHomeView.setState(ofHome());
+      else if (key?.startsWith(NOTE))
+        setNoteDraft(key.slice(NOTE.length), wordsOf(key.slice(NOTE.length)));
+    } finally {
+      taking = false;
+    }
   });
 
   dropUnsentOfGoneNotes().catch(logCaught);
