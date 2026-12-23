@@ -5,7 +5,6 @@
  * IncarnaMind's model starts with the Note's questions before a paid run, a run on the User's own
  * AI says how it goes on the button, and with neither the connected AI is asked.
  */
-import { create } from "zustand";
 import type {
   CanvasPageText,
   CheckItem,
@@ -26,65 +25,19 @@ import {
   readWaitingCheckDoc,
 } from "./fileCheckStore";
 import { translateNow } from "./i18n";
+import { currentHashOf, itemKey, recordOutcome, setOutcome, setRunning } from "./itemOutcomes";
 import { startCheckAsking } from "./mindCheck";
-import { type OwnAiRefusal, ownAiRefusalOf } from "./ownAiRefusals";
+import { ownAiRefusalOf } from "./ownAiRefusals";
 import { heardReplyStart } from "./replyCheck";
 import { useAppStore } from "./store";
 
+export {
+  dismissItemOutcome,
+  type FileCheckOutcome,
+  itemKey,
+  useItemChecks,
+} from "./itemOutcomes";
 export type { CheckItem };
-
-/** A file's check that ended with something to say: why it gave nothing, or what it checked. */
-export type FileCheckOutcome = Exclude<FileCheckResult, { kind: "cancelled" }> | OwnAiRefusal;
-
-/** How the window names an item's check while its target may not exist yet. */
-export const itemKey = (item: CheckItem): string => {
-  if (item.kind === "note") return item.mindId;
-  if (item.kind === "reply") return `reply:${item.turnId}`;
-  if (item.kind === "canvas") return `canvas:${item.canvasId}:${item.version}`;
-  return item.contentHash ? `doc:${item.documentId}:${item.contentHash}` : `doc:${item.documentId}`;
-};
-
-export const useItemChecks = create<{
-  /** The files being checked by IncarnaMind's own model now, by `itemKey`. */
-  running: Readonly<Record<string, true>>;
-  /** How a file's last check ended, when it says something, by `itemKey`. */
-  outcomes: Readonly<Record<string, FileCheckOutcome>>;
-  /** The file's contentHash when its outcome was recorded, by `itemKey`. */
-  outcomeHashes: Readonly<Record<string, string>>;
-}>(() => ({ running: {}, outcomes: {}, outcomeHashes: {} }));
-
-const setRunning = (key: string, on: boolean) =>
-  useItemChecks.setState((state) => {
-    const running = { ...state.running };
-    if (on) running[key] = true;
-    else delete running[key];
-    return { running };
-  });
-
-const currentHashOf = (item: CheckItem): string | undefined => {
-  if (item.kind !== "file") return undefined;
-  if (item.contentHash) return item.contentHash;
-  const { documents } = useAppStore.getState();
-  return documents.find((doc) => doc.id === item.documentId)?.contentHash;
-};
-
-const setOutcome = (key: string, outcome: FileCheckOutcome | null, hash?: string) =>
-  useItemChecks.setState((state) => {
-    const outcomes = { ...state.outcomes };
-    const outcomeHashes = { ...state.outcomeHashes };
-    if (outcome) {
-      outcomes[key] = outcome;
-      if (hash) outcomeHashes[key] = hash;
-      else delete outcomeHashes[key];
-    } else {
-      delete outcomes[key];
-      delete outcomeHashes[key];
-    }
-    return { outcomes, outcomeHashes };
-  });
-
-/** Forgets how an item's last check ended, once its problem is dealt with. */
-export const dismissItemOutcome = (item: CheckItem) => setOutcome(itemKey(item), null);
 
 /** The words for a file whose check couldn't be made. */
 export function refusalWords(made: Exclude<FileCheckMade, { ok: true }>): string {
@@ -162,7 +115,7 @@ async function follow(
   item: CheckItem,
   start: CheckItemStart,
   retry?: (allDocuments?: boolean) => void,
-  startHash?: string | null,
+  startHash?: string,
 ): Promise<boolean> {
   switch (start.kind) {
     case "refused":
@@ -178,7 +131,7 @@ async function follow(
         return true;
       }
       if (start.result && start.result.kind !== "cancelled")
-        setOutcome(itemKey(item), start.result, startHash ?? currentHashOf(item));
+        recordOutcome(item, start.result, startHash);
       return true;
     case "own-ai":
       if (item.kind === "reply") return heardReplyStart(item.turnId, start.start);
@@ -186,7 +139,7 @@ async function follow(
         const refused = ownAiRefusalOf(start.start);
         if (refused) {
           forgetAsked({ kind: "check", mindId: start.targetId });
-          setOutcome(itemKey(item), refused, startHash ?? currentHashOf(item));
+          recordOutcome(item, refused, startHash);
           return true;
         }
       }
@@ -202,12 +155,12 @@ async function follow(
           await startCheckAsking(item.mindId);
           return true;
         }
-        setOutcome(
-          itemKey(item),
+        recordOutcome(
+          item,
           start.conversationOnly
             ? { kind: "not-asked", reason: "conversation-only", ...start.conversationOnly }
             : { kind: "not-asked", reason: "not-ready" },
-          startHash ?? currentHashOf(item),
+          startHash,
         );
       }
       return asked === "asked";

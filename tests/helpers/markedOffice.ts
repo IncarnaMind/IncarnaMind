@@ -41,6 +41,34 @@ export const markedWorkbook = (): Buffer => {
   });
 };
 
+/** What the check says of `fullWorkbook`: 7,652,321 has no source, and the rest, with D2, whose row the first names, are contradicted. */
+export const FULL_CELLS = {
+  contradicted: ["8765432109876", "9876543", "1235567", "The third pier", "7649321", "The tern"],
+  "not found": ["7652321"],
+} as const;
+
+/** Row 1 and column A frozen, and every marked cell full: narrow figures, a line and a wrapped one. */
+export const fullWorkbook = (): Buffer => {
+  const data = ["Kestrel", "Heron", "Dunlin", "Puffin", "Tern", "Avocet"].map((name, at) => {
+    const row = at + 2;
+    const line = at === 2 ? "The third pier closes at noon." : `The ${name} pier is open.`;
+    const remark = at === 4 ? "The tern leaves from the outer pier every day at noon." : "Daily.";
+    return `<row r="${row}">${cell(`A${row}`, at === 0 ? 8765432109876 : name)}${cell(`B${row}`, 1234567 + at * 1000)}${cell(`C${row}`, line)}${cell(`D${row}`, 7654321 - at * 1000)}${cell(`E${row}`, remark).replace("<c ", '<c s="1" ')}</row>`;
+  });
+  const widths = [12, 7.6, 27, 9.4, 22].map(
+    (width, at) => `<col min="${at + 1}" max="${at + 1}" width="${width}" customWidth="1"/>`,
+  );
+  return xlsxPackage({
+    styles: `<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf fontId="0" fillId="0" borderId="0"/><xf fontId="0" fillId="0" borderId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs>`,
+    sheets: [
+      {
+        name: "Fares",
+        xml: `<sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols>${widths.join("")}</cols><sheetData><row r="1">${cell("A1", "Ferry")}${cell("B1", 9876543)}${cell("C1", "Notes")}${cell("D1", "Tonnes")}${cell("E1", "Remark")}</row>${data.join("")}</sheetData>`,
+      },
+    ],
+  });
+};
+
 export const TWICE = "The quay is wrong in both places.";
 export const GROUPED = "The grouped crane is wrong.";
 export const NOTED = "The note on the tide is wrong.";

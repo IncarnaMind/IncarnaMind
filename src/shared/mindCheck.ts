@@ -14,6 +14,8 @@ import { comparableSentence } from "./sentences";
 /** Where a Note's settings keep its check record. */
 export const MIND_CHECK_KEY = "mindCheck";
 const KEY = MIND_CHECK_KEY;
+/** Where a workbook's settings keep what each row of words said when a check last read it (#5002). */
+export const WORKBOOK_ROWS_KEY = "workbookRows";
 
 /**
  * A sentence's key, from its words as checks compare them: the same in the

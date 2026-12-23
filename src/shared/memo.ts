@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { MIND_CHECK_READ_FIELD, MIND_CHECK_UNREAD_FIELD, MIND_SETTINGS_FIELD } from "../core/api";
 import { isCheckKey } from "./markKeys";
-import { MIND_CHECK_KEY } from "./mindCheck";
+import { MIND_CHECK_KEY, WORKBOOK_ROWS_KEY } from "./mindCheck";
 
 /**
  * A pure function's results for the last `size` inputs it was given, by `key`: a long Note's
@@ -114,7 +114,8 @@ function markedOnly(transaction: Y.Transaction): { marked: Set<Placed>; checkOnl
     if (
       struct.parent !== checkRead &&
       struct.parent !== checkUnread &&
-      (struct.parent !== settings || struct.parentSub !== MIND_CHECK_KEY)
+      (struct.parent !== settings ||
+        (struct.parentSub !== MIND_CHECK_KEY && struct.parentSub !== WORKBOOK_ROWS_KEY))
     ) {
       checkOnly = false;
     }
