@@ -8,7 +8,7 @@
 import { joinUnits, quoteInUnits } from "../../shared/locations";
 import { readableQuote } from "../../shared/readableQuote";
 import { sentenceSpansByLine } from "../../shared/sentences";
-import { foldRadicals, isCjk } from "../../shared/text";
+import { isCjk } from "../../shared/text";
 import type { PageText } from "../documents/passages";
 import type { Matching } from "./citations";
 
@@ -142,7 +142,7 @@ export function wholeSentences(
   if (!ENDS_PROSE.test(text.slice(from, to))) return quote;
   const added = text.slice(from, first.start) + text.slice(Math.max(last.end, from), to);
   if (!HAS_WORDS.test(added) || to - from > WIDEST_QUOTE) return quote;
-  const widened = foldRadicals(readableQuote(text, [{ start: from, end: to }]));
+  const widened = readableQuote(text, [{ start: from, end: to }]);
   return quoteInUnits(units, widened, { ...matching, unique: true }) ? widened : quote;
 }
 
@@ -159,9 +159,7 @@ export function sentencesOfLines(lines: readonly string[], units: readonly PageT
   for (const { from, to } of sentenceSpansByLine(wrapsAsSpaces(text, units))) {
     const lineEnd = text.indexOf("\n", from);
     const line = text.slice(text.lastIndexOf("\n", from) + 1, lineEnd < 0 ? text.length : lineEnd);
-    const shown = line.includes("\t")
-      ? line
-      : foldRadicals(readableQuote(text, [{ start: from, end: to }]));
+    const shown = line.includes("\t") ? line : readableQuote(text, [{ start: from, end: to }]);
     if (HAS_WORDS.test(shown)) sentences.add(shown.trim());
   }
   return [...sentences];
