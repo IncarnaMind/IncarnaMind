@@ -128,7 +128,7 @@ for (const language of ["en", "zh-CN"] as const) {
   // Note, their Check, a result, Settings and a recording are all in reach; fails_when=the sidebar keeps its room
   // beside the two, the card crosses into the source or over the sentence, the sidebar stays away
   // once the source closes, a control is cut off, a menu stays outside the window as it shrinks, a long
-  // question pushes the Transcript's buttons out, or the focus is lost after Stop or Write notes; no_claim=zoom on top of the smallest window.
+  // question pushes the Transcript's buttons out, or the focus is lost, or moves unnamed, after Stop or Write notes from the keyboard; no_claim=zoom on top of the smallest window.
   test(`a source beside the checked draft, then the smallest window (${language})`, async () => {
     const { app, window, check } = await checkedDraft(language);
     try {
@@ -211,6 +211,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await recorder.getByTestId("meeting-foot-stop").press("Enter");
       await expect(recorder).toHaveAttribute("data-status", "stopped");
       await expect(transcript).toBeFocused();
+      const tooltip = window.getByRole("tooltip");
+      const name = (await transcript.getAttribute("aria-label")) ?? "";
+      await expect(tooltip).toHaveText(name);
       await window.getByTestId("meeting-write-notes").press("Enter");
       await expect(window.getByTestId("meeting-write-notes")).toHaveCount(0);
       await expect(transcript).toBeFocused();
