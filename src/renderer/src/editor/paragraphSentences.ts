@@ -26,6 +26,9 @@ import { resultsOn } from "./placedResults";
 /** Whether a sentence holds a figure, read once while its words stay the same: the health is counted again after every change. */
 const holdsFiguresOnce = memoized(20_000, (words: string) => words, holdsFigures);
 
+/** Where a paragraph stands: the same words can be a line of text or a cell's (`isUnitLine`). */
+export type SentencesPlace = "text" | "tableCell" | "workbookCell";
+
 /** A paragraph's sentence a check reads, its places counted from the paragraph's own position. */
 export interface ParagraphSentence {
   from: number;
@@ -41,12 +44,15 @@ export interface ParagraphSentence {
  * Each paragraph's sentences, read once while the paragraph stays the same: the health is counted
  * again after every change, and a synced change keeps every paragraph it didn't reach (#3943).
  */
-const paragraphSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
-const workbookCellSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
+const readAt: Record<SentencesPlace, WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>> = {
+  text: new WeakMap(),
+  tableCell: new WeakMap(),
+  workbookCell: new WeakMap(),
+};
 
 function readParagraphSentences(
   paragraph: ProseMirrorNode,
-  inWorkbookCell: boolean,
+  place: SentencesPlace,
 ): readonly ParagraphSentence[] {
   const pieces: InlineTextPiece[] = [];
   const waitingProposals: WaitingProposalRange[] = [];
@@ -83,7 +89,7 @@ function readParagraphSentences(
   });
   const frame = claimSentenceFrame(pieces, {
     waitingProposals,
-    workbookCell: inWorkbookCell,
+    workbookCell: place === "workbookCell",
     footnote: paragraph.type.name === FOOTNOTE_NODE,
     results: resultsOn(paragraph, 0),
   });
@@ -93,7 +99,7 @@ function readParagraphSentences(
     // filled in, or one that only gives a table's unit (#5023), is no check's.
     if (
       isLeftBlank(span.text) ||
-      isUnitLine(span.text) ||
+      isUnitLine(span.text, place !== "text") ||
       onlyNamesItsSource(
         span.text,
         cited.map((each) => each.attributes),
@@ -119,12 +125,11 @@ function readParagraphSentences(
 
 export function sentencesOf(
   paragraph: ProseMirrorNode,
-  fallbackToWorkbookCells = false,
+  place: SentencesPlace = "text",
 ): readonly ParagraphSentence[] {
-  const cache = fallbackToWorkbookCells ? workbookCellSentences : paragraphSentences;
-  const known = cache.get(paragraph);
+  const known = readAt[place].get(paragraph);
   if (known) return known;
-  const read = readParagraphSentences(paragraph, fallbackToWorkbookCells);
-  cache.set(paragraph, read);
+  const read = readParagraphSentences(paragraph, place);
+  readAt[place].set(paragraph, read);
   return read;
 }

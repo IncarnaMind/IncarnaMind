@@ -17,7 +17,7 @@ import {
 } from "./diversePassages";
 import { fromHeading, type PassageStatements } from "./passageStatements";
 import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
-import { type PeriodSheets, periodRowFinder } from "./periodRowPassages";
+import { type PeriodSheets, periodRowFinder, type SearchIn } from "./periodRowPassages";
 import { type SentencePassages, searchTextForSentence } from "./preloadCheckPassages";
 import {
   passageHoldsRow,
@@ -135,19 +135,18 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   if (hasWorkbookCells(sentences)) return resolveWorkbookRowPassages(sentences, deps);
   let turnStarted = Date.now();
   const found: (readonly P[])[] = [];
-  const byQuery = new Map<string, readonly P[]>();
-  const searched = async (
-    query: string,
-    scope = deps.scope,
-    params = CHECK_PASSAGE_SEARCH_PARAMETERS,
-  ): Promise<readonly P[]> => {
-    const cached = byQuery.get(query);
-    if (cached !== undefined) return cached;
-    turnStarted = await yieldTurnIfLong(turnStarted);
-    const hits = await deps.search(query, scope, params);
-    byQuery.set(query, hits);
-    return hits;
+  const searchIn: SearchIn<P> = (scope, params) => {
+    const byQuery = new Map<string, readonly P[]>();
+    return async (query) => {
+      const cached = byQuery.get(query);
+      if (cached !== undefined) return cached;
+      turnStarted = await yieldTurnIfLong(turnStarted);
+      const hits = await deps.search(query, scope, params);
+      byQuery.set(query, hits);
+      return hits;
+    };
   };
+  const searched = searchIn(deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
   for (const sentence of sentences) {
     if (deps.scope.length === 0) {
       found.push([]);
@@ -158,7 +157,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     const hits = await searched(own);
     found.push(own === framed ? hits : takeTurns(hits, await searched(framed)));
   }
-  const rowsOfPeriod = await periodRowFinder(sentences, deps, searched);
+  const rowsOfPeriod = await periodRowFinder(sentences, deps, searchIn);
   return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
     const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
     const framed = keywordTerms(searchTextForSentence(sentence, deps.frameById));

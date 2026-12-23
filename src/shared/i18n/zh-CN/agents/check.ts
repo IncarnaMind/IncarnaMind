@@ -150,7 +150,9 @@ export const messages = {
   "agents.check.nothingLeft":
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",
   "agents.check.otherLanguage":
-    "这里的文档还有 {languages} 的内容，而搜索只能找到同一种语言的文字：请用 {languages} 再搜一次这句话，然后重新交回。",
+    "这里的文档还有 {languages} 的内容，而搜索只能找到同一种语言的文字：请用 query 搜索，给出这句话的意思在 {languages} 里的几种说法，不要用 phrases，它只能找到一字不差的原文。然后重新交回这一句。",
+  "agents.check.restOfSource":
+    "所给的内容只是{documents}的一部分：请先用 read_passages（cited: true）读完全文，再判断其中没有提到什么，然后重新交回这一句。",
   "agents.check.offLatestPage":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
   "agents.check.offLatestPage.one":

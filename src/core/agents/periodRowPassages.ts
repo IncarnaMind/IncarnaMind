@@ -274,15 +274,17 @@ function periodRowsOf<P extends WorkbookPassageCandidate>(
     .slice(0, PERIOD_ROWS);
 }
 
+/** A search of one reach with one setting, which asks nothing twice. */
+export type SearchIn<P> = (
+  scope: readonly string[],
+  params: typeof FIGURE_SEARCH_PARAMETERS,
+) => (query: string) => Promise<readonly P[]>;
+
 /** Searches the sheets for each sentence's period, and gives the rows of the one `at` a place. */
 export async function periodRowFinder<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
   { scope, frameById, sheets }: ResolveWorkbookPassagesDeps<P>,
-  search: (
-    query: string,
-    scope: readonly string[],
-    params: typeof FIGURE_SEARCH_PARAMETERS,
-  ) => Promise<readonly P[]>,
+  searchIn: SearchIn<P>,
 ): Promise<
   (at: number, state: ReadScope<P>, given: readonly AgentPassage[]) => readonly AgentPassage[]
 > {
@@ -291,10 +293,9 @@ export async function periodRowFinder<P extends WorkbookPassageCandidate>(
   );
   const among = questions.some(Boolean) ? (sheets?.among(scope) ?? []) : [];
   if (!sheets || among.length === 0) return () => [];
+  const search = searchIn(among, FIGURE_SEARCH_PARAMETERS);
   const found: (readonly P[])[] = [];
-  for (const question of questions) {
-    found.push(question ? await search(question.query, among, FIGURE_SEARCH_PARAMETERS) : []);
-  }
+  for (const question of questions) found.push(question ? await search(question.query) : []);
   const rowsOf = sheetRowReader(sheets);
   return (at, { inScope, formatWindow }, given) => {
     const question = questions[at];

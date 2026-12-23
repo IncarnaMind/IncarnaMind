@@ -158,7 +158,9 @@ export const messages = {
   "agents.check.nothingLeft":
     "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
   "agents.check.otherLanguage":
-    "Documents here are also in {languages}, and a search finds only the language it is in: search for this sentence in {languages}, then report it again.",
+    "Documents here are also in {languages}, and a search finds only the language it is in: search with query, giving several words in {languages} for what this sentence says, not with phrases, which finds only those exact words. Then report it again.",
+  "agents.check.restOfSource":
+    "The lines given are only part of {documents}: read all of it with read_passages (cited: true) before you say what it leaves out, then report this sentence again.",
   "agents.check.offLatestPage":
     "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
   "agents.check.offLatestPage.one":

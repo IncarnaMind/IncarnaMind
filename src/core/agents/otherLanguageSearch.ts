@@ -1,6 +1,7 @@
 import { listOf } from "../../shared/i18n/join";
 import { detectLanguage, type TextLanguage } from "../documents/textLanguage";
 import type { AgentAccessDeps } from "./access/deps";
+import { createAskedAgain, wordsOfLine } from "./askedAgain";
 import { AgentRefusedError } from "./refusals";
 import type { ScopeLanguage } from "./searchLanguages";
 
@@ -43,13 +44,7 @@ export function languagesInFolder(
 export const languageNames = (languages: readonly TextLanguage[]): string =>
   listOf(languages, "en");
 
-/** The sentences asked for again, by the check: a run that takes over from another asks none twice. */
-const asked = new WeakMap<object, Set<string>>();
-const askedOf = (check: object): Set<string> => {
-  const known = asked.get(check) ?? new Set();
-  asked.set(check, known);
-  return known;
-};
+const askedAgain = createAskedAgain();
 
 /**
  * What a check must search again before a sentence is "not found": a search finds only the
@@ -80,7 +75,7 @@ export function createOtherLanguageSearch(
       check: object | undefined,
       results: readonly R[],
       folderId: string | null,
-      /** The sentence's line, whose words follow its place (`lineId`). */
+      /** The sentence's line (`wordsOfLine`). */
       lineOf: (n: number) => string | undefined,
       held: (n: number, languages: string) => void,
     ): R[] {
@@ -88,16 +83,14 @@ export function createOtherLanguageSearch(
       searches = [];
       const among = results.some((each) => each.verdict === "not-found") ? languages(folderId) : [];
       if (among.length === 0) return [...results];
-      const askedOnce = askedOf(check ?? direct);
       return results.filter(({ n, verdict }) => {
         const line = verdict === "not-found" ? lineOf(n) : undefined;
-        if (line === undefined || askedOnce.has(line)) return true;
-        const words = line.split("\u0000").slice(2).join(" ");
+        if (line === undefined || askedAgain.has(check ?? direct, line)) return true;
+        const words = wordsOfLine(line);
         const missing = among.filter(
           (language) => ![words, ...since].some((each) => searchesIn(each, language)),
         );
-        if (missing.length === 0) return true;
-        askedOnce.add(line);
+        if (missing.length === 0 || !askedAgain.first(check ?? direct, line)) return true;
         held(n, languageNames(missing));
         return false;
       });

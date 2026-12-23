@@ -165,6 +165,10 @@ async function cited(agent: Agent, quote: string): Promise<string> {
   return found;
 }
 
+/** Reads Tides whole: a sentence of "every month" is judged on all of its source (#5036). */
+const readWhole = (agent: Agent, { id }: { id: string }) =>
+  agent.callTool({ name: "read_passages", arguments: { documentId: id } });
+
 async function marks(
   core: Awaited<ReturnType<typeof paired>>["core"],
   mindId: string,
@@ -320,7 +324,8 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
 
   // protects=the sentences a check's end lists for a look carry the verdict the User's page and check_mind_yourself show (#4013); fails_when=an overstated or partly supported sentence is listed as unsupported when the check ends
   it("lists an overstated or partly supported sentence by that verdict when the check ends, as check_mind_yourself does", async () => {
-    const { agent, mindId } = await paired();
+    const { agent, mindId, tides } = await paired();
+    await readWhole(agent, tides);
     const given = await task(agent, mindId);
     const twice = await cited(agent, "Spring tides happen twice a month");
     const largest = await cited(agent, "The range of a spring tide is the largest of the month.");
@@ -1071,7 +1076,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
 
   // protects=a change is the sentence's words only: one holding a Citation token, a line break, the object character or more than a sentence is refused, and the agent is told why in plain words (#3715); fails_when=such a change is kept on the mark, or is dropped without a word
   it("refuses a change that holds a Citation token, a line break, the object character or more than a sentence, and says so", async () => {
-    const { core, agent, mindId } = await paired();
+    const { core, agent, mindId, tides } = await paired();
+    await readWhole(agent, tides);
     const given = await task(agent, mindId);
     const twice = await cited(agent, "Spring tides happen twice a month");
     const largest = await cited(agent, "The range of a spring tide is the largest of the month.");

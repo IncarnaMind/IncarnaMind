@@ -347,6 +347,7 @@ import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
 import { conversationFileQuotes } from "./reportFileQuoteResolver";
 import { createMovedFiles } from "./reportMovedFiles";
 import type { KeptRequest, RequestFixQuote, RequestNamed, RequestPaged } from "./requests";
+import { createRestOfSource } from "./restOfSource";
 import {
   DEFAULT_RESULT_BOUND,
   fitInWindows,
@@ -879,6 +880,8 @@ export function createAgentAccess(
         ? done.result
         : (fitResult(done.result as object, done.bound) as T);
       const uniqueDocIds = commitDone(done);
+      const reads = deliveredReads(done.reads, done.result, bounded);
+      restOfSource.read(reads);
       if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
       record(
         done.failed ? "failed" : "done",
@@ -894,7 +897,7 @@ export function createAgentAccess(
         done.usageMeta,
         done.handed,
         done.nothingLeft,
-        deliveredReads(done.reads, done.result, bounded),
+        reads,
         done.declared,
         done.touchedDocuments,
         done.changeRequest,
@@ -1071,6 +1074,16 @@ export function createAgentAccess(
   } = readStateMod;
   const readPartOfMod = createReadPartOf(stage2, scopeMod, readStateMod);
   const { partOf } = readPartOfMod;
+
+  const restOfSource = createRestOfSource({
+    shown: () => given().shown(),
+    inOneRead: (documentId) => {
+      const limit = currentPartBound();
+      const start = [documentId, 0, true, 0, undefined, undefined, limit] as const;
+      const { result } = partOf(deps.admit(pairingId), ...start);
+      return result.next === null ? result : null;
+    },
+  });
   const readDocumentMod = createReadDocument(
     stage2,
     callFormatMod,
@@ -6631,18 +6644,24 @@ export function createAgentAccess(
             ];
           });
           const drawnPage = share?.tasks.get(task);
-          const judged = conversationFiles
+          const lineOf = (n: number) =>
+            drawnPage ? drawnPage.lines[drawnPage.numbers.indexOf(n)] : byNumber?.get(n);
+          const looked = conversationFiles
             ? reported
             : otherLanguages.searchedResults(
                 share,
                 reported,
                 allDocumentsOfGrant(grant) ? null : mind.folderId,
-                (n) =>
-                  drawnPage ? drawnPage.lines[drawnPage.numbers.indexOf(n)] : byNumber?.get(n),
+                lineOf,
                 (n, languages) => {
                   workings.push({ n, problem: t("agents.check.otherLanguage", { languages }) });
                 },
               );
+          const judged = conversationFiles
+            ? looked
+            : restOfSource.readResults(share, looked, lineOf, (n, documents) => {
+                workings.push({ n, problem: t("agents.check.restOfSource", { documents }) });
+              });
           if (share) {
             inItsTask(
               share,

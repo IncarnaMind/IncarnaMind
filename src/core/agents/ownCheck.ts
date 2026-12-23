@@ -164,11 +164,7 @@ export const frameHolds = (page: { framed?: boolean; opening?: boolean; sums?: b
 });
 
 const languagesLine = (languages: string, files: boolean) =>
-  `The Documents are in ${languages}, and ${files ? "words match only text in their own language" : "a search finds only the language it is in"}: before you mark a sentence \`not found\`, ${files ? "look once more in the files" : "search once more"} with its words in each of these it wasn't looked for in.`;
-
-/** Only the lines given were read, so what a source says of the others is not known yet (#5036). */
-const restOfSourceLine = (dir: string | null) =>
-  `Before you say that a source states something of some and not of all the sentence speaks of (each, every, all, a list), read the rest of that source ${dir === null ? "with `read_passages`" : `in \`${dir}/\``}; when it is too long to read, mark the sentence partly supported and name the ones you found, never saying that the source doesn't state it of the others.`;
+  `The Documents are in ${languages}, and ${files ? "words match only text in their own language" : "a search finds only the language it is in"}: before you mark a sentence \`not found\`, ${files ? "look once more in the files with its words in each of these it wasn't looked for in" : "search once more in each of these it wasn't looked for in, with `query` and several words for the same thing, not with `phrases`, which finds only those exact words"}.`;
 
 const SHEETS_LINE =
   "When `sheets` are included, they hold the workbook's sheets (titles, unit lines, cover or notes sheets, section headings and notes) as context for the numbered items to judge: an item with `cell` is one cell of its sheet (with `row` and `column` when present; when a numeric cell carries `grouped`, that is the same figure with thousands commas — copy `change.replace` from `text`) — read its row and sheet in `sheets` to tell its units (applying a sheet's own unit line first, or a whole-workbook unit line on a cover or notes sheet when that sheet has none), whether the cell states a factual claim against the Documents or only labels its row or notes the file itself (`nothing to check`), whether its row sits in a Sources or assumptions section, and whether a plain numeric cell displays an approximate Document outlook (never mark a plain numeric cell overstated solely for displaying \"about 5%\" as 5.0%); judge only the numbered items.";
@@ -248,7 +244,6 @@ export const howToJudge = (
     "",
     gatherLine,
     ...(holds.languages ? [languagesLine(holds.languages, files)] : []),
-    restOfSourceLine(files ? dir : null),
     runLine,
     ...(files
       ? []
