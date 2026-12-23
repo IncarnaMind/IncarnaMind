@@ -4,6 +4,7 @@ import type { MessageKey } from "../../../shared/i18n";
 import { settingsPageIcons } from "../commands/commandIcons";
 import { core, files } from "../core";
 import { useT } from "../i18n";
+import { allNotes, useNotesExport } from "../notesExport";
 import { type SettingsPage, settingsPageLabels, settingsPages } from "../settingsPages";
 import { recordUsage, useAppStore } from "../store";
 import { AppearanceRow } from "./AppearanceSettings";
@@ -262,6 +263,11 @@ function DataFolderSettings() {
           testId="open-data-folder"
           label={t("export.dataFolder.open")}
           onClick={() => void open(files.openDataFolder())}
+        />
+        <SettingsRowAction
+          testId="export-all-notes"
+          label={t("export.notes.all")}
+          onClick={() => useNotesExport.getState().open(allNotes())}
         />
         <SettingsRowAction
           testId="open-logs-folder"

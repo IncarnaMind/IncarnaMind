@@ -11,9 +11,11 @@ import type {
   FormattedCitations,
   MindCitationStyle,
   MindExportPreview,
+  NotesExportRequest,
   OutputSettings,
   SavedCheckRecord,
   SavedExport,
+  SavedNotesExport,
   SetMindCitationStyleOptions,
   SharePagePreview,
 } from "./exports";
@@ -184,6 +186,16 @@ export interface SettingsCoreApi {
    * next free name, asking where new files go the first time.
    */
   saveMindExport(mindId: string, options: ExportMindOptions): Promise<SavedMindExport>;
+  /**
+   * Exports several Notes, one file for each, into a new folder in the Output location (as
+   * `saveMindExport`, with the choices saved for the format), their Folders as folders in it.
+   * A Note that fails is named in the answer and the others are written.
+   */
+  exportNotes(request: NotesExportRequest): Promise<SavedNotesExport>;
+  /** Stops an export of several Notes after the one being written; what is written stays. */
+  stopNotesExport(exportId: string): Promise<void>;
+  /** The name of the new folder `exportNotes` would make now in the Output location. */
+  notesExportFolderName(folderId: string | null): Promise<string>;
   /**
    * Writes a Mind's export again into the file this Mind's `saveMindExport` saved at `path`
    * since the app opened, in place, as it would be written now: for a choice changed under its
@@ -415,6 +427,9 @@ export const settingsCoreApiMethods: Record<keyof SettingsCoreApi, true> = {
   previewSharePage: true,
   setSharePageTextOnly: true,
   saveMindExport: true,
+  exportNotes: true,
+  stopNotesExport: true,
+  notesExportFolderName: true,
   rewriteMindExport: true,
   restoreMindExport: true,
   setCheckComments: true,

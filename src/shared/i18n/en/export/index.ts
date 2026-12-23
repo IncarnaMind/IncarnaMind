@@ -40,6 +40,7 @@ import { messages as menuMessages } from "./menu";
 import { messages as moreMessages } from "./more";
 import { messages as myCommentsMessages } from "./myComments";
 import { messages as needsDetailsMessages } from "./needsDetails";
+import { messages as notesMessages } from "./notes";
 import { messages as notLaidOutMessages } from "./notLaidOut";
 import { messages as openMessages } from "./open";
 import { messages as optionsMessages } from "./options";
@@ -112,6 +113,7 @@ export const messages = {
   ...moreMessages,
   ...myCommentsMessages,
   ...needsDetailsMessages,
+  ...notesMessages,
   ...notLaidOutMessages,
   ...openMessages,
   ...optionsMessages,
