@@ -692,6 +692,7 @@ export function createContradictionWatch(options: WatchOptions) {
       if (before === undefined && document.status !== "ready") return;
       versions.set(document.id, document.contentHash);
       if (before === document.contentHash) return;
+      if (before !== undefined && document.readAlike?.includes(before)) return;
       // An added Document changed nothing, so the run names none.
       const documentName = before === undefined ? null : document.name;
       const folders = new Set(

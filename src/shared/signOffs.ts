@@ -23,6 +23,7 @@ import { isRecord } from "../core/errors";
 import type { NodeJSON } from "./blockJson";
 import { parseLocation } from "./locations";
 import { readProposalAttribute, targetHash } from "./proposals";
+import { quotedReadsOtherwise } from "./readAlike";
 import { comparableSentence } from "./sentences";
 
 export type { SignOffTarget };
@@ -502,9 +503,8 @@ export function signOffShown(
   versions: ReadonlyMap<string, string> | null,
 ): SignOffShown {
   const newer = sources.some(({ documentId, contentHash }) => {
-    const now = typeof documentId === "string" ? versions?.get(documentId) : undefined;
-    if (!documentId || now === undefined) return false;
-    return now !== (record.versions?.[documentId] ?? contentHash);
+    const read = record.versions?.[documentId ?? ""] ?? contentHash ?? "";
+    return !!documentId && quotedReadsOtherwise(versions, { documentId, contentHash: read });
   });
   return [basisNow].flat().includes(record.contentHash) && !newer
     ? { state: "checked", record }

@@ -31,6 +31,7 @@ import { formatDateTime } from "../../shared/dates";
 import { keptBinding } from "../../shared/figureRuns";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
+import { versionsNow } from "../../shared/readAlike";
 import { checkUnreadOf } from "../../shared/unreadFiles";
 import { namedUnreadPlaces, type UnreadPlace, unreadPlacesParts } from "../../shared/unreadWords";
 import { type Verification, verificationOf } from "../../shared/verification";
@@ -519,10 +520,7 @@ function evaluateParsedNote(
 ): NoteReading {
   const { claims, kept } = claimsOf(parsed.root, {
     footing: parsed.footing,
-    versions:
-      documents === null
-        ? null
-        : new Map(documents.map((document) => [document.id, document.contentHash])),
+    versions: documents === null ? null : versionsNow(documents),
     folderId,
     scope: parsed.scope,
     figurePlaces: parsed.figurePlaces,
@@ -639,10 +637,7 @@ export async function decodeHomeSnapshot(
       const keptInside = (documentId: string) => keptInsideName(library, documentId, folderId);
       const { claims, kept } = claimsOf(parsed.root, {
         footing: parsed.footing,
-        versions:
-          documents === null
-            ? null
-            : new Map(documents.map((document) => [document.id, document.contentHash])),
+        versions: documents === null ? null : versionsNow(documents),
         folderId,
         scope: parsed.scope,
         figurePlaces: parsed.figurePlaces,

@@ -15,6 +15,7 @@ import {
 } from "../../../core/api";
 import { partCitations } from "../../../shared/claimParts";
 import { fingerprintOfMind } from "../../../shared/mindState";
+import { versionsNow } from "../../../shared/readAlike";
 import {
   addSignOff,
   checkedByMe,
@@ -123,7 +124,7 @@ export function useComparisonCellSignOff(
 /** Each live Document's version now, by id: a source quoted at an older one has changed. */
 export function useDocumentVersions(): ReadonlyMap<string, string> {
   const documents = useAppStore((state) => state.documents);
-  return useMemo(() => new Map(documents.map((each) => [each.id, each.contentHash])), [documents]);
+  return useMemo(() => versionsNow(documents), [documents]);
 }
 
 export function partCitationOwner(state: EditorState, id: string) {
@@ -250,7 +251,7 @@ export function useSignOffCounts(editor: Editor): { checked: number; changed: nu
 
 /** The live Documents' versions now, by id. */
 export const liveVersions = (): ReadonlyMap<string, string> =>
-  new Map(useAppStore.getState().documents.map((each) => [each.id, each.contentHash]));
+  versionsNow(useAppStore.getState().documents);
 
 /** A mark made now: on what it rests on now, and its sources' versions now. */
 export const markBy = (

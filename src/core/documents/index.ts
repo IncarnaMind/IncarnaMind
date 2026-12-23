@@ -156,6 +156,7 @@ import {
 } from "./processing";
 import { createProcessor } from "./processor";
 import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
+import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
@@ -1448,7 +1449,7 @@ export function createDocuments(options: DocumentsOptions) {
       }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
       if (!staged && !restoredQuoted) deletePages(db, version, at);
-      if (!restoredQuoted) textCopies.forget(version);
+      if (!restoredQuoted && result.outcome !== "ready") textCopies.forget(version);
       let status: DocumentStatus;
       if (result.outcome === "ready") {
         if (restoredQuoted && reviveVersionPassages(db, version, at)) {
@@ -1459,7 +1460,9 @@ export function createDocuments(options: DocumentsOptions) {
         if (!staged && !restoredQuoted) {
           insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
         }
-        if (!restoredQuoted) textCopies.record(version, result.pages, result.shingles);
+        if (!restoredQuoted) {
+          textCopies.record(version, result.pages, result.shingles, result.readDigest);
+        }
         stillReading.stored(job.documentId, result.contentHash, result.pages);
         // Searchable now, by its words: while embeddings are off, that is all there is to do.
         status = unchanged
@@ -1501,7 +1504,7 @@ export function createDocuments(options: DocumentsOptions) {
            unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?,
            embedding_model = ?, embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
            embedding_model_b = ?, embedding_dimensions_b = CASE WHEN ? THEN embedding_dimensions_b END,
-           version_since = CASE WHEN content_hash = ? THEN version_since ELSE ? END,
+           version_since = CASE WHEN content_hash = ? OR ? THEN version_since ELSE ? END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
            title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
          WHERE id = ?`,
@@ -1521,6 +1524,7 @@ export function createDocuments(options: DocumentsOptions) {
           nextModel1,
           unchanged ? 1 : 0,
           result.contentHash,
+          readAlikeOf(db, row.id, result.contentHash).includes(row.content_hash) ? 1 : 0,
           at,
           result.contentHash,
           result.size,

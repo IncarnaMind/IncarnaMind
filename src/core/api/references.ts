@@ -126,6 +126,8 @@ export interface Document {
    * moved. The same content at two paths is two Documents.
    */
   contentHash: string;
+  /** Its other versions that read the same as this one: what was found in them still stands. */
+  readAlike?: readonly string[];
   /**
    * The file, where the User keeps it on this computer: an absolute path.
    * IncarnaMind never changes the file. A web page's is its snapshot, in the

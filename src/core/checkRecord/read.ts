@@ -134,6 +134,8 @@ export interface RecordDocument {
   size: number | null;
   /** The SHA-256 of the file's bytes, in hex. */
   sha256: string | null;
+  /** The file's version now, where it reads the same as the one checked, which the result stands on too. */
+  sha256Now?: string;
   location: string | null;
   quote: string | null;
 }

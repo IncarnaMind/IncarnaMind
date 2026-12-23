@@ -58,6 +58,7 @@ import {
   readLibraryVersion,
 } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { quotedReadsOtherwise, readsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
@@ -789,7 +790,7 @@ function staleVersions(
     // A carried check relied on every Citation its Answer judged, not only the one that decided.
     if (current === undefined && (restsOnIds.has(version.documentId) || fromAnswer))
       return "document-removed";
-    if (current !== undefined && current !== version.contentHash) return "new-version";
+    if (readsOtherwise(now.versions, version.documentId, version.contentHash)) return "new-version";
   }
   return null;
 }
@@ -1200,7 +1201,7 @@ export function analysisFigureShown(
     const current = figure.versions?.get(citation.documentId);
     if (figure.versions && current === undefined)
       return { state: "needs-recheck", why: "document-removed" };
-    if (current !== undefined && citation.contentHash !== null && current !== citation.contentHash)
+    if (quotedReadsOtherwise(figure.versions, citation))
       return { state: "needs-recheck", why: "new-version" };
   }
   if (shown.state === "needs-recheck" || shown.state === "checking") return shown;

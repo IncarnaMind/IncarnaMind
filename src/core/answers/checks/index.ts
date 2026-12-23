@@ -38,6 +38,7 @@ import {
   resultFromParts,
 } from "../../../shared/claimParts";
 import { mindScopeIn } from "../../../shared/mindScope";
+import { readsOtherwise } from "../../../shared/readAlike";
 import { readRecordCiteChoices, writeRecordCiteChoice } from "../../../shared/recordCiteChoices";
 import { folderScope, oneFolderOf } from "../../../shared/searchScope";
 import { namePartCitations } from "../../../shared/signOffs";
@@ -738,7 +739,9 @@ export function createChecks(given: ChecksOptions) {
           part.decidingEvidence === null ? undefined : part.evidence[part.decidingEvidence ?? 0];
         return (
           deciding?.documentId != null &&
-          versions.get(deciding.documentId) === deciding.contentHash &&
+          deciding.contentHash !== null &&
+          versions.has(deciding.documentId) &&
+          !readsOtherwise(versions, deciding.documentId, deciding.contentHash) &&
           restsOnItsCitation(part, held.citations, held.sentence)
         );
       };
