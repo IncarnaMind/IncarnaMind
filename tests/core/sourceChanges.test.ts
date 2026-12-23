@@ -1,7 +1,12 @@
 /** What a checked file says once a Document its results rest on changes, or a newer one joins it. */
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Language } from "../../src/core/language";
+import { sinceWords } from "../../src/renderer/src/addedDocuments";
+import { checkWords } from "../../src/renderer/src/components/all/itemWords";
+import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
+import { askedAgain, checkAgainOffer } from "../../src/renderer/src/editor/checkCardStage";
 import { chooseHomeNextStep } from "../../src/renderer/src/homeNextStep";
+import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { buildAgentShim } from "../helpers/agents";
 import { changingSources, wordOf } from "../helpers/changingSources";
 
@@ -153,4 +158,74 @@ describe.each(LANGUAGES)("A report checked before its price list changed (%s)", 
     expect((await shown(REPORT)).results[shop.opening]).toBe("supported");
     expect(await since()).toEqual({});
   });
+
+  test("with every result out of date it says how many to check again, on All and on the button, never as if unchecked", async () => {
+    const { shop, folder } = { shop: SHOP[language], folder: await smallReport(language) };
+    await folder.save(shop.prices, wordOf(shop.list(118)));
+    const { row, state } = await folder.shown(REPORT);
+    const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
+    const words = {
+      en: ["1 to check again", "Check again"],
+      "zh-CN": ["1 处待重新核对", "重新核对"],
+    };
+    const all = checkWords({} as Parameters<typeof checkWords>[0], row, t);
+    const button = checkButtonOf(
+      {
+        state,
+        running: null,
+        asked: null,
+        waiting: false,
+        justChecked: false,
+        wholeCheck: false,
+      },
+      t,
+      language,
+    );
+    expect([all?.text, button?.words]).toEqual(words[language]);
+    expect(button?.tone).toBe("neutral");
+    const stage = { kind: "partly-checked", at: null, edited: 0, sentences: 1 } as const;
+    expect(checkAgainOffer(stage, false, 1, null, askedAgain(state))).toEqual({ again: 1 });
+  });
+});
+
+async function smallReport(language: (typeof LANGUAGES)[number]) {
+  const shop = SHOP[language];
+  const folder = await changingSources({
+    [shop.prices]: wordOf(shop.list(120)),
+    "Terms.docx": wordOf(shop.terms),
+  });
+  await folder.save(REPORT, wordOf([shop.lamp]));
+  await folder.press(await folder.file(REPORT));
+  return folder;
+}
+
+test("the card's line names one Document, and counts several by what became of them", () => {
+  const documents = [
+    { id: "a", name: "Prices v2" },
+    { id: "b", name: "Terms" },
+  ];
+  const says = (language: Language, added: string[], changed: string[]) =>
+    sinceWords(
+      { added, changed },
+      documents,
+      (key, params) => translate(language, key, params),
+      language,
+    );
+  expect([
+    says("en", ["a"], []),
+    says("en", [], ["b"]),
+    says("en", ["a", "b"], []),
+    says("en", ["a"], ["b"]),
+    says("zh-CN", ["a"], []),
+    says("zh-CN", [], ["b"]),
+    says("zh-CN", ["a"], ["b"]),
+  ]).toEqual([
+    "“Prices v2” added since these checks",
+    "“Terms” changed since these checks",
+    "2 Documents added since these checks",
+    "2 Documents added or changed since these checks",
+    "核对后新增了“Prices v2”",
+    "核对后“Terms”有更新",
+    "核对之后有 2 个文档新增或更新",
+  ]);
 });
