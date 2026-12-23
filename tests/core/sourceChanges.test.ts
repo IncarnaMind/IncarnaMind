@@ -1,7 +1,7 @@
 /** What a checked file says once a Document its results rest on changes, or a newer one joins it. */
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Language } from "../../src/core/language";
-import { sinceWords } from "../../src/renderer/src/addedDocuments";
+import { closedFor, closedKeys, sinceWords } from "../../src/renderer/src/addedDocuments";
 import { checkWords } from "../../src/renderer/src/components/all/itemWords";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { askedAgain, checkAgainOffer } from "../../src/renderer/src/editor/checkCardStage";
@@ -149,6 +149,15 @@ describe.each(LANGUAGES)("A report checked before its price list changed (%s)", 
     expect(await press(await file(REPORT), { added: true })).toEqual([shop.opening]);
   });
 
+  test("a second plain press beside Check again on the line leaves that run all it was asked", async () => {
+    const { shop, save, core, press, file } = await checkedReport(language);
+    await save(shop.newer, wordOf(shop.list(118)));
+    const item = await file(REPORT);
+    const run = press(item, { added: true });
+    await core.checkItem({ item });
+    expect([...(await run)].sort()).toEqual([shop.lamp, shop.rope, shop.opening].sort());
+  });
+
   test("a line not found is asked again once a source's new version may say it", async () => {
     const { shop, save, shown, press, file, since } = await checkedReport(language);
     await save("Terms.docx", wordOf([...shop.terms, shop.opening]));
@@ -198,6 +207,28 @@ async function smallReport(language: (typeof LANGUAGES)[number]) {
   await folder.press(await folder.file(REPORT));
   return folder;
 }
+
+test("the card's line stays closed for a Document as it reads, and opens once it reads otherwise", () => {
+  const at = (contentHash: string, readAlike?: string[]) => [
+    { id: "a", contentHash, ...(readAlike && { readAlike }) },
+  ];
+  const added = { added: ["a"], changed: [] };
+  const changed = { added: [], changed: ["a"] };
+  const closed = new Set(closedKeys(added, at("one") as Parameters<typeof closedKeys>[1]));
+  const isClosed = (
+    since: typeof added | typeof changed,
+    now: ReturnType<typeof at>,
+    keys: ReadonlySet<string> = closed,
+  ) => closedFor(since, now as Parameters<typeof closedFor>[1], keys);
+  for (const since of [added, changed]) {
+    expect(isClosed(since, at("one"))).toBe(true);
+    expect(isClosed(since, at("two", ["one"]))).toBe(true);
+    expect(isClosed(since, at("two"))).toBe(false);
+  }
+  // As the release before kept it: by id for one added.
+  expect(isClosed(added, at("two"), new Set(["a"]))).toBe(true);
+  expect(isClosed(changed, at("two"), new Set(["a"]))).toBe(false);
+});
 
 test("the card's line names one Document, and counts several by what became of them", () => {
   const documents = [

@@ -17,6 +17,7 @@ import {
 import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { CHECK_READS, MIND_CHECK_KEY, mindCheckOf } from "../../src/shared/mindCheck";
+import { setMindScope } from "../../src/shared/mindScope";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
@@ -245,6 +246,26 @@ describe("Documents added since a Mind's checks", () => {
       ],
     );
     expect(await core.documentsAddedSinceChecks(mindId)).toEqual([]);
+  });
+
+  test("a Document moved into one of several Folders a check searched counts from then", async () => {
+    const { core, client, clock, add, mindId, folderId } = await setUp();
+    const other = await core.createLibraryGroup({ name: "Colonies", description: "" });
+    const outside = await core.createLibraryGroup({ name: "Elsewhere", description: "" });
+    const colony = await add("Colony.md", `# Colony\n\n${PENGUINS}\n`);
+    await core.moveToFolder({ documentIds: [colony.id], folderId: outside.id });
+    setMindScope(client.doc, { folderIds: [folderId, other.id], tagIds: [], documentIds: [] });
+    await client.settled();
+    await core.checkMind(request(mindId, "all"));
+    clock.advance(60_000);
+    expect(await core.documentsAddedSinceChecks(mindId)).toEqual([]);
+    await core.moveToFolder({ documentIds: [colony.id], folderId: other.id });
+    const checks = await checksIn(client);
+    expect(await core.documentsAddedSinceChecks(mindId)).toEqual(
+      checks
+        .filter(({ state }) => state === "unsupported")
+        .map(({ id }) => ({ checkId: id, documentIds: [colony.id] })),
+    );
   });
 
   test("mixed scopes name all Documents while each sentence keeps the scope it searched", async () => {

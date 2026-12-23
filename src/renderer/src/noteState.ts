@@ -86,12 +86,27 @@ export interface NoteState {
   toCheck: number;
   /** The sentences the card's not-checked row counts, which a Note that needs a look names too (#3358). */
   notChecked: number;
-  /** The results out of date since, by a change to what they rest on, and those of them in `look`. */
-  outdated?: { all: number; look: number };
+  /**
+   * The results out of date since, by a change to what they rest on, and those of them in `look`:
+   * for what the check found, or, `cited`, only for a Citation not found.
+   */
+  outdated?: { all: number; look: number; cited?: number };
   /** Retryable failed checks inside `notChecked` (e.g. no-evidence), not caused by a later edit. */
   unsettledFailed?: number;
   /** The places that say something and no check reads (#4978): with one, never the green. */
   unreadPlaces?: readonly UnreadPlace[];
+}
+
+function outdatedIn(
+  { lookClaims, outdatedLook = [] }: NoteHealth,
+  outdated: readonly number[],
+): NonNullable<NoteState["outdated"]> {
+  const cited = outdated.filter((at) => lookClaims.includes(at) && !outdatedLook.includes(at));
+  return {
+    all: outdated.length,
+    look: outdatedLook.length,
+    ...(cited.length > 0 && { cited: cited.length }),
+  };
 }
 
 /**
@@ -134,9 +149,7 @@ export function noteStateOf(
     canBeCited: health.notYetCited.length + health.citable.length,
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
-    ...(health.outdated && {
-      outdated: { all: health.outdated.length, look: health.outdatedLook?.length ?? 0 },
-    }),
+    ...(health.outdated && { outdated: outdatedIn(health, health.outdated) }),
     ...(unsettledFailed > 0 && { unsettledFailed }),
     ...namedUnreadPlaces(health),
   };

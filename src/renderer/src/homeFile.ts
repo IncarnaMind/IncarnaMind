@@ -85,5 +85,12 @@ export function useFileToCheck(): HomeFile | null {
     checked.documentId === file.id ? checked.at : "",
   ].reduce((last, each) => (each > last ? each : last));
   const addedWith = added.has(file.id) || file.id === waiting ? { addedWith: added } : {};
-  return { documentId: file.id, name: file.name, at, state, ...addedWith };
+  return {
+    documentId: file.id,
+    name: file.name,
+    at,
+    state,
+    ...(file.kind === "xlsx" && { workbook: true as const }),
+    ...addedWith,
+  };
 }

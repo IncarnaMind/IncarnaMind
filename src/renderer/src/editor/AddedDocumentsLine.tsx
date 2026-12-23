@@ -5,6 +5,7 @@ import type * as Y from "yjs";
 import { addedCouldChange, newerCouldChange } from "../../../shared/outOfDate";
 import {
   closeAdded,
+  closedFor,
   closedKeys,
   documentsSince,
   setAdded,
@@ -99,8 +100,7 @@ export function DocumentsSinceLine({
   const documents = useAppStore((state) => state.documents);
   const closed = useClosedAdded(source);
   const since = useMemo(() => documentsSince(byCheck), [byCheck]);
-  const keys = closedKeys(since, documents);
-  if (keys.every((key) => closed.has(key))) return null;
+  if (closedFor(since, documents, closed)) return null;
   return (
     <ProblemLine
       role="status"
@@ -110,7 +110,7 @@ export function DocumentsSinceLine({
       also={{
         label: t("checks.close"),
         testId: "checks-added-close",
-        onClick: () => closeAdded(source, keys),
+        onClick: () => closeAdded(source, closedKeys(since, documents)),
       }}
     >
       {sinceWords(since, documents, t, language)}
