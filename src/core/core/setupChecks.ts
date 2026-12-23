@@ -124,7 +124,11 @@ export function setupChecks(ctx: Stage10) {
     },
     existingCheck: (documentId, contentHash) =>
       fileChecks.find(documentId, contentHash)?.targetId ?? null,
-    createCheck: (documentId, contentHash) => fileChecks.create(documentId, contentHash).targetId,
+    createCheck: (documentId, contentHash, readAgain) =>
+      (readAgain
+        ? fileChecks.createReading(documentId, contentHash)
+        : fileChecks.create(documentId, contentHash)
+      ).targetId,
     document: (documentId) => documents.get(documentId),
     onStatus: (listener) => events.on("document.status", listener),
     readUnitsInPages: (documentId, pace) => documents.readUnitsInPages(documentId, pace),

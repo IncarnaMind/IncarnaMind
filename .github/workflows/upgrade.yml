@@ -3,8 +3,9 @@ name: Upgrade pass
 # A person who used the last release opens this build (e2e/upgrade/). The earlier release, built
 # from its tag, fills an English and a Chinese profile through its window; this build opens copies
 # of them after a clean quit, a crash while reading, kills during the storage migration, a kill
-# while reading Documents again and, on macOS, a nearly full disk, and compares every item; then
-# the earlier release must refuse what this build left, with no user data file differing and the
+# while reading Documents again and, on macOS, a nearly full disk, and compares every item. Two
+# more profiles hold checked files, and what the window says of each result is compared. Then the
+# earlier release must refuse what this build left, with no user data file differing and the
 # write-ahead file ending at 0 bytes in the final state. By hand before a release, with temporary
 # home and data folders and stand-ins for every AI program.
 on:
