@@ -38,6 +38,7 @@ export interface Given {
   unconfirmed?: number[];
   unreported?: number[];
   textEnds?: { begins: string; ends?: string };
+  sheetsNext?: number;
 }
 
 /** The stations' log, one line each; a Note's sentences are its lines. */
@@ -61,6 +62,23 @@ export async function called(agent: Agent, name: string, args: Record<string, un
     bytes: Buffer.byteLength(text),
     given: (result.structuredContent ?? {}) as Given,
   };
+}
+
+/**
+ * Reports a page, reading first the sheet parts that did not fit beside its rows, as the page asks:
+ * a report before them is held back, and a run that stops there has its rows given out again.
+ */
+export async function reportPage(
+  agent: Agent,
+  mindId: string,
+  page: Pick<Given, "task" | "sheetsNext">,
+  results: unknown[],
+) {
+  for (let from = page.sheetsNext; from !== undefined; ) {
+    from = (await called(agent, "check_mind_yourself", { mindId, sheetsFrom: from })).given
+      .sheetsNext;
+  }
+  return called(agent, "report_check", { mindId, task: page.task, results });
 }
 
 /** The citation handle a given Passage puts before `sentence`, as the agent copies it. */
