@@ -7,7 +7,7 @@ import { createSliceYielder } from "../../sliceYielder";
 import type { DocumentPage } from "./claims";
 
 /** A Document whose text is read: its Passages can be searched and its pages read. */
-const READ: readonly DocumentStatus[] = ["waiting-for-model", "embedding", "ready"];
+export const READ: readonly DocumentStatus[] = ["waiting-for-model", "embedding", "ready"];
 
 /** What `makeCheck` needs to build a version's check document (#4170, #4392). */
 export interface MakeFileCheckInput {
@@ -16,6 +16,8 @@ export interface MakeFileCheckInput {
   sheet?: string;
   range?: string;
   allSheets?: boolean;
+  /** For a version that has a check, whose file was read again since: its lines as read now (#5047). */
+  readAgain?: true;
 }
 
 /**
@@ -65,13 +67,13 @@ export function adoptedCheck(
 export function makeCheckKey(
   document: Pick<Document, "id" | "kind">,
   expectedHash: string,
-  input: Pick<MakeFileCheckInput, "sheet" | "range" | "allSheets">,
+  input: Pick<MakeFileCheckInput, "sheet" | "range" | "allSheets" | "readAgain">,
 ): string {
   const scope =
     document.kind !== "xlsx" || input.allSheets === true || input.sheet === undefined
       ? "all"
       : `${input.sheet}:${input.range ?? ""}`;
-  return `${document.id}:${expectedHash}:${scope}`;
+  return `${document.id}:${expectedHash}:${scope}${input.readAgain ? ":again" : ""}`;
 }
 
 /** Deduplicates concurrent `makeCheck` calls for the same Document version across all callers (#4392). */

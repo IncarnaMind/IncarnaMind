@@ -256,6 +256,22 @@ test("Folders of one name are told apart by their paths", () => {
   expect(libraryVersion(seen(false))).not.toBe(libraryVersion(lists));
 });
 
+// protects=a result on the Library's own lists that v0.1.0-alpha.9 made still stands after the update, while the lists say the same (#5047); fails_when=the version of the same lists is worked out another way, so every such result asks to be checked again.
+test("lists that say the same keep the version an earlier IncarnaMind gave them", () => {
+  const lists = libraryLists({
+    source: { kind: "library" },
+    documents: [
+      { id: "d1", name: "Lease", kind: "pdf" },
+      { id: "d2", name: "Plan", kind: "docx" },
+    ],
+    folders: [{ id: "f", name: "North", parentId: null }],
+    folderOf: new Map([["d1", "f"]]),
+    notes: [{ name: "Rundown", folderId: "f" }],
+  });
+
+  expect(libraryVersion(lists)).toBe("KLKOz7PXL3F_C486vIyvh9");
+});
+
 // protects=an outside check with no grant is offered no Library lists, while one with a grant gets only its own scoped lists and never the full Library; fails_when=listsFor falls back to the User's libraryLists for an outside check without outsideLists.
 test("an outside check with no grant gets no Library lists", () => {
   const full = libraryLists({

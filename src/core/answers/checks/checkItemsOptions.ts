@@ -33,7 +33,7 @@ export interface CheckItemsOptions {
   readAgain(documentId: string): Promise<unknown> | null;
   makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   /** Resolves once a new version of a checked file holds the results that still speak for it. */
-  keepResults(documentId: string, contentHash: string): Promise<void>;
+  keepResults(documentId: string, contentHash: string): Promise<void> | undefined;
   /** A Canvas's title and newest version; null once it is removed. */
   canvas(canvasId: string): { title: string; version: number } | null;
   /**

@@ -385,7 +385,11 @@ describe("which check a new version keeps its results from (#4972)", () => {
       const made: (string | undefined)[] = [];
       const keepResults = createKeptResults({
         fileChecks,
-        document: () => ({ contentHash: "v4", kind: "docx" }),
+        document: () => ({ contentHash: "v4", kind: "docx", status: "ready" }),
+        lastReadAt: () => null,
+        running: () => false,
+        needLook: () => [],
+        now: () => new Date().toISOString(),
         checks: {
           makeCheck: async ({ contentHash }) => {
             made.push(contentHash);
