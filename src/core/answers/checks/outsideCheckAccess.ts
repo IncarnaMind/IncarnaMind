@@ -1,7 +1,6 @@
 import type { CoreAdapters } from "../../adapters";
-import type { CheckedVersion } from "../../api";
 import type { createChecks } from "./index";
-import { createSearchedTranscripts } from "./searchedTranscripts";
+import { createSearchedTranscripts, type NoteTranscript } from "./searchedTranscripts";
 
 type OutsideChecks = Pick<
   ReturnType<typeof createChecks>,
@@ -28,7 +27,7 @@ export function outsideCheckAccess(
     CoreAdapters,
     "workbookCellPageCap" | "checkFirstDraw" | "checkFirstDrawFirstSessionOnly"
   >,
-  transcriptsOf: (mindId: string) => CheckedVersion[],
+  transcriptsOf: (mindId: string) => NoteTranscript[],
 ) {
   const transcripts = createSearchedTranscripts(transcriptsOf);
   return {

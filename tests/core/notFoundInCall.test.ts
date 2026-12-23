@@ -1,8 +1,11 @@
 /** A sentence of a meeting's notes found nowhere says the call was searched too (#5036). */
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import { createSearchedTranscripts } from "../../src/core/answers/checks/searchedTranscripts";
-import type { CheckedVersion, ClaimCheckAttributes, OwnAiCheckEnd } from "../../src/core/api";
+import {
+  createSearchedTranscripts,
+  type NoteTranscript,
+} from "../../src/core/answers/checks/searchedTranscripts";
+import type { ClaimCheckAttributes, OwnAiCheckEnd } from "../../src/core/api";
 import { buildAgentShim } from "../helpers/agents";
 import {
   editNote,
@@ -75,8 +78,9 @@ describe("a sentence of a meeting's notes that was found nowhere (#5036)", () =>
   // protects=a Transcript is named only where it was searched for the task and is still as it was then (#5036); fails_when=a sentence judged without a search, one of another Note, or one whose Transcript was out of the check's scope or changed during the search or since says the Transcript was searched
   test("names no Transcript that wasn't searched for it", () => {
     let hash = "v1";
-    const now: Record<string, () => CheckedVersion[]> = {
-      call: () => [{ documentId: "transcript", contentHash: hash }],
+    let recording = false;
+    const now: Record<string, () => NoteTranscript[]> = {
+      call: () => [{ documentId: "transcript", contentHash: hash, recording }],
       plain: () => [],
     };
     const held = createSearchedTranscripts((mindId) => now[mindId]?.() ?? []);
@@ -98,5 +102,7 @@ describe("a sentence of a meeting's notes that was found nowhere (#5036)", () =>
     slow();
     expect(named("call", "in-scope")).toBeUndefined();
     expect(named("call", "changed-meanwhile")).toBeUndefined();
+    recording = true;
+    expect(named("call", "in-scope")).toEqual([{ documentId: "transcript", contentHash: "v1" }]);
   });
 });

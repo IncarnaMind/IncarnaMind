@@ -5,6 +5,7 @@ import type { AgentReach } from "../agents/workings";
 import type { DocumentKind, LibrarySource, Mind } from "../api";
 import { readAlikeOfAll } from "../documents/readAlike";
 import { documentDataStamp } from "../documents/searchCatalog";
+import { transcriptVersions } from "../documents/transcriptVersions";
 import type { Language } from "../language";
 import type { Database } from "../storage";
 import { type LibraryLists, libraryLists, libraryVersion } from "./lists";
@@ -98,6 +99,7 @@ export function createLibraryListsCache(
     if (cachedVersions?.stamp === stamp) return cachedVersions.versions;
     const versions = new Map<string, string>();
     const alike = readAlikeOfAll(db);
+    const transcripts = transcriptVersions(db);
     for (const row of db.all<{ id: string; content_hash: string }>(
       "SELECT id, content_hash FROM documents WHERE deleted_at IS NULL",
     )) {
@@ -106,6 +108,7 @@ export function createLibraryListsCache(
         id: row.id,
         contentHash: row.content_hash,
         readAlike: alike.get(row.id),
+        transcript: transcripts.get(row.id),
       }))
         versions.set(key, now);
     }

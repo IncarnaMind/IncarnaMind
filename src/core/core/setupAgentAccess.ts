@@ -232,7 +232,8 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     ...outsideCheckAccess(checks, adapters, (mindId) =>
       noteTranscripts(db).flatMap((each) => {
         const contentHash = each.mindId === mindId && documents.versionNow(each.documentId);
-        return contentHash ? [{ documentId: each.documentId, contentHash }] : [];
+        const recording = [...late.liveMeetings.values()].includes(each.documentId);
+        return contentHash ? [{ documentId: each.documentId, contentHash, recording }] : [];
       }),
     ),
     ...checks.referenceQuestions,

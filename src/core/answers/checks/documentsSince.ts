@@ -2,7 +2,7 @@ import { restsOn } from "../../../shared/claimChecks";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { addedCouldChange, newerCouldChange } from "../../../shared/outOfDate";
-import { readsOtherwise } from "../../../shared/readAlike";
+import { readsOtherwise, stillRecording } from "../../../shared/readAlike";
 import { oneFolderOf } from "../../../shared/searchScope";
 import type { ClaimCheckAttributes } from "../../api";
 import type { JoinedDocument } from "../../documents/joinedAfter";
@@ -119,6 +119,7 @@ export const createDocumentsSince =
                 ({ id, joinedAt, versionSince }) =>
                   joinedAt <= check.checkedAt &&
                   versionSince > check.checkedAt &&
+                  !stillRecording(versions, id) &&
                   (!read.has(id) || readsOtherwise(versions, id, read.get(id) ?? "")),
               )
               .map(({ id }) => id),

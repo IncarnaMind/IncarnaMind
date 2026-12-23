@@ -111,6 +111,24 @@ export interface ReadCitedPageInput {
   location: CitationLocation | null;
 }
 
+/** A line of a Transcript by its times, in ms, and who the file says spoke it. */
+export interface TranscriptLinePlace {
+  from: number;
+  to: number;
+  speaker: string | null;
+}
+
+/**
+ * How a Transcript stands to its earlier versions (#5048): each line a Meeting records makes a new
+ * one, and what was quoted of an earlier one stands while the quoted lines are in this one as they were.
+ */
+export interface TranscriptVersions {
+  /** Whether its Meeting is recording or paused, so lines are still added to it. */
+  recording: boolean;
+  /** The earlier versions whose text is kept, each with those of its lines this one no longer has. */
+  earlier: readonly { contentHash: string; gone: readonly TranscriptLinePlace[] }[];
+}
+
 export interface Document {
   /** A random UUID generated on this device. */
   id: string;
@@ -128,6 +146,8 @@ export interface Document {
   contentHash: string;
   /** Its other versions that read the same as this one: what was found in them still stands. */
   readAlike?: readonly string[];
+  /** A Transcript's own: see `TranscriptVersions`. */
+  transcript?: TranscriptVersions;
   /**
    * The file, where the User keeps it on this computer: an absolute path.
    * IncarnaMind never changes the file. A web page's is its snapshot, in the
