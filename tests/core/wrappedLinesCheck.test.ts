@@ -180,6 +180,17 @@ describe.each(["en", "zh-CN"] as const)("lines broken by hand (%s)", (language) 
     ]);
   });
 
+  test("in a Markdown file, an item's indented lines are asked about whole (#5028)", async () => {
+    const { files, checked, asked } = await checkedFilesCore(fact, answer);
+    const text = [`# ${title}`, "", ...narrow.item, items[1], "", narrow.next].join("\n");
+    await checked(await writeSourceFile(files, "Mail.md", text));
+    expect(asked.sentences.filter((each) => each !== title)).toEqual([
+      narrow.item.map((line) => line.trim().replace(/^- /, "")).join(space),
+      items[1].slice(2),
+      narrow.next,
+    ]);
+  });
+
   test("in a long text file, a sentence over two blocks of lines is asked about once", async () => {
     const { files, checked, asked } = await checkedFilesCore(fact, answer);
     const short = Array.from({ length: 24 }, (_, n) => [`${title} ${n + 1}`, ""]).flat();
