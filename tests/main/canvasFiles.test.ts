@@ -35,6 +35,28 @@ describe("A file an agent names for a Canvas", () => {
     expect(await files.readNamed(join(named, "big.png"), LIMIT)).toEqual({ kind: "too-large" });
   });
 
+  // protects=#5002: an agent's file is told as changed without a read of its bytes, and one just written is looked at again; fails_when=a change shows the same stamp, a link or a folder shows one, or a file settles while it is being written
+  it("is told as changed by its size and time alone", async () => {
+    const { files, named } = await setUp();
+    const path = join(named, "deck.pptx");
+    await writeFile(path, "slides");
+    const first = await files.lookNamed(path);
+    expect(first).toEqual({ stamp: expect.any(String), settled: false });
+    expect((await files.lookNamed(path))?.stamp).toBe(first?.stamp);
+    await writeFile(path, "more slides");
+    expect((await files.lookNamed(path))?.stamp).not.toBe(first?.stamp);
+    await symlink(path, join(named, "linked.pptx"));
+    for (const other of [
+      join(named, "linked.pptx"),
+      named,
+      join(named, "missing.pptx"),
+      "deck.pptx",
+    ])
+      expect(await files.lookNamed(other), other).toBeNull();
+    const windows = createCanvasFiles(join(await createTempDataFolder(), "Canvases"), "win32");
+    expect(await windows.lookNamed("\\\\server\\share\\deck.pptx")).toBeNull();
+  });
+
   // protects=the path given back is the file whose bytes were read: through a link in its folders, the place it leads to (#3499); fails_when=the bytes come from one folder and the path names another
   it("through a link in its folders, is read and named where the link leads", async () => {
     const { files, named } = await setUp();

@@ -3,7 +3,7 @@ import { cellIndex } from "../../../core/documents/formats/sheetLayout";
 import type { FormulaResult } from "../../../shared/formulaResults";
 import type { MessageKey } from "../../../shared/i18n";
 import { parseCellRef } from "../../../shared/units";
-import type { FileCheckView, FileMarkState } from "../fileCheck";
+import type { FileCheckMark, FileCheckView, FileMarkState } from "../fileCheck";
 import type { Axis } from "./sheetGeometry";
 import type { Merge } from "./sheetModel";
 
@@ -55,7 +55,9 @@ export function cellMarksOf(
 ): {
   marks: CellMarks;
   cells: ReadonlyMap<string, CellPlace>;
-  results: readonly { checkId: string; state: FileMarkState }[];
+  results: readonly ({ checkId: string; state: FileMarkState } & Partial<
+    Pick<FileCheckMark, "text" | "row">
+  >)[];
 } {
   const marks = new Map<string, Map<number, CellMark>>();
   const cells = new Map<string, CellPlace>();
@@ -91,10 +93,20 @@ export function cellMarksOf(
       label: text,
     });
   }
-  const results = [...file.marks, ...formulas]
-    .flatMap(({ checkId, state, page }) => {
-      const at = cells.get(checkId);
-      return at ? [{ checkId, state, page: page ?? 0, at }] : [];
+  const lines = file.marks.map(({ checkId, state, page, text, row }) => ({
+    checkId,
+    state,
+    page,
+    text,
+    ...(row && { row }),
+  }));
+  const results = [
+    ...lines,
+    ...formulas.map(({ checkId, state, page }) => ({ checkId, state, page })),
+  ]
+    .flatMap((result) => {
+      const at = cells.get(result.checkId);
+      return at ? [{ ...result, page: result.page ?? 0, at }] : [];
     })
     .sort((a, b) => a.page - b.page || a.at.row - b.at.row || a.at.column - b.at.column);
   return { marks, cells, results };

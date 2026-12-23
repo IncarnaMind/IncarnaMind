@@ -18,6 +18,7 @@ import type {
   CheckItemInput,
   CheckItemStart,
   CheckItemState,
+  FixedSince,
   OwnAiCheckStart,
 } from "../../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
@@ -67,11 +68,22 @@ export function createCheckItems(options: CheckItemsOptions) {
     start.kind === "link" ? { kind: "ask", targetId } : { kind: "own-ai", targetId, start };
 
   async function checkFile(
-    item: Extract<CheckItem, { kind: "file" }>,
+    shown: Extract<CheckItem, { kind: "file" }>,
     input: PressedCheck,
     pairingId: string | undefined,
     stop: AbortSignal,
   ): Promise<CheckItemStart> {
+    let item = shown;
+    const readAgain =
+      versionOf(shown) === options.document(shown.documentId).contentHash
+        ? options.readAgain(shown.documentId)
+        : null;
+    if (readAgain) {
+      await readAgain;
+      item = { kind: "file", documentId: shown.documentId };
+      const press = presses.get(input.requestId);
+      if (press) press.key = keyOf(item);
+    }
     const document = options.document(item.documentId);
     const hash = versionOf(item);
     let targetId = targetOfVersion(document.id, hash);
@@ -326,6 +338,13 @@ export function createCheckItems(options: CheckItemsOptions) {
       const note = options.noteOfVersion(item.documentId, contentHash);
       if (note === null) keepResults(item);
       return note === null ? null : { targetId: note, of, state: options.noteState(note) };
+    },
+
+    /** What this checked version of a file fixed of the one checked before it (#5002). */
+    fixedSince(given: unknown): FixedSince | null {
+      const item = parseItem(given);
+      if (item.kind !== "file") throw new InvalidInputError({ key: "error.check.item" });
+      return options.fixedSince(item.documentId, versionOf(item));
     },
   };
 }

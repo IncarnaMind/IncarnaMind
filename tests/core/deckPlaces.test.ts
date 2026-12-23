@@ -215,6 +215,7 @@ describe("A deck an agent handed over, written as a version", () => {
         agent: "Claude",
         createdAt: at,
         file: join(HANDED_FOLDER, "item", "v1", "Plan.pptx"),
+        fromDisk: false,
         unread: null,
         checkedAt: at,
       },
@@ -233,6 +234,7 @@ describe("A deck an agent handed over, written as a version", () => {
           agent: input.agent,
           createdAt: at,
           file: input.file,
+          fromDisk: false,
           unread: null,
           checkedAt: null,
         };

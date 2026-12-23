@@ -8,7 +8,10 @@ import { cellMarksOf } from "./sheetCells";
 
 /** Whether the file itself opens a result's card: not a Canvas or plain text, nor a workbook checked before its cells kept their addresses. */
 export const opensInPlace = (kind: ListKind | null, { verification }: FileCheckView): boolean =>
-  kind === null || kind === "deck" || (kind === "workbook" && !!verification?.workbook?.cells);
+  kind === null ||
+  kind === "word" ||
+  kind === "deck" ||
+  (kind === "workbook" && !!verification?.workbook?.cells);
 
 /** The file's first result that needs a look, and the words its page is searched for. */
 export function firstToLook(

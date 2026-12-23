@@ -36,6 +36,7 @@ import { useAppStore } from "../store";
 import type { CheckPlace } from "./checkEditor";
 import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
+import { FixedSinceLine } from "./FixedSinceLine";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { showClaim } from "./fileClaims";
 import { firstToLook, opensInPlace } from "./firstToLook";
@@ -59,7 +60,7 @@ export function ItemCheckButton({
   file: FileCheckView | null;
   /** A Word file's name: one that can be edited as a Note once checked. */
   wordFile?: string | null;
-  /** What the card lists, for an item without text to draw marks beside; null for none. */
+  /** What the card lists; null for a kind that only shows it beside its text. */
   listKind: ListKind | null;
   /** Shows the item at a page, at the words `quote` there; without them, at the page itself. */
   goTo(page: number | null, quote: string | null): void;
@@ -299,13 +300,15 @@ export function ItemCheckButton({
             canGo={(places, row) =>
               row === "look"
                 ? first !== null
-                : listKind === null && places.some((place) => markAt(place) !== undefined)
+                : (listKind === null || listKind === "word") &&
+                  places.some((place) => markAt(place) !== undefined)
             }
             problem={cardProblem}
             silent={asked?.silent}
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
             onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
           >
+            {!unreadable && !running && file && <FixedSinceLine file={file} />}
             {!unreadable && !running && health && (
               <div className="check-rows">
                 <UnreadPlacesRow
