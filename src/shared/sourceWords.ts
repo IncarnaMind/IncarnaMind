@@ -10,7 +10,7 @@ const cuts = (before: string, after: string): boolean =>
   (JOINED.test(before) && JOINS.test(after) && !HAN_END.test(before) && !HAN_START.test(after)) ||
   (/\d[.,]$/.test(before) && /^\d/.test(after)) ||
   (/\d$/.test(before) && /^[.,]\d/.test(after)) ||
-  (/(?:^|[^\p{L}\p{N}])[-−]$/u.test(before) && /^\d/.test(after));
+  (/(?:^|[^\p{L}\p{N}])[-−]$/u.test(before) && /^\p{Sc}?\d/u.test(after));
 
 /** Whether `words` stand whole in `quote`: the source's own, not half of a longer word or number. */
 export const standsIn = (quote: string, words: string): boolean =>

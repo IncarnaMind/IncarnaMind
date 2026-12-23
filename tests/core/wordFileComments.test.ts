@@ -78,6 +78,23 @@ describe("the User's own remarks in their own Note's Word file", () => {
     core.close();
   });
 
+  // protects=Undo of one file never puts the User's remarks back into later files; fails_when=a rewrite that left the choice as it was gives it back over one made since
+  test("a later choice to leave them out stays when a file written before it is undone", async () => {
+    const { core, mindId } = await remarkedNote();
+    await core.setMyComments(mindId, true);
+    const first = await saved(core.saveMindExport(mindId, { format: "docx" }));
+    const again = await core.rewriteMindExport(
+      mindId,
+      { format: "docx", includeMyComments: true },
+      first.file.path,
+    );
+    if (again.status !== "saved") throw new Error("Not written again.");
+    await core.setMyComments(mindId, false);
+    await core.restoreMindExport(first.file.path, again.step);
+    expect((await core.exportMind(mindId, { format: "docx" })).myCommentsLeftOut).toBe(1);
+    core.close();
+  });
+
   // protects=Include them writes the same file with them and is kept for that Note's next file, Undo takes both back, and a copy of the Note starts without; fails_when=the choice is lost, reaches another Note, or stays after Undo
   test("go in once included, for that Note's next files too, until Undo", async () => {
     const { core, mindId } = await remarkedNote();

@@ -7,7 +7,7 @@ import { unifyIdeographs } from "../../src/core/exports/pdfUnicode";
  * A one-page PDF laid out as Chromium writes one: compressed streams, its font's text in a
  * ToUnicode map, one cross-reference table. Its page draws the codes in `drawn`.
  */
-function chromiumLikePdf(cmapBody: string, drawn: string): Uint8Array {
+function chromiumLikePdf(cmapBody: string, drawn: string, font = "Helvetica"): Uint8Array {
   const cmap = `/CIDInit /ProcSet findresource begin
 12 dict begin
 begincmap
@@ -34,7 +34,7 @@ end`;
       ),
     ],
     stream(deflateSync(Buffer.from(`BT /F1 24 Tf 20 100 Td (${drawn}) Tj ET`, "latin1"))),
-    [Buffer.from("<</Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R>>")],
+    [Buffer.from(`<</Type /Font /Subtype /Type1 /BaseFont /${font} /ToUnicode 6 0 R>>`)],
     stream(deflateSync(Buffer.from(cmap, "latin1"))),
   ];
   const parts: Buffer[] = [Buffer.from("%PDF-1.4\n")];
@@ -91,6 +91,14 @@ describe("Chinese text in a printed PDF", () => {
     expect(await textOf(pdf)).toBe("第⻚⻅⺇");
 
     expect(await textOf(unifyIdeographs(pdf))).toBe("第页见𠘨");
+  });
+
+  test("口 copies as 口 from macOS's Songti, which draws it for the radical of 又", async () => {
+    const cmap = "3 beginbfchar\n<41> <6E2F>\n<42> <2F1C>\n<43> <53C8>\nendbfchar\n";
+    const songti = chromiumLikePdf(cmap, "ABC", "AAAAAA+STSongti-SC-Regular");
+    expect(await textOf(unifyIdeographs(songti))).toBe("港口又");
+    const other = chromiumLikePdf(cmap, "ABC", "AAAAAA+PingFangSC-Regular");
+    expect(await textOf(unifyIdeographs(other))).toBe("港又又");
   });
 
   test("a PDF with no radicals, or one not laid out as expected, comes back as it was", async () => {

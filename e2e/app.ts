@@ -4334,9 +4334,13 @@ export async function mindWrittenBefore(
   );
 }
 
+/** The clipboard format a Note's copy keeps its Citations in, for a paste into a Note (#5017). */
+export const NOTE_HTML_TYPE = "application/x-incarnamind-note";
+
 /**
  * Stubs the window's clipboard, so a test can read what Copy wrote and the
- * computer's own clipboard stays as it was. `copied()` gives it, by type.
+ * computer's own clipboard stays as it was. `copied()` gives it, by type. A Copy that asks the page
+ * for a copy event gets one with a clipboard of its own.
  */
 export async function stubClipboard(window: Page) {
   await window.evaluate(() => {
@@ -4346,6 +4350,16 @@ export async function stubClipboard(window: Page) {
       for (const item of items) {
         for (const type of item.types) copied[type] = await (await item.getType(type)).text();
       }
+    };
+    const run = document.execCommand.bind(document);
+    document.execCommand = (command, ...rest) => {
+      if (command !== "copy") return run(command, ...rest);
+      const data = new DataTransfer();
+      (document.activeElement ?? document.body).dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+      for (const type of data.types) copied[type] = data.getData(type);
+      return true;
     };
   });
   return () =>

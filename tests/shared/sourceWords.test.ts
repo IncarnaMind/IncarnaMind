@@ -15,6 +15,11 @@ describe("words that stand in a quote", () => {
     },
   );
 
+  it("keeps a figure's minus sign before its currency", () => {
+    expect(standsIn("The balance is −$57,000.", "$57,000")).toBe(false);
+    expect(standsIn("The balance is −$57,000.", "−$57,000")).toBe(true);
+  });
+
   it("reads Chinese, which has no spaces between words", () => {
     expect(standsIn("押金应在三十日内退还，共 57,000 元。", "三十日内")).toBe(true);
     expect(standsIn("押金应在三十日内退还，共 57,000 元。", "7,000 元")).toBe(false);

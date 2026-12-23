@@ -7,11 +7,13 @@ import { buildPdf, type PdfPage } from "../tests/helpers/pdf";
 import { openDocumentBeside } from "./all";
 import {
   addDocuments,
+  clickEndOf,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
   launchApp,
   motionSettled,
+  NOTE_HTML_TYPE,
   newMind,
   pointAndClick,
   removeDataFolder,
@@ -202,8 +204,69 @@ test("across a page break, the quote leaves out the footer and header, and copie
   expect(clipboard["text/plain"]).toMatch(/Sources\n\[1\] .*Rate cuts.*pp?\. 3/);
   expect(clipboard["text/plain"]).not.toContain(HEADER);
   expect(clipboard["text/html"]).toContain("<blockquote>");
-  expect(clipboard["text/html"]).toContain('data-check="found"');
+  expect(clipboard["text/html"]).not.toContain("data-");
+  expect(clipboard[NOTE_HTML_TYPE]).toContain('data-check="found"');
   expect(clipboard["text/html"]).toContain("mso-footnote-id:ftn1");
+});
+
+test("a Citation comes back from the computer's clipboard, copied from a file or a Note with the keys or a menu, and other apps get no quote or id", async () => {
+  const { app, window, viewer, layer } = await paperBesideMind();
+  const words = "Margins recover within two quarters.";
+  const editor = frontMindOrAny(window).getByTestId("mind-editor");
+  const chips = editor.locator('[data-testid="citation-chip"][data-check="found"]');
+  const forOtherApps = () =>
+    app.evaluate(async ({ clipboard }) => {
+      const html = (await clipboard.read()).find((item) => item.types.includes("text/html"));
+      const given = await html?.getType("text/html");
+      return given && "text" in given ? given.text() : "";
+    });
+  const nothingCopied = () =>
+    app.evaluate(({ clipboard }) => clipboard.writeText("Nothing copied yet."));
+  /** What another app is given: the words and their footnote, and nothing the page doesn't show. */
+  const expectOnlyShown = async () => {
+    await expect.poll(forOtherApps).toContain("Rate cuts");
+    const html = await forOtherApps();
+    expect(html).toContain(words);
+    expect(html).not.toMatch(/data-(?!pm)/);
+    expect(html.split(words)).toHaveLength(2);
+  };
+
+  await nothingCopied();
+  await pointAndClick(window, viewer.getByTestId("pdf-next-page"));
+  await dragOver(window, layer(2), words);
+  await expect(menuOf(window)).toBeVisible();
+  await pointAndClick(window, window.getByTestId("viewer-selection-copy"));
+  await expectOnlyShown();
+  await clickEndOf(window, editor.getByText("Recovery", { exact: true }));
+  await window.keyboard.press("ControlOrMeta+v");
+  await expect(chips).toHaveCount(1);
+
+  await nothingCopied();
+  await window.keyboard.press("ControlOrMeta+a");
+  await window.keyboard.press("ControlOrMeta+c");
+  await expectOnlyShown();
+
+  await newMind(window);
+  await expect(chips).toHaveCount(0);
+  await window.keyboard.press("ControlOrMeta+v");
+  await expect(chips).toHaveCount(1);
+
+  await nothingCopied();
+  await window.keyboard.press("ControlOrMeta+a");
+  await window.keyboard.press("ControlOrMeta+x");
+  await expect(chips).toHaveCount(0);
+  await expectOnlyShown();
+  await window.keyboard.press("ControlOrMeta+v");
+  await expect(chips).toHaveCount(1);
+
+  await nothingCopied();
+  await window.keyboard.press("ControlOrMeta+a");
+  await pointAndClick(window, editor.getByText("Margins", { exact: true }), { button: "right" });
+  await pointAndClick(window, window.getByTestId("text-copy"));
+  await expectOnlyShown();
+  await clickEndOf(window, editor.getByText("Margins", { exact: true }));
+  await window.keyboard.press("ControlOrMeta+v");
+  await expect(chips).toHaveCount(2);
 });
 
 test("the keys reach the menu: ⌘/ moves into it, the arrows go through it, and ⌘K has its actions", async () => {

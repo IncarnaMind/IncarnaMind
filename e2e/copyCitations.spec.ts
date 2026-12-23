@@ -11,6 +11,7 @@ import {
   dismissChatSetup,
   expectReadyDocuments,
   launchApp,
+  NOTE_HTML_TYPE,
   newMind,
   pointAndClick,
   removeDataFolder,
@@ -81,13 +82,17 @@ const bridge = (window: Page) => ({
 
 /** What the editor's copy puts on the clipboard for the current selection. */
 const copyPayload = (editor: Locator) =>
-  editor.evaluate((dom) => {
+  editor.evaluate((dom, noteType) => {
     const data = new DataTransfer();
     dom.dispatchEvent(
       new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
     );
-    return { html: data.getData("text/html"), text: data.getData("text/plain") };
-  });
+    return {
+      note: data.getData(noteType),
+      html: data.getData("text/html"),
+      text: data.getData("text/plain"),
+    };
+  }, NOTE_HTML_TYPE);
 
 /** The footnotes a pasted HTML holds, as Word reads them: each one's marker text and its note. */
 const footnotesIn = (window: Page, html: string) =>
@@ -95,7 +100,7 @@ const footnotesIn = (window: Page, html: string) =>
     const page = new DOMParser().parseFromString(source, "text/html");
     return {
       markers: [
-        ...page.querySelectorAll('span[data-type="citation"] a[style*="mso-footnote-id"]'),
+        ...page.querySelectorAll('a[style*="mso-footnote-id"][href^="#_ftn"]:not([href*="ref"])'),
       ].map((each) => each.textContent ?? ""),
       notes: [...page.querySelectorAll('div[style*="mso-element:footnote"][id]')].map((each) => ({
         id: each.getAttribute("id"),
@@ -208,8 +213,9 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   await save("copy-with-citations-en.txt", copied.text);
 
   // The HTML: a marker in the text and a footnote for each Citation, as Word writes footnotes,
-  // each Citation still a Citation to paste back into IncarnaMind.
-  expect(copied.html).toContain('data-type="citation"');
+  // and nothing the page doesn't show; each Citation is still one in the Note's own format.
+  expect(copied.html).not.toContain("data-");
+  expect(copied.note).toContain('data-type="citation"');
   expect(copied.html).toContain("mso-element:footnote-list");
   // Word numbers the footnotes itself (its own auto-number span); every other app shows "[n]".
   expect(copied.html).toContain("mso-special-character:footnote");
@@ -240,7 +246,7 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   await window.keyboard.press("Enter");
   await editor.evaluate(
     (dom, html) => (dom as unknown as { editor: Editor }).editor.view.pasteHTML(html),
-    copied.html,
+    copied.note,
   );
   await expect(editor.getByTestId("citation")).toHaveCount(5);
   await expect(editor).not.toContainText("[1] Tides");

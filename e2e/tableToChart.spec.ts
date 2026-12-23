@@ -5,6 +5,7 @@ import {
   dismissChatSetup,
   launchApp,
   motionSettled,
+  NOTE_HTML_TYPE,
   newMind,
   pointAndClick,
   removeDataFolder,
@@ -153,13 +154,17 @@ const point = (chart: Locator, row: number, series: number) =>
   chart.locator(`[data-testid="chart-point"][data-point="${row}:${series}"]`);
 
 const copyPayload = (editor: Locator) =>
-  editor.evaluate((dom) => {
+  editor.evaluate((dom, noteType) => {
     const data = new DataTransfer();
     dom.dispatchEvent(
       new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
     );
-    return { html: data.getData("text/html"), text: data.getData("text/plain") };
-  });
+    return {
+      note: data.getData(noteType),
+      html: data.getData("text/html"),
+      text: data.getData("text/plain"),
+    };
+  }, NOTE_HTML_TYPE);
 
 for (const [language, width] of [
   ["en", 1600],
@@ -263,7 +268,9 @@ for (const [language, width] of [
     expect(lines.filter((line) => line.includes(words.years.rows[0]?.[1] ?? ""))).toHaveLength(1);
     expect(copied.text).toContain(words.lead);
     expect(copied.html).toContain("<table");
-    expect(copied.html).toContain('data-type="chart"');
+    expect(copied.html).toContain("border: 1px solid");
+    expect(copied.html).not.toContain("data-");
+    expect(copied.note).toContain('data-type="chart"');
     await app.close();
   });
 
