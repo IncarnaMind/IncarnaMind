@@ -66,6 +66,8 @@ export interface Processor {
    * web page's (#128).
    */
   hold(held: boolean): void;
+  /** Whether nothing is being read, nor waits to be. */
+  isIdle(): boolean;
   /** Stops the workers. Jobs not yet finished are dropped without a result. */
   close(): void;
 }
@@ -405,6 +407,8 @@ export function createProcessor(
       held = value;
       if (!held) schedulePump();
     },
+    isIdle: () =>
+      !held && running.size + queue.length + tableQueue.length + scansWaiting.length === 0,
     close() {
       closed = true;
       queue.length = 0;

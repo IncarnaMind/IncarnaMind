@@ -90,8 +90,16 @@ export interface UnitLabel {
   pending?: true;
   /** page: its own name, from the PDF's page labels ("xii", "A-3") or the number its header or footer prints (#901). */
   printed?: string;
-  /** section: a web page's pictures in it whose text was read on this computer. */
+  /**
+   * The pictures in it whose text was read on this computer: a web page's section's, whose words
+   * stand where each picture does, or a page's, slide's or Word section's (see `picturesFrom`).
+   */
   figures?: UnitFigure[];
+  /**
+   * page, slide and section of a PDF, deck or Word file (#5038): where in the text the words read
+   * from its pictures start. They come after its own text, which reads as the file has it.
+   */
+  picturesFrom?: number;
   /**
    * rows of a workbook: the number stored in each cell whose shown text isn't
    * that number written plainly, by cell ("C12": 0.04213 for a cell showing
@@ -225,11 +233,16 @@ export interface UnitScan {
 }
 
 /**
- * A web page's picture read on this computer: its anchor is
+ * A Unit's picture read on this computer: its anchor is
  * "figure{number}", and each line read "figure{number}.line{n}".
  */
 export interface UnitFigure {
   number: number;
+  /**
+   * Which picture of the file it is, as the reader of its format names one (`DocumentPicture.source`);
+   * none for a web page's.
+   */
+  source?: string;
   /** As `UnitScan.reader`. */
   reader: string;
   /** [start, end) UTF-16 offsets into the Unit's text. */
@@ -465,20 +478,27 @@ export function cutUnit<Unit extends Pick<UnitText, "text" | "label" | "anchors"
     const span = inside(anchor.start, anchor.end);
     return span ? [{ ...anchor, start: span[0], end: span[1] }] : [];
   });
-  const scan = unit.label?.scan;
-  const unsure = scan?.unsure?.flatMap(([from, to]) => {
-    const span = inside(from, to);
-    return span ? [span] : [];
-  });
+  const { scan, figures, picturesFrom } = unit.label ?? {};
+  const cutUnsure = <Read extends { unsure?: [number, number][] }>(read: Read): Read => {
+    const unsure = read.unsure?.flatMap(([from, to]) => {
+      const span = inside(from, to);
+      return span ? [span] : [];
+    });
+    return { ...read, unsure: unsure && unsure.length > 0 ? unsure : undefined };
+  };
   return {
     ...unit,
     text: unit.text.slice(start, end),
     ...(unit.anchors !== undefined && { anchors: anchors ?? null }),
-    ...(scan &&
+    ...((scan || picturesFrom !== undefined) &&
       unit.label && {
         label: {
           ...unit.label,
-          scan: { ...scan, ...(unsure && unsure.length > 0 ? { unsure } : { unsure: undefined }) },
+          ...(scan && { scan: cutUnsure(scan) }),
+          ...(picturesFrom !== undefined && {
+            figures: figures?.map(cutUnsure),
+            picturesFrom: Math.min(Math.max(picturesFrom, start), end) - start,
+          }),
         },
       }),
   };
