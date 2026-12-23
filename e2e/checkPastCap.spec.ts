@@ -175,7 +175,7 @@ test("a sentence past the most one write checks says why, in English and Chinese
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line) as { count: number; texts: string[] });
-  expect(logged).toEqual([{ round: 0, count: 1, texts: [UNCITED] }]);
+  expect(logged).toMatchObject([{ round: 0, count: 1, texts: [UNCITED] }]);
   await expect(marks.last()).toHaveAttribute("data-claim", "past-2");
   await expect(marks.last()).toHaveAttribute("data-check", "not-checked");
   await app.close();

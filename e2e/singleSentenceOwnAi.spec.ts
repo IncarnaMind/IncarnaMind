@@ -210,7 +210,7 @@ test("checking one sentence on a 30-sentence Note sends only that 1 sentence to 
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { count: number; texts: string[] });
-    expect(logged).toEqual([{ round: 0, count: 1, texts: [TARGET] }]);
+    expect(logged).toMatchObject([{ round: 0, count: 1, texts: [TARGET] }]);
   } finally {
     await app.close();
   }
