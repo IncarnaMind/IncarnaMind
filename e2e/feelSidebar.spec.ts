@@ -86,17 +86,25 @@ test("All: open, rename in place, move, delete and Undo, and a new Note and Fold
   });
   await feel.expectFocus("move to a Folder", opener(window, "Budget"));
 
-  await feel.step("delete", async () => {
-    await fromAllItemMenu(window, allItem(window, "Alpha"), "mind.delete");
-    await expect(allItem(window, "Alpha")).toHaveCount(0);
-  });
+  await feel.step(
+    "delete",
+    async () => {
+      await fromAllItemMenu(window, allItem(window, "Alpha"), "mind.delete");
+      await expect(allItem(window, "Alpha")).toHaveCount(0);
+    },
+    { moves: "all-row" },
+  );
   await feel.expectFocus("delete", opener(window, "Charlie"));
 
-  await feel.step("Undo", async () => {
-    await leaveText(window);
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect(allItem(window, "Alpha")).toBeVisible();
-  });
+  await feel.step(
+    "Undo",
+    async () => {
+      await leaveText(window);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(allItem(window, "Alpha")).toBeVisible();
+    },
+    { moves: "all-row" },
+  );
 
   await feel.step("new Note", async () => {
     await pointAndClick(window, window.getByTestId("plus-menu"));
