@@ -35,8 +35,11 @@ export const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtim
 
 /** What the library needs from the rest of the Documents module. */
 export interface LibraryHooks {
-  /** Processing is due (a new file, or a new version): queue it, unless its Linked folder is paused. */
-  process(documentId: string, changed?: boolean, contentHash?: string): void;
+  /**
+   * Processing is due (a new file, or a new version): written now, in the caller's transaction.
+   * What it returns queues it, unless its Linked folder is paused, once that write is saved (#4961).
+   */
+  toProcess(documentId: string, changed?: boolean, contentHash?: string): () => void;
   /**
    * A Document found queued, its file still the version it was: queue it if its job was dropped.
    * A job still queued, waiting its turn in the scan lane or under way keeps its place.

@@ -1479,6 +1479,8 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       const asked = useAskedAgent({ kind: "check", mindId: MIND });
       const problem = useItemCardProblem({
         item: { kind: "file", documentId: "doc-1" },
+        version: undefined,
+        wordFile: null,
         targetId: MIND,
         outcome: undefined,
         problem: null,

@@ -249,8 +249,8 @@ export interface ChecksCoreApi {
    */
   pictureNotRead(input: { targetId: string; checkId: string }): Promise<PictureNotRead | null>;
   /**
-   * Edit as a note (#4956): a checked Word file's version as a Note in the file's Folder, every
-   * result on its sentence, or the Note already made of that check. Sends nothing.
+   * Edit as a note (#4956): a Word file's version whose Check was pressed as a Note in the file's
+   * Folder, every result it has on its sentence, or the Note already made of it. Sends nothing.
    */
   editFileAsNote(item: Extract<CheckItem, { kind: "file" }>): Promise<EditFileAsNoteResult>;
   /**

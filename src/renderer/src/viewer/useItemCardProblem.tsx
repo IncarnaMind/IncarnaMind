@@ -12,11 +12,13 @@ import { useOtherCheckers } from "../otherCheckers";
 import { anotherCanCheck } from "../ownCheckWords";
 import { useAppStore } from "../store";
 import type { fileCheckProblem } from "./fileCheckProblem";
-import { forgetFileChanged } from "./useEditAsNote";
+import { forgetFileChanged, useEditAsNote } from "./useEditAsNote";
 
 /** Why a file's or a Canvas's check gave nothing or stopped, and what helps, as its card says it. */
 export function useItemCardProblem({
   item,
+  version,
+  wordFile,
   targetId,
   outcome,
   problem,
@@ -28,6 +30,10 @@ export function useItemCardProblem({
   onClose,
 }: {
   item: CheckedItem;
+  /** The version of the file its tab shows. */
+  version: string | undefined;
+  /** A Word file's name. */
+  wordFile: string | null;
   targetId: string | null;
   outcome: FileCheckOutcome | undefined;
   /** What `outcome`, or a check that couldn't be read, says. */
@@ -52,6 +58,11 @@ export function useItemCardProblem({
   const other = checkers.length > 0 && (
     <CheckWithOther checkers={checkers} rest={rest} onPress={onCheckWith} testId="file-check" />
   );
+  const asNote = useEditAsNote(item, problem?.next === "as-note" ? (version ?? null) : null, {
+    name: wordFile ?? "",
+    onOpened: onClose,
+    check: true,
+  });
   const tryAgain = {
     label: t("checks.tryAgain"),
     testId: "file-check-try-again",
@@ -90,6 +101,18 @@ export function useItemCardProblem({
       return {
         text: problem.words,
         action: countItAction(problem.sharedText, t, onTryAgain),
+        onClose: dismiss,
+      };
+    }
+    if (asNote) {
+      return {
+        text: problem.words,
+        action: {
+          label: t("checks.file.checkAsNote"),
+          testId: "file-check-as-note",
+          onClick: asNote.run,
+          disabled: asNote.working,
+        },
         onClose: dismiss,
       };
     }

@@ -24,6 +24,9 @@ test("a mail in plain text: its sentences are whole, its greeting, list and sign
   ])
     expect(lines).toContain(own);
   const zh = read("mail-plain-zh");
+  expect(zh).toContain(
+    "感谢您的来信。2025年渡轮共运送乘客218,600人次，比上一年增长12%。末班船23:40发船。",
+  );
   for (const own of ["李女士，您好：", "此致", "敬礼", "林乔", "港务局 宣传经理"])
     expect(zh).toContain(own);
 });
@@ -46,6 +49,7 @@ test.each([
   "The tide comes in at seven,\nthe tide goes out at one,\nand all the boats of Harbour Town\nlie waiting for the sun.",
   "床前明月光\n疑是地上霜\n举头望明月\n低头思故乡",
   "- name: build\n  run: make all\n  env: test",
+  "- 港口资料\n  业主：市政府\n  长度：一千二百米",
   "2024\t195,200\t338\n2025\t218,600\t341",
   "export function total(rows: readonly Row[], width: number, names: string[]) {\n  return rows.reduce((sum, row) => sum + row.passengers * width, names.length)\n}",
 ])("%j keeps its lines", (text) => {
@@ -67,6 +71,12 @@ test.each([
   const lines = withoutWraps([greeting, first, second].join("\n")).split("\n");
   expect(lines).toHaveLength(2);
   expect(lines[0]).toBe(greeting);
+});
+
+test("an item's lines are joined however many they are", () => {
+  expect(
+    withoutWraps("- children under 12\n  still travel free\n  on every line\n- dogs travel free"),
+  ).toBe("- children under 12 still travel free on every line\n- dogs travel free");
 });
 
 test("a quoted mail's lines are joined under their own sign", () => {
