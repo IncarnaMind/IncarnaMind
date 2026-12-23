@@ -1,9 +1,7 @@
 /** The results of a file's check, copied onto the lines of a later version's that read the same. */
 import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
-import { drawnAlike } from "../../../shared/drawnRadicals";
 import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
-import { foldRadicals } from "../../../shared/text";
 import { readVerification, type Verification } from "../../../shared/verification";
 import { readByStands, resolveWorkbookBasisForCarry } from "../../../shared/workbookCarry";
 import {
@@ -13,23 +11,29 @@ import {
   workbookItemKey,
 } from "../../../shared/workbookTable";
 import type { ClaimCheckAttributes } from "../../api";
+import { alikeKeyOf, readBefore } from "./alikeLines";
 import { carryRows, rowsReadWith } from "./changedRows";
 import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
-import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
+import {
+  everySentence,
+  markedSentences,
+  markOn,
+  markSentence,
+  marksByElement,
+  type SelectedSentence,
+} from "./sentences";
 import {
   fileCheckLines,
   fileNow,
-  fingerprintOf,
   isPerCellWorkbook,
   judgedWithOf,
   reframedNow,
   resolveWorkbookBasisFromBlocks,
-  standsOn,
   workbookTablesFromBlocks,
 } from "./standing";
 import { asLeft } from "./uncheckedText";
-import { createTableCache, type TableCache } from "./verifyTables";
+import { createTableCache } from "./verifyTables";
 
 /** The states of a result a check landed. */
 export const LANDED: ReadonlySet<string> = new Set(["supported", "unsupported", "contradicted"]);
@@ -44,21 +48,6 @@ export interface CarryOptions {
 }
 
 const NONE: ReadonlySet<string> = new Set();
-
-type Mark = ReturnType<typeof markedSentences>[number];
-
-export function marksByElement(blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, Mark[]> {
-  const byElement = new Map<Y.XmlElement, Mark[]>();
-  for (const mark of markedSentences(blocks)) {
-    const marks = byElement.get(mark.element);
-    if (marks) marks.push(mark);
-    else byElement.set(mark.element, [mark]);
-  }
-  return byElement;
-}
-
-export const markOn = (marks: ReadonlyMap<Y.XmlElement, Mark[]>, line: SelectedSentence) =>
-  marks.get(line.element)?.find((mark) => mark.from < line.to && mark.to > line.from);
 
 /** Whether what reads the same was found the same: else which line had which is not known for sure. */
 const agree = (checks: readonly ClaimCheckAttributes[]): boolean =>
@@ -103,37 +92,6 @@ function readingsOf(
   }
   return { landed, byRows, skipped, rows: rowsReadWith(blocks, basis) };
 }
-
-/**
- * A line's words and what frames them, the same however the same characters were read: a PDF's 口
- * was read ⼜ before #5023. Any other difference in what is read is another line.
- */
-export const alikeRead = (text: string): string => drawnAlike(foldRadicals(text));
-
-/** A file's results by what each stands on, `alikeRead`, for the same file read again (#5046). */
-function readBefore(
-  blocks: Y.XmlFragment,
-  verification: Verification,
-  carries: (check: ClaimCheckAttributes) => boolean,
-) {
-  const landed = new Map<string, ClaimCheckAttributes[]>();
-  const tableCache = createTableCache();
-  const marks = marksByElement(blocks);
-  const seen = new Set<string>();
-  for (const line of everySentence(blocks, { headings: true })) {
-    const check = markOn(marks, line)?.check;
-    if (!check || seen.has(check.id) || !carries(check)) continue;
-    seen.add(check.id);
-    const key = alikeKeyOf(line, verification, tableCache);
-    landed.set(key, [...(landed.get(key) ?? []), check]);
-  }
-  return landed;
-}
-
-const alikeKeyOf = (line: SelectedSentence, verification: Verification, tableCache: TableCache) => {
-  const { claim, context } = standsOn(line, verification, undefined, undefined, tableCache);
-  return fingerprintOf({ claim: alikeRead(claim), context: alikeRead(context) });
-};
 
 /**
  * Copies the results of `fromMindId`'s checked lines onto the same lines of `toMindId`, a later

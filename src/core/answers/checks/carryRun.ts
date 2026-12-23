@@ -16,7 +16,7 @@ import {
 } from "../../api";
 import { plainText } from "../../mindText";
 import { withRecutsIn } from "../../referenceChecks/list";
-import { alikeRead } from "./carryChecks";
+import { alikeRead } from "./alikeLines";
 import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
 import { rowKeyOf } from "./rowResults";
