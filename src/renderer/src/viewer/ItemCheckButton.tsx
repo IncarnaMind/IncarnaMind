@@ -300,6 +300,7 @@ export function ItemCheckButton({
   return (
     <>
       <CheckButton
+        of={key}
         view={view}
         open={open}
         place="strip"

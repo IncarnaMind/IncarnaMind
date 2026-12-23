@@ -98,6 +98,7 @@ function CheckEnded({ view }: { view: CheckButtonView }) {
  * drawn by nothing, for the row's fit to count before a run begins (#3765).
  */
 export function CheckButton({
+  of,
   view,
   open,
   onPress,
@@ -105,6 +106,8 @@ export function CheckButton({
   place,
   pill,
 }: {
+  /** What it checks, where one button goes on to another file: only its own run's end is said. */
+  of?: string;
   view: CheckButtonView;
   open: boolean;
   onPress(from: HTMLElement): void;
@@ -150,7 +153,7 @@ export function CheckButton({
           </span>
         )}
       </button>
-      <CheckEnded view={view} />
+      <CheckEnded key={of} view={view} />
       {onStop && (
         <button
           type="button"
