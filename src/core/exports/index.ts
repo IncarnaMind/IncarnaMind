@@ -966,7 +966,8 @@ export function createExports(deps: ExportsDependencies) {
     ): Promise<MindExport> {
       const prepared = prepare(mindId, options, othersComments, named);
       const file = await write(prepared, named !== undefined);
-      return { ...file, ...unnamedSourcesOf(prepared.gate) };
+      const { gate } = prepared;
+      return { ...file, ...unnamedSourcesOf(gate), unnamedDocuments: gate.walled };
     },
   };
 
@@ -1190,17 +1191,17 @@ function reviewOf(
   commented: readonly FailedSentence[],
   comments: number,
   takenOut = prepared.earlierCheckComments.length,
-): Pick<MindExport, "sentenceChecks" | "trackedChanges" | "earlierCheckComments"> {
+): Pick<MindExport, "sentenceChecks" | "commentsTell" | "trackedChanges" | "earlierCheckComments"> {
   const asComments = prepared.format === "docx" && prepared.options.commentFailedChecks;
+  const { tells } = asComments ? sourcesTold(commented, prepared.language) : {};
   return {
     sentenceChecks: {
       ...checksCounted(asComments ? commented : prepared.failedSentences),
       commented: asComments,
       comments: asComments ? comments : 0,
-      ...(asComments &&
-        isFileCheckTarget(prepared.mindId) &&
-        sourcesTold(commented, prepared.language)),
+      ...(tells && isFileCheckTarget(prepared.mindId) && { tells }),
     },
+    ...(tells && { commentsTell: tells }),
     trackedChanges: prepared.trackedChanges,
     ...(prepared.format === "docx" && takenOut > 0 && { earlierCheckComments: takenOut }),
   };

@@ -4,6 +4,7 @@ import type { MessageKey } from "../../../shared/i18n";
 import { mindName } from "../../../shared/naming";
 import { core, files } from "../core";
 import { saveErrorMessage } from "../errors";
+import { leftInFilesLine, unnamedSourcesPart } from "../exportChecks";
 import { showFileLabelKey } from "../fileInfo";
 import { useLanguage, useT } from "../i18n";
 import { folderName, formatCount } from "../linkedFolders";
@@ -11,8 +12,9 @@ import { useNotesExport } from "../notesExport";
 import { savedFolderLabel, useSavedFileActions } from "../outputFiles";
 import { useAppStore } from "../store";
 import { ExportSheetBody, exportRowClass, FormatField } from "./ExportSheet";
-import { ProblemLine } from "./ProblemLine";
+import { AttentionDot, ProblemLine } from "./ProblemLine";
 import { SaveToRow } from "./SaveToRow";
+import { ToldSources } from "./ToldSources";
 import {
   buttonClass,
   dialogActionsClass,
@@ -27,6 +29,7 @@ type NotesFormat = (typeof FORMATS)[number];
 type Saved = Extract<SavedNotesExport, { status: "saved" }>;
 
 const titleClass = `${dialogTitleClass} shrink-0 px-6 pt-5 pb-2.5`;
+const saidClass = "py-2.5 text-ui text-ink-secondary";
 const actionsClass = `${dialogActionsClass} shrink-0 px-6 pt-5 pb-6`;
 
 /** Asks in which format several Notes are exported and where to, one file for each, and says how it went. */
@@ -203,7 +206,9 @@ function Exported({
   const t = useT();
   const language = useLanguage();
   const { problem, run } = useSavedFileActions(t);
-  const { failures, file, stopped, written } = saved;
+  const { failures, file, leftFigures, stopped, tells, written } = saved;
+  const unnamed = unnamedSourcesPart(saved.unnamedSources, t, language);
+  const left = leftFigures && leftInFilesLine(leftFigures, t, language);
   const said = (count: number, one: MessageKey, other: MessageKey) =>
     t(count === 1 ? one : other, { count: formatCount(count, language) });
   return (
@@ -215,12 +220,28 @@ function Exported({
       </h2>
       <ExportSheetBody testId="notes-exported-body">
         {written > 0 && (
-          <p data-testid="notes-exported-where" className="py-2.5 text-ui text-ink-secondary">
+          <p data-testid="notes-exported-where" className={saidClass}>
             {`${savedFolderLabel(file, t)} › ${file.name}`}
           </p>
         )}
+        {tells && (
+          <p data-testid="notes-export-tells" className={saidClass}>
+            <ToldSources tells={tells} as="export.notes.tells" />
+          </p>
+        )}
+        {unnamed && (
+          <p data-testid="notes-export-unnamed-sources" className={saidClass}>
+            {unnamed}
+          </p>
+        )}
+        {left && (
+          <ProblemLine role="status" testId="notes-export-left-figures" className="py-2.5">
+            <AttentionDot />
+            {left}
+          </ProblemLine>
+        )}
         {stopped && (
-          <p className="py-2.5 text-ui text-ink-secondary">
+          <p className={saidClass}>
             {t("export.notes.stopped", {
               done: formatCount(written + failures.length, language),
               count: formatCount(total, language),

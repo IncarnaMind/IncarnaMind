@@ -584,7 +584,7 @@ describe("The check record as CSV", () => {
         Kind: "Sentence",
         Sentence: "Spring tides come at new moon.",
         Result: "Supported",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...tidesVersion,
         ...local,
         Checked: CHECKED,
@@ -593,7 +593,7 @@ describe("The check record as CSV", () => {
         Kind: "Sentence",
         Sentence: "Penguins nest on the harbour cliffs.",
         Result: "Not found",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...none,
         ...local,
         Checked: CHECKED,
@@ -602,7 +602,7 @@ describe("The check record as CSV", () => {
         Kind: "Sentence",
         Sentence: "Nobody would say.",
         Result: "Not checked",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...none,
         Model: "",
         Service: "",
@@ -612,7 +612,7 @@ describe("The check record as CSV", () => {
         Kind: "Sentence",
         Sentence: "Fog rolls in from the sea.",
         Result: "Unsupported",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...none,
         ...local,
         Checked: CHECKED,
@@ -648,7 +648,7 @@ describe("The check record as CSV", () => {
         Kind: "Citation",
         Sentence: "I read it in the harbour office.",
         Result: "Quote found",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...tidesVersion,
         ...incarnaMind,
         Checked: "",
@@ -829,8 +829,8 @@ describe("The check record as CSV", () => {
     await client.settled();
 
     for (const [language, result] of [
-      ["en", "Contradicted, kept by you"],
-      ["zh-CN", "与文档矛盾（你保留了原句）"],
+      ["en", "Contradicted, kept by the author"],
+      ["zh-CN", "与文档矛盾（作者保留了原句）"],
     ] as const) {
       await core.updateSettings({ user: { language } });
       const rows = parseCsv(readFileSync((await saveRecord(setup, "csv")).path, "utf8"));
@@ -874,7 +874,7 @@ describe("The check record as CSV", () => {
     expect(first).toMatchObject({
       类型: "句子",
       核对结果: "有依据",
-      文字来源: "你写的文字",
+      文字来源: "作者自己的文字",
       文档: "Tides",
       位置: "第 1 页",
       服务: "在这台电脑上",
@@ -914,7 +914,7 @@ describe("The check record as CSV", () => {
     for (const row of rows) {
       expect(row).toMatchObject({
         Sentence: RECORD_SENTENCE,
-        Text: "Your text",
+        Text: "The author’s own text",
         Document: "Tides",
         File: basename(setup.file),
         "SHA-256": setup.tides.contentHash,
@@ -1339,9 +1339,9 @@ describe("The check record as PDF", () => {
     expect(body).toContain(
       "Supported &lt;img src=x onerror=alert(1)&gt; &amp; &quot;quoted&quot; text.",
     );
-    expect(body).toContain("Partly</b> · Record cite · Your text");
-    expect(body).toContain("Choose a Document</b> · Record cite · Your text");
-    expect(body).toContain("Not found</b> · Record cite · Your text");
+    expect(body).toContain("Partly</b> · Record cite · The author’s own text");
+    expect(body).toContain("Choose a Document</b> · Record cite · The author’s own text");
+    expect(body).toContain("Not found</b> · Record cite · The author’s own text");
     expect(body).toContain("Covered</span> The first part");
     expect(body).toContain("Uncovered</span> The second part");
     expect(body).toContain("Documents to choose from</span> Tides, &lt;Candidate &amp; Co&gt;");
@@ -1367,9 +1367,9 @@ describe("The check record as PDF", () => {
     const body = printed[0]?.body ?? "";
     expect(body).toContain("记录引用（4）");
     expect(body).toContain("有依据 1 · 部分有依据 1 · 选择文档 1 · 未找到 1");
-    expect(body).toContain("部分有依据</b> · 记录引用 · 你写的文字");
-    expect(body).toContain("选择文档</b> · 记录引用 · 你写的文字");
-    expect(body).toContain("未找到</b> · 记录引用 · 你写的文字");
+    expect(body).toContain("部分有依据</b> · 记录引用 · 作者自己的文字");
+    expect(body).toContain("选择文档</b> · 记录引用 · 作者自己的文字");
+    expect(body).toContain("未找到</b> · 记录引用 · 作者自己的文字");
     expect(body).toContain("第 45 页 · 第 3–12 行");
     expect(body).toContain("附近位置</span> 第 47 页 · 第 5–9 行");
     expect(body).toContain("有依据的部分</span> The first part");

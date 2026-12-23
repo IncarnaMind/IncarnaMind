@@ -579,8 +579,9 @@ describe("Word tables in Verify: confirm-only footing and no inferred headings (
         if (saved.status !== "saved") throw new Error(`Record not saved: ${saved.status}`);
         const csvName = saved.file.name.replace(/\.pdf$/, ".csv");
         const csv = await readFile(join(outDir, csvName), "utf8");
-        expect(csv).toContain(`Sentence,${nc.totalText},Not found,`);
-        expect(csv).not.toContain(`Sentence,${nc.totalText},Supported,`);
+        const line = `${nc.rows.at(-1)?.[0]} — ${nc.rows[0]?.[1]}: ${nc.totalText}`;
+        expect(csv).toContain(`Sentence,${line},Not found,`);
+        expect(csv).not.toContain(`Sentence,${line},Supported,`);
       } finally {
         await core.close();
       }

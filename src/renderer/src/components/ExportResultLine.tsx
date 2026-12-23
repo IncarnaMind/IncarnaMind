@@ -78,7 +78,7 @@ const isPlainSaved = (result: SavedResult, t: ReturnType<typeof useT>): boolean 
   result.failures.length === 0 &&
   result.sentKept &&
   result.myCommentsLeftOut === 0 &&
-  !result.checks.tells &&
+  !result.commentsTell &&
   !result.cleanCopy?.suggestedLeftOut &&
   unmarkedChecks(result.checks, t) === null;
 
@@ -468,7 +468,7 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
       ? standing.filter((part) => part !== unread)
       : standing;
   const comments = checkComments(result.checks, t, othersWord(result));
-  const { tells } = result.checks;
+  const tells = result.checks.tells ?? result.commentsTell;
   const word = result.format === "docx";
   const mine = word ? myCommentsPart(result.myComments - result.myCommentsLeftOut, true, t) : null;
   const mineLeftOut = myCommentsPart(result.myCommentsLeftOut, false, t);
@@ -497,12 +497,19 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
           {
             testId: "export-tells",
             text: "",
-            shown: <ToldSources tells={tells} />,
-            action: {
-              label: t("export.tells.saveWithout"),
-              testId: "export-without-sources",
-              onClick: () => void saveWithoutSources(result.mindId),
-            },
+            shown: (
+              <ToldSources
+                tells={tells}
+                as={result.checks.tells ? "export.tells" : "export.notes.tells"}
+              />
+            ),
+            ...(result.checks.tells && {
+              action: {
+                label: t("export.tells.saveWithout"),
+                testId: "export-without-sources",
+                onClick: () => void saveWithoutSources(result.mindId),
+              },
+            }),
           },
         ]
       : []),
