@@ -174,6 +174,7 @@ export type SavedMindExport =
         | "footnotes"
         | "earlierCheckComments"
         | "unnamedSources"
+        | "commentsTell"
       >)
   | Exclude<SavedExport, { status: "saved" }>;
 

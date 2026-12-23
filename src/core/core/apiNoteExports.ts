@@ -38,7 +38,6 @@ export function createNoteFile(ctx: Stage36) {
       data,
       word,
       files,
-      commentsTell,
       unnamedDocuments,
       ...counts
     } = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
@@ -59,7 +58,7 @@ export function createNoteFile(ctx: Stage36) {
       counts,
       word,
       sentKept,
-      commentsTell,
+      commentsTell: counts.commentsTell,
       unnamedDocuments,
     };
   };

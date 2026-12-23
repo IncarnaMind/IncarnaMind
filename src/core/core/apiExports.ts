@@ -108,7 +108,11 @@ export function apiExports(
     printMind: async (mindId) =>
       mindExports.print(mindId, optionsFor("pdf", settings.get().user.exportOptions)),
     exportMind: async (mindId, options) => {
-      const exported = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
+      const { unnamedDocuments: _walled, ...exported } = await mindExports.export(
+        mindId,
+        options,
+        exportCheckCommentsOf(options),
+      );
       // The host saves these bytes as a file: IncarnaMind's, wherever it goes. Noting so is
       // never needed for the file itself: a copy saved while storage refuses every write (#1119)
       // still goes out.

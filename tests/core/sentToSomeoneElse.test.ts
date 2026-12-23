@@ -223,6 +223,26 @@ describe.each(["en", "zh-CN"] as const)("somebody else reads, %s", (language) =>
     };
     const cited = [await noteOf("Cites", [citing]), await noteOf("Cites too", [citing])];
 
+    // One alone says the same to the window, and keeps which Documents went unnamed to itself.
+    const alone = async (mindId: string) => {
+      const options = { format: "docx", commentFailedChecks: true } as const;
+      const saved = await core.saveMindExport(mindId, options);
+      if (saved.status !== "saved") throw new Error(saved.status);
+      const again = await core.rewriteMindExport(mindId, options, saved.file.path);
+      const made = await core.exportMind(mindId, options);
+      return [saved, again, made].map((result) => ({
+        tells: "commentsTell" in result ? result.commentsTell : undefined,
+        unnamed: "unnamedSources" in result ? result.unnamedSources?.count : undefined,
+        kept: !("unnamedDocuments" in result),
+      }));
+    };
+    const [cites] = cited;
+    if (!cites) throw new Error("No Note cites the source.");
+    expect(await alone(memo)).toEqual(
+      Array(3).fill({ tells: { names: ["Harbour facts"] }, unnamed: undefined, kept: true }),
+    );
+    expect(await alone(cites)).toEqual(Array(3).fill({ tells: undefined, unnamed: 1, kept: true }));
+
     const exported = async (mindIds: string[], format: "docx" | "markdown" = "docx") => {
       const result = await core.exportNotes({ exportId: "one", mindIds, format, folderId: null });
       if (result.status !== "saved") throw new Error(result.status);
