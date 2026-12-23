@@ -21,6 +21,7 @@ import { paragraph, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
+  boxOf,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -106,16 +107,18 @@ async function openCheckCard(window: Page) {
 async function expectCardAt(window: Page, place: string) {
   const card = window.getByTestId("claim-card");
   await expect(card).toBeVisible();
-  const at = await window.locator(place).first().boundingBox();
-  const box = await card.boundingBox();
   const size = await window.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-  if (!at || !box) throw new Error("no card or no place");
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(size.width);
-  expect(box.y + box.height).toBeLessThanOrEqual(size.height);
-  const down = Math.max(box.y - (at.y + at.height), at.y - (box.y + box.height), 0);
-  const across = Math.max(box.x - (at.x + at.width), at.x - (box.x + box.width), 0);
-  expect(down + across, "the card is beside its place").toBeLessThan(40);
+  // A PDF's marks are made anew as each page near by is drawn, so one can go while it is measured.
+  await expect(async () => {
+    const at = await boxOf(window.locator(place).first());
+    const box = await boxOf(card);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(size.height);
+    const down = Math.max(box.y - (at.y + at.height), at.y - (box.y + box.height), 0);
+    const across = Math.max(box.x - (at.x + at.width), at.x - (box.x + box.width), 0);
+    expect(down + across, "the card is beside its place").toBeLessThan(40);
+  }).toPass({ timeout: 5_000 });
 }
 
 for (const language of ["en", "zh-CN"] as const) {
