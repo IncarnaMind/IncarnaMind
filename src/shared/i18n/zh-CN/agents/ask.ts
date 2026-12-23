@@ -107,15 +107,15 @@ export const messages = {
     "在 IncarnaMind 中，我的笔记{title}（mindId：{mindId}）经核对，有 {count} 句需要留意：\n\n{sentences}\n\n请根据我的文档逐句改正，笔记的其他内容不要改动。改完后请你自己再核对一遍这篇笔记。",
   "agents.ask.request.fixAll.item": "{n}. 这句话{verdict}：{sentence}{quote}",
   "agents.ask.request.fixFile":
-    "在 IncarnaMind 中，你提交的文件{title}（第 {version} 版，来自 {path}）经核对，这一处{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档在文件里改正，其他内容不要改动，然后用 hand_over_file 重新提交这个文件。",
+    "在 IncarnaMind 中，你提交的文件{title}（第 {version} 版，来自 {path}）经核对，这一处{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档在文件里改正，其他内容不要改动，存回原来的路径，再用 hand_over_file 重新提交这个文件。",
   "agents.ask.request.fixFile.item": "{n}. {where}这一处{verdict}：{sentence}{quote}",
   "agents.ask.request.fixFile.notFound":
-    "这一处在我的文档中没有找到：请在文档中找到依据，或者告诉我确实没有。不要编造来源。",
+    "这一处在我的文档中没有找到：请在文档中找到依据；确实没有的话，保留原句，并告诉我没有。不要编造来源。",
   "agents.ask.request.fixFile.where": "在{where}：",
   "agents.ask.request.fixFileAll":
-    "在 IncarnaMind 中，你提交的文件{title}（第 {version} 版，来自 {path}）经核对，有 {count} 处需要留意：\n\n{sentences}\n\n请根据我的文档在文件里逐一改正，其他内容不要改动，然后用 hand_over_file 重新提交这个文件。",
+    "在 IncarnaMind 中，你提交的文件{title}（第 {version} 版，来自 {path}）经核对，有 {count} 处需要留意：\n\n{sentences}\n\n请根据我的文档在文件里逐一改正，其他内容不要改动，存回原来的路径，再用 hand_over_file 重新提交这个文件。",
   "agents.ask.request.fixFileAll.notFound":
-    "在我的文档中没有找到的是第 {numbers} 处：请逐一在文档中找到依据，或者告诉我确实没有。不要编造来源。",
+    "在我的文档中没有找到的是第 {numbers} 处：请逐一在文档中找到依据；确实没有的，保留原句，照常提交文件，并告诉我是哪几处。不要编造来源。",
   "agents.ask.request.fixMyFile":
     "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，这句话{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档改正这句话，在对话里告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。如果我的文档不足以改正这句话，请直接告诉我。",
   "agents.ask.request.fixMyFile.item": "{n}. {where}这句话{verdict}：{sentence}{quote}",

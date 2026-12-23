@@ -6,6 +6,7 @@ import type { CallHears, CallStarting, RunGrant } from "../askedChecks";
 import type { createCheckRulesTracker } from "../checkRulesPaging";
 import type { createGivenHandles } from "../handleRepair";
 import type { createNewerVersionCheckStopper } from "../newerVersionCheck";
+import type { createOtherLanguageSearch } from "../otherLanguageSearch";
 import type { JudgingRules } from "../ownCheck";
 import type { PassageCiteRegistry } from "../passageCites";
 import type { createPassageWindowFormatter } from "../passageWindowFormat";
@@ -46,6 +47,8 @@ export type AccessCall = <T>(
 ) => Promise<T>;
 
 export interface AccessStage1 {
+  /** Text the AI writes, as it goes into a Note or file; `mindId` for one that is there already. */
+  cleanWritten(text: string, mindId?: string): string;
   readonly pairingId: string;
   readonly grant: RunGrant | undefined;
   readonly askedIn: string | null;
@@ -61,6 +64,7 @@ export interface AccessStage1 {
   readonly given: () => ReturnType<typeof createGivenHandles>;
   readonly t: Say;
   readonly ownPending: Set<string>;
+  readonly otherLanguages: ReturnType<typeof createOtherLanguageSearch>;
   readonly rechecked: Map<string, { hash: string | null; now: CitationRecheck }>;
   readonly opened: (item: AgentOpened["item"]) => void;
   readonly pictureLimit: { max: number };

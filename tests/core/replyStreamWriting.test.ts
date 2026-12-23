@@ -240,7 +240,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
   // protects=text after <<note ¶0+>> streams chunk by chunk as NoteDraftEvent deltas with zero MCP calls, shows writing status, never leaks the marker or written text into conversation reply, and lands identically to propose_changes (#4392); fails_when=text or marker appears in reply, skips draft deltas, or differs from propose_changes
   it("streams chunk-by-chunk draft deltas, keeps reply empty, and lands identically to propose_changes", async () => {
     const richMarkdown = [
-      "# Harbour Summary",
+      "# Crossing Summary",
       "",
       "Ferries carried **212,000** passengers across the northern crossing.",
       "",
@@ -255,8 +255,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       "中文摘要：渡轮全年运送了 212,000 名乘客，四号泊位于五月启用。",
     ].join("\n");
     const chunks = [
-      "# Harb",
-      "our Summary\n\nFerries carried **212,0",
+      "# Cros",
+      "sing Summary\n\nFerries carried **212,0",
       "00** passengers across the northern crossing.\n\n- Berth 4 opened in May\n- Peak crossings ran every 20 minutes\n\n| Metric | Val",
       "ue |\n| --- | --- |\n| Pass",
       "engers | 212,000 |\n| Berths | 4 |\n\n中文摘要：渡轮全年运",

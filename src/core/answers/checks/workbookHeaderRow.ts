@@ -2,6 +2,7 @@
  * Which row of a workbook's sheet heads its columns (#3278): its first row when that holds only
  * words, or one under a few rows of title and units, with figures below it in its columns.
  */
+import { UNIT_LABEL_WORDS } from "../../../shared/unitLines";
 import { isWorkbookTextFigure } from "../../../shared/workbookTable";
 import type { WorkbookCell } from "../../workbooks/model";
 
@@ -19,8 +20,7 @@ const isHeaderRow = (cells: readonly WorkbookCell[]): boolean =>
 
 const MAX_PREAMBLE_ROWS = 10;
 
-const PREAMBLE_MULTIPLIER =
-  /(?:×|x\s*1[,0]+|\b(?:unit|units|scale|round|rounded|figures|amounts|basis|currency)\b|单位|币种|金额)/iu;
+const PREAMBLE_MULTIPLIER = new RegExp(`×|x\\s*1[,0]+|${UNIT_LABEL_WORDS}`, "iu");
 
 function isPreambleRow(cells: readonly WorkbookCell[]): boolean {
   if (cells.length <= 1) return true;

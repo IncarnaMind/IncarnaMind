@@ -49,6 +49,37 @@ describe("the rules recorded with a whole-Note Check offer (#4341)", () => {
     expect(plainRules).toBe("plain rules");
   });
 
+  // protects=an offer with no room for a workbook's row of the period is sent with the Passages it always had (#5038); fails_when=the row makes the whole offer go without Passages, or takes the place of one
+  it("leaves a period's row out of an offer it has no room for", async () => {
+    const row: AgentPassage = {
+      passageId: "row-1",
+      documentId: "doc-2",
+      document: "Revenue",
+      location: null,
+      text: "Q3 2026\t47.9",
+    };
+    const attach = (room: number) =>
+      attachPreloadOfferPassages({
+        loadEntries: async () => [
+          { sentence, passages: [passage, row], cites: [], ifRoom: new Set([row]) },
+        ],
+        onLoadError: (error) => {
+          throw error;
+        },
+        givenHow: () => ({ how: "rules with Passages", commit: () => {} }),
+        makeCandidate: (sentences, how, passages) => ({ sentences, how, passages }),
+        plainSentences: [sentence],
+        plainHow: "plain rules",
+        onPlainFallback: () => {},
+        resultFits: (value) => ((value as { passages?: unknown[] }).passages ?? []).length <= room,
+      });
+    const given = async (room: number) =>
+      (await attach(room))?.passages?.map(({ passageId }) => passageId);
+    expect(await given(2)).toEqual(["passage-1", "row-1"]);
+    expect(await given(1)).toEqual(["passage-1"]);
+    expect(await given(0)).toBeUndefined();
+  });
+
   // protects=after a first attempt sent the plain offer and a second sends the offer with Passages again, what is recorded as sent follows each delivery (#4341); fails_when=the second delivery sends the offer with Passages while the plain offer's rules stay recorded
   it("records the rules of whichever offer each delivery sends", () => {
     const prepared = createPreparedPreloadDelivery(

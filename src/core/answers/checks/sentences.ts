@@ -34,6 +34,7 @@ import { sentencesAt } from "../../../shared/sentenceCuts";
 import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
+import { isUnitLine } from "../../../shared/unitLines";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
 import {
   labelsItsRow,
@@ -403,10 +404,15 @@ export const isTableCaption = (element: Y.XmlElement): boolean =>
 
 /**
  * A sentence that only names the Document it cites says where, not what (#3093), and a line left to
- * be filled in says nothing yet (#5023): no check reads either.
+ * be filled in says nothing yet, as one that only gives a table's unit (#5023): no check reads them.
  */
-const statesNothing = (span: { text: string; citations: readonly CitedSource[] }) =>
-  onlyNamesItsSource(span.text, span.citations) || isLeftBlank(span.text);
+const statesNothing = (
+  element: Y.XmlElement,
+  span: { text: string; citations: readonly CitedSource[] },
+) =>
+  onlyNamesItsSource(span.text, span.citations) ||
+  isLeftBlank(span.text) ||
+  isUnitLine(span.text, cellAround(element) !== null);
 
 /** A paragraph no check reads as sentences: a table's heading, an Analysis table's caption or cell. */
 const notSentences = (element: Y.XmlElement) =>
@@ -475,7 +481,7 @@ export function selectedSentences(
           waiting.changeIds.push(...changes.filter((id) => !waiting.changeIds.includes(id)));
           continue;
         }
-        if (statesNothing(span)) {
+        if (statesNothing(element, span)) {
           named.push({ element, from: span.from, to: span.extent });
           continue;
         }
@@ -558,7 +564,7 @@ export function everySentence(
     const frame = claimFrame(element, isPerCellWorkbook);
     const blockFigures = figures?.get(blockId) ?? [];
     return checkableSentenceSpans(frame)
-      .filter((span) => !statesNothing(span))
+      .filter((span) => !statesNothing(element, span))
       .map((span) => ({
         element,
         blockId,
@@ -581,7 +587,7 @@ export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
   return textBlocks(blocks, { notes: true }).flatMap(({ element, busy }) => {
     if (busy || !isText(element, false)) return [];
     return checkableSentenceSpans(claimFrame(element, isPerCellWorkbook)).flatMap((span) =>
-      statesNothing(span) ? [{ element, from: span.from, to: span.extent }] : [],
+      statesNothing(element, span) ? [{ element, from: span.from, to: span.extent }] : [],
     );
   });
 }

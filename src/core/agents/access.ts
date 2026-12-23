@@ -95,6 +95,7 @@ import {
   countedBy,
   countsOf,
   EXPLAIN_IN_LINES,
+  EXPLAIN_TOO,
   NOT_KEPT_LINES,
   paragraphStretches,
   parseChanges,
@@ -225,6 +226,7 @@ import {
 } from "./access/text";
 import { createAccessWordTool } from "./access/wordTool";
 import { type Looking, lookingParts } from "./ask";
+import { askedAgain } from "./askedAgain";
 import {
   type CallHears,
   type CallStarting,
@@ -241,7 +243,7 @@ import { CITATION_TOKEN, citeTag, randomCiteCode } from "./citations";
 import { cantCheckScanPlaces, recordLandedCitations } from "./citedPlaces";
 import { findReportableInlineTags } from "./codeSpanReports";
 import { conversationFilesAccessFields } from "./conversationFilesPrompt";
-import { allDocumentsOfGrant } from "./conversationFilesSession";
+import { allDocumentsOfGrant, cleanWrittenOf } from "./conversationFilesSession";
 import { createGivenHandles } from "./handleRepair";
 import {
   findInlineQuoteTags,
@@ -267,6 +269,7 @@ import {
   refusedChangeProblem,
 } from "./noteWriteRefusal";
 import { resolveBuiltOnTold } from "./noteWriteVersion";
+import { createOtherLanguageSearch, languageNames, languagesInFolder } from "./otherLanguageSearch";
 import {
   type CheckHolds,
   frameHolds,
@@ -333,6 +336,7 @@ import {
   parseWorkedCiteInput,
   type ReportCiteInput,
   resolveReportResultCites,
+  writtenByRun,
 } from "./reportCheckInputs";
 import {
   classifyReportEvidence,
@@ -347,6 +351,7 @@ import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
 import { conversationFileQuotes } from "./reportFileQuoteResolver";
 import { createMovedFiles } from "./reportMovedFiles";
 import type { KeptRequest, RequestFixQuote, RequestNamed, RequestPaged } from "./requests";
+import { createRestOfSource } from "./restOfSource";
 import {
   DEFAULT_RESULT_BOUND,
   fitInWindows,
@@ -579,7 +584,12 @@ export function createAgentAccess(
 
   const internalProposeInputs = new WeakMap<AgentProposeInput, ReplyWritingLandControl | null>();
 
+  const otherLanguages = createOtherLanguageSearch(
+    languagesInFolder(deps, (folderIds) => searchScopeOf(deps.admit(pairingId), folderIds)),
+  );
+
   const rulesTracker = createCheckRulesTracker({
+    languages: (folderId) => languageNames(otherLanguages.languages(folderId)),
     bound,
     fits: resultFits,
     withNarrowRules: (rules) => narrowCheck.withNarrowRules(rules, grant),
@@ -639,6 +649,7 @@ export function createAgentAccess(
   const preloadOffer = preloads.offer;
 
   const stage1: AccessStage1 = {
+    cleanWritten: cleanWrittenOf(grant),
     askedIn,
     bound,
     conversationFiles,
@@ -652,6 +663,7 @@ export function createAgentAccess(
     markSessionUnknown,
     noteSessionRead,
     opened,
+    otherLanguages,
     ownPending,
     pairingId,
     passageCites,
@@ -876,6 +888,8 @@ export function createAgentAccess(
         ? done.result
         : (fitResult(done.result as object, done.bound) as T);
       const uniqueDocIds = commitDone(done);
+      const reads = deliveredReads(done.reads, done.result, bounded);
+      restOfSource.read(reads);
       if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
       record(
         done.failed ? "failed" : "done",
@@ -891,7 +905,7 @@ export function createAgentAccess(
         done.usageMeta,
         done.handed,
         done.nothingLeft,
-        deliveredReads(done.reads, done.result, bounded),
+        reads,
         done.declared,
         done.touchedDocuments,
         done.changeRequest,
@@ -1071,6 +1085,16 @@ export function createAgentAccess(
   } = readStateMod;
   const readPartOfMod = createReadPartOf(stage2, scopeMod, readStateMod);
   const { partOf } = readPartOfMod;
+
+  const restOfSource = createRestOfSource({
+    shown: () => given().shown(),
+    inOneRead: (documentId) => {
+      const limit = currentPartBound();
+      const start = [documentId, 0, true, 0, undefined, undefined, limit] as const;
+      const { result } = partOf(deps.admit(pairingId), ...start);
+      return result.next === null ? result : null;
+    },
+  });
   const readDocumentMod = createReadDocument(
     stage2,
     callFormatMod,
@@ -5230,7 +5254,7 @@ export function createAgentAccess(
         let textAt = 0;
         const resolvedAsked: AskedChange[] = asked.map((change) => {
           if (change.kind === "remove") return change;
-          const nextText = (inline.texts[textAt++] ?? "").trim();
+          const nextText = stage1.cleanWritten(inline.texts[textAt++] ?? "", mind.id).trim();
           if (nextText === "") {
             throw invalidNoteWrite(t, "empty-text", "agents.propose.text", { name: change.name });
           }
@@ -6557,7 +6581,16 @@ export function createAgentAccess(
             ? input.rows
             : undefined;
           const changedDocsByN = new Map<number, string[]>();
-          const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
+          const held =
+            share || grant?.kind === "conversation"
+              ? undefined
+              : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
+          // The task's check: this one, or one it came after. A report of an earlier one lands in
+          // it but never carries it on in place of this one, which would end on its verdicts.
+          const checks = held ? [held, ...held.before] : [];
+          const holder = checks.find((each) => each.tasks.has(task));
+          const byNumber = holder?.tasks.get(task);
+          const reported = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
             const doesntAddUp = parseSumIds(each.doesntAddUp);
@@ -6591,18 +6624,8 @@ export function createAgentAccess(
               workings.push({ n: each.n, problem: working.problem });
             }
             // The run's report named it too; told here beside the sentence, the agent can cite its quote.
-            if (
-              run &&
-              !run.ok &&
-              run.reason === "number-not-worked-out" &&
-              run.detail &&
-              !classified.suppressRunProblem
-            ) {
-              workings.push({
-                n: each.n,
-                problem: `the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
-              });
-            }
+            const writes = classified.suppressRunProblem ? null : writtenByRun(run);
+            if (writes) workings.push({ n: each.n, problem: writes });
             if (classified.changedDocs.length > 0) {
               changedDocsByN.set(each.n, [...classified.changedDocs]);
               moved.sentence(each.n, [...outcomes, ...resolvedCites.replacedOutcomes]);
@@ -6635,6 +6658,35 @@ export function createAgentAccess(
               },
             ];
           });
+          const drawnPage = share?.tasks.get(task);
+          const lineOf = (n: number) =>
+            drawnPage ? drawnPage.lines[drawnPage.numbers.indexOf(n)] : byNumber?.get(n);
+          const itsCheck = share ?? holder;
+          const sentBefore = new Set(
+            reported.flatMap(({ n }) => {
+              const line = lineOf(n);
+              return itsCheck && line !== undefined && askedAgain.has(itsCheck, line) ? [n] : [];
+            }),
+          );
+          const looked = conversationFiles
+            ? reported
+            : otherLanguages.searchedResults(
+                itsCheck,
+                reported,
+                allDocumentsOfGrant(grant) ? null : mind.folderId,
+                lineOf,
+                (n, languages) => {
+                  workings.push({ n, problem: t("agents.check.otherLanguage", { languages }) });
+                },
+              );
+          const judged = conversationFiles
+            ? looked
+            : restOfSource.readResults(itsCheck, looked, lineOf, (n, documents) => {
+                workings.push({ n, problem: t("agents.check.restOfSource", { documents }) });
+              });
+          const sentBack = reported.flatMap((each) =>
+            judged.includes(each) ? [] : [{ ...each, sentBack: "now" as const }],
+          );
           if (share) {
             inItsTask(
               share,
@@ -6716,15 +6768,6 @@ export function createAgentAccess(
             each.kind === "changed" && each.documentId ? [each.documentId] : [],
           );
           const reportedReadIds = sessionReads.reported([...reportDocIds, ...changedDocIds]);
-          const held =
-            share || grant?.kind === "conversation"
-              ? undefined
-              : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
-          // The task's check: this one, or one it came after. A report of an earlier one lands in
-          // it but never carries it on in place of this one, which would end on its verdicts.
-          const checks = held ? [held, ...held.before] : [];
-          const holder = checks.find((each) => each.tasks.has(task));
-          const byNumber = holder?.tasks.get(task);
           const givenAt = holder?.givenAt.get(task);
           // A result never replaces one that a check of every sentence again begun after this page
           // was given landed for the same sentence, while that result stands: the User asked for
@@ -6767,7 +6810,16 @@ export function createAgentAccess(
                   inScope,
                   pairing.name,
                   task,
-                  passHolds.size > 0 ? judged.filter((each) => !passHolds.has(each.n)) : judged,
+                  [
+                    ...judged.flatMap((each) =>
+                      passHolds.has(each.n)
+                        ? []
+                        : sentBefore.has(each.n)
+                          ? [{ ...each, sentBack: "before" as const }]
+                          : [each],
+                    ),
+                    ...sentBack,
+                  ],
                   libraryVersionOf(pairing, scopeMindId),
                   share,
                   reportRunKey,
@@ -6820,6 +6872,7 @@ export function createAgentAccess(
             changesNotKept,
             replacedOutsideScope = [],
             explainIn,
+            explainToo,
             evidenceUnkept,
             left,
             results,
@@ -6828,7 +6881,16 @@ export function createAgentAccess(
             rowsNotAnswered = [],
             rowExample,
           } = landed.value;
-          narrowCheck.appendCheckAnywayWorkings(workings, landed.value.checkAnywayRefused);
+          const { checkAnywayRefused = [] } = landed.value;
+          for (const n of [...(explainIn?.sentences ?? []), ...checkAnywayRefused]) {
+            const line = lineOf(n);
+            if (itsCheck && line !== undefined) askedAgain.first(itsCheck, line);
+          }
+          for (const n of explainToo?.sentences ?? []) {
+            const working = workings.find((each) => each.n === n);
+            if (working && explainToo) working.problem += ` ${t(EXPLAIN_TOO[explainToo.language])}`;
+          }
+          narrowCheck.appendCheckAnywayWorkings(workings, checkAnywayRefused);
           const told = (rows: readonly string[]) =>
             rows.slice(0, ROWS_NOT_GIVEN).map((row) => clip(row, ROW_NAME_CHARS));
           const rowsNotMap =

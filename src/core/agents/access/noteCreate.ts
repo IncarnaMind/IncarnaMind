@@ -49,7 +49,7 @@ export function createNoteCreate(
     disclosed: string[];
   },
 ): Pick<AgentAccess, "createMind"> & ThisType<AgentAccess> {
-  const { call, conversationFiles, deps, grant, opened, pairingId, t } = base;
+  const { call, cleanWritten, conversationFiles, deps, grant, opened, pairingId, t } = base;
   const { leftOut, tellCitations, visualsFor } = citationTellMod;
   const { notStopped, unreadNoteWarning } = callFormatMod;
   const { scopeOf, stillReaching } = scopeMod;
@@ -77,7 +77,7 @@ export function createNoteCreate(
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
-        const rawTitle = draftTitle(input?.title);
+        const rawTitle = cleanWritten(draftTitle(input?.title));
         const writtenInput = draftText(input?.markdown);
         placeToWriteIn(admitted, input?.folderId);
         const visuals = await visualsFor([writtenInput]);
@@ -102,7 +102,7 @@ export function createNoteCreate(
         }
         const inScope = new Set(scopeOf(pairing, undefined));
         const inline = resolveInlineCitations(pairing, inScope, [writtenInput], inlineFiles);
-        const written = (inline.texts[0] ?? "").trim();
+        const written = cleanWritten(inline.texts[0] ?? "").trim();
         if (written === "") {
           throw new AgentRefusedError("invalid", t("agents.create.emptyText"));
         }
