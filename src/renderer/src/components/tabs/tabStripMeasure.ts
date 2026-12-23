@@ -189,6 +189,7 @@ export function fitStripLayout(
   wholeTabs();
   band.removeAttribute("data-fit");
   for (const step of STEPS) delete band.dataset[step];
+  delete band.dataset.newAway;
   let reservedRoom = 0;
   // Asked with the ⌄ a hidden tab needs, and with the Check as wide as a run makes it, so a press
   // finds Version and Export where they stay (#3765, #4163).
@@ -264,8 +265,18 @@ export function fitStripLayout(
     return { result, hiding: hidingIn(result), squeezed, free, taken, measured };
   };
 
-  let outcome = fitWith(0);
-  if (outcome.hiding > 0) outcome = fitWith(SHOW_ALL_PX);
+  const fitted = () => {
+    const whole = fitWith(0);
+    return whole.hiding > 0 ? fitWith(SHOW_ALL_PX) : whole;
+  };
+  let outcome = fitted();
+  const controlsRoom = Number.parseFloat(
+    controls?.style.getPropertyValue("--note-controls-room") ?? "",
+  );
+  if (check && controlsRoom < checkRoom()) {
+    band.dataset.newAway = "";
+    outcome = fitted();
+  }
   if (!short && !("checkCompact" in band.dataset)) {
     controls?.style.removeProperty("--note-check-reserve");
   }

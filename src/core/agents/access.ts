@@ -233,13 +233,7 @@ import {
 } from "./askedChecks";
 import { canvasReached } from "./canvases";
 import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
-import {
-  type CheckHolds,
-  checkRulesCallbacks,
-  createCheckRulesTracker,
-  frameHolds,
-  type RulesWay,
-} from "./checkRulesPaging";
+import { checkRulesCallbacks, createCheckRulesTracker, type RulesWay } from "./checkRulesPaging";
 import { matchCitationParagraphs } from "./citationAdvice";
 import { citationOf } from "./citationAttributes";
 import { CITATION_TOKEN, citeTag, randomCiteCode } from "./citations";
@@ -273,6 +267,8 @@ import {
 } from "./noteWriteRefusal";
 import { resolveBuiltOnTold } from "./noteWriteVersion";
 import {
+  type CheckHolds,
+  frameHolds,
   type JudgingRules,
   OWN_VERDICTS,
   type OwnVerdict,
@@ -332,6 +328,7 @@ import { AgentRefusedError, NotReachedError, StoppedCall, text, whole } from "./
 import { NEWER_VERSION_WRITE_TOOLS, type ReplyWritingLandControl } from "./replyWritingTypes";
 import {
   parseOpeningFlag,
+  parseSumIds,
   parseWorkedCiteInput,
   type ReportCiteInput,
   resolveReportResultCites,
@@ -2081,15 +2078,16 @@ export function createAgentAccess(
     };
   };
 
-  const { formatPassageWindow, asResult, batchWindowFor } = createPassageWindowFormatter({
-    passageReading,
-    notCited: (id) => deps.notCited(id),
-    indexPassage: (...args) => passageCites.indexPassage(...args),
-    placeOf,
-    bestSentence,
-    citeSentence,
-    label,
-  });
+  const { formatPassageWindow, asResult, batchWindowFor, locationOf } =
+    createPassageWindowFormatter({
+      passageReading,
+      notCited: (id) => deps.notCited(id),
+      indexPassage: (...args) => passageCites.indexPassage(...args),
+      placeOf,
+      bestSentence,
+      citeSentence,
+      label,
+    });
 
   /**
    * The task this connection was last given per Note in a shared check: asking again for sentences
@@ -2156,6 +2154,7 @@ export function createAgentAccess(
     ...stage2,
     asResult,
     batchWindowFor,
+    locationOf,
     checkRunIds,
     checkRuns,
     connection,
@@ -2909,7 +2908,10 @@ export function createAgentAccess(
     around: (page: AgentCheckTask, facts?: string) => R,
     redo?: Redo,
     carried?: string,
+    tooLongBefore = 0,
   ): DirectPage<R> => {
+    const existing = deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
+    if (way === "call" && existing) refs.forgetUnanswered(existing);
     const found = deps.checkTask(
       mind.id,
       checkReach(pairing),
@@ -2918,7 +2920,11 @@ export function createAgentAccess(
       undefined,
       false,
       runKey,
-      deps.checkRuns.direct.get(directKey(pairing.id, mind.id))?.again?.apart,
+      existing?.again?.apart,
+      {
+        references: existing?.references,
+        ...(every && existing?.again && { doneIds: existing.again.ids }),
+      },
     );
     if (!found.ok) throw notJudged(found.reason, mind, pairing);
     workOut.checks(pairing.id, mind.id);
@@ -2926,6 +2932,7 @@ export function createAgentAccess(
       task,
       frames,
       sentences: allSentences,
+      referenceOffer,
       sheets,
       framingSheets,
       sheetFraming,
@@ -3031,7 +3038,14 @@ export function createAgentAccess(
       );
       return build(packed.sheets, packed.sheetsNext, sheetNotes);
     };
-    let tooLongNotice: string | undefined;
+    const tooLongText = (count: number) =>
+      count > 0
+        ? t(
+            count === 1 ? "agents.check.sentenceTooLong.one" : "agents.check.sentenceTooLong.other",
+            { count },
+          )
+        : undefined;
+    let tooLongNotice = tooLongText(tooLongBefore);
     if (pendingSentences.length > 0) {
       const initialSentSheets =
         sheets &&
@@ -3059,15 +3073,6 @@ export function createAgentAccess(
           redo,
           list.map((each) => ({ n: each.n, id: sentenceIdOf(each) })),
         );
-      const tooLongText = (count: number) =>
-        count > 0
-          ? t(
-              count === 1
-                ? "agents.check.sentenceTooLong.one"
-                : "agents.check.sentenceTooLong.other",
-              { count },
-            )
-          : undefined;
       // Every sentence is sized alone in a task of its own, all saying the same counts.
       const moreTexts = new Map<string, string | undefined>();
       const shown = ({ id: _id, ...sentence }: (typeof pendingSentences)[number]) => sentence;
@@ -3142,6 +3147,7 @@ export function createAgentAccess(
       // Sentences too long to fit whole on a page of their own without the rules are never cut: mark
       // Not checked ("too-long"), the same whichever page they would have been on (#3948).
       const tooLongItems: typeof pendingSentences = [];
+      const tooLongCount = () => tooLongBefore + tooLongItems.length;
       let eligible: typeof pendingSentences = [];
       // A sentence's task alone is written out as its frame's task with no sentence, the
       // sentence's JSON between the brackets: each part is sized once, and the sizes add
@@ -3170,13 +3176,13 @@ export function createAgentAccess(
         return size;
       };
       for (const sentence of pendingSentences) {
-        const alone = [envelopeOf(sentence, tooLongItems.length + 1), jsonSize(shown(sentence))];
+        const alone = [envelopeOf(sentence, tooLongCount() + 1), jsonSize(shown(sentence))];
         if (joinedFits(alone, bound)) eligible.push(sentence);
         else tooLongItems.push(sentence);
       }
       if (tooLongItems.length > 0) {
         markTooLongBatch(tooLongItems);
-        tooLongNotice = tooLongText(tooLongItems.length);
+        tooLongNotice = tooLongText(tooLongCount());
       }
       // Match the per-sentence size test against the exact final page envelope so a boundary
       // sentence never yields an empty `sentences: []` part first (#3941).
@@ -3201,7 +3207,7 @@ export function createAgentAccess(
             useSheets,
             sheetsNext,
             sheetNotes,
-            tooLongItems.length,
+            tooLongCount(),
             how === pointer ? said : leadOf(said, list),
           );
         };
@@ -3298,11 +3304,23 @@ export function createAgentAccess(
           if (firstTooLong) {
             tooLongItems.push(firstTooLong);
             markTooLongBatch([firstTooLong]);
-            tooLongNotice = tooLongText(tooLongItems.length);
+            tooLongNotice = tooLongText(tooLongCount());
           }
           eligible = restEligible;
           continue;
         }
+        const directRefs = refs.fitDirect({
+          check,
+          offer: referenceOffer,
+          sheets,
+          shownCount,
+          pageOf,
+          handedOn,
+          fitWhile,
+          fitWhileBound,
+          bound,
+        });
+        shownCount = directRefs.count;
         const shown = eligible.slice(0, shownCount);
         deps.keepTaskOnly(
           mind.id,
@@ -3317,7 +3335,7 @@ export function createAgentAccess(
         check.givenAt.set(task, nextInOrder());
         check.ended = false;
         lastDirectTaskByMind.set(mind.id, task);
-        const asks = refs.beside(check, mind, task, sheets, fitWhile, pageOf(shownCount), handedOn);
+        const asks = directRefs.claim(task);
         return {
           kind: "page",
           result: packDirectSheets(
@@ -3329,6 +3347,23 @@ export function createAgentAccess(
           count: shownCount,
           ...(rules.sent && { sent: rules.sent }),
         };
+      }
+      // Every sentence the list waited for was too long: what waited goes on without them (#4244).
+      if (tooLongItems.length > 0 && referenceOffer && referenceOffer.length > 0) {
+        return directPage(
+          pairing,
+          mind,
+          every,
+          scopeMindId,
+          notRead,
+          runKey,
+          way,
+          lead,
+          around,
+          redo,
+          carried,
+          tooLongCount(),
+        );
       }
     }
     // The task of a page with nothing left is handed out too, and its report answered as the core
@@ -6515,6 +6550,7 @@ export function createAgentAccess(
           const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
+            const doesntAddUp = parseSumIds(each.doesntAddUp);
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             if (verdict === undefined) return [];
             const resolvedCites = resolveReportResultCites(each, resolveReportCite);
@@ -6582,6 +6618,7 @@ export function createAgentAccess(
                 ...(classified.replacedUnconfirmed && { replacedUnconfirmed: true }),
                 change,
                 ...(parseOpeningFlag(each.opening) === true && { opening: true }),
+                ...(doesntAddUp.length > 0 && { doesntAddUp }),
                 ...(rowsApply && { rowsApply }),
               },
             ];
@@ -6679,7 +6716,7 @@ export function createAgentAccess(
           const givenAt = holder?.givenAt.get(task);
           // A result never replaces one that a check of every sentence again begun after this page
           // was given landed for the same sentence, while that result stands: the User asked for
-          // every sentence again since (#3948).
+          // every sentence again since (#3948). Nor does it mark a line left out by then (#4244).
           const passesAfter =
             givenAt === undefined
               ? []
@@ -6690,18 +6727,22 @@ export function createAgentAccess(
             return id !== undefined && pass ? [{ n: each.n, id, pass }] : [];
           });
           const inNote =
-            againLanded.length > 0
+            passesAfter.length > 0
               ? sentencesNow(pairing, mind.id, true, scopeMindId, reportRunKey)
               : null;
-          const toJudge = inNote
-            ? (sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey)?.sentences ?? null)
-            : null;
+          const toJudge =
+            againLanded.length > 0
+              ? (sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey)?.sentences ??
+                null)
+              : null;
           const now = inNote ? resultsNow(inNote) : null;
-          const passHolds = new Set(
-            againLanded.flatMap(({ n, id, pass }) =>
+          const leftOutSince = new Set(inNote?.skippedIds ?? []);
+          const passHolds = new Set([
+            ...againLanded.flatMap(({ n, id, pass }) =>
               now && toJudge && standsAmong(now, toJudge, pass.landed)(id) ? [n] : [],
             ),
-          );
+            ...judged.flatMap(({ n }) => (leftOutSince.has(byNumber?.get(n) ?? "") ? [n] : [])),
+          ]);
           const onlyNarrow =
             grant?.kind === "conversation" ? conversationHeld.onlyScopeOf(task) : undefined;
           // A task none of the checks of this Note by this AI kept gave is refused as unknown,
@@ -6729,6 +6770,12 @@ export function createAgentAccess(
             if (share && (landed.reason === "changed" || landed.reason === "unknown-task")) {
               conversationHeld.delete(mind.id);
               releaseTask(mind.id, task, share);
+            } else if (
+              !share &&
+              holder &&
+              (landed.reason === "changed" || landed.reason === "unknown-task")
+            ) {
+              refs.forget(holder, task);
             }
             throw notJudged(landed.reason, mind, pairing);
           }
@@ -6742,7 +6789,13 @@ export function createAgentAccess(
               reportHookError("citationsMade", mind.id, pairing, error);
             }
           }
-          refs.answer(share, directKey(pairing.id, mind.id), mind.id, task, input.references);
+          const leftOutNow = refs.answer(
+            share,
+            directKey(pairing.id, mind.id),
+            mind.id,
+            task,
+            input.references,
+          );
           const {
             marked,
             unconfirmed,
@@ -6803,7 +6856,8 @@ export function createAgentAccess(
               seen.add(each.n);
               const id = byNumber.get(each.n);
               if (id === undefined || notStanding.has(each.n)) continue;
-              const result = each.verdict === "nothing-to-check" ? null : results.get(id);
+              const nothing = each.verdict === "nothing-to-check" ? null : undefined;
+              const result = results.get(id) ?? nothing;
               if (result !== undefined) holder.landed.set(id, result);
             }
           }
@@ -6828,7 +6882,7 @@ export function createAgentAccess(
             }
             if (unconfirmed.length === 0 && unreported.length === 0 && changed.length === 0) {
               trackedAgain.byTask.delete(task);
-              if (left) {
+              if (left && !leftOutNow) {
                 moreAgainPending = left.unskipped().some((id) => !trackedAgain.ids.has(id));
               } else {
                 const leftAgain = deps.checkTask(
@@ -6855,7 +6909,7 @@ export function createAgentAccess(
           // and the run: what the run ended with evidence it couldn't keep is no page left (#3961).
           const again = unconfirmed.length > 0 || unreported.length > 0;
           const pendingNow = () => {
-            if (left) return left.pending();
+            if (left && !leftOutNow) return left.pending();
             const leftNow = deps.checkTask(
               mind.id,
               inScope,

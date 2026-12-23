@@ -1221,7 +1221,8 @@
     display: flex;
   }
   /* Short of room, Version leaves first and then Export, both in the ⋯ menu: the shown tab keeps
-     its least width, Check its word (#3765, #4163, #4189). */
+     its least width, Check its word (#3765, #4163, #4189). "+" leaves last. */
+  .tab-strip[data-new-away] .tab-new,
   .tab-strip[data-version-away] .version-chip,
   .tab-strip[data-tight] .tab-export {
     display: none;
@@ -2884,10 +2885,17 @@
       pointer-events: auto;
     }
   }
-  /* Shorter still, the line to tell everyone gives its room to the words said. */
+  /*
+   * Shorter still, the line to tell everyone gives its room to the words said, and those keep two
+   * lines, so the recording's buttons and its details stay in the sheet.
+   */
   @container meeting-sheet (height < 240px) {
     .meeting-sheet-consent {
       display: none;
+    }
+    .meeting-sheet > .meeting-sheet-body {
+      flex-basis: 0;
+      min-height: 48px;
     }
   }
   /* Write notes stands a clear step over the control: a button of its own, not a tip on it. */
@@ -3109,7 +3117,7 @@
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-meta);
   }
-  /* Three lines of the words said at the least, however short the window. */
+  /* Three lines of the words said at the least. */
   .meeting-sheet-body {
     display: flex;
     flex: 1 1 auto;
@@ -3432,8 +3440,8 @@
     flex: 1 1 0;
     min-width: 4rem;
     min-height: 32px;
-    /* Eight lines, then it scrolls. */
-    max-height: 176px;
+    /* Eight lines, then it scrolls; two at the least in a short window, which leaves the page above it room. */
+    max-height: min(176px, max(56px, 100vh - 320px));
     padding: 6px 0;
     border: 0;
     outline: none;
@@ -3906,12 +3914,27 @@
     }
     &[data-fit-r1="note-icon"],
     &[data-fit-r1="scope-short"] {
+      /* Never past what the Note's icon (24px) and the gap leave of the row: then the name's end
+         gives way too, and its start stays. */
+      .note-ask-scope-chip {
+        max-width: calc(100% - 30px);
+      }
+      .note-ask-scope-name {
+        flex-shrink: 1000;
+        min-width: min(4em, 100%);
+      }
+      .note-ask-scope-tail {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
       &:not([data-fit-r1-trim]) .note-ask-scope-chip {
         flex: none;
       }
       &[data-fit-r1-trim="scope"] .note-ask-scope-chip:not([data-scope-fixed]) {
         flex: 0 1 auto;
-        min-width: var(--note-ask-scope-min, 0px);
+        min-width: min(var(--note-ask-scope-min, 0px), 100% - 30px);
       }
       &[data-fit-r1-trim="quote"] .note-ask-input-quote:not(.note-ask-scope-chip) {
         flex: 0 1 auto;
@@ -8973,7 +8996,7 @@
     gap: 10px;
     box-sizing: border-box;
     width: 360px;
-    max-width: calc(100vw - 16px);
+    max-width: min(calc(100vw - 16px), var(--card-width, 100vw));
     max-height: min(calc(100vh - 16px), var(--card-room, 100vh));
     overflow-x: hidden;
     overflow-y: auto;
@@ -9973,6 +9996,17 @@
   .claim-card:is([data-parts], [data-whole]) .claim-card-scroll {
     flex: none;
     overflow: visible;
+  }
+  /* Going through the results stays in reach while the card scrolls whole. */
+  .claim-card[data-whole] .claim-card-walk {
+    position: sticky;
+    z-index: 1;
+    bottom: -14px;
+    flex: none;
+    margin: 0 -16px;
+    padding: 8px 16px;
+    background: var(--color-sheet);
+    box-shadow: 0 -1px 0 var(--color-rule);
   }
   /* The verdict's mark in its square, as the margin draws it. */
   .claim-badge-mark {

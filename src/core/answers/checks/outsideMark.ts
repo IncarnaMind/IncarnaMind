@@ -7,6 +7,8 @@ import type {
 } from "../../api";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
 import { checkingMark } from "./checkingMark";
+import { sumsDigest } from "./standingDigest";
+import type { KeptSums } from "./tableTotals";
 
 export interface OutsidePendingMarkInput {
   id: string;
@@ -18,11 +20,15 @@ export interface OutsidePendingMarkInput {
   scope: ClaimCheckScope;
   checkedAt: string;
   judgedWith?: JudgedWith;
+  /** What the rows above its totals add to (#2994). */
+  sums?: KeptSums;
 }
 
 /** Builds a pending outside-agent `ClaimCheckAttributes` mark carrying program name and optional model (#4303). */
 export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAttributes {
   const cleanModel = input.modelId?.trim() || null;
+  const { sums } = input;
+  const judgedWith = sums ? { ...input.judgedWith, sum: sumsDigest(sums.read) } : input.judgedWith;
   return checkingMark({
     id: input.id,
     request: input.request,
@@ -35,7 +41,8 @@ export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAt
     scope: input.scope,
     checkedAt: input.checkedAt,
     outside: true,
-    ...(input.judgedWith && { judgedWith: input.judgedWith }),
+    ...(judgedWith && { judgedWith }),
+    ...(sums && sums.sums.length > 0 && { sums: sums.sums }),
   });
 }
 

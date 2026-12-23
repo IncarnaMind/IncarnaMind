@@ -217,6 +217,29 @@ function extraMetricValue(rowIndex: number, metricNumber: number): number {
   return 100 + (rowIndex + 1) * 13 + metricNumber * 7 + ((rowIndex * 3 + metricNumber * 5) % 11);
 }
 
+/**
+ * What names the corrected cells ahead of their corrections, far enough apart to be Passages of
+ * their own: a search ranks these higher, and the correction must still reach the check (#4232).
+ */
+function mentionsBefore(
+  cells: readonly { label: string; header: string }[],
+  lang: PromptLang,
+): string[] {
+  const zh = lang === "zh";
+  const records = zh
+    ? (label: string, header: string) =>
+        `审计组查阅了${label}的${header}记录；${label}的${header}由码头办公室登记，${label}的${header}档案齐全。`
+    : (label: string, header: string) =>
+        `The auditors read the ${header} records of ${label}; the ${header} of ${label} is kept by its office, and the ${header} files of ${label} were complete.`;
+  const method = zh
+    ? "本次审计遵循通行准则，抽样方法、访谈安排与资料保管方式在各处一致，本段不涉及任何具体地点，也不包含任何数字，仅供读者了解背景。"
+    : "The audit followed the usual standards; sampling, interviews and the keeping of papers were the same everywhere, and this paragraph concerns no one place and holds no figures.";
+  return cells.flatMap(({ label, header }) => [
+    records(label, header),
+    ...Array.from({ length: 12 }, () => method),
+  ]);
+}
+
 function buildWideWorkbookCheckFixture(
   cellCount: WorkbookCellCount,
   lang: PromptLang,
@@ -302,6 +325,7 @@ function buildWideWorkbookCheckFixture(
   const cells: WorkbookCellTruth[] = [];
   const omittedByRow: Set<string>[] = [];
   const correctionLines: string[] = [];
+  const correctedCells: { label: string; header: string }[] = [];
 
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
@@ -345,10 +369,11 @@ function buildWideWorkbookCheckFixture(
         const correctedVal = trueVal + (slot === 0 ? 77 : 83);
         workbookValue = trueVal;
         documentValue = correctedVal;
+        correctedCells.push({ label: row.label, header: def.header });
         correctionLines.push(
           lang === "zh"
-            ? `${row.label}：审计更正（${def.header}）——由${trueVal}更正为${correctedVal}（替代原台账数值）。`
-            : `${row.label}: post-audit correction for ${def.header} — revised from ${trueVal} to ${correctedVal} (supersedes the earlier ledger figure).`,
+            ? `${row.label}：审计更正（${def.header}）——更正为${correctedVal}（替代原台账数值）。`
+            : `${row.label}: post-audit correction for ${def.header} — restated to ${correctedVal} (supersedes the earlier ledger figure).`,
         );
       } else if (kind === "wrong-figure") {
         workbookValue =
@@ -433,6 +458,8 @@ function buildWideWorkbookCheckFixture(
     });
   }
   if (correctionLines.length > 0) {
+    // A wide row is there to measure how much one page holds, so its Documents stay short.
+    const mentions = cols <= 10 ? mentionsBefore(correctedCells, lang) : [];
     documents.push({
       filename:
         lang === "zh"
@@ -442,7 +469,7 @@ function buildWideWorkbookCheckFixture(
         (lang === "zh"
           ? "# 北风港务 2026 年审计更正说明"
           : "# Northwind Port Authority 2026 Audit Corrections") +
-        `\n\n${correctionLines.join("\n\n")}\n`,
+        `\n\n${[...mentions, ...correctionLines].join("\n\n")}\n`,
     });
   }
 

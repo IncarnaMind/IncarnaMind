@@ -6,22 +6,22 @@ import { useAppStore } from "./store";
  * Hiding and showing the sidebar (#219, per window in #3937): ⌘\ (Ctrl+\) and View > Hide Sidebar
  * (the "sidebar.toggle" command; the menu's label follows), the title bar's
  * button, and dragging the divider shut. Each window's choice is remembered in its own layout.
- * While a Document viewer and a Note are both open side-by-side, the sidebar folds away and
+ * While a source is open beside a Note or a checked file, the sidebar folds away and
  * comes back when the viewer closes (DESIGN.md, D76).
  */
 export function useSidebarControl(
   userHidden: boolean,
-  viewerBesideNote: boolean,
+  sourceBeside: boolean,
   beforeSlide: (shows: boolean) => void,
 ) {
   const setSidebar = useAppStore((state) => state.setSidebar);
-  const [foldedForViewer, setFoldedForViewer] = useState(() => viewerBesideNote && !userHidden);
-  const wasTwoPane = useRef(viewerBesideNote);
+  const [foldedForViewer, setFoldedForViewer] = useState(() => sourceBeside && !userHidden);
+  const wasTwoPane = useRef(sourceBeside);
 
   useLayoutEffect(() => {
-    if (wasTwoPane.current === viewerBesideNote) return;
-    wasTwoPane.current = viewerBesideNote;
-    if (viewerBesideNote) {
+    if (wasTwoPane.current === sourceBeside) return;
+    wasTwoPane.current = sourceBeside;
+    if (sourceBeside) {
       if (!userHidden) {
         beforeSlide(false);
         setFoldedForViewer(true);
@@ -30,7 +30,7 @@ export function useSidebarControl(
       beforeSlide(true);
       setFoldedForViewer(false);
     }
-  }, [viewerBesideNote, userHidden, foldedForViewer, beforeSlide]);
+  }, [sourceBeside, userHidden, foldedForViewer, beforeSlide]);
 
   const hidden = userHidden || foldedForViewer;
   const state = useRef({ hidden, userHidden, foldedForViewer });

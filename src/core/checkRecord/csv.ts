@@ -155,7 +155,8 @@ function itemRows(
       result,
       origin,
       ...evidenceCells(item.evidence, t),
-      shownSays(item),
+      [item.kind === "sentence" ? item.gap : null, shownSays(item)].filter(Boolean).join("\n") ||
+        null,
       ...checkerCells(item, t),
       item.kind === "citation" ? personCheck(item.signOff, (at) => at, t) : null,
       sentenceNumber,

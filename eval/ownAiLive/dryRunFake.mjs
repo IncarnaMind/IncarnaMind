@@ -515,7 +515,14 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
       results.push({ n: s.n, ...reportJudged });
     }
     if (session.cancelled || results.length === 0) break;
-    const reported = await session.mcp.callTool("report_check", { mindId, task, results });
+    const references = selectReferenceEntries(preloaded.references);
+    const reported = await session.mcp.callTool("report_check", {
+      mindId,
+      task,
+      results,
+      ...(references !== undefined && { references }),
+    });
+    preloaded = reported;
     totalMarked += reported.marked ?? 0;
     task = reported.task ?? "";
     sentences = reported.sentences ?? [];
@@ -525,12 +532,32 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
   emitReply(`Checked ${totalMarked} sentence(s).`);
 }
 
+function selectReferenceEntries(references) {
+  if (!Array.isArray(references)) return undefined;
+  const out = [];
+  for (const item of references) {
+    if (!item || typeof item !== "object" || typeof item.b !== "number") continue;
+    const text = typeof item.text === "string" ? item.text : "";
+    const looksLikeSentence =
+      /\breported\b|\bRecommendation\b|\bsources below\b|\bvessels\b|报告称|建议：|以下文献|艘船/i.test(
+        text,
+      );
+    const looksLikeEntry =
+      !looksLikeSentence &&
+      (/https?:\/\/doi\.org\/|\[J\]|\[M\]|\(\d{4}\)\.\s/.test(text) || /^\[\d+\]\s/.test(text));
+    if (looksLikeEntry) out.push(item.b);
+  }
+  return out;
+}
+
 function makeDryRunHelpers() {
   return {
     isChinese,
     extractHandles,
     libraryHandles: loadLibraryHandles,
     findHandle,
+    judgeSentence: judgeSentenceFromHandles,
+    selectReferenceEntries,
     scopedSearch,
     requestPermission,
     nextId: () => nextReqId++,

@@ -134,10 +134,10 @@ export interface ClaimCheckScope {
  * as given and the rows of its sheets without figures that apply to it, as the agent that checked
  * it said (`workbookReadBy`, #3986). A result that has it keeps "file" too, which a reading that
  * knows "rows" leaves aside, and a build before it reads as before: every unit, note or heading
- * row of the workbook. "table": what a table row of a file was given beside its claim, the column
- * headings of a table that marks none and the row whole (`rowGivenWith`); it keeps "file" too.
- * "footnote": a footnote's sentence, judged as one of its own; a check without it on a footnote's
- * words is of the sentence around it (#4978).
+ * row of the workbook. "sum" is of what the rows above its totals add to (#2994). "table": what a
+ * table row of a file was given beside its claim, the column headings of a table that marks none and
+ * the row whole (`rowGivenWith`); it keeps "file" too. "footnote": a footnote's sentence, judged as
+ * one of its own; a check without it on a footnote's words is of the sentence around it (#4978).
  */
 export type JudgedWithKind =
   | "file"
@@ -145,6 +145,7 @@ export type JudgedWithKind =
   | "frame"
   | "opening"
   | "rows"
+  | "sum"
   | "table"
   | "footnote";
 

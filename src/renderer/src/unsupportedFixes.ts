@@ -29,6 +29,7 @@ import type { MessageKey } from "../../shared/i18n";
 import { inlineRange } from "../../shared/inlineText";
 import { sameWords } from "../../shared/raisedWords";
 import { comparableSentence, sentenceSpans } from "../../shared/sentences";
+import { ASKED } from "./askVerdicts";
 import { checkAgain, checkRestorer, fixesFree } from "./checks";
 import { cutRange } from "./cutRange";
 import { makeMine } from "./editor/aiText";
@@ -140,16 +141,6 @@ export const checkStateKey = (editor: Editor, claim: ShownClaim): MessageKey => 
     citationsOf(editor.state, claim).length,
     markOf(claim),
   );
-};
-
-const ASKED: Partial<Record<MessageKey, AskVerdict>> = {
-  "claim.state.unsupported": "unsupported",
-  "claim.state.contradicted": "contradicted",
-  "claim.state.notFound": "not-found",
-  "claim.state.overstated": "overstated",
-  "claim.state.partly-supported": "partly-supported",
-  "claim.state.unitsMayDiffer": "units-may-differ",
-  "claim.state.recordCite": "record-cite",
 };
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { LayoutChange, TabItem, WindowLayout } from "../../src/core/api";
 import { createLayouts } from "../../src/core/layout";
-import { isViewerBesideNote, predictViewerBesideNote } from "../../src/shared/sidebarFold";
+import { isSourceBeside, predictSourceBeside } from "../../src/shared/sidebarFold";
 
 const WINDOW = "main";
 
@@ -108,6 +108,20 @@ const STARTING_LAYOUTS: StartingFixture[] = [
           item: { kind: "document", documentId: "d-1" },
           preview: true,
           where: { in: "side", from: noteGroup },
+          focus: false,
+        });
+      }),
+  },
+  {
+    name: "2 groups: a source left, the checked Document right",
+    build: () =>
+      makeCoreLayouts((apply) => {
+        const checked = apply({ type: "open", item: { kind: "document", documentId: "d-2" } });
+        apply({
+          type: "open",
+          item: { kind: "document", documentId: "d-1" },
+          preview: true,
+          where: { in: "side", from: checked.focusedGroupId },
           focus: false,
         });
       }),
@@ -308,7 +322,7 @@ function changesFor(layout: WindowLayout): LayoutChange[] {
   return changes;
 }
 
-describe("predictViewerBesideNote parity with core createLayouts", () => {
+describe("predictSourceBeside parity with core createLayouts", () => {
   for (const fixture of STARTING_LAYOUTS) {
     test(`matches core layout result for every LayoutChange on [${fixture.name}]`, () => {
       const { snapshot } = fixture.build();
@@ -321,8 +335,8 @@ describe("predictViewerBesideNote parity with core createLayouts", () => {
         const after = layouts.change(WINDOW, change);
 
         for (const merged of [false, true]) {
-          const predicted = predictViewerBesideNote(before, change, merged);
-          const actual = isViewerBesideNote(after, merged);
+          const predicted = predictSourceBeside(before, change, merged);
+          const actual = isSourceBeside(after, merged);
           expect(
             predicted,
             `mismatch on [${fixture.name}] merged=${merged} change=${JSON.stringify(change)}`,
@@ -386,7 +400,7 @@ describe("predictViewerBesideNote parity with core createLayouts", () => {
         expect(() => layouts.change(WINDOW, change)).toThrow();
         for (const merged of [false, true]) {
           expect(
-            predictViewerBesideNote(before, change, merged),
+            predictSourceBeside(before, change, merged),
             `refused change must predict null on [${fixture.name}] merged=${merged}: ${JSON.stringify(change)}`,
           ).toBeNull();
         }
@@ -394,7 +408,7 @@ describe("predictViewerBesideNote parity with core createLayouts", () => {
 
       // Reopen depends on core's private closed-tab stack: prediction must always be null.
       for (const merged of [false, true]) {
-        expect(predictViewerBesideNote(before, { type: "reopen" }, merged)).toBeNull();
+        expect(predictSourceBeside(before, { type: "reopen" }, merged)).toBeNull();
       }
     }
   });

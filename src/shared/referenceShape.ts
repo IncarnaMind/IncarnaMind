@@ -6,6 +6,26 @@
 
 /** "[12]", "12." or "12)", with or without a space after it, but not a DOI's "10.1016". */
 export const NUMBER_START = /^(?:\[\d{1,3}\]|\d{1,3}[.)](?!\d))/;
+const PARTICLES = "(?:(?:van|von|de|der|den|du|da|di|del|della|le|la|ten|ter)\\s+)*";
+const NAME = "\\p{Lu}[\\p{L}'’-]+";
+/** How an entry starts with its authors, as styles write them; not "However, the" or "We thank". */
+export const ENTRY_START = new RegExp(
+  [
+    // "Maas, Andrew L", "Tieleman, T.", "Amari, Shun-Ichi.", "van der Maaten, L."
+    `^${PARTICLES}${NAME},\\s+(?:\\p{Lu}\\.|${NAME}(?:,|\\.|\\s+\\p{Lu}\\b|\\s+and\\b))`,
+    // "A. Vaswani", "J.-P. Sartre"
+    `^\\p{Lu}\\.(?:[\\s-]?\\p{Lu}\\.)*\\s+${PARTICLES}${NAME}`,
+    // "Diederik P. Kingma", not "Jane Doe and"
+    `^${NAME}\\s+(?:\\p{Lu}\\.\\s*)+${PARTICLES}${NAME}`,
+    // "Smith J,", "SMITH JA."
+    `^${PARTICLES}${NAME}\\s+\\p{Lu}{1,3}[,.]`,
+    // "OpenAI. (2022).", "World Health Organization (2020)."
+    `^(?:${NAME}\\s+){0,5}${NAME}\\.?\\s*\\((?:1[5-9]|20)\\d\\d[a-z]?\\)\\.`,
+    // "张三,", "周志华.", "中华人民共和国国家统计局."
+    "^\\p{Script=Han}{2,4}[,，.。、]|^\\p{Script=Han}{5,30}\\.",
+  ].join("|"),
+  "u",
+);
 /** What an author list goes on with after an initial's dot: "Vaswani, N", "Shazeer", "and Hinton, G". */
 export const AUTHORS_GO_ON =
   /^(?:(?:and|&)\s+)?(?:\p{Lu}[\p{L}'’-]*(?:,\s*\p{Lu}\b\.?|$)|\p{Lu}[\p{L}'’-]*,\s*(?:and\s+)?\p{Lu}\b)/u;

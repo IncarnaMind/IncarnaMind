@@ -6,26 +6,30 @@
 import { blockLineKey, readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
 import {
   forgetReferenceAnswers,
+  leavesOut,
   leftOutKeys,
-  namedWhole,
   type ReferenceProposal,
   writeReferenceAnswers,
 } from "../../../shared/referenceEntries";
+import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../api";
+import { MindReadOnlyError } from "../../errors";
 import type { MindContent } from "../../mindContent";
-import type { CheckShare } from "./judgedOutside";
+import type { CheckDraw, CheckShare } from "./judgedOutside";
 import {
   answered,
-  lookupBlock,
-  lookupEntries,
+  type DirectRefs,
   namedOf,
   numberedAsks,
   type OfferedBlock,
   type OfferedEntry,
-  partsOf,
   type ReferenceAsk,
   type ReferenceAsked,
+  type ReferenceQuestions,
   referenceOfferIn,
 } from "./referenceEntries";
+import { markedSentences, unmarkSentence } from "./sentences";
+
+export type { DirectRefs };
 
 interface ListLine {
   blockId: string;
@@ -36,31 +40,53 @@ interface ListLine {
  * Forgets what `task`'s page asked about the reference list, for a later page to ask again: a
  * task given back or released with no answer leaves none of its entries out unasked.
  */
-export function forgetAsked(share: CheckShare, task: string): void {
-  const asked = share.references?.byTask.get(task);
+export function forgetAsked(questions: ReferenceQuestions | undefined, task: string): void {
+  const asked = questions?.byTask.get(task);
   if (!asked) return;
-  share.references?.byTask.delete(task);
-  for (const each of asked) share.references?.asked.delete(each.blockId);
+  questions?.byTask.delete(task);
+  for (const each of asked) questions?.asked.delete(each.blockId);
 }
 
 /**
- * The lines a draw takes its sentences from (`notHeld`, or those of them not waiting for a
- * question), and the entries it offers their page. The list waits for a page that asks the model
+ * The lines a draw or direct check takes its sentences from (those not waiting for a question),
+ * and the entries it offers their page (#4244). The list waits for a page that asks the model
  * about it so long as other sentences are left to go with the question: the draw only offers it,
- * and a page that goes out takes what room its sentences leave.
+ * and a page that goes out takes what room its sentences leave. For a direct `again: true` pass,
+ * lines already judged (`direct.doneIds`) are excluded only when deciding whether non-list
+ * sentences remain, keeping sentence numbering intact. `asks` is what a direct pass's entries say:
+ * an answer names Blocks by their numbers on its own page, so the same sentences beside another
+ * list are another task.
  */
 export function besideReferences<L extends { blockId: string }>(
   proposal: ReferenceProposal | null,
-  share: CheckShare,
-  open: readonly L[],
-  unheld: readonly L[],
-  notHeld: readonly L[],
+  draw: CheckDraw | undefined,
+  direct: DirectRefs | undefined,
+  { open, unheld, notHeld }: Record<"open" | "unheld" | "notHeld", readonly L[]>,
   idOf: (line: L) => string,
-): { lines: readonly L[]; offer: OfferedEntry[] | null } {
-  const asking = referenceOfferIn(proposal, share.references, open, new Set(unheld), idOf);
-  const beside = asking ? notHeld.filter((each) => !asking.waiting.has(each)) : notHeld;
-  if (!asking || beside.length === 0) return { lines: notHeld, offer: null };
-  return { lines: beside, offer: asking.offer };
+): { lines: readonly L[]; offer: OfferedEntry[] | null; asks?: string } {
+  if (draw) {
+    if (draw.narrow || draw.taskSuffix !== undefined) return { lines: notHeld, offer: null };
+    const asking = referenceOfferIn(proposal, draw.share.references, open, new Set(unheld), idOf);
+    const beside = asking ? notHeld.filter((each) => !asking.waiting.has(each)) : notHeld;
+    if (!asking || beside.length === 0) return { lines: notHeld, offer: null };
+    return { lines: beside, offer: asking.offer };
+  }
+  if (!direct) return { lines: notHeld, offer: null };
+  const active =
+    direct.doneIds && direct.doneIds.size > 0
+      ? open.filter((each) => !direct.doneIds?.has(idOf(each)))
+      : open;
+  const asking = referenceOfferIn(proposal, direct.references, open, new Set(active), idOf);
+  const beside = asking ? active.filter((each) => !asking.waiting.has(each)) : active;
+  if (!asking || beside.length === 0) return { lines: open, offer: null };
+  return {
+    lines: open.filter((each) => !asking.waiting.has(each)),
+    offer: asking.offer,
+    asks: asking.offer
+      .flat()
+      .map(({ blockId, full }) => `${blockId}\u0000${full}`)
+      .join("\u0001"),
+  };
 }
 
 /**
@@ -112,13 +138,10 @@ export interface ReferenceQuestionsApi {
    */
   answerReferences(mindId: string, share: CheckShare, task: string, answer: unknown): void;
   /**
-   * What a page of a check no share holds, a program's in its own app, asks about the list for the
-   * lookup alone (#4382): the first Block of every entry the reference check may send that isn't
-   * in `asked`, numbered from 1. None of its lines waits, and none is left out on the answer.
+   * Takes a direct check's answer to the reference-list Blocks a page asked about (#4244), by the
+   * same rule as `answerReferences`. Returns true when any Block's lines were left out now.
    */
-  lookupAsks(mindId: string, asked: ReadonlySet<string>): ReferenceAsk[];
-  /** Keeps the model's answer about `asks` for the lookup alone (#4382). */
-  answerLookup(mindId: string, asks: readonly ReferenceAsk[], answer: unknown): void;
+  answerDirect(mindId: string, asks: readonly ReferenceAsk[], answer: unknown): boolean;
 }
 
 /** Keeps an answer about the Blocks of `asks` the model was shown as they still read. */
@@ -130,36 +153,27 @@ function keepAnswer(
   answer: unknown,
 ): ReadonlySet<string> {
   if (!proposal) return new Set();
-  const parts = (of: readonly ReferenceAsk[]) => of.flatMap(partsOf);
   // No answer leaves the Blocks the page asked about to their shape alone for the lookup, whatever
   // an earlier page said of them; one about Blocks since changed leaves those so.
   if (!answered(asks, answer)) {
-    const asked = new Set(parts(asks).map(({ blockId }) => blockId));
+    const asked = new Set(asks.map(({ blockId }) => blockId));
     if (asked.size > 0)
       content.editSettings(mindId, (settings) => forgetReferenceAnswers(settings, asked));
     return new Set();
   }
-  const seen = asks.filter((each) =>
-    partsOf(each).every(({ blockId, full }) => proposal.texts.get(blockId) === full),
-  );
+  const seen = asks.filter(({ blockId, full }) => proposal.texts.get(blockId) === full);
   const shown = new Set(seen.map(({ blockId }) => blockId));
   const named = new Set([...namedOf(asks, answer)].filter((blockId) => shown.has(blockId)));
   if (seen.length > 0) {
-    const namedParts = parts(seen.filter(({ blockId }) => named.has(blockId)));
     content.editSettings(mindId, (settings) =>
-      writeReferenceAnswers(
-        settings,
-        parts(seen),
-        new Set(namedParts.map(({ blockId }) => blockId)),
-        proposal.texts,
-      ),
+      writeReferenceAnswers(settings, seen, named, proposal.texts),
     );
   }
   return named;
 }
 
 export function referenceQuestionsOf<L extends ListLine>(
-  content: Pick<MindContent, "editSettings">,
+  content: Pick<MindContent, "edit" | "editSettings">,
   listOf: (mindId: string) => {
     lines: readonly L[];
     proposal: ReferenceProposal | null;
@@ -167,6 +181,62 @@ export function referenceQuestionsOf<L extends ListLine>(
   },
   idOf: (line: L) => string,
 ): ReferenceQuestionsApi {
+  /**
+   * Leaves the lines of the Blocks `leaving` out, by their Blocks, and takes an earlier check's marks
+   * off them in the same write: a line is judged or left out, never both. False when the Note has no
+   * check record to keep that in.
+   */
+  const leaveOut = (
+    mindId: string,
+    { texts }: ReferenceProposal,
+    leaving: ReadonlySet<string>,
+    lines: readonly L[],
+  ): boolean =>
+    content.edit(mindId, (blocks) => {
+      const settings = blocks.doc?.getMap(MIND_SETTINGS_FIELD);
+      const run = settings && readMindCheck(settings);
+      if (!run) return false;
+      for (const { element, from, to, check } of markedSentences(blocks)) {
+        const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+        if (typeof id === "string" && leaving.has(id))
+          unmarkSentence(element, from, to, check.action);
+      }
+      // Each line by its Block, never by its words alone: the same words elsewhere in the
+      // file, in the body or in another entry, stay to check.
+      const keys = [...leaving].flatMap((id) =>
+        leftOutKeys(
+          id,
+          texts.get(id) ?? "",
+          lines.filter((line) => line.blockId === id).map((line) => line.key),
+        ),
+      );
+      writeMindCheck(settings, { ...run, skipped: [...new Set([...run.skipped, ...keys])] });
+      return true;
+    });
+
+  const applyAnswer = (mindId: string, ask: readonly ReferenceAsk[], answer: unknown) => {
+    const { lines, proposal, skipped } = listOf(mindId);
+    const out = (blockId: string) =>
+      lines.every(
+        (line) => line.blockId !== blockId || skipped.has(blockLineKey(blockId, line.key)),
+      );
+    // A Block the User changed while the model answered was never shown as it is: it is checked.
+    let leaving = new Set<string>();
+    let recorded = false;
+    try {
+      const named = keepAnswer(content, mindId, proposal, ask, answer);
+      if (proposal) leaving = leavesOut(proposal, named, out);
+      if (proposal && lines.some((line) => leaving.has(line.blockId))) {
+        recorded = leaveOut(mindId, proposal, leaving, lines);
+      }
+    } catch (error) {
+      // A newer version of IncarnaMind took the Note over since its results landed: it keeps no
+      // answer now, and the report says why the check ends.
+      if (!(error instanceof MindReadOnlyError)) throw error;
+    }
+    return { lines, recorded, leaves: (line: L) => leaving.has(line.blockId) };
+  };
+
   return {
     claimReferences(share, task, offered) {
       share.references ??= { asked: new Set(), byTask: new Map() };
@@ -189,54 +259,15 @@ export function referenceQuestionsOf<L extends ListLine>(
       return asks.map(({ b, text }) => ({ b, text }));
     },
 
-    lookupAsks(mindId, asked) {
-      const { proposal } = listOf(mindId);
-      if (!proposal) return [];
-      const entries = lookupEntries(proposal).filter(
-        ({ blockIds: [first] }) => !asked.has(first ?? ""),
-      );
-      return numberedAsks(entries.map((entry) => [lookupBlock(proposal, entry)]));
-    },
-
-    answerLookup(mindId, asks, answer) {
-      keepAnswer(content, mindId, listOf(mindId).proposal, asks, answer);
+    answerDirect(mindId, asks, answer) {
+      return applyAnswer(mindId, asks, answer).recorded;
     },
 
     answerReferences(mindId, share, task, answer) {
       const ask = share.references?.byTask.get(task);
       if (!ask) return;
       share.references?.byTask.delete(task);
-      const { lines, proposal, skipped } = listOf(mindId);
-      const out = (blockId: string) =>
-        lines.every(
-          (line) => line.blockId !== blockId || skipped.has(blockLineKey(blockId, line.key)),
-        );
-      // A Block the User changed while the model answered was never shown as it is: its entry is
-      // checked whole.
-      const named = keepAnswer(content, mindId, proposal, ask, answer);
-      const leaving = proposal ? namedWhole(proposal, named, out) : new Set<string>();
-      const leaves = (line: L) => leaving.has(line.blockId);
-      let recorded = false;
-      if (proposal && lines.some(leaves)) {
-        content.editSettings(mindId, (settings) => {
-          const run = readMindCheck(settings);
-          if (!run) return;
-          // Each line by its Block, never by its words alone: the same words elsewhere in the
-          // file, in the body or in another entry, stay to check.
-          const skipped = new Set([
-            ...run.skipped,
-            ...[...leaving].flatMap((id) =>
-              leftOutKeys(
-                id,
-                proposal.texts.get(id) ?? "",
-                lines.filter((line) => line.blockId === id).map((line) => line.key),
-              ),
-            ),
-          ]);
-          writeMindCheck(settings, { ...run, skipped: [...skipped] });
-          recorded = true;
-        });
-      }
+      const { lines, recorded, leaves } = applyAnswer(mindId, ask, answer);
       // Every line the page held, those edited or deleted since too, or the Check never ends.
       const now = new Map(lines.map((line) => [idOf(line), line]));
       for (const id of ask.flatMap((each) => each.lines)) {

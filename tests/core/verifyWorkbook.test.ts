@@ -11,13 +11,13 @@ import type { Core } from "../../src/core";
 import { FIND_WORKBOOK_CLAIMS_INSTRUCTIONS } from "../../src/core/answers/checks/claims";
 import { everySentence, markedSentences } from "../../src/core/answers/checks/sentences";
 import {
-  fingerprintOf,
   judgedNow,
   liveSheetText,
   resolveWorkbookBasisFromBlocks,
   standsOn,
   workbookCellsOf,
 } from "../../src/core/answers/checks/standing";
+import { fingerprintOf } from "../../src/core/answers/checks/standingDigest";
 import { tableClaim, workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
 import { verificationOf } from "../../src/shared/verification";
 import { workbookItemKey } from "../../src/shared/workbookTable";

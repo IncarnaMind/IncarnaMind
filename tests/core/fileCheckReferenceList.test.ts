@@ -17,6 +17,7 @@ import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { readMind } from "../helpers/minds";
+import { BETWEEN, ZH_BETWEEN } from "../helpers/referenceListCases";
 import {
   ALDRIDGE,
   type Answer,
@@ -75,8 +76,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(leftOut).toBe(3);
   });
 
-  // protects=a wrapped entry is one entry with its lines when the model names them all, and a line it omits has the whole entry checked; fails_when=a wrapped entry counts twice, part of an entry is left out while the rest is checked, or an entry checked still counts
-  test("a wrapped entry counts once with all its lines; a line the model omits checks the entry", async () => {
+  // protects=a wrapped entry is one entry with its lines when the model names them all, and a line it omits is checked alone; fails_when=a wrapped entry counts twice, or a line the model didn't name goes unchecked
+  test("a wrapped entry counts once with all its lines; a line the model omits is checked", async () => {
     const wrapped = [
       "Cole, M. (2019). Widgets and the tide. In: Maritime Studies. Berlin:",
       "Springer,",
@@ -91,12 +92,12 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     const omitted = await checkFile(paragraphs, (asked) =>
       every(asked.filter(({ text }) => text !== "Springer,")),
     );
-    expect(omitted.checked).toEqual([...PROSE, ...wrapped.slice(0, 2)]);
-    expect(omitted.leftOut).toBe(2);
+    expect(omitted.checked).toEqual([...PROSE, "Springer,"]);
+    expect(omitted.leftOut).toBe(3);
   });
 
-  // protects=an entry is proposed whole or not at all: one that goes on into a Block longer than the model is shown is checked with it, and one that goes on into a short Block is left out with it, counted once; fails_when=part of an entry is left out while the rest is checked, or the count misses an entry left out
-  test("an entry going on into another Block is left out whole or checked whole", async () => {
+  // protects=an entry that goes on into a short Block is left out with it, counted once, and a Block after it longer than the model is shown is checked whatever the model says; fails_when=a Block the model saw only in part is left out, or the count misses an entry left out
+  test("an entry going on into another Block is left out with it, but for a long one", async () => {
     const middle = "[2] Bhatia, B. (2004). Harbour Dredging Survey.";
     const goingOn = (times: number) =>
       `journal of maritime sediment transport${", records of the northern quays".repeat(times)}, 8(1), 10-22.`;
@@ -113,16 +114,17 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(whole.checked).toEqual(PROSE);
     expect(whole.leftOut).toBe(3);
 
-    const none = await listed(long);
-    // Asked about for the lookup alone (#4382), with all its words, as long Blocks are shown: it is
-    // checked all the same.
-    expect(none.asked).toEqual([
+    const part = await listed(long);
+    // Asked about for the lookup alone (#4382), as long Blocks are shown: it is checked all the same.
+    expect(part.asked).toEqual([
       ALDRIDGE,
-      expect.stringMatching(/^\[2\] Bhatia.* … .*10-22\.$/),
+      middle,
+      expect.stringMatching(/^journal of maritime.* … .*10-22\.$/),
       COLE,
     ]);
-    expect(none.checked).toEqual([...PROSE, middle, long]);
-    expect(none.leftOut).toBe(2);
+    expect(part.checked).toEqual([...PROSE, long]);
+    expect(part.leftOut).toBe(3);
+    expect(part.toSend).toEqual([ALDRIDGE, `${middle} ${long}`, COLE]);
   });
 
   // protects=two short entries in one Block are asked about once and left out together, each counted; fails_when=the Block is asked about twice
@@ -169,6 +171,43 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(leftOut).toBe(2);
   });
 
+  // protects=a sentence that is a paragraph of its own between two entries, which the model doesn't name, is checked, and the entries beside it are still left out, counted and sent without its words; fails_when=it goes unchecked with the entry before it, the card's count is off, or the entry before it is neither checked nor looked up
+  test.each([
+    [
+      "English",
+      ["# Harbour report", ...PROSE, "# References"],
+      [ALDRIDGE, BHATIA],
+      ["1. Recommendation: upgrade shore power at Berth 1 next year.", ...BETWEEN],
+    ],
+    [
+      "Chinese",
+      ["# 港口报告", ...ZH_PROSE, "# 参考文献"],
+      [ZH[0], ZH[1]],
+      ["1. 建议：明年为一号泊位升级岸电设备。", ...ZH_BETWEEN],
+    ],
+  ] as const)(
+    "a sentence between two entries is checked (%s)",
+    async (_, before, [first, second], sentences) => {
+      for (const sentence of sentences) {
+        const { checked, marked, leftOut, toSend } = await checkFile([
+          ...before,
+          first,
+          sentence,
+          second,
+        ]);
+        const judged = [...before.filter((line) => !line.startsWith("#")), sentence];
+        expect({ sentence, checked, marked, leftOut, toSend }).toEqual({
+          sentence,
+          checked: judged,
+          marked: judged,
+          leftOut: 2,
+          toSend: [first, second],
+        });
+      }
+    },
+    180_000,
+  );
+
   // protects=what the parser doesn't propose is checked whatever the model says, even one that names every Block it is asked about: a lone entry, prose before the entries, author-led prose, a one-word line and Korean or Thai after them; each the lookup may send is asked about for the lookup alone (#4382); fails_when=any of them is left out unjudged, or a line the lookup can't send is asked about
   test.each([
     ["a careful reader", reader],
@@ -203,9 +242,7 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
           lines,
           asked: expect.arrayContaining([ALDRIDGE, BHATIA]),
         });
-        expect(
-          asked.every((each) => each !== "Thanks." && lines.some((line) => line === each)),
-        ).toBe(true);
+        expect(asked.every((each) => lines.some((line) => line === each))).toBe(true);
         expect({ lines, checked }).toEqual({ lines, checked: [...PROSE, ...after] });
         expect(leftOut).toBe(2);
       }
@@ -316,6 +353,23 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(beyond.checked).toEqual([...PROSE, ALDRIDGE, BHATIA, COLE]);
     expect(beyond.leftOut).toBe(0);
   });
+
+  // protects=a Note's own numbered list, whose numbers are not in its text, ends the entry above it: an item between two entries is checked, even by a model that names every Block it is asked about; fails_when=the Block loses that it opens an item, and its sentence is left out with the entry
+  test.each([
+    ["English", "# References", ALDRIDGE, "1. Shore Power Plan for Berth 1.", BHATIA],
+    ["Chinese", "# 参考文献", ZH[0], "1. 一号泊位岸电升级计划。", ZH[1]],
+  ])(
+    "a Note's numbered item between two entries is checked, not left out with the one above (%s)",
+    async (_, heading, first, item, second) => {
+      const { asked, checked, leftOut } = await checkFile(
+        ["# Harbour report", ...PROSE, heading, first, item, second],
+        every,
+      );
+      expect(asked).toEqual([first, second]);
+      expect(checked).toEqual([...PROSE, item]);
+      expect(leftOut).toBe(2);
+    },
+  );
 
   // protects=a list longer than one page is asked over the pages that follow, every entry left out once and counted once, whether the runs start together or one after another, though its entries share lines word for word; and entries still to ask about start no run of their own; fails_when=entries past the first page are judged as sentences, asked twice, counted twice, or the check starts more runs than its prose alone does
   test.each([
@@ -457,8 +511,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(leftOut).toBe(0);
   });
 
-  // protects=a file checked from an AI's own app, which takes the direct path, is checked as before: its entries as sentences and nothing left out, every page inside Antigravity's 10,000-byte bound; its pages ask about the entries for the lookup alone, in the room the sentences leave (#4382); fails_when=the direct path drops an entry, leaves one out, asks about a line that is no entry's first, or a page passes the bound
-  test("from an AI's own app, a file's entries are checked as sentences, as before", async () => {
+  // protects=a file checked from an AI's own app (direct path) leaves its reference list out of the sentence check and counts it on the card, every page inside Antigravity's 10,000-byte bound (#4244); fails_when=the direct path checks confirmed entries as sentences, drops a prose sentence, fails to count left-out entries, or a page passes the bound
+  test("from an AI's own app, a file's entries are left out and counted, inside Antigravity's bound", async () => {
     const entries = Array.from(
       { length: 40 },
       (_, at) =>
@@ -503,6 +557,7 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       };
       const judged: string[] = [];
       const asked: string[] = [];
+      let lastReport: AgentReported | null = null;
       let page = await call<AgentCheckTask>("check_mind_yourself", { mindId });
       for (let round = 0; round < 40; round += 1) {
         expect(page.tooLongCount ?? 0).toBe(0);
@@ -516,13 +571,15 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
         const reported: AgentReported = await call<AgentReported>("report_check", {
           mindId,
           task: page.task,
-          results: page.sentences.map(({ n }) => ({
+          results: page.sentences.map(({ n, text }) => ({
             n,
-            verdict: "not found",
+            verdict:
+              text === "Harbour report" || text === "References" ? "nothing to check" : "not found",
             explanation: "The Documents don't say.",
           })),
           ...(page.references && { references: reader(page.references) }),
         });
+        lastReport = reported;
         if (!reported.sentences?.length || !reported.task) break;
         page = {
           ...page,
@@ -531,17 +588,19 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
           references: reported.references,
         };
       }
-      expect(asked.length).toBeGreaterThan(0);
+      expect(asked).toHaveLength(entries.length);
       for (const shown of asked) {
         expect(entries.some((entry) => entry.startsWith(shown.split(" … ")[0] ?? ""))).toBe(true);
       }
       for (const sentence of prose) expect(judged).toContain(sentence);
-      for (const entry of entries) expect(judged.some((line) => entry.includes(line))).toBe(true);
+      for (const entry of entries) expect(judged.some((line) => entry.includes(line))).toBe(false);
+      expect(lastReport?.counts?.needLook).toBe(prose.length);
       const client = await connectToFileCheck(core, report.id);
       await client.settled();
-      expect(referencesLeftOutOf(readMind(client), mindCheckOf(client.doc)?.skipped ?? [])).toBe(0);
-      // Its answer is kept for the lookup: each entry it was asked about, named.
-      expect(readReferenceAnswers(client.doc).named.size).toBe(asked.length);
+      expect(referencesLeftOutOf(readMind(client), mindCheckOf(client.doc)?.skipped ?? [])).toBe(
+        entries.length,
+      );
+      expect(readReferenceAnswers(client.doc).named.size).toBe(entries.length);
     } finally {
       await agy.close();
       core.close();

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { StatementSync } from "node:sqlite";
 import { expect, test, vi } from "vitest";
+import { PassageStatements } from "../../src/core/agents/passageStatements";
 import { resolveCheckTaskPassages } from "../../src/core/agents/workbookRowPassages";
 import { ALL_SHARED_ID } from "../../src/core/api";
 import { checkKeywordSearch } from "../../src/core/documents/checkSearch";
@@ -233,6 +234,9 @@ test("resolveCheckTaskPassages yields to the event loop between slow sentence se
       return [];
     },
     windowFor: () => ({ start: 0, end: 10, location: null }),
+    locationOf: () => undefined,
+    passagesOf: () => [],
+    statements: new PassageStatements(),
     refreshScope: () => ({
       inScope: new Set(["doc-1"]),
       formatWindow: () => ({

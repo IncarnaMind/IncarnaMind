@@ -35,6 +35,7 @@ import { useMeetingsLeftApartDetails } from "./MeetingsLeftApart";
 import { embeddingProviderLabel, embeddingRebuildTooltip, testErrorKey } from "./providers/shared";
 import { useSkippedFilesDetails } from "./SkippedFilesLine";
 import { rowActionButtonClass } from "./sidebarRows";
+import { usePlacedOnResize } from "./usePlacedOnResize";
 import { useTip } from "./useTip";
 
 const statusActionClass =
@@ -332,6 +333,7 @@ function MoreStatuses({ others }: { others: Status[] }) {
   const t = useT();
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const label = t("status.more.label", { count: others.length });
 
@@ -345,6 +347,10 @@ function MoreStatuses({ others }: { others: Status[] }) {
     list.style.width = `${anchor.width}px`;
     list.style.bottom = `${window.innerHeight - anchor.top + GAP_PX}px`;
   };
+  usePlacedOnResize(open, () => {
+    if (!button.current?.checkVisibility()) list.current?.hidePopover();
+    else if (list.current) place(list.current);
+  });
 
   return (
     <>
@@ -363,6 +369,7 @@ function MoreStatuses({ others }: { others: Status[] }) {
         </span>
       </button>
       <div
+        ref={list}
         id={id}
         popover="auto"
         role="dialog"

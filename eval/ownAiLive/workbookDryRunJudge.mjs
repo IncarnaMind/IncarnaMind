@@ -45,10 +45,10 @@ function correctionValueOnLine(column, line) {
   const num = extraMetricNum(column);
   if (!num) return null;
   const en = line.match(
-    new RegExp(`post-audit correction for M${num}\\b[^\\d]*revised from \\d+(?:\\.\\d+)? to (\\d+(?:\\.\\d+)?)`, "i"),
+    new RegExp(`post-audit correction for M${num}\\b[^\\d]*restated to (\\d+(?:\\.\\d+)?)`, "i"),
   );
   if (en) return Number(en[1]);
-  const zh = line.match(new RegExp(`审计更正（指标${num}）[^\\d]*由\\d+(?:\\.\\d+)?更正为(\\d+(?:\\.\\d+)?)`));
+  const zh = line.match(new RegExp(`审计更正（指标${num}）[^\\d]*更正为(\\d+(?:\\.\\d+)?)`));
   return zh ? Number(zh[1]) : null;
 }
 

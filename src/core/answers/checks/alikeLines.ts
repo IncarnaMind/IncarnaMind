@@ -5,7 +5,8 @@ import { foldRadicals } from "../../../shared/text";
 import type { Verification } from "../../../shared/verification";
 import type { ClaimCheckAttributes } from "../../api";
 import { everySentence, markOn, marksByElement, type SelectedSentence } from "./sentences";
-import { fingerprintOf, standsOn } from "./standing";
+import { standsOn } from "./standing";
+import { fingerprintOf } from "./standingDigest";
 import { createTableCache, type TableCache } from "./verifyTables";
 
 /**

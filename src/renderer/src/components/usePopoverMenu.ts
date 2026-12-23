@@ -21,6 +21,7 @@ import {
 } from "./popoverMenuPlace";
 import { isSlidingTo, type Point } from "./submenuSlide";
 import { useFocusReturn } from "./useFocusReturn";
+import { usePlacedOnResize } from "./usePlacedOnResize";
 
 export { openMenuFromRightClick };
 
@@ -232,6 +233,11 @@ export function usePopoverMenu({
     crossing.current = { row, timer };
   };
 
+  const place = useCallback(() => {
+    const anchor = button.current;
+    placeMenu(anchor, menu.current, (anchor && outer.current?.(anchor)) ?? null, align, side);
+  }, [align, side]);
+
   // Once rendered with its items, and before it is drawn: placed. Menus appear at once (DESIGN.md, Motion).
   // biome-ignore lint/correctness/useExhaustiveDependencies: openSeq re-runs placement when a second right-click reopens the same menu at a new point.
   useLayoutEffect(() => {
@@ -240,18 +246,11 @@ export function usePopoverMenu({
       menu.current?.removeAttribute("data-menu-corner");
       return;
     }
-    const anchor = button.current;
-    placeMenu(
-      anchor,
-      menu.current,
-      anchor && outer.current ? outer.current(anchor) : null,
-      align,
-      side,
-    );
+    place();
     if (quiet.current) return;
     if (menu.current?.matches(":popover-open")) focusFirst(menu.current, first);
     else autofocusFirst(menu.current, first);
-  }, [open, openSeq, first, align, side]);
+  }, [open, openSeq, first, place]);
 
   useEffect(() => {
     if (open) return;
@@ -298,21 +297,19 @@ export function usePopoverMenu({
     if (!open || !element) return;
     const observer = new MutationObserver(() => {
       if (element.matches(":popover-open")) fitMenuHeight(element);
-      else {
-        const anchor = button.current;
-        placeMenu(
-          anchor,
-          element,
-          anchor && outer.current ? outer.current(anchor) : null,
-          align,
-          side,
-        );
-      }
+      else place();
       if (!touched.current && element.matches(":popover-open")) focusFirst(element, first);
     });
     observer.observe(element, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [open, first, align, side]);
+  }, [open, first, place]);
+
+  usePlacedOnResize(open, () => {
+    const anchor = button.current;
+    // Its button folded away with the new size: there is nothing left to hang from.
+    if (!anchor?.checkVisibility() && !anchor?.dataset.menuAt) menu.current?.hidePopover();
+    else place();
+  });
 
   /** The letters typed since the last pause, to jump to an item by its name. */
   const typed = useRef({ text: "", at: 0 });
@@ -510,6 +507,8 @@ export function useSubmenu() {
       Object.assign(submenu.style, { left: `${x}px`, top: `${y}px` });
     });
   };
+
+  usePlacedOnResize(open, placeBeside);
 
   return {
     open,

@@ -43,6 +43,7 @@ import { DatabaseHeldError, migrateOffThread } from "./storageStart";
 import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
+import { keepWindowsOnScreen } from "./windowFit";
 import { isAppWindow, isListeningWindow } from "./windowRoles";
 import { showPreparedWindow } from "./windowShow";
 import {
@@ -259,7 +260,7 @@ const served = Promise.withResolvers<void>();
 ipcMain.handle(SERVED_CHANNEL, () => served.promise);
 
 const DEFAULT_WINDOW_SIZE = { width: 1280, height: 800 };
-const MIN_WINDOW_SIZE = { width: 900, height: 560 };
+const MIN_WINDOW_SIZE = { width: 640, height: 460 };
 
 const windowStore = createWindowStore(app.getPath("userData"));
 const mruWindows: BrowserWindow[] = [];
@@ -433,8 +434,8 @@ function createWindow(options?: {
     ...(place.x !== undefined && place.y !== undefined ? { x: place.x, y: place.y } : {}),
     width: place.width,
     height: place.height,
-    minWidth: MIN_WINDOW_SIZE.width,
-    minHeight: MIN_WINDOW_SIZE.height,
+    minWidth: Math.min(MIN_WINDOW_SIZE.width, place.width),
+    minHeight: Math.min(MIN_WINDOW_SIZE.height, place.height),
     show: false,
     title: "IncarnaMind",
     // The frame (DESIGN.md), as the approved canvas has it: the sidebar's colour, which the
@@ -565,6 +566,7 @@ app.whenReady().then(async () => {
     },
   );
   startAppearance(app.getPath("userData"));
+  keepWindowsOnScreen(appWindows, MIN_WINDOW_SIZE);
   if (startedWithoutWindow) {
     logger.info("app.startup.openedAtLoginWithoutWindow");
   } else {

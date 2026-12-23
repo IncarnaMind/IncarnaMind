@@ -16,13 +16,16 @@ import { hasWorkbookCells, sameFirstWorkbookRow } from "./workbookPageSize";
 import type { PassageWindowSpan, WorkbookSentencePassages } from "./workbookRowPassages";
 
 interface PlacedPassage {
-  readonly index: number;
+  index: number;
   readonly ref: string;
   start: number;
   end: number;
   required: boolean;
+  correcting: boolean;
   readonly format?: PassageWindowSpan["format"];
 }
+
+const refNumber = ({ ref }: AgentCheckPassage): number => Number(ref.slice(1));
 
 interface ExpandedPassage {
   readonly passageId: string;
@@ -65,8 +68,10 @@ export function fitWorkbookCheckPassages(
 
   for (const { sentence, passages: read, cites, spans, required } of found) {
     const candidatePassages = [...passages];
-    const candidateRequired = passages.map(
-      (each) => byPassageId.get(each.passageId)?.required === true,
+    const placedNow = [...byPassageId.values()];
+    const requiredRefs = new Set(placedNow.filter((each) => each.required).map((each) => each.ref));
+    const correctingRefs = new Set(
+      placedNow.filter((each) => each.correcting).map((each) => each.ref),
     );
     const added: { entry: AgentCheckPassage; span?: PassageWindowSpan; required: boolean }[] = [];
     const addedById = new Map<string, { at: number; ref: string; span?: PassageWindowSpan }>();
@@ -82,9 +87,10 @@ export function fitWorkbookCheckPassages(
       if (existing) {
         if (!named.includes(existing.ref)) named.push(existing.ref);
         refOf.set(passage, existing.ref);
+        if (span?.correcting) correctingRefs.add(existing.ref);
         if (isRequired && !existing.required) {
           promotedRequired.add(passage.passageId);
-          candidateRequired[existing.index] = true;
+          requiredRefs.add(existing.ref);
         }
         if (span && existing.format && (span.start < existing.start || span.end > existing.end)) {
           const prevExp = expanded.find((e) => e.passageId === passage.passageId);
@@ -119,10 +125,11 @@ export function fitWorkbookCheckPassages(
       if (pending) {
         if (!named.includes(pending.ref)) named.push(pending.ref);
         refOf.set(passage, pending.ref);
+        if (span?.correcting) correctingRefs.add(pending.ref);
         const pendingSlot = added[pending.at];
         if (isRequired && pendingSlot) {
           pendingSlot.required = true;
-          candidateRequired[passages.length + pending.at] = true;
+          requiredRefs.add(pending.ref);
         }
         if (
           span &&
@@ -146,13 +153,14 @@ export function fitWorkbookCheckPassages(
         continue;
       }
 
-      const ref = `P${passages.length + added.length + 1}`;
+      const ref = `P${Math.max(0, ...candidatePassages.map(refNumber)) + 1}`;
       const entry: AgentCheckPassage = { ref, ...passage };
       const at = added.length;
       added.push({ entry, span, required: isRequired });
       addedById.set(passage.passageId, { at, ref, span });
       candidatePassages.push(entry);
-      candidateRequired.push(isRequired);
+      if (isRequired) requiredRefs.add(ref);
+      if (span?.correcting) correctingRefs.add(ref);
       if (!named.includes(ref)) named.push(ref);
       refOf.set(passage, ref);
     }
@@ -164,18 +172,22 @@ export function fitWorkbookCheckPassages(
     const withFrame = nextFrame ? [...frames, nextFrame] : frames;
     let given = withPassageRefs(sentence, named, cites, refOf);
 
-    const dropLastAdded = (): boolean => {
-      const dropped = added.pop();
-      if (!dropped) return false;
-      candidatePassages.pop();
-      candidateRequired.pop();
-      const idx = named.indexOf(dropped.entry.ref);
+    const droppedPriorRefs = new Set<string>();
+    const dropAt = (at: number) => {
+      const prior = candidatePassages.length - added.length;
+      const [dropped] = candidatePassages.splice(at, 1);
+      if (!dropped) return;
+      if (at < prior) droppedPriorRefs.add(dropped.ref);
+      else added.splice(at - prior, 1);
+      const idx = named.indexOf(dropped.ref);
       if (idx >= 0) named.splice(idx, 1);
       given = withPassageRefs(sentence, named, cites, refOf);
-      return true;
     };
-
-    const droppedPriorRefs = new Set<string>();
+    /** The last Passage a page may do without, past those that give a cell another figure, or -1. */
+    const lastOptional = (): number => {
+      const at = candidatePassages.findLastIndex(({ ref }) => !correctingRefs.has(ref));
+      return requiredRefs.has(candidatePassages[at]?.ref ?? "") ? -1 : at;
+    };
     const sentenceViews = (): AgentCheckSentence[] =>
       droppedPriorRefs.size === 0
         ? [...sentences, given]
@@ -195,24 +207,10 @@ export function fitWorkbookCheckPassages(
       // row 1; never drop a Passage that holds any cell's row label (#4232).
       if (sameFirstWorkbookRow(sentences, sentence)) {
         while (
-          added.length > 0 &&
-          !added[added.length - 1]?.required &&
+          lastOptional() >= 0 &&
           !fits(build(sentenceViews(), candidatePassages, withFrame, evidenceOmitted))
         ) {
-          dropLastAdded();
-        }
-        while (
-          candidatePassages.length > 0 &&
-          !candidateRequired[candidatePassages.length - 1] &&
-          !fits(build(sentenceViews(), candidatePassages, withFrame, evidenceOmitted))
-        ) {
-          const dropped = candidatePassages.pop();
-          candidateRequired.pop();
-          if (!dropped) break;
-          droppedPriorRefs.add(dropped.ref);
-          const idx = named.indexOf(dropped.ref);
-          if (idx >= 0) named.splice(idx, 1);
-          given = withPassageRefs(sentence, named, cites, refOf);
+          dropAt(lastOptional());
         }
       }
       if (!fits(build(sentenceViews(), candidatePassages, withFrame, evidenceOmitted))) {
@@ -227,11 +225,10 @@ export function fitWorkbookCheckPassages(
         continue;
       }
       while (
-        added.length > 0 &&
-        !added[added.length - 1]?.required &&
+        lastOptional() >= 0 &&
         !fits(build([given], candidatePassages, withFrame, evidenceOmitted))
       ) {
-        dropLastAdded();
+        dropAt(lastOptional());
       }
       if (!fits(build([given], candidatePassages, withFrame, evidenceOmitted))) {
         if (!allowDropRequired) break;
@@ -240,7 +237,7 @@ export function fitWorkbookCheckPassages(
           !fits(build([given], candidatePassages, withFrame, evidenceOmitted))
         ) {
           if (added[added.length - 1]?.required) evidenceOmitted = true;
-          dropLastAdded();
+          dropAt(candidatePassages.length - 1);
         }
         if (!fits(build([given], candidatePassages, withFrame, evidenceOmitted))) break;
       }
@@ -276,18 +273,20 @@ export function fitWorkbookCheckPassages(
         placed.end = exp.end;
       }
     }
-    const baseLen = passages.length - droppedPriorRefs.size;
-    for (let i = 0; i < added.length; i += 1) {
-      const item = added[i];
-      if (!item) continue;
-      byPassageId.set(item.entry.passageId, {
-        index: baseLen + i,
-        ref: item.entry.ref,
-        start: item.span?.start ?? 0,
-        end: item.span?.end ?? item.entry.text.length,
-        required: item.required,
-        format: item.span?.format,
+    for (const { entry, span, required: isRequired } of added) {
+      byPassageId.set(entry.passageId, {
+        index: 0,
+        ref: entry.ref,
+        start: span?.start ?? 0,
+        end: span?.end ?? entry.text.length,
+        required: isRequired,
+        correcting: false,
+        format: span?.format,
       });
+    }
+    for (const placed of byPassageId.values()) {
+      placed.index = candidatePassages.findIndex(({ ref }) => ref === placed.ref);
+      placed.correcting = correctingRefs.has(placed.ref);
     }
     passages = candidatePassages;
     if (evidenceOmitted) break;

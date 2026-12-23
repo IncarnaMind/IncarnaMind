@@ -7,6 +7,7 @@
  */
 
 import * as Y from "yjs";
+import { doesntAddUp, sumComment } from "../../shared/checkedSums";
 import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
 import { readClaimChange } from "../../shared/claimChange";
@@ -49,7 +50,6 @@ import {
   signOffShown,
   signOffsOf,
 } from "../../shared/signOffs";
-import { textOriginOf } from "../../shared/textOrigins";
 import { verificationOf } from "../../shared/verification";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
@@ -70,7 +70,6 @@ import {
 import { createTableCache, tableClaim } from "../answers/checks/verifyTables";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
-  ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
   type CitationAttributes,
@@ -80,7 +79,6 @@ import {
   type ClaimCheckFailure,
   type ClaimCheckPart,
   type ClaimCheckScope,
-  GENERATED_MARK,
   type KeptCitationText,
   QUESTION_BLOCK,
   type RecordCiteResult,
@@ -91,7 +89,6 @@ import type { CheckRecordDocument } from "../documents/sideTables";
 import { noteFooting } from "../figureSchedule";
 import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
-import { layout } from "../proposals/write";
 import { skippedIn } from "../referenceChecks/list";
 import { asRecorded, foundAgainst } from "./keptSentences";
 import { markReadSet } from "./markReadSet";
@@ -116,6 +113,7 @@ import {
   type WallGate,
 } from "./wallGate";
 import { withheldDocumentLabel } from "./withheldLabel";
+import { blockIdOf, blockOrigin, holdsAiText } from "./writtenBy";
 
 export type TextOrigin = "user" | "ai" | "other";
 
@@ -171,8 +169,10 @@ export interface SentencePartItem {
 export type SentenceItem = RecordItemFields & {
   kind: "sentence";
   result: SentenceResult;
-  /** The check's specific head verdict word when the card names one ("overstated", "partly-supported", or "units-may-differ"). */
+  /** The check's specific head verdict word when the card names one ("overstated", "partly-supported", "units-may-differ" or "doesnt-add-up"). */
   verdictWord?: HeadVerdictWord;
+  /** That its total doesn't add up, and how (#2994): said by its own table, not by a Document. */
+  gap?: string;
   /** The User kept the sentence as it is against this result (`RecordSources.listKept`). */
   kept?: true;
   /** Why no verdict shows, for a sentence that is Not checked. */
@@ -277,11 +277,6 @@ export interface RecordSources {
   hasWall?: boolean;
   /** Shared `WallGate` created once by `createCheckRecord.build` and reused across all sections (#4050). */
   gate?: WallGate;
-}
-
-interface Run {
-  insert: unknown;
-  attributes?: Record<string, unknown>;
 }
 
 const passageKey = (citation: Partial<CitationAttributes>): string =>
@@ -494,31 +489,6 @@ function topOf(fragment: Y.XmlFragment, element: Y.XmlElement): Y.XmlElement {
   let top = element;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
   return top.parent === fragment ? top : element;
-}
-
-const blockIdOf = (element: Y.XmlElement): string | null => {
-  const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-  return typeof id === "string" && id !== "" ? id : null;
-};
-
-function blockOrigin(fragment: Y.XmlFragment, top: Y.XmlElement): TextOrigin | null {
-  const id = blockIdOf(top);
-  if (fragment.doc && id !== null && textOriginOf(fragment.doc, id) !== null) return "other";
-  return top.nodeName === ANSWER_BLOCK ? "ai" : null;
-}
-
-function holdsAiText(element: Y.XmlElement, from: number, to: number): boolean {
-  for (const { node, start } of layout(element)) {
-    if (!(node instanceof Y.XmlText)) continue;
-    let offset = start;
-    const runs: Run[] = node.toDelta();
-    for (const run of runs) {
-      const length = typeof run.insert === "string" ? run.insert.length : 1;
-      if (run.attributes?.[GENERATED_MARK] && offset < to && offset + length > from) return true;
-      offset += length;
-    }
-  }
-  return false;
 }
 
 export function readRecord(sources: RecordSources): {
@@ -792,6 +762,8 @@ export function readRecord(sources: RecordSources): {
     if (walledReason && sources.reach != null) {
       says = sources.t("agents.check.reasonKeptInside");
     }
+    const gap =
+      verdictWord === "doesnt-add-up" || (result === "contradicted" && doesntAddUp(check));
     if (shown.state === "not-checked" && shown.reason === "no-text" && evidence)
       evidence = { ...evidence, quote: null };
     const isWithheld = hasWalled || hasOutsideReach || hasGoneUnderWall || unproven;
@@ -830,6 +802,7 @@ export function readRecord(sources: RecordSources): {
         : null,
       origin,
       says,
+      ...(gap && { gap: sumComment(sources.t, check) }),
       evidence,
       ...(moreEvidence.length > 0 && { moreEvidence }),
       ...(replacedDocs.length > 0 && { replaced: replacedDocs }),
