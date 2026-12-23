@@ -8,7 +8,7 @@ import type {
 } from "../../api";
 import type { CheckedFileNow } from "./checkedFileNow";
 import type { FileChecks } from "./fileChecks";
-import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
+import type { ConversationChecks, OwnAiNoteCheckStart, RunProgress } from "./itemTypes";
 import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
 
 /** What the marks of a check's document count. */
@@ -57,7 +57,7 @@ export interface CheckItemsOptions {
     checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
     stop(targetId: string): void;
     stopReply(turnId: string): void;
-    runningChecks(): readonly { mindId: string }[];
+    runningChecks(): readonly { mindId: string; progress?: RunProgress }[];
     /** The check of the whole target that goes on or is starting; none for one being stopped. */
     checkInProgress(targetId: string): object | undefined;
   };

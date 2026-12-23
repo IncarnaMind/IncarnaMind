@@ -63,6 +63,10 @@ export function setupTranscripts(ctx: Stage21) {
         checkNow: async (documentId, path) => {
           if (documentId) {
             const staleHash = await documents.refreshSnapshot(documentId, path);
+            // Its last line read already, only the recording ended: what was found nowhere in it
+            // is asked again now (#5048).
+            const [read] = staleHash === null ? documents.getMany([documentId]) : [];
+            if (read) events.emit("document.status", read);
             await late.processed(documentId, staleHash ?? undefined);
             return;
           }

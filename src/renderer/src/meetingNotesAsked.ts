@@ -3,7 +3,7 @@ import { create } from "zustand";
 import type { Meeting, MeetingFillProblem, NoteRequestPurpose, NoteTurn } from "../../core/api";
 import { core } from "./core";
 import { useNoteAsks } from "./ownAiInNote";
-import { useAppStore } from "./store";
+import { type AppState, useAppStore } from "./store";
 
 export type CallStop = Pick<Meeting, "id" | "mindId" | "stoppedAt"> & {
   kind?: Meeting["kind"];
@@ -82,6 +82,14 @@ export function setTemplateProblem(
 
 export const useTemplateProblem = (meetingId: string): MeetingTemplateProblem | null =>
   useWriting((state) => state.templateProblems[meetingId] ?? null);
+
+/** The AI chosen for meeting notes, whichever AIs read the Note; with none chosen, the one the notes wait for. */
+const agentIdIn = (state: Pick<AppState, "settings">, meeting: Pick<Meeting, "fill">) =>
+  state.settings?.device.meetingNotesAgentId ?? meeting.fill?.agentId ?? null;
+export const notesAgentIdOf = (meeting: Pick<Meeting, "fill">): string | null =>
+  agentIdIn(useAppStore.getState(), meeting);
+export const useNotesAgentId = (meeting: Pick<Meeting, "fill">): string | null =>
+  useAppStore((state) => agentIdIn(state, meeting));
 
 const sinceStop = (at: string | null, meeting: CallStop) =>
   meeting.stoppedAt === null || (at !== null && Date.parse(at) >= Date.parse(meeting.stoppedAt));

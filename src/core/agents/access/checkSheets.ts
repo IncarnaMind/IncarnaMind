@@ -92,11 +92,12 @@ export function createCheckSheets(
       },
     });
   };
-  const passagesGiven = (mindId: string, task: CheckTask) =>
-    deps.passagesGiven?.(mindId, task.task, new Set(task.drawn?.documentIds));
+  const searching = (mindId: string, task: CheckTask) =>
+    deps.searching?.(mindId, task.task, new Set(task.drawn?.documentIds));
   const withPassages = async (mindId: string, task: CheckTask) => {
+    const given = searching(mindId, task);
     const found = await passagesFor(mindId, task);
-    passagesGiven(mindId, task);
+    given?.();
     return found;
   };
   /** An offered page with its Passages; null when it goes without them, as they don't fit or load. */
@@ -105,9 +106,10 @@ export function createCheckSheets(
     task: CheckTask,
     params: Omit<Parameters<typeof attachPreloadOfferPassages>[0], "loadEntries">,
   ) => {
+    const given = searching(mindId, task);
     const loadEntries = () => passagesFor(mindId, task);
     const offer = await attachPreloadOfferPassages({ ...params, loadEntries });
-    if (offer) passagesGiven(mindId, task);
+    if (offer) given?.();
     return offer;
   };
   const fitted: typeof fitCheckTaskPassages = (

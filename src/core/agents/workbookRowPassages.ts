@@ -54,6 +54,21 @@ export interface FormattedPassageWithSpan {
   readonly span: PassageWindowSpan;
 }
 
+/** What the agent may read now, and how a Passage of it is shown. */
+interface ReadScope<P extends WorkbookPassageCandidate> {
+  readonly inScope: ReadonlySet<string>;
+  formatWindow(
+    passage: P,
+    window: { start: number; end: number },
+    foundLocation?: string | null,
+  ): AgentPassage;
+  resolveCited(sentences: readonly AgentCheckSentence[]): {
+    sentence: AgentCheckSentence;
+    cited: AgentPassage[];
+    cites: { token: string; passage: AgentPassage }[];
+  }[];
+}
+
 export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate> {
   readonly scope: readonly string[];
   readonly frameById: ReadonlyMap<number, AgentCheckFrame>;
@@ -72,19 +87,7 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
     readonly end: number;
     readonly location?: string | null;
   };
-  refreshScope(): {
-    readonly inScope: ReadonlySet<string>;
-    formatWindow(
-      passage: P,
-      window: { start: number; end: number },
-      foundLocation?: string | null,
-    ): AgentPassage;
-    resolveCited(sentences: readonly AgentCheckSentence[]): {
-      sentence: AgentCheckSentence;
-      cited: AgentPassage[];
-      cites: { token: string; passage: AgentPassage }[];
-    }[];
-  };
+  refreshScope(): ReadScope<P>;
 }
 
 function memoizedWindowOf<P extends WorkbookPassageCandidate>(
@@ -141,6 +144,47 @@ export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
   return Date.now();
 }
 
+const sameMembers = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  a.size === b.size && [...a].every((each) => b.has(each));
+
+/**
+ * Each sentence's Passages, made with pauses for the rest of the app: a recording and the User's
+ * typing go on meanwhile (#5048). What the agent may read is read again after each pause, and all
+ * of it is made anew where that changed.
+ */
+async function assembled<P extends WorkbookPassageCandidate>(
+  sentences: readonly AgentCheckSentence[],
+  deps: ResolveWorkbookPassagesDeps<P>,
+  started: number,
+  make: (
+    sentence: AgentCheckSentence,
+    at: number,
+    state: ReadScope<P>,
+    cited: ReturnType<ReadScope<P>["resolveCited"]>[number] | undefined,
+  ) => WorkbookSentencePassages,
+): Promise<WorkbookSentencePassages[]> {
+  let turnStarted = await yieldTurnIfLong(started);
+  let state = deps.refreshScope();
+  let ofCitations = state.resolveCited(sentences);
+  let resolved: WorkbookSentencePassages[] = [];
+  for (let at = 0; at < sentences.length; at += 1) {
+    const turn = await yieldTurnIfLong(turnStarted);
+    if (turn !== turnStarted) {
+      turnStarted = turn;
+      const now = deps.refreshScope();
+      if (!sameMembers(now.inScope, state.inScope)) {
+        ofCitations = now.resolveCited(sentences);
+        resolved = [];
+        at = 0;
+      }
+      state = now;
+    }
+    const sentence = sentences[at];
+    if (sentence) resolved.push(make(sentence, at, state, ofCitations[at]));
+  }
+  return resolved;
+}
+
 export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
   deps: ResolveWorkbookPassagesDeps<P>,
@@ -167,13 +211,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     const hits = await searched(own);
     found.push(own === framed ? hits : takeTurns(hits, await searched(framed)));
   }
-  await yieldTurnIfLong(turnStarted);
-  const state = deps.refreshScope();
-  const ofCitations = state.resolveCited(sentences);
-  const resolved: WorkbookSentencePassages[] = [];
-  for (let at = 0; at < sentences.length; at += 1) {
-    const sentence = sentences[at];
-    if (!sentence) continue;
+  return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
     const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
     const framed = keywordTerms(searchTextForSentence(sentence, deps.frameById));
     const windowOf = memoizedWindowOf(deps.windowFor, keywordTerms(own), framed);
@@ -186,14 +224,12 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       const win = windowOf(passage);
       return state.formatWindow(passage, win, win.location);
     });
-    const entry = ofCitations[at];
-    resolved.push({
+    return {
       sentence: entry?.sentence ?? sentence,
       passages: [...(entry?.cited ?? []), ...searched],
       cites: entry?.cites ?? [],
-    });
-  }
-  return resolved;
+    };
+  });
 }
 
 /**
@@ -233,13 +269,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     foundByForm.push(await searched(query, FIGURE_SEARCH_PARAMETERS));
   }
 
-  await yieldTurnIfLong(turnStarted);
-  const state = deps.refreshScope();
-  const ofCitations = state.resolveCited(sentences);
-  const resolved: WorkbookSentencePassages[] = [];
-  for (let at = 0; at < sentences.length; at += 1) {
-    const sentence = sentences[at];
-    if (!sentence) continue;
+  return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
     const terms = keywordTerms(queries[at] ?? "");
     const windowOf = memoizedWindowOf(deps.windowFor, terms);
     const inScopeCandidates = (found[at] ?? []).filter((each) =>
@@ -306,16 +336,14 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
         state.formatWindow,
       );
     for (const [passage, span] of shortened?.spans ?? []) spans.set(passage, span);
-    const entry = ofCitations[at];
     for (const cited of entry?.cited ?? []) required.add(cited);
-    resolved.push({
+    return {
       sentence: entry?.sentence ?? sentence,
       passages: [...(entry?.cited ?? []), ...selected.map((item) => item.passage)],
       cites: entry?.cites ?? [],
       spans,
       required,
       ...(shortened && { figure: shortened }),
-    });
-  }
-  return resolved;
+    };
+  });
 }

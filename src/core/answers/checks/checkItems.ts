@@ -22,6 +22,7 @@ import { InvalidInputError, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { type PressedCheck, parseItem, parsePress } from "./checkItemInput";
 import type { CheckItemsOptions } from "./checkItemsOptions";
+import type { RunningChecks, RunProgress } from "./itemTypes";
 import { publicFileCheckMade } from "./verifyUnits";
 
 export function createCheckItems(options: CheckItemsOptions) {
@@ -203,7 +204,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     }
   }
 
-  const stateOf = (item: CheckItem, running: ReadonlySet<string>): CheckItemState => {
+  const stateOf = (item: CheckItem, running: RunningChecks): CheckItemState => {
     const targetId = targetOf(item);
     if (targetId === null && item.kind === "file") keepResults(item);
     const marks = targetId === null ? null : options.marksOf(targetId);
@@ -212,13 +213,12 @@ export function createCheckItems(options: CheckItemsOptions) {
     if (targetId === null || marks === null) return { ...base, kind: "not-checked" };
     const look = marks.look;
     if (running.has(targetId) || marks.checking > 0) {
-      return {
-        ...base,
-        kind: "checking",
+      // Lines no program has been handed yet hold no mark: the run knows them, the marks don't.
+      const { done, total } = running.get(targetId) ?? {
         done: marks.judged,
         total: marks.judged + marks.checking,
-        look,
       };
+      return { ...base, kind: "checking", done, total, look };
     }
     if (marks.judged === 0) return { ...base, kind: "not-checked" };
     return {
@@ -316,9 +316,12 @@ export function createCheckItems(options: CheckItemsOptions) {
     /** Where each item's check stands, the one count every list shows. */
     checkStates(given: unknown): CheckItemState[] {
       if (!Array.isArray(given)) throw new InvalidInputError({ key: "error.check.item" });
-      const running = new Set([
-        ...runningInApp(),
-        ...options.ownAi.runningChecks().map((run) => run.mindId),
+      const running = new Map<string, RunProgress | undefined>([
+        ...runningInApp().map((targetId) => [targetId, undefined] as const),
+        ...[
+          ...options.ownAi.runningChecks(),
+          ...(options.inConversation()?.runningWhole() ?? []),
+        ].map(({ mindId, progress }) => [mindId, progress] as const),
       ]);
       return given.map((each) => stateOf(parseItem(each), running));
     },
