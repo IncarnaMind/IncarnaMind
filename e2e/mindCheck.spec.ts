@@ -912,6 +912,17 @@ test("when the provider can't be reached while the claims are named, Try again n
   await expect(window.getByTestId("mind-check-ask")).toHaveCount(0);
 });
 
+/** Waits for the check to end, however slow the computer: as long as its count goes on rising. */
+async function checkEnds(window: Page): Promise<void> {
+  const now = async () =>
+    (await window.getByTestId("note-check-stop").count()) === 0
+      ? "ended"
+      : ((await noteCheck(window).textContent()) ?? "");
+  for (let seen = await now(); seen !== "ended"; seen = await now()) {
+    await expect.poll(now, { message: `the check stands still at "${seen}"` }).not.toBe(seen);
+  }
+}
+
 test("Check with nothing changed sends nothing: the marks stay and the card says so, with no time, with Check every sentence again, which checks for real; in English and Chinese", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
@@ -926,8 +937,9 @@ test("Check with nothing changed sends nothing: the marks stay and the card says
   const button = noteCheck(window);
   await checkAndConfirm(window);
   const card = window.getByTestId("check-card");
+  await expect(card).toBeVisible();
+  await checkEnds(window);
   await expect(card.getByTestId("check-card-head")).toContainText("Check done");
-  await expect(window.getByTestId("note-check-stop")).toHaveCount(0);
   await expect(marks(window)).toHaveCount(15);
   const verdicts = () =>
     marks(window).evaluateAll((all) =>
@@ -968,7 +980,7 @@ test("Check with nothing changed sends nothing: the marks stay and the card says
   expect(await modelRequests(window)).toBe(sent);
   await pointAndClick(window, ask.getByTestId("mind-check-check"));
   await expect.poll(() => modelRequests(window)).toBeGreaterThan(sent);
-  await expect(window.getByTestId("note-check-stop")).toHaveCount(0);
+  await checkEnds(window);
   await expect(marks(window)).toHaveCount(15);
   await expect(unchanged).toHaveCount(0);
 

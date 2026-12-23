@@ -53,6 +53,7 @@ import {
   sidebarFolder,
 } from "./all";
 import { guardClipboard } from "./clipboardGuard";
+import { filmWindows } from "./film";
 import { type Engine, launchEnvironment, standIns } from "./launchEnvironment";
 import { assertPackagedMain, mainExecutable } from "./lifecycle";
 import { assertTestBuild } from "./testBuild";
@@ -544,9 +545,6 @@ export async function launchApp(
     env,
     ...(systemColours && { colorScheme: null }),
     chromiumSandbox: sandboxed || sandboxNotice === "environment" || sandboxNotice === "on",
-    ...(KEEP_ARTIFACTS && {
-      recordVideo: { dir: test.info().outputPath("video", basename(dataDir)) },
-    }),
   });
   if (KEEP_ARTIFACTS || trace) await keepOnClose(app, dataDir);
   openApps.set(app, dataDir);
@@ -4408,10 +4406,14 @@ export const tracePath = (dataDir: string): string =>
 
 /**
  * Makes closing the app, by the test or by `removeDataFolder`, first keep its window as it is
- * and its trace with the test's results; the video is finished by the close itself.
+ * and its trace and films with the test's results.
  */
 async function keepOnClose(app: ElectronApplication, dataDir: string): Promise<void> {
-  await app.context().tracing.start({ screenshots: true, snapshots: true });
+  // Without its own pictures, which film the hidden windows as well (`filmWindows`).
+  await app.context().tracing.start({ screenshots: false, snapshots: true });
+  const saveFilms = KEEP_ARTIFACTS
+    ? await filmWindows(app, test.info().outputPath("video", basename(dataDir)))
+    : undefined;
   traced.add(app.context());
   const close = app.close.bind(app);
   let kept = false;
@@ -4425,6 +4427,7 @@ async function keepOnClose(app: ElectronApplication, dataDir: string): Promise<v
         const shot = await window.screenshot({ path }).catch(() => undefined);
         if (shot) await info.attach("app-window", { path, contentType: "image/png" });
       }
+      await saveFilms?.();
       await app
         .context()
         .tracing.stop({ path: tracePath(dataDir) })

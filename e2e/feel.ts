@@ -373,8 +373,12 @@ export interface FeelFinishResult {
 }
 
 export interface Feel {
-  /** Runs one step of the flow, its action waiting for the state it leads to, and records it. */
-  step(name: string, action: () => Promise<void>): Promise<void>;
+  /**
+   * Runs one step of the flow, its action waiting for the state it leads to, and records it.
+   * `moves` names what the action itself moves, once: the browser takes that for a shift nobody
+   * asked for when it lands more than 500 ms after the key.
+   */
+  step(name: string, action: () => Promise<void>, options?: { moves?: string }): Promise<void>;
   /** After a close, a create or a delete: focus must be on `target`, never on the page body. */
   expectFocus(step: string, target: Locator): Promise<void>;
   /**
@@ -396,13 +400,15 @@ export async function feelOf(
   const problems: Problem[] = [];
   let from = 0;
 
-  const record = async (name: string) => {
+  const record = async (name: string, moves?: string) => {
     const to = await paintedAt(window);
     const stepFrom = from;
     const entries = await entriesBetween(window, stepFrom, to);
     from = to;
-    const shifts = entries.shifts
-      .filter((shift) => shift.value > 0)
+    const drawn = entries.shifts.filter((shift) => shift.value > 0);
+    const asked = drawn.find((shift) => shift.moved.every((each) => each === moves));
+    const shifts = drawn
+      .filter((shift) => shift !== asked)
       .map(({ value, moved }) => ({ value, moved }));
     const slowest = entries.events.reduce<InputEventSample | null>(
       (most, event) => (most === null || event.duration > most.duration ? event : most),
@@ -457,10 +463,10 @@ export async function feelOf(
   };
 
   return {
-    async step(name, action) {
+    async step(name, action, { moves } = {}) {
       if (steps.length === 0) await record("start");
       await test.step(`${flow}: ${name}`, action);
-      await record(name);
+      await record(name, moves);
     },
 
     async expectFocus(step, target) {

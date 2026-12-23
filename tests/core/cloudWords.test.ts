@@ -865,15 +865,15 @@ describe("Words a service turns away never cost the recording (#1031)", { timeou
       refuse: (url, frame) =>
         url === OPENAI_TRANSCRIPTION_URL && frame.includes('"keywords"') ? "error" : null,
     });
+    // Both sources can ask with their keywords before the first refusal is back.
     await vi.waitFor(
-      () =>
-        expect(
-          cloud.frames.filter((frame) => json(frame).type === "session.update").length,
-        ).toBeGreaterThan(1),
+      () => {
+        const updates = cloud.frames.filter((frame) => json(frame).type === "session.update");
+        expect(updates[0]).toContain("keywords");
+        expect(updates.at(-1)).not.toContain("keywords");
+      },
       { timeout: 20_000, interval: 20 },
     );
-    const last = cloud.frames.filter((frame) => json(frame).type === "session.update").at(-1);
-    expect(last).not.toContain("keywords");
     record(6 * SECOND);
     const live = await until(core, meeting.id, (each) => each.lines >= 1);
     expect(live).toMatchObject({ cloud: "openai", fellBack: null });
