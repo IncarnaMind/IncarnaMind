@@ -78,6 +78,7 @@ import {
 } from "./checkShare";
 import { admitReachDocuments } from "./chosenScopeReach";
 import { type CantCheckCites, SETTLED_NOT_CHECKED } from "./claimFailureTypes";
+import { perNoteAsCut } from "./earlierCuts";
 import { explanationLanguage } from "./explanations";
 import {
   inValueCell,
@@ -953,7 +954,7 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
  * What a check reads of the Note, read again only once something other than a check's marks or
  * record changes: each report and each draw of a long Note reads none of it again (#3948).
  */
-const noteReadOf = perNote(readNote);
+const noteReadOf = perNoteAsCut(readNote);
 
 const resolvedIn = (
   note: NoteRead,

@@ -34,7 +34,7 @@ const FOR_EXAMPLE = /(?:^|[\s([（])(?:e\.g|i\.e)\.$/iu;
 /** "U.S.", "J.K.", "B.V.", "non-U.S.", "Euro/U.S." */
 const DOTTED = /(?:^|[\s([（“"‘/–—-])(?:\p{Lu}\.){2,}$/u;
 
-const INITIAL = /(?:^|[\s([（“"‘-])\p{Lu}\.$/u;
+const INITIAL = /(?:^|[\s([（“"‘-]|\p{Script=Han})\p{Lu}\.$/u;
 const ANOTHER_INITIAL = /^\p{Lu}\./u;
 const CAPITAL = /^\p{Lu}/u;
 /** "J.", "S.," before an initial: more of the same name, or of a list of names. */
@@ -47,6 +47,10 @@ const ONE_LETTER = /^\p{Lu},?$/u;
 /** "Schedule A.", "Appendix B.": a letter that names a part of a document, or one of a kind. */
 const LETTERED =
   /^(?:appendix|annex|article|attachment|box|case|category|chapter|class|exhibit|figure|form|grade|group|hepatitis|item|level|note|option|panel|part|phase|plan|schedule|section|series|site|table|tier|type|unit|vitamin)$/iu;
+/** "业主 A. Smith": Chinese ends no sentence with ".", so a name goes on, but for a lettered part: "方案 A. Costs". */
+const AFTER_CHINESE = /(\p{Script=Han})\s?\p{Lu}\.$/u;
+const LETTERED_IN_CHINESE = /[案录项表图类级组型栏章节分件划款区座楼股层等]/u;
+const NAME_FIRST = /^\p{Lu}\p{Ll}/u;
 /** Two names in a row, the first with its initial: "A. Smith and B. Jones", "A. Smith, B. Jones". */
 const TWO_NAMES =
   /^\p{Lu}\.\s+\p{Lu}[\p{L}'’-]+(?:,|\s+(?:and|&)|,\s+(?:and|&))\s+(?:\p{Lu}\.\s*)+\p{Lu}\p{Ll}/u;
@@ -61,8 +65,10 @@ export const startsAName = (text: string, at: number): boolean =>
 
 function initialGoesOn(before: string, next: string): boolean {
   if (!INITIAL.test(before) || !CAPITAL.test(next) || startsASentence(next)) return false;
+  const chinese = AFTER_CHINESE.exec(before)?.[1];
+  if (chinese !== undefined && NAME_FIRST.test(next)) return !LETTERED_IN_CHINESE.test(chinese);
   const words = before.split(/\s+/u);
-  const last = words.at(-2);
+  const last = words.at(-2)?.replace(/^.*\p{Script=Han}(?=.)/u, "");
   if (last === undefined) return startsAName(`${before} ${next}`, 0);
   if (INITIAL_BEFORE.test(last) || TITLE_BEFORE.test(last)) return true;
   // "573 U. S., at 324"

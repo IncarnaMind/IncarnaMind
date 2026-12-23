@@ -67,6 +67,8 @@ export interface WordCitationPlace {
   text: string | null | undefined;
   /** The words of the sentence it stands on, for comparing with those it was saved on. */
   sentence(): string;
+  /** The same of its sentence as it was cut before #5013. */
+  earlierSentence(): string;
 }
 
 export interface WordCitationPlaces {
@@ -116,6 +118,7 @@ function readPlaces(wordDoc: WordDocument): WordCitationPlaces {
   )[] = [];
   const targets = new Set<string>();
   const wordsOf = sentenceWords();
+  const earlierWordsOf = sentenceWords({ earlier: true });
 
   const around = (): string | null => {
     while (marks.at(-1)?.closed) marks.pop();
@@ -160,6 +163,7 @@ function readPlaces(wordDoc: WordDocument): WordCitationPlaces {
         bookmark: around(),
         ...more,
         sentence: () => wordsOf(node, paragraph, rows),
+        earlierSentence: () => earlierWordsOf(node, paragraph, rows),
       };
       places.push(place);
       return place;

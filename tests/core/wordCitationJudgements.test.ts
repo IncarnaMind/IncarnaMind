@@ -3,6 +3,7 @@
  * was said of its sentence only on that sentence, every mark lost in Word counted, and an import
  * that goes on whole after it was cut short. Files are edited as Word leaves them.
  */
+import { createHash } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import { CITATION_NODE, type CitationAttributes, type Core, WORD_ATOM_NODE } from "../../src/core";
@@ -709,6 +710,28 @@ test("a contradicted Citation says so again once its Document has a newer versio
   await core.deleteDocument(ledger.id);
   const deleted = await reopened(bytes);
   expect(judgement(citations(deleted.client)[0])).toMatchObject({
+    check: "contradicted",
+    verdict: VERDICT,
+  });
+  await core.close();
+});
+
+test("a file saved before sentences were cut at an initial brings back what was said of them (#5013)", async () => {
+  const { core, dataDir, contradicted, saved, reopened } = await setup();
+  const { bytes } = await saved([
+    paragraph(text("A. Smith and B. Jones own 40% each."), contradicted),
+  ]);
+  const pieces = ["Jones own 40% each."].map((words) =>
+    createHash("sha256").update(words).digest("hex").slice(0, 32),
+  );
+  const rows = queryDatabase<{ id: string }>(
+    dataDir,
+    "UPDATE word_export_citations SET sentences_json = ? RETURNING id",
+    [JSON.stringify(pieces)],
+  );
+  expect(rows).toHaveLength(1);
+  const { client } = await reopened(bytes);
+  expect(judgement(citations(client)[0])).toMatchObject({
     check: "contradicted",
     verdict: VERDICT,
   });

@@ -46,6 +46,12 @@ export const lineKeys = (blockId: string, text: string, byWords = true): string[
 /** A `blockLineKey`'s Block; a key by words alone, or a workbook cell's, has none. */
 const BLOCK_LINE_KEY = /^([^:\s]+):[0-9a-z]+$/;
 
+/** The Block a `blockLineKey` is of; null for any other key. */
+export const blockOfLineKey = (key: string): string | null => BLOCK_LINE_KEY.exec(key)?.[1] ?? null;
+
+/** Whether a key leaves a line out by its words alone, in whatever Block. */
+export const isWordsKey = (key: string): boolean => /^[0-9a-z]+$/.test(key);
+
 /**
  * The key a check keeps beside the lines it left out with a Block (#4244), from the Block's words
  * as the model was shown them, so they stay left out only while the Block still says that. Spaces
@@ -70,8 +76,8 @@ export function skippedNow(
   };
   const now = new Set<string>();
   for (const key of skipped) {
-    const block = BLOCK_LINE_KEY.exec(key)?.[1];
-    if (block !== undefined && !standingNow().has(block)) continue;
+    const block = blockOfLineKey(key);
+    if (block !== null && !standingNow().has(block)) continue;
     now.add(key);
   }
   return now;

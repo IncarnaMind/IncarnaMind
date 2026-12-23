@@ -4,12 +4,15 @@ import { resultsInText } from "../../../shared/claimSentences";
 import { madeForFootnote } from "../../../shared/footnoteChecks";
 import { inlineRange, projectInlineText } from "../../../shared/inlineText";
 import { countingCheckOf } from "../../../shared/markKeys";
-import { perBlock, perElement } from "../../../shared/memo";
-import { type PlacedResult, sentenceSpansWith } from "../../../shared/sentenceCuts";
+import { perBlock, perElement, perNote } from "../../../shared/memo";
+import { type PlacedResult, recutsOf, sentenceSpansWith } from "../../../shared/sentenceCuts";
 import { type SentenceSpan, sentenceSpans } from "../../../shared/sentences";
 import { CALCULATED_FIGURE_NODE, CLAIM_CHECK_MARK, FOOTNOTE_NODE } from "../../api";
 import { layout, textBlocksOf } from "../../proposals/write";
 import { inlinePieces, type Run } from "./inlinePieces";
+
+/** A letter or digit: a line with none states nothing to sort. */
+export const WORDS = /[\p{L}\p{N}]/u;
 
 /** The results on a Block's text, in order, by their places in it. */
 function resultsOn(element: Y.XmlElement): PlacedResult[] {
@@ -57,6 +60,32 @@ export const earlierCutsOf = perElement((element): readonly SentenceSpan[] => {
   return spans.flatMap(({ from, to }) => inlineRange(projection, from, to) ?? []);
 });
 
+/** A piece of a Block's text as it was cut before #5013, where it is in it. */
+export interface EarlierPiece extends SentenceSpan {
+  text: string;
+}
+
+/**
+ * The stretches of a Block's text cut differently since #5013: where the sentences of each are now,
+ * and its pieces as they were cut then, each a line a file's check read.
+ */
+export const recutsIn = perElement(
+  (element): readonly { now: readonly SentenceSpan[]; earlier: readonly EarlierPiece[] }[] => {
+    const projection = projectInlineText(inlinePieces(element));
+    const { text } = projection;
+    const placed = ({ from, to }: SentenceSpan) => inlineRange(projection, from, to) ?? [];
+    return recutsOf(text).map(({ now, earlier }) => ({
+      now: now.flatMap(placed),
+      earlier: earlier.flatMap((span) => {
+        const words = text.slice(span.from, span.to);
+        return WORDS.test(words)
+          ? [placed(span)].flat().map((range) => ({ ...range, text: words }))
+          : [];
+      }),
+    }));
+  },
+);
+
 /** `earlierCutsOf` each text in a top-level Block, as one key; "" where there are none. */
 export const earlierCutsKey = perBlock((block): string =>
   textBlocksOf(block, { notes: true })
@@ -65,3 +94,20 @@ export const earlierCutsKey = perBlock((block): string =>
     )
     .join(),
 );
+
+/**
+ * As `perNote`, for a read of where the Note's sentences are cut: it is read again too once a
+ * change of a check's marks leaves the earlier cuts it keeps different.
+ */
+export function perNoteAsCut<T>(read: (blocks: Y.XmlFragment) => T): (blocks: Y.XmlFragment) => T {
+  const kept = perNote((_blocks): { last?: { cuts: string; value: T } } => ({}));
+  return (blocks) => {
+    const known = kept(blocks);
+    const cuts = blocks
+      .toArray()
+      .map((block) => (block instanceof Y.XmlElement ? earlierCutsKey(block) : ""))
+      .join("\n");
+    if (known.last?.cuts !== cuts) known.last = { cuts, value: read(blocks) };
+    return known.last.value;
+  };
+}

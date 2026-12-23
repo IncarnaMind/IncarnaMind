@@ -1,7 +1,7 @@
 /** The results of a file's check, copied onto the lines of a later version's that read the same. */
 import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
-import { readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
+import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import { readVerification, type Verification } from "../../../shared/verification";
 import {
   importedSheetPages,
@@ -10,6 +10,7 @@ import {
   workbookItemKey,
 } from "../../../shared/workbookTable";
 import type { ClaimCheckAttributes } from "../../api";
+import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
 import {
@@ -212,6 +213,28 @@ export function carryChecks(
       }
       const { rows: _, ...judgedWith } = check.judgedWith ?? {};
       take(sentence, { ...check, judgedWith: { ...judgedWith, file: item.basisHash } });
+    }
+    if (!resolvedTo) {
+      const leftOut = new Set(fromCheck?.skipped);
+      for (const { projection: _whole, ...sentence } of unmatched) {
+        const pieces = recutsIn(sentence.element)
+          .filter(({ now }) => now[0]?.from === sentence.from)
+          .flatMap(({ earlier }) => earlier)
+          .map((piece) => ({ ...sentence, ...piece }));
+        const found = pieces.map((piece) => {
+          const checks = landed.get(judgedWithOf(piece, to, undefined, undefined, tableCache));
+          return checks && agree(checks) ? checks[0] : undefined;
+        });
+        const stands = pieces.every(
+          ({ text }, index) => found[index] !== undefined || leftOut.has(sentenceKey(text)),
+        );
+        if (!stands || markOn(own, sentence) || !found.some(Boolean)) continue;
+        pieces.forEach((piece, index) => {
+          const check = found[index];
+          if (check) take(piece, check);
+          else carriedSkips.push(sentenceKey(piece.text));
+        });
+      }
     }
     left = asLeft(fileCheckLines(blocks, to, tableCache, leftCells));
     return count;

@@ -9,7 +9,7 @@ import {
 import { readNote } from "./noteSources";
 import { ENDS_A_SENTENCE } from "./saidIn";
 import { type PlacedResult, sentenceSpansWith } from "./sentenceCuts";
-import { INLINE_NODE } from "./sentences";
+import { earlierSentenceSpans, INLINE_NODE } from "./sentences";
 import { workbookCellSpans } from "./workbookTable";
 
 export interface WaitingProposalRange {
@@ -96,18 +96,24 @@ export function claimSentenceFrame(
     workbookCell = false,
     footnote = false,
     results = [],
+    earlier = false,
   }: {
     waitingProposals?: readonly WaitingProposalRange[];
     workbookCell?: boolean;
     footnote?: boolean;
     /** The checks' results on the block, in order, by their places in `pieces`. */
     results?: readonly PlacedResult[];
+    /** Whether its sentences are cut as they were before #5013. */
+    earlier?: boolean;
   } = {},
 ): ClaimSentenceFrame {
   const projection = projectInlineText(pieces);
   const { text } = projection;
   const citations = pieces.filter((piece) => piece.kind === "citation");
-  const cut = () => sentenceSpansWith(text, resultsInText(projection, results));
+  const cut = () =>
+    earlier
+      ? earlierSentenceSpans(text)
+      : sentenceSpansWith(text, resultsInText(projection, results));
   const rawSpans = workbookCell
     ? workbookCellSpans(text)
     : footnote

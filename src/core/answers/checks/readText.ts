@@ -68,6 +68,14 @@ export function readTextOf(element: Y.XmlElement): ReadText {
   };
 }
 
+/** Where a Block's calculated figures are in `read`, its text. */
+export const figuresIn = (element: Y.XmlElement, read: ReadText): number[] =>
+  layout(element).flatMap(({ node, start }) =>
+    node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE
+      ? (read.offsetOf(start) ?? [])
+      : [],
+  );
+
 /** The sentences of `read`, a Block's text, by their offsets in it. */
 export function sentenceSpansIn(element: Y.XmlElement, read: ReadText) {
   if (element.nodeName === CHART_NODE) return [{ from: 0, to: 1 }];
@@ -75,15 +83,7 @@ export function sentenceSpansIn(element: Y.XmlElement, read: ReadText) {
     const [start, last] = [read.offsetOf(from), read.offsetOf(to - 1)];
     return start === null || last === null ? [] : [{ from: start, to: last + 1 }];
   });
-  return sentenceSpansWith(
-    read.text,
-    kept,
-    layout(element).flatMap(({ node, start }) =>
-      node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE
-        ? (read.offsetOf(start) ?? [])
-        : [],
-    ),
-  );
+  return sentenceSpansWith(read.text, kept, figuresIn(element, read));
 }
 
 /** Nodes whose words aren't those of the nodes in them. */
