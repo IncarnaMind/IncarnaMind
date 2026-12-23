@@ -4,6 +4,7 @@ import type { PackageWriter } from "./package";
 import { applySplices, closeTag, endOf, openTag, startOf } from "./text";
 
 const METADATA = "/metadata/";
+export const CORE_PROPERTIES = `${METADATA}core-properties`;
 const EXTENDED_PROPERTIES = "/extended-properties";
 
 /**
@@ -56,7 +57,7 @@ export async function updateProperties(
     }
     if (splices.length > 0) writer.set(name, applySplices(part.text, splices));
   };
-  await reword(`${METADATA}core-properties`, (root) =>
+  await reword(CORE_PROPERTIES, (root) =>
     elements(root).filter((each) => local(each.name) === "title"),
   );
   await reword(EXTENDED_PROPERTIES, (root) =>

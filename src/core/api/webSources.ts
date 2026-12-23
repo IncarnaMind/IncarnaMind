@@ -72,6 +72,25 @@ export interface WordExportLoss {
   text: string;
 }
 
+/** Figures the User corrected in the text that the file still says elsewhere, and where that is. */
+export interface LeftFigures {
+  /** Each as it was written: "4.2 million". */
+  figures: string[];
+  places: (
+    | "header"
+    | "footer"
+    | "textBox"
+    | "control"
+    | "table"
+    | "chart"
+    | "diagram"
+    | "footnote"
+    | "endnote"
+    | "description"
+    | "title"
+  )[];
+}
+
 /** What exporting a Mind imported from a Word file does with the original (#105). */
 export interface WordExportReport {
   /** What couldn't be kept: the Saved line lists it. */
@@ -84,6 +103,8 @@ export interface WordExportReport {
   furnitureParts: string[];
   /** The User's edits since the import are in the file as tracked changes. */
   editsTracked?: true;
+  /** Absent for none, and while the User's edits are tracked changes, which leave the old words in. */
+  leftFigures?: LeftFigures;
 }
 
 /** A Mind exported as a file, for the host to save where the User chooses. */

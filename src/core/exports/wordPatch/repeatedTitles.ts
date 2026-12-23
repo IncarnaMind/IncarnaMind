@@ -72,7 +72,7 @@ const wordsOf = (node: NodeJSON): string =>
       .join(""),
   );
 
-function* paragraphsIn(nodes: readonly NodeJSON[]): Generator<NodeJSON> {
+export function* paragraphsIn(nodes: readonly NodeJSON[]): Generator<NodeJSON> {
   for (const node of nodes) {
     if (node.type === "paragraph" || node.type === "heading") yield node;
     else yield* paragraphsIn(node.content ?? []);

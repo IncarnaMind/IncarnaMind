@@ -7,6 +7,7 @@ import {
   checkComments,
   earlierCommentsPart,
   fileCommentsPart,
+  leftFiguresLine,
   myCommentsPart,
   stillTracked,
   suggestedLeftOut,
@@ -72,6 +73,7 @@ const isPlainSaved = (result: SavedResult, t: ReturnType<typeof useT>): boolean 
   result.needsDetails.length === 0 &&
   result.kept.length === 0 &&
   result.notKept.length === 0 &&
+  !result.leftFigures &&
   result.failures.length === 0 &&
   result.sentKept &&
   result.myCommentsLeftOut === 0 &&
@@ -323,6 +325,11 @@ function ResultBody({
                   className="mr-2 inline size-4 align-[-3px] text-warning"
                 />
                 {unmarked}
+              </ProblemLine>
+            )}
+            {result.leftFigures && (
+              <ProblemLine role="status" testId="export-left-figures">
+                {leftFiguresLine(result.leftFigures, t, language)}
               </ProblemLine>
             )}
             {result.kept.length > 0 && (

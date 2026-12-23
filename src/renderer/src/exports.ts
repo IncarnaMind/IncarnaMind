@@ -5,6 +5,7 @@ import {
   EXPORT_FORMATS,
   type ExportFormat,
   type ExportPreferences,
+  type LeftFigures,
   type MarkAiTextChoice,
   type SavedCheckRecord,
   type SavedComparisonExport,
@@ -131,6 +132,8 @@ export type ExportResult = { tableId?: string } & (
       kept: ("header" | "footer")[];
       /** What a Word file couldn't keep (#105), which the line lists. */
       notKept: WordExportLoss[];
+      /** Figures the User corrected that the Word file still says where the Note doesn't show them. */
+      leftFigures?: LeftFigures;
       /** The Documents whose entries are too thin to cite, marked so in the file. */
       needsDetails: string[];
       /** Whether History kept the Note as it was sent (#1933): false says it couldn't. */
@@ -383,6 +386,7 @@ export function savedResult(
       editsTracked: "word" in saved && saved.word?.editsTracked === true,
       kept: "word" in saved ? (saved.word?.keptFurniture ?? []) : [],
       notKept: "word" in saved ? (saved.word?.notKept ?? []) : [],
+      ...("word" in saved && saved.word?.leftFigures && { leftFigures: saved.word.leftFigures }),
       needsDetails: "needsDetails" in saved ? saved.needsDetails : [],
       sentKept: "sentKept" in saved ? saved.sentKept : true,
       defaulted: saved.file.defaulted,

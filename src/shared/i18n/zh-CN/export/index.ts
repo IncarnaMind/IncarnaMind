@@ -34,6 +34,7 @@ import { messages as htmlMessages } from "./html";
 import { messages as includeMyCommentsMessages } from "./includeMyComments";
 import { messages as includeQuestionsMessages } from "./includeQuestions";
 import { messages as keywordsMessages } from "./keywords";
+import { messages as leftFiguresMessages } from "./leftFigures";
 import { messages as markAiTextMessages } from "./markAiText";
 import { messages as menuMessages } from "./menu";
 import { messages as moreMessages } from "./more";
@@ -105,6 +106,7 @@ export const messages = {
   ...includeMyCommentsMessages,
   ...includeQuestionsMessages,
   ...keywordsMessages,
+  ...leftFiguresMessages,
   ...markAiTextMessages,
   ...menuMessages,
   ...moreMessages,

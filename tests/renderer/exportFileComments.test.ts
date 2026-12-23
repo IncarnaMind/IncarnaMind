@@ -320,6 +320,50 @@ describe("Saved line on the sources a file doesn't name", () => {
   });
 });
 
+describe("Saved line on corrected figures a Word file still says elsewhere", () => {
+  test.each([
+    [
+      "en",
+      { figures: ["4.2 million"], places: ["textBox", "header"] },
+      "4.2 million is still in the page header and a text box. Change it in Word.",
+    ],
+    [
+      "en",
+      { figures: ["4.2 million", "7%"], places: ["title", "chart", "footer", "footnote"] },
+      "4.2 million and 7% are still in the page footer, a chart, and other places. Change them in Word.",
+    ],
+    [
+      "en",
+      { figures: ["1.1", "2.2", "3.3", "4.4"], places: ["table"] },
+      "4 corrected figures are still in a table inside a table. Change them in Word.",
+    ],
+    [
+      "zh-CN",
+      { figures: ["4.2亿元"], places: ["textBox", "header"] },
+      "页眉和一个文本框里仍是 4.2亿元，请在 Word 中修改。",
+    ],
+    [
+      "zh-CN",
+      { figures: ["4.2亿元", "7%"], places: ["title"] },
+      "文件属性的标题里仍有 4.2亿元和 7%，请在 Word 中修改。",
+    ],
+  ] as const)("%s: %o", async (language, { figures, places }, said) => {
+    state.language = language;
+    await act(() => {
+      useExports.setState({
+        result: {
+          ...BASE_SAVED,
+          at: Date.now() - 60_000,
+          leftFigures: { figures: [...figures], places: [...places] },
+        },
+      });
+      root?.render(createElement(ExportResultLine, { mindId: BASE_SAVED.mindId }));
+    });
+    expect(container.querySelector('[data-testid="export-left-figures"]')?.textContent).toBe(said);
+    expect(said.length).toBeLessThanOrEqual(100);
+  });
+});
+
 describe("Saved line disclosure for original Word file comments (#3821)", () => {
   test("shows kept file comments alongside left-out user comments in EN and zh-CN", async () => {
     await act(() => {

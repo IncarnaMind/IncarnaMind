@@ -37,12 +37,8 @@ const PACKAGE_RELS = (relationships: string) =>
 const titleControl = (inner: string) =>
   `<w:sdt><w:sdtPr><w:alias w:val="Title"/><w:id w:val="99"/><w:dataBinding w:prefixMappings="xmlns:ns0='http://purl.org/dc/elements/1.1/' xmlns:ns1='http://schemas.openxmlformats.org/package/2006/metadata/core-properties' " w:xpath="/ns1:coreProperties[1]/ns0:title[1]" w:storeItemID="{6C3C8BC8-F283-45AE-878A-BAB7291924A1}"/><w:text/></w:sdtPr><w:sdtContent>${inner}</w:sdtContent></w:sdt>`;
 
-function report(words: Words): Buffer {
-  const { parts, relationships } = fileProperties(words.title, [
-    words.title,
-    words.heading,
-    words.kept,
-  ]);
+function report(words: Words, title: string = words.title): Buffer {
+  const { parts, relationships } = fileProperties(title, [words.title, words.heading, words.kept]);
   return wordFile({
     styles: STYLES,
     body: [
@@ -108,6 +104,12 @@ describe.each(Object.entries(WORDS))("a corrected file's own properties, %s", (_
     expect(`${header}${footer}`).not.toContain(words.heading);
     // A field that shows the heading's number isn't its words.
     expect(header).toContain(">4.2<");
+  });
+
+  test("a title the author wrote differently from the page stays as they wrote it", async () => {
+    const own = `${words.title} (Dana)`;
+    const { files } = await exported(report(words, own), (blocks) => blocks.map(corrected));
+    expect(readFileProperties(files).title).toBe(own);
   });
 
   test("with the changes tracked the file still reads both, and only the picture goes", async () => {

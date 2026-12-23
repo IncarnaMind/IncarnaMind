@@ -92,6 +92,7 @@ import { annotateKeptCitations, recordKeptCitationBookmarks } from "./citationRo
 import { styleWritten, type Written } from "./citations";
 import { DocumentPatch } from "./document";
 import { refreshFields } from "./fields";
+import { leftFiguresOf } from "./leftFigures";
 import {
   type Counterpart,
   changesWithin,
@@ -555,6 +556,16 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       : rewordedParagraphs(importedByPlace, current, (node) => sourceOf(node)?.n ?? null);
   if (reworded) await rewordRepeatedTitles(writer, pkg.part, documentRelationships, reworded);
   await updateProperties(writer, reworded);
+  const leftFigures =
+    reworded &&
+    (await leftFiguresOf(
+      writer,
+      pkg.part,
+      documentRelationships,
+      importedByPlace,
+      current,
+      (node) => sourceOf(node)?.n ?? null,
+    ));
 
   const report: WordExportReport = {
     notKept: [
@@ -568,6 +579,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     ...(holdsUserEdits(review, text, [...notes.footnote, ...notes.endnote]) && {
       editsTracked: true as const,
     }),
+    ...(leftFigures && { leftFigures }),
   };
   const patched = await writer.write(deflateRawSync, checkWellFormed);
   const data = (await citationTracker?.readBack(patched)) ?? patched;
