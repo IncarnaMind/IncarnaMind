@@ -55,16 +55,31 @@ function readings(line: string, page: number): string[] {
 /** A page's running line: said once, where it first stands, since a title can state something. */
 type Running = (line: string, page: number) => "first" | "again" | null;
 
-/** A page's number set apart from a running line's words: "— 1 —", "| 2", "第1页 共2页", "Page 1 of 2". */
-const PAGE_MARK =
-  /第\s*(\d{1,4})\s*页(?:\s*[,，/]?\s*共\s*\d{1,4}\s*页)?|\b(?:page|pg|p)\b\.?\s*(\d{1,4})(?:\s*(?:of|\/)\s*\d{1,4})?\b|([—–-])\s*(\d{1,4})\s*\3|[|·•]\s*(\d{1,4})\s*$|^\s*(\d{1,4})\s*[|·•]/iu;
+/**
+ * A page's number set apart from a running line's words, at the line's start or end: "— 1 —",
+ * "| 2", "第1页 共2页", "Page 1 of 2". "On page 1" among the words is a sentence's own.
+ */
+const NUMBERED =
+  "第\\s*(\\d{1,4})\\s*页(?:\\s*[,，/]?\\s*共\\s*\\d{1,4}\\s*页)?|(?:page|pg|p)\\b\\.?\\s*(\\d{1,4})(?:\\s*(?:of|/)\\s*\\d{1,4})?|[—–-]\\s*(\\d{1,4})\\s*[—–-]|(\\d{1,4})";
+const PAGE_MARKS = [
+  new RegExp(`^\\s*(?:${NUMBERED})(?:\\s*[|·•]|\\t|\\s{2}|\\s*$)`, "iu"),
+  new RegExp(`(?:[|·•]\\s*|\\t|\\s{2})(?:${NUMBERED})\\s*$`, "iu"),
+  /\s(?:第\s*(\d{1,4})\s*页(?:\s*[,，/]?\s*共\s*\d{1,4}\s*页)?|Page (\d{1,4}) of \d{1,4}|[—–-]\s*(\d{1,4})\s*[—–-])\s*$/u,
+];
+
+/** A running line's words with their signs: "-12%" on one page isn't "12%" on the other. */
+const signed = (line: string): string =>
+  normaliseText(line)
+    .replace(/\s+|-(?!\s*\d)/gu, "")
+    .toLowerCase();
 
 /** A line's words without its page's number, and whether it had it. */
 function withoutPageMark(line: string, page: DocumentPage): { words: string; marked: boolean } {
-  const mark = PAGE_MARK.exec(line);
-  const number = mark?.slice(1).find((each) => each !== undefined && /\d/u.test(each));
-  const marked = mark !== null && number === (page.label?.printed ?? String(page.page));
-  return { words: squeezed(marked ? line.replace(mark[0], "") : line), marked };
+  const named = page.label?.printed ?? String(page.page);
+  const mark = PAGE_MARKS.map((each) => each.exec(line)).find((found) =>
+    found?.slice(1).includes(named),
+  );
+  return { words: signed(mark ? line.replace(mark[0], "") : line), marked: Boolean(mark) };
 }
 
 /** Whether it gives a figure with a unit, a currency or a scale: a number that counts something. */
@@ -86,13 +101,10 @@ function runningOverTwo(first: DocumentPage, second: DocumentPage): Running {
     const [here, there] = [withoutPageMark(one, first), withoutPageMark(other, second)];
     if (here.words === "" || here.words !== there.words || here.marked !== there.marked) continue;
     if (!here.marked && !isClaim(one)) continue;
-    said.set(
-      `${first.page} ${squeezed(one)}`,
-      here.marked && !givesAFigure(one) ? "again" : "first",
-    );
-    said.set(`${second.page} ${squeezed(other)}`, "again");
+    said.set(`${first.page} ${signed(one)}`, here.marked && !givesAFigure(one) ? "again" : "first");
+    said.set(`${second.page} ${signed(other)}`, "again");
   }
-  return (line, page) => said.get(`${page} ${squeezed(line)}`) ?? null;
+  return (line, page) => said.get(`${page} ${signed(line)}`) ?? null;
 }
 
 /** The lines that stand at the edge of page after page: a chapter's title, a report's name and its page. */

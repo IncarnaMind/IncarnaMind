@@ -79,6 +79,30 @@ test.each([
     keeps: ["Phase 1 is complete", "Phase 2 is complete"],
   },
   {
+    of: "lines alike but for a page they speak of",
+    first: ["The statement on page 1 is false", "Cargo rose to 28 million tonnes."],
+    second: ["The statement on page 2 is false", "Delays fell to two days."],
+    keeps: ["The statement on page 1 is false", "The statement on page 2 is false"],
+  },
+  {
+    of: "lines alike but for a page they end on",
+    first: ["The repairs are listed on page 1", "Cargo rose to 28 million tonnes."],
+    second: ["The repairs are listed on page 2", "Delays fell to two days."],
+    keeps: ["The repairs are listed on page 1", "The repairs are listed on page 2"],
+  },
+  {
+    of: "lines alike but for a minus sign",
+    first: ["Operating margin was -12%", "Cargo rose to 28 million tonnes."],
+    second: ["Operating margin was 12%", "Delays fell to two days."],
+    keeps: ["Operating margin was -12%", "Operating margin was 12%"],
+  },
+  {
+    of: "a header with its page of two after its words isn't asked",
+    first: ["Harbour Office notice Page 1 of 2", "Cargo rose to 28 million tonnes."],
+    second: ["Harbour Office notice Page 2 of 2", "Delays fell to two days."],
+    keeps: [],
+  },
+  {
     of: "a short answer under two questions",
     first: ["Were there any injuries in the third quarter?", "None"],
     second: ["Were there any late deliveries in the third quarter?", "None"],
@@ -86,6 +110,7 @@ test.each([
   },
 ])("two pages: $of", async ({ first, second, keeps }) => {
   const asked = await twoPages(first, second);
+  if (keeps.length === 0) expect(asked).toHaveLength(2);
   for (const line of new Set(keeps))
     expect(asked.filter((each) => each.includes(line))).toHaveLength(
       keeps.filter((each) => each === line).length,
