@@ -4,12 +4,13 @@
  * User's AI is then asked about the rest alone.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { type Core, DATABASE_FILE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core";
-import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import type { CoreAdapters, OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { carryChecks } from "../../src/core/answers/checks/carryChecks";
 import { rowKeyOf } from "../../src/core/answers/checks/rowResults";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
@@ -20,6 +21,7 @@ import { readOtherwiseSince, readVerification } from "../../src/shared/verificat
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { structured } from "../helpers/checkInConversation";
 import { checkingModel } from "../helpers/checks";
+import { NO_MODEL_FILES } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -28,7 +30,9 @@ import {
 } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { type SheetBuilder, WorkbookBuilder } from "../helpers/financeWorkbooks";
+import { buildPdf } from "../helpers/pdf";
 import { type PlainSlide, plainDeck } from "../helpers/pptx";
+import { recognizerFor } from "../helpers/scanChecks";
 import { paragraph, run, table, wordFile } from "../helpers/word";
 
 const SOURCE = "Kestrel 100. Heron 200. Dunlin 300. The harbour has 14 berths.";
@@ -1031,7 +1035,11 @@ describe("results a checked file keeps (#4972)", () => {
    * The file as a later IncarnaMind reads it: the same version, whose words read otherwise since
    * it is read again as the app starts.
    */
-  async function readBetter(name: string, contents: Buffer): Promise<string> {
+  async function readBetter(
+    name: string,
+    contents: Buffer,
+    adapters: Partial<CoreAdapters> = {},
+  ): Promise<string> {
     const { id, contentHash: before } = await fileNamed(name);
     await core.close();
     const path = join(folder, name);
@@ -1050,12 +1058,16 @@ describe("results a checked file keeps (#4972)", () => {
           before,
         ]);
       db.run("UPDATE file_checks SET version = replace(version, ?, ?)", [before, contentHash]);
+      db.run(
+        `UPDATE document_pages SET label = json_set(label, '$.scan.reader', 'PP-OCRv5 mobile/2')
+         WHERE json_extract(label, '$.scan') IS NOT NULL`,
+      );
     } finally {
       db.close();
     }
     ({ core } = await startAgentsCore(
       checkingModel({}),
-      { ownAi },
+      { ownAi, ...adapters },
       { modelSetUp: false, dataDir },
     ));
     await waitForProcessing(core, [id]);
@@ -1188,4 +1200,78 @@ describe("results a checked file keeps (#4972)", () => {
     await readBetter("Plan.docx", page("The pier is shut.", "The pier is open."));
     expect(await resultsOf("Plan.docx")).toEqual(["The pier is open.: contradicted"]);
   }, 60_000);
+
+  // protects=#5046: a file read again while it is checked keeps the check that runs, and its lines are matched to what it reads now once that ends; fails_when=a running check loses its results, or the check it reports to
+  test("a Word file read again while it is checked", async () => {
+    await begin("Plan.docx", word(["Kestrel", 100], ["Heron", 77]));
+    const checked = targetId;
+    const made = () => {
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        return db.get<{ at: string }>("SELECT created_at AS at FROM file_checks")?.at;
+      } finally {
+        db.close();
+      }
+    };
+    const first = made();
+    let seen: Promise<unknown> | undefined;
+    verdictOf = () => {
+      if (!seen) {
+        const db = openDatabase(join(dataDir, DATABASE_FILE));
+        db.run("UPDATE document_pages SET updated_at = ?", [new Date().toISOString()]);
+        db.close();
+        seen = stateOf("Plan.docx");
+      }
+      return undefined;
+    };
+    await check("Plan.docx", true);
+    await seen;
+    expect(await stateOf("Plan.docx")).toEqual(["checked", 1]);
+    await vi.waitFor(() => expect(made()).not.toBe(first));
+    expect(targetId).toBe(checked);
+    expect(await resultsOf("Plan.docx")).toEqual([
+      expect.stringMatching(/: supported$/u),
+      expect.stringMatching(/: contradicted$/u),
+    ]);
+    expect(await stateOf("Plan.docx")).toEqual(["checked", 1]);
+  }, 60_000);
+
+  const scan = readFileSync(join(import.meta.dirname, "../fixtures/scans/en-clean.jpg"));
+  const reading = (...lines: string[]) => ({
+    textRecognizer: recognizerFor({ pages: { 1: { lines }, 2: { lines } } }),
+    textRecognitionModelSource: NO_MODEL_FILES,
+  });
+
+  // protects=#5046: the results on a scan's words stay with the words that read the same when its text is recognized better, in a picture and on a PDF's page, though the page is stored before its scan is read again; fails_when=an update that reads scans better loses their results, or shows one on words it isn't about
+  test.each([
+    ["Plan.jpg", scan],
+    ["Plan.pdf", Buffer.from(buildPdf([{ lines: ["Kestrel ran 100."] }, { scan }]))],
+  ])(
+    "%s whose scan is read better keeps the results of what reads the same",
+    async (name, file) => {
+      await core.close();
+      ({ core, dataDir } = await startAgentsCore(
+        checkingModel({}),
+        { ownAi, ...reading("Heron ran 200.", "Dunlin ran 77.", "Teal ran 999.") },
+        { modelSetUp: false },
+      ));
+      await begin(name, file);
+      const before = await resultsOf(name);
+      expect(before.slice(-3)).toEqual([
+        "Heron ran 200.: supported",
+        "Dunlin ran 77.: contradicted",
+        "Teal ran 999.: contradicted",
+      ]);
+      parts = [];
+      await readBetter(name, file, reading("Heron ran 200.", "Dunlin ran 300.", "Teal ran 999."));
+      expect(parts).toEqual([]);
+      expect(await resultsOf(name)).toEqual(
+        before.filter((each) => each !== "Dunlin ran 77.: contradicted"),
+      );
+      expect((await shownIn(name)).readOtherwise).toBe(1);
+      expect(await stateOf(name)).toEqual(["partly", 1]);
+      expect(await check(name)).toEqual(["Dunlin ran 300."]);
+    },
+    60_000,
+  );
 });

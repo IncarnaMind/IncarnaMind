@@ -41,12 +41,14 @@ export interface ReadAgainOptions {
   now(): string;
 }
 
-/** Whether all the text of a Document that can be read now is, its pictures' too. */
+/**
+ * Whether all of a Document's text is read. A scan's page still to read has none of the words its
+ * results are on, so its check stays as it is until the page is read.
+ */
 export const isRead = ({
   status,
   stillReading,
-}: Pick<Document, "status" | "stillReading">): boolean =>
-  READ.includes(status) && (!stillReading || stillReading.waiting === true);
+}: Pick<Document, "status" | "stillReading">): boolean => READ.includes(status) && !stillReading;
 
 export function createReadAgain(options: ReadAgainOptions) {
   const { fileChecks } = options;

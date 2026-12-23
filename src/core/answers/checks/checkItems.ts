@@ -80,7 +80,8 @@ export function createCheckItems(options: CheckItemsOptions) {
     }
     const document = options.document(item.documentId);
     const hash = versionOf(item);
-    await options.keepResults(document.id, hash);
+    const keeping = options.keepResults(document.id, hash);
+    if (keeping) await keeping;
     let targetId = targetOfVersion(document.id, hash);
     if (targetId === null) {
       // Only the version the Library holds now has its text to make a check of.

@@ -93,16 +93,16 @@ export function createKeptResults(options: KeptResultsOptions) {
 
   /**
    * Resolves once the results of the version before that still speak for this one are on it, or
-   * those of the same version as it was read before (./readAgain); at once for a version whose
-   * check is of what it reads now, or a file never checked. Never rejects: without them the
-   * file is checked whole, as a new one is.
+   * those of the same version as it was read before (./readAgain); undefined for a version whose
+   * check is of what it reads now. Never rejects: without them the file is checked whole, as a new
+   * one is.
    */
-  return (documentId: string, contentHash: string): Promise<void> => {
+  return (documentId: string, contentHash: string): Promise<void> | undefined => {
     const key = `${documentId}:${contentHash}`;
     const running = going.get(key);
     if (running) return running;
     const check = fileChecks.find(documentId, contentHash);
-    if (check && !readAgain.since(check)) return Promise.resolve();
+    if (check && !readAgain.since(check)) return undefined;
     const run = (check ? readAgain.renew(check) : keep(documentId, contentHash))
       .catch((error: unknown) => {
         if (error instanceof NotFoundError) return;
