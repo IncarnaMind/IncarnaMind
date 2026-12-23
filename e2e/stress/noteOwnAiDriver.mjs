@@ -129,6 +129,23 @@ if (args[0] === "auth") {
 }
 if (args[0] === "purge") process.exit(0);
 
+/** Each program started, for a test that counts those running and looks that none is left. */
+const logProgram = (entry) => {
+  if (!scenarioDir) return;
+  appendFileSync(
+    join(scenarioDir, "programs.jsonl"),
+    `${JSON.stringify({ ...entry, at: Date.now() })}\n`,
+  );
+};
+logProgram({
+  pid: process.pid,
+  kind: args.includes("--restricted")
+    ? "check"
+    : args.includes("--safe-mode")
+      ? "meeting"
+      : "conversation",
+});
+
 const say = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const gateFile = (key) => join(scenarioDir, `step.${key}`);
@@ -366,7 +383,9 @@ async function runTurn(message) {
   }
 
   const agent = new Client({ name: "stress-driver", version: "1.0.0" });
-  await agent.connect(new StdioClientTransport({ ...serverOf(), stderr: "pipe" }));
+  const transport = new StdioClientTransport({ ...serverOf(), stderr: "pipe" });
+  await agent.connect(transport);
+  logProgram({ pid: transport.pid, kind: "server" });
   const { tools } = await agent.listTools();
   say({
     type: "system",

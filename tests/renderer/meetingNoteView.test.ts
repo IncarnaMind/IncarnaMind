@@ -984,9 +984,12 @@ describe("the meeting's control and sheet after #3762's review", () => {
     },
   );
 
+  // protects=Write notes asks the AI chosen for the notes in the Note's conversation though no agent is let in from outside (#5036); fails_when=the press is refused as if that AI couldn't be asked
   test("Write notes goes at once when pressed, passes the meeting's agentId and purpose, and stays gone across a reopen while its request runs", async () => {
     const stoppedAt = "2026-11-25T11:00:00.000Z";
     const askedInputs: unknown[] = [];
+    actions.core.listAgentsToAsk = async () => [];
+    actions.core.listNoteAgents = async () => [{ id: "codex-foot", name: "Codex" }];
     actions.core.askInNote = async (input: unknown) => {
       askedInputs.push(input);
       return {

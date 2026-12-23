@@ -27,6 +27,18 @@ import {
   typeLine,
 } from "../helpers/meetingOwnAi";
 
+const refused = vi.hoisted(() => ({ notes: false }));
+vi.mock("../../src/core/meetings/speakerLabels", async (actual) => {
+  const labels = await actual<typeof import("../../src/core/meetings/speakerLabels")>();
+  return {
+    ...labels,
+    nameSpeakersIn: (...args: Parameters<typeof labels.nameSpeakersIn>) => {
+      if (refused.notes) throw new Error("The note can't be written to.");
+      return labels.nameSpeakersIn(...args);
+    },
+  };
+});
+
 const NO_NAMES: TranscriptSpeakers = { labels: {}, lines: {} };
 
 const linesOf = (xml: string) =>
@@ -219,6 +231,27 @@ describe("a Speaker's name in the notes written from the call (#5036)", { timeou
         "Marta Olsen agrees.",
       ]);
     } finally {
+      note.core.close();
+    }
+  });
+
+  // protects=a name the notes couldn't take is told to the window, the Transcript keeping it, and the same names set again put it in the notes (#5036); fails_when=the Transcript has the new name and the notes the old one with no word said, or trying again leaves them so
+  test("a name the notes can't take is said, and set again it goes in", async () => {
+    const note = await written("## Notes\n\n- Speaker 2 keeps the budget.");
+    const line = async () => (await note.lines()).at(-1);
+    try {
+      refused.notes = true;
+      const saved = await note.name({ "Speaker 2": "Marta Olsen" });
+      expect(saved).toMatchObject({
+        notesUnnamed: true,
+        speakers: { labels: { "Speaker 2": "Marta Olsen" } },
+      });
+      expect(await line()).toBe("Speaker 2 keeps the budget.");
+      refused.notes = false;
+      expect(await note.name({ "Speaker 2": "Marta Olsen" })).not.toHaveProperty("notesUnnamed");
+      expect(await line()).toBe("Marta Olsen keeps the budget.");
+    } finally {
+      refused.notes = false;
       note.core.close();
     }
   });

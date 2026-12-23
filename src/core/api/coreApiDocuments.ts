@@ -92,7 +92,8 @@ export interface DocumentsCoreApi {
   renameDocument(id: string, name: string): Promise<Document>;
   /**
    * Sets who's who in a Meeting's Transcript (#138), whole: what Undo sets back too. Its file
-   * isn't touched. Returns the Document, which "documents.speakersChanged" carries as well.
+   * isn't touched. Returns the Document, which "documents.speakersChanged" carries as well, with
+   * `notesUnnamed` when the notes written from it couldn't take the names: set again, they do (#5036).
    * InvalidInputError for a Document that isn't a Meeting's Transcript, or names "Me".
    */
   setTranscriptSpeakers(input: {
@@ -100,7 +101,7 @@ export interface DocumentsCoreApi {
     expectedSpeakers?: TranscriptSpeakers | null;
     expectedContentHash?: string;
     speakers: TranscriptSpeakers;
-  }): Promise<Document>;
+  }): Promise<Document & { notesUnnamed?: true }>;
   /**
    * Removes a Document from the index: soft-deletes it, its Passages and its
    * Tags, so search ignores them. The file isn't touched. A Document in a

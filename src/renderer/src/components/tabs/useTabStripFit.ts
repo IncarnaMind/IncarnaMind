@@ -29,8 +29,9 @@ const WHEEL_QUIET_MS = 140;
  * Check gives up its word, keeping its mark and number (`data-check-compact`, #3794): at rest only
  * without room for the word Check itself (#4163). Only then the shown tab goes under its least
  * width down to its icon and ✕. Short even of those, the Note's other controls give up their room,
- * and then the Check its start, keeping its end, where its number or its Stop is. The shown tab,
- * the Check and the ⋯ never leave (#3765).
+ * then "+" leaves (`data-new-away`), its shortcut and the sidebar's still there, and then the Check
+ * gives up its start, keeping its end, where its number or its Stop is. The shown tab, the Check
+ * and the ⋯ never leave (#3765).
  * Returns how many tabs it hides, so the strip can offer them in a list (#2244).
  */
 export function useTabStripFit(

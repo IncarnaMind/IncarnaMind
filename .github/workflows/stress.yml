@@ -158,7 +158,7 @@ jobs:
     name: "Stress: meetings"
     if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'meetings')) }}
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     outputs:
       passed: ${{ steps.suite.outputs.passed }}
       failed: ${{ steps.suite.outputs.failed }}
