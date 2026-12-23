@@ -88,7 +88,7 @@ function callWatching(logger: FileLogger): { callWatcher?: CallWatcher } {
 async function showStartupError(logger: FileLogger, error: unknown): Promise<void> {
   logger.exception("app.startFailed", error);
   const language = resolveLanguage("system", app.getPreferredSystemLanguages());
-  const options = startupDialog(error, language);
+  const options = startupDialog(error, language, app.getPath("userData"));
   const { response } = await dialog.showMessageBox({ type: "error", ...options });
   if (error instanceof DataFromNewerVersionError) {
     if (response === DOWNLOAD_BUTTON) {

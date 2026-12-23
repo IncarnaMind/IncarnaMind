@@ -3,6 +3,7 @@ import type { messages as english } from "../../en/error/startup";
 export const messages = {
   "error.startup.body": "无法打开你的数据文件夹。\n\n{message}",
   "error.startup.busy": "可能另一个副本仍在启动，请稍后再试。",
+  "error.startup.full": "磁盘已满。请先腾出一些空间，再重新打开 IncarnaMind。数据不会丢失。",
   "error.startup.held": "另一个程序正在使用 IncarnaMind 的数据。数据不会丢失。",
   "error.startup.installing": "正在安装更新。请等待安装完成，再重新打开 IncarnaMind。",
   "error.startup.newer.body": "较新版本的 IncarnaMind 保存了这些数据。更新后即可打开，数据未改动。",
@@ -10,6 +11,8 @@ export const messages = {
   "error.startup.newer.quit": "退出",
   "error.startup.newer.title": "更新 IncarnaMind 才能打开你的数据",
   "error.startup.quitting": "另一个副本尚未退出。请等待它退出，再重新打开 IncarnaMind。",
+  "error.startup.readOnly":
+    "IncarnaMind 无法修改数据文件夹里的文件：\n\n{folder}\n\n请允许修改，再重新打开。数据不会丢失。",
   "error.startup.relaunch": "重新启动",
   "error.startup.stalled": "另一个副本正在退出。请重新打开 IncarnaMind，数据未改动。",
   "error.startup.starting": "另一个副本尚未完成启动。请稍候，再重新打开 IncarnaMind。",
