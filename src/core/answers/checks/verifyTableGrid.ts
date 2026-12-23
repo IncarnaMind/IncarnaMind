@@ -3,10 +3,20 @@ import { join } from "../../documents/tableCells";
 import { paragraphOf, rowCellsOf, wordsOf } from "./sentences";
 import type { WorkbookCells } from "./verifyTables";
 
+/**
+ * On a file's table row that may name the columns or be a row like the others: it is asked about,
+ * and the rows below are still said under it.
+ */
+export const MAY_HEAD_ATTRIBUTE = "mayHead";
+
+/** Whether a table's first row is one that may name its columns, or not. */
+export const mayHead = (rows: readonly Y.XmlElement[]): boolean =>
+  rows[0]?.getAttribute(MAY_HEAD_ATTRIBUTE) !== undefined;
+
 export interface TableGridHeadings {
   headings: string[];
   cellColumns: Map<Y.XmlElement, readonly number[]>;
-  /** A sheet's title and unit rows, which stand over its headings and under none. */
+  /** The rows no heading stands over: a sheet's title and unit rows, and one that may be the headings. */
   overHeadings: ReadonlySet<Y.XmlElement>;
 }
 
@@ -36,7 +46,10 @@ export function tableGridHeadings(
       .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
     const cols: number[] = [];
     const headerCells: { text: string; col: number; colspan: number; rowspan: number }[] = [];
-    const allHeaders = cells.length > 0 && cells.every((cell) => cell.nodeName === "tableHeader");
+    const maybe = r === 0 && mayHead(rows);
+    if (maybe) before.add(row);
+    const allHeaders =
+      maybe || (cells.length > 0 && cells.every((cell) => cell.nodeName === "tableHeader"));
     if (!allHeaders) {
       if (workbook !== undefined && headerPlacements.length === 0) before.add(row);
       else inHeader = false;

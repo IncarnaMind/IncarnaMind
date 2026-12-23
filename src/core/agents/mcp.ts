@@ -145,6 +145,7 @@ const checkFrame = z.object({
   above: z.string().optional().describe("Lead-in lines framing a list or table."),
   table: z.string().optional().describe("Non-heading caption of the table."),
   headers: z.string().optional().describe("Table column header row."),
+  firstRow: z.string().optional().describe("Table first row, which may be its header row."),
   rowLine: z.string().optional().describe("Full table row containing the cell."),
 });
 

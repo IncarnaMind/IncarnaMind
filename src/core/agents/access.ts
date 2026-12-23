@@ -134,7 +134,6 @@ import { createCitationTell } from "./access/citationTell";
 import { createCitationTokens, type PendingAdvice } from "./access/citationTokens";
 import { createAccessCite } from "./access/cite";
 import {
-  EXPLANATION_CHARS,
   FOR_CHAT,
   INLINE_EXCERPT_BUDGET,
   MAX_AROUND,
@@ -333,7 +332,7 @@ import { AgentRefusedError, NotReachedError, StoppedCall, text, whole } from "./
 import { NEWER_VERSION_WRITE_TOOLS, type ReplyWritingLandControl } from "./replyWritingTypes";
 import {
   citesOfReport,
-  givenWords,
+  givenReason,
   isNumbered,
   parseOpeningFlag,
   parseSumIds,
@@ -1133,6 +1132,7 @@ export function createAgentAccess(
     handledPassage,
     resolvePassageCite,
     resolveLiveSentenceHandle,
+    documentOfCite,
   } = citationCoreMod;
 
   /**
@@ -6606,7 +6606,7 @@ export function createAgentAccess(
             const working = isRecord(each.working)
               ? workedFrom(each.working, citationsOfToken, cited)
               : undefined;
-            const explanation = clip(givenWords(each.explanation), EXPLANATION_CHARS) || null;
+            const explanation = givenReason(each.explanation, documentOfCite(pairing, inScope));
             const said = { verdict, change, explanation, ...resolvedCites };
             const ran = working ? undefined : workOut.confirmed(each.run, to, lineOf(each.n), said);
             if (ran) runs.set(each.n, ran);

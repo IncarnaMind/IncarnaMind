@@ -1249,7 +1249,7 @@ const EN_UNIT_AFTER =
 const GLUED_TONNES = /t(?![A-Za-z0-9])/y;
 
 /** Written before a figure that is approximate or a bound; outside its characters. */
-const APPROXIMATE_BEFORE =
+export const APPROXIMATE_BEFORE =
   /(?:(?<![A-Za-z])(?:[Aa]bout|[Aa]pproximately|[Aa]pprox\.?|[Aa]round|[Rr]oughly|[Nn]early|[Aa]lmost|[Cc]lose to|[Ss]ome|[Cc]irca|[Cc]a?\.|[Oo]ver|[Mm]ore than|[Ll]ess than|[Ff]ewer than|[Uu]nder|[Uu]p to|[Aa]t least|[Aa]t most|[Ii]n excess of|[Uu]pwards of|[Jj]ust over|[Jj]ust under|[Bb]elow|[Aa]bove) ?|[~≈] ?|约为|约合|大约|大概|约|将近|接近|近|逾|超过|不超过|超|不到|不足|至少|最多)$/;
 const APPROXIMATE_AFTER =
   /左右|上下|以上|以下|以内|有余|\+(?![\d])| or so(?![A-Za-z])|-odd(?![A-Za-z])/y;

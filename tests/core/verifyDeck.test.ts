@@ -142,9 +142,9 @@ describe("Check a deck", () => {
     );
     expect(cells).toEqual([
       [
-        ["tableHeader", "Berth"],
-        ["tableHeader", "Boats"],
-        ["tableHeader", "Fee (£)"],
+        ["tableCell", "Berth"],
+        ["tableCell", "Boats"],
+        ["tableCell", "Fee (£)"],
       ],
       [
         ["tableCell", "North quay"],

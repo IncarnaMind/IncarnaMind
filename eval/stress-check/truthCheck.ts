@@ -404,7 +404,7 @@ export async function assertOnScreenFileListMarks(
   const listStateOf = (expected: TruthSentence["expected"]): string => {
     if (expected === "contradicted") return "contradicted";
     if (expected === "not-found") return "look";
-    if (expected === "own-view") return "not-checked";
+    if (expected === "own-view") return "own-view";
     return "supported";
   };
 

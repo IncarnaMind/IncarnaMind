@@ -347,6 +347,16 @@ describe("Saved line on corrected figures a Word file still says elsewhere", () 
       { figures: ["4.2亿元", "7%"], places: ["title"] },
       "文件属性的标题里仍有 4.2亿元和 7%，请在 Word 中修改。",
     ],
+    [
+      "en",
+      { figures: ["4.2 million"], places: ["comments"] },
+      "4.2 million is still in the comments in the file’s properties. Change it in Word.",
+    ],
+    [
+      "zh-CN",
+      { figures: ["4.2亿元"], places: ["keywords", "subject"] },
+      "文件属性的主题和文件属性的关键词里仍是 4.2亿元，请在 Word 中修改。",
+    ],
   ] as const)("%s: %o", async (language, { figures, places }, said) => {
     state.language = language;
     await act(() => {

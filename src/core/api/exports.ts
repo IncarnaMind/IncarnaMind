@@ -130,9 +130,9 @@ export interface ExportMindOptions {
    */
   checkComments?: boolean;
   /**
-   * A checked Word file's only (`file:<id>`): its check comments quote and name none of the User's
-   * Documents and leave out the AI's reason, which often does. Refused for a Note, whose
-   * Citations name them all the same. Absent: off.
+   * Word only: the check comments quote and name none of the User's Documents and leave out the
+   * AI's reason, which often does. Refused for a Note with Citations, which name them all the
+   * same. Absent: off.
    */
   withoutSources?: boolean;
   /**
@@ -246,8 +246,6 @@ export interface SentenceChecksExported {
   commented: boolean;
   /** The comments on what needs a look the file holds, on these sentences and on Citations; 0 unless `commented`. */
   comments: number;
-  /** What the sentences' comments tell of the User's Documents, and the names they give; absent for nothing. */
-  tells?: SourcesTold;
 }
 
 /** A file an export writes beside its main file, e.g. a picture a Markdown export links (#1937). */
