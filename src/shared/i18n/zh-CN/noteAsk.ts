@@ -212,7 +212,7 @@ export const messages = {
   "noteAsk.problem.planLimit.plan": "{agent} 订阅已达用量上限。",
   "noteAsk.problem.planLimit.resetsAt": "将于 {time} 重置。",
   "noteAsk.problem.planLimit.resetsOn": "将于 {time} 重置。",
-  "noteAsk.problem.read-only": "{agent} 只能读取。允许它提出修改吗？",
+  "noteAsk.problem.read-only": "{agent} 只能读取。允许它新建和修改笔记吗？",
   "noteAsk.problem.refused": "{agent} 已停止，因为同一份报告无法接受。",
   "noteAsk.problem.restricted-mode":
     "{agent} 无法启动：环境中设置了 GEMINI_RESTRICTED_MODE=true。取消设置并重启 IncarnaMind。",
@@ -246,7 +246,7 @@ export const messages = {
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
   "noteAsk.problem.writing-in-reply": "未能将文字放入笔记，已保留在回复中。",
   "noteAsk.queuedStub": "{count} 条排队中",
-  "noteAsk.readOnly": "{agent} 只能读取。允许它提出修改吗？",
+  "noteAsk.readOnly": "{agent} 只能读取。允许它新建和修改笔记吗？",
   "noteAsk.renewed": "已开始新的对话：{agent} 在更新后重新开始。",
   "noteAsk.seconds": "{count} 秒",
   "noteAsk.send": "发送",

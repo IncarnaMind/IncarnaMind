@@ -40,7 +40,6 @@ const WORDS = {
     settings: "Settings",
     untitled: "Untitled",
     ready: /\bReady\b/,
-    today: /Today:/,
     entries: /Entries:/,
     nothingChanged: "Nothing changed from the default.",
     failed: "Failed",
@@ -51,7 +50,6 @@ const WORDS = {
     settings: "设置",
     untitled: "未命名",
     ready: /就绪/,
-    today: /今天：/,
     entries: /共\s*\d+\s*条/,
     nothingChanged: "没有改过默认设置。",
     failed: "失败",
@@ -105,23 +103,9 @@ for (const language of LANGUAGES) {
       await window.getByRole("button", { name: w.settings }).click();
       const settings = window.getByTestId("settings");
 
-      // General: no tally of suggestions before there is one. Core has answered by the time the
-      // call below returns, as it did the page's own question first.
+      // General: no Writing section, as no AI model is set up (#5068).
       await showSettingsPage(window, "general");
-      const suggestions = settings.getByTestId("suggestion-settings");
-      await expect(suggestions.getByTestId("suggestion-switch")).toBeVisible();
-      expect(
-        await window.evaluate(
-          async () =>
-            (
-              await (
-                globalThis as unknown as { incarnamind: CoreBridge }
-              ).incarnamind.getSuggestionStatus()
-            ).today,
-        ),
-      ).toEqual({ shown: 0, accepted: 0 });
-      await expect(suggestions.getByTestId("suggestion-counts")).toHaveCount(0);
-      await expect(suggestions).not.toContainText(w.today);
+      await expect(settings.getByTestId("suggestion-settings")).toHaveCount(0);
 
       // Privacy: no size for a record with nothing in it, and no Clear.
       await showSettingsPage(window, "privacy");

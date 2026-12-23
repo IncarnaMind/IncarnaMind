@@ -258,10 +258,10 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await selectIn(window, "in July.");
     await nextRun("change");
     await send("Put these in capitals");
-    await expect(problem).toContainText("Claude Code may only read. Let it propose changes?");
+    await expect(problem).toContainText("Claude Code may only read. Let it write and edit notes?");
     await expect(box.getByTestId("note-ask-allow")).toHaveText("Allow");
     await both(app, window, "note-ask-permission", async () => {
-      await expect(problem).toContainText("Claude Code 只能读取。允许它提出修改吗？");
+      await expect(problem).toContainText("Claude Code 只能读取。允许它新建和修改笔记吗？");
     });
     await pointAndClick(window, box.getByTestId("note-ask-allow"));
     await expect(words).toHaveText("Put the selected words in capitals.");

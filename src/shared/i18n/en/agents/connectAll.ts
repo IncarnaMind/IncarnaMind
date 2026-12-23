@@ -20,7 +20,7 @@ export const messages = {
   "agents.connectAll.reads.all":
     "{agents} can read all your Documents and notes. What you ask and what they read go to their AI models.",
   "agents.connectAll.reads.all.write":
-    "{agents} can read all your Documents and notes, write notes and propose changes. What you ask and what they read go to their AI models.",
+    "{agents} can read all your Documents and notes, and write and edit notes. What you ask and what they read go to their AI models.",
   "agents.connectAll.reads.walled":
     "What you ask and what each reads go to its AI model. A Folder that keeps its work inside it is shared only on its own.",
   "agents.connectAll.resultTitle": "AI app connections",

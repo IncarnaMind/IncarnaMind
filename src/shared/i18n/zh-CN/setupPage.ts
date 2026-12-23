@@ -17,11 +17,11 @@ export const messages = {
   "setupPage.ai.consent.many":
     "{agents} 可以读取你的全部文档和笔记。你提的问题和它们读取的内容会发给各自使用的 AI 模型。",
   "setupPage.ai.consent.many.write":
-    "{agents} 可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它们读取的内容会发给各自使用的 AI 模型。",
+    "{agents} 可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它们读取的内容会发给各自使用的 AI 模型。",
   "setupPage.ai.consent.one":
     "{agent}可以读取你的全部文档和笔记。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
   "setupPage.ai.consent.one.write":
-    "{agent}可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
+    "{agent}可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
   "setupPage.ai.details.metadata":
     "列出内容时会发送每个文件夹的名称、内部 ID 和层级位置，每个文档的名称、类型和内部 ID，每篇笔记的名称、内部 ID 和最后修改时间（会议笔记含开始时间），每个页面的标题、内部 ID、版本号、最后修改时间、HTML 及文件大小。",
   "setupPage.ai.details.reads.many":

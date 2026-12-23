@@ -51,8 +51,7 @@ export const messages = {
     "读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
   "agents.problem.reachChanged":
     "等待期间，这个智能体能读取的内容有了变化，因此没有返回任何内容。请再调用一次。",
-  "agents.problem.read-only":
-    "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
+  "agents.problem.read-only": "这个智能体只能读取。要让它新建和修改笔记，在“设置 → AI”中允许。",
   "agents.problem.repeated": "这份核对结果因同一原因两次未能通过，核对已停止，不要再次发送。",
   "agents.problem.requestNoteDeleted":
     "这条请求涉及的内容已在 IncarnaMind 中删除，没有可继续处理的内容。请告诉用户；用户恢复后，可以再问一次。",

@@ -13,6 +13,7 @@ import {
 } from "../ui";
 import { useModal } from "../useModal";
 import { appToGet, GetTheApp } from "./AppNotHere";
+import { clientName } from "./agentWords";
 import { type AgentChoice, ConnectAgentFields } from "./ConnectAgentFields";
 
 /**
@@ -58,7 +59,7 @@ export function ConnectAgentDialog({
           </h2>
           {getApp && (
             <p data-testid="connect-agent-not-installed" className={dialogTextClass}>
-              {t("error.agent.notInstalled", { agent: clientInSentence(client, t) })}
+              {t("error.agent.notInstalled", { agent: clientName(client, t) })}
             </p>
           )}
           <ConnectAgentFields

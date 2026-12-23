@@ -643,7 +643,7 @@ test("a request that can't start says why where the User typed, whole, with the 
     await ended(window, mindId, before);
     const last = secondColumn.getByTestId("note-column-turn").last();
     await expect(last.getByTestId("note-ask-problem")).toContainText(
-      "Claude Code may only read. Let it propose changes?",
+      "Claude Code may only read. Let it write and edit notes?",
     );
     await expect(last.getByTestId("note-ask-allow")).toHaveText("Allow");
     before = (await outcomesOf(window, mindId)).length;
