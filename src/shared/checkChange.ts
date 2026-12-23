@@ -39,8 +39,8 @@ const shown = (text: string) =>
     .replace(/\s+(?=[.,;:!?。，；：！？])/gu, "")
     .trim();
 
-/** Where a clause starts, after the comma or semicolon that ends the one before. */
-const CLAUSE_BREAK = /[,;，；]\s*/g;
+/** Where a clause starts, after the comma or semicolon that ends the one before, not a number's own. */
+const CLAUSE_BREAK = /(?:[;；]|[,，](?!(?<=\p{Nd}.)\p{Nd}))\s*/gu;
 
 /** A start this long before the changed clause is left out, as "…". */
 const CUT_FROM_CHARS = 10;

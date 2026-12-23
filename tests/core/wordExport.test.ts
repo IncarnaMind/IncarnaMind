@@ -440,6 +440,25 @@ describe("the User's edits as tracked changes (#107)", () => {
     expect(document).not.toContain('w:author="Priya Raman"');
   });
 
+  test("a figure changed inside Chinese text is taken out whole and written whole", async () => {
+    const { core, mindId, client } = await setUp({
+      body: paragraph(run("进出港船舶18,460艘次，有效回收率为87.5%。")),
+    });
+    editText(client, (value) => value.replace("18,460", "18,640").replace("87.5%", "85.7%"));
+    await client.settled();
+
+    const document =
+      unzip((await core.exportMind(mindId, tracking)).data)
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    const texts = (tag: string) =>
+      [...document.matchAll(new RegExp(`<w:${tag} [^>]*>([^<]*)</w:${tag}>`, "g"))].map(
+        (match) => match[1],
+      );
+    expect(texts("delText")).toEqual(["18,460", "87.5%"]);
+    expect(texts("t")).toEqual(["进出港船舶", "18,640", "艘次，有效回收率为", "85.7%", "。"]);
+  });
+
   test("a changed word is the User's deletion and insertion, under their name, in the run's own format; off, it is written plainly", async () => {
     const { core, mindId, client } = await setUp({
       body: paragraph(run("Rent is due monthly.", { font: "Georgia" })),

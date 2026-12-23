@@ -498,6 +498,7 @@ interface IndexedItem {
   sentence: WorkbookSentenceInput;
   cell: WorkbookCellInput;
   row: WorkbookRowInput;
+  /** Its table, without headings for a row of the sheet's title or units, which stands over them. */
   table: WorkbookTableInput;
   frame: string;
   rowLabel: string;
@@ -645,8 +646,9 @@ function prepareWorkbook(
       const rowItems: IndexedItem[] = [];
 
       if (!row.isHeader) {
+        const headed = isPreamble ? { ...table, headings: [] } : table;
         row.cells.forEach((cell, column) => {
-          const colHeading = table.headings[column] ?? "";
+          const colHeading = headed.headings[column] ?? "";
           const rowLabel = workbookRowLabel(row.cells, column);
           cell.sentences.forEach((sentence, sentenceIndex) => {
             if (!isWorkbookClaimCell(row.cells, column, sentence.text, colHeading)) return;
@@ -662,7 +664,7 @@ function prepareWorkbook(
               sentence,
               cell,
               row,
-              table,
+              table: headed,
               frame,
               rowLabel,
               colHeading,

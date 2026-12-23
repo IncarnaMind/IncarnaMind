@@ -40,6 +40,7 @@ import type { RecordCitePlace } from "../../recordCites/referents";
 import { skippedIn } from "../../referenceChecks/list";
 import { WORDS } from "./earlierCuts";
 import { framesAbove } from "./figureOccurrences";
+import { rowGivenWith } from "./fileTableFrame";
 import {
   createFramingPartsReader,
   framingNowFor,
@@ -509,7 +510,12 @@ function fileNow(
     };
   }
   return recorded.file !== undefined
-    ? { file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache) }
+    ? {
+        file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+        ...(recorded.table !== undefined && {
+          table: rowGivenWith(sentence.element, tableCache).table ?? "none",
+        }),
+      }
     : {};
 }
 

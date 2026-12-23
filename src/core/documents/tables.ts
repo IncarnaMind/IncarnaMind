@@ -9,6 +9,7 @@
  */
 
 import type { QuarterTurn, UnitTable } from "../../shared/units";
+import { isPageHeader } from "./pageHeader";
 import { turnQuad } from "./scan/rotation";
 import {
   CJK_EDGE,
@@ -339,7 +340,7 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
   // the labels' text alone is passed over on the way.
   let top = values ? valuesFrom : headingLimit;
   let above = values ? 0 : headingLimit;
-  while (above > 0) {
+  while (above > 0 && !isPageHeader(lines, above - 1, headingLimit)) {
     const row = rows[above - 1] ?? [];
     if (above === headingLimit || headsColumns(above - 1)) top = above - 1;
     else if (!row.every((fragment) => labelsHeading(fragment))) break;
@@ -399,7 +400,6 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
   }
   const headingRows = rows.slice(top, bottom);
   const bodyRows = rows.slice(bottom);
-  const dropped = top;
 
   const body: TableGrid["rows"] = [];
   for (const row of bodyRows) {
@@ -476,7 +476,7 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
     return sorted[Math.floor(sorted.length * 0.75)];
   });
   if (widths.some((width) => (width ?? 0) > MAX_CELL)) return null;
-  return { grid: { headings, rows: body, numeric }, dropped };
+  return { grid: { headings, rows: body, numeric }, dropped: top };
 }
 
 function fits(row: Row, rows: readonly Row[]): boolean {
