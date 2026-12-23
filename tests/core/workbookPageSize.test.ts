@@ -34,7 +34,7 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { columnLetters, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
-import { called, citeOf, mindIdOf, runner } from "../helpers/ownRunShared";
+import { called, citeOf, mindIdOf, reportPage, runner } from "../helpers/ownRunShared";
 
 beforeAll(async () => {
   await buildAgentShim();
@@ -198,8 +198,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
             ? { n: s.n, verdict: "supported", cites: [cite] }
             : { n: s.n, verdict: "not found", cites: [] };
         });
-        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-          .given as typeof draw;
+        draw = (await reportPage(agent, mindId, draw, results)).given as typeof draw;
       }
       return { kind: "finished", reply: "" };
     });
@@ -560,8 +559,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
             ? { n: s.n, verdict: "not found", cites: [] }
             : { n: s.n, verdict: "nothing to check" },
         );
-        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-          .given as ColDraw;
+        draw = (await reportPage(agent, mindId, draw, results)).given as ColDraw;
       }
       return { kind: "finished", reply: "" };
     });
@@ -661,8 +659,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
               ? { n: s.n, verdict: "not found", cites: [] }
               : { n: s.n, verdict: "nothing to check" },
           );
-          draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-            .given as typeof draw;
+          draw = (await reportPage(agent, mindId, draw, results)).given as typeof draw;
         }
         return { kind: "finished", reply: "" };
       });
@@ -759,8 +756,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
             ? { n: s.n, verdict: "not found", cites: [] }
             : { n: s.n, verdict: "nothing to check" },
         );
-        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-          .given as DisagreeDraw;
+        draw = (await reportPage(agent, mindId, draw, results)).given as DisagreeDraw;
       }
       return { kind: "finished", reply: "" };
     });
@@ -900,8 +896,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
               ? { n: s.n, verdict: "not found", cites: [] }
               : { n: s.n, verdict: "nothing to check" },
           );
-          draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-            .given as CorrDraw;
+          draw = (await reportPage(agent, mindId, draw, results)).given as CorrDraw;
         }
         return { kind: "finished", reply: "" };
       });
@@ -1184,8 +1179,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
             ? { n: s.n, verdict: "not found", cites: [] }
             : { n: s.n, verdict: "nothing to check" },
         );
-        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-          .given as typeof draw;
+        draw = (await reportPage(agent, mindId, draw, results)).given as typeof draw;
       }
       return { kind: "finished", reply: "Done." };
     });
@@ -1274,8 +1268,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
             ? { n: s.n, verdict: "not found", cites: [] }
             : { n: s.n, verdict: "nothing to check" },
         );
-        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-          .given as typeof draw;
+        draw = (await reportPage(agent, mindId, draw, results)).given as typeof draw;
       }
       return { kind: "finished", reply: "Done." };
     });
@@ -1505,8 +1498,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
                 ? { n: s.n, verdict: "not found", cites: [] }
                 : { n: s.n, verdict: "nothing to check" },
             );
-            draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-              .given as ThaiDraw;
+            draw = (await reportPage(agent, mindId, draw, results)).given as ThaiDraw;
           }
           return { kind: "finished", reply: "Done." };
         });
@@ -1648,8 +1640,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
             ? { n: s.n, verdict: "not found", cites: [] }
             : { n: s.n, verdict: "nothing to check" },
         );
-        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-          .given as typeof draw;
+        draw = (await reportPage(agent, mindId, draw, results)).given as typeof draw;
       }
       return { kind: "finished", reply: "Done." };
     });
@@ -1932,8 +1923,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
               ? { n: s.n, verdict: "not found", cites: [] }
               : { n: s.n, verdict: "nothing to check" },
           );
-          draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
-            .given as typeof draw;
+          draw = (await reportPage(agent, mindId, draw, results)).given as typeof draw;
         }
         return { kind: "finished", reply: "Done." };
       });

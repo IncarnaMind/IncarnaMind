@@ -332,11 +332,13 @@ import { directLookups, referencesBeside } from "./referencesBeside";
 import { AgentRefusedError, NotReachedError, StoppedCall, text, whole } from "./refusals";
 import { NEWER_VERSION_WRITE_TOOLS, type ReplyWritingLandControl } from "./replyWritingTypes";
 import {
+  citesOfReport,
+  givenWords,
+  isNumbered,
   parseOpeningFlag,
   parseSumIds,
   parseWorkedCiteInput,
   type ReportCiteInput,
-  resolveReportResultCites,
   writtenByRun,
 } from "./reportCheckInputs";
 import {
@@ -367,6 +369,7 @@ import {
 } from "./resultBound";
 import * as revise from "./reviseProposal";
 import type { partReadCursor, ReadCursor } from "./runCallTypes";
+import { landOnRuns, type SentenceRun } from "./runSource";
 import { sessionReadsOf } from "./sessionReads";
 import {
   addCoveredRange,
@@ -6575,9 +6578,7 @@ export function createAgentAccess(
             const outcome = resolveReportCite(parseWorkedCiteInput(given));
             return outcome.kind === "found" ? (outcome.citations ?? [outcome.citation]) : null;
           };
-          const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)
-            ? input.rows
-            : undefined;
+          const rowsApply = isRecord(input.rows) ? input.rows : undefined;
           const changedDocsByN = new Map<number, string[]>();
           const held =
             share || grant?.kind === "conversation"
@@ -6588,25 +6589,28 @@ export function createAgentAccess(
           const checks = held ? [held, ...held.before] : [];
           const holder = checks.find((each) => each.tasks.has(task));
           const byNumber = holder?.tasks.get(task);
+          const drawnPage = share?.tasks.get(task);
+          const lineOf = (n: number) =>
+            drawnPage ? drawnPage.lines[drawnPage.numbers.indexOf(n)] : byNumber?.get(n);
+          const cites = citesOfReport(input.results, resolveReportCite);
+          const to = { pairingId: pairing.id, mindId: mind.id, reach };
+          const runs = new Map<number, SentenceRun>();
           const reported = input.results.flatMap((each: unknown): JudgedSentence[] => {
-            if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
-              return [];
+            if (!isNumbered(each)) return [];
             const doesntAddUp = parseSumIds(each.doesntAddUp);
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
-            if (verdict === undefined) return [];
-            const resolvedCites = resolveReportResultCites(each, resolveReportCite);
+            const resolvedCites = cites.get(each);
+            if (verdict === undefined || !resolvedCites) return [];
             const { otherwise, replaced, cited, outcomes, workingOutcomes } = resolvedCites;
             const change = givenChange(each.change);
             const working = isRecord(each.working)
               ? workedFrom(each.working, citationsOfToken, cited)
               : undefined;
-            const run = working
-              ? working.ok
-                ? working.worked
-                : null
-              : typeof each.run === "string" && each.run.trim() !== ""
-                ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
-                : undefined;
+            const explanation = clip(givenWords(each.explanation), EXPLANATION_CHARS) || null;
+            const said = { verdict, change, explanation, ...resolvedCites };
+            const ran = working ? undefined : workOut.confirmed(each.run, to, lineOf(each.n), said);
+            if (ran) runs.set(each.n, ran);
+            const run = working ? (working.ok ? working.worked : null) : ran ? ran.worked : ran;
             if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
             const classified = classifyReportEvidence({
               verdict,
@@ -6641,10 +6645,7 @@ export function createAgentAccess(
                 ...(classified.cantCheckCites !== undefined && {
                   cantCheckCites: classified.cantCheckCites,
                 }),
-                explanation:
-                  typeof each.explanation === "string" && each.explanation.trim() !== ""
-                    ? clip(each.explanation.trim(), EXPLANATION_CHARS)
-                    : null,
+                explanation,
                 otherwise,
                 ...(replaced.length > 0 && { replaced }),
                 ...(classified.replacedUnconfirmed && { replacedUnconfirmed: true }),
@@ -6656,9 +6657,6 @@ export function createAgentAccess(
               },
             ];
           });
-          const drawnPage = share?.tasks.get(task);
-          const lineOf = (n: number) =>
-            drawnPage ? drawnPage.lines[drawnPage.numbers.indexOf(n)] : byNumber?.get(n);
           const itsCheck = share ?? holder;
           const sentBefore = new Set(
             reported.flatMap(({ n }) => {
@@ -6677,11 +6675,12 @@ export function createAgentAccess(
                   workings.push({ n, problem: t("agents.check.otherLanguage", { languages }) });
                 },
               );
-          const judged = conversationFiles
+          const readOn = conversationFiles
             ? looked
             : restOfSource.readResults(itsCheck, looked, lineOf, (n, documents) => {
                 workings.push({ n, problem: t("agents.check.restOfSource", { documents }) });
               });
+          const judged = landOnRuns(itsCheck, readOn, runs, lineOf, workings, t);
           const sentBack = reported.flatMap((each) =>
             judged.includes(each) ? [] : [{ ...each, sentBack: "now" as const }],
           );

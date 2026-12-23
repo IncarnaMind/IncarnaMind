@@ -177,6 +177,7 @@ import { deliveryOf, fittingRequest, type RequestPreloads } from "./requestPrelo
 import { type createRequestTraceChannel, traceError, traceQuestion } from "./requestTrace";
 import { parseReviseProposal } from "./reviseProposal";
 import { type RunStop, USER_STOP } from "./runStop";
+import { saidEarlierOf } from "./saidEarlier";
 import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
@@ -1941,7 +1942,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         });
       }
     };
-    let fresh = false;
+    let laterOnly = false;
     let sessionStartTurnId: string | null = unbegun ? turnId : null;
     const safeFinalizeReading = (of: Taken, writingNow = false) =>
       convFiles.safeFinalizeTurnReading(options, pairing.id, mindId, {
@@ -2009,9 +2010,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         waiting: [...of.waiting.values()],
         made: of.made,
         noteChanges: noteChangesOf(of, mindId, (id, fallback) => options.titleOf(id) || fallback),
-        fresh: false,
-        // Said once, at the run's first request: the later ones continue the conversation it began.
-        renewed: renewed && of.turnId === turnId,
+        laterOnly: laterOnly && of.turnId === turnId,
         quiet,
         model: answeredOn,
         steps: shownSteps(of.steps, rest.state !== "landed"),
@@ -2308,7 +2307,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         reply: finalReply,
         steps: [...runRecord.steps],
         doing: null,
-        fresh: fresh && of.turnId === turnId,
         quiet: false,
         questions: [],
         workedMs: Math.max(0, Math.round(runRecord.workedMs)),
@@ -3680,7 +3678,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const closest = createTurnClosestPlaces(filesHooks, conversation.id, pairing.id, mindId);
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
-    const promptForTurn = (_resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
+    const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
       const isCardFollowUp =
         turn.reviseProposal !== undefined || turn.composed?.kind === "card-followup";
       const promptQuote = isCardFollowUp ? "" : turn.quote;
@@ -3711,6 +3709,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         resolvedMeetingTemplate,
       );
       const s = resolvePromptScope(options, pairing.id, mindId);
+      const said = resume ? null : saidEarlierOf(db, options.log, conversation.id, turnId, mindId);
+      laterOnly = said?.cut === true;
       const placesReady = closest.ready();
       const requestWith = (preloads: RequestPreloads, record?: boolean) => {
         const meeting = attachDeliveredMeetingTranscript(
@@ -3743,7 +3743,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
           s.searchScope,
-          { ...promptOpts, ...(tellsUserName && { hasUserName: true }) },
+          {
+            ...promptOpts,
+            ...(tellsUserName && { hasUserName: true }),
+            ...(said && { saidEarlier: said.lines }),
+          },
           turn.purpose?.kind === "check",
           preloads.note
             ? deliverNoteForTurn(preloadedNote, grant.deliverPreloadedNote, record, turnId)
@@ -4032,7 +4036,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           grant.settlePreloadedNote?.(false);
           replyWriting.discardAll();
           drafts.clearConversation(conversation.id);
-          fresh = true;
           sessionStartTurnId = turnId;
           if (current) {
             current.compacted = true;

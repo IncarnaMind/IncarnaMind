@@ -171,12 +171,15 @@ export function clausesOf(blocks: Y.XmlFragment, sentence: string): { clauses?: 
   return clauses.length > 0 ? { clauses } : {};
 }
 
-/** Those a Block names in any of its sentences, however many: each sentence is given its own five. */
-export function clausesOfBlock(element: Y.XmlElement): { clauses?: string[] } {
+/** Those a Block names in any of its sentences, or in the row it stands for, however many: each sentence is given its own five. */
+export function clausesOfBlock(
+  element: Y.XmlElement,
+  row: string | null = null,
+): { clauses?: string[] } {
   let at: unknown = element.parent;
   while (at instanceof Y.XmlElement) at = at.parent;
   if (!(at instanceof Y.XmlFragment)) return {};
-  const clauses = clausesNamed(at, textOf(element), Number.POSITIVE_INFINITY);
+  const clauses = clausesNamed(at, row ?? textOf(element), Number.POSITIVE_INFINITY);
   return clauses.length > 0 ? { clauses } : {};
 }
 
@@ -190,25 +193,31 @@ const clausesDigest = (blocks: Y.XmlFragment, sentence: string): string | null =
 /** By result, what stood at the clauses its request was given: the Note may be edited before it lands. */
 const givenWith = new WeakMap<ClaimCheckResult, string | null>();
 
-/** `check` with what stood at the clauses its sentence names, so another clause there asks for a new check. */
-export function withClausesRead<Check extends { text: string; judgedWith?: JudgedWith }>(
+/** `check` with what stood at the clauses `said`, what was judged, names: another clause there asks for a new check. */
+export function withClausesRead<Check extends { judgedWith?: JudgedWith }>(
   check: Check,
   result: ClaimCheckResult,
   blocks: Y.XmlFragment,
+  said: string,
 ): Check {
   const given = givenWith.get(result);
-  const clauses = given === undefined ? clausesDigest(blocks, check.text) : given;
+  const clauses = given === undefined ? clausesDigest(blocks, said) : given;
   return clauses === null ? check : { ...check, judgedWith: { ...check.judgedWith, clauses } };
 }
 
-export const clausesNow = (
+/** `row`: the whole row, for a sentence that may have been judged as one. */
+export function clausesNow(
   recorded: JudgedWith | undefined,
   blocks: Y.XmlFragment | null | undefined,
   sentence: string,
-): JudgedWith =>
-  recorded?.clauses === undefined || !blocks
-    ? {}
-    : { clauses: clausesDigest(blocks, sentence) ?? "none" };
+  row: () => string | null,
+): JudgedWith {
+  if (recorded?.clauses === undefined || !blocks) return {};
+  const own = clausesDigest(blocks, sentence);
+  if (own === recorded.clauses) return { clauses: own };
+  const whole = row();
+  return { clauses: (whole === null ? own : clausesDigest(blocks, whole)) ?? "none" };
+}
 
 type Check = (request: ClaimCheckRequest) => Promise<ClaimCheckResult>;
 
