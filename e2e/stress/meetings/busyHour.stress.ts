@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -430,18 +431,31 @@ const programs = ({ scenarioDir }: Pick<Stage, "scenarioDir">): Program[] => {
     .map((line) => JSON.parse(line) as Program);
 };
 
-/** An ended program's number can be another account's process within the hour (EPERM). */
-const ownRunning = (pid: number): boolean => {
-  try {
-    return processRunning(pid);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "EPERM") return false;
-    throw error;
-  }
-};
+/** When each process that runs now under one of these numbers started. */
+function startTimes(pids: number[]): Map<number, number> {
+  const { stdout, error } = spawnSync("ps", ["-o", "pid=,lstart=", "-p", pids.join(",")], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C" },
+  });
+  if (error) throw error;
+  return new Map(
+    stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [, pid, started = ""] = /^\s*(\d+)\s+(.+)$/.exec(line) ?? [];
+        return [Number(pid), Date.parse(started)] as const;
+      }),
+  );
+}
 
-const runningPrograms = (stage: Pick<Stage, "scenarioDir">, kind?: Program["kind"]) =>
-  programs(stage).filter((each) => (!kind || each.kind === kind) && ownRunning(each.pid));
+/** macOS gives an ended program's number to another process within the hour, one that started later. */
+const runningPrograms = (stage: Pick<Stage, "scenarioDir">, kind?: Program["kind"]) => {
+  const all = programs(stage).filter((each) => !kind || each.kind === kind);
+  if (all.length === 0) return [];
+  const started = startTimes(all.map((each) => each.pid));
+  return all.filter((each) => (started.get(each.pid) ?? Number.POSITIVE_INFINITY) <= each.at);
+};
 
 const appProcesses = (app: ElectronApplication) =>
   app.evaluate(({ app: electron }) =>
@@ -662,7 +676,7 @@ for (const busy of [false, true]) {
       await pause(3_000);
       const left = {
         programs: runningPrograms(stage),
-        app: appPids.filter(ownRunning),
+        app: appPids.filter(processRunning),
       };
       const playedSec = {
         microphone: (played.microphone ?? 0) / SAMPLE_RATE,
@@ -822,7 +836,7 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
     await pause(3_000);
     const left = {
       programs: runningPrograms(stage),
-      app: appPids.filter(ownRunning),
+      app: appPids.filter(processRunning),
     };
     expect.soft(left, "processes left after quitting").toEqual({ programs: [], app: [] });
 
