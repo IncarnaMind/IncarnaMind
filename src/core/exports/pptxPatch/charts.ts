@@ -12,8 +12,9 @@ import {
   type XmlElement,
 } from "../../documents/formats/xml";
 import { PackagePartError } from "../packagePatch/package";
-import { applySplices, endOf, type Splice, startOf } from "../packagePatch/text";
+import { applySplices } from "../packagePatch/text";
 import { writeCells } from "./chartFormulas";
+import { type PointWrite, pointSplices } from "./chartLabels";
 import { type Deck, PRESENTATION_RELATIONSHIPS } from "./deck";
 import { shapeById } from "./shapes";
 import { formulaCells, Workbook } from "./workbook";
@@ -200,7 +201,7 @@ export async function setChartValues(
   if (!bytes) throw new PackagePartError(embedded, "is missing.");
   const part = await deck.pkg.part(chartPart);
   if (!part) throw new PackagePartError(chartPart, "is missing.");
-  const splices: Splice[] = [];
+  const writes: PointWrite[] = [];
   const cells = new Map<string, Map<string, number>>();
   valueElements(part.root).forEach((element, index) => {
     const wanted = values[index];
@@ -216,14 +217,14 @@ export async function setChartValues(
       const v = child(point, "c:v");
       const ref = refs[idx];
       if (value === undefined || !v || !ref) continue;
-      splices.push({ from: startOf(v), to: endOf(v), text: `<c:v>${value}</c:v>` });
+      writes.push({ shown: v, value });
       const sheetCells = cells.get(sheet) ?? new Map<string, number>();
       sheetCells.set(ref, value);
       cells.set(sheet, sheetCells);
     }
   });
-  splices.push(...(await writeCells(deck, { chartPart, root: part.root, embedded }, bytes, cells)));
-  deck.pkg.set(chartPart, applySplices(part.text, splices));
+  writes.push(...(await writeCells(deck, { chartPart, root: part.root, embedded }, bytes, cells)));
+  deck.pkg.set(chartPart, applySplices(part.text, pointSplices(part.root, writes)));
 }
 
 /**
@@ -308,7 +309,7 @@ export async function setChartSeriesValues(
     const idx = Number(point.attrs.idx);
     if (Number.isInteger(idx) && idx >= 0) pointByIdx.set(idx, point);
   }
-  const splices: Splice[] = [];
+  const writes: PointWrite[] = [];
   const written = new Map<string, number>();
   const touchedCells: string[] = [];
   for (let idx = 0; idx < values.length; idx++) {
@@ -329,16 +330,17 @@ export async function setChartSeriesValues(
         `cell ${sheet}!${ref} is shared by another series and cannot be changed for ${String(target)} alone.`,
       );
     }
-    splices.push({ from: startOf(v), to: endOf(v), text: `<c:v>${value}</c:v>` });
+    writes.push({ shown: v, value });
     written.set(ref, value);
     touchedCells.push(ref);
   }
 
   if (written.size > 0) {
     const where = { chartPart, root: part.root, embedded };
-    splices.push(...(await writeCells(deck, where, bytes, new Map([[sheet, written]]))));
+    writes.push(...(await writeCells(deck, where, bytes, new Map([[sheet, written]]))));
   }
-  if (splices.length > 0) deck.pkg.set(chartPart, applySplices(part.text, splices));
+  if (writes.length > 0)
+    deck.pkg.set(chartPart, applySplices(part.text, pointSplices(part.root, writes)));
   return {
     seriesIndex: chosenIndex,
     seriesName: seriesNameOf(chosen.series),

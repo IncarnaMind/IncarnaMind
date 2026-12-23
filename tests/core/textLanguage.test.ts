@@ -16,6 +16,23 @@ describe("The language a Document is written in", () => {
     ).toBe("Korean");
   });
 
+  // protects=a Japanese text with few kana is Japanese and a Chinese one that quotes some is Chinese; fails_when=kana's share alone decides, so a Note of figures in Japanese takes Chinese fonts and language in Word.
+  test("a short Japanese text of figures is Japanese, a Chinese one that quotes Japanese is Chinese", () => {
+    for (const text of [
+      "2025年度決算の概要",
+      "売上高は4.2億円、営業利益は1.1億円。前年同期比12%増。",
+      "四半期決算概要 売上高4.2億円 営業利益1.1億円 来期予想は据置",
+    ])
+      expect(detectLanguage(text), text).toBe("Japanese");
+    for (const text of [
+      "优の良品第三季度销售额",
+      "品牌「きれい」進軍台灣市場，首年目標四千萬元。",
+      "第一季度公司利益增加，主要是因为日本客户「かどや」的订单。",
+      "本公司目前有三項重要工作正在進行。",
+    ])
+      expect(detectLanguage(text), text).toBe("Chinese");
+  });
+
   test("Latin-script languages by their common words", () => {
     expect(
       detectLanguage(

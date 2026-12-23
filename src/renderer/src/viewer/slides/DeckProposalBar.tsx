@@ -148,6 +148,7 @@ export function useDeckProposals({
   const performUndo = useCallback(
     async (undoId: string, currentDocId: string) => {
       const undone = await core.undoDeckProposal(undoId);
+      tookCorrection(undone);
       setDeckReceipt(currentDocId, null);
       onUndone(undone.bytes);
     },
