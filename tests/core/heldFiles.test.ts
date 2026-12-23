@@ -21,7 +21,7 @@ vi.mock("../../src/renderer/src/core", () => ({
 import type { Core, Document } from "../../src/core";
 import { evaluateFileCheck } from "../../src/renderer/src/fileCheck";
 import { buildAgentShim } from "../helpers/agents";
-import { checkedFilesCore } from "../helpers/checkedFiles";
+import { checkedFilesCore, checkingCore } from "../helpers/checkedFiles";
 import { watchFoldersForReal } from "../helpers/core";
 import { writeSourceFile } from "../helpers/documents";
 import { docxOf } from "../helpers/office";
@@ -168,4 +168,26 @@ test("opening or exporting a held file says another app is using it", async () =
   held.delete(path);
   await expect(core.openDocumentInApp(document.id)).rejects.toThrow("can't open files");
   expect((await now(core, document)).fileStatus).toBe("available");
+});
+
+// protects=a source saved while the app was closed and held as it starts is said by the next check, and read by itself once let go; fails_when=its old text is judged without a word after a start; no_claim=a file whose program keeps the time of its last save.
+test("a source saved while the app was closed, still held as it starts, is said by the check", async () => {
+  const words = NAMES.en;
+  const before = await reportOnFacts(words);
+  const { document, source, coast } = before;
+  await before.core.close();
+  await writeFile(source.path, `${words.factsNow}\n`);
+  held.add(source.path);
+
+  const { core, press } = await checkingCore(() => "supported", before.dataDir);
+  await press({ kind: "file", documentId: document.id }, true);
+  const { unread } = await reportOf(core, document.id, coast.id);
+  expect(unread.map(({ name, reason }) => ({ name, reason }))).toEqual([
+    { name: "Harbour facts.md", reason: "changed-held" },
+  ]);
+
+  held.delete(source.path);
+  await vi.waitFor(async () =>
+    expect((await now(core, source)).contentHash).not.toBe(source.contentHash),
+  );
 });

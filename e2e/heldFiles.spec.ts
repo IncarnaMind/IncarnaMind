@@ -65,6 +65,7 @@ const letGo = async () => {
 const holdUnread = async (file: string, saving?: string) => {
   holder = await holdOwnerFile(file, join(root, "holder.jsonl"), {
     share: "None",
+    access: "ReadWrite",
     ...(saving && { saving }),
   });
 };

@@ -13,9 +13,9 @@ export interface OwnerFileHolder {
 export interface HoldOptions {
   /** What other programs may still do with the file: read it, as Word leaves it, or nothing. */
   share?: "Read" | "None";
-  /** What the holder opens it for, which the others' own share must allow. */
+  /** What the holder opens it for. With `share` "None", only "ReadWrite" keeps Node from reading it. */
   access?: "Read" | "ReadWrite";
-  /** The holder saves this file's bytes into the one it holds, and holds it on. */
+  /** A file the holder saves as `file`, as Office does (a new file beside it takes its place), and holds at once. */
   saving?: string;
 }
 
@@ -23,7 +23,7 @@ export interface HoldOptions {
 export async function holdOwnerFile(
   file: string,
   log: string,
-  { share = "Read", saving, access = saving ? "ReadWrite" : "Read" }: HoldOptions = {},
+  { share = "Read", saving, access = "Read" }: HoldOptions = {},
 ): Promise<OwnerFileHolder> {
   const script = `
 $ErrorActionPreference = 'Stop'
@@ -39,13 +39,14 @@ function Write-Event($value) {
 $stream = $null
 $started = $null
 try {
-  $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::${access}, [System.IO.FileShare]::${share})
   if ($env:INCARNAMIND_TEST_OWNER_SAVING) {
-    $bytes = [System.IO.File]::ReadAllBytes($env:INCARNAMIND_TEST_OWNER_SAVING)
-    $stream.SetLength(0)
-    $stream.Write($bytes, 0, $bytes.Length)
-    $stream.Flush($true)
+    $beside = $file + '.~tmp'
+    [System.IO.File]::Copy($env:INCARNAMIND_TEST_OWNER_SAVING, $beside, $true)
+    [System.IO.File]::SetLastWriteTimeUtc($beside, [System.DateTime]::UtcNow)
+    [System.IO.File]::Delete($file)
+    [System.IO.File]::Move($beside, $file)
   }
+  $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::${access}, [System.IO.FileShare]::${share})
   $started = [System.DateTimeOffset]::UtcNow
   Write-Event(@{ event = 'holding'; pid = $PID; at = $started.ToString('o'); file = $file; share = '${share}'; deleteShared = $false })
   if ([Console]::In.ReadLine() -ne 'release') { throw 'The owner-file holder closed without being released.' }

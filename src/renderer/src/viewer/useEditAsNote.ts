@@ -25,6 +25,9 @@ export const useFileChanged = (key: string): boolean =>
 export const forgetFileChanged = (key: string): void =>
   useChangedFiles.setState(({ [key]: _changed, ...rest }) => rest, true);
 
+/** The notice a file's last try left, by `itemKey`: the next try answers it, from a tab opened anew too. */
+const noticeOf = new Map<string, number>();
+
 /** `item`: the file as its tab shows it; `version`: the version its check read; null, not offered. */
 export function useEditAsNote(
   item: CheckItem,
@@ -36,18 +39,20 @@ export function useEditAsNote(
     item.kind === "file" && version !== null ? { ...item, contentHash: version } : null;
   const latest = useRef({ file, item, name, onOpened });
   latest.current = { file, item, name, onOpened };
-  /** The notice the last try left, which the next one answers. */
-  const said = useRef<number | undefined>(undefined);
 
   const run = useCallback(() => {
     const now = latest.current;
     const { file: checked } = now;
     if (!checked) return;
     setWorking(true);
-    if (said.current !== undefined) useNotices.getState().dismissError(said.current);
+    const key = itemKey(now.item);
+    const left = noticeOf.get(key);
+    if (left !== undefined) useNotices.getState().dismissError(left);
+    noticeOf.delete(key);
     const report = (error: unknown) => {
       useNotices.getState().showError(error);
-      said.current = useNotices.getState().errors.at(-1)?.id;
+      const shown = useNotices.getState().errors.at(-1);
+      if (shown) noticeOf.set(key, shown.id);
     };
     void (async () => {
       const store = useAppStore.getState();
@@ -56,7 +61,7 @@ export function useEditAsNote(
         if (made.kind === "refused") {
           report(new Error(translateNow(refusalKey(made.refusal), { name: now.name })));
         } else if (made.kind === "changed") {
-          useChangedFiles.setState({ [itemKey(now.item)]: true });
+          useChangedFiles.setState({ [key]: true });
           openCardOf(now.item);
         } else {
           now.onOpened();
