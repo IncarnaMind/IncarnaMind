@@ -437,6 +437,7 @@ test("Export options remembers the format and its options; Export and ⇧⌘E us
     /^Word \(\.docx\)(⇧⌘E|Ctrl\+Shift\+E)$/,
     "1 sentence not checked yet · Check first",
     "Word, clean copyNo comments, tracked edits or AI marks",
+    "Word 清稿不含批注、修订和 AI 标记",
     "PDF",
     "More formats",
     /^Citation style/,
