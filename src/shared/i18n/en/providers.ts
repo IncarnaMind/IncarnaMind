@@ -130,7 +130,7 @@ export const messages = {
     "Nothing was sent, because you chose not to send data to this service.",
   "providers.test.consent-revoked": "Not sent: you turned off sending to this service.",
   "providers.test.cost-cap":
-    "Nothing sent: this month’s spending cap is reached. Change it in Settings → General.",
+    "Nothing sent: this month’s spending cap is reached. Change it in Settings → AI.",
   "providers.test.cut-short": "The model’s reply reached its length limit and was cut short.",
   "providers.test.data-retention":
     "The key works, but your organization disallows 30-day retention for {model}. Choose another model.",

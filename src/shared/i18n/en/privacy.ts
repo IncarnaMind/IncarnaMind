@@ -92,7 +92,7 @@ export const messages = {
     "The speech model for meetings, the streaming model that writes their live words, and the models that tell speakers apart are downloaded once, the first time a meeting is recorded or transcribed. Where the speech model was already here, the streaming model downloads when a later meeting starts. Nothing you say is sent.",
   "privacy.traffic.update-check": "Update checks",
   "privacy.traffic.update-check.tip":
-    "On start, asks GitHub Releases for a new version, sending your version and operating system.",
+    "At start and every six hours, asks GitHub Releases for a new version, and downloads it where the app can update itself. GitHub sees your operating system.",
   "privacy.traffic.update-check.toggle": "Check for updates automatically",
   "privacy.traffic.usage-data": "Usage data",
   "privacy.traffic.usage-data.tip":

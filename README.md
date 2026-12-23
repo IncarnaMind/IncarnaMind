@@ -115,16 +115,16 @@ Code confirms that every quote a verdict rests on is on its page. "Quote found" 
 
 ## Privacy
 
-You don't need an account. IncarnaMind reads your files where they are and changes a file of yours only when you edit it by hand or confirm a change your AI proposes, keeping the file as it was first so you can put it back in one step; a question sends only what it needs to your AI.
+You don't need an account. IncarnaMind reads your files where they are and changes a file of yours only when you edit a deck by hand or confirm a change your AI proposes to one, keeping the file as it was first so you can put it back. What you ask, and what your AI reads to answer it, goes to the AI model your AI uses.
 
 | What | Where it goes |
 |---|---|
 | Your files, Notes and search index | Your computer |
-| Questions, writing and checks | Your AI, with only what each needs |
-| What an agent you connected reads from IncarnaMind | That agent's own AI model, under its service's terms. IncarnaMind gives it only the Folders you chose, and nothing while **Keep everything on this computer** is on. The agent's other tools stay under its own control |
-| Your own AI in a note's conversation (Claude Code, Codex or OpenCode) | It can act on this computer with its own tools (commands, files, the web), by its own settings for them. IncarnaMind shows each step and passes on what it asks, with the answers it can show plainly, one of which can be kept in Claude Code's or Codex's own settings; it can't see or undo what those tools do |
-| Meeting audio | Transcribed on your computer |
-| Finding papers, cloud transcription | Only after you say yes |
+| Questions, writing and checks | Your AI, and the AI model it uses |
+| What an agent you connected reads from IncarnaMind | That agent's own AI model, under its service's terms. IncarnaMind gives it all your Documents and notes, or only the Folders you choose, and nothing while **Keep everything on this computer** is on. The agent's other tools stay under its own control |
+| Your own AI in a note's conversation | It reads text copies of what you shared, in a folder on this computer. It can also act on this computer with its own tools (commands, files, the web), by your settings for it. IncarnaMind shows each step and what it asks you; it can't see or undo what those tools do |
+| Meeting audio | Transcribed on your computer, unless you choose a cloud service |
+| Finding papers, cloud transcription, cloud search | Only after you say yes |
 | Usage data and crash reports | Only if you turn them on, never with your files |
 | API keys | Your system's secure storage |
 
@@ -137,10 +137,10 @@ Where a provider offers the choice, IncarnaMind asks it not to keep your request
 - **How is it different from NotebookLM (now Gemini Notebook)?** It runs on your computer, reads your files where they are and needs no account. It works with the AI you already use, checks what that AI writes as well as your own drafts, opens each citation at its page and exports to Word with footnotes. The table above has the rest.
 - **Can a check miss something?** Yes: a check can miss a change of obligation, such as “should” where the Document says “may”.
 - **Which AI can I use?** Connect an agent you already use, such as [Claude Code](docs/claude-code.md); [docs/agents.md](docs/agents.md) lists the others.
-- **Does it work offline?** Reading files and search do. Asking and checks need your AI.
+- **Does it work offline?** Reading files, search and transcribing on your computer do, once their models are downloaded. Asking and checks need your AI.
 - **Can I use it on client documents?** Your files stay on your computer, and only the AI you connected and the services you allow receive anything. Read the [client data statement](docs/client-data-statement.md) first.
-- **Will it change my files?** Only when you edit a deck in it by hand or confirm a change your AI proposes. Before writing, it keeps the file as it was so you can put it back in one step. Everything else goes only to its own data folder and the files you export.
-- **How do I back up?** Copy the data folder. It holds your Notes, the search index and your settings. The files your own AI works with in a Note's conversation are in a folder beside it, whose name starts with "IncarnaMind Own AI conversations".
+- **Will it change my files?** Only when you edit a deck in it by hand or confirm a change your AI proposes to one. IncarnaMind keeps the file as it was first, so you can put it back. Everything else goes only to its own data folder and the files you export. An AI you ask in a note also has tools of its own, which follow your settings for that AI.
+- **How do I back up?** Copy the data folder. It holds your Notes, the search index, your settings and, for 14 days, a record of what your own AI was sent and read. The files your own AI works with in a Note's conversation are in a folder beside it, whose name starts with "IncarnaMind Own AI conversations".
 
 </details>
 
