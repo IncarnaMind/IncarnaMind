@@ -11,6 +11,7 @@ import {
   workbookItemKey,
 } from "../../../shared/workbookTable";
 import type { ClaimCheckAttributes } from "../../api";
+import { carryRows, rowsReadWith } from "./changedRows";
 import type { CheckContent } from "./fileChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
 import {
@@ -83,7 +84,7 @@ function readingsOf(blocks: Y.XmlFragment, verification: Verification) {
     const cell = cellKeyOf(item);
     byRows.set(cell, [...(byRows.get(cell) ?? []), check]);
   }
-  return { landed, byRows, skipped };
+  return { landed, byRows, skipped, rows: rowsReadWith(blocks, basis) };
 }
 
 /**
@@ -230,6 +231,7 @@ export function carryChecks(
       const { rows: _, ...judgedWith } = check.judgedWith ?? {};
       take(sentence, { ...check, judgedWith: { ...judgedWith, file: item.basisHash } });
     }
+    if (byReading && (count > 0 || own.size === 0)) carryRows(blocks, byReading.rows);
     left = asLeft(fileCheckLines(blocks, to, tableCache, leftCells));
     return count;
   });

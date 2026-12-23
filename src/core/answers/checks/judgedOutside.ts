@@ -39,8 +39,6 @@ import {
   type WorkbookTableInput,
   workbookBases,
   workbookItemKey,
-  workbookReadBy,
-  workbookRowsApplying,
   workbookSkipKey,
 } from "../../../shared/workbookTable";
 import { workbookTakeCount } from "../../agents/workbookPageSize";
@@ -69,6 +67,7 @@ import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
+import { askAgainByChangedRows, drawAgain, rowsReader } from "./changedRows";
 import {
   type CheckDraw,
   type CheckNumbering,
@@ -1934,6 +1933,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       let fileCheck = false;
       const taskSentenceIds = new Set<string>();
       const landedSentenceIds = new Set<string>();
+      const unskipped: string[] = [];
       const taskBlockIds = new Set<string>();
       // What the edit read of the Note: marks change none of it, so what is left after them is
       // worked out from it, never from the whole Note read again (#3948).
@@ -2085,7 +2085,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               }
             }
             const cell = `${blockId}\u0000${sentenceIndex}`;
-            for (const entry of skipsByCell.get(cell) ?? []) skipped.delete(entry);
+            for (const entry of skipsByCell.get(cell) ?? []) {
+              skipped.delete(entry);
+              unskipped.push(entry);
+            }
             skipsByCell.delete(cell);
           };
           const language = explainedLanguageOf(blocks);
@@ -2103,20 +2106,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const explainAgainTexts: { n: number; text: string }[] = [];
           const changesNotKept: LandedCheck["changesNotKept"] = [];
           const replacedOutsideScope: number[] = [];
-          const rowsNotGiven = new Set<string>();
-          const rowsNotListed = new Set<string>();
-          const rowsNotAnswered = new Set<string>();
-          let applying: ReturnType<typeof workbookRowsApplying> | undefined;
-          let rowExample: string | undefined;
-          const readByOf = (
-            said: Readonly<Record<string, unknown>>,
-            cellRef: string,
-            by: ResolvedWorkbookBasis,
-          ) => {
-            applying ??= workbookRowsApplying(by.rowKinds());
-            rowExample ??= by.rowKinds().withFigures[0];
-            return applying(said, cellRef);
-          };
+          const rows = rowsReader();
           const evidenceUnkept: EvidenceUnkeptResult[] = [];
           const heldTextOf = (sentence: Line): string =>
             sentence.inWorkbookCell ? sentence.text : sentence.said;
@@ -2311,13 +2301,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   )
                 : undefined;
             const workbookBasisHash = workbookItem?.basisHash;
-            const readBy =
-              workbookItem?.cellRef !== undefined && handoutEval && each.rowsApply
-                ? readByOf(each.rowsApply, workbookItem.cellRef, handoutEval)
-                : undefined;
-            for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
-            for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
-            for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
+            const readBy = rows.recordOf(each.rowsApply, workbookItem, handoutEval);
             const mark = outsidePendingMark({
               id: narrowPendingId(sentence, narrow),
               request,
@@ -2331,16 +2315,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     file:
                       workbookBasisHash ??
                       judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
-                    ...(workbookItem &&
-                      handoutEval &&
-                      readBy && {
-                        rows: workbookReadBy(
-                          workbookItem,
-                          readBy.rows,
-                          handoutEval.sheetRows(),
-                          handoutEval.rowKinds(),
-                        ),
-                      }),
+                    ...(readBy !== undefined && { rows: readBy }),
                   }
                 : { frame: framing(sentence.element).frame },
             });
@@ -2450,6 +2425,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               kept?.mindId === mindId ? matches : undefined,
             );
 
+          const marksKept = handoutEval ? markedSentences(blocks) : [];
           for (const item of planned) {
             if (item.kind === "unmark") {
               if (item.sentence.inWorkbookCell && handoutEval) {
@@ -2463,26 +2439,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 if (basis) {
                   deleteCellSkips(item.sentence.blockId, basis.sentenceIndex);
                   addSkip(basis.skipKey);
-                  const readBy =
-                    basis.cellRef !== undefined && item.each.rowsApply
-                      ? readByOf(item.each.rowsApply, basis.cellRef, handoutEval)
-                      : undefined;
-                  for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
-                  for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
-                  for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
-                  if (readBy)
-                    addSkip(
-                      workbookSkipKey(
-                        item.sentence.blockId,
-                        basis.sentenceIndex,
-                        workbookReadBy(
-                          basis,
-                          readBy.rows,
-                          handoutEval.sheetRows(),
-                          handoutEval.rowKinds(),
-                        ),
-                      ),
-                    );
+                  const readBy = rows.recordOf(item.each.rowsApply, basis, handoutEval);
+                  if (readBy !== undefined)
+                    addSkip(workbookSkipKey(item.sentence.blockId, basis.sentenceIndex, readBy));
                 }
               } else {
                 addSkip(item.sentence.key);
@@ -2626,6 +2585,26 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               share.left += 1;
             }
           }
+          if (handoutEval && liveResolved && landedResult.size > 0) {
+            const again = askAgainByChangedRows({
+              blocks,
+              marks: marksKept,
+              lines,
+              idOf: lineId,
+              live: liveResolved,
+              given: handoutEval,
+              said: judged.find(({ rowsApply }) => rowsApply)?.rowsApply,
+              landed: new Set(
+                sentences.flatMap((each, at) =>
+                  landedResult.has(numberOf(at)) ? [lineId(each)] : [],
+                ),
+              ),
+              share,
+              skipped,
+              unskip: deleteCellSkips,
+            });
+            if (share) drawAgain(share, again);
+          }
           fileCheck = verification !== null;
           if (!fileCheck) {
             // A shared check's record is the check's, not one report's: each of its sentences with no
@@ -2663,10 +2642,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ...(heldElsewhere.size > 0 && { heldElsewhere: [...heldElsewhere] }),
               changesNotKept,
               ...(replacedOutsideScope.length > 0 && { replacedOutsideScope }),
-              rowsNotGiven: [...rowsNotGiven],
-              rowsNotListed: [...rowsNotListed],
-              rowsNotAnswered: [...rowsNotAnswered],
-              ...(rowsNotGiven.size > 0 && rowExample !== undefined && { rowExample }),
+              ...rows.told(),
               explainIn:
                 language !== null && explainAgain.length > 0
                   ? { language, sentences: explainAgain, texts: explainAgainTexts }
@@ -2764,9 +2740,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             updateOutsideMindCheck(settings, {
               narrow,
               ...(narrow && {
-                taskKeys: new Set(
-                  drawn.flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
-                ),
+                taskKeys: new Set([
+                  ...drawn.flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
+                  ...unskipped,
+                ]),
               }),
               fileCheck,
               at,
