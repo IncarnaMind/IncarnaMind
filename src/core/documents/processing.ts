@@ -49,6 +49,7 @@ import type { BuiltPassage } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { withReadDigest } from "./readDigest";
 import { finishReadStamp, refuseTooLarge, startReadStamp } from "./readFreshness";
+import { pagesReadBefore } from "./scan/pagesReadBefore";
 import { documentTitle } from "./title";
 import type { PictureProblem } from "./web/pictures";
 
@@ -687,9 +688,6 @@ export async function processFile(
   if (!(bytes instanceof Uint8Array)) return bytes;
   const version = { contentHash: sha256(bytes), size: bytes.byteLength };
   const head = job.scan?.head;
-  const keep = job.scan?.keep?.contentHash === version.contentHash ? job.scan.keep : null;
-  const byPage = (units: readonly TextUnit[] | undefined) =>
-    new Map(units?.map((unit) => [unit.page, unit]));
   const reading: PageReading | null =
     job.scan && channel
       ? {
@@ -699,8 +697,7 @@ export async function processFile(
           signal: channel.signal,
           progress: (read, of, unit) => channel.progress(version.contentHash, read, of, unit),
           reader: job.scan.reader,
-          keep: byPage(keep?.units),
-          older: byPage(keep?.older),
+          ...pagesReadBefore(job.scan.keep, version.contentHash),
           ...(job.kind === "pdf" &&
             job.scan.earlyStored !== version.contentHash && {
               early: async (extracted) => {
