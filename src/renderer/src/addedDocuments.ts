@@ -9,7 +9,9 @@ import type * as Y from "yjs";
 import { create } from "zustand";
 import { type DocumentsAddedSince, MIND_SETTINGS_FIELD } from "../../core/api";
 import type { Language } from "../../core/language";
+import type { LiveDocument } from "../../shared/citations";
 import { nameInLine } from "../../shared/naming";
+import { readsOtherwise, versionsNow } from "../../shared/readAlike";
 import type { Translate } from "./notCheckedWords";
 
 const CLOSED_KEY = "addedDocumentsClosed";
@@ -55,14 +57,37 @@ export function sinceWords(
   return t(added.length > 0 ? "checks.added" : "checks.changed", { count });
 }
 
-/** What closing the line closes: a Document added, by its id; one changed, by its version too. */
+/** What closing the line closes: each Document it counted, at its version. */
 export const closedKeys = (
   { added, changed }: SinceCheck,
   documents: readonly { id: string; contentHash: string }[],
-): string[] => [
-  ...added,
-  ...changed.map((id) => `${id}@${documents.find((each) => each.id === id)?.contentHash ?? ""}`),
-];
+): string[] =>
+  [...added, ...changed].map(
+    (id) => `${id}@${documents.find((each) => each.id === id)?.contentHash ?? ""}`,
+  );
+
+/**
+ * Whether the line was closed for every Document it counts now, as each reads. One added was kept
+ * by its id alone before #5027: it stays closed.
+ */
+export function closedFor(
+  { added, changed }: SinceCheck,
+  documents: readonly LiveDocument[],
+  closed: ReadonlySet<string>,
+): boolean {
+  const versions = versionsNow(documents);
+  const closedAsItReads = new Set(
+    [...closed].flatMap((key) => {
+      const at = key.lastIndexOf("@");
+      const id = key.slice(0, at);
+      return at > 0 && !readsOtherwise(versions, id, key.slice(at + 1)) ? [id] : [];
+    }),
+  );
+  return (
+    added.every((id) => closed.has(id) || closedAsItReads.has(id)) &&
+    changed.every((id) => closedAsItReads.has(id))
+  );
+}
 
 export function setAdded(mindId: string, found: readonly DocumentsAddedSince[] | null) {
   useAddedDocuments.setState((state) => {
