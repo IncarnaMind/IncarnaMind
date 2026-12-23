@@ -92,16 +92,29 @@ const sentence = (language: Language, { place, week, crates }: Fact, wrong = fal
     ? `The ${place} depot handled ${wrong ? crates + 5 : crates} crates in week ${week}.`
     : `${place}仓库在第${week}周处理了${wrong ? crates + 5 : crates}箱货物。`;
 
+/** The ledger says it in other words: a file that repeats another word for word is left out as its copy (#4244). */
+const ledgerLine = (language: Language, { place, week, crates }: Fact) =>
+  language === "en"
+    ? `Week ${week}: ${crates} crates went through the ${place} depot.`
+    : `第${week}周，${place}仓库经手${crates}箱货物。`;
+
+const partTitle = (language: Language, part: number) =>
+  language === "en" ? `Part ${part}` : `第${part}部分`;
+
 const label = (language: Language, { place, week }: Fact) =>
-  language === "en" ? `${place} depot, crates in week ${week}` : `${place}仓库第${week}周箱数`;
+  language === "en" ? `${place} depot, week ${week}, crates` : `${place}仓库第${week}周箱数`;
 
 /** What a careful model answers for every line of the files, so each item's result is known. */
-const TRUTH = (language: Language): NonNullable<OwnAiCheckConfig["truth"]> =>
-  FACTS(language).flatMap((fact) => {
-    const source = sentence(language, fact);
+const TRUTH = (language: Language): NonNullable<OwnAiCheckConfig["truth"]> => [
+  ...Array.from({ length: 12 }, (_, slide) => ({
+    match: partTitle(language, slide + 1),
+    verdict: "nothing to check" as const,
+  })),
+  ...FACTS(language).flatMap((fact) => {
+    const source = ledgerLine(language, fact);
     const said = { verdict: "supported", sourceQuote: source, explanation: "The ledger says so." };
     return [
-      { ...said, match: source },
+      { ...said, match: sentence(language, fact) },
       {
         match: sentence(language, fact, true),
         verdict: "contradicted",
@@ -111,7 +124,8 @@ const TRUTH = (language: Language): NonNullable<OwnAiCheckConfig["truth"]> =>
       },
       { ...said, match: label(language, fact) },
     ];
-  });
+  }),
+];
 
 const NAMES = {
   en: {
@@ -149,7 +163,7 @@ function files(language: Language): Record<string, Uint8Array | string> {
     sheet.number(`B${index + 2}`, fact.crates);
   }
   return {
-    [names.ledger]: `# ${names.ledger}\n\n${facts.map((fact) => sentence(language, fact)).join("\n\n")}\n`,
+    [names.ledger]: `# ${names.ledger}\n\n${facts.map((fact) => ledgerLine(language, fact)).join("\n\n")}\n`,
     [names.report]: wordFile({
       body: facts
         .map((fact, index) => paragraph(sentence(language, fact, index < WRONG.report)))
@@ -158,7 +172,7 @@ function files(language: Language): Record<string, Uint8Array | string> {
     [names.workbook]: book.xlsx(),
     [names.deck]: plainDeck(
       Array.from({ length: 12 }, (_, slide) => ({
-        title: language === "en" ? `Part ${slide + 1}` : `第${slide + 1}部分`,
+        title: partTitle(language, slide + 1),
         lines: facts
           .slice(slide * 5, slide * 5 + 5)
           .map((fact, line) => sentence(language, fact, slide * 5 + line < WRONG.deck)),
@@ -755,7 +769,7 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
     };
 
     const landed = askedLines(stage).slice(askedBefore);
-    await configure(stage, { batchDelayMs: 1_500 });
+    await configure(stage, { batchDelayMs: 12_000 });
     for (const which of ["report", "workbook", "deck"] as const) {
       await evaluateCore(window, "checkItem", {
         item: { kind: "file", documentId: stage.documents[which].id },
@@ -859,6 +873,8 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
           }
         },
       });
+      const now = performance.now.bind(performance);
+      performance.now = () => now() + 3_600_000;
     });
     for (const pid of asleep) process.kill(pid, "SIGSTOP");
     await pause(20_000);
@@ -867,6 +883,7 @@ test("B2: Stop on one, the plan's limit, quitting and sleep with everything runn
     await pause(3_000);
     const awake = await checkStates(reopened);
     await configure(stage, {});
+    await rm(hold);
     await expect
       .poll(async () => Object.values(await checkStates(reopened)).map((each) => each?.kind), {
         timeout: 4 * 60_000,
