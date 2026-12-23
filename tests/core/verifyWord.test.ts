@@ -174,6 +174,7 @@ describe("Word export of a checked Word file with results as comments", () => {
       needsRecheck: 0,
       commented: true,
       comments: 3,
+      tells: { names: ["Tides"] },
     });
     expect(part("word/comments.xml")).toContain(DANA.comment);
     expect(comments.find((each) => each.author === "Dana Kim")).toEqual({

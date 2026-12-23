@@ -176,9 +176,9 @@ function addedAmong(
   const lost = before.filter((line) => !followed.has(line)).map((line) => readOf(line));
   return after.filter((line) => {
     if (line.state !== "look") return false;
+    if (!line.cell && said.has(line.text)) return false;
     const was = from.get(line);
     if (was) return was.state !== "look" && was.text !== line.text;
-    if (!line.cell && said.has(line.text)) return false;
     const read = readOf(line);
     // It may be one of the lines nothing is known to follow: moved, or corrected and still wrong.
     return !lost.some(

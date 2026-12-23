@@ -140,6 +140,8 @@ describe("a file's lines that needed a look, in its next checked version (#5002)
     expect(added(before, [TITLE, failed, look("The north quay holds 90 boats."), OFFICE])).toBe(1);
     // It only moved, or may be the wrong line written elsewhere.
     expect(added(before, [TITLE, NORTH, OFFICE, look("The market is worth £4bn.")])).toBe(0);
+    const moved = look("The south quay holds 90 boats.");
+    expect(added([NORTH, TITLE, OFFICE, moved], [moved, TITLE, OFFICE])).toBe(0);
     expect(added(before, [TITLE, NORTH, OFFICE, look("In 2025 the market is worth £3bn.")])).toBe(
       0,
     );
