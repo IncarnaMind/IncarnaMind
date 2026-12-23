@@ -16,6 +16,8 @@ export interface HomeNote {
 export interface HomeFile {
   documentId: string;
   name: string;
+  /** Its results are of cells, not sentences. */
+  workbook?: true;
   /** When it came or was last checked, ISO 8601 UTC. */
   at: string;
   state: CheckItemState;
@@ -75,7 +77,9 @@ export function chooseHomeNextStep({
   if (note.state.kind === "not-checked") {
     const count = note.health.toCheck.length;
     if (count === 0) return null;
-    return { kind: "check", note, count, ...(allOutdated(note.state) && { again: true as const }) };
+    return allOutdated(note.state)
+      ? { kind: "check", note, count: note.state.notChecked, again: true }
+      : { kind: "check", note, count };
   }
   // A sentence a change left to check keeps the note from being ready to send, and the count is
   // that one: a sentence a check cannot settle is the badge's caveat, not work Check can do (#2313).

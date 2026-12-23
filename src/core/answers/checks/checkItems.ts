@@ -132,6 +132,22 @@ export function createCheckItems(options: CheckItemsOptions) {
     return checkWhole(targetId, input, pairingId, stop);
   }
 
+  const runningInApp = (): string[] => [
+    ...appRuns.keys(),
+    ...options.runningBuiltIn().map((run) => run.mindId),
+    ...(options.inConversation()?.runningWhole() ?? []).map((run) => run.mindId),
+  ];
+
+  /** Whether a run of the target goes on, not one being stopped, or an earlier press is still starting one. */
+  const goesOn = (targetId: string, requestId: string): boolean => {
+    if (options.ownAi.checkInProgress(targetId) || runningInApp().includes(targetId)) return true;
+    const pressed = [...presses.values()];
+    const own = presses.get(requestId);
+    return pressed
+      .slice(0, own ? pressed.indexOf(own) : 0)
+      .some((earlier) => earlier.key === own?.key && !earlier.stop.signal.aborted);
+  };
+
   /** A file's check, in its own document or a Note made for it before: one press, every claim. */
   async function checkWhole(
     targetId: string,
@@ -139,7 +155,8 @@ export function createCheckItems(options: CheckItemsOptions) {
     pairingId: string | undefined,
     stop: AbortSignal,
   ): Promise<CheckItemStart> {
-    options.askAgainForAdded(targetId, input.added);
+    // A press beside a run that goes on starts nothing, so it leaves what that run was asked for.
+    if (!goesOn(targetId, input.requestId)) options.askAgainForAdded(targetId, input.added);
     if (pairingId === undefined && !(await options.noModelSetUp())) {
       if (stop.aborted) return { kind: "app", targetId, result: { kind: "cancelled" } };
       if (appRuns.has(targetId)) {
@@ -299,11 +316,11 @@ export function createCheckItems(options: CheckItemsOptions) {
     checkStates(given: unknown): CheckItemState[] {
       if (!Array.isArray(given)) throw new InvalidInputError({ key: "error.check.item" });
       const running = new Map<string, RunProgress | undefined>([
-        ...[...appRuns.keys()].map((targetId) => [targetId, undefined] as const),
-        ...options.runningBuiltIn().map(({ mindId }) => [mindId, undefined] as const),
-        ...[...options.ownAi.running(), ...(options.inConversation()?.runningWhole() ?? [])].map(
-          ({ mindId, progress }) => [mindId, progress] as const,
-        ),
+        ...runningInApp().map((targetId) => [targetId, undefined] as const),
+        ...[
+          ...options.ownAi.runningChecks(),
+          ...(options.inConversation()?.runningWhole() ?? []),
+        ].map(({ mindId, progress }) => [mindId, progress] as const),
       ]);
       return given.map((each) => stateOf(parseItem(each), running));
     },

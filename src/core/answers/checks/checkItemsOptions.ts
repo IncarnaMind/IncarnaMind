@@ -56,7 +56,9 @@ export interface CheckItemsOptions {
     checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
     stop(targetId: string): void;
     stopReply(turnId: string): void;
-    running(): readonly { mindId: string; progress?: RunProgress }[];
+    runningChecks(): readonly { mindId: string; progress?: RunProgress }[];
+    /** The check of the whole target that goes on or is starting; none for one being stopped. */
+    checkInProgress(targetId: string): object | undefined;
   };
   /** Where no program of the User's runs a background Check: the Note's conversation (#4343). */
   inConversation(): ConversationChecks | undefined;

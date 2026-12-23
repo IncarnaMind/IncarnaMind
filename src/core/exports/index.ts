@@ -1277,6 +1277,7 @@ function checkedLines(
       documentId: attributes.documentId ?? null,
       contentHash: attributes.contentHash ?? null,
       quote: attributes.quote ?? null,
+      location: attributes.location ?? null,
     };
     return citationMarksNow(marks, attributes.id, read, cited, versions, null).map((now) =>
       checkedByLine(now, (at) => formatDate(at, language), t),

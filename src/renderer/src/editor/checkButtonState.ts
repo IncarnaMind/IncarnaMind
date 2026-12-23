@@ -4,7 +4,7 @@ import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { unreadPlacesParts } from "../../../shared/unreadWords";
 import type { CheckProblem } from "../checks";
 import { noModelSetUp } from "../noModelSetUp";
-import { notCheckedWords } from "../notCheckedWords";
+import { notCheckedWords, outdatedWaiting } from "../notCheckedWords";
 import {
   type NoteState,
   type NoteStateMark,
@@ -228,7 +228,7 @@ export function checkButtonOf(
   // A check that ended with sentences left unreported says what it found (#4956).
   const foundSome = input.ranToEnd === true && state.kind === "needs-look";
   const outdated = state.outdated ?? { all: 0, look: 0 };
-  if (state.notChecked > outdated.all - outdated.look && !input.wholeCheck && !foundSome) {
+  if (state.notChecked > outdatedWaiting(state) && !input.wholeCheck && !foundSome) {
     return {
       ...base,
       kind: "check",

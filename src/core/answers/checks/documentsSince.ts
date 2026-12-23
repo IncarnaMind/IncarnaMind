@@ -3,7 +3,6 @@ import { versionsWithLibrary } from "../../../shared/libraryFacts";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { addedCouldChange, newerCouldChange } from "../../../shared/outOfDate";
 import { readsOtherwise, stillRecording } from "../../../shared/readAlike";
-import { oneFolderOf } from "../../../shared/searchScope";
 import type { ClaimCheckAttributes } from "../../api";
 import type { JoinedDocument } from "../../documents/joinedAfter";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
@@ -26,7 +25,7 @@ export interface DocumentsSinceOptions {
     joinedAfter(
       documentIds: readonly string[] | null,
       since: string,
-      folderId: string | null,
+      folderIds: readonly string[],
     ): JoinedDocument[];
     /** Those of `others` that share a text with a Document, as a new draft of a file does (#5011). */
     sharing(documentId: string, others: readonly string[]): string[];
@@ -79,14 +78,12 @@ export const createDocumentsSince =
       const cached = joined.get(widened);
       if (cached !== undefined) return cached;
       const { check } = options.scopeOf(mindId, widened);
+      const { chosen, folderId } = check.marked;
+      const searched = chosen ? chosen.folderIds : folderId === null ? [] : [folderId];
       const known = options.documents.joinedAfter(
         check.scope.documentIds,
         since,
-        widened
-          ? null
-          : check.marked.chosen
-            ? oneFolderOf(check.marked.chosen)
-            : check.marked.folderId,
+        widened ? [] : searched,
       );
       joined.set(widened, known);
       return known;
