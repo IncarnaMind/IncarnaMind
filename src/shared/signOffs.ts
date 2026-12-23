@@ -516,7 +516,7 @@ export function citationMarksNow(
   records: readonly SignOffRecord[],
   id: string,
   sentences: readonly string[],
-  cited: { documentId: string | null; contentHash: string | null; quote: string | null },
+  cited: Parameters<typeof citationSignOffBasis>[1] & Quoted,
   versions: ReadonlyMap<string, string> | null,
   personId: string | null,
 ): SignOffNow[] {

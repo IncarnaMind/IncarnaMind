@@ -989,6 +989,7 @@ export function readRecord(sources: RecordSources): {
       documentId: attributes.documentId ?? null,
       contentHash: attributes.contentHash ?? null,
       quote: attributes.quote ?? null,
+      location: attributes.location ?? null,
     };
     return signOffNow(
       signOffShown(

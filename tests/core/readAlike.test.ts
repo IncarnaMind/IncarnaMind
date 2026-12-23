@@ -22,6 +22,7 @@ import { changingSources, wordOf } from "../helpers/changingSources";
 import { citationOf, mindCitations } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import { unzip } from "../helpers/docx";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
@@ -141,6 +142,19 @@ const ALIKE: Record<string, [string | Buffer, string | Buffer]> = {
   ],
   "who saved it.docx": [
     docxOf([{ text: LINE }], { coreXml: savedBy("Ada", "2026-12-03T09:00:00Z") }),
+    docxOf([{ text: LINE }], { coreXml: savedBy("Lin", "2026-12-10T09:00:00Z") }),
+  ],
+  "who saved it, filled in.docx": [
+    docxOf([{ text: LINE }], {
+      coreXml: savedBy("Ada", "2026-12-03T09:00:00Z").replace(
+        "<cp:lastModifiedBy>Ada</cp:lastModifiedBy>",
+        "<cp:lastModifiedBy/>",
+      ),
+    }),
+    docxOf([{ text: LINE }], { coreXml: savedBy("Lin", "2026-12-10T09:00:00Z") }),
+  ],
+  "who saved it, left out before.docx": [
+    docxOf([{ text: LINE }], { coreXml: corePropertiesXml({ creator: "Ada" }) }),
     docxOf([{ text: LINE }], { coreXml: savedBy("Lin", "2026-12-10T09:00:00Z") }),
   ],
   "a sheet's footer and a cell's look.xlsx": [
@@ -344,6 +358,51 @@ describe.each(LANGUAGES)(
       await save("Prices.docx", wordOf([lamp.replace("120", "118")], dates[2]));
       expect((await shown("Report.docx")).row).toMatchObject({ look: 1, outdated: 1 });
       expect(await press(await file("Report.docx"))).toEqual([lamp]);
+    });
+
+    test("a person's check of a Citation of its author changes with the file, in the record and in Word", async () => {
+      const { core, folderId, save, document } = await changingSources({
+        "Prices.docx": wordOf([lamp], dates[0]),
+      });
+      const prices = await document("Prices.docx");
+      const mind = await core.createMind({ title: "Offer", folderId });
+      const client = await connectToMind(core, mind.id);
+      const id = randomUUID();
+      const citation = await citationOf(core, prices, lamp);
+      const location = { kind: "properties", property: "author", value: "Ada" };
+      citation.attrs = { ...citation.attrs, id, location: JSON.stringify(location) };
+      const sentence = note(lamp);
+      writeMind(client, [{ ...sentence, content: [...(sentence.content ?? []), citation] }]);
+      await client.settled();
+      const [cited] = mindCitations(client);
+      if (!cited) throw new Error("Not cited.");
+      addSignOff(client.doc, {
+        id: randomUUID(),
+        target: { kind: "citation", id },
+        at: "2026-12-21T09:00:00.000Z",
+        contentHash: citationSignOffBasis(`${lamp}\uFFFC`, cited),
+        deletedAt: null,
+        name: "Ada",
+        personId: "p1",
+        versions: { [prices.id]: prices.contentHash },
+      });
+      await client.settled();
+      const changed = async () => {
+        const record = await core.saveCheckRecord(mind.id);
+        if (record.status !== "saved") throw new Error(JSON.stringify(record));
+        const csv = join(record.file.folder ?? "", record.file.name.replace(/\.pdf$/, ".csv"));
+        const word = await core.saveMindExport(mind.id, { format: "docx" });
+        if (word.status !== "saved") throw new Error(JSON.stringify(word));
+        const parts = unzip(readFileSync(join(word.file.folder ?? "", word.file.name)));
+        const footnotes = parts.get("word/footnotes.xml")?.toString("utf8") ?? "";
+        return [
+          readFileSync(csv, "utf8").includes("changed since"),
+          footnotes.includes("Checked by Ada before it changed"),
+        ];
+      };
+      expect(await changed()).toEqual([false, false]);
+      await save("Prices.docx", wordOf([lamp], dates[1]));
+      expect(await changed()).toEqual([true, true]);
     });
 
     test("a Citation of it in a Note, and a person's check of it, need no look", async () => {

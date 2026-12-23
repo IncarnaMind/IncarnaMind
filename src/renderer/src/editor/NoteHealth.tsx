@@ -33,7 +33,7 @@ import { AskedCheckLine } from "./AskedCheckLine";
 import { CheckCardHead, checkedByOf } from "./CheckCardHead";
 import { CheckNotReady } from "./CheckNotReady";
 import { Counted } from "./Counted";
-import { type CardStage, readLess, rowShownAt } from "./checkCardStage";
+import { askedAgain, type CardStage, readLess, rowShownAt } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
 import { coverageOf, sameCoverage, shownClaims } from "./claimChecks";
 import { OUTDATED_WORDS, ROW_WORDS, RowMark } from "./HealthCardBody";
@@ -339,7 +339,11 @@ export function HealthCard({
         <AskedCheckLine
           mindId={mindId}
           waiting={
-            stage?.kind === "partly-checked" ? "rest" : state?.notChecked === 0 ? "none" : null
+            stage?.kind === "partly-checked"
+              ? "rest"
+              : state?.notChecked === 0 && askedAgain(state) === 0
+                ? "none"
+                : null
           }
         />
       )}
