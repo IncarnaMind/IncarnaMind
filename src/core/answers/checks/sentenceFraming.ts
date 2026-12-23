@@ -115,6 +115,12 @@ export const frameKeyOf = (frame: SentenceFrame | undefined): string =>
       ])
     : "";
 
+/** What any of these lines are given beside their words, which a check's rules then speak of. */
+export const besideHolds = (lines: readonly LineContext[]): { sums?: true; clauses?: true } => ({
+  ...(lines.some(({ sums }) => sums?.gaps) && { sums: true }),
+  ...(lines.some(({ clauses }) => clauses) && { clauses: true }),
+});
+
 export const contextKeyOf = (ctx: LineContext): string => {
   const structural = ctx.frame
     ? JSON.stringify([
@@ -131,7 +137,8 @@ export const contextKeyOf = (ctx: LineContext): string => {
     ctx.cell !== undefined ||
     ctx.row !== undefined ||
     ctx.column !== undefined ||
-    ctx.sums?.gaps !== undefined;
+    ctx.sums?.gaps !== undefined ||
+    ctx.clauses !== undefined;
   if (!hasStructural && opening === "") return "";
   const structuralKey = hasStructural
     ? JSON.stringify([
@@ -140,6 +147,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.row ?? "",
         ctx.column ?? "",
         ...(ctx.sums?.gaps ?? []),
+        ...(ctx.clauses ?? []),
       ])
     : "";
   return JSON.stringify([structuralKey, opening]);

@@ -986,6 +986,7 @@ export function createVerify(options: VerifyOptions) {
         comments: word !== null,
         unread,
         overPages: overPagesOf(elements, found),
+        ...(word && { headingNumbers: word.headingNumbers }),
         ...(slides && {
           slides: Object.fromEntries(
             slides.map((slide) => [String(slide.number), slideText(slide)]),

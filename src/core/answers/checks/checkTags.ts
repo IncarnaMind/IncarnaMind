@@ -7,6 +7,7 @@ export const CHECK_TAGS: readonly PromptTag[] = [
   "slide",
   "sheet",
   "text-ends",
+  "clauses",
   "passage",
   "quote",
   "figures",

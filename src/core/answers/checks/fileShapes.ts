@@ -10,6 +10,7 @@ import { type PagePart, pdfTablePages } from "../../documents/extract";
 import { readWordDocument, type WordStructure } from "../../documents/formats/docxImport";
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
+import { wordHeadingNumbers } from "../../documents/formats/wordHeadingNumbers";
 import { wordPictures } from "../../documents/formats/wordPictures";
 import { type DrawnPage, pdfDrawnPages } from "../../documents/largePictures";
 
@@ -18,6 +19,8 @@ export interface WordCheckSource {
   structure: WordStructure;
   /** Its large pictures, each by the words nearest it (#4992). */
   pictures: string[];
+  /** The number Word draws before each heading, by Block id. */
+  headingNumbers: Record<string, string>;
   part: string;
   size: number;
 }
@@ -86,6 +89,7 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
             return {
               structure: read.structure,
               pictures: wordPictures(read),
+              headingNumbers: await wordHeadingNumbers(pkg, read),
               part: pkg.part,
               size: bytes.byteLength,
             };

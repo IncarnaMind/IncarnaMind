@@ -36,6 +36,7 @@ export const PROMPT_TAGS = [
   "sentence",
   "taken-out",
   "text-ends",
+  "clauses",
   "tool-record",
   "whole-sentence",
 ] as const;
