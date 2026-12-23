@@ -517,9 +517,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       return now?.pending !== undefined ? now.pending > 0 : released;
     };
 
+    /** Before the first draw the share counts no sentence yet. */
+    const moreToDraw = () => {
+      const now = progressOf();
+      return !now || now.total === 0 || now.pending !== 0;
+    };
     const place = wholeNote
       ? places.join({
-          helps: () => begun && !stopped() && !halted() && progressOf()?.pending !== 0,
+          helps: () => begun && !stopped() && !halted() && moreToDraw(),
           start: runOne,
         })
       : undefined;
