@@ -97,6 +97,8 @@ export interface WallGate {
   keptInside(id: string): string | null;
   checkId(id: string, contentHash?: string): WallCheckOutcome;
   checkCitation(citation: Partial<CitationAttributes>): WallCheckOutcome & { hasIdentity: boolean };
+  /** Whether a Document a check read is out of the reader's sight; not a source, so not in `walled`. */
+  hidesRead(id: string): boolean;
   /** The walled Documents asked about so far, by id, each with the Folder that keeps it. */
   readonly walled: ReadonlyMap<string, string>;
 }
@@ -143,13 +145,13 @@ export function createWallGate(sources: WallGateSources): WallGate {
   const seesAllDocuments = !anyDocWalled && !anyDocOutsideReach && sources.hasWall !== true;
 
   const walled = new Map<string, string>();
-  const folderOf = (id: string, liveId = id): string | null => {
+  const folderOf = (id: string, liveId = id, source = true): string | null => {
     const folder = keptInside(liveId) ?? (liveId === id ? null : keptInside(id));
-    if (folder !== null) walled.set(liveId, folder);
+    if (folder !== null && source) walled.set(liveId, folder);
     return folder;
   };
 
-  const checkId = (id: string, contentHash?: string): WallCheckOutcome => {
+  const outcomeOf = (id: string, contentHash?: string, source = true): WallCheckOutcome => {
     if (id === "" || isLibraryDocumentId(id)) {
       return { walledFolder: null, outsideReach: false, goneUnderWall: false };
     }
@@ -158,14 +160,18 @@ export function createWallGate(sources: WallGateSources): WallGate {
       sources.documents,
     );
     if (live) {
-      const folder = folderOf(id, live.id);
+      const folder = folderOf(id, live.id, source);
       const outsideReach = sources.reach != null && !sources.reach.has(live.id);
       return { walledFolder: folder, outsideReach, goneUnderWall: false };
     }
-    const folder = folderOf(id);
+    const folder = folderOf(id, id, source);
     const outsideReach = sources.reach != null && !sources.reach.has(id);
     return { walledFolder: folder, outsideReach, goneUnderWall: hasWall };
   };
+
+  const checkId = (id: string, contentHash?: string): WallCheckOutcome =>
+    outcomeOf(id, contentHash);
+  const hidesRead = (id: string): boolean => isWallBlocked(outcomeOf(id, undefined, false));
 
   const checkCitation = (
     citation: Partial<CitationAttributes>,
@@ -200,6 +206,7 @@ export function createWallGate(sources: WallGateSources): WallGate {
     keptInside,
     checkId,
     checkCitation,
+    hidesRead,
     walled,
   };
 }
@@ -343,7 +350,7 @@ export function gateCitation(citation: Partial<CitationAttributes>, gate: WallGa
   if (verdict === null) return { own, ownBlocked: false, verdict: null };
   const batchDocs = citation.verdictDocuments;
   if (batchDocs && batchDocs.length > 0) {
-    const blocked = batchDocs.some((id) => isWallBlocked(gate.checkId(id)));
+    const blocked = batchDocs.some((id) => gate.hidesRead(id));
     return { own, ownBlocked: false, verdict: blocked ? null : verdict };
   }
   return { own, ownBlocked: false, verdict: gate.seesAllDocuments ? verdict : null };
