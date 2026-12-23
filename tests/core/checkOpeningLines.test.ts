@@ -111,6 +111,50 @@ describe("the Passages a Check gives a sentence under a Note's opening lines", (
     expect(given.map(({ text }) => text).join("\n")).toContain("list of managers by Wednesday");
   }, 60_000);
 
+  const said = {
+    en: {
+      typed: [
+        "Twelve depots start first, not thirty.",
+        "Training was too short last time!",
+        "Ask Jonas about lost tablets.",
+      ],
+      topics:
+        "Twelve depots start first, not thirty, the training was too short last time, and Jonas knows about the lost tablets.",
+      answer: "I will send the list of managers by Wednesday.",
+      sentence: "The list of managers comes by Wednesday.",
+    },
+    "zh-CN": {
+      typed: ["先从十二个站点开始,不是三十个。", "上次培训时间太短!", "平板电脑丢失的事问乔纳斯。"],
+      topics: "先从十二个站点开始,不是三十个,上次培训时间太短,平板电脑丢失的事乔纳斯知道。",
+      answer: "站长名单我周三之前发出来。",
+      sentence: "站长名单周三之前发出。",
+    },
+  } as const;
+  // English in both: a Passage all in Chinese is too short to be cut.
+  const between = Array.from(
+    { length: 22 },
+    (_, at) => `We went through item ${at + 10} on the sheet and then moved on.`,
+  );
+
+  it.each([
+    ["en", "after"],
+    ["en", "before"],
+    ["zh-CN", "after"],
+    ["zh-CN", "before"],
+  ] as const)(
+    "shows the part of a long Passage the sentence is about, not the part the typed lines are about (%s, %s them)",
+    async (language, place) => {
+      const { typed, topics, answer, sentence } = said[language];
+      const parts = [topics, ...between, answer];
+      if (place === "before") parts.reverse();
+      const given = await givenFor({ "Call.md": parts.join(" ") }, [...typed], sentence);
+      expect(given).toHaveLength(1);
+      expect(given[0]?.text).toContain(answer);
+      expect(given[0]?.text).not.toContain(topics);
+    },
+    60_000,
+  );
+
   it("holds the Document an opening line names, where the sentence fits several alike", async () => {
     const contract = (client: string, days: number) =>
       `# ${client}\n\n${client} pays invoices within ${days} days.\n\n${talk(`The ${client} contract covers the depots`)}`;
@@ -126,4 +170,29 @@ describe("the Passages a Check gives a sentence under a Note's opening lines", (
     );
     expect(given.map(({ document }) => document)).toContain("Dunmere");
   }, 60_000);
+
+  it.each([
+    [
+      "en",
+      "The manager at Aldermoor wants the training outside the loading hours.",
+      "The manager at Kingsmarsh wants the training outside the loading hours.",
+      "Kingsmarsh visit",
+      "They want the training outside the loading hours.",
+    ],
+    [
+      "zh-CN",
+      "奥德穆尔站的站长希望培训不要放在装货时间。",
+      "金斯马什站的站长希望培训不要放在装货时间。",
+      "金斯马什站走访",
+      "他们希望培训不要放在装货时间。",
+    ],
+  ] as const)(
+    "shows the one of two like lines a typed line names, where the sentence only says they (%s)",
+    async (_language, other, named, typed, sentence) => {
+      const call = [other, ...between, named].join(" ");
+      const given = await givenFor({ "Call.md": call }, [typed], sentence);
+      expect(given.map(({ text }) => text).join("\n")).toContain(named);
+    },
+    60_000,
+  );
 });

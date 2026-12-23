@@ -169,6 +169,8 @@ export function setupOutputFiles(ctx: Stage13) {
       let keepMarks = () => {};
       const exported = await createExports({
         ...dependencies,
+        // An agent reads this file, and is never given the User's name.
+        userName: () => null,
         wordCitationTracker: (id, reserved) => {
           const tracker = dependencies.wordCitationTracker?.(id, reserved);
           if (!tracker) return null;

@@ -65,6 +65,8 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
   windowFor(
     passage: P,
     terms: readonly string[],
+    /** Words that decide between parts of the Passage that hold as many of `terms`. */
+    around?: readonly string[],
   ): {
     readonly start: number;
     readonly end: number;
@@ -88,12 +90,13 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
 function memoizedWindowOf<P extends WorkbookPassageCandidate>(
   windowFor: ResolveWorkbookPassagesDeps<P>["windowFor"],
   terms: readonly string[],
+  around?: readonly string[],
 ): (passage: P) => ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]> {
   const cache = new Map<P, ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]>>();
   return (passage) => {
     let hit = cache.get(passage);
     if (!hit) {
-      hit = windowFor(passage, terms);
+      hit = windowFor(passage, terms, around);
       cache.set(passage, hit);
     }
     return hit;
@@ -171,12 +174,13 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   for (let at = 0; at < sentences.length; at += 1) {
     const sentence = sentences[at];
     if (!sentence) continue;
-    const terms = keywordTerms(searchTextForSentence(sentence, deps.frameById));
-    const windowOf = memoizedWindowOf(deps.windowFor, terms);
+    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
+    const framed = keywordTerms(searchTextForSentence(sentence, deps.frameById));
+    const windowOf = memoizedWindowOf(deps.windowFor, keywordTerms(own), framed);
     const searched = selectSearchedCheckPassages(
       found[at] ?? [],
       state.inScope,
-      terms,
+      framed,
       windowOf,
     ).map((passage) => {
       const win = windowOf(passage);

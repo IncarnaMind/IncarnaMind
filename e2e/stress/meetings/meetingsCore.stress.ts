@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 import type { SystemCalendarEvent } from "../../../src/core/adapters";
-import { type CoreBridge, NOT_IN_A_FOLDER_ID } from "../../../src/core/api";
+import type { CoreBridge } from "../../../src/core/api";
 import { listParts, meetingFolder } from "../../../src/core/meetings/audioFiles";
 import { translate } from "../../../src/shared/i18n";
 import { openFromAllByKey } from "../../all";
@@ -757,12 +757,15 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
         animations: "disabled",
       });
       if (mode === "unshared-own-ai") {
-        await w2.evaluate(async (notInAFolder) => {
+        await w2.evaluate(async () => {
           const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          const [pairing] = await core.listAgentsToAsk(null);
-          if (!pairing) throw new Error("No AI is connected.");
-          await core.updateAgent(pairing.id, { folderIds: [notInAFolder] });
-        }, NOT_IN_A_FOLDER_ID);
+          const [meeting] = await core.listMeetings();
+          const folder = (await core.getLibrary()).groups.find(
+            ({ name }) => name === "Other folder",
+          );
+          if (!meeting || !folder) throw new Error("No meeting or no Folder.");
+          await core.moveToFolder({ mindIds: [meeting.mindId], folderId: folder.id });
+        });
         await expect(w2.getByTestId("meeting-write-notes")).toBeVisible();
         await expect(fillLine).toHaveCount(0);
       }
