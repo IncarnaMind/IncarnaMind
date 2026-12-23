@@ -2083,10 +2083,12 @@ export function createDocuments(options: DocumentsOptions) {
   function toProcess(id: string, priority = false, keepObserved = false): () => void {
     const row = find(id);
     if (!row) return () => {};
-    if (row.processing_version === 0) {
-      clearStaged(db, now, id, textCopies.forget, chunkedRecorder.recording(id));
-    }
-    const queuedAnew = writeQueued(db, now, id);
+    const queuedAnew = db.transaction(() => {
+      if (row.processing_version === 0) {
+        clearStaged(db, now, id, textCopies.forget, chunkedRecorder.recording(id));
+      }
+      return writeQueued(db, now, id);
+    });
     return () => {
       if (!keepObserved) observedVersions.forget(id);
       chunkedRecorder.cancel(id);

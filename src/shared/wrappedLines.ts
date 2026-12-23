@@ -33,7 +33,7 @@ const SET_IN = /^\s+(?![\w.-]+:)[\p{Ll}\p{Script=Han}]/u;
 
 /** Whether `next`, with the space it starts with, is one more line of the list item `item`. */
 export const goesOnInItem = (item: string, next: string): boolean =>
-  LIST_ITEM.test(item.trimStart()) && SET_IN.test(next);
+  SET_IN.test(next) && !NAMED_VALUE.test(next.trimStart()) && LIST_ITEM.test(item.trimStart());
 
 const COLUMNS_APART = /\S(?:\s{3,}|\s*[\t|｜]\s*)\S/u;
 /** Two spaces set columns apart too, but not after a stop. */

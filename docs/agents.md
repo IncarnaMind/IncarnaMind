@@ -41,6 +41,13 @@ You can also start from IncarnaMind. On the card of a sentence that needs a look
 
 **What it makes opens.** A Note your agent writes, the Note a file it hands over lives in, and a Canvas it publishes open in a tab in IncarnaMind: behind the one you are in while you are working in IncarnaMind, and in front when you are in another app, so it is what you see when you come back. When you asked that agent from IncarnaMind and it read your request in that connection, it opens in front and IncarnaMind comes to the front with it; an agent you work with on its own never takes the front by itself. To get back to it later, ask your agent to open it again: it shows the Note, file or Canvas in IncarnaMind, in front, as it shows a Citation.
 
+<a id="checking-files"></a>
+## Which programs check files
+
+Every program you can ask in a Note checks that Note. Claude Code, ChatGPT (with Codex), OpenCode and Qwen Code also check a file where it is.
+
+With only another program, such as Antigravity, Gemini CLI, Kimi Code or Goose, press **Check** on a Word file, then **Check it as a note**. The check runs in a note made from the file, in the same Folder, and the file stays as it is. A PDF, a deck or a workbook needs one of the four. If an AI model set up in an earlier version of IncarnaMind runs your checks, it checks files too.
+
 ## Your agent, step by step
 
 Menu names can differ a little between versions of each app.
