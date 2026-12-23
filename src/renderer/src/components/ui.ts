@@ -116,7 +116,7 @@ export const dialogActionsClass = "flex flex-wrap items-center justify-end gap-2
 
 /** Choices as rows split by rules, in one bordered box (not cards). */
 export const choiceListClass =
-  "flex flex-col overflow-hidden rounded-[10px] border border-rule [&>*+*]:border-t [&>*+*]:border-rule";
+  "flex flex-col overflow-hidden rounded-[10px] border border-rule [&>:where(:not(:first-child))]:border-t [&>:where(:not(:first-child))]:border-rule";
 
 /** One choice: its radio in a 16px column, then its words. Chosen, it's washed. */
 export const choiceRowClass =

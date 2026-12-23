@@ -1,7 +1,4 @@
-/**
- * A file's Check (#4170), at the right of its tab's toolbar (./ItemCheckButton). A deck's and a
- * workbook's card lists what needs a look; the other kinds show it beside their text.
- */
+/** A file's Check (#4170), at the right of its tab's toolbar (./ItemCheckButton). */
 import type { Document } from "../../../core/api";
 import { displayName } from "../../../shared/documentNames";
 import { CheckButton } from "../editor/CheckButton";
@@ -9,16 +6,14 @@ import { useFileCheck } from "../fileCheck";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { useDocumentFolder } from "./checkEditor";
+import { checksFile } from "./checksFile";
 import type { ListKind } from "./FileCheckList";
 import { FileCheckMenu } from "./FileCheckMenu";
 import { ItemCheckButton } from "./ItemCheckButton";
 
-/** The kinds of file a check reads: not a picture, nor a meeting's transcript. */
-export const checksFile = (document: Document): boolean =>
-  document.kind !== "image" && document.kind !== "transcript";
-
-const listKindOf = (document: Document): ListKind | null => {
-  if (document.kind === "pdf" || document.kind === "docx" || document.kind === "web") return null;
+const listKindOf = (document: Document): ListKind => {
+  if (document.kind === "pdf" || document.kind === "web") return document.kind;
+  if (document.kind === "docx") return "word";
   if (document.kind === "pptx") return "deck";
   if (document.kind === "xlsx") return "workbook";
   return "file";
@@ -92,12 +87,14 @@ function CheckableFileButton({
             : undefined
         }
         goTo={(page, quote) =>
-          void useAppStore
-            .getState()
-            .openDocument(
-              { documentId: document.id, ...(page !== null && { pageFrom: page }), quote },
-              { as: "here" },
-            )
+          void useAppStore.getState().openDocument(
+            {
+              documentId: document.id,
+              ...(page !== null && { pageFrom: page }),
+              ...(quote !== null && { quote }),
+            },
+            { as: "here" },
+          )
         }
       />
     </span>

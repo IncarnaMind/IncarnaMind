@@ -450,6 +450,20 @@ describe("Tabs and groups", () => {
     expect(focusedIndex(layout)).toBe(0);
   });
 
+  // protects=#4956: a new User with only Home or All open gets the whole window for the file they open; fails_when=opening it splits the window beside an empty Home
+  test.each(["home", "library"] as const)("a Document from a list opens over %s", async (kind) => {
+    const { change, shown, report } = await setUp();
+    const list = await change({ type: "open", item: { kind } });
+    const layout = await change({
+      type: "open",
+      item: report,
+      where: { in: "beside" },
+      preview: true,
+    });
+    expect(layout.groups).toHaveLength(1);
+    expect(shown(layout)).toEqual([`${shown(list)[0]?.replace("*", "")} *~Report`]);
+  });
+
   test("tabs move between groups and split off new ones, three at most; a group whose last tab goes goes too", async () => {
     const { mind, change, shown } = await setUp();
     const alpha = await mind("Alpha");
@@ -893,6 +907,30 @@ describe("Tabs and groups", () => {
 
     const again = startCore(dataDir);
     expect(describeLayout(await again.getLayout(WINDOW), names)).toEqual(["*Report", "*^Beta"]);
+  });
+
+  test("a file's tab keeps the place of its check last gone to over a restart, until it shows another file (#5040)", async () => {
+    const { core, dataDir, change, report, paper } = await setUp();
+    const opened = await change({ type: "open", item: report, preview: true });
+    const { tab } = tabOf(opened, report);
+    const looked = { checkId: "check-15", rank: 1, at: 211 };
+    await change({ type: "looked", tabId: tab.id, looked });
+    core.close();
+
+    const restarted = startCore(dataDir);
+    expect(tabOf(await restarted.getLayout(WINDOW), report).tab.looked).toEqual(looked);
+    const wrong = { ...looked, at: -1 };
+    await expect(
+      restarted.changeLayout(WINDOW, { type: "looked", tabId: tab.id, looked: wrong }),
+    ).rejects.toThrow(InvalidInputError);
+    const other = await restarted.changeLayout(WINDOW, {
+      type: "open",
+      item: paper,
+      preview: true,
+    });
+    expect(tabOf(other, paper).tab).toMatchObject({ id: tab.id });
+    expect(tabOf(other, paper).tab.looked).toBeUndefined();
+    restarted.close();
   });
 
   test("a Canvas's tab survives a restart, and a deleted Canvas leaves none behind (#3406)", async () => {

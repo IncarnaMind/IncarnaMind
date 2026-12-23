@@ -4,6 +4,7 @@
  * opens as its tab.
  */
 import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import type * as Y from "yjs";
 import { displayName } from "../../../shared/documentNames";
 import { verificationOf } from "../../../shared/verification";
@@ -33,7 +34,8 @@ export function exportCheckCommentsOf(options: unknown): boolean | undefined {
 export interface FileCheckTargetsOptions {
   fileChecks: Pick<FileChecks, "ofTarget" | "content">;
   document(documentId: string): Document | null;
-  filePath?(documentId: string): Promise<string>;
+  /** Throws, in words, for a file that isn't there or can't be read now. */
+  filePath(documentId: string): Promise<string>;
   noteWordPackage?(mindId: string): Promise<Uint8Array>;
   folderOf(documentId: string): string | null;
   peekNote<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
@@ -129,15 +131,11 @@ export function createFileCheckTargets(options: FileCheckTargetsOptions) {
             if (options.noteWordPackage) return options.noteWordPackage(mindId);
             throw new TranslatableError({ key: "error.export.wordPackageMissing" });
           }
-          if (options.filePath) {
-            try {
-              const bytes = await readFile(await options.filePath(check.itemId));
-              if (hashBytes(bytes) === check.version) return bytes;
-            } catch {
-              // Missing or unreadable file: reported as a missing Word package below.
-            }
-          }
-          throw new TranslatableError({ key: "error.export.wordPackageMissing" });
+          const path = await options.filePath(check.itemId);
+          const bytes = await readFile(path);
+          if (hashBytes(bytes) === check.version) return bytes;
+          const values = { name: basename(path) };
+          throw new TranslatableError({ key: "error.export.fileChanged", values });
         },
       };
     },

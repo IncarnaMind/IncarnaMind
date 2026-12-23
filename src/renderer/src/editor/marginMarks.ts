@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import { FOOTNOTE_NODE } from "../../../core/api";
 import { resolveDocPos } from "./docPos";
 
 /**
@@ -126,6 +127,19 @@ export function placeMarginMarks(marks: readonly MarkLine[], room: MarginRoom): 
   return spots;
 }
 
+/** Marks in the text that end at one place, as a footnote's do at its number, side by side in the order given. */
+export function placeInlineMarks(
+  marks: readonly { top: number; left: number; width: number; silent: boolean }[],
+): MarkSpot[] {
+  const taken = new Map<string, number>();
+  return marks.map(({ top, left, width, silent }) => {
+    const place = `${top}:${left}`;
+    const before = taken.get(place) ?? 0;
+    if (!silent) taken.set(place, before + width + MARK_GAP);
+    return { top, left: left + before };
+  });
+}
+
 /** Finds a rendered margin mark button by its `data-mark-key` without CSS escaping. */
 export function markButtonFor(layer: HTMLElement | null, key: string): HTMLButtonElement | null {
   if (!layer) return null;
@@ -137,22 +151,29 @@ export function markButtonFor(layer: HTMLElement | null, key: string): HTMLButto
 
 /**
  * Places file-check margin marks left of their block, staggering horizontally by `room` whenever
- * another placed mark overlaps vertically (`|a.top - b.top| < MARK_HEIGHT`) and horizontally.
+ * another placed mark overlaps vertically (`|a.top - b.top| < MARK_HEIGHT`) and horizontally. A
+ * mark with no room before `leftEdge`, where the view ends, goes over the block's own margin.
  */
 export function layoutFileMarks<T>(
   entries: readonly { item: T; top: number; blockLeft: number }[],
   room: number,
+  leftEdge: number,
 ): { item: T; top: number; left: number }[] {
   const placed: { item: T; top: number; left: number }[] = [];
   for (const entry of entries) {
     let left = Math.round(entry.blockLeft - room);
+    let step = -room;
     while (
       placed.some(
         (other) =>
           Math.abs(other.top - entry.top) < MARK_HEIGHT && Math.abs(other.left - left) < room,
       )
     ) {
-      left -= room;
+      left += step;
+      if (step < 0 && left < leftEdge) {
+        left = Math.round(entry.blockLeft);
+        step = room;
+      }
     }
     placed.push({ item: entry.item, top: entry.top, left });
   }
@@ -185,9 +206,11 @@ export function marginTargetAt(
   const { doc } = editor.state;
   const $pos = resolveDocPos(doc, pos);
   if (!$pos) return null;
+  const inside = footnoteMarkerAt(editor, pos)?.at ?? pos;
+  const $inside = doc.resolve(inside);
   const text =
-    $pos.depth > 0 && $pos.parent.isTextblock
-      ? $pos.before()
+    $inside.depth > 0 && $inside.parent.isTextblock
+      ? $inside.before()
       : $pos.nodeAfter?.isTextblock
         ? pos
         : null;
@@ -230,8 +253,30 @@ function drawnBox(top: number, bottom: number, at: number): SentenceBox | null {
   return bottom > top ? { top, bottom, at } : null;
 }
 
+/** The marker of the footnote whose text a position is in; null elsewhere. */
+export function footnoteMarkerAt(
+  { state }: Pick<Editor, "state">,
+  pos: number,
+): { at: number; to: number } | null {
+  const $pos = resolveDocPos(state.doc, pos);
+  if ($pos?.parent.type.name !== FOOTNOTE_NODE || $pos.depth === 0) return null;
+  return { at: $pos.before(), to: $pos.after() };
+}
+
+/** A footnote's marker on the line of the words it stands after: raised, it would lift the line's marks. */
+function markerBox(editor: Editor, at: number): SentenceBox | null {
+  const dom = editor.view.nodeDOM(at);
+  if (!(dom instanceof Element)) return null;
+  const rect = dom.getBoundingClientRect();
+  const words = editor.view.coordsAtPos(at, -1);
+  const line = words.top < rect.bottom && rect.top < words.bottom ? words : rect;
+  return drawnBox(line.top, line.bottom, rect.left);
+}
+
 /** The first line's box at a position, from the editor's DOM; null when the sentence isn't drawn. */
 export function startOfSentence(editor: Editor, from: number, to: number): SentenceBox | null {
+  const marker = footnoteMarkerAt(editor, from);
+  if (marker) return markerBox(editor, marker.at);
   const coords = editor.view.coordsAtPos(from, 1);
   const drawn = drawnBox(coords.top, coords.bottom, coords.left);
   if (drawn) return drawn;
@@ -247,17 +292,19 @@ export function startOfSentence(editor: Editor, from: number, to: number): Sente
 }
 
 /** The last character's own box, after which a folded Mind's mark stands (its reserved room follows it). */
-export function endOfSentence(editor: Editor, to: number): SentenceBox | null {
+export function endOfSentence(editor: Editor, sentenceEnd: number): SentenceBox | null {
+  const to = footnoteMarkerAt(editor, sentenceEnd)?.to ?? sentenceEnd;
   // A Citation or another inline node is a composite: its inner box can end inside its own pill,
   // so the mark measures the node's outer box, less the room the sentence keeps after it.
-  const atom = editor.state.doc.nodeAt(to - 1);
+  const atom = editor.state.doc.resolve(to).nodeBefore;
   if (atom && !atom.isText) {
-    const dom = editor.view.nodeDOM(to - 1);
+    const at = to - atom.nodeSize;
+    const dom = editor.view.nodeDOM(at);
     if (dom instanceof Element) {
-      const style = getComputedStyle(dom);
       const rect = dom.getBoundingClientRect();
-      const right = rect.right - (Number.parseFloat(style.paddingRight) || 0);
-      return drawnBox(rect.top, rect.bottom, right);
+      const right = rect.right - (Number.parseFloat(getComputedStyle(dom).paddingRight) || 0);
+      const line = atom.type.name === FOOTNOTE_NODE ? (markerBox(editor, at) ?? rect) : rect;
+      return drawnBox(line.top, line.bottom, right);
     }
   }
   const start = editor.view.domAtPos(to - 1);

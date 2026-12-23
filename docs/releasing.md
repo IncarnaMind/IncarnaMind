@@ -11,6 +11,8 @@ npm run dist         # the installers for the current system; never published
 
 ## Cutting a release
 
+Before you tag, run the [checks by hand](agents/checks.md#before-a-release-by-hand), the Windows sweep among them.
+
 1. Set the version, commit it and tag it: `npm version 1.2.3`. This updates `package.json` and `package-lock.json`, commits, and creates the tag `v1.2.3`.
 2. Push the commit and the tag: `git push && git push origin v1.2.3`.
 3. The tag starts the **Release** workflow (`.github/workflows/release.yml`). It first runs CI on the tagged commit with every smoke spec, and builds nothing if a check fails. Then it checks that the tag matches `package.json`, creates a draft GitHub Release, builds, checks each package's contents and size (`npm run check:package`), and only then uploads:
@@ -21,6 +23,8 @@ npm run dist         # the installers for the current system; never published
 
    Before its upload, each build runs the packaged app's engine check ([checks.md](agents/checks.md#the-packaged-apps-engine-check)): a module that doesn't load fails that build, which uploads nothing. On macOS the app also transcribes a meeting with its real speech engine. A failure on one system leaves the other systems' uploads as they are. Never publish a draft without the files of all three: an engine that fails on one system is most likely broken on the others too.
 4. Review the draft, edit its notes (ending with the code signing policy line, below), try the installers, and click **Publish release**. Installed apps see an update only once its release is published.
+
+   The notes open with [`.github/release-intro.md`](../.github/release-intro.md): which file to download, and what to press when the system stops an unsigned build. Take a system's warning out of that file, the README and [Troubleshooting](troubleshooting.md) once its build is signed with a certificate that system trusts; SmartScreen still warns about SignPath's test certificate.
 
    Every release's notes start with this line, right under the pre-release line, since an Intel Mac with an earlier build is sent to the release's page by its update dialog (#2199):
 

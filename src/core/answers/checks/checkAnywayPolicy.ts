@@ -1,6 +1,6 @@
 import type * as Y from "yjs";
 import { translate } from "../../../shared/i18n";
-import { readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
+import { readMindCheck, recordMindCheck, writeMindCheck } from "../../../shared/mindCheck";
 import type { RunGrant, SingleSentenceCheckScope } from "../../agents/askedChecks";
 import type { AgentPairing, ClaimCheckFailure, OwnAiCheckProblem } from "../../api";
 import type { Language } from "../../language";
@@ -38,7 +38,8 @@ export function failureForOwnAiProblem(
   if (problem === "plan-limit") return { reason: "plan-limit", detail: agentName };
   if (problem === "billing") return { reason: "out-of-credit", detail: null };
   if (problem === "signed-out") return { reason: "signed-out", detail: agentName };
-  if (problem === "timeout") return { reason: "timed-out", detail: "900" };
+  if (problem === "timeout" || problem === "no-new-results")
+    return { reason: "timed-out", detail: "900" };
   if (problem === "beyond-reach") return { reason: "beyond-reach", detail: agentName };
   if (problem === "local-mode") return { reason: "local-mode", detail: null };
   return { reason: "failed", detail: null };
@@ -169,7 +170,7 @@ export function updateOutsideMindCheck(
           ...(previous === null || previous.stop !== null ? input.uncoveredAiOwnBlockIds : []),
         ]),
       ];
-  writeMindCheck(settings, {
+  recordMindCheck(settings, true, {
     at: input.at,
     sentences: input.sentences,
     stop: null,

@@ -37,6 +37,7 @@ import {
   useMindCheck,
   useMindCheckRun,
 } from "../mindCheck";
+import { checkAgainWords } from "../notCheckedWords";
 import { noteStateOf } from "../noteState";
 import { isGoing, useNoteAsks } from "../ownAiInNote";
 import { useAppStore } from "../store";
@@ -62,7 +63,7 @@ import {
   SETTLE_AT_MOST_MS,
   SETTLE_MS,
 } from "./checkCardHold";
-import { cardStageOf, wholeCheckStands } from "./checkCardStage";
+import { askedAgain, cardStageOf, checkAgainOffer, wholeCheckStands } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
 import { EveryResultSwitch } from "./EveryResultSwitch";
 import { MindCheckAsk, MindUnchanged, useRunningCheck } from "./MindCheckLine";
@@ -157,8 +158,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     running !== undefined || asked !== null || writing,
   );
   const everyResult = useEveryCheckResult(doc);
-  const unread = useCheckUnread(editor, doc);
-  const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
+  const { unread, narrowUnread } = useCheckUnread(editor, doc);
   useWatchAddedDocuments(editor, mindId);
   const justChecked = useJustChecked(editor, running !== undefined || backgroundRun);
   const chatReadiness = useAppStore((state) => state.chatReadiness);
@@ -235,12 +235,16 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       },
       t,
     );
-  // Once the Note's check is done its card offers to check again, quietly: the new and edited
-  // sentences when there are any. A question, a problem's line or the User's own AI's line holds
-  // the next step instead.
+  // A question, a problem's line or the User's own AI's line holds the next step instead.
   const again =
-    (stage?.kind === "done" || stage?.kind === "clean") && !shownAsked && !problem && state !== null
-      ? state.notChecked
+    !shownAsked && !problem && state !== null
+      ? checkAgainOffer(
+          stage,
+          view.kind === "check",
+          state.notChecked,
+          checkedAll,
+          askedAgain(state),
+        )
       : null;
   const checkNote = () =>
     void (verification
@@ -318,10 +322,11 @@ export function CheckActions({
   askingMind: boolean;
   planned: Planned | null;
   /**
-   * What the quiet press checks once the Note's check is done: null, nothing offered; 0, whatever
-   * changed; else the sentences new or edited since.
+   * What the quiet press checks once the Note was checked: null, nothing offered; 0, whatever
+   * changed; "rest", what the check left; `again`, those with some out of date among them; else
+   * the sentences new or edited since.
    */
-  again: number | null;
+  again: number | "rest" | { again: number } | null;
   onCheckAgain?: () => void;
 }) {
   const t = useT();
@@ -424,9 +429,13 @@ export function CheckActions({
             >
               {offer === 0
                 ? t("claim.checkAgain")
-                : t(offer === 1 ? "checks.checkNew.one" : "checks.checkNew", {
-                    count: new Intl.NumberFormat(language).format(offer),
-                  })}
+                : offer === "rest"
+                  ? t("steps.check.checkTheRest")
+                  : typeof offer === "object"
+                    ? checkAgainWords(offer.again, t, language)
+                    : t(offer === 1 ? "checks.checkNew.one" : "checks.checkNew", {
+                        count: new Intl.NumberFormat(language).format(offer),
+                      })}
             </button>
           )}
         </div>
@@ -595,6 +604,11 @@ function BadgeFrame({
     },
     [place, mindId],
   );
+  // Opened as a sentence's card closes, after the last place that needed a look: the focus that card
+  // had stays by the check instead of falling to the page (#5040).
+  useEffect(() => {
+    if (open && document.activeElement === document.body) anchor?.querySelector("button")?.focus();
+  }, [open, anchor]);
   const close = (how: "escape" | "outside") => {
     // Closed from inside, the card would leave the focus nowhere: it goes back to the button.
     if (how === "escape" && document.activeElement?.closest(".check-card")) {

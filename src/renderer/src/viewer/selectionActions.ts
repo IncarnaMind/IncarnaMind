@@ -27,12 +27,12 @@ import { setTextOrigin } from "../../../shared/textOrigins";
 import { type AddTarget, addInEditor } from "../addToNote";
 import { askFirstAgent } from "../askYourAi";
 import { citationAttributesOf } from "../citedSelection";
-import { writeClipboardHtml } from "../clipboard";
+import { writeClipboardNote } from "../clipboard";
 import { readMindHandle } from "../commands/handles";
 import { core } from "../core";
 import { flashBlocks } from "../editor/blockOrigins";
 import { sourceContext } from "../editor/copyCitations";
-import { addFootnotes, copiedText, wordFootnoteHtml } from "../editor/copyNotes";
+import { addFootnotes, copiedText } from "../editor/copyNotes";
 import { offerEditorUndo } from "../editor/editorUndo";
 import { noteExtensions } from "../editor/noteSchema";
 import { whenMindEditor } from "../editor/openEditors";
@@ -290,10 +290,7 @@ export async function copySelectionWithCitation(selection: ViewerSelection): Pro
     const holder = document.createElement("div");
     holder.append(DOMSerializer.fromSchema(schema).serializeFragment(fragment));
     addFootnotes(holder, fragment, context);
-    await writeClipboardHtml(
-      wordFootnoteHtml(holder.innerHTML),
-      copiedText(fragment, schema, context),
-    );
+    await writeClipboardNote(holder.innerHTML, copiedText(fragment, schema, context));
     useNotices.getState().confirm("viewer.selection.copied");
   } catch (error) {
     useAppStore.getState().reportError(error);
@@ -413,8 +410,8 @@ export async function copyRange(selection: RangeSelection): Promise<void> {
     const holder = document.createElement("div");
     holder.append(DOMSerializer.fromSchema(noteSchema).serializeFragment(fragment));
     addFootnotes(holder, fragment, context);
-    await writeClipboardHtml(
-      wordFootnoteHtml(holder.innerHTML),
+    await writeClipboardNote(
+      holder.innerHTML,
       `${tsv}\n\n${translateNow("citedSource.title")}\n[1] ${source}`,
     );
     useNotices.getState().confirm("viewer.selection.copiedTsv");

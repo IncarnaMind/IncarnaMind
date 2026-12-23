@@ -12,7 +12,11 @@ import {
   AddedFileActions,
   addedActionClass as actionClass,
   CheckAddedFile,
+  CheckNamedFile,
+  useLinkedDraft,
 } from "./AddedFileActions";
+import { AddedUnread, useAddedUnread } from "./AddedUnread";
+import { NewVersionOffer, useNewVersionOffered } from "./NewVersionOffer";
 import { SidebarControlContext } from "./SidebarToggle";
 
 const lineClass = (inPill: boolean) =>
@@ -96,10 +100,17 @@ export function UndoLineBody({
   const t = useT();
   const shown = useRef<HTMLDivElement>(null);
   const working = useRef<HTMLSpanElement>(null);
+  const linked = useLinkedDraft(line.change?.linkedFolderId);
+  const newVersion = useNewVersionOffered(line.change?.addedDocuments);
+  const unread = useAddedUnread(line.change?.addedDocuments);
   useFade(shown, fade);
   useBreathing(working, Boolean(line.note && line.busy));
 
-  useGoesBy(line.change || line.told || (line.note && !line.busy) ? line.id : null, held);
+  useGoesBy(
+    line.change || line.told || (line.note && !line.busy) ? line.id : null,
+    held,
+    [newVersion?.older.id, unread.length > 0 && "unread"].filter(Boolean).join(" ") || undefined,
+  );
   useDismissOnEscape(dismissOnEscape, () => useUndo.getState().dismiss());
 
   if (line.told) {
@@ -187,13 +198,16 @@ export function UndoLineBody({
       {t("move.undo")}
     </button>
   );
-  if (also || addedDocuments) {
+  if (also || addedDocuments || linked) {
     return (
       <div ref={shown} className={`${lineClass(inPill)} flex-col`}>
-        <span data-testid="undo-message" className="min-w-0 break-words text-balance">
-          {message}
+        <span className={`min-w-0 break-words ${unread.length > 0 ? "" : "text-balance"}`}>
+          <span data-testid="undo-message">{message}</span>
+          {unread.length > 0 && <AddedUnread files={unread} />}
         </span>
         {addedDocuments && <CheckAddedFile ids={addedDocuments} />}
+        {newVersion && <NewVersionOffer offered={newVersion} />}
+        {linked && <CheckNamedFile {...linked} />}
         <span className="-ml-1 flex items-center gap-1">
           {addedDocuments && <AddedFileActions ids={addedDocuments} />}
           {also && (
@@ -206,7 +220,7 @@ export function UndoLineBody({
               {also.label(t)}
             </button>
           )}
-          <span aria-hidden="true">·</span>
+          {!linked && <span aria-hidden="true">·</span>}
           {undo}
         </span>
       </div>
@@ -269,17 +283,22 @@ function ActionButton({ action }: { action: LineAction }) {
   );
 }
 
-let expiry: { lineId: number; timer: ReturnType<typeof setTimeout> } | null = null;
+let expiry: {
+  lineId: number;
+  offer: string | undefined;
+  timer: ReturnType<typeof setTimeout>;
+} | null = null;
 
 /**
  * A change's line goes after a few seconds, unless a newer line took its place; ⌘Z still reaches
- * it. `held`: the pointer or the focus rests on the line, so its clock doesn't run.
+ * it. `held`: the pointer or the focus rests on the line, so its clock doesn't run. `offer`: what
+ * the line came to offer after it showed, which starts its clock again.
  */
-export function useGoesBy(lineId: number | null, held = false): void {
+export function useGoesBy(lineId: number | null, held = false, offer?: string): void {
   useEffect(() => {
     if (lineId === null || useUndo.getState().line?.id !== lineId) return;
     // The foot and the pill can trade places without giving the same line another ten seconds.
-    if (expiry?.lineId === lineId && !held) return;
+    if (expiry?.lineId === lineId && !held && (!offer || expiry.offer === offer)) return;
     if (expiry) {
       clearTimeout(expiry.timer);
       expiry = null;
@@ -289,6 +308,6 @@ export function useGoesBy(lineId: number | null, held = false): void {
       expiry = null;
       if (useUndo.getState().line?.id === lineId) useUndo.getState().dismiss();
     }, UNDO_SHOWN_MS);
-    expiry = { lineId, timer };
-  }, [lineId, held]);
+    expiry = { lineId, offer, timer };
+  }, [lineId, held, offer]);
 }

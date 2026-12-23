@@ -46,7 +46,11 @@ const shownText = (node: NodeJSON): string => {
 };
 
 /** Gives the words of the sentence a node of the paragraph stands on, without what `leftOut` waits on. */
-function sentenceReader(content: readonly NodeJSON[], leftOut: "insert" | "delete") {
+function sentenceReader(
+  content: readonly NodeJSON[],
+  leftOut: "insert" | "delete",
+  earlier: boolean,
+) {
   let at = 0;
   const starts = new Map<NodeJSON, number>();
   const pieces: InlineTextPiece[] = [];
@@ -63,7 +67,7 @@ function sentenceReader(content: readonly NodeJSON[], leftOut: "insert" | "delet
     else if (beside) pieces.push({ kind: "citation", ...place });
     else pieces.push({ kind: "atom", ...place, ...(shown !== "" && { shown }) });
   }
-  const frame = claimSentenceFrame(pieces);
+  const frame = claimSentenceFrame(pieces, { earlier });
   return (node: NodeJSON): string => {
     const from = starts.get(node) ?? 0;
     const span = frame.spans.find((each) => each.from <= from && from < each.extent);
@@ -98,8 +102,9 @@ function wordsWithin(block: NodeJSON): string {
  * The words a mark's sentence is compared by. A sentence with someone's changes waiting reads as it
  * was and as it would be, so accepting or rejecting them in Word counts as rewriting it; one in a
  * table's cell reads with its row and the table's first row, which say what the cell is about.
+ * `earlier`: its sentence as it was cut before #5013, which a mark saved then is compared by.
  */
-export function sentenceWords() {
+export function sentenceWords({ earlier = false } = {}) {
   const readers = new Map<NodeJSON, (node: NodeJSON) => string>();
   const rows = new Map<NodeJSON, string>();
   const rowWords = (row: NodeJSON): string => {
@@ -111,9 +116,9 @@ export function sentenceWords() {
     const known = readers.get(paragraph);
     if (known) return known;
     const content = paragraph.content ?? [];
-    const after = sentenceReader(content, "delete");
+    const after = sentenceReader(content, "delete", earlier);
     const before = content.some((node) => waitingOn(node) !== null)
-      ? sentenceReader(content, "insert")
+      ? sentenceReader(content, "insert", earlier)
       : after;
     const read = (node: NodeJSON) => bothReadings(after(node), before(node));
     readers.set(paragraph, read);

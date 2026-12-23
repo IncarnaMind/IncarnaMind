@@ -1,16 +1,22 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { chosenParts } from "../../../shared/exportOptions";
 import { nameInLine } from "../../../shared/naming";
 import { core, files } from "../core";
 import { useDismissOnEscape } from "../escapeDismiss";
 import {
   checkComments,
+  earlierCommentsPart,
   fileCommentsPart,
+  leftFiguresLine,
   myCommentsPart,
+  stillTracked,
+  suggestedLeftOut,
   trackedChanges,
   unmarkedChecks,
+  unnamedSourcesPart,
 } from "../exportChecks";
 import { useExportDialog } from "../exportDialog";
+import { includeMyComments } from "../exportRewrites";
 import {
   COMPARISON_CSV,
   COMPARISON_EXCEL,
@@ -22,7 +28,6 @@ import {
   exportMind,
   FIGURE_SCHEDULE_EXCEL,
   FORMAT_LABELS,
-  includeMyComments,
   isCheckRecord,
   revealNeedsDetails,
   revealUnverified,
@@ -54,6 +59,7 @@ import { ExportChange } from "./ExportChange";
 import { CheckLineIcon, CheckStateIcon, CloseLineIcon, ExportLineIcon } from "./icons";
 import { PageFootToast } from "./PageFootToast";
 import { type ProblemAction, ProblemLine } from "./ProblemLine";
+import { SavedName, type SavedWithFile } from "./SavedFileName";
 import { WordExportLosses } from "./WordExportLosses";
 
 /** How long a plain "Saved …" stays, unless the pointer or the focus is on it. */
@@ -61,24 +67,17 @@ const SAVED_SHOWN_MS = 10_000;
 
 type SavedResult = Extract<ExportResult, { state: "saved" }>;
 
-/** A part of the Saved line after the name: its words, and the one action those words offer. */
-interface SavedPart {
-  testId: string;
-  text: string;
-  action?: { label: string; testId: string; onClick(): void };
-}
-
-type SavedWithFile = readonly SavedPart[];
-
 const isPlainSaved = (result: SavedResult, t: ReturnType<typeof useT>): boolean =>
   result.changing === undefined &&
   result.unverified === 0 &&
   result.needsDetails.length === 0 &&
   result.kept.length === 0 &&
   result.notKept.length === 0 &&
+  !result.leftFigures &&
   result.failures.length === 0 &&
   result.sentKept &&
-  (result.myComments === 0 || result.myCommentsShown) &&
+  result.myCommentsLeftOut === 0 &&
+  !result.cleanCopy?.suggestedLeftOut &&
   unmarkedChecks(result.checks, t) === null;
 
 const othersWord = (result: SavedResult) => result.format === "docx" && result.othersFile;
@@ -135,6 +134,7 @@ function ResultBody({
 }) {
   const t = useT();
   const dismiss = useExports((state) => state.dismiss);
+  const language = useLanguage();
   const { problem: error, run } = useSavedFileActions(t);
   const held = useHeld(line, { focusHolds: true });
   // Someone else's Word file with no comments says so quietly, before Change, not as a warning (#110).
@@ -155,8 +155,21 @@ function ResultBody({
                     { count: result.hiddenColumns },
                   ),
           },
+          {
+            testId: "export-unnamed-sources",
+            text: unnamedSourcesPart(result.unnamedSources, t, language),
+          },
           { testId: "export-edits-tracked", text: result.editsTracked && t("export.editsTracked") },
-          { testId: "export-tracked", text: trackedChanges(result.tracked, t) },
+          {
+            testId: "export-tracked",
+            text: result.cleanCopy
+              ? stillTracked(result.tracked, result.cleanCopy.changesBy, t)
+              : trackedChanges(result.tracked, t),
+          },
+          {
+            testId: "export-suggested-left-out",
+            text: suggestedLeftOut(result.cleanCopy?.suggestedLeftOut ?? 0, t),
+          },
         ].flatMap(({ testId, text }) => (text ? [{ testId, text }] : []))
       : [];
   const plain = result.state === "saved" && isPlainSaved(result, t) && error === null;
@@ -178,7 +191,7 @@ function ResultBody({
           ? t("checkRecord.saving")
           : t("export.saving.line", { format: t(FORMAT_LABELS[result.format]) });
   const fix = (): ProblemAction | undefined => {
-    if (result.state === "failed") {
+    if (result.state === "failed" && !result.sourceHeld) {
       return {
         label: t("export.changeLocation"),
         testId: "export-change-location",
@@ -186,7 +199,7 @@ function ResultBody({
           void exportAgain(result, async () => (await chooseOutputLocation()) !== null),
       };
     }
-    if (result.state === "not-laid-out") {
+    if (result.state === "not-laid-out" || result.state === "failed") {
       return {
         label: t("export.tryAgain"),
         testId: "export-try-again",
@@ -288,17 +301,23 @@ function ResultBody({
                 role="status"
                 testId="export-unmarked"
                 action={
-                  result.format === "docx"
+                  result.cleanCopy
                     ? {
-                        label: t("export.options"),
-                        testId: "export-unmarked-options",
-                        onClick: () => useExportDialog.getState().open(result.mindId),
+                        label: t("export.show"),
+                        testId: "export-unmarked-show",
+                        onClick: () => showCheckCard(result.mindId),
                       }
-                    : {
-                        label: t("export.unmarked.word"),
-                        testId: "export-unmarked-word",
-                        onClick: () => void exportMind(result.mindId, "docx"),
-                      }
+                    : result.format === "docx"
+                      ? {
+                          label: t("export.options"),
+                          testId: "export-unmarked-options",
+                          onClick: () => useExportDialog.getState().open(result.mindId),
+                        }
+                      : {
+                          label: t("export.unmarked.word"),
+                          testId: "export-unmarked-word",
+                          onClick: () => void exportMind(result.mindId, "docx"),
+                        }
                 }
               >
                 <CheckStateIcon
@@ -306,6 +325,12 @@ function ResultBody({
                   className="mr-2 inline size-4 align-[-3px] text-warning"
                 />
                 {unmarked}
+              </ProblemLine>
+            )}
+            {result.leftFigures && (
+              <ProblemLine role="status" testId="export-left-figures">
+                <AttentionDot />
+                {leftFiguresLine(result.leftFigures, t, language)}
               </ProblemLine>
             )}
             {result.kept.length > 0 && (
@@ -367,6 +392,13 @@ function ResultBody({
   );
 }
 
+const AttentionDot = () => (
+  <span
+    aria-hidden="true"
+    className="mr-2 inline-block size-1.5 rounded-full bg-attention align-[2px]"
+  />
+);
+
 /**
  * The Documents whose reference records lack authors or a date, as one count and the way to fill
  * them in: "2 Documents lack authors or dates · Add details", which opens the first one's
@@ -385,10 +417,7 @@ function NeedsDetailsLine({ mindId, documentIds }: { mindId: string; documentIds
         onClick: () => revealNeedsDetails(mindId),
       }}
     >
-      <span
-        aria-hidden="true"
-        className="mr-2 inline-block size-1.5 rounded-full bg-attention align-[2px]"
-      />
+      <AttentionDot />
       {documentIds.length === 1
         ? t("export.needsDetails.line.one")
         : t("export.needsDetails.line.other", { count: documentIds.length })}
@@ -434,7 +463,7 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
             footnotes: result.footnotes,
             place: result.citationPlace,
           },
-    markAiText: result.markAiText,
+    markAiText: result.cleanCopy ? null : result.markAiText,
   });
   const unread = state === null ? null : noteStateUnreadWords(state, t, language);
   const standing = state === null || nothingLeft(state) ? [] : noteStateParts(state, t, language);
@@ -444,10 +473,13 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
       ? standing.filter((part) => part !== unread)
       : standing;
   const comments = checkComments(result.checks, t, othersWord(result));
-  const mine =
-    result.format === "docx" ? myCommentsPart(result.myComments, result.myCommentsShown, t) : null;
-  const fromFile = result.format === "docx" ? fileCommentsPart(result.fileComments, t) : null;
+  const word = result.format === "docx";
+  const mine = word ? myCommentsPart(result.myComments - result.myCommentsLeftOut, true, t) : null;
+  const mineLeftOut = myCommentsPart(result.myCommentsLeftOut, false, t);
+  const fromFile = word ? fileCommentsPart(result.fileComments, t) : null;
+  const earlier = earlierCommentsPart(result.earlierComments, t);
   const parts: SavedWithFile = [
+    ...(result.cleanCopy ? [{ testId: "export-clean", text: t("export.clean") }] : []),
     ...chosen.map((text) => ({ testId: "export-chosen", text })),
     ...withFile,
     ...(unread === null
@@ -464,24 +496,22 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
           },
         ]),
     ...(comments ? [{ testId: "export-comments", text: comments }] : []),
-    ...(mine
+    ...(mine ? [{ testId: "export-my-comments", text: mine }] : []),
+    ...(mineLeftOut
       ? [
           {
             testId: "export-my-comments",
-            text: mine,
-            ...(result.myCommentsShown
-              ? {}
-              : {
-                  action: {
-                    label: t("export.myComments.include"),
-                    testId: "export-my-comments-include",
-                    onClick: () => void includeMyComments(result.mindId),
-                  },
-                }),
+            text: mineLeftOut,
+            action: {
+              label: t("export.myComments.include"),
+              testId: "export-my-comments-include",
+              onClick: () => void includeMyComments(result.mindId),
+            },
           },
         ]
       : []),
     ...(fromFile ? [{ testId: "export-file-comments", text: fromFile }] : []),
+    ...(earlier ? [{ testId: "export-earlier-comments", text: earlier }] : []),
   ];
   const canChange =
     canChangeExport(result.format, result.mindId) &&
@@ -525,69 +555,6 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
   );
 }
 
-/**
- * "Saved “Tides.pdf” in Documents › IncarnaMind", the file's name in the ink; then what went
- * into the file, each part after a "·" that a wrapped line leaves off its start:
- * "Saved “Tides.docx” in Exports · 2 check comments". The first part has no "·" and
- * the room for it instead, so none of its wrapped lines starts in the clipped margin.
- */
-function SavedName({
-  name,
-  withCsv,
-  folder,
-  withFile,
-  children,
-}: {
-  name: string;
-  withCsv: boolean;
-  folder: string;
-  withFile: SavedWithFile;
-  children?: ReactNode;
-}) {
-  const t = useT();
-  const said = t(withCsv ? "export.record.doneIn" : "export.doneIn", { name: "\u0000", folder });
-  const [before = "", after = ""] = said.split("\u0000");
-  const saved = (
-    <span data-testid="export-saved" className="min-w-0 break-words">
-      {before}
-      <span className="text-ink">{name}</span>
-      {after}
-    </span>
-  );
-  if (withFile.length === 0 && !children) return saved;
-  return (
-    <span className="block min-w-0 grow overflow-hidden">
-      <span className="-ml-4 flex flex-wrap">
-        <span className="block max-w-full pl-4">{saved}</span>
-        {withFile.map(({ testId, text, action }) => (
-          <FilePart key={`${testId}:${text}`} testId={testId}>
-            {text}
-            {action && (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="inline-block w-4 text-center text-ink-placeholder"
-                >
-                  ·
-                </span>
-                <button
-                  type="button"
-                  data-testid={action.testId}
-                  onClick={action.onClick}
-                  className="text-ink-secondary hover:text-ink hover:underline"
-                >
-                  {action.label}
-                </button>
-              </>
-            )}
-          </FilePart>
-        ))}
-        {children && <FilePart>{children}</FilePart>}
-      </span>
-    </span>
-  );
-}
-
 /** Change, after what the file was written with: opens the choices that made it, to export again (#1945). */
 function ChangePart({ mindId }: { mindId: string }) {
   const t = useT();
@@ -600,16 +567,5 @@ function ChangePart({ mindId }: { mindId: string }) {
     >
       {t("export.saved.change")}
     </button>
-  );
-}
-
-function FilePart({ children, testId }: { children: ReactNode; testId?: string }) {
-  return (
-    <span className="block max-w-full break-words">
-      <span aria-hidden="true" className="inline-block w-4 text-center text-ink-placeholder">
-        ·
-      </span>
-      <span data-testid={testId}>{children}</span>
-    </span>
   );
 }

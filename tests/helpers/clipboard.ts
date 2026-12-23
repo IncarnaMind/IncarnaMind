@@ -9,6 +9,7 @@ import { DOMParser } from "linkedom";
 import { onTestFinished } from "vitest";
 import type * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
+import { NOTE_HTML_TYPE } from "../../src/renderer/src/editor/noteClipboard";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 
 function domDocument() {
@@ -60,19 +61,25 @@ export function copiedHtml(editor: Editor, pos: number, end?: number): string {
     .dom.innerHTML;
 }
 
+/** A clipboard as an event carries one, holding what is written to it. */
+export function clipboardData(held: Record<string, string> = {}) {
+  const parts = new Map(Object.entries(held));
+  return {
+    getData: (type: string) => parts.get(type) ?? "",
+    setData: (type: string, value: string) => void parts.set(type, value),
+    clearData: () => parts.clear(),
+    setDragImage: () => {},
+    files: [],
+    items: [],
+  };
+}
+
 function cutSelection(editor: Editor): string {
-  let html = "";
+  const data = clipboardData();
   const event = new window.Event("cut", { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "clipboardData", {
-    value: {
-      clearData: () => {},
-      setData: (type: string, data: string) => {
-        if (type === "text/html") html = data;
-      },
-    },
-  });
-  editor.view.dispatchEvent(event);
-  return html;
+  Object.defineProperty(event, "clipboardData", { value: data });
+  editor.view.dom.dispatchEvent(event);
+  return data.getData(NOTE_HTML_TYPE);
 }
 
 /** Cuts the Block at `pos`, selected as a Block, through the editor's own cut: it leaves the Note, and what it put on the clipboard comes back. */
@@ -90,8 +97,6 @@ export function cutRange(editor: Editor, from: number, to: number): string {
 /** Pastes clipboard HTML where the caret is, as the browser's paste event reaches the editor. */
 export function pasteHtml(editor: Editor, html: string): void {
   const event = new window.Event("paste", { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "clipboardData", {
-    value: { getData: (type: string) => (type === "text/html" ? html : "") },
-  });
+  Object.defineProperty(event, "clipboardData", { value: clipboardData({ "text/html": html }) });
   editor.view.dispatchEvent(event);
 }

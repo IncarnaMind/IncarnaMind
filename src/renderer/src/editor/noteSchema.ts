@@ -48,8 +48,10 @@ import {
   TextSize,
 } from "./formatSchema";
 import { LazyCodeBlock } from "./lazyCodeBlock";
+import { MailQuoteAttribute } from "./mailQuoteSchema";
 import { BlockMath, InlineMath } from "./mathNodes";
 import { MissingNumber } from "./missingNumberSchema";
+import { NoteClipboard } from "./noteClipboard";
 import { NoteTab } from "./noteTabSchema";
 import { Numbering } from "./numbering";
 import { PageBreak } from "./pageBreakSchema";
@@ -279,6 +281,7 @@ export function noteExtensions({
     InlineImage.configure({ view: inlineImageView ?? null }),
     PageBreak.configure({ view: pageBreakView ?? null }),
     WordLookAttribute,
+    MailQuoteAttribute,
     WordRun,
     WordTab,
     ParagraphFormatAttribute,
@@ -313,5 +316,6 @@ export function noteExtensions({
           ],
         }),
     CopiedBlocks.configure({ types: BLOCK_TYPES }),
+    NoteClipboard,
   ];
 }

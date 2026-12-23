@@ -2,10 +2,14 @@ export const messages = {
   "error.export.checkComments": "That isn’t a choice of check comments IncarnaMind can read.",
   "error.export.choice": "{name} must be true or false.",
   "error.export.citationPlace": "citationPlace must be “footnotes” or “list”.",
+  "error.export.cleanCopy.someoneElses":
+    "This note came from someone else’s Word file. Export as Word, which shows your changes.",
   "error.export.restore.changed":
     "“{name}” was changed after it was written, so it wasn’t put back.",
   "error.export.restore.copyGone": "The copy was deleted, so there’s nothing to put back.",
   "error.export.restore.nothing": "There is nothing to put back in “{name}”.",
+  "error.export.fileChanged":
+    "“{name}” was saved again since it was checked. Check it again, then export it.",
   "error.export.rewrite.gone": "“{name}” isn’t where it was saved. Export the note again.",
   "error.export.rewrite.locked":
     "Can’t change “{name}”: it may be read-only or open elsewhere. Close it, or export again.",

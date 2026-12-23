@@ -93,7 +93,7 @@ export interface PassageWindowFormatterDeps {
   notCited(passageId: string): boolean;
   indexPassage: PassageCiteRegistry["indexPassage"];
   placeOf(passage: WindowedPassage): PassagePlace;
-  bestSentence(text: string, terms: readonly string[]): string | null;
+  bestSentence(text: string, terms: readonly string[], around?: readonly string[]): string | null;
   citeSentence(passage: WindowedPassage, sentence: string | null): Citation | null;
   label(
     location: CitationLocation | null,
@@ -218,8 +218,9 @@ export function searchPassageWindow(
   deps: PassageWindowFormatterDeps,
   passage: WindowedPassage,
   terms: readonly string[],
+  around?: readonly string[],
 ): { start: number; end: number; location: string | null | undefined } {
-  const citation = deps.citeSentence(passage, deps.bestSentence(passage.text, terms));
+  const citation = deps.citeSentence(passage, deps.bestSentence(passage.text, terms, around));
   const found = isLocatedCitation(citation) ? citation : null;
   return {
     ...excerptWindow(passage.text, windowQuoteOf(passage.text, found)),
@@ -263,23 +264,25 @@ export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
     windowFor: (passage: WindowedPassage, terms: readonly string[]) =>
       searchPassageWindow(deps, passage, terms),
     batchWindowFor: () =>
-      memoizePassageWindow((passage: WindowedPassage, terms: readonly string[]) =>
-        searchPassageWindow(deps, passage, terms),
+      memoizePassageWindow(
+        (passage: WindowedPassage, terms: readonly string[], around?: readonly string[]) =>
+          searchPassageWindow(deps, passage, terms, around),
       ),
   };
 }
-/** Memoizes `(terms, passage)` window lookups across one `withPassages` batch. */
+/** Memoizes `(terms, passage)` window lookups across one `withPassages` batch, `around` going with its `terms`. */
 export function memoizePassageWindow(
   compute: (
     passage: WindowedPassage,
     terms: readonly string[],
+    around?: readonly string[],
   ) => { start: number; end: number; location?: string | null },
 ) {
   const cache = new WeakMap<
     readonly string[],
     Map<WindowedPassage, { start: number; end: number; location?: string | null }>
   >();
-  return (passage: WindowedPassage, terms: readonly string[]) => {
+  return (passage: WindowedPassage, terms: readonly string[], around?: readonly string[]) => {
     let byPassage = cache.get(terms);
     if (!byPassage) {
       byPassage = new Map();
@@ -287,7 +290,7 @@ export function memoizePassageWindow(
     }
     const hit = byPassage.get(passage);
     if (hit) return hit;
-    const computed = compute(passage, terms);
+    const computed = compute(passage, terms, around);
     byPassage.set(passage, computed);
     return computed;
   };

@@ -42,14 +42,14 @@ export const libraryVersion = (lists: LibraryLists): string => {
   const cached = versionCache.get(lists);
   if (cached !== undefined) return cached;
   const { documents, folders, notes } = lists;
+  const listed = [
+    // Kept results hold the version of lists that had a Document's Tags last, "" for none (#2525).
+    documents.rows.map((row) => [...row, ""]),
+    folders.rows,
+    notes.rows,
+  ];
   const version = createHash("sha256")
-    .update(
-      JSON.stringify(
-        [documents, folders, notes].map(({ rows }) =>
-          rows.map((row) => JSON.stringify(row)).sort(),
-        ),
-      ),
-    )
+    .update(JSON.stringify(listed.map((rows) => rows.map((row) => JSON.stringify(row)).sort())))
     .digest("base64url")
     .slice(0, 22);
   versionCache.set(lists, version);

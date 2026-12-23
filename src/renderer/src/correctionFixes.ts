@@ -1,6 +1,6 @@
 /**
  * Corrects a confirmed contradiction from the Documents (#1481): the old words become the newest
- * Document's wording as AI text, cited at the sentence's end, and then the sentence is checked
+ * Document's wording, cited at the sentence's end, and then the sentence is checked
  * again like any edit, so the verdict is the model's. One sentence from its card or ⌘K, or every
  * one from the check badge, each one step of Undo.
  */
@@ -21,7 +21,9 @@ import {
 } from "../../core/api";
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { checkedCitation } from "../../shared/claimParts";
+import { askedWords, sameWords } from "../../shared/raisedWords";
 import { INLINE_NODE } from "../../shared/sentences";
+import { standsIn } from "../../shared/sourceWords";
 import { checkAgain, checkRestorer, fixesFree } from "./checks";
 import { core } from "./core";
 import { citationsOf } from "./editor/alreadyCited";
@@ -29,6 +31,7 @@ import { underReview } from "./editor/changePlacement";
 import { citationInsertionPoint } from "./editor/citationInsertion";
 import { claimSpansIn, placeInSentence, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
+import { asWritten, wordsNow } from "./editor/saidWords";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
 import { useNotices } from "./notices";
@@ -84,7 +87,8 @@ function editOf(
   if (!choice || !evidence) return null;
   const old = correction.from;
   const start = span?.start ?? 0;
-  const words = claim.sentence.text.slice(start, span?.end ?? claim.sentence.text.length);
+  // The check was asked 10², which the text holds as "102": found in the one, placed in the other.
+  const words = askedWords(wordsNow(claim.sentence)).slice(start, span?.end);
   const index = words.indexOf(old);
   if (index < 0 || index !== words.lastIndexOf(old)) return null;
   const at = start + index;
@@ -92,7 +96,8 @@ function editOf(
   // The old words alone, with no Citation or worked-out figure inside them that the edit would take.
   if (
     !place ||
-    state.doc.textBetween(place.from, place.to, "\n", INLINE_NODE) !== old ||
+    state.doc.textBetween(place.from, place.to, "\n", INLINE_NODE) !==
+      claim.sentence.text.slice(at, at + old.length) ||
     underReview(state, place.from, place.to)
   )
     return null;
@@ -119,7 +124,7 @@ export function planEdits(
   claim: ShownClaim,
   corrections: readonly { correction: ClaimCorrection; span: ClaimPartSpan | null }[],
 ): CorrectionPlan | null {
-  if (claim.kind === "chart" || claim.check.text !== claim.sentence.text) return null;
+  if (claim.kind === "chart" || !sameWords(claim.check, wordsNow(claim.sentence))) return null;
   const edits = corrections.flatMap((each) => {
     const edit = editOf(state, claim, each.correction, each.span);
     return edit ? [edit] : [];
@@ -180,8 +185,9 @@ export function blockIdAt(doc: ProseMirrorNode, from: number): string | null {
 }
 
 /**
- * Writes each plan's wording over its old words as AI text, and the Citations it adds at its
- * sentence's end, in `tr`; false when the Note's schema can't hold them.
+ * Writes each plan's wording over its old words, and the Citations it adds at its sentence's end,
+ * in `tr`; false when the Note's schema can't hold them. Words that stand in the quote are the
+ * source's, put in by the User; any other are the AI's, and marked so.
  */
 export function writeCorrections(tr: Transaction, plans: readonly CorrectionPlan[]): boolean {
   const citationType = tr.doc.type.schema.nodes[CITATION_NODE];
@@ -191,7 +197,9 @@ export function writeCorrections(tr: Transaction, plans: readonly CorrectionPlan
   for (const plan of [...plans].sort((a, b) => b.claim.sentence.from - a.claim.sentence.from)) {
     for (const edit of [...plan.edits].sort((a, b) => b.from - a.from)) {
       tr.insertText(edit.choice.wording, edit.from, edit.to);
-      tr.addMark(edit.from, edit.from + edit.choice.wording.length, generated.create());
+      asWritten(tr, edit.from, edit.from + edit.choice.wording.length);
+      if (!standsIn(edit.evidence.quote, edit.choice.wording))
+        tr.addMark(edit.from, edit.from + edit.choice.wording.length, generated.create());
     }
     if (plan.cites.length === 0) continue;
     // Where Add as Citation puts it: at the sentence's end, before its closing punctuation.

@@ -1,3 +1,4 @@
+import type { OwnAiCheckProblem, SharedTextDocument } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { listOf } from "../../../shared/i18n/join";
@@ -10,14 +11,19 @@ import type { NoteState } from "../noteState";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
-export type FileCheckNext = "again" | "settings" | "connect" | "add-documents";
+export type FileCheckNext = "again" | "settings" | "connect" | "add-documents" | "count-it";
 
 /** What a file's check that gave nothing says, and what helps: null when its results say it all. */
 export function fileCheckProblem(
   outcome: FileCheckOutcome,
   t: Translate,
   language: Language,
-): { words: string; next: FileCheckNext; folderId?: string } | null {
+): {
+  words: string;
+  next: FileCheckNext;
+  folderId?: string;
+  sharedText?: SharedTextDocument;
+} | null {
   switch (outcome.kind) {
     case "checked":
       return null;
@@ -45,6 +51,14 @@ export function fileCheckProblem(
       if (outcome.unsearchable) {
         return { words: t(`checks.problem.no-documents.${outcome.unsearchable}`), next: "again" };
       }
+      if (outcome.sharedText) {
+        const { sharedText } = outcome;
+        return {
+          words: t("checks.problem.no-documents.sharedText", { name: sharedText.documentName }),
+          next: "count-it",
+          sharedText,
+        };
+      }
       return outcome.folderId === null
         ? { words: t("verify.noDocuments.all"), next: "add-documents" }
         : {
@@ -52,6 +66,11 @@ export function fileCheckProblem(
             next: "add-documents",
             folderId: outcome.folderId,
           };
+    case "saved-again":
+      return {
+        words: t(`error.check.savedAgain.${outcome.why}`, { name: outcome.name }),
+        next: "again",
+      };
     case "own-ai-refused":
       return {
         words: t(ownCheckProblemKey(outcome.problem, outcome.client, { item: true }), {
@@ -59,7 +78,7 @@ export function fileCheckProblem(
           found: outcome.versions?.found ?? "",
           lowest: outcome.versions?.lowest ?? "",
         }),
-        next: outcome.problem === "missing" ? "settings" : "again",
+        next: "again",
       };
     case "not-asked":
       switch (outcome.reason) {
@@ -84,10 +103,16 @@ export function fileCheckProblem(
   }
 }
 
+const CANT_START: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
+  "missing",
+  "signed-out",
+  "too-old",
+]);
+
 /**
  * Maps a file's or Canvas's check state and last outcome into its CheckButtonView.
- * Only a real failure (`outcome.kind === "failed"` or a failed external AI ask) shows the Failed
- * pill; non-failure problems (no other Documents, busy, local mode, not ready, not asked) keep the
+ * Only a real failure (`outcome.kind === "failed"`, a failed external AI ask, or a program that is
+ * missing, signed out or too old, #4995) shows the Failed pill; non-failure problems (no other Documents, busy, local mode, not ready, not asked) keep the
  * Check pill and explain in the card. A file with no checkable sentences gets the quiet
  * not-pressable state; one whose check left out its reference list too, pressable to open its
  * card, which counts them (#4244), as is one whose every sentence stands where no check reads (#4978).
@@ -96,6 +121,8 @@ export function itemCheckButtonView(
   input: {
     state: NoteState | null;
     wholeCheck: boolean;
+    /** Its last check ran to its end: what it found shows beside lines changed since (#4972). */
+    ranToEnd?: boolean;
     hasCheckDoc: boolean;
     referenceCount: number;
     /** The entries of its reference list its check left out, none when not given. */
@@ -113,7 +140,10 @@ export function itemCheckButtonView(
   const problem =
     input.outcome && !input.appRunning ? fileCheckProblem(input.outcome, t, language) : null;
   const askedFailed = input.asked?.failed === true;
-  const checkFailed = input.outcome?.kind === "failed" && problem !== null;
+  const checkFailed =
+    problem !== null &&
+    (input.outcome?.kind === "failed" ||
+      (input.outcome?.kind === "own-ai-refused" && CANT_START.has(input.outcome.problem)));
   const leftOut = input.referencesLeftOut ?? 0;
   const unreadPlaces = input.unreadPlaces?.length ? input.unreadPlaces : undefined;
   const nothingToCheck =
@@ -147,6 +177,7 @@ export function itemCheckButtonView(
         waiting: problem !== null || askedFailed,
         justChecked: false,
         wholeCheck: input.wholeCheck,
+        ranToEnd: input.ranToEnd,
       },
       t,
       language,

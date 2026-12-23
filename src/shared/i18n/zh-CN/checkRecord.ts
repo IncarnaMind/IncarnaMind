@@ -44,6 +44,7 @@ export const messages = {
     "本记录列出 IncarnaMind 核对了什么、怎样核对。“找到引文”只说明引文的文字在那一页上，不说明它支持这句话。",
   "checkRecord.origin.ai": "AI 生成的文字",
   "checkRecord.origin.other": "他人的文字",
+  "checkRecord.readsTheSame": "文件现在的版本内容相同，SHA-256",
   "checkRecord.result.kept": "{result}（你保留了原句）",
   "checkRecord.origin.user": "你写的文字",
   "checkRecord.person": "{name} · {time}",

@@ -2,12 +2,12 @@ import { expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
 import { createElement } from "../../src/core/answers/blocks";
 import { figuresInMind, figuresInSentence } from "../../src/core/answers/checks/figureOccurrences";
+import { textOf } from "../../src/core/answers/checks/readText";
 import {
   checkText,
   everySentence,
   figuresByBlock,
   type SelectedSentence,
-  textOf,
 } from "../../src/core/answers/checks/sentences";
 import { CALCULATED_FIGURE_NODE, CHART_NODE } from "../../src/core/api";
 import type { NodeJSON } from "../../src/shared/blockJson";

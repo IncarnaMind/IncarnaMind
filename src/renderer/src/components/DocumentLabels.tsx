@@ -59,7 +59,7 @@ export function YourNoteLabel({ item }: { item: Pick<Document, "yourNote"> }) {
 export function DocumentStatusLabel({ item }: { item: Document }) {
   const t = useT();
   const language = useLanguage();
-  const fileState = fileStatusLabel(item.fileStatus);
+  const fileState = fileStatusLabel(item);
   if (fileState) {
     return (
       <span

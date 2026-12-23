@@ -71,9 +71,9 @@ test.afterEach(async () => {
 const launched = (data: string, { command }: Client) =>
   launchApp(data, {
     home,
-    ...(command === "claude" && { ownAi: join(bin, command) }),
-    ...(command === "codex" && { ownCodex: join(bin, command) }),
-    ...(command === "opencode" && { ownOpenCode: join(bin, command) }),
+    ...(command === "claude" && { ownAi: programAt(bin, command) }),
+    ...(command === "codex" && { ownCodex: programAt(bin, command) }),
+    ...(command === "opencode" && { ownOpenCode: programAt(bin, command) }),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },

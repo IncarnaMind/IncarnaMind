@@ -39,6 +39,7 @@ import { nodesByPlace, noteXmlIn, readWordDocument } from "../../documents/forma
 import { WORD_LOOK_VERSION } from "../../documents/formats/docxLook";
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { relationshipsOf } from "../../documents/formats/officePackage";
+import { keptWholeIn } from "../../documents/formats/wordControls";
 import { listOfParagraph, readWordNumbering } from "../../documents/formats/wordNumbering";
 import { readStyleTable } from "../../documents/formats/wordStyleTable";
 import {
@@ -65,6 +66,7 @@ import { figureWithheldText } from "../figures";
 import type { ExportLabels } from "../labels";
 import { noteChecks } from "../noteChecks";
 import { checkWellFormed, PackagePartError, PackageWriter } from "../packagePatch/package";
+import { updateProperties } from "../packagePatch/properties";
 import {
   appendInside,
   applySplices,
@@ -90,6 +92,7 @@ import { annotateKeptCitations, recordKeptCitationBookmarks } from "./citationRo
 import { styleWritten, type Written } from "./citations";
 import { DocumentPatch } from "./document";
 import { refreshFields } from "./fields";
+import { leftFiguresOf } from "./leftFigures";
 import {
   type Counterpart,
   changesWithin,
@@ -110,6 +113,7 @@ import {
   RELATIONSHIP_TYPES,
   reserveIds,
 } from "./parts";
+import { rewordedParagraphs, rewordRepeatedTitles } from "./repeatedTitles";
 import {
   commentLosses,
   furnitureParts,
@@ -117,6 +121,7 @@ import {
   keptFurniture,
   unknownParts,
 } from "./report";
+import { takeOutComments } from "./takeOutComments";
 import { prepareWordToc } from "./toc";
 
 export interface WordPatchInput {
@@ -142,6 +147,8 @@ export interface WordPatchInput {
   review: ReviewChoices;
   /** The Mind's comments (#328), written back into the file with their threads and resolved state. */
   comments?: readonly MindComment[];
+  /** The file's comments to take out of it, by `w:id`. */
+  takeOut?: ReadonlySet<string> | "all";
   /** The page numbers and watermark the file carries (#1258). */
   marks?: PrintedMarks;
   /** Whether a note of the file whose own mark is gone may keep its text (./noteRefs). */
@@ -159,6 +166,8 @@ export interface WordPatchResult {
   /** The footnotes the finished document refers to, the ones the file already had included (#2193). */
   footnotes: number;
   aiTextMarked: boolean;
+  /** How many of `takeOut` were taken out. */
+  takenOut: number;
 }
 
 /** The text width a section leaves, in twips, for new tables and pictures: US Letter's with 1 inch margins if it doesn't say. */
@@ -166,7 +175,7 @@ const DEFAULT_WIDTH = 9360;
 
 export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchResult> {
   const pkg = await openWordPackage(input.bytes);
-  const base = await readWordDocument(pkg, await reviewOf(pkg));
+  const base = await readWordDocument(pkg, await reviewOf(pkg), keptWholeIn(input.blocks));
   const writer = new PackageWriter(pkg.zip);
   // Checks the part can be spliced: it encodes back to the same bytes.
   await writer.text(pkg.part);
@@ -533,7 +542,31 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     if (refreshed !== text) writer.set(pkg.part, refreshed);
     text = refreshed;
   }
+  const takenOut = await takeOutComments(
+    writer,
+    pkg.part,
+    documentRelationships,
+    input.takeOut ?? new Set(),
+  );
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
+  // With the User's edits tracked, the file still reads the old words until they are accepted.
+  const reworded =
+    text === base.text || input.review.trackAs !== null
+      ? null
+      : rewordedParagraphs(importedByPlace, current, (node) => sourceOf(node)?.n ?? null);
+  if (reworded) await rewordRepeatedTitles(writer, pkg.part, documentRelationships, reworded);
+  await updateProperties(writer, reworded);
+  // Tracked or not: accepting the changes leaves a header as it is.
+  const leftFigures =
+    text !== base.text &&
+    (await leftFiguresOf(
+      writer,
+      pkg.part,
+      documentRelationships,
+      importedByPlace,
+      current,
+      (node) => sourceOf(node)?.n ?? null,
+    ));
 
   const report: WordExportReport = {
     notKept: [
@@ -547,6 +580,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     ...(holdsUserEdits(review, text, [...notes.footnote, ...notes.endnote]) && {
       editsTracked: true as const,
     }),
+    ...(leftFigures && { leftFigures }),
   };
   const patched = await writer.write(deflateRawSync, checkWellFormed);
   const data = (await citationTracker?.readBack(patched)) ?? patched;
@@ -564,6 +598,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     checkComments: review.checkComments(),
     footnotes: docxWriter.footnoteCount + addedFootnotes,
     aiTextMarked: review.hasAiTextMarks(),
+    takenOut,
   };
 }
 

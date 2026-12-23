@@ -46,6 +46,7 @@ export const messages = {
   "transcript.speaker.me": "我",
   "transcript.speaker.name": "名字",
   "transcript.speaker.new": "新建发言人…",
+  "transcript.speaker.notInNotes": "未能在笔记里更改发言人的名字。",
   "transcript.speaker.numbered": "发言人 {n}",
   "transcript.speaker.set": "已改为 {name} 说的",
   "transcript.speaker.them": "对方",

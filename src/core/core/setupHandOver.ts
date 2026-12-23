@@ -6,10 +6,13 @@ import { createHandOver } from "../agentFiles/handOver";
 import { dropTakenBackCopies } from "../agentFiles/kept";
 import { createOwnChanges } from "../agents/ownChanges";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
+import { createKeptResults } from "../answers/checks/keptResults";
+import { isRead } from "../answers/checks/readAgain";
 import { keepsAView } from "../answers/checks/sentences";
 import { createKeptDecks } from "../decks/kept";
 import { createNodeDeckFiles } from "../decks/places";
 import { hashBytes } from "../documents/files";
+import { lastReadAt } from "../documents/lastRead";
 import { contentWithoutChecks } from "../mindText";
 import { inFlow } from "../timing/flows";
 import type { Stage27 } from "./setupMeetingOffers";
@@ -25,6 +28,7 @@ export function setupHandOver(ctx: Stage27) {
     dataDir,
     db,
     documents,
+    events,
     fileChecks,
     handedFiles,
     late,
@@ -50,6 +54,30 @@ export function setupHandOver(ctx: Stage27) {
     if (!lifetime.signal.aborted) lastLanguage = settings.get().language;
     return lastLanguage;
   };
+  const log = adapters.log ?? silentLogger;
+  const keepResults = createKeptResults({
+    fileChecks,
+    checks,
+    document: (documentId) => documents.get(documentId),
+    lastReadAt: (documentId, contentHash) => lastReadAt(db, documentId, contentHash),
+    running: (targetId) =>
+      [
+        ...checks.runningChecks(),
+        ...late.ownAiChecks.runningChecks(),
+        ...(late.acpNarrowChecks?.runningWhole() ?? []),
+      ].some(({ mindId }) => mindId === targetId),
+    needLook: (targetId) =>
+      late
+        .handedMarks(targetId, null)
+        .needLook.filter(({ result }) => result !== "not-checked")
+        .map(({ checkId }) => checkId),
+    now,
+    log,
+  });
+  events.on("document.status", (document) => {
+    if (isRead(document) && fileChecks.find(document.id, document.contentHash))
+      void keepResults(document.id, document.contentHash);
+  });
   const handOver = createHandOver({
     store: handedFiles,
     dataDir,
@@ -148,7 +176,15 @@ export function setupHandOver(ctx: Stage27) {
     assign: (documentId, folderId) => void library.assign(documentId, folderId),
     existingCheck: (documentId, contentHash) =>
       fileChecks.find(documentId, contentHash)?.targetId ?? null,
-    makeCheck: (input) => inFlow("verify", () => checks.makeCheck(input)),
+    makeCheck: async (input) => {
+      // With nothing checked as it lands, the version waits on what still stands of the one before.
+      if (input.contentHash !== undefined && !settings.get().user.checkAssistantWrites) {
+        await keepResults(input.documentId, input.contentHash);
+      }
+      const made = await inFlow("verify", () => checks.makeCheck(input));
+      if (made.ok) fileChecks.used(made.targetId);
+      return made;
+    },
     checkUnasked: (mindId, options) => inFlow("verify", () => checks.checkUnasked(mindId, options)),
     mindTitle: (mindId) => (fileCheckIdOf(mindId) === null ? minds.get(mindId).title : ""),
     noteAt: (mindId) => {
@@ -172,14 +208,23 @@ export function setupHandOver(ctx: Stage27) {
       if (!lifetime.signal.aborted) mindsChanged();
     },
     marks: (mindId, reach) => {
-      const { needLook, ...marks } = late.handedMarks(mindId, reach);
-      return { ...marks, needLook: needLook.map(({ checkId: _, ...claim }) => claim) };
+      const {
+        needLook,
+        supportedIds: _,
+        outdated: _outdated,
+        ...marks
+      } = late.handedMarks(mindId, reach);
+      return {
+        ...marks,
+        left: checks.toJudgeOutside(mindId, true) > 0,
+        needLook: needLook.map(({ checkId: __, ...claim }) => claim),
+      };
     },
     say: (key, params) => translate(languageNow(), key, params),
     language: languageNow,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     checksWritten: () => settings.get().user.checkAssistantWrites,
-    log: adapters.log ?? silentLogger,
+    log,
   });
   const keptDecks = createKeptDecks({ db, dataDir, now });
   const documentLive = (documentId: string) =>
@@ -243,6 +288,7 @@ export function setupHandOver(ctx: Stage27) {
     handOver,
     home,
     isAppOwnDeckChange,
+    keepResults,
     keptDecks,
     recordAppDeckWrite,
   };

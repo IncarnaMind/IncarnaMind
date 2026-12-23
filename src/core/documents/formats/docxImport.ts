@@ -72,7 +72,7 @@ import {
 } from "../../api";
 import { emuToPixels } from "../../pageDefaults";
 import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
-import { paragraphHeadingLevel, textIn } from "./docx";
+import { textIn } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
 import { holdsUnfilled, isUnfilled, rowsOf } from "./docxControls";
@@ -93,10 +93,12 @@ import {
   WordRefusedError,
   type WordReview,
 } from "./docxPackage";
+import { paragraphHeadingLevel } from "./docxStyles";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
 import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
+import { type KeptWhole, opensControl } from "./wordControls";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -113,6 +115,8 @@ import {
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 /** The most picture bytes one import puts into a Mind; the rest are kept as is. */
 const MAX_IMAGES_BYTES = 64 * 1024 * 1024;
+/** A table and one inside it open; Word files can nest them thousands deep. */
+const OPEN_TABLE_DEPTH = 2;
 
 /** A Word document read as a Mind's Blocks. */
 export interface WordStructure {
@@ -279,12 +283,15 @@ export function kindAt(file: PlaceFile, source: string, kind: WordAtomKind): boo
   }
 }
 
+/** `closed`: the content controls and tables to keep as one Block each, as the Note read for has them (`keptWholeIn`). */
 export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
+  closed: KeptWhole = new Set(),
 ): Promise<WordDocument> {
   try {
     const reader = await Reader.open(pkg, review);
+    reader.keptWhole = closed;
     return reader.readDocument();
   } catch (error) {
     throw refusalOf(error);
@@ -673,6 +680,9 @@ class Reader {
   /** Each element name's elements, in document order: a place's element is at its number. */
   private readonly byName = new Map<string, XmlElement[]>();
   readonly origins = new Map<NodeJSON, XmlElement>();
+  keptWhole: KeptWhole = new Set();
+  /** How many tables what is being read is in. */
+  private tablesAround = 0;
   private readonly merged = new Map<NodeJSON, XmlElement[]>();
   /** The run whose content is being read. */
   private currentRun: XmlElement | null = null;
@@ -1189,10 +1199,12 @@ class Reader {
           items.push(this.paragraph(element, inCell));
           break;
         case "w:tbl":
-          items.push({ node: this.table(element, inCell), list: null });
+          items.push({ node: this.table(element), list: null });
           break;
         case "w:sdt":
-          items.push({ node: this.blockControl(element), list: null });
+          if (opensControl(element) && !this.keptWhole.has(this.place(element)))
+            this.collect(child(element, "w:sdtContent") ?? element, items, inCell);
+          else items.push({ node: this.blockControl(element), list: null });
           break;
         case "w:customXml":
           this.collect(element, items, inCell);
@@ -1220,7 +1232,7 @@ class Reader {
     }
   }
 
-  /** A block content control (a table of contents, a cover page, a form's section): kept as is. */
+  /** A block content control that isn't only text (a table of contents, a cover page, a date): kept as is. */
   private blockControl(sdt: XmlElement): NodeJSON {
     const gallery = descendants(child(sdt, "w:sdtPr") ?? sdt, "w:docPartGallery")[0]?.attrs[
       "w:val"
@@ -1366,11 +1378,16 @@ class Reader {
   // -------------------------------------------------------------------------
   // Tables
 
-  private table(tbl: XmlElement, nested: boolean): NodeJSON {
+  private table(tbl: XmlElement): NodeJSON {
     const rows = rowsOf(tbl, this.promptRuns, (element) => this.marker(element));
-    if (nested || rows.length === 0) {
-      return this.blockAtom("table", this.place(tbl), { text: blockText(tbl) });
-    }
+    const place = this.place(tbl);
+    if (
+      rows.length === 0 ||
+      this.tablesAround >= OPEN_TABLE_DEPTH ||
+      (this.tablesAround > 0 && this.keptWhole.has(place))
+    )
+      return this.blockAtom("table", place, { text: blockText(tbl) });
+    this.tablesAround++;
     const gridColumns = descendants(child(tbl, "w:tblGrid") ?? tbl, "w:gridCol").length;
 
     interface Placed {
@@ -1456,6 +1473,7 @@ class Reader {
       if (!empty) this.blocks(cell.cell, content.get(into) ?? [], true);
     }
     this.tableLook = outer;
+    this.tablesAround--;
 
     const tableRows: NodeJSON[] = placed.map((row, r) => {
       const trPr = rows[r] && child(rows[r].element, "w:trPr");

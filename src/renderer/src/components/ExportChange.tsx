@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from "react";
-import { answerCheckComments, type ExportResult } from "../exports";
+import { answerCheckComments, answerTrackEdits } from "../exportRewrites";
+import type { ExportResult } from "../exports";
 import { useT } from "../i18n";
 import { CitationPlaceLine } from "./CitationPlace";
 import { MarkAiTextLine } from "./MarkAiText";
@@ -21,6 +22,7 @@ export function ExportChange({
   format: "docx" | "pdf";
   changing: NonNullable<Changing>;
 }) {
+  const t = useT();
   const rows = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const before = document.activeElement;
@@ -30,7 +32,7 @@ export function ExportChange({
       }
     };
   }, []);
-  const asking = `${changing.mark ? "mark" : ""} ${changing.places ? "place" : ""} ${changing.comments ? "comments" : ""}`;
+  const asking = `${changing.mark ? "mark" : ""} ${changing.places ? "place" : ""} ${changing.comments ? "comments" : ""} ${changing.edits ? "edits" : ""}`;
   useEffect(() => {
     if (asking) rows.current?.querySelector("button")?.focus();
   }, [asking]);
@@ -40,38 +42,61 @@ export function ExportChange({
       {changing.places && (
         <CitationPlaceLine mindId={mindId} format={format} count={changing.places} />
       )}
-      {changing.comments && <CheckCommentsLine mindId={mindId} />}
+      {changing.comments && (
+        <ChoiceLine
+          of="comments"
+          question={t("export.checkComments.ask")}
+          answers={[
+            ["add", t("export.checkComments.add"), () => answerCheckComments(mindId, true)],
+            ["leave", t("export.checkComments.leave"), () => answerCheckComments(mindId, false)],
+          ]}
+        />
+      )}
+      {changing.edits && (
+        <ChoiceLine
+          of="edits"
+          question={t("export.trackChanges.ask")}
+          answers={[
+            ["track", t("export.trackChanges.track"), () => answerTrackEdits(mindId, true)],
+            ["plain", t("export.trackChanges.plain"), () => answerTrackEdits(mindId, false)],
+          ]}
+        />
+      )}
     </div>
   );
 }
 
-/**
- * Whether this Note's Word file, from someone else, gets check comments, in Change, one click
- * each, with what they give away in the question: the same file is written again (#110).
- */
-function CheckCommentsLine({ mindId }: { mindId: string }) {
-  const t = useT();
+/** A question about this Word file with its answers, one click each: the same file is written again (#110). */
+function ChoiceLine({
+  of,
+  question,
+  answers,
+}: {
+  of: string;
+  question: string;
+  answers: readonly [name: string, label: string, pick: () => Promise<void>][];
+}) {
   const id = useId();
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
       <p
         id={`${id}-question`}
-        data-testid="export-comments-question"
+        data-testid={`export-${of}-question`}
         className="min-w-0 text-ui leading-5 text-ink-secondary"
       >
-        {t("export.checkComments.ask")}
+        {question}
       </p>
       <span className="flex shrink-0 gap-2">
-        {([true, false] as const).map((answer) => (
+        {answers.map(([name, label, pick]) => (
           <button
-            key={String(answer)}
+            key={name}
             type="button"
-            data-testid={`export-comments-${answer ? "add" : "leave"}`}
+            data-testid={`export-${of}-${name}`}
             aria-describedby={`${id}-question`}
-            onClick={() => void answerCheckComments(mindId, answer)}
+            onClick={() => void pick()}
             className={buttonStyle("secondary", "sm")}
           >
-            {t(answer ? "export.checkComments.add" : "export.checkComments.leave")}
+            {label}
           </button>
         ))}
       </span>

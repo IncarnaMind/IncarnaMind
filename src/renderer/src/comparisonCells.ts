@@ -2,11 +2,8 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import { withMissingMarkers } from "../../core/answers/markerPlacement";
 import type { Citation, CitationAttributes, ComparisonCellRef, SignOffNow } from "../../core/api";
-import {
-  gateCitation,
-  isWallBlocked,
-  withheldDocumentLabel,
-} from "../../core/checkRecord/wallGate";
+import { gateCitation, isWallBlocked } from "../../core/checkRecord/wallGate";
+import { withheldDocumentLabel } from "../../core/checkRecord/withheldLabel";
 import { citationNode, type NodeJSON, withCitations } from "../../shared/blockJson";
 import {
   comparisonCellOf,
@@ -24,7 +21,7 @@ import {
   signOffsOf,
 } from "../../shared/signOffs";
 import { sourceText } from "../../shared/sources";
-import { writeClipboardHtml } from "./clipboard";
+import { writeClipboardNote } from "./clipboard";
 import type { ComparisonCellHandle, ComparisonCellTarget } from "./comparisonCellHandle";
 import { comparisonCellKey, comparisonCellRef } from "./comparisonCellHandle";
 import { useComparisonCells } from "./comparisonCellState";
@@ -33,7 +30,7 @@ import type { ComparisonTableHandle } from "./comparisonTableState";
 import { core } from "./core";
 import { comparisonCellInRow, comparisonTableIn } from "./editor/comparisonCommands";
 import { reportCopyNotice, sourceContext, takeCopyNotice } from "./editor/copyCitations";
-import { citationsIn, wordFootnoteHtml } from "./editor/copyNotes";
+import { citationsIn } from "./editor/copyNotes";
 import { asOneStep, offerEditorUndo, undoStackOf } from "./editor/editorUndo";
 import {
   currentSigner,
@@ -369,7 +366,7 @@ function copyTable(
     const rowOutcome = documentId !== "" ? gate.checkId(documentId) : null;
     const rowLabel =
       rowOutcome && isWallBlocked(rowOutcome)
-        ? withheldDocumentLabel(rowOutcome.walledFolder ?? "", translateNow)
+        ? withheldDocumentLabel(translateNow)
         : String(row.attrs.documentName ?? "");
     const cells: ProseMirrorNode[] = [tableCell.create(null, textBlock(rowLabel))];
     const cited: string[] = [];
@@ -381,7 +378,7 @@ function copyTable(
       for (const citation of citationsIn(source.content)) {
         const gated = gateCitation(citation, gate);
         if (gated.ownBlocked) {
-          const withheld = withheldDocumentLabel(gated.own.walledFolder ?? "", translateNow);
+          const withheld = withheldDocumentLabel(translateNow);
           cited.push(`${comparisonLabelOf(question)}: ${withheld}`);
           continue;
         }
@@ -417,7 +414,7 @@ export async function copyComparisonCells(
   const plain = text.trim();
   const noticed = takeCopyNotice(dom);
   try {
-    await writeClipboardHtml(wordFootnoteHtml(dom.innerHTML), plain, { fallbackToText: true });
+    await writeClipboardNote(dom.innerHTML, plain, { fallbackToText: true });
     if (noticed) reportCopyNotice();
   } catch (error) {
     console.warn("Comparison cell copy failed.", error);

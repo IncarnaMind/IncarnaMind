@@ -6,9 +6,11 @@ import type { WorkbookCells } from "./verifyTables";
 export interface TableGridHeadings {
   headings: string[];
   cellColumns: Map<Y.XmlElement, readonly number[]>;
+  /** A sheet's title and unit rows, which stand over its headings and under none. */
+  overHeadings: ReadonlySet<Y.XmlElement>;
 }
 
-const spanOf = (cell: Y.XmlElement, attr: "colspan" | "rowspan"): number => {
+export const spanOf = (cell: Y.XmlElement, attr: "colspan" | "rowspan"): number => {
   const value = Number(cell.getAttribute(attr));
   return Number.isInteger(value) && value > 1 ? value : 1;
 };
@@ -24,6 +26,7 @@ export function tableGridHeadings(
   const occupied: boolean[][] = [];
   const cellColumns = new Map<Y.XmlElement, readonly number[]>();
   const headerPlacements: { text: string; col: number; colspan: number; rowspan: number }[][] = [];
+  const before = new Set<Y.XmlElement>();
   let inHeader = true;
   let width = 0;
 
@@ -34,7 +37,10 @@ export function tableGridHeadings(
     const cols: number[] = [];
     const headerCells: { text: string; col: number; colspan: number; rowspan: number }[] = [];
     const allHeaders = cells.length > 0 && cells.every((cell) => cell.nodeName === "tableHeader");
-    if (!allHeaders) inHeader = false;
+    if (!allHeaders) {
+      if (workbook !== undefined && headerPlacements.length === 0) before.add(row);
+      else inHeader = false;
+    }
     const texts = inHeader && allHeaders ? rowCellsOf(row, workbook).map((each) => each.text) : [];
     const rowOccupied = occupied[r] ?? [];
     occupied[r] = rowOccupied;
@@ -70,7 +76,7 @@ export function tableGridHeadings(
       }
     }
   }
-  return { headings, cellColumns };
+  return { headings, cellColumns, overHeadings: before };
 }
 
 /** First cell's trimmed plain text, for quick section-row checks. */

@@ -134,9 +134,19 @@ export interface ClaimCheckScope {
  * as given and the rows of its sheets without figures that apply to it, as the agent that checked
  * it said (`workbookReadBy`, #3986). A result that has it keeps "file" too, which a reading that
  * knows "rows" leaves aside, and a build before it reads as before: every unit, note or heading
- * row of the workbook.
+ * row of the workbook. "table": what a table row of a file was given beside its claim, the column
+ * headings of a table that marks none and the row whole (`rowGivenWith`); it keeps "file" too.
+ * "footnote": a footnote's sentence, judged as one of its own; a check without it on a footnote's
+ * words is of the sentence around it (#4978).
  */
-export type JudgedWithKind = "file" | "framing" | "frame" | "opening" | "rows";
+export type JudgedWithKind =
+  | "file"
+  | "framing"
+  | "frame"
+  | "opening"
+  | "rows"
+  | "table"
+  | "footnote";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
 export type JudgedWith = Partial<Record<JudgedWithKind, string>>;
@@ -207,14 +217,16 @@ export interface ContradictionWatchRun {
 export type CheckMindMode = "all" | "changed" | "added";
 
 /**
- * A sentence's check that Documents added since could change (#993): one
- * found unsupported or not checked, and the Documents added to the scope it
- * used after it was made. Supported and contradicted checks already have
- * their evidence, and contradiction watch checks its own marks.
+ * A sentence's check that Documents added or changed since could change (#993): one found
+ * unsupported or not checked, by any in the scope it used, and one supported or contradicted by a
+ * Document added that shares the text of one it rests on. Contradiction watch checks its own marks.
  */
 export interface DocumentsAddedSince {
   checkId: string;
+  /** Those added to that scope since. */
   documentIds: string[];
+  /** Those there before that have a newer version since, with none of it read by the check. */
+  changed?: string[];
 }
 
 export interface CheckMindInput {
@@ -288,6 +300,11 @@ export interface MindCheckRun {
    * removed, while User edits in other Blocks stay under `#3840`.
    */
   uncheckedBlocks?: string[];
+  /**
+   * How much of a Note the check read (`CHECK_READS`); absent for one by an older release, which
+   * read less: a sentence it left may be one the User wrote long before (#5003).
+   */
+  reads?: number;
 }
 
 export interface TextStretch {

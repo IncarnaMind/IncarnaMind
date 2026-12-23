@@ -23,6 +23,7 @@ import {
   wordFileOf,
   wordFingerprint,
   wordImportProgressOf,
+  wordOriginOf,
   wordReportOf,
   wordSourceOf,
 } from "../../src/shared/wordFiles";
@@ -798,6 +799,30 @@ describe("a long document", () => {
         "SELECT completed_at FROM word_packages",
       )[0]?.completed_at,
     ).not.toBeNull();
+  });
+
+  // protects=a Word file's Note is made with its file and whose it is, or not at all: someone else's file can't become a Note that says it is the User's own (#4949); fails_when=a full disk leaves a Note without its file and origin, which goes on at the next start as the User's
+  test("an import whose first write is refused leaves no Note behind", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const path = await saveFile(dataDir, "Terms.docx", longDocument(2));
+    queryDatabase(
+      dataDir,
+      `CREATE TRIGGER refuse_content BEFORE INSERT ON mind_updates
+       BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`,
+    );
+    await expect(core.importWordFile({ path, origin: "someone-else" })).rejects.toThrow(
+      "database or disk is full",
+    );
+    queryDatabase(dataDir, "DROP TRIGGER refuse_content");
+    expect(await core.listMinds()).toEqual([]);
+    expect(queryDatabase(dataDir, "SELECT 1 FROM word_packages")).toEqual([]);
+
+    const result = await core.importWordFile({ path, origin: "someone-else" });
+    if (!result.ok) throw new Error(result.refusal);
+    const client = await connectToMind(core, result.mind.id);
+    await importDone(client);
+    expect(wordOriginOf(client.doc)).toBe("someone-else");
   });
 
   test("an import a quit cut short goes on from where it was at the next start", async () => {

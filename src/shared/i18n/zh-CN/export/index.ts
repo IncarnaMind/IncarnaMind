@@ -16,6 +16,7 @@ import { messages as citationPlaceMessages } from "./citationPlace";
 import { messages as citationStyleMessages } from "./citationStyle";
 import { messages as citedCitationsMessages } from "./citedCitations";
 import { messages as citedDocumentsMessages } from "./citedDocuments";
+import { messages as cleanMessages } from "./clean";
 import { messages as commentMessages } from "./comment";
 import { messages as commentFailedChecksMessages } from "./commentFailedChecks";
 import { messages as contentsMessages } from "./contents";
@@ -33,6 +34,7 @@ import { messages as htmlMessages } from "./html";
 import { messages as includeMyCommentsMessages } from "./includeMyComments";
 import { messages as includeQuestionsMessages } from "./includeQuestions";
 import { messages as keywordsMessages } from "./keywords";
+import { messages as leftFiguresMessages } from "./leftFigures";
 import { messages as markAiTextMessages } from "./markAiText";
 import { messages as menuMessages } from "./menu";
 import { messages as moreMessages } from "./more";
@@ -62,6 +64,7 @@ import { messages as trackedMessages } from "./tracked";
 import { messages as tryAgainMessages } from "./tryAgain";
 import { messages as unmarkedMessages } from "./unmarked";
 import { messages as unnamedDocumentMessages } from "./unnamedDocument";
+import { messages as unnamedSourcesMessages } from "./unnamedSources";
 import { messages as unverifiedMessages } from "./unverified";
 import { messages as watermarkMessages } from "./watermark";
 import { messages as wordMessages } from "./word";
@@ -85,6 +88,7 @@ export const messages = {
   ...citationStyleMessages,
   ...citedCitationsMessages,
   ...citedDocumentsMessages,
+  ...cleanMessages,
   ...commentMessages,
   ...commentFailedChecksMessages,
   ...contentsMessages,
@@ -102,6 +106,7 @@ export const messages = {
   ...includeMyCommentsMessages,
   ...includeQuestionsMessages,
   ...keywordsMessages,
+  ...leftFiguresMessages,
   ...markAiTextMessages,
   ...menuMessages,
   ...moreMessages,
@@ -131,6 +136,7 @@ export const messages = {
   ...tryAgainMessages,
   ...unmarkedMessages,
   ...unnamedDocumentMessages,
+  ...unnamedSourcesMessages,
   ...unverifiedMessages,
   ...watermarkMessages,
   ...wordMessages,

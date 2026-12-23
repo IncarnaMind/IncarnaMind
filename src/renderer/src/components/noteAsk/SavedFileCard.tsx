@@ -7,11 +7,12 @@ import type {
 import { useAiOutputsStore } from "../../aiOutputsStore";
 import { files } from "../../core";
 import { KIND_LABELS, showFileLabelKey } from "../../fileInfo";
+import { handedFileThere, isHandedFile, saveHandedCopy, useHandedInMenu } from "../../handedOnDisk";
 import { useT } from "../../i18n";
 import { useSavedFileActions } from "../../outputFiles";
 import { setColumnOpen } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { CheckLineIcon, FolderLineIcon, MoreLineIcon } from "../icons";
+import { CheckLineIcon, ExportLineIcon, FolderLineIcon, MoreLineIcon } from "../icons";
 import { ProblemLine } from "../ProblemLine";
 import { menuClass, menuItemClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
@@ -34,8 +35,8 @@ const showNamedFileLabelKey = (platform: string) =>
 /**
  * A file the AI saved in the Output location (#3751) or handed over to the Library (#3653):
  * uses the shared `ArtifactReplyCard` shell, and every file card offers the same actions in the
- * same order: Open, quiet Check when the file has text not yet checked, and Show in folder inside
- * its menu.
+ * same order: Open, quiet Check when the file has text not yet checked, and inside its menu Show in
+ * folder and, for a file handed over, Save a copy (#5002).
  */
 export function SavedFileCard(props: SavedFileCardProps) {
   const t = useT();
@@ -114,7 +115,17 @@ export function SavedFileCard(props: SavedFileCardProps) {
         : persistedFile !== null
           ? persistedFile.needsCheck
           : false);
-  const canShow = savedPath !== null || (!deleted && documentId !== null);
+  const handedDocument =
+    savedPath === null && !deleted && liveDocument && isHandedFile(liveDocument)
+      ? liveDocument
+      : null;
+  const showsFile =
+    savedPath !== null ||
+    (!deleted &&
+      documentId !== null &&
+      (handedDocument === null || handedFileThere(handedDocument)));
+  useHandedInMenu(menu.open && handedDocument ? handedDocument.id : null);
+  const hasMenu = showsFile || handedDocument !== null;
 
   const openInTab =
     !deleted && documentId !== null && liveDocument !== undefined
@@ -179,7 +190,7 @@ export function SavedFileCard(props: SavedFileCardProps) {
               <span>{t("mindCheck.check")}</span>
             </button>
           )}
-          {canShow && (
+          {hasMenu && (
             <>
               <button
                 {...menu.buttonProps}
@@ -198,7 +209,7 @@ export function SavedFileCard(props: SavedFileCardProps) {
                 data-testid="note-column-saved-menu"
                 className={menuClass}
               >
-                {menu.open && (
+                {menu.open && showsFile && (
                   <button
                     type="button"
                     role="menuitem"
@@ -216,6 +227,24 @@ export function SavedFileCard(props: SavedFileCardProps) {
                   >
                     <FolderLineIcon className="shrink-0 text-ink-meta" />
                     <span className="min-w-0 flex-1 truncate">{showTip}</span>
+                  </button>
+                )}
+                {menu.open && handedDocument && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="note-column-saved-copy"
+                    onClick={() => {
+                      menu.close();
+                      void saveHandedCopy(
+                        handedDocument,
+                        version === null ? null : { number: version },
+                      );
+                    }}
+                    className={`${menuItemClass} pl-2`}
+                  >
+                    <ExportLineIcon className="shrink-0 text-ink-meta" />
+                    <span className="min-w-0 flex-1 truncate">{t("unsaved.saveCopy")}</span>
                   </button>
                 )}
               </div>

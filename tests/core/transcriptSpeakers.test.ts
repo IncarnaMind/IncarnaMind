@@ -116,7 +116,9 @@ describe("Who's who in a Transcript (#138)", { timeout: 60_000 }, () => {
     await client.settled();
     await core.closeMind(mind.id);
     const at = (cue: Cue, name: string) => `${name} · ${clockTime(cue.startMs)}`;
-    expect(await exported(core, mind.id)).toContain(at(first, "Speaker 1"));
+    const unnamed = await exported(core, mind.id);
+    expect(unnamed).toContain(`, ${clockTime(first.startMs)}`);
+    expect(unnamed).not.toContain("Speaker");
 
     await choose(core, transcript.id, cues, first, { name: "Dana Whitfield" }, true);
     await choose(core, transcript.id, cues, second, { name: "Priya" });
@@ -125,10 +127,9 @@ describe("Who's who in a Transcript (#138)", { timeout: 60_000 }, () => {
       labels: { "Speaker 1": "Dana Whitfield", "Speaker 3": "Priya" },
       lines: { ...passed.lines, [`${second.startMs} Them`]: "Speaker 3" },
     });
-    let text = await exported(core, mind.id);
+    const text = await exported(core, mind.id);
     expect(text).toContain(at(first, "Dana Whitfield"));
     expect(text).toContain(at(second, "Priya"));
-    expect(text).not.toContain(at(first, "Speaker 1"));
 
     // Naming the new Speaker again, every line by them, the moved line among them, follows.
     await choose(core, transcript.id, cues, second, { name: "Priya Shah" }, true);
@@ -141,9 +142,7 @@ describe("Who's who in a Transcript (#138)", { timeout: 60_000 }, () => {
     });
     expect(undone.speakers).toEqual(named.speakers);
     await core.setTranscriptSpeakers({ documentId: transcript.id, speakers: passed });
-    text = await exported(core, mind.id);
-    expect(text).toContain(at(first, "Speaker 1"));
-    expect(text).toContain(at(second, "Speaker 2"));
+    expect(await exported(core, mind.id)).toBe(unnamed);
     expect((await transcriptOf(core, meeting.id)).speakers).toEqual(passed);
 
     // Nothing else changed: the file, its version, and the labels the Note's Citations keep.

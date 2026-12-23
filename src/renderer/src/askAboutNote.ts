@@ -213,6 +213,26 @@ const fixAllSentencesFor = <T>(sentences: readonly T[], path: FixAllPath): T[] =
   return limit === null ? [...sentences] : sentences.slice(0, limit);
 };
 
+/**
+ * Asks the User's own AI for the corrected words of `sentences` of a file of theirs, which it leaves
+ * alone (#4992). Whether it went.
+ */
+export function askForCorrections(
+  agent: AgentPairing,
+  targetId: string,
+  state: EditorState,
+  sentences: AskedSentence[],
+): Promise<boolean> {
+  const gated = gateFixQuotes(targetId, state, sentences, agent);
+  return askAgent(
+    agent,
+    targetId,
+    { kind: "fix", sentences: fixAllSentencesFor(gated, "link") },
+    undefined,
+    { partial: { total: gated.length, corrections: true } },
+  );
+}
+
 /** Asks the User's own AI to fix `sentences` of the Note shown in `state`. Whether it went. */
 export function askToFix(
   agent: AgentPairing,
@@ -252,7 +272,7 @@ export function askToFix(
     const capped = fixAllSentencesFor(linkGated, "link");
     return linkGated.length > capped.length
       ? askAgent(agent, mindId, { kind: "fix", sentences: capped }, undefined, {
-          fixTotal: linkGated.length,
+          partial: { total: linkGated.length },
         })
       : askAgent(agent, mindId, { kind: "fix", sentences: capped });
   });

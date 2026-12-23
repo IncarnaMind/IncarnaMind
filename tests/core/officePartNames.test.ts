@@ -107,6 +107,7 @@ describe("A Word file, deck or workbook is read where its package says its parts
       authors: ["Dana Kim"],
       changes: 1,
       comments: 0,
+      ownComments: 0,
     });
     expect(await core.importWordFile({ path, origin: "own" })).toMatchObject({ ok: true });
     core.close();

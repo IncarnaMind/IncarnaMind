@@ -203,7 +203,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     acpNarrowChecks: createAcpNarrowChecks({
       runner: adapters.ownAi,
       db,
-      askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+      agents,
       consent,
       localOnly: () => embedding.localOnly(),
       isBusy: (mindId) =>
@@ -213,6 +213,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
       events,
       language: () => settings.get().language,
       everInstalled: everInstalledOwnAi,
+      unfinished: (mindId) => checks.toJudgeOutside(mindId) > 0,
     }),
   });
   const invalidateClientPreflight = (client?: string | null) => {

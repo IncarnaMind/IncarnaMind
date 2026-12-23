@@ -6,7 +6,8 @@
  */
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../../shared/aiText";
-import { chartCheckText, chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
+import { isLeftBlank } from "../../../shared/blankLines";
+import { chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
 import {
   keptOn,
@@ -15,31 +16,22 @@ import {
   storedCheck,
 } from "../../../shared/claimChecks";
 import { partCitations, readClaimParts } from "../../../shared/claimParts";
-import {
-  checkableSentenceSpans,
-  claimSentenceFrame,
-  type WaitingProposalRange,
-} from "../../../shared/claimSentences";
+import { checkableSentenceSpans, claimSentenceFrame } from "../../../shared/claimSentences";
 import { keptBinding } from "../../../shared/figureRuns";
 import { countFigureSteps } from "../../../shared/figures";
+import { checkForFootnote, madeForFootnote } from "../../../shared/footnoteChecks";
 import {
   type InlineTextPiece,
   type InlineTextProjection,
   inlineSpan,
-  nodePiece,
   projectInlineText,
   sliceInlineText,
 } from "../../../shared/inlineText";
-import {
-  countingCheckOf,
-  hasMarkIn,
-  isCheckKey,
-  keyedFormats,
-  markValueOf,
-} from "../../../shared/markKeys";
+import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
 import { perBlockText, perElement } from "../../../shared/memo";
-import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
-import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/sentences";
+import { askedWords } from "../../../shared/raisedWords";
+import { sentencesAt } from "../../../shared/sentenceCuts";
+import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
@@ -48,6 +40,7 @@ import {
   onlyLabelsItsRow,
   type WorkbookRowCell,
 } from "../../../shared/workbookTable";
+import { wrapsRead } from "../../../shared/wrappedLines";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
@@ -62,7 +55,6 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
   GENERATED_MARK,
-  PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type TextStretch,
@@ -72,6 +64,8 @@ import {
 } from "../../api";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
 import type { NoteParagraph, RecordCiteNote, RecordCitePlace } from "../../recordCites/referents";
+import { askedIn } from "./checkingMark";
+import { earlierCutsOf } from "./earlierCuts";
 import {
   type FigureOccurrence,
   figuresInMind,
@@ -81,12 +75,19 @@ import {
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
+import { isFootnote, notedWords } from "./footnotes";
+import {
+  inlinePieces,
+  isInText,
+  type Run,
+  waitingChangesIn,
+  waitingProposalRanges,
+} from "./inlinePieces";
+import { figuresIn, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
 import { updateMarkedChecks } from "./updateChecks";
 import type { WorkbookCells } from "./verifyTables";
 import { cellAround, rowCellOf } from "./workbookCellTree";
-
-const BREAK = "hardBreak";
 
 function writeCheck(
   element: Y.XmlElement<Record<string, string | StoredClaimCheck>>,
@@ -94,13 +95,6 @@ function writeCheck(
 ): void {
   if (check) element.setAttribute(CLAIM_CHECK_MARK, storedCheck(check));
   else element.removeAttribute(CLAIM_CHECK_MARK);
-}
-
-type Attributes = Record<string, unknown>;
-
-interface Run {
-  insert: unknown;
-  attributes?: Attributes;
 }
 
 const blank = (run: Run): boolean => typeof run.insert === "string" && run.insert.trim() === "";
@@ -124,14 +118,14 @@ export interface SelectedSentence {
   projection?: InlineTextProjection;
 }
 
-/** A sentence that only names the Document it cites, which no check reads (#3093), where it stands. */
+/** A sentence no check reads (`statesNothing`), where it stands. */
 export interface SourceNameSpan {
   element: Y.XmlElement;
   from: number;
   to: number;
 }
 
-/** The sentences a selection asks to check, and the name-only ones it touched, whose earlier marks go. */
+/** The sentences a selection asks to check, and those that state nothing it touched, whose earlier marks go. */
 export type SelectedSentences =
   | { ok: true; sentences: SelectedSentence[]; waiting: WaitingSentences; named: SourceNameSpan[] }
   | { ok: false; reason: "nothing"; named: SourceNameSpan[] };
@@ -141,54 +135,13 @@ export type SelectedSentences =
  * where its `text` leaves its Citations out (#2002).
  */
 export const noteTextOf = (sentence: Pick<SelectedSentence, "element" | "from" | "to">): string =>
-  textOf(sentence.element).slice(sentence.from, sentence.to);
+  readTextOf(sentence.element).within(sentence.from, sentence.to);
 
-/** A Block's text as checks read it. */
-export function textOf(element: Y.XmlElement): string {
-  if (element.nodeName === CHART_NODE) return chartCheckText(readChart(element.getAttributes()));
-  return layout(element)
-    .map(({ node }) =>
-      node instanceof Y.XmlText
-        ? (node.toDelta() as Run[])
-            .map((run) => (typeof run.insert === "string" ? run.insert : INLINE_NODE))
-            .join("")
-        : node.nodeName === BREAK
-          ? "\n"
-          : INLINE_NODE,
-    )
-    .join("");
-}
-
-export function sentenceSpansIn(element: Y.XmlElement) {
-  if (element.nodeName === CHART_NODE) return [{ from: 0, to: 1 }];
-  return sentenceSpans(
-    textOf(element),
-    layout(element).flatMap(({ node, start }) =>
-      node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE ? [start] : [],
-    ),
-  );
-}
-
-function inlinePieces(element: Y.XmlElement): InlineTextPiece[] {
-  return layout(element).map(({ node, start, size }): InlineTextPiece => {
-    const place = { from: start, to: start + size };
-    if (node instanceof Y.XmlText)
-      return {
-        kind: "text",
-        text: (node.toDelta() as Run[])
-          .map((run) => (typeof run.insert === "string" ? run.insert : INLINE_NODE))
-          .join(""),
-        ...place,
-      };
-    return nodePiece(node.nodeName, node.getAttributes(), place);
-  });
-}
-
-// A projection is never changed once made, so where its Citations start and end is worked out
+// A projection is never changed once made, so where what it leaves out starts and ends is worked out
 // once, and each sentence's words cost no more than its own length (#2523).
 const citationEdges = new WeakMap<
   InlineTextProjection,
-  { starts: Set<number>; ends: Set<number> }
+  { starts: Map<number, number>; ends: Map<number, number> }
 >();
 
 function projectedRange(
@@ -199,19 +152,21 @@ function projectedRange(
 ): InlineTextProjection | null {
   let edges = citationEdges.get(projection);
   if (!edges) {
-    const starts = new Set<number>();
-    const ends = new Set<number>();
+    const starts = new Map<number, number>();
+    const ends = new Map<number, number>();
     for (const piece of pieces)
-      if (piece.kind === "citation") {
-        starts.add(piece.from);
-        ends.add(piece.to);
+      if (piece.kind === "citation" || piece.kind === "removed") {
+        starts.set(piece.from, piece.to);
+        ends.set(piece.to, piece.from);
       }
     countFigureSteps(pieces.length);
     edges = { starts, ends };
     citationEdges.set(projection, edges);
   }
-  while (edges.starts.has(from)) from++;
-  while (edges.ends.has(to)) to--;
+  for (let past = edges.starts.get(from); past !== undefined; past = edges.starts.get(from))
+    from = past;
+  for (let before = edges.ends.get(to); before !== undefined; before = edges.ends.get(to))
+    to = before;
   const span = inlineSpan(projection, from, to);
   return span ? sliceInlineText(projection, span.start, span.end) : null;
 }
@@ -235,12 +190,28 @@ export function wordsReader(element: Y.XmlElement): (from: number, to: number) =
   }
   const pieces = inlinePieces(element);
   const projection = projectInlineText(pieces);
-  return (from, to) => projectedRange(projection, pieces, from, to)?.text ?? "";
+  return (from, to) => projectedRange(projection, pieces, from, to)?.said ?? "";
 }
+
+/** Where a sentence starts in its paragraph as `recordCiteParagraphs` gives it. */
+export const recordPlaceOf = ({
+  element,
+  blockId,
+  from,
+}: Pick<SelectedSentence, "element" | "blockId" | "from">): RecordCitePlace => ({
+  blockId,
+  from: readTextOf(element).offsetOf(from) ?? from,
+});
+
+/** What a sentence's record cites are read by: its words, and where they are in the Note. */
+export const recordReadingOf = (sentence: SelectedSentence) => ({
+  noteText: noteTextOf(sentence),
+  place: recordPlaceOf(sentence),
+});
 
 /** A sentence's words as its check judges them: `checkText`'s claim, without the reading around it. */
 export const claimTextOf = (sentence: SelectedSentence): string =>
-  sentence.projection?.text ?? wordsOf(sentence.element, sentence.from, sentence.to);
+  sentence.projection?.said ?? wordsOf(sentence.element, sentence.from, sentence.to);
 
 /**
  * A sentence as its check reads it: its words; the paragraph it is in, under what stands above it
@@ -264,15 +235,16 @@ export function checkText(
   );
   // A table cell's words alone don't say what its figure is; its table's header row and cell labels do (#3825).
   // Charts keep their own figure context so chart prompts stay unchanged.
-  const words = wordsOf(sentence.element);
+  const words = wrapsRead(wordsOf(sentence.element));
   const around =
     sentence.element.nodeName === CHART_NODE
       ? (sentence.figures?.find((figure) => figure.label)?.context ?? words)
-      : (tableCellContext(sentence.element, words, layouts) ?? words);
+      : (tableCellContext(sentence.element, words, layouts) ??
+        [notedWords(sentence.element, layouts), words].filter(Boolean).join("\n\n"));
   return {
     claim: claimTextOf(sentence),
     ...(sentence.projection && { projection: sentence.projection }),
-    context: [...readAbove(sentence.element), around].join("\n\n"),
+    context: [...readAbove(sentence.element).map(wrapsRead), around].join("\n\n"),
     near: [headingAbove(sentence.element).heading, around].filter(Boolean).join("\n\n"),
     ...(worked.length > 0 && { figures: withAboveNow(worked, sentence.element) }),
   };
@@ -328,33 +300,6 @@ function chartSentence(
   };
 }
 
-function changesIn(element: Y.XmlElement, from: number, to: number): string[] {
-  const found = new Set<string>();
-  const add = (ref: { id: string } | null) => {
-    if (ref) found.add(ref.id);
-  };
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    add(readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE)));
-  }
-  for (const { node, start, size } of layout(element)) {
-    if (start + size <= from || start >= to) continue;
-    if (node instanceof Y.XmlElement) {
-      add(readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE)));
-      continue;
-    }
-    let offset = start;
-    for (const run of node.toDelta() as Run[]) {
-      const length = typeof run.insert === "string" ? run.insert.length : 1;
-      if (offset < to && offset + length > from) {
-        add(readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes)));
-        add(readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes)));
-      }
-      offset += length;
-    }
-  }
-  return [...found];
-}
-
 /** What a Citation, by its attributes, quotes; null for one with no quote. */
 export function citedQuoteOf(attributes: Readonly<Record<string, unknown>>): CitedQuote | null {
   const { documentId, documentName, contentHash, passageId, quote } = attributes;
@@ -375,7 +320,11 @@ function citationNodesIn(
   to: number,
 ): Record<string, unknown>[] {
   return layout(element).flatMap(({ node, start }) =>
-    start >= from && start < to && node instanceof Y.XmlElement && node.nodeName === CITATION_NODE
+    start >= from &&
+    start < to &&
+    node instanceof Y.XmlElement &&
+    node.nodeName === CITATION_NODE &&
+    isInText(node)
       ? [node.getAttributes()]
       : [],
   );
@@ -405,39 +354,11 @@ function perCellWorkbookReader(doc: Y.Doc | null): () => boolean {
 /** The sentences a mark from `from` to `to` lies on, and their words as a check reads them. */
 function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: number) {
   const touched = frame.spans.filter((span) => span.from < to && span.to > from);
-  return {
-    touched,
-    sentence: frame.text.slice(touched[0]?.start ?? 0, touched.at(-1)?.end ?? 0),
-  };
-}
-
-function waitingProposalRanges(element: Y.XmlElement): WaitingProposalRange[] {
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    if (readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE)) !== null) {
-      return [{ from: 0, to: Number.POSITIVE_INFINITY }];
-    }
-  }
-  const ranges: WaitingProposalRange[] = [];
-  for (const { node, start, size } of layout(element)) {
-    if (node instanceof Y.XmlElement) {
-      if (readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE)) !== null) {
-        ranges.push({ from: start, to: start + size });
-      }
-      continue;
-    }
-    let offset = start;
-    for (const run of node.toDelta() as Run[]) {
-      const length = typeof run.insert === "string" ? run.insert.length : 1;
-      if (
-        readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes)) !== null ||
-        readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes)) !== null
-      ) {
-        ranges.push({ from: offset, to: offset + length });
-      }
-      offset += length;
-    }
-  }
-  return ranges;
+  const words = (read: "text" | "said") =>
+    touched.length === 1 && touched[0]
+      ? touched[0].projection[read]
+      : frame.projection[read].slice(touched[0]?.start ?? 0, touched.at(-1)?.end ?? 0);
+  return { touched, sentence: words("text"), said: words("said") };
 }
 
 function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
@@ -447,21 +368,20 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
   const frame = claimSentenceFrame(inlinePieces(element), {
     waitingProposals: waitingProposalRanges(element),
     workbookCell: inWorkbookCell,
+    footnote: isFootnote(element),
+    results: earlierCutsOf(element),
   });
   const spans = frame.spans.map((span) => ({
     ...span,
     cited: citedIn(element, span.from, span.extent),
     citations: citationsIn(element, span.from, span.extent),
   }));
-  return { text: frame.text, pieces: frame.pieces, projection: frame.projection, spans };
+  return { text: frame.projection.said, pieces: frame.pieces, projection: frame.projection, spans };
 }
 
 /** A table's header cell names its column or row: a heading, not a sentence to check (#2378). */
-export function inTableHeader(element: Y.XmlElement): boolean {
-  for (let at = element.parent; at instanceof Y.XmlElement; at = at.parent)
-    if (at.nodeName === "tableHeader") return true;
-  return false;
-}
+export const inTableHeader = (element: Y.XmlElement): boolean =>
+  cellAround(element)?.nodeName === "tableHeader";
 
 /**
  * An Analysis's own table, and every cell of it, while the Note keeps its run: its run's, never
@@ -481,16 +401,20 @@ export const isTableCaption = (element: Y.XmlElement): boolean =>
     .some((node) => node instanceof Y.XmlElement && node.nodeName === ANALYSIS_TABLE_NODE) &&
   onlyNamesItsTable(textOf(element));
 
-/** A sentence that only names the Document it cites says where, not what: no check reads it (#3093). */
-const namesItsSourceOnly = (span: { text: string; citations: readonly CitedSource[] }) =>
-  onlyNamesItsSource(span.text, span.citations);
+/**
+ * A sentence that only names the Document it cites says where, not what (#3093), and a line left to
+ * be filled in says nothing yet (#5023): no check reads either.
+ */
+const statesNothing = (span: { text: string; citations: readonly CitedSource[] }) =>
+  onlyNamesItsSource(span.text, span.citations) || isLeftBlank(span.text);
 
 /** A paragraph no check reads as sentences: a table's heading, an Analysis table's caption or cell. */
 const notSentences = (element: Y.XmlElement) =>
   inTableHeader(element) || inAnalysisTable(element) || isTableCaption(element);
 
 const isText = (el: Y.XmlElement, h: boolean) =>
-  (el.nodeName === "paragraph" || (h && el.nodeName === "heading")) && !notSentences(el);
+  (el.nodeName === "paragraph" || isFootnote(el) || (h && el.nodeName === "heading")) &&
+  !notSentences(el);
 
 /**
  * The sentences each stretch touches, each whole and once: a sentence a
@@ -500,7 +424,7 @@ export function selectedSentences(
   blocks: Y.XmlFragment,
   stretches: readonly TextStretch[],
 ): SelectedSentences {
-  const all = textBlocks(blocks, { charts: true });
+  const all = textBlocks(blocks, { charts: true, notes: true });
   const figures = figuresByBlock(blocks);
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   const idOf = (el: Y.XmlElement) => el.getAttribute(BLOCK_ID_ATTRIBUTE);
@@ -519,7 +443,7 @@ export function selectedSentences(
         const sentence = chartSentence(element, figures.get(blockId) ?? []);
         if (!sentence || seen.has(blockId)) continue;
         seen.add(blockId);
-        const changes = changesIn(element, 0, 1);
+        const changes = waitingChangesIn(element, 0, 1);
         if (changes.length > 0) {
           waiting.sentences.push({ from: { blockId, offset: 0 }, to: { blockId, offset: 1 } });
           waiting.changeIds.push(...changes.filter((id) => !waiting.changeIds.includes(id)));
@@ -542,7 +466,7 @@ export function selectedSentences(
         const key = `${blockId}:${span.from}`;
         if (!touched || seen.has(key)) continue;
         seen.add(key);
-        const changes = changesIn(element, span.from, span.extent);
+        const changes = waitingChangesIn(element, span.from, span.extent);
         if (changes.length > 0) {
           waiting.sentences.push({
             from: { blockId, offset: span.from },
@@ -551,7 +475,7 @@ export function selectedSentences(
           waiting.changeIds.push(...changes.filter((id) => !waiting.changeIds.includes(id)));
           continue;
         }
-        if (namesItsSourceOnly(span)) {
+        if (statesNothing(span)) {
           named.push({ element, from: span.from, to: span.extent });
           continue;
         }
@@ -581,7 +505,7 @@ export function recordCiteParagraphs(blocks: Y.XmlFragment): NoteParagraph[] {
   return textBlocks(blocks).flatMap(({ element }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (element.nodeName !== "paragraph" || typeof blockId !== "string") return [];
-    return [{ blockId, text: textOf(element) }];
+    return [{ blockId, text: readTextOf(element).text }];
   });
 }
 
@@ -613,27 +537,28 @@ export function topLevelBlockId(sentence: Pick<SelectedSentence, "element" | "bl
 /**
  * Every sentence of the Mind's paragraphs, in order, but those holding a change still waiting.
  * With `headings`, its headings' too: in someone else's file a heading, such as a slide's title,
- * may state a claim, and whether it does is the model's to decide (#3412).
+ * may state a claim, and whether it does is the model's to decide (#3412). `figures: false` leaves
+ * out the figures in them, slow to read on a large sheet.
  */
 export function everySentence(
   blocks: Y.XmlFragment,
-  options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string> } = {},
+  options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string>; figures?: boolean } = {},
 ): SelectedSentence[] {
-  const figures = options.onlyBlockIds ? null : figuresByBlock(blocks);
+  const figures = options.onlyBlockIds || options.figures === false ? null : figuresByBlock(blocks);
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
-  return textBlocks(blocks, { charts: true }).flatMap(({ element, busy }) => {
+  return textBlocks(blocks, { charts: true, notes: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (busy || typeof blockId !== "string" || options.onlyBlockIds?.has(blockId) === false)
       return [];
     if (element.nodeName === CHART_NODE) {
       const sentence = chartSentence(element, figures?.get(blockId) ?? []);
-      return sentence && changesIn(element, 0, 1).length === 0 ? [sentence] : [];
+      return sentence && waitingChangesIn(element, 0, 1).length === 0 ? [sentence] : [];
     }
     if (!isText(element, Boolean(options.headings))) return [];
     const frame = claimFrame(element, isPerCellWorkbook);
     const blockFigures = figures?.get(blockId) ?? [];
     return checkableSentenceSpans(frame)
-      .filter((span) => !namesItsSourceOnly(span))
+      .filter((span) => !statesNothing(span))
       .map((span) => ({
         element,
         blockId,
@@ -650,13 +575,13 @@ export function everySentence(
   });
 }
 
-/** Every sentence of the Note that only names the Document it cites (#3093), but those holding a change still waiting. */
+/** Every sentence of the Note that states nothing (`statesNothing`), but those holding a change still waiting. */
 export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
-  return textBlocks(blocks).flatMap(({ element, busy }) => {
-    if (busy || element.nodeName !== "paragraph" || notSentences(element)) return [];
+  return textBlocks(blocks, { notes: true }).flatMap(({ element, busy }) => {
+    if (busy || !isText(element, false)) return [];
     return checkableSentenceSpans(claimFrame(element, isPerCellWorkbook)).flatMap((span) =>
-      namesItsSourceOnly(span) ? [{ element, from: span.from, to: span.extent }] : [],
+      statesNothing(span) ? [{ element, from: span.from, to: span.extent }] : [],
     );
   });
 }
@@ -697,12 +622,13 @@ export function markSentence(
     if (from < 1 && to > 0) writeCheck(element, check);
     return;
   }
+  const own = isFootnote(element) ? checkForFootnote(check) : check;
   const parts = layout(element).filter(({ start, size }) => start < to && start + size > from);
   const hasText = parts.some(({ node }) => node instanceof Y.XmlText);
   let owned = false;
   for (const { node } of parts) {
     if (!(node instanceof Y.XmlElement) || node.nodeName !== CALCULATED_FIGURE_NODE) continue;
-    writeCheck(node, !hasText && !owned ? check : null);
+    writeCheck(node, !hasText && !owned ? own : null);
     owned = true;
   }
   for (const { node, start, size } of layout(element)) {
@@ -710,11 +636,7 @@ export function markSentence(
     const begin = Math.max(from, start);
     const end = Math.min(to, start + size);
     if (begin >= end) continue;
-    node.format(
-      begin - start,
-      end - begin,
-      keyedFormats(node, CLAIM_CHECK_MARK, storedCheck(check)),
-    );
+    node.format(begin - start, end - begin, keyedFormats(node, CLAIM_CHECK_MARK, storedCheck(own)));
   }
 }
 
@@ -875,7 +797,7 @@ const marksOfBlock = cachedPerBlockByRow(
   perCellWorkbookCells,
   (root, workbook): readonly MarkedSentence[] => {
     const found = new Map<string, MarkedSentence>();
-    for (const { element } of textBlocksOf(root, { charts: true })) {
+    for (const { element } of textBlocksOf(root, { charts: true, notes: true })) {
       const marks = marksOfElement(element);
       if (marks.length === 0) continue;
       const labels = rowLabelReader(element, workbook);
@@ -894,8 +816,9 @@ const marksOfBlock = cachedPerBlockByRow(
 /** Every check's mark in one of a Block's paragraphs or charts, in order. */
 const marksOfElement = perElement((element): readonly MarkedSentence[] => {
   const found = new Map<string, MarkedSentence>();
+  const counts = (check: unknown) => !isFootnote(element) || madeForFootnote(check);
   const add = (raw: unknown, from: number, to: number, check = readClaimCheck(raw)) => {
-    if (!check || found.has(check.id)) return;
+    if (!check || found.has(check.id) || !counts(check)) return;
     const partsComplete = completeParts(raw, check);
     found.set(check.id, {
       element,
@@ -921,7 +844,7 @@ const marksOfElement = perElement((element): readonly MarkedSentence[] => {
       const check = readClaimCheck(raw);
       // A space a rewrite left between two sentences can keep an earlier check's mark: it would
       // stretch that mark over the next sentence, which then reads as changed (#3541).
-      if (check && !blank(run)) {
+      if (check && counts(check) && !blank(run)) {
         const known = found.get(check.id);
         if (known) {
           const partsComplete = completeParts(raw, check);
@@ -933,7 +856,9 @@ const marksOfElement = perElement((element): readonly MarkedSentence[] => {
       offset += length;
     }
   }
-  const marks = [...found.values()];
+  // Earlier checks read the number typed before a line as a sentence of its own (#4957).
+  const text = found.size > 0 ? textOf(element) : "";
+  const marks = [...found.values()].filter(({ from, to }) => !numbersItsLine(text, from, to));
   if (
     marks.length === 0 ||
     !element
@@ -984,21 +909,23 @@ export function markedSentences(blocks: Y.XmlFragment): MarkedSentence[] {
 export function hasCheckingMark(blocks: Y.XmlFragment): boolean {
   const isChecking = (raw: unknown): boolean =>
     typeof raw === "object" && raw !== null && (raw as { state?: unknown }).state === "checking";
-  for (const { element } of textBlocks(blocks, { charts: true })) {
+  for (const { element } of textBlocks(blocks, { charts: true, notes: true })) {
     if (element.nodeName === CHART_NODE) {
       if (isChecking(element.getAttribute(CLAIM_CHECK_MARK))) return true;
       continue;
     }
+    const counts = (raw: unknown) =>
+      isChecking(raw) && (!isFootnote(element) || madeForFootnote(raw));
     for (const child of element.toArray()) {
       if (child instanceof Y.XmlElement && child.nodeName === CALCULATED_FIGURE_NODE) {
-        if (isChecking(child.getAttribute(CLAIM_CHECK_MARK))) return true;
+        if (counts(child.getAttribute(CLAIM_CHECK_MARK))) return true;
         continue;
       }
       if (!(child instanceof Y.XmlText)) continue;
       for (const run of child.toDelta() as Run[]) {
         if (!run.attributes) continue;
         const found = countingCheckOf(run.attributes);
-        if (found && isChecking(found.attrs) && !blank(run)) return true;
+        if (found && counts(found.attrs) && !blank(run)) return true;
       }
     }
   }
@@ -1053,6 +980,11 @@ export function writtenByAssistant(
   if (origin !== null && SOMEONE_ELSES.has(origin)) return false;
   if (answer && (top.getAttributes() as Record<string, unknown>).generatedMarks !== true)
     return true;
+  return allAiText(element, from, to);
+}
+
+/** Whether every word of `from`..`to` of `element` is AI text, whichever AI wrote it. */
+export function allAiText(element: Y.XmlElement, from: number, to: number): boolean {
   let words = false;
   for (const { node, start } of layout(element)) {
     if (!(node instanceof Y.XmlText)) continue;
@@ -1127,13 +1059,13 @@ export function hasAiText(
 /** Whether the User keeps a sentence as their own view (#1111, #1909): a kept mark at its place, with its words as they were. */
 export function keptAsView(
   marks: readonly MarkedSentence[],
-  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text">,
+  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text" | "projection">,
 ): boolean {
   return keptOn(
     marks
       .filter((mark) => mark.check.kept === true && mark.element === sentence.element)
-      .map((mark) => ({ from: mark.from, to: mark.to, text: mark.check.text })),
-    sentence,
+      .map((mark) => ({ from: mark.from, to: mark.to, text: askedWords(mark.check) })),
+    { from: sentence.from, to: sentence.to, text: askedWords(askedIn(sentence)) },
   );
 }
 
@@ -1152,6 +1084,8 @@ export function checkedSentencesInBlocks(elements: readonly Y.XmlElement[]): Che
 
 type CheckedSentence = MarkedSentence & {
   sentence: string;
+  /** `sentence` as the page shows it, its raised digits raised (#5040). */
+  said: string;
   cited: CitedQuote[];
   /** Its Citations as the Note holds them: what a ✓ on a Passage its check found is held to (#3019). */
   citations: Partial<CitationAttributes>[];
@@ -1174,11 +1108,12 @@ const checkedOfBlock = cachedPerBlockAndRecord(
         return {
           ...marked,
           sentence: textOf(element),
+          said: textOf(element),
           cited: [],
           citations: [],
           sentences: { from: 0, to: 1 },
         };
-      const { touched, sentence } = sentenceOfMark(
+      const { touched, sentence, said } = sentenceOfMark(
         claimFrame(element, isPerCellWorkbook),
         from,
         to,
@@ -1188,10 +1123,13 @@ const checkedOfBlock = cachedPerBlockAndRecord(
       return {
         ...marked,
         sentence,
+        said,
         cited: touched.flatMap((span) => span.cited),
         citations: touched.flatMap((span) => span.citations),
-        noteText: textOf(element).slice(start, touched.at(-1)?.to ?? 0),
-        ...(typeof blockId === "string" && { place: { blockId, from: start } }),
+        noteText: readTextOf(element).within(start, touched.at(-1)?.to ?? 0),
+        ...(typeof blockId === "string" && {
+          place: recordPlaceOf({ element, blockId, from: start }),
+        }),
         sentences: {
           from: Math.min(touched[0]?.from ?? from, from),
           to: Math.max(touched.at(-1)?.to ?? to, to),
@@ -1203,33 +1141,35 @@ const checkedOfBlock = cachedPerBlockAndRecord(
 
 /**
  * Each Citation's sentence as checks read it, by the Citation's id: what a person's own check of
- * it rests on (#1933), as the editor reads it.
+ * it rests on (#1933), as the editor reads it. `sentences`: with it, the one a mark made before
+ * #5013 rests on, where that was cut differently.
  */
 export function citationSentences(blocks: Y.XmlFragment): Map<
   string,
   {
     sentence: string;
+    sentences: readonly string[];
     citation: Partial<CitationAttributes>;
     element: Y.XmlElement;
   }
 > {
-  const found = new Map<
-    string,
-    { sentence: string; citation: Partial<CitationAttributes>; element: Y.XmlElement }
-  >();
+  const found: ReturnType<typeof citationSentences> = new Map();
   for (const { element } of textBlocks(blocks)) {
     const citations = layout(element).filter(
       ({ node }) => node instanceof Y.XmlElement && node.nodeName === CITATION_NODE,
     );
     if (citations.length === 0) continue;
-    const text = textOf(element);
-    const spans = sentenceSpansIn(element);
-    for (const { node, start } of citations) {
+    const read = readTextOf(element);
+    const spans = sentenceSpansIn(element, read);
+    for (const { node, start: at } of citations) {
+      const start = read.offsetOf(at);
+      if (start === null) continue;
       const id = node instanceof Y.XmlElement ? node.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
       const span = spans.find((each) => each.from <= start && start < each.to);
       if (typeof id === "string" && span && node instanceof Y.XmlElement)
         found.set(id, {
-          sentence: text.slice(span.from, span.to),
+          sentence: wordsAt(read.text, span),
+          sentences: sentencesAt(read.text, start, figuresIn(element, read)),
           citation: { ...citationAttributesOf(node.getAttributes()), id },
           element,
         });
@@ -1239,7 +1179,7 @@ export function citationSentences(blocks: Y.XmlFragment): Map<
     for (const citation of check.parts?.flatMap(partCitations) ?? []) {
       if (!("id" in citation) || typeof citation.id !== "string" || found.has(citation.id))
         continue;
-      found.set(citation.id, { sentence, citation, element });
+      found.set(citation.id, { sentence, sentences: [sentence], citation, element });
     }
   }
   return found;
@@ -1262,3 +1202,18 @@ export function updateCheck(
 ): boolean {
   return updateChecks(blocks, new Set([id]), change) > 0;
 }
+
+export function marksByElement(blocks: Y.XmlFragment): ReadonlyMap<Y.XmlElement, MarkedSentence[]> {
+  const byElement = new Map<Y.XmlElement, MarkedSentence[]>();
+  for (const mark of markedSentences(blocks)) {
+    const marks = byElement.get(mark.element);
+    if (marks) marks.push(mark);
+    else byElement.set(mark.element, [mark]);
+  }
+  return byElement;
+}
+
+export const markOn = (
+  marks: ReadonlyMap<Y.XmlElement, MarkedSentence[]>,
+  line: SelectedSentence,
+) => marks.get(line.element)?.find((mark) => mark.from < line.to && mark.to > line.from);

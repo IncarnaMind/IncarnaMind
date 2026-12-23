@@ -15,6 +15,7 @@ import {
   PRESENTATION_CONTENT_TYPES,
   PRESENTATION_RELATIONSHIPS,
   placeholderOf,
+  TITLES,
 } from "./deck";
 
 /** What goes into a new slide's placeholders: its title and the first body's paragraphs. */
@@ -26,7 +27,6 @@ export interface SlideFill {
 }
 
 const LEFT_EMPTY = new Set(["dt", "ftr", "sldNum"]);
-const TITLES = new Set(["title", "ctrTitle"]);
 
 const paragraphXml = (text: string, language: string) =>
   `<a:p><a:r><a:rPr lang="${escapeXml(language)}" dirty="0"/><a:t>${escapeXml(text)}</a:t></a:r></a:p>`;

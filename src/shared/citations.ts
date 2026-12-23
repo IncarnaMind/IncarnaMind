@@ -154,7 +154,7 @@ export function citedTextKept(
 
 /** What a Citation needs of a live Document: whether it is there, its name, and a web page's address. */
 export type LiveDocument = Pick<Document, "id" | "contentHash"> &
-  Partial<Pick<Document, "name" | "title" | "speakers" | "web" | "notCited">>;
+  Partial<Pick<Document, "readAlike" | "name" | "title" | "speakers" | "web" | "notCited">>;
 
 /** A list of Documents by ID, and by content: one of each content's copies, the same each time. */
 interface DocumentIndex {
@@ -294,7 +294,8 @@ export function citationState(
     live !== undefined &&
     typeof attributes.contentHash === "string" &&
     attributes.contentHash !== "" &&
-    live.contentHash !== attributes.contentHash;
+    live.contentHash !== attributes.contentHash &&
+    (location?.kind === "properties" || !live.readAlike?.includes(attributes.contentHash));
   if (check === "checking") {
     return { check, reason: null, documentId: live?.id ?? own, changedAfterCited: false };
   }

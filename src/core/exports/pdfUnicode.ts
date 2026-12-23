@@ -8,6 +8,7 @@
  * classic cross-reference table, maps as compressed streams) is left as it is.
  */
 import { deflateSync, inflateSync } from "node:zlib";
+import { drawnIdeograph } from "../../shared/drawnRadicals";
 
 /** The CJK radicals (supplement) and the Kangxi radicals. */
 const RADICAL = /[⺀-⻿⼀-⿟]/u;
@@ -25,11 +26,12 @@ const SUPPLEMENT = new Map(
   ),
 );
 
-/** A code point's ideograph, if it is a radical that stands for one. */
-function ideographOf(text: string): string {
+/** A code point's ideograph as `font` draws it, if it is a radical that stands for one. */
+function ideographOf(text: string, font: string): string {
   return text.replace(
     new RegExp(RADICAL, "gu"),
-    (radical) => SUPPLEMENT.get(radical) ?? radical.normalize("NFKC"),
+    (radical) =>
+      drawnIdeograph(radical, font) ?? SUPPLEMENT.get(radical) ?? radical.normalize("NFKC"),
   );
 }
 
@@ -91,7 +93,7 @@ function mappingsOf(cmap: string): Mapping[] | null {
 }
 
 /** The CMap with its mappings written again as single characters, the radicals as ideographs. */
-function unifiedCmap(cmap: string): string | null {
+function unifiedCmap(cmap: string, font: string): string | null {
   if (!RADICAL.test(cmap.replace(/<[0-9A-Fa-f]*>/g, (hex) => hexToText(hex.slice(1, -1))))) {
     return null;
   }
@@ -103,7 +105,8 @@ function unifiedCmap(cmap: string): string | null {
   for (let at = 0; at < mappings.length; at += 100) {
     const block = mappings.slice(at, at + 100);
     body += `${block.length} beginbfchar\n`;
-    for (const { code, text } of block) body += `<${code}> <${textToHex(ideographOf(text))}>\n`;
+    for (const { code, text } of block)
+      body += `<${code}> <${textToHex(ideographOf(text, font))}>\n`;
     body += "endbfchar\n";
   }
   return cmap.slice(0, first) + body + cmap.slice(last).replace(/^\n/, "");
@@ -156,10 +159,12 @@ function unify(pdf: Uint8Array): Uint8Array | null {
   }
 
   const replaced: { from: number; to: number; with: Buffer }[] = [];
-  const maps = new Set(
-    [...text.matchAll(/\/ToUnicode\s+(\d+)\s+0\s+R/g)].map((match) => Number(match[1])),
+  const maps = new Map(
+    [...text.matchAll(/(?:\/BaseFont\s*\/([^\s/<>]+)[^<>]*)?\/ToUnicode\s+(\d+)\s+0\s+R/g)].map(
+      ([, font = "", map]) => [Number(map), font] as const,
+    ),
   );
-  for (const number of maps) {
+  for (const [number, font] of maps) {
     const entry = entries.get(number);
     if (!entry?.used || !text.startsWith(`${number} 0 obj`, entry.offset)) continue;
     const keyword = text.indexOf("stream", entry.offset);
@@ -170,7 +175,10 @@ function unify(pdf: Uint8Array): Uint8Array | null {
     const dataEnd = dataStart + Number(length[1]);
     const end = text.indexOf("endobj", dataEnd);
     if (end < 0) continue;
-    const cmap = unifiedCmap(inflateSync(bytes.subarray(dataStart, dataEnd)).toString("latin1"));
+    const cmap = unifiedCmap(
+      inflateSync(bytes.subarray(dataStart, dataEnd)).toString("latin1"),
+      font,
+    );
     if (cmap === null) continue;
     const data = deflateSync(Buffer.from(cmap, "latin1"));
     const head = dictionary.replace(/\/Length\s+\d+/, `/Length ${data.length}`);

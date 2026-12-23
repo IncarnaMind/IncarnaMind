@@ -17,8 +17,7 @@ export const messages = {
   "meetings.fill.omitted": "{count} items couldn’t be added",
   "meetings.fill.omitted.one": "{count} item couldn’t be added",
   "meetings.fill.partial": "Note partly filled in",
-  "meetings.fill.problem.agentUnreached":
-    "{agent} wasn’t given this note. Change what it reads in Settings › AI",
+  "meetings.fill.problem.agentUnreached": "{agent} wasn’t given this note",
   "meetings.fill.problem.alone": "{reason}.",
   "meetings.fill.problem.empty": "the model found nothing to add",
   "meetings.fill.problem.localMode":

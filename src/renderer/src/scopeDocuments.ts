@@ -139,13 +139,18 @@ export function useScopeName(
   );
 }
 
+/** The chosen Documents a landed check couldn't search. */
+export const documentsNotSearched = ({ chosen, searched }: ClaimCheckScope): string[] => {
+  if (!chosen || !searched) return [];
+  const ids = new Set(searched.documentIds);
+  return chosen.documentIds.filter((id) => !ids.has(id));
+};
+
 /** The chosen Documents a landed check couldn't search, as one line under its scope (#4292). */
 export function useNotReadLine(scope: ClaimCheckScope): string | null {
   const t = useT();
   const documents = useAppStore((state) => state.documents);
-  if (!scope.chosen || !scope.searched) return null;
-  const searched = new Set(scope.searched.documentIds);
-  const left = scope.chosen.documentIds.filter((id) => !searched.has(id));
+  const left = documentsNotSearched(scope);
   const first = left[0];
   if (first === undefined) return null;
   const name =

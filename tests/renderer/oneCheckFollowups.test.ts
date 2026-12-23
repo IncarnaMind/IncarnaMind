@@ -294,8 +294,8 @@ describe("one Check renderer follow-ups (#4188)", () => {
     vi.unstubAllGlobals();
   });
 
-  // protects=a workbook mark without a cell shows the sheet's name (EN and ZH) instead of the sheet's whole text (#4188); fails_when=the whole sheet text or Row 1 appears in .file-check-place
-  test("FileCheckList shows the sheet name instead of whole sheet text for a workbook mark with no cell", async () => {
+  // protects=a workbook of several sheets names each once above its rows, never the sheet's whole text (#4188, #5040); fails_when=a row doesn't say which sheet it is on, or Row 1 appears
+  test("the card names a workbook's sheets above their rows", async () => {
     const { useAppStore } = await import("../../src/renderer/src/store");
     await act(() => {
       useAppStore.setState({
@@ -306,12 +306,21 @@ describe("one Check renderer follow-ups (#4188)", () => {
     });
     const listPath = "../../src/renderer/src/viewer/FileCheckList.tsx";
     const { FileCheckList } = await import(listPath);
+    const drawn = { heading: "claim.state.not-checked", quiet: false, wash: null } as const;
     const marks: FileCheckMark[] = [
-      { checkId: "c1", blockId: "heading-1", text: "Costs", state: "look", page: 1 },
-      { checkId: "c2", blockId: null, text: "预算", state: "look", page: 2 },
-      { checkId: "c3", blockId: "cell-b2", text: "14000", state: "contradicted", page: 1 },
+      { ...drawn, checkId: "c1", blockId: "heading-1", text: "Costs", state: "look", page: 1 },
+      { ...drawn, checkId: "c2", blockId: null, text: "预算", state: "look", page: 2 },
+      {
+        ...drawn,
+        checkId: "c3",
+        blockId: "cell-b2",
+        text: "14000",
+        state: "contradicted",
+        page: 1,
+      },
     ];
     const file = {
+      checkDoc: { targetId: "file:doc-xlsx" },
       marks,
       cellNames: { "cell-b2": "Rent · 2026" },
       verification: {
@@ -343,12 +352,15 @@ describe("one Check renderer follow-ups (#4188)", () => {
           file,
           everyResult: true,
           goTo: () => undefined,
+          onShown: () => undefined,
         }),
       ),
     );
 
     const places = [...container.querySelectorAll(".file-check-place")].map((el) => el.textContent);
-    expect(places).toEqual(["Rent · 2026", "Costs", "预算"]);
+    expect(places).toEqual(["Rent · 2026"]);
+    const headings = [...container.querySelectorAll('[data-testid="file-check-heading"]')];
+    expect(headings.map((el) => el.textContent)).toEqual(["Costs", "预算"]);
     expect(container.textContent).not.toContain("Row 1:");
     expect(container.textContent).not.toContain('Sheet "');
   });
@@ -389,7 +401,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
         sheet: "",
         range: null,
         formulaBlocks: ["cell-b6", "cell-b7"],
-        cells: { "cell-b6": "All stations · Build cost" },
+        cells: { "cell-b6": "Costs!B6" },
         checked: 2,
         unchecked: 0,
         differs: [],
@@ -405,14 +417,22 @@ describe("one Check renderer follow-ups (#4188)", () => {
       },
     };
     const goTo = vi.fn();
+    const claimsPath = "../../src/renderer/src/viewer/fileClaims";
+    const { useAskedPlaces } = await import(claimsPath);
     const { root, container } = dom();
     await act(() =>
       root.render(
         createElement(FileCheckList, {
           kind: "workbook",
-          file: { marks: [], cellNames: {}, verification } as unknown as FileCheckView,
+          file: {
+            marks: [],
+            cellNames: { "cell-b6": "All stations · Build cost" },
+            checkDoc: { targetId: "file:costs" },
+            verification,
+          } as unknown as FileCheckView,
           everyResult: false,
           goTo,
+          onShown: () => undefined,
         }),
       ),
     );
@@ -422,7 +442,10 @@ describe("one Check renderer follow-ups (#4188)", () => {
     const rows = [...container.querySelectorAll<HTMLElement>('[data-testid="file-check-formula"]')];
     expect(rows.map((row) => row.textContent)).toEqual([words.row]);
     await act(() => rows[0]?.click());
-    expect(goTo).toHaveBeenCalledWith(2, "All stations\t108,500");
+    expect(goTo).not.toHaveBeenCalled();
+    expect(Object.values(useAskedPlaces.getState().byTab)).toEqual([
+      { checkId: "left-out:cell-b6" },
+    ]);
     expect(differsOf(verification)).toBe(1);
   });
 
@@ -536,7 +559,7 @@ describe("one Check renderer follow-ups (#4188)", () => {
         { ref: box },
         createElement("p", null, "Current version claim. Older version claim."),
         createElement(FileCheckMarks, {
-          documentId: doc.id,
+          document: doc,
           contentHash,
           root: box,
           layer: box,

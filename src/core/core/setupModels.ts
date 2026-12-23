@@ -270,6 +270,7 @@ export function setupModels(ctx: Stage2) {
     },
     settleAnswers: (mindId) => late.answers.settleOrphans(mindId),
     reportError: (error) => console.error(error),
+    log: adapters.log ?? silentLogger,
     personId: () => settings.get().user.personId ?? null,
   });
   bind({ checkpoints });

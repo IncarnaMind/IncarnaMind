@@ -49,8 +49,11 @@ export type {
   CheckItemInput,
   CheckItemStart,
   CheckItemState,
+  ConfirmCheckQuoteInput,
   FileCheckMade,
   FileCheckResult,
+  FixedSince,
+  PictureNotRead,
 } from "./answers/checks/itemTypes";
 export type {
   ClaimChange,

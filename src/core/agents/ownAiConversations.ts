@@ -13,6 +13,7 @@
  * own once the agent takes it (#3765).
  */
 
+import { awakeClock } from "../../shared/awakeClock";
 import { translate } from "../../shared/i18n";
 import { swallowOwnToolDescriptionRead } from "../../shared/ownToolDescriptionRead";
 import type {
@@ -1607,6 +1608,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         wasPreviouslyKnown: wasPreviouslyKnown(),
         status,
         mode: "ask",
+        hasLink: client === "codex",
       });
       if (statusDecision.kind === "problem") {
         return problemPreflight(statusDecision.problem, statusDecision.versions);
@@ -2071,8 +2073,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       pendingAt = targetAt;
       pending = setTimeout(flushWorking, delay);
     };
-    // A clock that stands still while the computer sleeps: a sleep isn't the AI gone quiet.
-    let heardAt = performance.now();
+    const quietMs = options.quietMs ?? QUIET_MS;
+    const quietWatchMs = Math.min(1_000, quietMs / 4);
+    const awake = awakeClock(quietWatchMs);
+    let heardAt = awake();
     let calls = 0;
     let compacting = false;
     let quiet = false;
@@ -2082,31 +2086,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     });
     const heard = () => {
       startLimit.alive();
-      heardAt = performance.now();
+      heardAt = awake();
       if (!quiet) return;
       quiet = false;
       tellWorking();
     };
-    const quietMs = options.quietMs ?? QUIET_MS;
     const listen = () =>
-      setInterval(
-        () => {
-          if (
-            quiet ||
-            over ||
-            signal.aborted ||
-            calls > 0 ||
-            compacting ||
-            waitingOn.size > 0 ||
-            current?.doing?.kind === "background"
-          )
-            return;
-          if (performance.now() - heardAt < quietMs) return;
-          quiet = true;
-          if (current) tell(event(current, { state: "working" }));
-        },
-        Math.min(1_000, quietMs / 4),
-      );
+      setInterval(() => {
+        const now = awake();
+        if (
+          quiet ||
+          over ||
+          signal.aborted ||
+          calls > 0 ||
+          compacting ||
+          waitingOn.size > 0 ||
+          current?.doing?.kind === "background"
+        )
+          return;
+        if (now - heardAt < quietMs) return;
+        quiet = true;
+        if (current) tell(event(current, { state: "working" }));
+      }, quietWatchMs);
     const uiLanguage = () =>
       options.language?.() === LANGUAGE_NAMES["zh-CN"] ? ("zh-CN" as const) : ("en" as const);
     /**
@@ -2136,7 +2137,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     const activeWholeCheck = (of: Taken): NoteDoing | null => {
       const p = of.wholeCheck?.pending ? of.wholeCheck.check.progress() : undefined;
-      return p ? { kind: "checking", ...p } : null;
+      const joined = of.wholeCheck?.step.check?.joined;
+      return p ? { kind: "checking", ...p, ...(joined && { joined }) } : null;
     };
     const wholeChecks = createWholeCheckController({
       db,
@@ -2147,6 +2149,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       lifetime: options.lifetime,
       now: options.now,
       ...(options.toJudge && { toJudge: options.toJudge }),
+      ...(options.checkInProgress && { checkInProgress: options.checkInProgress }),
       isCurrent: (of) => current === of,
       isDeleting,
       heard,
@@ -2202,13 +2205,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const outcomeOf = (
       of: Taken,
       end: OwnAiEnd,
-    ): Pick<NoteTurnEvent, "state" | "problem" | "limit"> =>
+    ): Pick<NoteTurnEvent, "state" | "problem" | "limit" | "said"> =>
       end.kind === "failed"
         ? {
             // What it made or changed stays: the request is told as landed, with why it stopped (#3955).
             state: landedIn(of) ? "landed" : "failed",
             problem: turnProblemOf(end.reason),
             ...(end.reason === "plan-limit" && end.limit && { limit: end.limit }),
+            ...(end.said && { said: end.said }),
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
           ? { state: "failed", problem: "read-only" }
@@ -2226,7 +2230,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const answeredOf = (
       of: Taken,
       end: OwnAiEnd,
-    ): Pick<NoteTurnEvent, "state" | "problem" | "limit"> => {
+    ): Pick<NoteTurnEvent, "state" | "problem" | "limit" | "said"> => {
       // Ended early after its words (#3955): what it changed lands with why, and with nothing
       // changed it failed, its words kept, so that sending it again never writes twice.
       if (end.kind === "finished" && end.endedBy !== undefined) {
@@ -2267,7 +2271,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     /** Ends a request of the run: its record, and every window told. */
     const close = (
       of: Taken,
-      outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">,
+      outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit" | "said">,
       reply: string,
       endedAtAsk = false,
       newest?: string,
@@ -2277,7 +2281,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const trim = outcome.state !== "landed" || incomplete;
       const finalReply = shown(reply, trim);
       const finalNewest = newest !== undefined ? shown(newest, trim).trim() : undefined;
-      trace?.finish(of.turnId, outcome.state, { ...outcome, reply: finalReply });
+      trace?.finish(of.turnId, outcome.state, { ...outcome, said: undefined, reply: finalReply });
       const checkEnds = of.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
       if (current === of) current = null;
       if (options.lifetime.aborted) {

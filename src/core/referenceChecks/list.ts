@@ -1,6 +1,7 @@
 /** The references a check looks up in a Mind's Blocks, as ../../shared/referenceEntries sends them. */
 import type * as Y from "yjs";
-import { perNote } from "../../shared/memo";
+import { projectInlineText } from "../../shared/inlineText";
+import { perElement, perNote } from "../../shared/memo";
 import { mindCheckOf, skippedNow } from "../../shared/mindCheck";
 import {
   blockTextKeysOf,
@@ -13,7 +14,9 @@ import {
 import type { ListBlock, ListedReference } from "../../shared/referenceList";
 import { isRowSkipKey } from "../../shared/rowResults";
 import { INLINE_NODE } from "../../shared/sentences";
-import { textOf } from "../answers/checks/sentences";
+import { recutKeysOf, withRecuts } from "../../shared/skippedRecuts";
+import { inlinePieces } from "../answers/checks/inlinePieces";
+import { textOf } from "../answers/checks/readText";
 import { BLOCK_ID_ATTRIBUTE } from "../api";
 import { textBlocks } from "../proposals/write";
 
@@ -40,13 +43,31 @@ export const referenceList = (blocks: Y.XmlFragment): ListedReference[] =>
 /** The Blocks of a Mind's reference list code reads as entries now (#4244). */
 export const proposalIn = perNote((blocks) => referenceProposalOf(listBlocksOf(blocks)));
 
+const recutKeysIn = perElement((element) =>
+  recutKeysOf(projectInlineText(inlinePieces(element)).text),
+);
+
+/** `skipped` with the lines of a Mind cut from those it holds (#5013). */
+export const withRecutsIn = (blocks: Y.XmlFragment, skipped: ReadonlySet<string>): Set<string> =>
+  withRecuts(
+    skipped,
+    textBlocks(blocks, { notes: true }).map(({ element }) => ({
+      blockId: element.getAttribute(BLOCK_ID_ATTRIBUTE) ?? "",
+      keys: () => recutKeysIn(element),
+    })),
+  );
+
 /**
  * What a Mind's last check left out, as it stands now (#4244): a line left out with its Block only
  * while code still reads that Block as a reference entry and it still says what the model named.
  */
 export const skippedIn = (blocks: Y.XmlFragment): Set<string> => {
   const skipped = (blocks.doc && mindCheckOf(blocks.doc)?.skipped) ?? [];
-  return skippedNow(skipped, () => standingBlocks(proposalIn(blocks), skipped));
+  if (skipped.length === 0) return new Set();
+  return withRecutsIn(
+    blocks,
+    skippedNow(skipped, () => standingBlocks(proposalIn(blocks), skipped)),
+  );
 };
 
 /**

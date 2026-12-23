@@ -3,7 +3,9 @@ import type {
   CheckSentencesResult,
   MindCheckEarly,
   OwnAiCheckProblem,
+  OwnAiCheckSaid,
   SearchScope,
+  SharedTextDocument,
 } from "../api";
 
 /**
@@ -26,7 +28,7 @@ export type OwnAiCheckStart =
     }
   | { kind: "link" }
   | { kind: "stopped" }
-  | {
+  | ({
       kind: "problem";
       pairing: AgentPairing;
       problem: OwnAiCheckProblem;
@@ -38,7 +40,9 @@ export type OwnAiCheckStart =
       unsearchable?: "unreadable";
       /** For "no-documents": the Search scope the User chose for the Note, which holds none (#4292). */
       chosen?: { scope: SearchScope; onlyLeftOut: boolean };
-    };
+      /** For "no-documents": a Document left out that the User can count (#5011). */
+      sharedText?: SharedTextDocument;
+    } & OwnAiCheckSaid);
 
 /**
  * A check on the User's own AI started in the background (#3937), or in the Note's conversation on
@@ -73,4 +77,5 @@ export const emptyScopeRefusal = (
           ...(empty.folderId !== null && { folderId: empty.folderId }),
           ...(empty.unsearchable === "unreadable" && { unsearchable: "unreadable" }),
           ...(empty.chosen && { chosen: empty.chosen }),
+          ...(empty.sharedText && { sharedText: empty.sharedText }),
         };

@@ -588,7 +588,8 @@
         "we6b29",
         "14xyodr",
         "ibf0ae"
-      ]
+      ],
+      "reads": 1
     }
   },
   {
@@ -2207,7 +2208,8 @@
       "unchecked": [
         "14xyodr",
         "ibf0ae"
-      ]
+      ],
+      "reads": 1
     }
   },
   {
@@ -4015,7 +4017,8 @@
       "sentences": 15,
       "stop": null,
       "skipped": [],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     }
   },
   {

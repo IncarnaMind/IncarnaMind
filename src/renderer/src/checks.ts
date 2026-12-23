@@ -37,6 +37,7 @@ import {
 } from "./editor/claimChecks";
 import { asOneStep } from "./editor/editorUndo";
 import { selectionForEdit } from "./editor/editSelection";
+import { removeOwnMark } from "./editor/figurePlaces";
 import {
   type CheckSentencesOptions,
   checkAgainRanges,
@@ -509,7 +510,9 @@ export function checkAgain(
 export function removeClaimMark(editor: Editor, claim: ShownClaim): void {
   const mark = editor.state.schema.marks[CLAIM_CHECK_MARK];
   if (!mark) return;
-  editor.view.dispatch(editor.state.tr.removeMark(claim.from, claim.to, mark));
+  const { tr } = editor.state;
+  removeOwnMark(tr, claim.from, claim.to, mark);
+  editor.view.dispatch(tr);
 }
 
 /**
@@ -534,7 +537,7 @@ export function addAsCitation(
   }
   const at = citationInsertionPoint(state.doc, claim.sentence.from, claim.sentence.to);
   const tr = state.tr;
-  if (!foundElsewhere(claim)) tr.removeMark(claim.from, claim.to, mark);
+  if (!foundElsewhere(claim)) removeOwnMark(tr, claim.from, claim.to, mark);
   tr.insert(at, type.create(foundCitation(evidence)));
   editor.view.dispatch(tr);
   return true;

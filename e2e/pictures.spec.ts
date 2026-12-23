@@ -427,6 +427,35 @@ test("Chrome's Copy image pastes the picture; words copied with one paste as wor
       "Pasted the text; a picture with it wasn’t added.",
     );
 
+    // Cells copied in Excel come with a picture of the same cells: the table pastes, and nothing is
+    // said to be missing.
+    await expect(window.getByTestId("copied-line")).not.toContainText("Pasted the text", {
+      timeout: 6_000,
+    });
+    await window.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 60;
+      canvas.height = 40;
+      canvas.getContext("2d")?.fillRect(0, 0, 60, 40);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("No picture.");
+      const target = document.querySelector('[data-testid="mind-editor"]');
+      if (!target) throw new Error("No editor.");
+      const data = new DataTransfer();
+      data.items.add(new File([blob], "image.png", { type: "image/png" }));
+      data.setData(
+        "text/html",
+        '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table><tr><td>Tide</td><td>4.2 m</td></tr></table></body></html>',
+      );
+      data.setData("text/plain", "Tide\t4.2 m");
+      target.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect(editor.locator("table")).toContainText("4.2 m");
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+    await expect(window.getByTestId("copied-line")).not.toContainText("Pasted the text");
+
     // Words copied from a web page with a picture that comes as no file (an address only): the
     // words paste, and the same line says the picture wasn't added. The line goes first, so what
     // appears after this paste is this paste's.

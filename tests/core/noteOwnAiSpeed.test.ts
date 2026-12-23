@@ -957,8 +957,8 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       expect(runs[0]?.trace).toBeDefined();
       expect(runs[0]?.trace?.recording).toBe(false);
       const tracesRoot = join(traceDir, "request-traces");
-      const files = existsSync(tracesRoot) ? await readdir(tracesRoot) : [];
-      expect(files).toEqual([]);
+      const files = existsSync(tracesRoot) ? await readdir(tracesRoot, { recursive: true }) : [];
+      expect(files.filter((name) => name.endsWith(".jsonl"))).toEqual([]);
 
       const evalSetup = await setupNote(
         async () => ({ kind: "finished", reply: "Answered cleanly." }),

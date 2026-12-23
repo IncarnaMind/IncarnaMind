@@ -3,10 +3,14 @@ import type { SentenceChecksExported } from "../../src/core/api";
 import {
   checkComments,
   commentsHint,
+  earlierCommentsPart,
   fileCommentsHint,
   fileCommentsPart,
+  hasCheckComments,
   myCommentsPart,
   rewrittenLine,
+  stillTracked,
+  suggestedLeftOut,
   trackedChanges,
   unmarkedChecks,
 } from "../../src/renderer/src/exportChecks";
@@ -44,6 +48,14 @@ describe("The line after saving, for what a file says of its checked sentences",
     expect(checkComments(checks({}, true), t("en"))).toBeNull();
     expect(checkComments(checks({}, true), t("zh-CN"))).toBeNull();
     expect(checkComments(checks({ contradicted: 2 }, false), t("en"))).toBeNull();
+  });
+
+  // protects=Change offers the check comments of the User's own Word file whenever it holds some, or was written without the ones it would hold (#900); fails_when=a file holding check comments has no way to leave them out, or a file with nothing to comment on is asked about
+  test("Change asks about check comments when a file holds some or went out without them", () => {
+    expect(hasCheckComments(checks({ notFound: 1, comments: 1 }, true))).toBe(true);
+    expect(hasCheckComments(checks({ notFound: 1 }, false))).toBe(true);
+    expect(hasCheckComments(checks({}, true))).toBe(false);
+    expect(hasCheckComments(checks({}, false))).toBe(false);
   });
 
   test("someone else's Word file written without them says they are off while a claim needs a look, in English and Chinese (#110)", () => {
@@ -195,5 +207,48 @@ describe("The line after saving, for what a file says of its checked sentences",
     expect(trackedChanges(1, t("en"))).toBe("1 change waiting, as tracked changes");
     expect(trackedChanges(1, t("zh-CN"))).toBe("1 处待确认修改，已作为修订");
     expect(trackedChanges(0, t("en"))).toBeNull();
+  });
+});
+
+test("says how many of an earlier check's comments an export took out", () => {
+  expect(earlierCommentsPart(undefined, t("en"))).toBeNull();
+  expect(earlierCommentsPart(1, t("en"))).toBe("Took out 1 comment from an earlier check");
+  expect(earlierCommentsPart(5, t("en"))).toBe("Took out 5 comments from an earlier check");
+  expect(earlierCommentsPart(5, t("zh-CN"))).toBe("已移除之前核对留下的 5 条批注");
+});
+
+describe("The changes a clean copy leaves tracked", () => {
+  // protects=a clean copy's line names whose changes are still tracked in it, one or more people, in English and Chinese; fails_when=a changed file goes out as clean without the line saying so
+  test("are named with who made them, and nothing is said when there are none", () => {
+    const said = (count: number, by: string[]) =>
+      (["en", "zh-CN"] as const).map((language) => stillTracked(count, by, t(language)));
+    expect(said(0, [])).toEqual([null, null]);
+    expect(said(1, ["Priya"])).toEqual([
+      "1 change by Priya is still tracked",
+      "Priya 的 1 处修改仍显示为修订",
+    ]);
+    expect(said(3, ["Priya", "Dana"])).toEqual([
+      "3 changes by Priya and Dana are still tracked",
+      "Priya 和 Dana 的 3 处修改仍显示为修订",
+    ]);
+    expect(said(5, ["Priya", "Dana", "Sam"])).toEqual([
+      "5 changes by Priya and 2 others are still tracked",
+      "Priya 等 3 人的 5 处修改仍显示为修订",
+    ]);
+    expect(said(2, [""])).toEqual([
+      "2 changes in the file are still tracked",
+      "文件中有 2 处修改仍显示为修订",
+    ]);
+  });
+
+  // protects=a clean copy's line says the AI's waiting changes aren't in the file; fails_when=they are left out without a word, or it speaks when there are none
+  test("are told apart from the suggested changes that were left out", () => {
+    const said = (count: number) =>
+      (["en", "zh-CN"] as const).map((language) => suggestedLeftOut(count, t(language)));
+    expect([0, 1, 2].map(said)).toEqual([
+      [null, null],
+      ["1 suggested change wasn’t included", "有 1 处建议的修订未包含"],
+      ["2 suggested changes weren’t included", "有 2 处建议的修订未包含"],
+    ]);
   });
 });

@@ -11,6 +11,12 @@ export const messages = {
   "error.check.item": "请选择要核对的笔记、文件、页面或回复。",
   "error.check.localMode": "未核对：已开启“所有内容都留在这台电脑上”。",
   "error.check.notFound": "这次核对已不存在。请重新核对这个文件。",
+  "error.check.savedAgain.held":
+    "“{name}”已重新保存，但另一个应用正在使用它。请在那里关闭它或稍等片刻，然后重试。",
+  "error.check.savedAgain.online-only":
+    "“{name}”已重新保存，但新版本仅在云端。请先下载，然后重试。",
+  "error.check.savedAgain.read": "“{name}”已重新保存，新的内容已读取。请在新版本里核对这句话。",
+  "error.check.savedAgain.refused": "“{name}”已重新保存，但无法打开。请确认它能打开，然后重试。",
   "error.check.partChanged": "这段文字已改动。请重新核对这句话。",
   "error.check.partChecking": "正在核对这句话。请等待核对完成。",
 } satisfies Record<keyof typeof english, string>;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { shownPair } from "../../src/renderer/src/editor/formulaShown";
+import { shownPair } from "../../src/shared/formulaShown";
 
 describe("A formula's saved result beside the one worked out again (#3493)", () => {
   // protects=a ratio's saved result and the one worked out again show to the fewest decimals that still tell them apart, grouped as the interface language groups numbers; fails_when=twelve digits of a ratio show, or the two read the same though they differ

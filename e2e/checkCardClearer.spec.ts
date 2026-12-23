@@ -110,6 +110,7 @@ const TEXT = {
       so: "Says so",
       change: "Suggested change",
       accept: "Accept change",
+      beside: ["Previous", "Next"],
       keep: "Keep as written",
       ask: "Ask Claude Code to fix it",
       signed: "Checked by me",
@@ -144,6 +145,7 @@ const TEXT = {
       so: "说法一致",
       change: "建议改为",
       accept: "接受修改",
+      beside: ["上一处", "下一处"],
       keep: "保留原句",
       ask: "交给 Claude Code 修改",
       signed: "我已核对",
@@ -315,7 +317,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       await expect(change.locator("del").first()).toBeVisible();
       await expect(change.locator("ins").first()).toBeVisible();
       const buttons = card.locator(".citation-card-actions button");
-      await expect(buttons).toHaveText([L.accept, L.keep]);
+      await expect(buttons).toHaveText([L.accept, L.keep, ...L.beside]);
       expect(await top(problem)).toBeLessThan(await top(groups.nth(0)));
       expect(await top(groups.nth(1))).toBeLessThan(await top(change));
       expect(await top(change)).toBeLessThan(await top(buttons.first()));
@@ -368,7 +370,11 @@ for (const lang of ["en", "zh-CN"] as const) {
       await expect(none.getByTestId("claim-why")).toHaveText(T.why.none);
       await expect(none.getByTestId("claim-nothing")).toContainText(L.noPassage);
       await expect(none.getByTestId("claim-nothing")).toContainText(L.searchAll);
-      await expect(none.locator(".citation-card-actions button")).toHaveText([L.ask, L.keep]);
+      await expect(none.locator(".citation-card-actions button")).toHaveText([
+        L.ask,
+        L.keep,
+        ...L.beside,
+      ]);
       await window.keyboard.press("Escape");
     } finally {
       await app.close();

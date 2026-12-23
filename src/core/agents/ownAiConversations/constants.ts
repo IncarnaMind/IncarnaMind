@@ -38,6 +38,7 @@ export const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, Note
   "signed-out": "signed-out",
   "plan-limit": "plan-limit",
   billing: "billing",
+  "org-plan-off": "org-plan-off",
   timeout: "timeout",
   isolation: "isolation",
   stalled: "stalled",

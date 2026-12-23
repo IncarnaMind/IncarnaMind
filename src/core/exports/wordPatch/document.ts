@@ -58,15 +58,11 @@ import {
   startOf,
 } from "../packagePatch/text";
 import { changedElement, formatChanges } from "../paragraphFormat";
+import type { Authorship, Piece } from "../passages";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
-import {
-  type Authorship,
-  type Piece,
-  type Review,
-  type Tracking,
-  trackBlocks,
-} from "../wordReview";
+import { type Review, type Tracking, trackBlocks } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
+import { placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
 import { baseBlockMathTokens, MathCatalog } from "./math";
 import { type Counterpart, counterpartsOf } from "./mind";
@@ -78,6 +74,7 @@ import {
   alignTokens,
   asCharacters,
   baseTokens,
+  failedOn,
   keptKindOf,
   lineBreak,
   type ParagraphContext,
@@ -297,7 +294,8 @@ export class DocumentPatch {
     if (!based || counterpart.kind !== "paragraph") return;
     const tokens = this.input.tokensOf(counterpart.node);
     const sentence =
-      this.input.review.choices.commentFailedChecks && tokens.some((token) => token.sentence);
+      this.input.review.choices.commentFailedChecks &&
+      tokens.some((token) => failedOn(token).length > 0);
     // A comment made here needs the paragraph written again, to hold its range (#328).
     const comment = tokens.some((token) =>
       token.marks.comments.some((id) => this.input.review.renewsComment(id)),
@@ -401,7 +399,7 @@ export class DocumentPatch {
    */
   private *pieces(counterparts: readonly Counterpart[]): Generator<Piece> {
     for (const counterpart of counterparts) {
-      if (counterpart.pending.inserted) continue;
+      if (counterpart.pending.inserted && !isWordChange(counterpart.pending.inserted)) continue;
       const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
       if (counterpart.kind === "paragraph") {
         // A new comment makes an unchanged paragraph be written again, for its range (#328):
@@ -430,7 +428,7 @@ export class DocumentPatch {
           yield {
             key: token,
             authorship,
-            sentence: token.sentence,
+            sentences: failedOn(token),
             ...(token.marks.comments.length > 0 && { comments: [...token.marks.comments] }),
           };
         }
@@ -499,7 +497,7 @@ export class DocumentPatch {
       if (token.inline) {
         // A note kept as is is a new footnote with only its text, so it is said, as a copy is.
         if (node.type === WORD_ATOM_NODE) plan.copied(node);
-        return [special(token.inline)];
+        return [{ ...special(token.inline), ...(token.noted && { noted: token.noted }) }];
       }
       if (!plan.isForeign(node) && !plan.written(token.source)) return [];
       plan.copied(node);
@@ -632,7 +630,7 @@ export class DocumentPatch {
             this.referenceAround(spec.current, index),
           ),
         );
-        if (inElement(based.element)) anchor = endOf(based.element);
+        if (inElement(based.element)) anchor = placeAfter(based.element, element, this.parents);
       } else {
         const xml = this.counterpartXml(counterpart, scope, () =>
           this.referenceAround(spec.current, index),
@@ -667,7 +665,7 @@ export class DocumentPatch {
         splices.push(appendInside(this.text, cell, "<w:p/>"));
       }
     }
-    return splices;
+    return withoutEmptyControls(element, splices, this.input);
   }
 
   /**

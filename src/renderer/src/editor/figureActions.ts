@@ -16,16 +16,19 @@ import { emptyFigureFinding } from "../../../shared/figureChecks";
 import { FORMULA_VERSION, showResult } from "../../../shared/formula";
 import { mindScopeOf } from "../../../shared/mindScope";
 import { fingerprintOfMind } from "../../../shared/mindState";
+import { readRaisedWords } from "../../../shared/raisedWords";
 import { languageNow, translateNow } from "../i18n";
 import type { WordsInLine } from "../lineNames";
 import { useAppStore } from "../store";
 import { type Undoable, useUndo } from "../undo";
-import { type ClaimSpan, claimSpansIn, paragraphPlaces } from "./claimChecks";
+import { type ClaimSpan, claimSpansIn } from "./claimChecks";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
-import { type FigurePlace, figurePlace, writeSentenceCheck } from "./figurePlaces";
+import { type FigurePlace, figurePlace, textBetween, writeSentenceCheck } from "./figurePlaces";
 import { setTableRoles } from "./figureTableRoles";
 import { noteExtensions } from "./noteSchema";
 import { mindEditor } from "./openEditors";
+import { paragraphPlaces } from "./paragraphPlaces";
+import { saidAt, wordsNow } from "./saidWords";
 
 /** A change the Figure schedule makes in its note, and what its Undo line says. */
 export interface FigureEdit {
@@ -111,13 +114,16 @@ function unreadOwner(
       const places = paragraphPlaces(node, pos);
       const from = places.starts[stretch.from.offset];
       const to = places.ends[stretch.to.offset - 1];
-      if (from !== undefined && to !== undefined)
-        sentence = { from, to, text: places.text.slice(stretch.from.offset, stretch.to.offset) };
+      if (from !== undefined && to !== undefined) {
+        const text = textBetween(node, pos, from, to);
+        const starts = places.starts.slice(places.starts.indexOf(from));
+        sentence = { from, to, text, ...saidAt(node, pos, text, starts.slice(0, text.length)) };
+      }
       return false;
     });
   }
   if (!sentence) return null;
-  const basis: { from: number; to: number; text: string } = sentence;
+  const basis: ClaimSpan["sentence"] = sentence;
   const folderId =
     useAppStore.getState().minds.find((mind) => mind.id === schedule.mindId)?.folderId ?? null;
   const chosen = mindScopeOf(doc);
@@ -135,6 +141,7 @@ function unreadOwner(
       providerId: null,
       modelId: null,
       text: basis.text,
+      ...readRaisedWords(wordsNow(basis)),
       evidence: null,
       says: null,
       unsupported: null,
@@ -168,13 +175,10 @@ export function keepFigureViews(
     if (!span) throw new Error(translateNow("figures.changed"));
     if (seen.has(span.check.id)) continue;
     seen.add(span.check.id);
+    const target = { ...span, ...(span.kind === "chart" && { node: true as const }) };
     const previous = span.check;
     if (previous.parts) {
-      writeSentenceCheck(
-        tr,
-        { ...span, ...(span.kind === "chart" && { node: true as const }) },
-        keepCheckAsView(previous, chosen),
-      );
+      writeSentenceCheck(tr, target, keepCheckAsView(previous, chosen));
       continue;
     }
     const { figures: _figures, remainder: _remainder, kept: _kept, ...basis } = previous;
@@ -201,11 +205,7 @@ export function keepFigureViews(
           ? { remainder: previous.remainder }
           : {}),
     };
-    writeSentenceCheck(
-      tr,
-      { ...span, ...(span.kind === "chart" && { node: true as const }) },
-      next,
-    );
+    writeSentenceCheck(tr, target, next);
   }
   return {
     tr,

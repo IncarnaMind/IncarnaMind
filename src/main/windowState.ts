@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type BrowserWindow, type Rectangle, screen } from "electron";
+import { fittedIn, fitting, type Size } from "./windowFit";
 
 export interface WindowFileFs {
   writeFileSync: typeof writeFileSync;
@@ -150,22 +151,20 @@ function grabbable({ x, y, width }: Rectangle): boolean {
   });
 }
 
-function placeFromSaved(
-  saved: { bounds: Rectangle | null; maximized: boolean },
-  fallback: { width: number; height: number },
-  minimum: { width: number; height: number },
-): WindowPlace {
-  if (!saved.bounds) return { ...fallback, maximized: false };
+/** A window with no place of its own: a small laptop's screen has less room than `size`. */
+const freshPlace = (size: Size, minimum: Size): WindowPlace => ({
+  ...fitting(size, minimum, screen.getPrimaryDisplay().workArea),
+  maximized: false,
+});
+
+function placeFromSaved(saved: SavedWindowEntry, fallback: Size, minimum: Size): WindowPlace {
+  if (!saved.bounds) return freshPlace(fallback, minimum);
   const onScreen = grabbable(saved.bounds);
   const { workArea } = onScreen
     ? screen.getDisplayMatching(saved.bounds)
     : screen.getPrimaryDisplay();
-  const width = Math.max(minimum.width, Math.min(saved.bounds.width, workArea.width));
-  const height = Math.max(minimum.height, Math.min(saved.bounds.height, workArea.height));
   return {
-    ...(onScreen ? { x: saved.bounds.x, y: saved.bounds.y } : {}),
-    width,
-    height,
+    ...(onScreen ? fittedIn : fitting)(saved.bounds, minimum, workArea),
     maximized: saved.maximized,
   };
 }
@@ -174,13 +173,9 @@ function placeFromSaved(
  * Every window to open at startup (or the single last window on macOS reopen): v2 list, v1
  * upgraded as "main", or a single fresh "main" on missing/damaged/unreadable future files (#3937).
  */
-export function savedWindows(
-  dataDir: string,
-  fallback: { width: number; height: number },
-  minimum: { width: number; height: number },
-): SavedWindowPlace[] {
+export function savedWindows(dataDir: string, fallback: Size, minimum: Size): SavedWindowPlace[] {
   const entries = readEntries(dataDir);
-  if (!entries || entries.length === 0) return [{ id: "main", ...fallback, maximized: false }];
+  if (!entries || entries.length === 0) return [{ id: "main", ...freshPlace(fallback, minimum) }];
   return entries.map((entry) => ({ id: entry.id, ...placeFromSaved(entry, fallback, minimum) }));
 }
 
@@ -190,8 +185,8 @@ export function savedWindows(
  */
 export function openSavedWindows<W>(
   dataDir: string,
-  fallback: { width: number; height: number },
-  minimum: { width: number; height: number },
+  fallback: Size,
+  minimum: Size,
   open: (place: SavedWindowPlace, options: { save: boolean; focus: boolean }) => W,
 ): W {
   const [firstPlace, ...rest] = savedWindows(dataDir, fallback, minimum);
@@ -208,17 +203,19 @@ export function openSavedWindows<W>(
 /** Where a New Window opens relative to the front window: never directly on top when room allows (#3937). */
 export function cascadeWindowPlace(
   from: BrowserWindow | null,
-  fallback: { width: number; height: number },
-  minimum: { width: number; height: number },
+  fallback: Size,
+  minimum: Size,
 ): WindowPlace {
-  if (!from || from.isDestroyed()) return { ...fallback, maximized: false };
+  if (!from || from.isDestroyed()) return freshPlace(fallback, minimum);
   const ref = from.getNormalBounds();
   const { workArea } = screen.getDisplayMatching(ref);
-  let width = Math.max(minimum.width, Math.min(ref.width, workArea.width));
-  let height = Math.max(minimum.height, Math.min(ref.height, workArea.height));
+  let { width, height } = fitting(ref, minimum, workArea);
   if (width > workArea.width - CASCADE_STEP_PX && height > workArea.height - CASCADE_STEP_PX) {
-    width = Math.max(minimum.width, Math.min(width, workArea.width - CASCADE_STEP_PX));
-    height = Math.max(minimum.height, Math.min(height, workArea.height - CASCADE_STEP_PX));
+    const room = {
+      width: workArea.width - CASCADE_STEP_PX,
+      height: workArea.height - CASCADE_STEP_PX,
+    };
+    ({ width, height } = fitting({ width, height }, minimum, room));
   }
   const maxX = Math.max(workArea.x, workArea.x + workArea.width - width);
   const maxY = Math.max(workArea.y, workArea.y + workArea.height - height);

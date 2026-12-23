@@ -31,6 +31,7 @@ import {
   addAndProcess,
   createSourceFolder,
   linkAndProcess,
+  savedLongAgo,
   writeSourceFile,
 } from "../helpers/documents";
 import { appResult, checkFile, connectToFileCheck } from "../helpers/fileChecks";
@@ -70,6 +71,7 @@ async function seedMultiPartText(
 ) {
   const path = join(sourceDir, `multi-${contentHash}.txt`);
   await writeFile(path, `${marker}\n`);
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const nowIso = new Date().toISOString();
@@ -177,6 +179,7 @@ async function seedMultiPartWorkbook(
 ) {
   const path = join(sourceDir, `multi-${contentHash}.xlsx`);
   await writeFile(path, "placeholder xlsx");
+  await savedLongAgo(path);
   const info = await stat(path);
   const docId = randomUUID();
   const nowIso = new Date().toISOString();
@@ -488,9 +491,9 @@ describe("workbook and file checks reading Units in parts (#4392)", () => {
       await addAndProcess(core, [
         await writeSourceFile(sourceDir, "Tides.md", `# Tides\n\n${claimB}\n`),
       ]);
-      const [doc] = await addAndProcess(core, [
-        await writeSourceFile(sourceDir, "Filing.txt", `${claimB}\n`),
-      ]);
+      const filing = await writeSourceFile(sourceDir, "Filing.txt", `${claimB}\n`);
+      await savedLongAgo(filing);
+      const [doc] = await addAndProcess(core, [filing]);
       if (!doc) throw new Error("Expected Filing document.");
       const hashB = doc.contentHash;
 

@@ -111,6 +111,24 @@ export interface ReadCitedPageInput {
   location: CitationLocation | null;
 }
 
+/** A line of a Transcript by its times, in ms, and who the file says spoke it. */
+export interface TranscriptLinePlace {
+  from: number;
+  to: number;
+  speaker: string | null;
+}
+
+/**
+ * How a Transcript stands to its earlier versions (#5048): each line a Meeting records makes a new
+ * one, and what was quoted of an earlier one stands while the quoted lines are in this one as they were.
+ */
+export interface TranscriptVersions {
+  /** Whether its Meeting is recording or paused, so lines are still added to it. */
+  recording: boolean;
+  /** The earlier versions whose text is kept, each with those of its lines this one no longer has. */
+  earlier: readonly { contentHash: string; gone: readonly TranscriptLinePlace[] }[];
+}
+
 export interface Document {
   /** A random UUID generated on this device. */
   id: string;
@@ -126,6 +144,10 @@ export interface Document {
    * moved. The same content at two paths is two Documents.
    */
   contentHash: string;
+  /** Its other versions that read the same as this one: what was found in them still stands. */
+  readAlike?: readonly string[];
+  /** A Transcript's own: see `TranscriptVersions`. */
+  transcript?: TranscriptVersions;
   /**
    * The file, where the User keeps it on this computer: an absolute path.
    * IncarnaMind never changes the file. A web page's is its snapshot, in the
@@ -137,6 +159,12 @@ export interface Document {
   path: string;
   /** Where the file is: see `DocumentFileStatus`. */
   fileStatus: DocumentFileStatus;
+  /**
+   * With `fileStatus` "unavailable", for a file that is there: "held" while another program keeps
+   * everybody else from reading it (Windows), "refused" when it can't be opened for another
+   * reason. Absent when its place can't be reached.
+   */
+  fileBlocked?: "held" | "refused";
   /**
    * Its file is IncarnaMind's own, inside the data folder: a saved web page's
    * snapshot, or a Meeting's Transcript. It is not a file the User keeps on
@@ -239,6 +267,12 @@ export interface Document {
    * (web pages, Transcripts), which count as evidence as usual.
    */
   ownFile: OwnFile | null;
+  /**
+   * The User counts it as evidence for the checks of a file that shares much of its text, which
+   * leave out what the User checked (`EvidenceExclusion`, "shared-text"). Never set with `ownFile`,
+   * which says so itself.
+   */
+  counted?: true;
   /**
    * Set when the Document is a copy IncarnaMind converted from another file
    * with the User's own LibreOffice (#762): that file's name, with its
@@ -404,4 +438,15 @@ export interface ReferenceFilesResult {
   documents: Document[];
   /** Files that couldn't be added. */
   skipped: SkippedFile[];
+}
+
+/** A Document that took a file added since as its new version (`makeNewVersion`). */
+export interface NewVersionMade {
+  document: Document;
+  /** The Document the add had made of the file, deleted: taking it back restores it. */
+  addedId: string;
+  /** The file the Document was before. */
+  before: string;
+  /** The Document is one the User checked, not only one that checks' results rest on. */
+  checked: boolean;
 }

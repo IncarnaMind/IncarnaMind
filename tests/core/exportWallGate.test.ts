@@ -500,6 +500,49 @@ describe.each(["en", "zh-CN"] as const)(
       }
     });
 
+    // protects=the name of the Folder that keeps a source inside it is in no file, and the Saved line alone gives it with the count; fails_when=any export, the check record or a workbook writes the name, or the saved result leaves the source out.
+    test("no file names the Folder that keeps a source, and the saved result does", async () => {
+      const fx = await setupFixture(language);
+      const openSaved = await fx.core.saveMindExport(fx.mind.id, { format: "docx" });
+      expect(openSaved).not.toHaveProperty("unnamedSources");
+      const folder = await fx.wallSecret();
+      const wordsOf = async (path: string) => {
+        const data = await readFile(path);
+        return path.endsWith(".docx") || path.endsWith(".xlsx")
+          ? [...unzip(data).values()].map((each) => each.toString("utf8")).join("\n")
+          : data.toString("utf8");
+      };
+      const saves = [
+        ...(
+          [
+            { format: "docx" },
+            { format: "docx", cleanCopy: true },
+            { format: "pdf" },
+            { format: "html" },
+            { format: "share-page", citationCards: true },
+            { format: "markdown" },
+          ] as const
+        ).map((options) => () => fx.core.saveMindExport(fx.mind.id, options)),
+        () => fx.core.saveCheckRecord(fx.mind.id),
+      ];
+      for (const save of saves) {
+        const saved = await save();
+        if (saved.status !== "saved") throw new Error("Expected a saved file");
+        expect(saved.unnamedSources).toEqual({ count: 1, folders: [folder.name] });
+        expect(await wordsOf(saved.file.path)).not.toContain(folder.name);
+      }
+      for (const { title, body, notes } of fx.printed) {
+        expect(`${title}\n${body}\n${notes.join("\n")}`).not.toContain(folder.name);
+      }
+      // The share sheet is the User's own screen.
+      const { documents } = await fx.core.previewSharePage(fx.mind.id, {
+        format: "share-page",
+      });
+      expect(documents.map(({ name }) => name)).toContain(
+        language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder",
+      );
+    });
+
     // protects=when a Document is in a Folder kept inside, its figure appears in no part of the Word file (with or without comments) or the shared page while verdicts and visible Passages stay (#4059); fails_when=any Word XML part or shared page HTML leaks the walled figure, or drops verdicts or unwalled reasons.
     test("withholds walled figures across every Word part (with and without comments) and shared page while keeping verdicts and visible reasons", async () => {
       const fx = await setupFixture(language);
@@ -509,15 +552,15 @@ describe.each(["en", "zh-CN"] as const)(
       const docxWithComments = await inspectDocx(fx.core, fx.mind.id, {
         commentFailedChecks: true,
       });
-      const keptInside =
-        language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
+      const keptInside = language === "zh-CN" ? "仅在所在文件夹内使用" : "Kept inside its Folder";
       expect(docxWithComments.allText).not.toContain(fx.secretFigure);
       expect(docxWithComments.allText).not.toContain(fx.secretDoc.name);
       const comments = docxWithComments.part("word/comments.xml");
       const footnotes = docxWithComments.part("word/footnotes.xml");
       const plainContradicted =
-        language === "zh-CN" ? "与文档矛盾。" : "Contradicted by your Documents.";
-      const plainUnsupported = language === "zh-CN" ? "无依据。" : "Unsupported by your Documents.";
+        language === "zh-CN" ? "与文档矛盾。" : "Contradicted by the Documents checked.";
+      const plainUnsupported =
+        language === "zh-CN" ? "无依据。" : "Unsupported by the Documents checked.";
       expect(comments).toContain(plainContradicted);
       expect(comments).toContain(plainUnsupported);
       expect(comments).toContain(keptInside);
@@ -1291,8 +1334,7 @@ describe.each(["en", "zh-CN"] as const)(
       await client.settled();
       await fx.wallSecret();
 
-      const keptInside =
-        language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
+      const keptInside = language === "zh-CN" ? "仅在所在文件夹内使用" : "Kept inside its Folder";
 
       // Word with Bibliography and comments
       client.doc.transact(() => {
@@ -1643,8 +1685,7 @@ describe.each(["en", "zh-CN"] as const)(
 
       // 2. With Secret Ledger kept inside: secretCellText is withheld everywhere; openCellText stays.
       const folder = await fx.wallSecret();
-      const keptInside =
-        language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
+      const keptInside = language === "zh-CN" ? "仅在所在文件夹内使用" : "Kept inside its Folder";
 
       const mdWalled = decode((await fx.core.exportMind(fx.mind.id, { format: "markdown" })).data);
       expect(mdWalled).not.toContain(secretCellText);
@@ -1778,8 +1819,7 @@ describe.each(["en", "zh-CN"] as const)(
 
       // Move Secret Ledger behind a wall AFTER autoTitle was stored.
       const folder = await fx.wallSecret();
-      const keptInside =
-        language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
+      const keptInside = language === "zh-CN" ? "仅在所在文件夹内使用" : "Kept inside its Folder";
 
       const docx = await inspectDocx(fx.core, untitled.id);
       expect(docx.result.fileName).not.toContain(secretCellText);
@@ -1848,7 +1888,10 @@ describe.each(["en", "zh-CN"] as const)(
           await agent.callTool({ name: "read_mind", arguments: { mindId: untitled.id } }),
         );
         expect(readText).not.toContain(secretCellText);
-        expect(readText).toContain(keptInside);
+        // The User's own AI is told which Folder; a file isn't.
+        expect(readText).toContain(
+          language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder",
+        );
       } finally {
         await agent.close();
       }
@@ -1868,6 +1911,10 @@ describe.each(["en", "zh-CN"] as const)(
       const openNoteOne = language === "zh-CN" ? "公开脚注一。" : "Open footnote one.";
       const openNoteThree = language === "zh-CN" ? "公开脚注三。" : "Open footnote three.";
 
+      const ofNote = checkMark([], "noted", "contradicted", confidentialNote, {
+        says: "Commentary 919 is wrong.",
+        judgedWith: { footnote: "1" },
+      });
       const noteBlocks: JSONContent[] = [
         paragraph(text("First point."), {
           type: FOOTNOTE_NODE,
@@ -1878,7 +1925,7 @@ describe.each(["en", "zh-CN"] as const)(
           type: FOOTNOTE_NODE,
           attrs: { id: randomUUID() },
           content: [
-            text(`${confidentialNote} `),
+            text(`${confidentialNote} `, [ofNote]),
             citationNode(fx.secretDoc, "found", fx.secretQuote),
           ],
         }),
@@ -1925,7 +1972,7 @@ describe.each(["en", "zh-CN"] as const)(
             if (child instanceof Y.XmlElement && child.nodeName === FOOTNOTE_NODE) {
               child.delete(0, child.length);
               const tNode = new Y.XmlText();
-              tNode.insert(0, `${confidentialNote} `);
+              tNode.insert(0, `${confidentialNote} `, { claimCheck: ofNote.attrs });
               const cite = new Y.XmlElement("citation");
               for (const [k, v] of Object.entries(
                 citationNode(fx.secretDoc, "found", fx.secretQuote).attrs ?? {},
@@ -1942,10 +1989,16 @@ describe.each(["en", "zh-CN"] as const)(
       // Positive control before walling: footnote commentary exports normally.
       const openMd = decode((await fx.core.exportMind(mind.id, { format: "markdown" })).data);
       expect(openMd).toContain(confidentialNote);
+      const commented = { commentFailedChecks: true };
+      const word = [mind.id, imported.mindId];
+      for (const id of word)
+        expect((await inspectDocx(fx.core, id, commented)).part("word/comments.xml")).not.toBe("");
 
       const folder = await fx.wallSecret();
-      const keptInside =
-        language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
+      const keptInside = language === "zh-CN" ? "仅在所在文件夹内使用" : "Kept inside its Folder";
+
+      for (const id of word)
+        expect((await inspectDocx(fx.core, id, commented)).part("word/comments.xml")).toBe("");
 
       // 1. Native Word (numbered and APA): entire footnote #2 body withheld; 3 sequential footnotes with no gap.
       for (const style of ["numbered", "apa"] as const) {
@@ -2400,7 +2453,7 @@ describe("walled stored Document id resolving by contentHash to an open live Doc
       { readableQuote: (attrs) => attrs.quote ?? null },
       gate,
     );
-    expect(walledFootnote.source).toBe("Kept inside Private Folder");
+    expect(walledFootnote.source).toBe("Kept inside its Folder");
     expect(walledFootnote.source).not.toContain("Private Copy");
     expect(walledFootnote.source).not.toContain("p. 1");
     expect(walledFootnote.failed?.verdict).toBeNull();
@@ -2425,8 +2478,8 @@ describe("walled stored Document id resolving by contentHash to an open live Doc
       t,
       gate,
     });
-    expect(walledCard.source).toBe("Kept inside Private Folder");
-    expect(walledCard.spoken).toBe("Kept inside Private Folder");
+    expect(walledCard.source).toBe("Kept inside its Folder");
+    expect(walledCard.spoken).toBe("Kept inside its Folder");
     expect(walledCard.verdict).toBeNull();
     expect(walledCard.quote).toBe("");
     expect(walledCard.content).toEqual({ kind: "missing", quote: "" });

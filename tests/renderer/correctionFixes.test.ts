@@ -26,12 +26,9 @@ import {
 } from "../../src/renderer/src/correctionFixes";
 import { offersCut } from "../../src/renderer/src/cutPart";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
-import {
-  ClaimChecks,
-  paragraphPlaces,
-  shownClaims,
-} from "../../src/renderer/src/editor/claimChecks";
+import { ClaimChecks, shownClaims } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
 import { saidInLine } from "../../src/renderer/src/lineNames";
 import { useNotices } from "../../src/renderer/src/notices";
 import type { Translate } from "../../src/renderer/src/objects";
@@ -272,7 +269,8 @@ describe("Change to… replaces the words and checks the sentence again", () => 
 
     expect(saveCheckpoint).toHaveBeenCalledWith("mind", "accept");
     expect(textOf(editor)).toBe(`The rate is 38.6%${INLINE_NODE}.`);
-    expect(generatedText(editor)).toEqual(["38.6%"]);
+    // The source's own words, put in by the User, aren't AI text.
+    expect(generatedText(editor)).toEqual([]);
     expect(citationsOf(editor)).toEqual([expect.objectContaining({ documentId: "report" })]);
     await vi.waitFor(() =>
       expect(asked.checks).toEqual([
@@ -299,6 +297,46 @@ describe("Change to… replaces the words and checks the sentence again", () => 
     expect(claim(editor, "one").shown.state).toBe("contradicted");
     expect(claim(editor, "one").check.correction).toEqual(attrs.correction);
     expect(citationsOf(editor)).toEqual([]);
+  });
+
+  // protects=a correction in a sentence with a power is offered and written, also when the power is what it changes (#5040); fails_when=the sentence reads "102" where its check was asked 10², so the correction is dropped, or its new digits come out raised
+  test.each([
+    { from: "36.8%", to: "38.6%", now: "On 120 m2 it is 38.6%" },
+    { from: "120 m²", to: "120 km", now: "On 120 km it is 36.8%" },
+    { from: "²", to: "3", now: "On 120 m3 it is 36.8%" },
+  ])("in a sentence with a raised digit, from $from to $to", ({ from, to, now }) => {
+    const text = "On 120 m2 it is 36.8%.";
+    const attrs = {
+      ...check("one", text, from, [{ wording: to, evidence: evidence("report", to) }]),
+      raised: "On 120 m² it is 36.8%.",
+    };
+    const { editor, doc } = editorWith([
+      {
+        type: "paragraph",
+        attrs: { id: "block-one" },
+        content: [
+          marked("On 120 m", attrs),
+          {
+            type: "text",
+            text: "2",
+            marks: [{ type: CLAIM_CHECK_MARK, attrs }, { type: "superscript" }],
+          },
+          marked(" it is 36.8%.", attrs),
+        ],
+      },
+    ]);
+    expect(claim(editor, "one").shown.state).toBe("contradicted");
+
+    expect(applyCorrection(editor, "mind", doc, claim(editor, "one"))).toBe(true);
+
+    expect(textOf(editor)).toBe(`${now}${INLINE_NODE}.`);
+    const raised: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.marks.some((mark) => mark.type.name === "superscript")) raised.push(node.text ?? "");
+    });
+    expect(raised).toEqual(from === "36.8%" ? ["2"] : []);
+    undoManager(editor)?.undo();
+    expect(textOf(editor)).toBe(text);
   });
 
   test("changes the words in the contradicted part, not the same words in another part", async () => {
@@ -675,7 +713,7 @@ describe("Change to… replaces the words and checks the sentence again", () => 
     expect(textOf(editor)).toBe(
       `The break fee is $57,000, and the deposit is returned within 30 days${INLINE_NODE}${INLINE_NODE}.\nThe rate is 38.6%${INLINE_NODE}.`,
     );
-    expect(generatedText(editor)).toEqual(["$57,000", "30 days", "38.6%"]);
+    expect(generatedText(editor)).toEqual([]);
     await vi.waitFor(() => expect(asked.checks).toHaveLength(2));
 
     expect(undoManager(editor)?.undoStack).toHaveLength(1);

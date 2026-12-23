@@ -87,7 +87,7 @@ export const messages = {
   "agents.propose.heldMostTextWithEarlier":
     "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
   "agents.propose.hint":
-    "Its notes and note changes appear at once. Changes to a deck wait until you confirm them. IncarnaMind reads only the files it names or hands over.",
+    "Its notes and note changes appear at once. Changes to a deck wait until you confirm them. IncarnaMind reads only the files it names or hands over, and a handed-over file again when you come back to it.",
   "agents.propose.label": "Let it write and edit notes in these Folders",
   "agents.propose.label.all": "Let it write and edit notes",
   // Why an outside agent's proposed changes couldn't be read (#352), for it to put right.

@@ -1,3 +1,4 @@
+import type { JSONContent } from "@tiptap/core";
 import { APICallError } from "ai";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
@@ -36,15 +37,16 @@ async function checkWith(plan: Plan, claim = CLAIM): Promise<ClaimCheckResult> {
   return core.checkClaim({ claim });
 }
 
-async function markWith(plan: Plan) {
-  const { core, client, mind } = await setUpWithDocuments(checkingModel({ [CLAIM]: plan }), [
+/** The mark of `claim`, checked in a Note that holds it as `content`. */
+async function markWith(
+  plan: Plan,
+  claim = CLAIM,
+  content: JSONContent[] = [{ type: "text", text: claim }],
+) {
+  const { core, client, mind } = await setUpWithDocuments(checkingModel({ [claim]: plan }), [
     REPORT,
   ]);
-  const block = {
-    type: "paragraph",
-    attrs: { id: "correction-block" },
-    content: [{ type: "text", text: CLAIM }],
-  };
+  const block = { type: "paragraph", attrs: { id: "correction-block" }, content };
   writeMind(client, [block]);
   await client.settled();
   await core.checkSentences({
@@ -52,7 +54,7 @@ async function markWith(plan: Plan) {
     mindId: mind.id,
     action: "check-against-documents",
     from: { blockId: "correction-block", offset: 0 },
-    to: { blockId: "correction-block", offset: CLAIM.length },
+    to: { blockId: "correction-block", offset: claim.length },
   });
   const { state } = await core.openMind(mind.id);
   const reopened = new Y.Doc();
@@ -111,6 +113,21 @@ describe("A correction from the public core", () => {
     expect(marked.correction).toMatchObject({
       from: "36.8%",
       choices: [{ wording: "38.6%", evidence: { quote: QUOTE, check: "found" } }],
+    });
+  });
+
+  // protects=a correction and its part stay with a sentence that holds a power (#5040); fails_when=the words asked, 10², are taken for those of a whole table row, whose correction is dropped
+  test("stays on a sentence with a raised digit", async () => {
+    const marked = await markWith(contradicted(), "On 120 m² the rate is 36.8%.", [
+      { type: "text", text: "On 120 m" },
+      { type: "text", text: "2", marks: [{ type: "superscript" }] },
+      { type: "text", text: " the rate is 36.8%." },
+    ]);
+
+    expect(marked).toMatchObject({
+      text: "On 120 m2 the rate is 36.8%.",
+      raised: "On 120 m² the rate is 36.8%.",
+      correction: { from: "36.8%", choices: [{ wording: "38.6%" }] },
     });
   });
 
@@ -506,7 +523,7 @@ describe("A correction persisted on a claim mark", () => {
       ],
     });
     expect(check && restsOn(check)).toEqual(expect.arrayContaining([first, second]));
-    expect(CONTENT_SCHEMA_VERSION).toBe(72);
+    expect(CONTENT_SCHEMA_VERSION).toBe(74);
   });
 
   test("an older mark without one, and a malformed one, read safely", () => {

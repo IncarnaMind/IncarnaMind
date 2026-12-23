@@ -44,6 +44,7 @@ export const messages = {
   "transcript.speaker.me": "Me",
   "transcript.speaker.name": "Name",
   "transcript.speaker.new": "New speaker…",
+  "transcript.speaker.notInNotes": "The name couldn’t be changed in the notes.",
   "transcript.speaker.numbered": "Speaker {n}",
   "transcript.speaker.set": "{name} speaks this part",
   "transcript.speaker.them": "Them",

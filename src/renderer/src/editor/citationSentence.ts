@@ -1,8 +1,15 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { BLOCK_ID_ATTRIBUTE, CALCULATED_FIGURE_NODE } from "../../../core/api";
-import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
-import { paragraphPlaces } from "./claimChecks";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  CALCULATED_FIGURE_NODE,
+  type CitationAttributes,
+} from "../../../core/api";
+import { sentencesAt } from "../../../shared/sentenceCuts";
+import { INLINE_NODE, sentenceSpans, wordsAt } from "../../../shared/sentences";
+import { citationSignOffBasis } from "../../../shared/signOffs";
+import { wrapsAsSpaces } from "../../../shared/wrappedLines";
 import { resolveDocPos } from "./docPos";
+import { paragraphPlaces, readPlaces } from "./paragraphPlaces";
 
 export interface CitationSentenceSpan {
   blockId: string;
@@ -25,10 +32,11 @@ function updateSpanForCitation(
   at: number,
   figures: readonly number[],
 ): { from: number; to: number; sentenceFrom: number } | null {
-  const lineStart = text.lastIndexOf("\n", at - 1) + 1;
-  const nextBreak = text.indexOf("\n", at);
+  const lines = wrapsAsSpaces(text);
+  const lineStart = lines.lastIndexOf("\n", at - 1) + 1;
+  const nextBreak = lines.indexOf("\n", at);
   const lineEnd = nextBreak === -1 ? text.length : nextBreak;
-  const lineText = text.slice(lineStart, lineEnd);
+  const lineText = lines.slice(lineStart, lineEnd);
   const localAt = at - lineStart;
   const lineFigures = figures
     .filter((place) => place >= lineStart && place < lineEnd)
@@ -62,15 +70,15 @@ function resolveTextblockPos(doc: ProseMirrorNode, pos: number) {
 
 /**
  * The sentence an inline node at `pos` is in, as checks read sentences, with its text as they read
- * it; null outside a paragraph's text.
+ * it, then as they read it before #5013 too (`readings`); null outside a paragraph's text.
  */
 export function sentenceAround(
   doc: ProseMirrorNode,
   pos: number,
-): { from: number; to: number; text: string } | null {
+): { from: number; to: number; text: string; readings: string[] } | null {
   const $pos = resolveTextblockPos(doc, pos);
   if (!$pos) return null;
-  const places = paragraphPlaces($pos.parent, $pos.before());
+  const places = readPlaces($pos.parent, $pos.before());
   const at = places.inline.find((each) => each.pos === pos)?.at;
   if (at === undefined) return null;
   const figures = places.inline.flatMap(({ node, at: place }) =>
@@ -81,7 +89,23 @@ export function sentenceAround(
   const to = span && places.ends[span.to - 1];
   return span === undefined || from === undefined || to === undefined
     ? null
-    : { from, to, text: places.text.slice(span.from, span.to) };
+    : {
+        from,
+        to,
+        text: wordsAt(places.text, span),
+        readings: sentencesAt(places.text, at, figures),
+      };
+}
+
+/** What a mark on the Citation at `pos` rests on now, then what one made before #5013 did. */
+export function citationBasesAt(
+  doc: ProseMirrorNode,
+  pos: number,
+  attributes: CitationAttributes,
+): [string, ...string[]] {
+  const [now = "", ...earlier] = sentenceAround(doc, pos)?.readings ?? [];
+  const basis = (sentence: string) => citationSignOffBasis(sentence, attributes);
+  return [basis(now), ...earlier.map(basis)];
 }
 
 /** Update-the-sentence span around `pos`, including leading Citations on a line (#4292). */
@@ -103,7 +127,7 @@ export function sentenceForUpdate(
   const to = places.ends[span.to - 1];
   return from === undefined || to === undefined
     ? null
-    : { from, to, text: places.text.slice(span.from, span.to) };
+    : { from, to, text: wordsAt(places.text, span) };
 }
 
 /**

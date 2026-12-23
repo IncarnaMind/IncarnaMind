@@ -1279,7 +1279,10 @@ describe("a check started in IncarnaMind gives each run its rules with every dra
       }
       return { kind: "finished", reply: "" };
     });
-    const { core, mindId, ended } = await written(run.adapter, LINES, { log: LOG });
+    const { core, mindId, ended } = await written(run.adapter, LINES, {
+      log: LOG,
+      program: "codex",
+    });
     try {
       await core.checkWithOwnAi(mindId);
       await ended();
@@ -1461,7 +1464,7 @@ describe("a check started in IncarnaMind gives each run its rules with every dra
     const { core, mindId, ended, marks } = await written(
       run.adapter,
       [big, "Station 2 logged 12 high tides in March."],
-      { log: LOG },
+      { log: LOG, program: "codex" },
     );
     try {
       await core.checkWithOwnAi(mindId);

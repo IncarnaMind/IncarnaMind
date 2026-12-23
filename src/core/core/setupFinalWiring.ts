@@ -17,6 +17,7 @@ export function setupFinalWiring(ctx: Stage35) {
   const {
     adapters,
     agents,
+    agentSetup,
     allowFixQuote,
     batches,
     bind,
@@ -92,17 +93,19 @@ export function setupFinalWiring(ctx: Stage35) {
     askable: (mindId, documentId) => agents.askable(mindId, documentId),
     reads: (pairingId, ids, mindId) => agents.reads(pairingId, ids, mindId),
     nameOf: (kind, id) => scopeItemName(kind, id),
-    handedFile(mindId) {
-      const found = handedFiles.ofMind(mindId);
-      if (!found) return null;
+    whereIn(mindId) {
       const wheres = new Map(
         handedMarks(mindId, null).needLook.map((claim) => [claim.checkId, claim.where]),
       );
+      return (checkId) => (checkId === null ? null : (wheres.get(checkId) ?? null));
+    },
+    handedFile(mindId) {
+      const found = handedFiles.ofMind(mindId);
+      if (!found) return null;
       return {
         title: found.file.title,
         version: found.version.number,
         from: wordFileFrom(found.file),
-        whereOf: (checkId) => (checkId === null ? null : (wheres.get(checkId) ?? null)),
       };
     },
     allowFixQuote,
@@ -110,6 +113,9 @@ export function setupFinalWiring(ctx: Stage35) {
     keepRequest: (request) => agents.keepRequest(request),
     askedToCheck: (pairingId, mindId) => agents.askedToCheck(pairingId, mindId),
     openLink: adapters.agents?.openLink ?? null,
+    ...(adapters.agents?.takesLink && { takesLink: adapters.agents.takesLink }),
+    installed: async (client) =>
+      (await agentSetup.clients()).some((each) => each.id === client && each.installed),
     say: (key, params) => translate(settings.get().language, key, params),
     log: adapters.log ?? silentLogger,
   });

@@ -268,6 +268,11 @@ beforeEach(async () => {
     "<html><head></head><body></body></html>",
     "text/html",
   );
+  Object.defineProperty(document, "implementation", {
+    value: {
+      createHTMLDocument: () => new DOMParser().parseFromString("<body></body>", "text/html"),
+    },
+  });
   const window = document.defaultView;
   const globals: Record<string, unknown> = {
     document,
@@ -648,7 +653,7 @@ test("the keyboard moves, opens, outlines, unfolds a calculated figure's inputs 
     /^#\tFigure\tSource value\tSource\tDifference\tStatus\tChecked by\n1\t20.0%\t20%\tInvented accounts, p. 1\t\tSupported\t\n/,
   );
   expect(text).toContain("\tRevenue 2026\t1,200\t");
-  expect(html).toContain("<th>Source value</th>");
+  expect(html).toContain(">Source value</th>");
 });
 
 test("a row's Copy copies the rows its menu acts on: that row, unless the selection holds it", async () => {
@@ -919,7 +924,7 @@ test("withholds walled workbook cell-input formulas and walled Analysis differen
     expect(state.copied).toHaveBeenCalled();
     const [plain = "", html = ""] = (state.copied.mock.calls.at(-1) ?? []) as [string?, string?];
     for (const payload of [plain, html]) {
-      expect(payload).toContain("Kept inside Vault");
+      expect(payload).toContain("Kept inside its Folder");
       expect(payload).toContain("Total: 10");
       expect(payload).not.toContain("SecretSheet");
       expect(payload).not.toContain("SUM(B2:B3)");
@@ -1025,7 +1030,7 @@ test("withholds source-only labels on blocked omitted footing rows while keeping
     expect(state.copied).toHaveBeenCalled();
     const [plain = "", html = ""] = (state.copied.mock.calls.at(-1) ?? []) as [string?, string?];
     for (const payload of [plain, html]) {
-      expect(payload).toContain("Kept inside Vault");
+      expect(payload).toContain("Kept inside its Folder");
       expect(payload).not.toContain("Confidential Side-Letter Debt");
       expect(payload).toContain("Open Footing Line");
     }

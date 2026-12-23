@@ -60,7 +60,10 @@ async function textOf(core: Core, documentId: string): Promise<string> {
  * Transcript's reads in the test's hands, and a Document added on its own: reported changed in
  * the same pass as a Transcript's file, it shows that pass has looked at the file.
  */
-async function recordingCalls(dataDir?: string) {
+async function recordingCalls(
+  dataDir?: string,
+  engine: { lines: string[]; theirLines: string[] } = { lines: MINE, theirLines: THEIRS },
+) {
   const data = dataDir ?? (await createTempDataFolder());
   const changes = reportedChanges();
   const clock = heldClock();
@@ -70,7 +73,7 @@ async function recordingCalls(dataDir?: string) {
       calls.push(call);
       return { text: "They said so." };
     }),
-    engine: { lines: MINE, theirLines: THEIRS },
+    engine,
     linkedFolders: { watch: changes.watch },
     paceTimers: clock.timers,
   });
@@ -156,6 +159,35 @@ const lastLineOf = (path: string) => readVtt(readFileSync(path, "utf8")).cues.at
 describe("A recording call's Transcript is read at its own spacing (#3055)", {
   timeout: 60_000,
 }, () => {
+  // protects=the window hears that a recording ended though its last line was read already, so what a check found nowhere in it is asked again (#5048); fails_when=nothing says so until the next start
+  test("the end of a recording is told though it brings no new version", async () => {
+    const quietAfter = (lines: string[]) => lines.map((line, at) => (at === 0 ? line : ""));
+    const calls = await recordingCalls(undefined, {
+      lines: quietAfter(MINE),
+      theirLines: quietAfter(THEIRS),
+    });
+    const told: Document[] = [];
+    calls.core.on("document.status", (document) => told.push(document));
+    const live = await calls.start();
+    calls.record(6 * SECOND);
+    const first = await calls.firstRead(live.id);
+    await until(calls.core, live.id, (transcript) => transcript.lines >= 2);
+    await calls.core.openDocumentFile(first.id);
+    const last = await vi.waitFor(() => {
+      const read = told.at(-1);
+      expect(read).toMatchObject({
+        status: "ready",
+        contentHash: sha256(readFileSync(calls.vttOf(live.id))),
+        transcript: { recording: true },
+      });
+      return read;
+    });
+    told.length = 0;
+    await stoppedMeeting(calls.core, calls.dataDir, live.id);
+    expect(told.at(-1)).toMatchObject({ id: first.id, contentHash: last?.contentHash });
+    expect(told.at(-1)?.transcript?.recording ?? false).toBe(false);
+  });
+
   // protects=a recording call's Transcript is read at its first line and at the spacing the Transcripts module keeps, however its folder is watched, and whole at Stop; fails_when=a change the watcher reports to the recording file is read, so each line written is a read and a version kept; no_claim=the spacing past 20 s, which this doesn't change.
   test("with another call's Transcript kept, a change reported to the recording file is left to the call: read at its first line, 20 s on and at Stop", async () => {
     const calls = await recordingCalls();

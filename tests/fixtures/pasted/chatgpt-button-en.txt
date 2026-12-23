@@ -1,0 +1,36 @@
+## Harbour ferry in 2025
+
+The harbour ferry carried **218,600 passengers** in 2025, up 12% from 2024. ([harbour.example][1]) It ran on 341 days.
+
+### What changed
+
+* **Fares:** a single ticket rose to €4.20 in March. ([citynews.example][2])
+
+  * Children under 12 still travel free.
+  * The monthly pass costs €58.
+* **Night boats:** the last boat now leaves at 23:40.
+
+| Year | Passengers | Days run |
+| ---- | ---------: | -------: |
+| 2024 |    195,200 |      338 |
+| 2025 |    218,600 |      341 |
+
+Growth is \(g = \frac{218600 - 195200}{195200}\), so about 12%.
+
+\[
+g \approx 0.1199
+\]
+
+```python
+growth = (218600 - 195200) / 195200
+print(growth)
+```
+
+You can read the [annual report](https://harbour.example/annual-2025) for the full figures.
+
+---
+
+Would you like me to turn this into a one-page summary?
+
+[1]: https://harbour.example/annual-2025?utm_source=chatgpt.com "Harbour Authority annual report 2025"
+[2]: https://citynews.example/fares?utm_source=chatgpt.com "Ferry fares rise in March"

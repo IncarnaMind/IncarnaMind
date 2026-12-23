@@ -17,6 +17,7 @@ import { appliedLineIn, appliedLineKey } from "./editor/appliedEditLine";
 import { type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { type UndoStep, undoStackOf } from "./editor/editorUndo";
 import { keptPlace } from "./editor/keptPlace";
+import { canRewrite } from "./editor/wordValues";
 import { requestEdit } from "./editWithAi";
 import { flushMindUpdates } from "./mindCopies";
 import { useNotices } from "./notices";
@@ -49,7 +50,7 @@ const FOUND: ReadonlyMap<string, string> = new Map([
  * a quote), with the quote that shows it. Never a sentence nothing was found for.
  */
 export function offersFixSentence(editor: Editor, claim: ShownClaim): boolean {
-  if (claim.kind === "chart" || !editor.isEditable || misnamesFigure(claim)) return false;
+  if (!canRewrite(editor, claim) || misnamesFigure(claim)) return false;
   const { state } = claim.shown;
   if (state !== "contradicted" && state !== "unsupported") return false;
   return FOUND.has(checkStateKey(editor, claim)) && fixQuoteOf(editor, claim) !== null;

@@ -11,9 +11,12 @@
  */
 
 import type * as Y from "yjs";
-import { type ClaimPartPlan, MIND_SETTINGS_FIELD } from "../core/api";
+import { type ClaimPartPlan, MIND_SETTINGS_FIELD, type MindCheckRun } from "../core/api";
 import { readPartPlans } from "./claimParts";
+
 import { isRecord } from "./record";
+import { isPrintedName } from "./units";
+import type { UnreadPlace } from "./unreadPlaces";
 import { wordSourceOf } from "./wordFiles";
 
 export const VERIFICATION_KEY = "verification";
@@ -81,6 +84,23 @@ export interface WorkbookCheck {
   leftOut?: readonly FormulaLeftOut[];
 }
 
+/** A picture of a file large enough to hold a chart (#4992). */
+export interface UnreadPicture {
+  /** The page or the slide it is on; null in a Word file, which has none. */
+  page: number | null;
+  /** The words nearest it, to find it by; "" where its page is known. */
+  words: string;
+}
+
+/** What of a file no check reads, as found when its check was made. */
+export interface FileUnread {
+  /** A PDF's pages with no text to read. */
+  pages: readonly number[];
+  /** The names the PDF gives those of them it doesn't name by their number, by page (#5040). */
+  printed?: Readonly<Record<string, string>>;
+  pictures: readonly UnreadPicture[];
+}
+
 export interface Verification {
   documentId: string;
   /** The Document's name when the Mind was made, for when it is gone. */
@@ -97,13 +117,22 @@ export interface Verification {
   sortedText?: string;
   /** A workbook's sheet, its formulas as worked out again; none for a PDF or a Word file. */
   workbook?: WorkbookCheck;
-  /** A deck's pictures, which the check doesn't read (#3412). */
-  pictures?: number;
+  unread?: FileUnread;
+  /**
+   * How much of a Block's text is on its own page, for a PDF's sentence that runs over the page's
+   * end (#4992): its last sentence goes on from there on the next page.
+   */
+  overPages?: Readonly<Record<string, number>>;
   /**
    * The lines whose result an earlier version's check gave and which still stands, so its last
    * check didn't make them again (#3412); none after a check of every line.
    */
   kept?: number;
+  /**
+   * How many results that needed a look stay with what the file read as before (#5047), since its
+   * words there read otherwise now, and when it was read again.
+   */
+  readOtherwise?: { count: number; at: string };
   /** A deck's slides as the file holds them, by slide number, for what its lines are read with (#3455). */
   slides?: Readonly<Record<string, string>>;
   /** A workbook's sheets as the file holds them, by sheet page number, for what its rows are read with (#3506). */
@@ -154,6 +183,32 @@ function pagesOf(value: unknown): Record<string, number> {
       (entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] >= 1,
     ),
   );
+}
+
+function unreadFrom(value: unknown): FileUnread | null {
+  if (!isRecord(value)) return null;
+  const pages = Array.isArray(value.pages)
+    ? value.pages.filter((each): each is number => count(each) > 0)
+    : [];
+  const pictures = Array.isArray(value.pictures)
+    ? value.pictures.flatMap((each: unknown): UnreadPicture[] =>
+        isRecord(each)
+          ? [
+              {
+                page: count(each.page) || null,
+                words: typeof each.words === "string" ? each.words : "",
+              },
+            ]
+          : [],
+      )
+    : [];
+  if (pages.length + pictures.length === 0) return null;
+  const printed = isRecord(value.printed)
+    ? Object.fromEntries(
+        Object.entries(textsOf(value.printed)).filter(([, name]) => isPrintedName(name)),
+      )
+    : {};
+  return { pages, ...(Object.keys(printed).length > 0 && { printed }), pictures };
 }
 
 const strings = (value: unknown): string[] =>
@@ -214,6 +269,13 @@ function readWorkbook(value: unknown): WorkbookCheck | undefined {
   };
 }
 
+/** Its unread pages as places a check doesn't read, the way a card names them. */
+export const unreadPages = (unread: FileUnread | undefined): UnreadPlace[] =>
+  (unread?.pages ?? []).map((page) => {
+    const printed = unread?.printed?.[page];
+    return { kind: "page", at: 0, words: "", page, ...(printed !== undefined && { printed }) };
+  });
+
 /** What a Mind's settings say it verifies; null for a Mind that verifies nothing. */
 export function readVerification(settings: Y.Map<unknown>): Verification | null {
   const value = settings.get(KEY);
@@ -254,6 +316,8 @@ function verificationFrom(
   documentId: string,
   workbook: WorkbookCheck | undefined,
 ): Verification {
+  const unread = unreadFrom(value.unread);
+  const overPages = pagesOf(value.overPages);
   return {
     documentId,
     documentName: typeof value.documentName === "string" ? value.documentName : "",
@@ -262,8 +326,17 @@ function verificationFrom(
     comments: value.comments === true,
     ...(typeof value.sortedText === "string" && { sortedText: value.sortedText }),
     ...(workbook && { workbook }),
-    ...(count(value.pictures) > 0 && { pictures: count(value.pictures) }),
+    ...(unread && { unread }),
+    ...(Object.keys(overPages).length > 0 && { overPages }),
     ...(count(value.kept) > 0 && { kept: count(value.kept) }),
+    ...(isRecord(value.readOtherwise) &&
+      typeof value.readOtherwise.at === "string" &&
+      count(value.readOtherwise.count) > 0 && {
+        readOtherwise: {
+          count: count(value.readOtherwise.count),
+          at: value.readOtherwise.at,
+        },
+      }),
     ...(isRecord(value.slides) && { slides: textsOf(value.slides) }),
     ...(isRecord(value.sheets) && { sheets: textsOf(value.sheets) }),
     ...(isRecord(value.canvas) && { canvas: { charts: count(value.canvas.charts) } }),
@@ -313,13 +386,30 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
         }),
       },
     }),
-    ...(verification.pictures !== undefined && { pictures: verification.pictures }),
+    ...(verification.unread && {
+      unread: {
+        pages: [...verification.unread.pages],
+        ...(verification.unread.printed && { printed: { ...verification.unread.printed } }),
+        pictures: verification.unread.pictures.map((each) => ({ ...each })),
+      },
+    }),
+    ...(verification.overPages && { overPages: { ...verification.overPages } }),
     ...(verification.kept !== undefined && { kept: verification.kept }),
+    ...(verification.readOtherwise && { readOtherwise: { ...verification.readOtherwise } }),
     ...(verification.slides !== undefined && { slides: { ...verification.slides } }),
     ...(verification.sheets !== undefined && { sheets: { ...verification.sheets } }),
     ...(verification.canvas && { canvas: { ...verification.canvas } }),
   });
 }
+
+/** How many results that needed a look are on words that read otherwise now, until a check is run. */
+export const readOtherwiseSince = (
+  verification: Pick<Verification, "readOtherwise"> | null,
+  run: MindCheckRun | null,
+): number => {
+  const since = verification?.readOtherwise;
+  return since && (run === null || run.at < since.at) ? since.count : 0;
+};
 
 /** Calls `listener` whenever what the Mind verifies may have changed. Returns how to stop. */
 export function observeVerification(doc: Y.Doc, listener: () => void): () => void {

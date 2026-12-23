@@ -15,7 +15,7 @@ import { withTabFences } from "../agents/tabs";
 import { textTitleOf, wordItemOf } from "../agents/wordFiles";
 import { type ExportFile, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE } from "../api";
 import { createWallGate } from "../checkRecord/wallGate";
-import { wallWording, withheldChipText } from "../checkRecord/wallWording";
+import { agentWallWording, withheldChipText } from "../checkRecord/wallWording";
 import { NotFoundError } from "../errors";
 import { createExports, ExportChangedError } from "../exports";
 import { createAgentWordFiles } from "../exports/agentWordFiles";
@@ -83,7 +83,7 @@ export function setupOutputFiles(ctx: Stage13) {
               mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? ""),
             hasWall: true,
           }),
-          ...wallWording(t),
+          ...agentWallWording(t),
         }
       : null;
     // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
@@ -169,6 +169,8 @@ export function setupOutputFiles(ctx: Stage13) {
       let keepMarks = () => {};
       const exported = await createExports({
         ...dependencies,
+        // An agent reads this file, and is never given the User's name.
+        userName: () => null,
         wordCitationTracker: (id, reserved) => {
           const tracker = dependencies.wordCitationTracker?.(id, reserved);
           if (!tracker) return null;

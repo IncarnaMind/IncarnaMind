@@ -11,9 +11,10 @@ import type { MessageKey } from "../../../shared/i18n";
 import { ClaimMarkIcon, NotYetCitedIcon } from "../components/icons";
 import { type ProblemAction, ProblemLine } from "../components/ProblemLine";
 import { useLanguage, useT } from "../i18n";
+import { checkAgainWords } from "../notCheckedWords";
 import { ConnectAiLine } from "./ConnectAiLine";
 import { Counted } from "./Counted";
-import { type CardStage, cardHeadWords } from "./checkCardStage";
+import { type CardStage, cardHeadWords, onlyEdited } from "./checkCardStage";
 import { EveryResultSwitch } from "./EveryResultSwitch";
 import type { CheckRow } from "./healthCounts";
 
@@ -39,7 +40,13 @@ export const ITEM_ROW_WORDS = {
   cantCheck: "checks.row.item.cantCheck",
 } as const satisfies Record<CheckRow, MessageKey>;
 
-export function RowMark({ row }: { row: CheckRow }) {
+/** The not-checked row's words where every result in it is out of date. */
+export const OUTDATED_WORDS = {
+  "checks.row.notChecked": "checks.row.outdated",
+  "checks.row.item.notChecked": "checks.row.item.outdated",
+} as const satisfies Partial<Record<MessageKey, MessageKey>>;
+
+export function RowMark({ row, outdated = false }: { row: CheckRow; outdated?: boolean }) {
   switch (row) {
     case "look":
       return <ClaimMarkIcon state="unsupported" className="mind-health-icon" />;
@@ -54,8 +61,30 @@ export function RowMark({ row }: { row: CheckRow }) {
     case "checking":
       return <ClaimMarkIcon state="checking" className="mind-health-icon" />;
     case "toCheck":
+      return (
+        <ClaimMarkIcon
+          state={outdated ? "needs-recheck" : "not-checked"}
+          className="mind-health-icon"
+        />
+      );
     case "cantCheck":
       return <ClaimMarkIcon state="not-checked" className="mind-health-icon" />;
+  }
+}
+
+/** The mark beside the head's words; none beside Check done, whose rows carry their own. */
+export function CardHeadMark({ stage }: { stage: CardStage }) {
+  switch (stage.kind) {
+    case "checking":
+      return <span className="check-card-head-dot" />;
+    case "clean":
+      return <ClaimMarkIcon state="supported" />;
+    case "not-checked":
+      return <ClaimMarkIcon state="not-checked" />;
+    case "partly-checked":
+      return onlyEdited(stage) ? null : <ClaimMarkIcon state="not-checked" />;
+    case "done":
+      return null;
   }
 }
 
@@ -72,9 +101,7 @@ function CheckCardTitle({ stage, more }: { stage: CardStage | null; more?: React
       data-stage={stage.kind}
     >
       <span className="check-card-head-mark" aria-hidden="true">
-        {stage.kind === "not-checked" && <ClaimMarkIcon state="not-checked" />}
-        {stage.kind === "checking" && <span className="check-card-head-dot" />}
-        {stage.kind === "clean" && <ClaimMarkIcon state="supported" />}
+        <CardHeadMark stage={stage} />
       </span>
       <span className="check-card-head-words">{head.words}</span>
       {head.aside && (
@@ -89,8 +116,13 @@ function CheckCardTitle({ stage, more }: { stage: CardStage | null; more?: React
 
 export interface CardProblem {
   text: string;
+  /** The program's own sentence, on a line of its own (#4995). */
+  said?: string;
   before?: ProblemAction;
-  action: ProblemAction;
+  /** None where nothing here helps. */
+  action?: ProblemAction;
+  /** Another program to check with (`CheckWithOther`). */
+  other?: ReactNode;
   onClose: () => void;
 }
 
@@ -111,7 +143,10 @@ export function HealthCardBody({
   onRow,
   canGo = (places) => places.length > 0,
   problem,
+  silent = null,
   everyResult,
+  outdated = false,
+  again = 0,
   onAgain,
   children,
 }: {
@@ -128,10 +163,16 @@ export function HealthCardBody({
   /** Goes to the row's next sentence; none: the rows only count. */
   onRow: ((row: CheckRow, places: readonly number[]) => void) | null;
   /** Whether a row has somewhere to go; by default, any place. */
-  canGo?: (places: readonly number[]) => boolean;
+  canGo?: (places: readonly number[], row: CheckRow) => boolean;
   problem: CardProblem | CardNeedsAi | null;
+  /** That nothing comes from the program checking it (#4995). */
+  silent?: string | null | undefined;
   /** Where the every-result switch is kept; null: no switch. */
   everyResult: Y.Doc | string | null;
+  /** Whether the not-checked row counts only results out of date (`allOutdated`). */
+  outdated?: boolean;
+  /** How many Check again asks about; 0, all of them. */
+  again?: number;
   /** Check again; null while a check runs, or a problem holds the next step. */
   onAgain: (() => void) | null;
   /** What the check lists below its rows. */
@@ -147,6 +188,11 @@ export function HealthCardBody({
   return (
     <>
       <CheckCardTitle stage={stage} more={more} />
+      {silent && (
+        <p role="status" data-testid={`${testId}-check-silent`} className="mind-health-line">
+          {silent}
+        </p>
+      )}
       {problem &&
         ("needsAi" in problem ? (
           <ConnectAiLine
@@ -160,7 +206,11 @@ export function HealthCardBody({
             className="mind-health-line"
             before={problem.before}
             action={problem.action}
+            other={problem.other}
             also={{ label: t("checks.close"), onClick: problem.onClose }}
+            {...(problem.said !== undefined && {
+              disclosure: { panel: <p data-testid={`${testId}-check-said`}>{problem.said}</p> },
+            })}
           >
             {problem.text}
           </ProblemLine>
@@ -170,7 +220,8 @@ export function HealthCardBody({
           {rows.map(({ row, places }) => {
             const count = places.length + (row === "look" ? formulasToLook : 0);
             const table = neutralCount ? ITEM_ROW_WORDS : ROW_WORDS;
-            const words = t(count === 1 ? `${table[row]}.one` : table[row], {
+            const key = row === "toCheck" && outdated ? OUTDATED_WORDS[table[row]] : table[row];
+            const words = t(count === 1 ? `${key}.one` : key, {
               count: format(count),
             });
             return (
@@ -179,12 +230,12 @@ export function HealthCardBody({
                 type="button"
                 data-testid={`${testId}-health-${row}`}
                 data-count={count}
-                disabled={onRow === null || !canGo(places)}
+                disabled={onRow === null || !canGo(places, row)}
                 className="check-row"
                 onClick={() => onRow?.(row, places)}
               >
                 <span className="check-row-mark">
-                  <RowMark row={row} />
+                  <RowMark row={row} outdated={outdated} />
                 </span>
                 <span className="check-row-text">
                   <Counted text={words} count={format(count)} />
@@ -206,7 +257,7 @@ export function HealthCardBody({
             className="check-card-again"
             onClick={onAgain}
           >
-            {t("claim.checkAgain")}
+            {checkAgainWords(again, t, language, neutralCount)}
           </button>
         </div>
       )}

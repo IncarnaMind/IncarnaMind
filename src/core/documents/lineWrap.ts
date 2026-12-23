@@ -161,7 +161,8 @@ export function pageMeasures(page: readonly PrintedLine[]): (number | undefined)
   }
   return page.map((line) => {
     const measure = measured.get(line);
-    if (measure === undefined || !placed(line)) return measure;
+    if (!placed(line)) return measure;
+    if (measure === undefined) return setApart(page, page.indexOf(line)) ? SET_APART : undefined;
     // Text set beside a line, a table's next cell, say, is as far as it could reach.
     const beside = positioned
       .filter(
@@ -171,6 +172,24 @@ export function pageMeasures(page: readonly PrintedLine[]): (number | undefined)
       .map((other) => other.left);
     return Math.min(measure, ...beside);
   });
+}
+
+/** The measure of a line the page set apart from the line under it: it stops short of any. */
+const SET_APART = Number.POSITIVE_INFINITY;
+
+/** Whether the line at `at` is set clearly farther from the line under it than each is from the line on its other side. */
+function setApart(page: readonly PrintedLine[], at: number): boolean {
+  const step = (index: number) => {
+    const [above, below] = [page[index], page[index + 1]];
+    const down = above && below ? stepDown(above, below) : null;
+    return down !== null && above && down > above.size / 2 && down <= LINE_STEP * above.size
+      ? down
+      : null;
+  };
+  const [before, gap, after] = [step(at - 1), step(at), step(at + 1)];
+  return (
+    before !== null && gap !== null && after !== null && gap > BLOCK_GAP * Math.max(before, after)
+  );
 }
 
 /**

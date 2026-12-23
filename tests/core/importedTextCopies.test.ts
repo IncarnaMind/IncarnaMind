@@ -427,6 +427,8 @@ describe("A read of the kept file that fails", () => {
     const evidence = createEvidence({
       db,
       textCopies: createTextCopies(db, () => new Date().toISOString()),
+      checkedFiles: { sharing: () => [] },
+      documentsCurrent: async () => {},
       textFingerprinted: () => Promise.resolve(),
       readImported: () => {
         reads += 1;

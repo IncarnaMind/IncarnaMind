@@ -1,7 +1,7 @@
 import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
+import { INCARNAMIND } from "../../../shared/checkComments";
 import { translate } from "../../../shared/i18n";
 import { COMMENT_MARK } from "../../api";
-import { INCARNAMIND } from "../../exports/wordReview";
 import { LANGUAGES } from "../../language";
 import { textIn } from "./docx";
 import type { XmlElement } from "./xml";

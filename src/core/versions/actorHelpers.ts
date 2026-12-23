@@ -31,7 +31,8 @@ export function checkStateFromItem(
 ): VersionCheckState | null {
   if (!state) return includeUnchecked ? { status: "unchecked" } : null;
   if (state.kind === "checked") {
-    return state.look > 0 ? { status: "issues", count: state.look } : { status: "checked" };
+    if (state.look > 0) return { status: "issues", count: state.look };
+    return { status: state.partly ? "partly" : "checked" };
   }
   if (state.kind === "checking" && state.look > 0) {
     return { status: "issues", count: state.look };

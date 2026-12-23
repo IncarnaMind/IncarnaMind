@@ -6,7 +6,7 @@ import { fingerprintOfBlocks } from "../../../shared/mindState";
 import { mindName } from "../../../shared/naming";
 import { ANALYSIS_TABLE_ATTRIBUTE, type Mind, type SearchScope } from "../../api";
 import { createWallGate } from "../../checkRecord/wallGate";
-import { wallWording, withheldChipText } from "../../checkRecord/wallWording";
+import { agentWallWording, wallWording, withheldChipText } from "../../checkRecord/wallWording";
 import { gatedFigureText } from "../../exports/figures";
 import { figureSchedule } from "../../figureSchedule";
 import { firstLineOf } from "../../mindText";
@@ -37,6 +37,8 @@ export interface KnownFigureScheduleVersions {
 export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
   const wallFigureWritingFor = (
     mindId: string,
+    /** Whose words: the User's own AI's, or a file's. */
+    wording: typeof wallWording,
     knownDocs?: readonly { id: string; contentHash: string }[],
   ) => {
     if (!deps.hasWallOutside(mindId)) return null;
@@ -50,14 +52,14 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
           deps.mayRecheckIn(mindId, documentId) ? null : (deps.walledFolderName(documentId) ?? ""),
         hasWall: true,
       }),
-      ...wallWording(t),
+      ...wording(t),
     };
   };
 
   /** An untitled Note's name as an agent may read it. */
   const gatedAutoTitle = (mind: Mind): string => {
     if (mind.title !== "" || mind.autoTitle === "") return mind.autoTitle;
-    const wallWriting = wallFigureWritingFor(mind.id);
+    const wallWriting = wallFigureWritingFor(mind.id, agentWallWording);
     if (!wallWriting) return mind.autoTitle;
     return deps.peekBlocks(mind.id, (fragment) =>
       firstLineOf(fragment, {
@@ -83,7 +85,7 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
           );
       const wallWriting =
         mind.title === "" && mind.autoTitle !== ""
-          ? wallFigureWritingFor(mind.id, known?.documents)
+          ? wallFigureWritingFor(mind.id, wallWording, known?.documents)
           : null;
       const resolvedTitle =
         wallWriting && mind.title === ""

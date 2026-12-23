@@ -8,8 +8,9 @@ import {
 import { storedCheck } from "../../../shared/claimChecks";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { claimSpansIn, markKeyOf, type ShownClaim, shownClaims } from "./claimChecks";
-import { addMarkAllowed } from "./figurePlaces";
+import { addMarkAllowed, removeOwnMark } from "./figurePlaces";
 import { keptPlace } from "./keptPlace";
+import { carryWalking } from "./walking";
 
 export type OwnAiNarrowProblem = Extract<CheckSentencesResult, { kind: "own-ai-problem" }>;
 
@@ -101,7 +102,9 @@ export function followClaimCard(
     const found = shownClaims(editor.state).find((each) => each.check.request === requestId);
     if (!found) return;
     followed = true;
-    setOpen(place, markKeyOf(editor.state, found));
+    const markKey = markKeyOf(editor.state, found);
+    carryWalking(place, markKey);
+    setOpen(place, markKey);
   };
   editor.on("transaction", sync);
   sync();
@@ -150,12 +153,7 @@ export function restoreCheckAt(
   const to = Math.min(editor.state.doc.content.size, range.to);
   if (from >= to) return;
   const tr = editor.state.tr;
-  editor.state.doc.nodesBetween(from, to, (node, pos) => {
-    if (!node.isText) return true;
-    if (node.marks.some((mark) => mark.type === type))
-      tr.removeMark(Math.max(from, pos), Math.min(to, pos + node.nodeSize), type);
-    return true;
-  });
+  removeOwnMark(tr, from, to, type);
   addMarkAllowed(tr, from, to, type.create(storedCheck(earlier)));
   tr.setMeta("addToHistory", false);
   editor.view.dispatch(tr);

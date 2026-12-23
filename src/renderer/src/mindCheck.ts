@@ -25,6 +25,7 @@ import type {
 } from "../../core/api";
 import { TranslatableError } from "../../core/errors";
 import { contradictionWatchOf } from "../../shared/contradictionWatch";
+import { mailThreadChecked } from "../../shared/mailThread";
 import { mindCheckOf, observeMindCheck } from "../../shared/mindCheck";
 import { isClaim } from "../../shared/sentences";
 import { forgetAsked } from "./askedAgent";
@@ -57,6 +58,7 @@ import { editorDoc } from "./editor/proposalReview";
 import { languageNow, translateNow } from "./i18n";
 import { frontTabOfMind, groupsMerged } from "./layoutSlice";
 import { modelInUseOf } from "./modelInUse";
+import { noDocumentsWording } from "./noDocumentsWording";
 import { noModelSetUp } from "./noModelSetUp";
 import { useAppStore } from "./store";
 
@@ -351,6 +353,7 @@ async function readSentencesToCheck(mindId: string): Promise<SentencesToCheck | 
     skipped,
     undefined,
     opinionSentenceRanges(editor.state.doc, doc),
+    mailThreadChecked(doc),
   );
   const cited = sentences.filter((place) => place.citations.length > 0 && isClaim(place.text));
   return {
@@ -698,11 +701,7 @@ function endAs(outcome: CheckAnswer | null): void {
     case "local-mode":
       throw new TranslatableError({ key: "checks.problem.local-mode" });
     case "no-documents":
-      throw new TranslatableError({
-        key: outcome.unsearchable
-          ? `checks.problem.no-documents.${outcome.unsearchable}`
-          : "checks.problem.no-documents.all",
-      });
+      throw new TranslatableError(noDocumentsWording(outcome));
     case "nothing":
       throw new TranslatableError({ key: "checks.problem.no-claims" });
   }

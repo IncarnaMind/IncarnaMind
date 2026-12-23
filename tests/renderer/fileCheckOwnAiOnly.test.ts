@@ -315,7 +315,7 @@ describe("a file's Check the User's own AI refuses before it runs (#4244)", () =
     return pressedInWindow(item);
   };
 
-  // protects=each answer the User's own AI gives before it runs on a file keeps the Check pill and opens the card with what the User can do, in the built-in check's sentence where it has one, in English and Chinese, never calling the file a note; fails_when=a refusal shows Check failed, leaves the card empty, or says "note"
+  // protects=each answer the User's own AI gives before it runs on a file keeps the Check pill, or says Check failed where its program can't start (#4995), and opens the card with what the User can do, in the built-in check's sentence where it has one, in English and Chinese, never calling the file a note; fails_when=another refusal shows Check failed, a program that can't start doesn't, the card is empty, or says "note"
   test.each([
     [
       "no-documents",
@@ -329,7 +329,7 @@ describe("a file's Check the User's own AI refuses before it runs (#4244)", () =
       "还没有可核对的文档：文档仍在读取中。",
       "again",
     ],
-    ["missing", "Claude Code isn’t installed on this computer.", null, "settings"],
+    ["missing", "Claude Code isn’t installed on this computer.", null, "again"],
     ["signed-out", "Claude Code isn’t signed in on this computer.", null, "again"],
     [
       "too-old",
@@ -354,19 +354,23 @@ describe("a file's Check the User's own AI refuses before it runs (#4244)", () =
       null,
       "again",
     ],
-  ] as const)("%s keeps the Check pill and says so in the card", async (problem, en, zh, next) => {
-    const shown = await refusedWith(problem);
-    for (const [language, words] of [
-      ["en", en],
-      ["zh-CN", zh],
-    ] as const) {
-      const { card, button } = shown(language);
-      expect(button, language).toBe("check");
-      expect(card?.next, language).toBe(next);
-      if (words) expect(card?.words, language).toBe(words);
-      expect(card?.words, language).not.toMatch(/\bnotes?\b|笔记|\{/i);
-    }
-  });
+  ] as const)(
+    "%s says so in the card, on the pill it belongs to",
+    async (problem, en, zh, next) => {
+      const shown = await refusedWith(problem);
+      const cantStart = ["missing", "signed-out", "too-old"].includes(problem);
+      for (const [language, words] of [
+        ["en", en],
+        ["zh-CN", zh],
+      ] as const) {
+        const { card, button } = shown(language);
+        expect(button, language).toBe(cantStart ? "failed" : "check");
+        expect(card?.next, language).toBe(next);
+        if (words) expect(card?.words, language).toBe(words);
+        expect(card?.words, language).not.toMatch(/\bnotes?\b|笔记|\{/i);
+      }
+    },
+  );
 
   // protects=Documents the User's own AI found but couldn't read are named so, with Try again, in the built-in check's words, not "add Documents"; fails_when=the card tells the User to add Documents they already have
   test("Documents that couldn't be read say so, with Try again", async () => {

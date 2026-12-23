@@ -15,7 +15,7 @@ export function citationOpening(
 ) {
   const claim =
     checked === "found" && pos !== undefined
-      ? shownClaims(state).find(({ sentence }) => sentence.from <= pos && pos < sentence.to)
+      ? shownClaims(state).findLast(({ sentence }) => sentence.from <= pos && pos < sentence.to)
       : undefined;
   if (group.length < 2)
     return {

@@ -160,7 +160,7 @@ describe("An export written again (#110, #2927)", () => {
       await chmod(saved.path, 0o644);
       expect(await ledger.restore(saved.path, one.step)).toEqual({
         mindId: "note-1",
-        comments: null,
+        choice: null,
       });
       expect(await holds(saved.path)).toBe("first");
     },
@@ -218,7 +218,7 @@ describe("A Change of an export taken back (#110, #2927)", () => {
 
     expect(await ledger.restore(saved.path, changed.step)).toEqual({
       mindId: "note-1",
-      comments: null,
+      choice: null,
     });
     expect(await holds(saved.path)).toBe("first");
 
@@ -232,15 +232,16 @@ describe("A Change of an export taken back (#110, #2927)", () => {
 
   // protects=Undo gives back the Note's comment choice as it was before the Change, and none where the Change set none; fails_when=the choice is lost or another is given; no_claim=that the core sets it.
   test.each([
-    ["on", true],
-    ["off", false],
+    ["the check's, on", { of: "check", on: true }],
+    ["the check's, off", { of: "check", on: false }],
+    ["the User's own, off", { of: "mine", on: false }],
     ["not set by the Change", null],
-  ])("Undo gives back the comment choice: %s", async (_name, comments) => {
+  ] as const)("Undo gives back the comment choice: %s", async (_name, choice) => {
     const { ledger, save } = await ledgerIn();
     const saved = await save("first");
-    const changed = await ledger.rewrite(saved.known(), bytes("second"), comments);
+    const changed = await ledger.rewrite(saved.known(), bytes("second"), choice);
 
-    expect((await ledger.restore(saved.path, changed.step)).comments).toBe(comments);
+    expect((await ledger.restore(saved.path, changed.step)).choice).toEqual(choice);
   });
 
   // protects=only a file's newest Change can be taken back, so an older step never takes a later Change with it; fails_when=an older step writes its bytes over a later Change, or is lost by being refused; no_claim=how many steps a file keeps.
@@ -266,11 +267,14 @@ describe("A Change of an export taken back (#110, #2927)", () => {
     const { ledger, save, holds } = await ledgerIn();
     const saved = await save("first");
     await writeFile(saved.path, "the User's own words");
-    const copy = await ledger.rewrite(saved.known(), bytes("second"), true);
+    const copy = await ledger.rewrite(saved.known(), bytes("second"), {
+      of: "check",
+      on: true,
+    });
 
     expect(await ledger.restore(copy.file.path, copy.step)).toEqual({
       mindId: "note-1",
-      comments: true,
+      choice: { of: "check", on: true },
     });
 
     expect(existsSync(copy.file.path)).toBe(false);

@@ -17,7 +17,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     return specifier === "electron"
       ? { url: `data:text/javascript,${encodeURIComponent(mockElectron)}`, shortCircuit: true }
-      : nextResolve(specifier, context);
+      : nextResolve(specifier.startsWith("./") ? `${specifier}.ts` : specifier, context);
   },
 });
 const { createWindowStore } = await import(pathToFileURL(modulePath).href);

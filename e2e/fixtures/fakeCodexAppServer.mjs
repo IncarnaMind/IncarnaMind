@@ -28,6 +28,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { LIMIT_WORDS } from "./codexLimitWords.mjs";
 import { laidOutFile } from "./laidOutFile.mjs";
 
 let traceServer;
@@ -637,7 +638,7 @@ async function act(mode, prompt) {
     reply("Too late.");
   } else if (mode === "conv-limit") {
     ended("failed", {
-      message: "You've hit your usage limit.",
+      message: LIMIT_WORDS,
       codexErrorInfo: "usageLimitExceeded",
     });
     return false;
@@ -682,7 +683,7 @@ async function act(mode, prompt) {
     if (limit === "slow") await new Promise((resolve) => setTimeout(resolve, 1_600));
     if (limit === "limit") {
       ended("failed", {
-        message: "You've hit your usage limit.",
+        message: LIMIT_WORDS,
         codexErrorInfo: "usageLimitExceeded",
       });
       return false;

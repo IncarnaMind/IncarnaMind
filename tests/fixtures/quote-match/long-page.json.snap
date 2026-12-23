@@ -212,7 +212,7 @@
           "detail": null,
           "providerId": null,
           "modelId": null,
-          "agent": "Claude Code",
+          "agent": "Codex",
           "text": "The survey began on the first of May.",
           "evidence": {
             "pageFrom": 1,
@@ -319,7 +319,7 @@
               "checkedAt": "<time>",
               "providerId": null,
               "modelId": null,
-              "agent": "Claude Code"
+              "agent": "Codex"
             }
           ]
         }
@@ -335,7 +335,7 @@
           "detail": null,
           "providerId": null,
           "modelId": null,
-          "agent": "Claude Code",
+          "agent": "Codex",
           "text": "The longest day had calm seas.",
           "evidence": {
             "pageFrom": 1,
@@ -442,7 +442,7 @@
               "checkedAt": "<time>",
               "providerId": null,
               "modelId": null,
-              "agent": "Claude Code"
+              "agent": "Codex"
             }
           ]
         }
@@ -458,7 +458,8 @@
         "12qg7ol",
         "1ikaug6",
         "q8z37v"
-      ]
+      ],
+      "reads": 1
     }
   },
   {
@@ -487,7 +488,7 @@
           "detail": null,
           "providerId": null,
           "modelId": null,
-          "agent": "Claude Code",
+          "agent": "Codex",
           "text": "The survey began on the first of May.",
           "evidence": {
             "pageFrom": 1,
@@ -594,7 +595,7 @@
               "checkedAt": "<time>",
               "providerId": null,
               "modelId": null,
-              "agent": "Claude Code"
+              "agent": "Codex"
             }
           ]
         }
@@ -610,7 +611,7 @@
           "detail": null,
           "providerId": null,
           "modelId": null,
-          "agent": "Claude Code",
+          "agent": "Codex",
           "text": "The longest day had calm seas.",
           "evidence": {
             "pageFrom": 1,
@@ -717,7 +718,7 @@
               "checkedAt": "<time>",
               "providerId": null,
               "modelId": null,
-              "agent": "Claude Code"
+              "agent": "Codex"
             }
           ]
         }
@@ -733,7 +734,7 @@
           "detail": null,
           "providerId": null,
           "modelId": null,
-          "agent": "Claude Code",
+          "agent": "Codex",
           "text": "Buoy 7 went quiet.",
           "evidence": {
             "pageFrom": 1,
@@ -823,7 +824,7 @@
               "checkedAt": "<time>",
               "providerId": null,
               "modelId": null,
-              "agent": "Claude Code"
+              "agent": "Codex"
             }
           ]
         }
@@ -839,7 +840,7 @@
           "detail": null,
           "providerId": null,
           "modelId": null,
-          "agent": "Claude Code",
+          "agent": "Codex",
           "text": "The survey closed with the last buoy.",
           "evidence": {
             "pageFrom": 1,
@@ -946,7 +947,7 @@
               "checkedAt": "<time>",
               "providerId": null,
               "modelId": null,
-              "agent": "Claude Code"
+              "agent": "Codex"
             }
           ]
         }
@@ -962,7 +963,7 @@
           "detail": null,
           "providerId": null,
           "modelId": null,
-          "agent": "Claude Code",
+          "agent": "Codex",
           "text": "The survey found a wreck.",
           "evidence": {
             "pageFrom": 1,
@@ -1047,7 +1048,7 @@
               "checkedAt": "<time>",
               "providerId": null,
               "modelId": null,
-              "agent": "Claude Code"
+              "agent": "Codex"
             }
           ]
         }
@@ -1058,7 +1059,8 @@
       "sentences": 5,
       "stop": null,
       "skipped": [],
-      "unexamined": []
+      "unexamined": [],
+      "reads": 1
     }
   },
   {

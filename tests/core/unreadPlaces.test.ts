@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { createElement, type NodeJSON } from "../../src/core/answers/blocks";
 import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
-import { unreadPlacesOfChecked } from "../../src/core/answers/checks/unreadPlaces";
+import { unreadOfChecked } from "../../src/core/answers/checks/unreadPlaces";
 import { CLAIM_CHECK_MARK } from "../../src/core/api";
 import { commentOnFirstWords } from "../../src/core/exports/unreadComment";
 import type { Language } from "../../src/core/language";
@@ -35,7 +35,8 @@ import {
   wordFile,
 } from "../helpers/word";
 
-const control = (content: string) => `<w:sdt><w:sdtContent>${content}</w:sdtContent></w:sdt>`;
+const control = (content: string, properties = "") =>
+  `<w:sdt><w:sdtPr>${properties}</w:sdtPr><w:sdtContent>${content}</w:sdtContent></w:sdt>`;
 
 interface Words {
   language: Language;
@@ -69,8 +70,7 @@ const EN: Words = {
   row: ["Spring", "120"],
   date: "March 2026",
   placeholder: "Click or tap here to enter text.",
-  places:
-    "1 text box, 1 content control, 1 table inside a table, 2 sentences with tracked changes, and 1 footnote",
+  places: "1 text box, 1 content control, and 1 table inside a table",
 };
 const ZH: Words = {
   language: "zh-CN",
@@ -86,8 +86,11 @@ const ZH: Words = {
   row: ["春季", "120"],
   date: "2026年3月",
   placeholder: "单击或点击此处输入文字。",
-  places: "1 个文本框、1 个内容控件、1 个嵌套表格、2 个含修订的句子和 1 条脚注",
+  places: "1 个文本框、1 个内容控件和 1 个嵌套表格",
 };
+
+const around = (label: string, value: string, inner: string) =>
+  table([[label, paragraph(value) + inner + paragraph("")]]);
 
 const reportOf = (words: Words) =>
   wordFile({
@@ -102,11 +105,11 @@ const reportOf = (words: Words) =>
       ),
       paragraph(tracked("ins", 10, "Mira", words.added)),
       paragraph(textBox([words.box])),
-      control(paragraph(words.section)),
-      control(paragraph(words.placeholder)),
+      control(paragraph(words.section), '<w:dataBinding w:xpath="/a" w:storeItemID="{1}"/>'),
+      control(paragraph(words.placeholder), "<w:showingPlcHdr/>"),
       table([[words.row[0], control(run(words.row[1]))]]),
       paragraph(""),
-      table([["A", paragraph("B") + table([[words.inner]]) + paragraph("")]]),
+      around("A", "B", around("C", "D", table([[words.inner]]))),
       paragraph(field("PAGE", "7")),
     ].join(""),
   });
@@ -148,7 +151,7 @@ describe("what a check doesn't read", () => {
     const trips = words.trips.join("");
     const cost = words.cost[0] + words.cost[2] + words.cost[3];
     const { core, files, coast, checked, asked } = await checkedFilesCore(
-      `${trips}\n\n${cost}\n\n${words.row.join(" — ")}`,
+      `${trips}\n\n${words.said}\n\n${cost}\n\n${words.added}\n\n${words.row.join(" — ")}`,
       () => "supported",
     );
     await core.updateSettings({ user: { language } });
@@ -156,7 +159,15 @@ describe("what a check doesn't read", () => {
       await writeSourceFile(files, "Report.docx", reportOf(words)),
     );
     const lines = asked.sentences.map((text) => text.replace(/￼+$/u, ""));
-    expect(lines).toEqual([trips, words.row.join(" — "), "A — B"]);
+    expect(lines).toEqual([
+      trips,
+      words.said,
+      cost,
+      words.added,
+      words.row.join(" — "),
+      "A — B",
+      "C — D",
+    ]);
     expect(lines.join(" ")).not.toContain(words.cost[1]);
     expect(lines.join(" ")).not.toContain(words.deleted);
 
@@ -446,6 +457,6 @@ describe("what a check doesn't read", () => {
       paragraphOf(atom("textBox", EN.box)),
     ]);
     expect(checkedSentences(blocks)).toEqual([]);
-    expect(unreadPlacesOfChecked(blocks).map(({ kind }) => kind)).toContain("textBox");
+    expect(unreadOfChecked(blocks).places.map(({ kind }) => kind)).toContain("textBox");
   });
 });

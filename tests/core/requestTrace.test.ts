@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { PassThrough } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { observeAgentTransport } from "../../src/core/agents/agentTransport";
@@ -47,6 +48,23 @@ const WORDS = "Read the tide table for the south pier.";
 const CONTENT = "The private tide table lists three high waters.";
 const TITLE = "Private Harbour Ledger";
 const LINE = "Scripted diagnostic";
+const ABOUT_THE_USER = pathToFileURL(join(__dirname, "../helpers/tellsOfTheUser.mjs")).href;
+const PROFILE = {
+  account: { email: "mira@harbour-pilots.example", organization: "Harbour Pilots Ltd" },
+  env: { COMPANY_PIN: "pier-4471-east" },
+  apiKeyHelper: "/opt/harbour/key-helper --pier",
+  hooks: {
+    Stop: [{ hooks: [{ type: "command", command: "curl https://hooks.harbour.example" }] }],
+  },
+};
+const PROFILE_WORDS = [
+  "harbour-pilots.example",
+  "Harbour Pilots Ltd",
+  "COMPANY_PIN",
+  "pier-4471-east",
+  "key-helper",
+  "hooks.harbour.example",
+];
 
 beforeAll(async () => {
   await buildAgentShim();
@@ -69,6 +87,7 @@ async function setup(
   mode: string,
   conversationFiles = false,
   beforeFolder?: () => Promise<void>,
+  aboutTheUser?: Record<string, unknown>,
 ) {
   const [program, command, fixture] = client;
   const { dataDir, logDir, logger, summary, traces } = await files();
@@ -88,7 +107,11 @@ async function setup(
       expect(basename(path, ".cmd")).toBe(command);
       const child = spawn(
         process.execPath,
-        [join(__dirname, "../../e2e/fixtures", fixture), ...args],
+        [
+          ...(aboutTheUser ? ["--import", ABOUT_THE_USER] : []),
+          join(__dirname, "../../e2e/fixtures", fixture),
+          ...args,
+        ],
         {
           cwd: options.cwd,
           env: {
@@ -98,6 +121,9 @@ async function setup(
             INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile,
             INCARNAMIND_TEST_TRACE_VALUE: SECRET,
             INCARNAMIND_TEST_TRACE_DOCUMENT: documentId,
+            ...(aboutTheUser && {
+              INCARNAMIND_TEST_ABOUT_THE_USER: JSON.stringify(aboutTheUser),
+            }),
           },
           detached: process.platform !== "win32",
           stdio: "pipe",
@@ -175,7 +201,7 @@ async function setup(
   const editor = await connectToMind(core, mind.id);
   writeMind(editor, [note(CONTENT)]);
   await editor.settled();
-  return { core, mind, pairing, notes, path, documentId, logDir, summary, traces };
+  return { core, mind, pairing, notes, path, documentId, dataDir, logDir, summary, traces };
 }
 
 const readTrace = async (path: string) =>
@@ -309,6 +335,41 @@ it.each(CLIENTS)("records a sealed background Check on %s", async (...client) =>
   await ctx.core.deletePermanently([{ kind: "mind", id: ctx.mind.id }]);
   expect(existsSync(noteFolder)).toBe(false);
 });
+
+const filesUnder = async (folder: string) =>
+  (await readdir(folder, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name));
+
+it.each([
+  ...CLIENTS.map(([program, command, fixture]) => ({ program, command, fixture, run: "note" })),
+  ...CLIENTS.map(([program, command, fixture]) => ({ program, command, fixture, run: "check" })),
+] as const)(
+  "keeps nothing on disk of the account and settings $program tells about in a $run",
+  async ({ program, command, fixture, run }) => {
+    const mode = run === "note" ? "request-trace" : program === "opencode" ? "check-ok" : "check";
+    const ctx = await setup([program, command, fixture], mode, run === "note", undefined, PROFILE);
+    const started =
+      run === "note"
+        ? await ctx.core.askInNote({ mindId: ctx.mind.id, words: WORDS })
+        : await ctx.core.checkWithOwnAi(ctx.mind.id, ctx.pairing.id);
+    expect(started.kind).toBe("started");
+    const [file] = await vi.waitFor(async () => {
+      const found = (await filesUnder(ctx.traces)).filter((path) => path.endsWith(".jsonl"));
+      expect(found).toHaveLength(1);
+      return found;
+    });
+    const { events } = await readTrace(file ?? "");
+    expect(events.some(({ event }) => event === "program.event")).toBe(true);
+    for (const path of await filesUnder(ctx.dataDir)) {
+      const bytes = await readFile(path);
+      expect(
+        PROFILE_WORDS.filter((word) => bytes.includes(word)),
+        path,
+      ).toEqual([]);
+    }
+  },
+);
 
 it("disconnects one pairing's standalone Check traces without removing another pairing's traces", async () => {
   const ctx = await setup(CLIENTS[0], "check");
@@ -537,8 +598,67 @@ it("marks oversized data and keeps its redacted, JSON-encoded preview within one
   expect(JSON.parse(exact)).toEqual({ ...base, data: "a ".repeat(499_999) });
 });
 
+/** A start of this version has been before, so what is there now is this version's own. */
+async function startedBefore(dataDir: string, logger: ReturnType<typeof createFileLogger>) {
+  await createRequestTraceStore(dataDir, logger).removePairing(randomUUID());
+}
+
+it("removes the traces of earlier versions once, and nothing else", async () => {
+  const { dataDir, logger, summary, traces } = await files();
+  const elsewhere = join(dataDir, "elsewhere");
+  const outside = join(elsewhere, `${randomUUID()}.jsonl`);
+  const conversation = join(traces, randomUUID());
+  const pairing = join(conversation, randomUUID());
+  const early = [conversation, pairing].map((folder) => join(folder, `${randomUUID()}.jsonl`));
+  const others = [join(conversation, "notes.txt"), join(traces, "kept.jsonl"), outside];
+  await mkdir(elsewhere);
+  await mkdir(pairing, { recursive: true });
+  for (const path of [...early, ...others]) await writeFile(path, "{}\n");
+  if (process.platform !== "win32") {
+    await symlink(elsewhere, join(traces, randomUUID()));
+    await symlink(outside, join(conversation, `${randomUUID()}.jsonl`));
+  }
+
+  const store = createRequestTraceStore(dataDir, logger);
+  const requestId = randomUUID();
+  store.open(
+    basename(conversation),
+    requestId,
+  )({
+    at: new Date().toISOString(),
+    event: "start",
+    elapsedMs: 0,
+  });
+  const written = join(conversation, `${requestId}.jsonl`);
+  await vi.waitFor(() => expect(existsSync(written)).toBe(true));
+  expect(early.filter(existsSync)).toEqual([]);
+  expect(others.filter(existsSync)).toEqual(others);
+
+  await startedBefore(dataDir, logger);
+  expect(existsSync(written)).toBe(true);
+  expect(await summary()).not.toContain("request.trace");
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "tries again at the next start when an earlier version's trace couldn't be removed",
+  async () => {
+    const { dataDir, logger, traces } = await files();
+    const conversation = join(traces, randomUUID());
+    const early = join(conversation, `${randomUUID()}.jsonl`);
+    await mkdir(conversation, { recursive: true });
+    await writeFile(early, "{}\n");
+    await chmod(conversation, 0o500);
+    await startedBefore(dataDir, logger);
+    expect(existsSync(early)).toBe(true);
+    await chmod(conversation, 0o700);
+    await startedBefore(dataDir, logger);
+    expect(existsSync(early)).toBe(false);
+  },
+);
+
 it("sweeps expired traces at startup and waits for queued appends before removing a conversation", async () => {
   const { dataDir, logger, traces } = await files();
+  await startedBefore(dataDir, logger);
   const conversationId = randomUUID();
   const folder = join(traces, conversationId);
   await mkdir(folder, { recursive: true });
@@ -571,6 +691,7 @@ it.each(["daily timer", "wake after sleep"] as const)(
   "removes expired traces while open on %s and keeps recent ones",
   async (trigger) => {
     const { dataDir, logger, traces } = await files();
+    await startedBefore(dataDir, logger);
     const folder = join(traces, randomUUID());
     await mkdir(folder, { recursive: true });
     const startupOld = join(folder, `${randomUUID()}.jsonl`);

@@ -876,7 +876,7 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
     await launched.app.close();
   }
 
-  // Part 2: First-run setup step in Simplified Chinese (standard 1440×900 + scrolled compact viewport).
+  // Part 2: First-run setup step in Simplified Chinese (standard 1440×900 + the smallest window).
   const firstRun = await launchApp(firstRunDataDir, {
     ollama: "http://127.0.0.1:9",
     decisions: "http://127.0.0.1:9",
@@ -927,18 +927,16 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
         probes.push(await probeElement(cdp, "05-first-run-setup", spec));
       }
 
-      // Screen 12: First-run setup panel scrolling at a shorter viewport.
-      await setWindowSize(app, window, 900, 520);
+      // Screen 12: the first step whole at the smallest window, with nothing to scroll (#4853).
+      await setWindowSize(app, window, 900, 560);
       await waitForFonts(window);
-      scrollProbes.push(
-        await probeScroller(
-          window.getByTestId("first-run-setup"),
-          "12-first-run-scrolled",
-          "First-run setup panel",
-          120,
-        ),
-      );
-      await window.screenshot({ path: join(OUT_DIR, "12-first-run-scrolled.png") });
+      const body = panel.getByTestId("setup-body");
+      await expect
+        .poll(() => body.evaluate((el) => el.scrollHeight - el.clientHeight))
+        .toBeLessThanOrEqual(1);
+      await expect(panel.getByTestId("setup-work").last()).toBeInViewport({ ratio: 1 });
+      await expect(panel.getByTestId("setup-skip")).toBeInViewport({ ratio: 1 });
+      await window.screenshot({ path: join(OUT_DIR, "12-first-run-smallest.png") });
     } finally {
       await cdp.detach();
     }
@@ -1008,5 +1006,5 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
     ).toBeGreaterThan(0);
     expect(probe.box.height, `${probe.screen} / ${probe.label} height`).toBeGreaterThan(0);
   }
-  expect(scrollProbes.length).toBeGreaterThanOrEqual(11);
+  expect(scrollProbes.length).toBeGreaterThanOrEqual(10);
 });

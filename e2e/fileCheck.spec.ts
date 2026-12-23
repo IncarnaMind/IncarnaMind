@@ -279,13 +279,14 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.locator("td mark.claim-wash")).toHaveText(["Spring", "Autumn"]);
       await screenshot(window, `4170-word-footnotes-${language}`);
 
-      const shownWords = async () =>
-        (await window.locator(".quote-highlight").allTextContents()).join("");
-      for (const words of ["every 6 months", "Penguins nest on the harbour cliffs."]) {
-        if (!(await card.isVisible())) await pointAndClick(window, check);
-        await pointAndClick(window, look);
-        await expect.poll(shownWords).toContain(words);
-      }
+      await pointAndClick(window, look);
+      await expect(card).toBeHidden();
+      const sentence = window.getByTestId("claim-card");
+      await expect(sentence).toHaveAttribute("data-check", "contradicted");
+      await pointAndClick(window, sentence.getByTestId("claim-next"));
+      await expect(sentence).toHaveAttribute("data-check", "unsupported");
+      await pointAndClick(window, sentence.getByTestId("claim-previous"));
+      await expect(sentence).toHaveAttribute("data-check", "contradicted");
 
       await writeFile(join(sources, "Boats.md"), `# Boats\n\n${boats}\n`);
       await addDocuments(window, [join(sources, "Boats.md")]);
@@ -375,7 +376,7 @@ function stationCosts({ names, cost }: (typeof STATIONS)["en" | "zh-CN"]): Buffe
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`a workbook (${language}): a sum that leaves a row out is named, and its row goes to it`, async () => {
+  test(`a workbook (${language}): a sum that leaves a row out is named, and its row opens the card of its cell`, async () => {
     const words = STATIONS[language];
     const { app, window } = await launch(
       { "Finance notes.md": FINANCE, "Station costs.xlsx": stationCosts(words) },
@@ -397,8 +398,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await screenshot(window, `4972-left-out-card-${language}`);
 
       await pointAndClick(window, leftOut);
-      const marked = window.locator("td[data-quote-highlight]");
-      await expect(marked).toHaveText([words.names[3], "79000"]);
+      await expect(
+        window.locator('td[data-check="look"]').filter({ hasText: "79000" }),
+      ).toBeVisible();
+      await expect(window.getByTestId("claim-card").getByTestId("claim-formula")).toHaveText(
+        words.row,
+      );
       await screenshot(window, `4972-left-out-cell-${language}`);
     } finally {
       await app.close();

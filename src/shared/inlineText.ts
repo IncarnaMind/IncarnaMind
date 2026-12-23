@@ -3,6 +3,7 @@ import type { NodeJSON } from "./blockJson";
 import { readCalculatedFigureEvidence } from "./calculatedFigures";
 import { INLINE_NODE } from "./sentences";
 import { readWordAtom, showsPrompt, wordAtomInSentence } from "./wordFiles";
+import { breaksRead } from "./wrappedLines";
 
 export interface InlineAtom {
   kind: "atom";
@@ -17,7 +18,10 @@ export interface InlineAtom {
 }
 
 export type InlineTextPiece =
-  | { kind: "text"; text: string; from: number; to: number }
+  /** `said`: its words as a check says them, where that differs, character for character. */
+  | { kind: "text"; text: string; said?: string; from: number; to: number }
+  /** What a Word file's tracked change deletes: in the Block's raw text, but not read. */
+  | { kind: "removed"; text: string; from: number; to: number }
   | { kind: "citation" | "break"; from: number; to: number }
   | InlineAtom;
 
@@ -56,6 +60,8 @@ export function nodePiece(
 
 export interface InlineTextProjection {
   text: string;
+  /** `text` as a check says it, character for character: raised and lowered digits as such (#5040). */
+  said: string;
   rawText: string;
   starts: (number | null)[];
   ends: (number | null)[];
@@ -66,6 +72,7 @@ export interface InlineTextProjection {
 export function projectInlineText(pieces: readonly InlineTextPiece[]): InlineTextProjection {
   const projection: InlineTextProjection = {
     text: "",
+    said: "",
     rawText: "",
     starts: [],
     ends: [],
@@ -75,8 +82,12 @@ export function projectInlineText(pieces: readonly InlineTextPiece[]): InlineTex
   for (const piece of pieces) {
     const raw = projection.rawText.length;
     projection.rawText +=
-      piece.kind === "text" ? piece.text : piece.kind === "break" ? "\n" : INLINE_NODE;
-    if (piece.kind === "citation") continue;
+      piece.kind === "text" || piece.kind === "removed"
+        ? piece.text
+        : piece.kind === "break"
+          ? "\n"
+          : INLINE_NODE;
+    if (piece.kind === "citation" || piece.kind === "removed") continue;
     const words =
       piece.kind === "text"
         ? piece.text
@@ -102,6 +113,7 @@ export function projectInlineText(pieces: readonly InlineTextPiece[]): InlineTex
       }
     }
     projection.text += words;
+    projection.said += (piece.kind === "text" && piece.said) || words;
   }
   let at = 0;
   for (const character of projection.text) {
@@ -198,12 +210,40 @@ export function sliceInlineText(
   if (!inlineRange(projection, start, end)) return null;
   return {
     text: projection.text.slice(start, end),
+    said: projection.said.slice(start, end),
     rawText: projection.rawText,
     starts: projection.starts.slice(start, end),
     ends: projection.ends.slice(start, end),
     rawStarts: projection.rawStarts.slice(start, end),
     rawEnds: projection.rawEnds.slice(start, end),
   };
+}
+
+/** `sliceInlineText` of a sentence, with its words on one line (`onOneLine`), each still by its place. */
+export function sentenceIn(
+  projection: InlineTextProjection,
+  start: number,
+  end: number,
+): InlineTextProjection | null {
+  const sentence = sliceInlineText(projection, start, end);
+  if (!sentence?.text.includes("\n")) return sentence;
+  const read = { ...sentence, text: "", said: "" };
+  const kept: number[] = [];
+  let at = 0;
+  const keep = (to: number, words: string, said = words) => {
+    read.text += words;
+    read.said += said;
+    for (; at < to; at++) kept.push(at);
+  };
+  for (const { from, to, read: words } of breaksRead(sentence.text)) {
+    keep(from, sentence.text.slice(at, from), sentence.said.slice(at, from));
+    keep(from + words.length, words);
+    at = to;
+  }
+  keep(sentence.text.length, sentence.text.slice(at), sentence.said.slice(at));
+  for (const places of ["starts", "ends", "rawStarts", "rawEnds"] as const)
+    read[places] = kept.map((each) => sentence[places][each] ?? null);
+  return read;
 }
 
 /** Each inline node of a Block's content, where it starts: a text node takes its length, any other one. */

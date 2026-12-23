@@ -1,5 +1,17 @@
-import type { OwnAiEnd, OwnAiModel } from "../adapters";
+import type { OwnAiEnd, OwnAiFailure, OwnAiLimit, OwnAiModel } from "../adapters";
 import type { NoteAction, OwnAiDraftChangeDelta } from "../api";
+
+export interface OwnAiFailedEnd {
+  kind: "failed";
+  reason: OwnAiFailure;
+  limit?: OwnAiLimit;
+  /**
+   * The program's own sentence, for a reason with no words of ours (#4995): one line the host has
+   * cleaned of what it may quote of the User's, for the screen alone and never kept.
+   */
+  said?: string;
+  handOnQueued?: true;
+}
 
 /**
  * What a run is doing, as its stream says while it goes: the words it writes to the User (between

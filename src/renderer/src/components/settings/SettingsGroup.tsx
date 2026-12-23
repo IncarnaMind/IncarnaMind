@@ -108,7 +108,7 @@ interface RowWords {
 /** A row's label, its ⓘ and the lines under them. */
 function RowWords({ label, htmlFor, labelId, tip, tipId, detail, detailId }: RowWords) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
+    <div className="flex min-w-[min(100%,7rem)] flex-1 flex-col">
       {(label !== undefined || tip !== undefined) && (
         <div className="flex min-h-5 items-center">
           {label !== undefined &&
@@ -171,7 +171,7 @@ export function SettingsRow({
       className={`settings-row ${className}`}
     >
       <div
-        className={`flex min-h-11 gap-3 px-4 py-2 ${align === "center" ? "items-center" : "items-start"}`}
+        className={`flex min-h-11 flex-wrap gap-x-3 gap-y-2 px-4 py-2 ${align === "center" ? "items-center" : "items-start"}`}
       >
         {leading !== undefined && (
           <span className="flex size-8 shrink-0 items-center">{leading}</span>
@@ -186,7 +186,9 @@ export function SettingsRow({
           detailId={detailId}
         />
         {control !== undefined && (
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{control}</div>
+          <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
+            {control}
+          </div>
         )}
       </div>
       {present(children) && <div className="px-4 pb-3 empty:hidden">{children}</div>}

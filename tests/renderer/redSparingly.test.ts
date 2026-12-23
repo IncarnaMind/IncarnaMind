@@ -32,9 +32,14 @@ const RED_RULES = [
   'src/styles.css .home-recent-state[data-tone="error"]',
   // The outline of a picture a contradicted quote was read from.
   'src/viewer/viewer.css [data-quote-tone="contradicted"]',
-  'src/viewer/viewer.css [data-quote-tone="contradicted"] :is(.quote-highlight, .highlight)',
+  'src/viewer/viewer.css [data-quote-tone="contradicted"] :is(.highlight, .quote-highlight--picture)',
+  'src/viewer/viewer.css [data-quote-tone="contradicted"] .quote-highlight:not(.quote-highlight--picture)',
   'src/viewer/viewer.css [data-quote-tone="contradicted"] td.viewer-cell--quote',
   "src/viewer/viewer.css .quote-mark--contradicted",
+  // A workbook's contradicted cell, washed, outlined and marked as a sentence is (#4972).
+  "src/viewer/viewer.css .viewer-sheet",
+  "src/viewer/viewer.css .viewer-grid td.claim-wash--contradicted",
+  'src/viewer/viewer.css .viewer-cell-check [data-check="contradicted"] > &',
   "src/styles.css .recording-dot",
   // A table's cell bar ends with Delete, red as a menu's Delete is (#3761).
   "src/editor/tableHandles.css .table-cell-bar .table-bar-delete, .table-cell-bar .table-bar-delete:hover",
