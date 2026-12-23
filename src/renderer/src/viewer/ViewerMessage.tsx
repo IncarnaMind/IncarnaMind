@@ -5,6 +5,7 @@ import { errorMessage } from "../errors";
 import { useT } from "../i18n";
 import { saidInLine } from "../lineNames";
 import { useAppStore } from "../store";
+import { HeldText } from "./HeldText";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 import { viewerOpenLimitMs } from "./openLimit";
 import { ViewerFrameContext } from "./ViewerHeader";
@@ -221,6 +222,9 @@ function DocumentGone({ quote, reason }: { quote?: string | undefined; reason: G
             {quote}
           </blockquote>
         </figure>
+      )}
+      {document && reason !== "deleted" && reason !== "unlinked" && (
+        <HeldText documentId={document.id} />
       )}
     </div>
   );

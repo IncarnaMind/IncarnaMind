@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { ObjectDrag } from "./dragDrop";
 import { itemsOfRefs } from "./folderDrag";
 import { translateNow } from "./i18n";
-import { type MoveItems, movingName } from "./moves";
+import { type MoveItems, moveName, movingName } from "./moves";
 import type { ObjectRef } from "./objects";
 import { type SelectSurface, selectedOn } from "./selection";
 import { refKey } from "./selectionModel";
@@ -20,6 +20,12 @@ function movedFrom(row: ObjectRef, surface: SelectSurface): ObjectRef[] {
 export function nameOfMoved(items: MoveItems): string {
   const { minds, documents } = useAppStore.getState();
   return movingName(translateNow, items, { minds, documents });
+}
+
+/** Several things moved together, as "Move to…" is titled: "Move 3 Documents". */
+export function titleOfMoved(items: MoveItems): string {
+  const { minds, documents } = useAppStore.getState();
+  return moveName(translateNow, items, { minds, documents });
 }
 
 export function rowDrag(row: ObjectRef, surface: SelectSurface): ObjectDrag {

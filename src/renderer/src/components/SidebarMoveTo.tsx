@@ -1,7 +1,7 @@
 import { moveIntoFolder } from "../folderDrag";
 import { itemsOf, type MoveItems } from "../moves";
 import { useSelection } from "../selection";
-import { nameOfMoved, useSidebarMove } from "../sidebarMoves";
+import { nameOfMoved, titleOfMoved, useSidebarMove } from "../sidebarMoves";
 import { useAppStore } from "../store";
 import { MoveToPicker } from "./MoveToPicker";
 
@@ -47,6 +47,7 @@ export function SidebarMoveTo() {
     <MoveToPicker
       anchor={request.anchor}
       name={moving ? moving.name : nameOfMoved(request.items)}
+      title={mindIds.length + documentIds.length > 1 ? titleOfMoved(request.items) : undefined}
       current={moving ? moving.parentId : folders.size === 1 ? (current ?? null) : undefined}
       forFolder={moving}
       onChoose={(folderId) =>

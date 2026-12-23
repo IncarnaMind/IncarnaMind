@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import type { LibraryGroup } from "../../../core/api";
 import { useUnboundLinked } from "../allLinked";
 import { onlyFolderOf, showAllOf, useAllView } from "../allView";
@@ -24,6 +24,7 @@ import {
   rowClass,
   rowIconClass,
 } from "./sidebarRows";
+import { useScrollFade } from "./useScrollFade";
 
 const FOLDER_MENU = [
   "folder.rename",
@@ -152,6 +153,8 @@ export function SidebarFolders() {
   const t = useT();
   const folders = useSidebarFolders();
   const shown = useFolderShown();
+  const list = useRef<HTMLDivElement>(null);
+  useScrollFade(list);
   return (
     <section
       data-testid="sidebar-folders"
@@ -159,7 +162,10 @@ export function SidebarFolders() {
       className="flex max-h-[40%] min-h-0 shrink-0 flex-col"
     >
       <h2 className="mt-3.5 mb-1 px-2 text-small text-ink-meta">{t("sidebar.folders")}</h2>
-      <div className="thin-scrollbar flex min-h-0 flex-col overflow-y-auto">
+      <div
+        ref={list}
+        className="scroll-fade thin-scrollbar flex min-h-0 flex-col overflow-y-auto [--fade-over:var(--color-frame)]"
+      >
         {folders.map((folder) => (
           <FolderRow key={folder.id} folder={folder} shown={shown === folder.id} />
         ))}
