@@ -18,7 +18,7 @@ interface SimGroup {
 }
 
 /**
- * Whether `layout` shows a Document viewer beside a Note (DESIGN.md, D76) or beside another
+ * Whether `layout` shows a Document viewer beside a Note (DESIGN.md) or beside another
  * Document, as a source stands beside the file it was found for. Always false when groups are
  * merged into one strip.
  */
@@ -83,7 +83,7 @@ function findTab(groups: SimGroup[], tabId: string): { group: SimGroup; tab: Sim
 }
 
 /**
- * Predicts whether `change` will leave a source beside what the User reads (`sourceBeside`, D76)
+ * Predicts whether `change` will leave a source beside what the User reads (`sourceBeside`)
  * so the renderer can fold or unfold the sidebar in the same frame as the click before
  * `core.changeLayout` resolves. Returns null when only the core can know (e.g. `reopen`, or a
  * change the core would refuse because a tab/group id or resize vector is invalid).

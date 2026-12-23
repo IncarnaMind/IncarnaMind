@@ -417,7 +417,7 @@ export interface LibraryCoreApi {
    */
   listMindSnippets(): Promise<MindSnippet[]>;
   /**
-   * Home's Recent (D266): each named Mind's whole Yjs document as stored, the one reader of
+   * Home's Recent: each named Mind's whole Yjs document as stored, the one reader of
    * its health there. Reads only: nothing is settled, compacted or written, and a Mind that
    * isn't there or is deleted is left out.
    */

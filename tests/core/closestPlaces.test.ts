@@ -947,7 +947,7 @@ describe("closestPlaces (#4854)", () => {
         searchVectors: () => [],
       });
       expect(res.hits).toHaveLength(1);
-      expect(res.unsearchedDocuments).toBe(2);
+      expect(res.searchedDocumentIds).toEqual(["d-ready"]);
     } finally {
       db.close();
     }
@@ -1006,7 +1006,7 @@ describe("closestPlaces (#4854)", () => {
 
       expect(hitRes.hits).toHaveLength(1);
       expect(hitRes.hits[0]?.documentId).toBe(`d-${targetIndex}`);
-      expect(hitRes.unsearchedDocuments).toBe(0);
+      expect(hitRes.searchedDocumentIds).toHaveLength(allIds.length);
       expect(elapsedMs).toBeLessThan(2000);
 
       // Verify exact line in the 2,000-doc winner.
@@ -1148,10 +1148,8 @@ describe("closestPlaces (#4854)", () => {
                 position: 0,
                 text: "Confidential secret-token-xyz revenue figure.",
                 keywordScore: -3.2,
-                vectorScore: null,
               },
             ],
-            unsearchedDocuments: 0,
             searchedDocumentIds: ["d1"],
           };
         },
@@ -1190,10 +1188,8 @@ describe("closestPlaces (#4854)", () => {
               position: 0,
               text: "Confidential secret-token-xyz revenue figure.",
               keywordScore: -3.2,
-              vectorScore: null,
             },
           ],
-          unsearchedDocuments: 0,
           searchedDocumentIds: ["d1"],
         }),
         readUnits: () => doc.units ?? [],
@@ -1339,7 +1335,6 @@ describe("closestPlaces (#4854)", () => {
         candidates: [
           {
             kind: "document",
-            rank: 0,
             hit: {
               seq: 1,
               passageId: "p1",
@@ -1351,17 +1346,13 @@ describe("closestPlaces (#4854)", () => {
               position: 0,
               text: "Magnesium casing thickness is 4.2 millimetres.",
               keywordScore: -4,
-              vectorScore: null,
             },
           },
           {
             kind: "note",
-            rank: 1,
             hit: {
               mindId: "m-other",
               blockId: "b-p1",
-              kind: "paragraph",
-              position: 1,
               text: "Titanium hinge torque is 18 newton metres.",
               heading: longHeading,
               keywordScore: -3.5,
@@ -1407,12 +1398,9 @@ describe("closestPlaces (#4854)", () => {
         candidates: [
           {
             kind: "note",
-            rank: 0,
             hit: {
               mindId: "m-other",
               blockId: "b-dropped",
-              kind: "paragraph",
-              position: 2,
               text: "Dropped paragraph not present in copy.",
               heading: "Notes",
               keywordScore: -3.5,
@@ -1457,7 +1445,6 @@ describe("closestPlaces (#4854)", () => {
 
     const hitD1 = {
       kind: "document" as const,
-      rank: 0,
       hit: {
         seq: 1,
         passageId: "p1",
@@ -1469,12 +1456,10 @@ describe("closestPlaces (#4854)", () => {
         position: 0,
         text: "Vanadium turbine blade spec.",
         keywordScore: -4,
-        vectorScore: null,
       },
     };
     const hitLive = {
       kind: "document" as const,
-      rank: 1,
       hit: {
         seq: 2,
         passageId: "p2",
@@ -1486,7 +1471,6 @@ describe("closestPlaces (#4854)", () => {
         position: 0,
         text: "[0:01 A] Vanadium turbine live line.",
         keywordScore: -3.8,
-        vectorScore: null,
       },
     };
     const deps = {
@@ -1571,7 +1555,6 @@ describe("closestPlaces (#4854)", () => {
     const layout = makeLayout([doc], [{ id: "m-other", title: "Guard Note", markdown: noteMd }]);
     const docCandidate = {
       kind: "document" as const,
-      rank: 0,
       hit: {
         seq: 1,
         passageId: "p1",
@@ -1583,17 +1566,13 @@ describe("closestPlaces (#4854)", () => {
         position: 0,
         text: "Molybdenum reactor coolant pressure.",
         keywordScore: -4,
-        vectorScore: null,
       },
     };
     const noteCandidate = {
       kind: "note" as const,
-      rank: 1,
       hit: {
         mindId: "m-other",
         blockId: "b-1",
-        kind: "paragraph",
-        position: 1,
         text: "Molybdenum reactor valve spec.",
         heading: "Guard Note",
         keywordScore: -3.5,
@@ -1650,7 +1629,6 @@ describe("closestPlaces (#4854)", () => {
       {
         searchDocuments: async () => ({
           hits: [docCandidate.hit],
-          unsearchedDocuments: 0,
           searchedDocumentIds: ["d1"],
         }),
         ...resolveDeps,
@@ -1761,7 +1739,6 @@ describe("closestPlaces (#4854)", () => {
         ydoc.destroy();
       }
       const noteSearch = mindIndex.searchScoped("molybdenum reactor", unreadIds, 5);
-      expect(noteSearch.unsearchedMinds).toBe(3);
       expect(noteSearch.searchedMindIds).toHaveLength(20);
       const deliveryWithUnreadNotes = resolveClosestPlaces(
         {

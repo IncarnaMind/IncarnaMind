@@ -7,7 +7,6 @@ export interface PreloadedMeetingTranscriptDelivery {
   readonly documentId: string;
   readonly json: string;
   readonly read: RunCallRead;
-  readonly newlyRecorded: boolean;
 }
 
 export interface PreloadTranscriptActivity {
@@ -115,14 +114,8 @@ export function createPreloadTranscriptState(deps: {
           ? current.json
           : JSON.stringify({ ...current.result, document: name });
       if (json !== current.json && !fitsAsSent(json, current.most)) return null;
-      if (!record || current.delivered) {
-        return {
-          documentId: current.documentId,
-          json,
-          read: current.read,
-          newlyRecorded: false,
-        };
-      }
+      const delivery = { documentId: current.documentId, json, read: current.read };
+      if (!record || current.delivered) return delivery;
       current.delivered = true;
       deps.recordDisclosure(current.documentId);
       try {
@@ -140,12 +133,7 @@ export function createPreloadTranscriptState(deps: {
       } catch (error) {
         deps.reportError(error);
       }
-      return {
-        documentId: current.documentId,
-        json,
-        read: current.read,
-        newlyRecorded: true,
-      };
+      return delivery;
     },
   };
 }

@@ -1,6 +1,6 @@
 import { type LiveDocument, withShownName } from "../../../shared/citations";
 import type { Citation, CitationRecheck } from "../../api";
-import { type AgentCitation, CITATION_TOKEN, citeTag } from "../citations";
+import { type AgentCitation, CITATION_TOKEN, citeTag, uncheckedCitation } from "../citations";
 import { checkedTokenAttributes } from "../citedPlaces";
 import type { SentenceRef } from "../inlineCitations";
 import type { CitedToken } from "../proposals";
@@ -49,15 +49,9 @@ export function createCitationTokens(
       return {
         cited: null,
         found: null,
-        report: {
-          cite: citeTag(token),
-          check: "unknown",
-          document: null,
-          location: null,
-          quote: null,
-          changed: false,
+        report: uncheckedCitation(citeTag(token), {
           text: t("agents.propose.citationUnknownFilesPath"),
-        },
+        }),
       };
     }
     const kept = deps.citations.find(pairing.id, token);
@@ -67,15 +61,9 @@ export function createCitationTokens(
           cited: null,
           found: null,
           pendingAdvice: { kind: "token", token, existed: kept !== null },
-          report: {
-            cite: citeTag(token),
-            check: "unknown",
-            document: null,
-            location: null,
-            quote: null,
-            changed: false,
+          report: uncheckedCitation(citeTag(token), {
             text: t("agents.propose.citationUnknownToken"),
-          },
+          }),
         };
       }
       const advice = kept
@@ -85,15 +73,7 @@ export function createCitationTokens(
         cited: null,
         found: null,
         ...(advice.documentId !== undefined && { disclosedDocumentId: advice.documentId }),
-        report: {
-          cite: citeTag(token),
-          check: "unknown",
-          document: null,
-          location: null,
-          quote: null,
-          changed: false,
-          text: advice.text,
-        },
+        report: uncheckedCitation(citeTag(token), { text: advice.text }),
       };
     }
     const now = recheck(kept);

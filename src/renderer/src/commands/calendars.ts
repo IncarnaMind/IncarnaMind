@@ -36,7 +36,7 @@ export const calendarCommands: readonly Command[] = [
   ...Array.from({ length: COMING_UP_SHOWN }, (_, slot) => takeNotesAt(slot)),
   {
     id: "calendars.connect",
-    // Connecting signs in and allows what goes to the service: the User's own (D290).
+    // Connecting signs in and allows what goes to the service: the User's own.
     assistant: { never: "privacy" },
     label: "comingUp.command.connect",
     keywords: ["comingUp.command.calendarKeywords", "settings.pages.meetings"],

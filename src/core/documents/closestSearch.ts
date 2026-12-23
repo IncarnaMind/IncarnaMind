@@ -8,6 +8,7 @@
  */
 import type { Database } from "../storage";
 import {
+  type ClosestPassage,
   countMatchedTerms,
   filterCloseVectorHits,
   isKeywordHitClose,
@@ -29,23 +30,12 @@ export * from "./closestCloseness";
 
 const KEYWORD_CANDIDATE_POOL = HYBRID_CANDIDATES * 2;
 
-export interface ClosestPassageHit {
-  readonly seq: number;
-  readonly passageId: string;
-  readonly documentId: string;
-  readonly documentName: string;
-  readonly contentHash: string;
-  readonly pageFrom: number | null;
-  readonly pageTo: number | null;
-  readonly position: number;
-  readonly text: string;
+export interface ClosestPassageHit extends ClosestPassage {
   readonly keywordScore: number | null;
-  readonly vectorScore: number | null;
 }
 
 export interface ClosestPassagesResult {
   readonly hits: readonly ClosestPassageHit[];
-  readonly unsearchedDocuments: number;
   readonly searchedDocumentIds: readonly string[];
 }
 
@@ -81,16 +71,7 @@ function scopedKeywordCandidates(
       .map((row) => [row.documentId, row.score]),
   );
 
-  const best = new Map<
-    number,
-    {
-      documentId: string;
-      position: number;
-      score: number;
-      textScore: number | null;
-      nameScore: number | null;
-    }
-  >();
+  const best = new Map<number, Omit<ScopedKeywordHit, "seq">>();
   for (const row of db.all<{ seq: number; documentId: string; position: number; score: number }>(
     `SELECT p.seq, p.document_id AS documentId, p.position, bm25(passages_fts) AS score
      FROM passages_fts
@@ -147,21 +128,17 @@ function scopedKeywordCandidates(
     .slice(0, HYBRID_CANDIDATES);
 }
 
-function readinessOf(
-  db: Database,
-  documentIds: readonly string[],
-): { live: number; readyIds: string[] } {
-  if (documentIds.length === 0) return { live: 0, readyIds: [] };
-  const rows = db.all<{ id: string; ready: number }>(
-    `SELECT d.id, CASE WHEN d.file_status <> 'missing' AND d.processing_version != 0
-         AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
-         THEN 1 ELSE 0 END AS ready
-     FROM documents d
-     WHERE d.deleted_at IS NULL AND d.id IN (SELECT value FROM json_each(?))`,
-    [JSON.stringify([...new Set(documentIds)])],
-  );
-  return { live: rows.length, readyIds: rows.filter((r) => r.ready === 1).map((r) => r.id) };
-}
+/** Which of `documentIds` have Passages to search. */
+const readyAmong = (db: Database, documentIds: readonly string[]): string[] =>
+  db
+    .all<{ id: string }>(
+      `SELECT d.id FROM documents d
+       WHERE d.deleted_at IS NULL AND d.id IN (SELECT value FROM json_each(?))
+         AND d.file_status <> 'missing' AND d.processing_version != 0
+         AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)`,
+      [JSON.stringify([...new Set(documentIds)])],
+    )
+    .map((row) => row.id);
 
 export async function searchClosestPassages(deps: {
   readonly db: Database;
@@ -175,19 +152,13 @@ export async function searchClosestPassages(deps: {
   searchVectors(query: Float32Array, limit: number, documentIds?: readonly string[]): VectorHit[];
 }): Promise<ClosestPassagesResult> {
   const { db, query, documentIds, limit } = deps;
-  const inputReadiness = readinessOf(db, documentIds);
   if (documentIds.length === 0 || query.trim() === "" || limit <= 0) {
-    return {
-      hits: [],
-      unsearchedDocuments: Math.max(0, inputReadiness.live - inputReadiness.readyIds.length),
-      searchedDocumentIds: [],
-    };
+    return { hits: [], searchedDocumentIds: [] };
   }
   const scope = deps.searchScope(documentIds, false) ?? [];
+  if (scope.length === 0) return { hits: [], searchedDocumentIds: [] };
   const scopeSet = new Set(scope);
-  const searchedDocumentIds = inputReadiness.readyIds.filter((id) => scopeSet.has(id));
-  const unsearchedDocuments = Math.max(0, inputReadiness.live - searchedDocumentIds.length);
-  if (scope.length === 0) return { hits: [], unsearchedDocuments, searchedDocumentIds: [] };
+  const searchedDocumentIds = readyAmong(db, documentIds).filter((id) => scopeSet.has(id));
 
   // When scope covers every non-missing Document, skip the json_each join without widening reach.
   const allNonMissing =
@@ -216,7 +187,7 @@ export async function searchClosestPassages(deps: {
   const closeKeyword = rawKeyword.filter((hit) => {
     const row = rawBySeq.get(hit.seq);
     if (!row) return false;
-    const matchedTerms = countMatchedTerms(terms, row.text, row.document_name);
+    const matchedTerms = countMatchedTerms(terms, row.text, row.documentName);
     const corpusRows = hit.textScore !== null ? totalPassages : totalDocs;
     const bm25Score = hit.textScore !== null ? hit.score : (hit.nameScore ?? hit.score);
     return isKeywordHitClose({
@@ -232,11 +203,10 @@ export async function searchClosestPassages(deps: {
   const closeVector = filterCloseVectorHits(rawVector);
 
   if (closeKeyword.length === 0 && closeVector.length === 0) {
-    return { hits: [], unsearchedDocuments, searchedDocumentIds };
+    return { hits: [], searchedDocumentIds };
   }
 
   const keywordScoreBySeq = new Map(closeKeyword.map((each) => [each.seq, each.score]));
-  const vectorScoreBySeq = new Map(closeVector.map((each) => [each.seq, each.score]));
   const lists = distinctPassages(db, [
     closeKeyword.map((each) => each.seq),
     closeVector.map((each) => each.seq),
@@ -250,25 +220,11 @@ export async function searchClosestPassages(deps: {
   if (missingSeqs.length > 0) {
     for (const [seq, row] of loadClosestPassages(db, missingSeqs)) rawBySeq.set(seq, row);
   }
-  const hits: ClosestPassageHit[] = [];
-  for (const seq of fused) {
+  const hits = fused.flatMap((seq) => {
     const row = rawBySeq.get(seq);
-    if (!row) continue;
-    hits.push({
-      seq: row.seq,
-      passageId: row.passage_id,
-      documentId: row.document_id,
-      documentName: row.document_name,
-      contentHash: row.content_hash,
-      pageFrom: row.page_from,
-      pageTo: row.page_to,
-      position: row.position,
-      text: row.text,
-      keywordScore: keywordScoreBySeq.get(seq) ?? null,
-      vectorScore: vectorScoreBySeq.get(seq) ?? null,
-    });
-  }
-  return { hits, unsearchedDocuments, searchedDocumentIds };
+    return row ? [{ ...row, keywordScore: keywordScoreBySeq.get(seq) ?? null }] : [];
+  });
+  return { hits, searchedDocumentIds };
 }
 
 /** Factory used by `createDocuments` for local scoped closest-Passage search (#4854). */

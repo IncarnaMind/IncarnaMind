@@ -163,7 +163,7 @@ import {
   attachDeliveredMeetingTranscript,
   prepareMeetingTranscriptForTurn,
 } from "./preloadMeetingTranscript";
-import { deliverNoteForTurn, prepareNoteForTurn } from "./preloadNoteState";
+import { prepareNoteForTurn } from "./preloadNoteState";
 import { createLiveCaret } from "./preloadNoteWindow";
 import {
   createReplyWritingController,
@@ -1786,7 +1786,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         selection: null,
         quote: "",
         caret: entryCaret,
-        prepare: (focus) => grant.prepareNoteText?.(focus) ?? null,
+        prepare: grant.prepareNoteText,
       });
       notePromptDisclosures(conversation.id, meeting);
       return {
@@ -3745,9 +3745,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ...(said && { saidEarlier: said.lines }),
           },
           turn.purpose?.kind === "check",
-          preloads.note
-            ? deliverNoteForTurn(preloadedNote, grant.deliverPreloadedNote, record, turnId)
-            : undefined,
+          preloads.note ? (grant.deliverPreloadedNote?.(record, turnId) ?? undefined) : undefined,
           closest.lines(preloads.places, record, promptOpts.libraryDir),
         );
         return { meeting, prompt, placesUsed: Boolean(preloads.places) };
@@ -3834,7 +3832,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         selection: isCardFollowUp ? null : turn.selection,
         quote: noteQuote,
         caret: liveCaretOf(mindId, turn.caret, turn.caretBlockId),
-        prepare: (focus) => grant.prepareNoteText?.(focus) ?? null,
+        prepare: grant.prepareNoteText,
       });
       const wantModels = !modelsChecked.has(client);
       const toolsFailedController = new AbortController();
