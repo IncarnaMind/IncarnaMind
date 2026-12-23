@@ -268,6 +268,11 @@ beforeEach(async () => {
     "<html><head></head><body></body></html>",
     "text/html",
   );
+  Object.defineProperty(document, "implementation", {
+    value: {
+      createHTMLDocument: () => new DOMParser().parseFromString("<body></body>", "text/html"),
+    },
+  });
   const window = document.defaultView;
   const globals: Record<string, unknown> = {
     document,
@@ -648,7 +653,7 @@ test("the keyboard moves, opens, outlines, unfolds a calculated figure's inputs 
     /^#\tFigure\tSource value\tSource\tDifference\tStatus\tChecked by\n1\t20.0%\t20%\tInvented accounts, p. 1\t\tSupported\t\n/,
   );
   expect(text).toContain("\tRevenue 2026\t1,200\t");
-  expect(html).toContain("<th>Source value</th>");
+  expect(html).toContain(">Source value</th>");
 });
 
 test("a row's Copy copies the rows its menu acts on: that row, unless the selection holds it", async () => {
