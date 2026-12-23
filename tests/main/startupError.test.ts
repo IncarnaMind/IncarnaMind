@@ -108,7 +108,7 @@ describe("startupDialog", () => {
     try {
       const readOnly = sqliteError(8, "attempt to write a readonly database");
       expect(startupDialog(readOnly, "en", folder).detail).toBe(
-        `IncarnaMind can’t change files in its data folder:\n\n${folder}\n\nAllow that, then open it again. Nothing is lost.`,
+        `IncarnaMind can’t write to its data folder:\n\n${folder}\n\nAllow that, then reopen it. Nothing is lost.`,
       );
       expect(startupDialog(readOnly, "zh-CN", folder).detail).toBe(
         `IncarnaMind 无法修改数据文件夹里的文件：\n\n${folder}\n\n请允许修改，再重新打开。数据不会丢失。`,
@@ -138,7 +138,7 @@ describe("startupDialog", () => {
         await chmod(folder, 0o555);
         expect(
           folderRefused(sqliteError(14, "unable to open database file"), "en", folder),
-        ).toContain("can’t change files in its data folder");
+        ).toContain("can’t write to its data folder");
       } finally {
         await chmod(folder, 0o755);
         await rm(folder, { recursive: true });

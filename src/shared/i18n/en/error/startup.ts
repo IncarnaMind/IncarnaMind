@@ -14,7 +14,7 @@ export const messages = {
   "error.startup.quitting":
     "Another copy hasn’t finished closing. Wait for it to quit, then open IncarnaMind again.",
   "error.startup.readOnly":
-    "IncarnaMind can’t change files in its data folder:\n\n{folder}\n\nAllow that, then open it again. Nothing is lost.",
+    "IncarnaMind can’t write to its data folder:\n\n{folder}\n\nAllow that, then reopen it. Nothing is lost.",
   "error.startup.relaunch": "Relaunch",
   "error.startup.stalled":
     "Another copy was quitting. Open IncarnaMind again; your data is unchanged.",
