@@ -118,7 +118,7 @@ describe("a file's check on what the viewer shows (#4972)", () => {
       fileCardChange(
         {
           placeOf: () => null,
-          next: () => null,
+          beside: () => null,
           opened: () => {},
           openIn: null,
           keptInside: () => kept,

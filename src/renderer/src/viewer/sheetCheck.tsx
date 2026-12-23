@@ -13,6 +13,7 @@ import {
 } from "react";
 import type { Document } from "../../../core/api";
 import { cellIndex } from "../../../core/documents/formats/sheetLayout";
+import { type FormulaResult, formulaResults } from "../../../shared/formulaResults";
 import { columnName } from "../../../shared/units";
 import { setClaimFocus, setOpenClaim, useChecks } from "../checks";
 import { ClaimMarkIcon } from "../components/icons";
@@ -29,7 +30,6 @@ import { useCheckEditor, useDocumentFolder } from "./checkEditor";
 import { MARK_ICON } from "./FileCheckList";
 import { FormulaCellCard } from "./FormulaCellCard";
 import { placeShown, useAskedPlaces, useFileCard } from "./fileClaims";
-import { type FormulaResult, formulaResults } from "./formulaResults";
 import { type CellMark, type CellPlace, cellMarksOf } from "./sheetCells";
 import { useVersionContentHash } from "./useDocumentFile";
 

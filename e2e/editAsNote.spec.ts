@@ -127,7 +127,8 @@ for (const language of ["en", "zh-CN"] as const) {
       };
       const actions = (await openCard()).locator(".check-card-actions button");
       await expect(actions).toHaveText([
-        translate(language, "agents.ask.fixAll", { agent: "Claude Code", count: "2" }),
+        translate(language, "agents.ask.corrections", { agent: "Claude Code" }),
+        translate(language, "corrections.copy"),
         translate(language, "checks.file.editAsNote"),
       ]);
       await pointAndClick(window, actions.last());

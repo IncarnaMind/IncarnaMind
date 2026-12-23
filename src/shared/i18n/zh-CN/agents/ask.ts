@@ -14,6 +14,9 @@ export const messages = {
     "已复制，粘贴到{agent}中即可。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.copiedPartialFix":
     "已复制 {total} 句里的前 {sent} 句。粘贴到{agent}中发送，接受修订或保留原句后，再请求处理其余句子。",
+  "agents.ask.copiedPartialCorrections":
+    "已复制 {total} 句里的前 {sent} 句，粘贴到{agent}中即可。“复制更正”可以一次复制全部。",
+  "agents.ask.corrections": "请{agent}给出更正",
   "agents.ask.deckEdit.currentText": "当前文字：{text}",
   "agents.ask.deckEdit.deck": "演示文稿：{name}（documentId：{id}）",
   "agents.ask.deckEdit.request": "要求：{instruction}",
@@ -82,6 +85,8 @@ export const messages = {
   "agents.ask.opened": "已打开{agent}，请求已填好，在那里发送即可。",
   "agents.ask.openedDefaultTemplate":
     "已打开{agent}，请求已填好。无法使用所选模板，笔记将按默认格式整理。",
+  "agents.ask.openedPartialCorrections":
+    "已打开{agent}，先填入 {total} 句里的前 {sent} 句，在那里发送即可。“复制更正”可以一次复制全部。",
   "agents.ask.openedPartialFix":
     "已打开{agent}，先填入 {total} 句里的前 {sent} 句。在那里发送，接受修订或保留原句后，再请求处理其余句子。",
   "agents.ask.others": "交给其他智能体",

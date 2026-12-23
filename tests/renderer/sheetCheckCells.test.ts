@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
 import type { FileCheckMark, FileCheckView } from "../../src/renderer/src/fileCheck";
-import { formulaResults } from "../../src/renderer/src/viewer/formulaResults";
 import { cellBox, cellMarksOf, placeOfAddress } from "../../src/renderer/src/viewer/sheetCells";
+import { formulaResults } from "../../src/shared/formulaResults";
 import { translate } from "../../src/shared/i18n";
 
 const mark = (checkId: string, rest: Partial<FileCheckMark> = {}): FileCheckMark => ({

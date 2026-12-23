@@ -1,9 +1,9 @@
 /** Where a workbook's check marks its cells, and what shows of one (#4972): read by `sheetCheck.tsx`. */
 import { cellIndex } from "../../../core/documents/formats/sheetLayout";
+import type { FormulaResult } from "../../../shared/formulaResults";
 import type { MessageKey } from "../../../shared/i18n";
 import { parseCellRef } from "../../../shared/units";
 import type { FileCheckMark, FileCheckView, FileMarkState } from "../fileCheck";
-import type { FormulaResult } from "./formulaResults";
 import type { Axis } from "./sheetGeometry";
 import type { Merge } from "./sheetModel";
 

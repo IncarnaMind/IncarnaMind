@@ -3,16 +3,17 @@
  * the one worked out, and each total that leaves out a figure beside its range, as the check card
  * lists it and as its cell's own card says it.
  */
-import type { Language } from "../../../core/language";
-import type { Translate } from "../../../shared/locations";
-import type { WorkbookCheck } from "../../../shared/verification";
-import { shownPair } from "../editor/formulaShown";
-import type { FileCheckView, FileMarkState } from "../fileCheck";
+import type { Language } from "../core/language";
+import { shownPair } from "./formulaShown";
+import type { Translate } from "./locations";
+import type { Verification, WorkbookCheck } from "./verification";
 
 export interface FormulaResult {
   /** Told apart from a sentence's result, which is named by its check. */
   checkId: string;
-  state: Extract<FileMarkState, "look" | "contradicted">;
+  state: "look" | "contradicted";
+  /** The line of the check's document its cell is. */
+  blockId: string;
   /** Its cell as the workbook names it, "Costs!B5"; without the sheet in a check made before #3920. */
   address: string;
   /** Its cell as the table names it, "All stations · Build cost". */
@@ -24,7 +25,11 @@ export interface FormulaResult {
   quote: string;
 }
 
-type Shown = Pick<FileCheckView, "cellNames" | "verification">;
+interface Shown {
+  /** What each cell is called in its table, by its line: "All stations · Build cost". */
+  cellNames: Readonly<Record<string, string>>;
+  verification: Pick<Verification, "pages" | "workbook"> | null;
+}
 
 export function formulaResults(file: Shown, t: Translate, language: Language): FormulaResult[] {
   const workbook: WorkbookCheck | undefined = file.verification?.workbook;
@@ -33,6 +38,7 @@ export function formulaResults(file: Shown, t: Translate, language: Language): F
   const placeOf = ({ blockId, cell }: { blockId: string; cell: string }) => {
     const address = workbook.cells?.[blockId] ?? cell;
     return {
+      blockId,
       address,
       name: file.cellNames[blockId] ?? address,
       page: file.verification?.pages[blockId] ?? null,

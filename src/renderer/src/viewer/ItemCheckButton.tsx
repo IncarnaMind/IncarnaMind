@@ -38,6 +38,8 @@ import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
 import { FixedSinceLine } from "./FixedSinceLine";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
+import { showClaim } from "./fileClaims";
+import { firstToLook, opensInPlace } from "./firstToLook";
 import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
 import { useItemCardProblem } from "./useItemCardProblem";
 
@@ -249,7 +251,15 @@ export function ItemCheckButton({
     );
     return claim && counted.find((each) => each.checkId === claim.check.id);
   };
+  const first = file && !unreadable ? firstToLook(file, t, language) : null;
+  const openFirst = () => {
+    if (!file || !first) return;
+    if (!opensInPlace(listKind, file)) return shownAt(first.page, first.words);
+    setOpen(false);
+    showClaim(tab, first.checkId);
+  };
   const goToNext = (row: CheckRow, places: readonly number[]) => {
+    if (row === "look") return openFirst();
     const last = lastShown.current?.row === row ? lastShown.current.place : -1;
     const marked = places.filter((place) => markAt(place) !== undefined);
     const next = marked.find((place) => place > last) ?? marked[0];
@@ -286,8 +296,12 @@ export function ItemCheckButton({
             rows={health && !unreadable ? checkRows(health) : []}
             formulasToLook={unreadable ? 0 : differsOf(file?.verification ?? null)}
             neutralCount={listKind === "workbook"}
-            onRow={listKind ? null : goToNext}
-            canGo={(places) => places.some((place) => markAt(place) !== undefined)}
+            onRow={goToNext}
+            canGo={(places, row) =>
+              row === "look"
+                ? first !== null
+                : listKind === null && places.some((place) => markAt(place) !== undefined)
+            }
             problem={cardProblem}
             silent={asked?.silent}
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
@@ -326,7 +340,7 @@ export function ItemCheckButton({
                 file={file}
                 place={place}
                 neutralCount={listKind === "workbook"}
-                second={
+                last={
                   asNote && (
                     <button
                       type="button"

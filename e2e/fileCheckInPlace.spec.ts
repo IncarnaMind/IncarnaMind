@@ -93,6 +93,15 @@ async function checked(
   return { app, window };
 }
 
+/** The file's check card, opened from its button. */
+async function openCheckCard(window: Page) {
+  if (await window.getByTestId("claim-card").isVisible()) await window.keyboard.press("Escape");
+  await pointAndClick(window, window.getByTestId("file-check").getByTestId("note-check"));
+  const card = window.getByTestId("file-check-card");
+  await expect(card).toBeVisible();
+  return card;
+}
+
 /** The sentence's card, beside its place and inside the window. */
 async function expectCardAt(window: Page, place: string) {
   const card = window.getByTestId("claim-card");
@@ -207,6 +216,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await screenshot(window, `deck-${language}-typing`);
       await window.keyboard.press("Escape");
       await expect(slide(2).getByTestId("file-check-marks")).not.toHaveAttribute("inert", "");
+
+      const checkCard = await openCheckCard(window);
+      await screenshot(window, `deck-${language}-check`);
+      await pointAndClick(window, checkCard.getByTestId("file-health-look"));
+      await expectCardAt(window, '[data-slide="2"] .claim-wash--unsupported');
     } finally {
       await app.close();
     }
@@ -244,12 +258,26 @@ const CORRECTED: typeof TRUTH = [
   { match: "", verdict: "nothing to check" },
 ];
 
+const ASKS = {
+  en: {
+    ask: "Ask Claude Code for corrections",
+    copy: "Copy corrections",
+    entry:
+      "Now: The middle quay is wrong.\nWrite: The middle quay is signed.\nSource: Harbour log, p.",
+  },
+  "zh-CN": {
+    ask: "请 Claude Code 给出更正",
+    copy: "复制更正",
+    entry: "原文：The middle quay is wrong.\n改为：The middle quay is signed.\n来源：Harbour log，",
+  },
+} as const;
+
 for (const [name, bytes] of [
   ["Quays.docx", longWord],
   ["Quays.pdf", longPdf],
 ] as const) {
   for (const language of ["en", "zh-CN"] as const) {
-    // protects=the card of a Word file's and a PDF's sentence goes to the next one that needs a look, on a page not drawn yet too, and shows the suggested change to copy, with nothing that would change the file (#4972); fails_when=Next is missing, stops, or opens the card away from its sentence, or Accept or Keep is offered
+    // protects=the card of a Word file's and a PDF's sentence goes to the next one that needs a look, on a page not drawn yet too, and shows the suggested change to copy, with nothing that would change the file (#4972), and its check card copies every correction and opens the first one from the count (#4992); fails_when=Next or Previous is missing, stops, or opens the card away from its sentence, or Accept or Keep is offered
     test(`the card on ${name} goes to the next result and shows the change (${language})`, async () => {
       const { app, window } = await checked(name, bytes(), language, CORRECTED);
       try {
@@ -269,6 +297,26 @@ for (const [name, bytes] of [
           await screenshot(window, `${name.slice(6)}-${language}-${words?.split(" ")[1]}`);
           await window.keyboard.press("Enter");
         }
+        await pointAndClick(window, card.getByTestId("claim-previous"));
+        await expectCardAt(window, `mark.claim-wash:has-text("${FAR_APART[0]}")`);
+        await pointAndClick(window, card.getByTestId("claim-previous"));
+        await expectCardAt(window, `mark.claim-wash:has-text("${FAR_APART[2]}")`);
+
+        const checkCard = await openCheckCard(window);
+        const buttons = checkCard.locator(".check-card-actions button");
+        const { ask, copy } = ASKS[language];
+        const asNote = language === "en" ? "Edit as a note" : "作为笔记编辑";
+        await expect(buttons).toHaveText(name === "Quays.pdf" ? [copy, ask] : [ask, copy, asNote]);
+        await screenshot(window, `${name.slice(6)}-${language}-check`);
+        await pointAndClick(window, checkCard.getByTestId("file-check-copy-corrections"));
+        await expect
+          .poll(async () =>
+            (await app.evaluate(({ clipboard }) => clipboard.readText())).replaceAll("\r\n", "\n"),
+          )
+          .toContain(ASKS[language].entry);
+        await pointAndClick(window, checkCard.getByTestId("file-health-look"));
+        await expect(checkCard).toBeHidden();
+        await expectCardAt(window, `mark.claim-wash:has-text("${FAR_APART[0]}")`);
       } finally {
         await app.close();
       }
@@ -330,6 +378,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await screenshot(window, `formula-${language}-left-out`);
       await window.keyboard.press("Enter");
       await expect(said).toHaveText(words.differs);
+
+      const checkCard = await openCheckCard(window);
+      await screenshot(window, `formula-${language}-check`);
+      await pointAndClick(window, checkCard.getByTestId("file-health-look"));
+      await expect(checkCard).toBeHidden();
+      await expect(said).toHaveText(words.differs);
+      await expect(card.getByTestId("claim-place")).toHaveText("B4");
     } finally {
       await app.close();
     }

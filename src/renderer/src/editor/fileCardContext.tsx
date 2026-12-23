@@ -10,8 +10,8 @@ import type { ShownClaim } from "./claimChecks";
 export interface FileCard {
   /** Where the sentence stands, where the card beside it doesn't show it: a cell's address, a slide's notes. */
   placeOf(checkId: string): string | null;
-  /** Shows the next result that needs a look; null where there is no other. */
-  next(checkId: string): (() => void) | null;
+  /** Shows the next result that needs a look, or the one before; null where there is no other. */
+  beside(checkId: string): { next(): void; previous(): void } | null;
   /** The file in the app it is changed in; null where it can't be opened. */
   openIn: { label: string; run(): void } | null;
   /** A Document is opened at what the result on this sentence says of it. */
@@ -24,11 +24,44 @@ export const FileCardContext = createContext<FileCard | null>(null);
 
 export const NEXT_RESULT = "claim-next";
 
+const CardButton = ({
+  testId,
+  onClick,
+  children,
+}: {
+  testId: string;
+  onClick(): void;
+  children: string;
+}) => (
+  <button type="button" data-testid={testId} className="citation-card-action" onClick={onClick}>
+    {children}
+  </button>
+);
+
 export function fileCardActions(card: FileCard, checkId: string, t: Translate): CardAction[] {
-  const next = card.next(checkId);
+  const beside = card.beside(checkId);
   const { openIn } = card;
   return [
-    ...(next ? [{ key: "next", testId: NEXT_RESULT, label: t("badge.next"), onClick: next }] : []),
+    ...(beside
+      ? [
+          {
+            key: "beside",
+            testId: NEXT_RESULT,
+            label: t("badge.next"),
+            onClick: beside.next,
+            render: () => (
+              <>
+                <CardButton testId="claim-previous" onClick={beside.previous}>
+                  {t("badge.previous")}
+                </CardButton>
+                <CardButton testId={NEXT_RESULT} onClick={beside.next}>
+                  {t("badge.next")}
+                </CardButton>
+              </>
+            ),
+          },
+        ]
+      : []),
     ...(openIn
       ? [{ key: "open-in", testId: "claim-open-in", label: openIn.label, onClick: openIn.run }]
       : []),
