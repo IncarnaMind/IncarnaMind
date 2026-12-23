@@ -97,7 +97,7 @@ describe.each(Object.entries(WORDS))("a corrected figure left in a Word file, %s
   });
 
   test("is named with each place that still says it", async () => {
-    const { parts, relationships } = fileProperties(said(figure), []);
+    const { parts, relationships } = fileProperties(said(figure), [], said(figure));
     const left = await leftIn(
       {
         body: [
@@ -117,7 +117,16 @@ describe.each(Object.entries(WORDS))("a corrected figure left in a Word file, %s
     );
     expect(left?.figures).toEqual([figure]);
     expect(new Set(left?.places)).toEqual(
-      new Set(["header", "textBox", "description", "chart", "title"]),
+      new Set([
+        "header",
+        "textBox",
+        "description",
+        "chart",
+        "title",
+        "subject",
+        "keywords",
+        "comments",
+      ]),
     );
   });
 

@@ -183,6 +183,9 @@ const LEFT_IN = [
   "footnote",
   "endnote",
   "title",
+  "subject",
+  "keywords",
+  "comments",
 ] as const satisfies readonly LeftFigures["places"][number][];
 
 /** How many figures, and how many places, the line names one by one. */

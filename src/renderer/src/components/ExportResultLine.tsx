@@ -468,7 +468,8 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
       ? standing.filter((part) => part !== unread)
       : standing;
   const comments = checkComments(result.checks, t, othersWord(result));
-  const tells = result.checks.tells ?? result.commentsTell;
+  const { commentsTell: tells } = result;
+  const ofFile = result.mindId.startsWith("file:");
   const word = result.format === "docx";
   const mine = word ? myCommentsPart(result.myComments - result.myCommentsLeftOut, true, t) : null;
   const mineLeftOut = myCommentsPart(result.myCommentsLeftOut, false, t);
@@ -498,12 +499,10 @@ function SavedSentence({ result, withFile }: { result: SavedResult; withFile: Sa
             testId: "export-tells",
             text: "",
             shown: (
-              <ToldSources
-                tells={tells}
-                as={result.checks.tells ? "export.tells" : "export.notes.tells"}
-              />
+              <ToldSources tells={tells} as={ofFile ? "export.tells" : "export.notes.tells"} />
             ),
-            ...(result.checks.tells && {
+            // A Note's Citations would still quote and name them.
+            ...((ofFile || result.citations === 0) && {
               action: {
                 label: t("export.tells.saveWithout"),
                 testId: "export-without-sources",

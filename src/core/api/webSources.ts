@@ -90,6 +90,10 @@ export interface LeftFigures {
     | "endnote"
     | "description"
     | "title"
+    | "subject"
+    | "keywords"
+    /** The comments in the file's properties, not those on its pages. */
+    | "comments"
   )[];
 }
 
@@ -139,7 +143,7 @@ export interface MindExport extends MindExportPreview {
    */
   footnotes: number;
   unnamedSources?: UnnamedSources;
-  /** What the check comments tell of the User's Documents, a Note's too; `sentenceChecks` has a file's alone. */
+  /** What the check comments tell of the User's Documents, and the names they give; absent for nothing. */
   commentsTell?: SourcesTold;
   /** The Documents `unnamedSources` counts, by id, each with the Folder that keeps it. */
   unnamedDocuments?: ReadonlyMap<string, string>;
