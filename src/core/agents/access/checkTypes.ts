@@ -133,6 +133,8 @@ export interface AgentCheckSentence {
   column?: string;
   rowText?: string;
   sums?: SumGap[];
+  /** What stands in the text at each clause it names (#5090). */
+  clauses?: string[];
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
   passages?: string[];
   /** The [cite:…] of each quote it cites, as `report_check` takes it. */

@@ -7,6 +7,7 @@ import {
   type TableLayout,
 } from "./figureOccurrences";
 import { fileLineContext } from "./fileTableFrame";
+import { clausesOfBlock } from "./namedClauses";
 import { isPerCellWorkbook, workbookCellsOf } from "./standing";
 import { type LineSums, lineSumsReader } from "./tableTotals";
 import { type TableCache, workbookCellHeadings } from "./verifyTables";
@@ -15,6 +16,8 @@ export interface LineContext extends SentenceContext {
   cell?: string;
   /** What the rows above its totals add to (#2994). */
   sums?: LineSums;
+  /** What stands at the clauses its Block names, for a report on them to be told from an older one (#5090). */
+  clauses?: string[];
 }
 
 export function contextReader(
@@ -37,6 +40,6 @@ export function contextReader(
           : {};
   return (element) => {
     const sums = sumsOf(element);
-    return { ...framed(element), ...(sums && { sums }) };
+    return { ...framed(element), ...(sums && { sums }), ...clausesOfBlock(element) };
   };
 }

@@ -38,6 +38,7 @@ import {
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { skippedIn } from "../../referenceChecks/list";
+import { besideNowReader } from "./besideNow";
 import { askedIn } from "./checkingMark";
 import { WORDS } from "./earlierCuts";
 import { framesAbove } from "./figureOccurrences";
@@ -66,7 +67,6 @@ import {
   createWorkbookBasisCache,
 } from "./standingCache";
 import { fingerprintOf } from "./standingDigest";
-import { sumNowReader } from "./tableTotals";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
 import { cellBlockIdOf, cellTree } from "./workbookCellTree";
 
@@ -552,7 +552,7 @@ function* judgedEach(
   if (marks.length === 0) return;
   const framing = framingPartsReader(title);
   let fileOf: ((mark: (typeof marks)[number], recorded: JudgedWith) => JudgedWith) | undefined;
-  const sumNowFor = sumNowReader(verificationIn(blocks));
+  const besideNowFor = besideNowReader(blocks, verificationIn(blocks));
   const fileReader = () => {
     const verification = verificationIn(blocks);
     const skipped = skippedOverride ?? skippedIn(blocks);
@@ -586,7 +586,7 @@ function* judgedEach(
       Object.assign(now, fileOf(mark, check.judgedWith));
     }
     Object.assign(now, framingNowFor(check.judgedWith, mark.element, framing));
-    Object.assign(now, sumNowFor(check.judgedWith, mark.element));
+    Object.assign(now, besideNowFor(check, mark.element));
     if (Object.keys(now).length > 0) {
       seen.add(check.id);
       yield { id: check.id, recorded: check.judgedWith, now };
@@ -651,7 +651,7 @@ export function readingOf(
   };
   let judged: Map<string, JudgedWith> | undefined;
   const framing = framingPartsReader(reader.title);
-  const sumNowFor = sumNowReader(verification);
+  const besideNowFor = besideNowReader(blocks, verification);
   const now = {
     footing: reader.footing ?? NO_FOOTING,
     versions: reader.versions,
@@ -673,7 +673,7 @@ export function readingOf(
           ...(check.judgedWith &&
             fileNow(sentence, check.judgedWith, verification, skipped, basis(), tableCache)),
           ...framingNowFor(check.judgedWith, sentence.element, framing),
-          ...sumNowFor(check.judgedWith, sentence.element),
+          ...besideNowFor(check, sentence.element),
         }),
       }),
     /** A result at its mark, read with the sentences its mark is in. */
