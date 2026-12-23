@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "
 import type { Core } from "../../src/core";
 import type { UsageEventMessage } from "../../src/core/adapters";
 import { CHECK_QUIET_MS, createCheckQuiet } from "../../src/core/agents/ownCheckQuiet";
+import type { ProgramQuiet } from "../../src/core/api";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
 import { buildAgentShim, captureLog } from "../helpers/agents";
 import {
@@ -227,7 +228,7 @@ describe("a check's program that says nothing (#4995)", () => {
   // protects=after a minute with nothing at all from the program the card is told once, and told again when anything comes; a wait on one of our own Tools isn't the program's silence; fails_when=the User watches a dead check with no word, or a slow Tool of ours reads as the program's fault
   it("is told after a minute, and that it came back", () => {
     vi.useFakeTimers();
-    const told: boolean[] = [];
+    const told: ProgramQuiet[] = [];
     const watch = createCheckQuiet((quiet) => told.push(quiet));
     onTestFinished(() => watch.end());
     watch.heard(1);
@@ -251,10 +252,28 @@ describe("a check's program that says nothing (#4995)", () => {
     watch.end();
   });
 
+  // protects=a run that can't reach its AI service is told at once, over the minute's silence, and taken back when it does or the run is over; fails_when=the card shows a check at work while its program only retries, or keeps the notice after the run ended
+  it("tells a run that can't reach its service, until it does", () => {
+    vi.useFakeTimers();
+    const told: ProgramQuiet[] = [];
+    const watch = createCheckQuiet((quiet) => told.push(quiet));
+    onTestFinished(() => watch.end());
+    watch.heard(1);
+    watch.heard(1, { kind: "unreached", now: true });
+    expect(told).toEqual(["unreached"]);
+    vi.advanceTimersByTime(CHECK_QUIET_MS * 2);
+    expect(told).toEqual(["unreached"]);
+    watch.heard(1, { kind: "unreached", now: false });
+    expect(told).toEqual(["unreached", false]);
+    watch.heard(2, { kind: "unreached", now: true });
+    watch.settled(2);
+    expect(told).toEqual(["unreached", false, "unreached", false]);
+  });
+
   // protects=one run's Tool that ended, or a run that is over, says nothing of the Tool another run waits on; fails_when=the card calls the program silent while a Tool of ours is at work, or a run that died with a call open hides every later silence
   it("keeps each run's own Tools", () => {
     vi.useFakeTimers();
-    const told: boolean[] = [];
+    const told: ProgramQuiet[] = [];
     const watch = createCheckQuiet((quiet) => told.push(quiet));
     onTestFinished(() => watch.end());
     watch.heard(1, { kind: "tool", id: "a", name: "search" });

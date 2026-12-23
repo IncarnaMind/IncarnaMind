@@ -10,6 +10,7 @@ import type * as Y from "yjs";
 import type { MessageKey } from "../../../shared/i18n";
 import { ClaimMarkIcon, NotYetCitedIcon } from "../components/icons";
 import { type ProblemAction, ProblemLine } from "../components/ProblemLine";
+import { buttonStyle } from "../components/ui";
 import { useLanguage, useT } from "../i18n";
 import { checkAgainWords } from "../notCheckedWords";
 import { ConnectAiLine } from "./ConnectAiLine";
@@ -147,6 +148,7 @@ export function HealthCardBody({
   everyResult,
   outdated = false,
   again = 0,
+  rest = false,
   onAgain,
   children,
 }: {
@@ -173,6 +175,8 @@ export function HealthCardBody({
   outdated?: boolean;
   /** How many Check again asks about; 0, all of them. */
   again?: number;
+  /** Whether sentences are still unchecked, which that press asks about alone: the card's main button. */
+  rest?: boolean;
   /** Check again; null while a check runs, or a problem holds the next step. */
   onAgain: (() => void) | null;
   /** What the check lists below its rows. */
@@ -254,10 +258,12 @@ export function HealthCardBody({
           <button
             type="button"
             data-testid={`${testId}-check-again`}
-            className="check-card-again"
+            className={rest ? buttonStyle("primary", "sm") : "check-card-again"}
             onClick={onAgain}
           >
-            {checkAgainWords(again, t, language, neutralCount)}
+            {rest
+              ? t("steps.check.checkTheRest")
+              : checkAgainWords(again, t, language, neutralCount)}
           </button>
         </div>
       )}

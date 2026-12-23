@@ -29,8 +29,9 @@ import { installProgram, programAt } from "./program";
  */
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-const OFFLINE_EN = "Claude Code couldn’t connect. Check your internet connection.";
-const OFFLINE_ZH = "Claude Code 无法连接。请检查网络连接。";
+const OFFLINE_EN =
+  "Claude Code couldn’t reach its AI service. Check your internet connection, or sign in to this network, and try again.";
+const OFFLINE_ZH = "Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络，再重试。";
 
 let dataDir: string;
 let sources: string;
@@ -154,6 +155,49 @@ test("a request that fails while the computer is offline says to check the conne
     await expect(asked).toHaveText("Claude Code stopped before it finished. Try again.", {
       timeout: 30_000,
     });
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=while a network's sign-in page answers for the AI's service, a question in a Note's conversation says the program can't reach it and tries again, then ends with what to do and Try again, never the page's words, in English and Chinese; fails_when=it looks like work going on for minutes, or HTML shows
+test("a question behind a network's sign-in page says it can't reach the service, while it tries and after", async () => {
+  await claudeCodeInHome(home);
+  const step = join(bin, "mode.step");
+  await writeFile(step, "0");
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: programAt(bin, "claude"),
+    extraEnv: {
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+    },
+  });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await harbourNote(window);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    await nextRun("unreachable");
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("How many ship calls were there?");
+    await window.keyboard.press("Enter");
+    const trying = {
+      en: "Claude Code can’t reach its AI service. Trying again…",
+      "zh-CN": "Claude Code 暂时无法连接它的 AI 服务，正在重试…",
+    } as const;
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      await expect(group.getByTestId("note-ask-pill-text")).toHaveText(trying[language], {
+        timeout: 30_000,
+      });
+      await still(window, `conversation-trying-${language}`);
+    }
+    await writeFile(step, "1");
+    await expect(group.getByTestId("note-ask-problem")).toContainText(OFFLINE_EN, {
+      timeout: 30_000,
+    });
+    await expect(group.getByTestId("note-ask-try-again")).toBeVisible();
+    await expect(window.locator("body")).not.toContainText(/API Error|Hotel/);
+    await still(window, "conversation-sign-in-page");
   } finally {
     await app.close();
   }

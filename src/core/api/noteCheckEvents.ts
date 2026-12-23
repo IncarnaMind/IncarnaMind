@@ -25,11 +25,14 @@ export interface OwnAiCheckProgress {
   total: number;
 }
 
+/** Whether a program says nothing for a while, or that it can't reach its AI service and tries again. */
+export type ProgramQuiet = boolean | "unreached";
+
 /** Whether nothing has come for a minute from the program checking `mindId` (#4995). */
 export interface OwnAiCheckQuiet {
   mindId: string;
   pairingId: string;
-  quiet: boolean;
+  quiet: ProgramQuiet;
 }
 
 /** Built-in Check actions whose running state is shared across open windows (#3937). */

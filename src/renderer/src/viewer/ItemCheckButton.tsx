@@ -18,7 +18,7 @@ import {
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
-import { askedAgain, cardStageOf } from "../editor/checkCardStage";
+import { askedAgain } from "../editor/checkCardStage";
 import { useCardPlace } from "../editor/checkPlace";
 import { HealthCardBody } from "../editor/HealthCardBody";
 import { type CheckRow, checkRows } from "../editor/healthCounts";
@@ -45,6 +45,7 @@ import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
 import { FixedSinceLine } from "./FixedSinceLine";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
+import { fileCheckStageOf } from "./fileCheckStage";
 import { showClaim } from "./fileClaims";
 import { lookOrder, nextPlace, rememberLooked } from "./lookOrder";
 import { marksBesideText, opensInPlace } from "./opensInPlace";
@@ -142,11 +143,18 @@ export function ItemCheckButton({
     { name: wordFile ?? "", onOpened: () => setOpen(false) },
   );
   const changed = useFileChanged(key) && !progress;
+  const health = evaluation?.health ?? null;
+  const { stage, unfinished } = fileCheckStageOf({
+    evaluation: unreadable ? null : evaluation,
+    progress,
+    problem: problem !== null || askedFailed,
+  });
   const normalView = itemCheckButtonView(
     {
       state: evaluation?.state ?? null,
       wholeCheck: evaluation?.wholeCheck ?? false,
       ranToEnd: evaluation?.checkRun?.stop === null,
+      stage,
       hasCheckDoc: file !== null,
       referenceCount: file?.references.length ?? 0,
       referencesLeftOut: file?.referencesLeftOut ?? 0,
@@ -182,11 +190,6 @@ export function ItemCheckButton({
       setRetryingRead(false),
     );
   };
-
-  const health = evaluation?.health ?? null;
-  // Stopped, or some sentences left unreported: the next check goes on with those.
-  const unfinished =
-    health !== null && health.toCheck.length > health.failed.length + health.recheck.length;
 
   const again = askedAgain(evaluation?.state ?? null);
   const nothingWaits = health !== null && health.toCheck.length === 0 && again === 0;
@@ -243,16 +246,6 @@ export function ItemCheckButton({
     goTo(page, quote);
   };
 
-  const stage =
-    health && !unreadable
-      ? cardStageOf({
-          progress,
-          state: evaluation?.state ?? null,
-          wholeCheck: (evaluation?.wholeCheck ?? false) && !unfinished,
-          health,
-          problem: problem !== null || askedFailed,
-        })
-      : null;
   const cardProblem = useItemCardProblem({
     item,
     version,
@@ -270,6 +263,9 @@ export function ItemCheckButton({
     onClose: () => setOpen(false),
   });
   const running = progress !== null;
+  const onAgain = !running && !cardProblem ? () => runCheck(!unfinished && again === 0) : null;
+  const restLeads =
+    onAgain !== null && unfinished && again === 0 && stage?.kind === "partly-checked";
   const itemState = evaluation?.state ?? null;
   const markAt = (place: number) => {
     const claim = evaluation?.claims.find(
@@ -338,7 +334,8 @@ export function ItemCheckButton({
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
             outdated={itemState !== null && allOutdated(itemState)}
             again={again}
-            onAgain={!running && !cardProblem ? () => runCheck(!unfinished && again === 0) : null}
+            rest={restLeads}
+            onAgain={onAgain}
           >
             {!unreadable && !running && file && (
               <DocumentsSinceLine
@@ -387,6 +384,7 @@ export function ItemCheckButton({
                 file={file}
                 place={place}
                 neutralCount={listKind === "workbook"}
+                leads={!restLeads}
                 last={
                   asNote && (
                     <button

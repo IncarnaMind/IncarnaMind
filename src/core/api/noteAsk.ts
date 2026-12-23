@@ -16,6 +16,7 @@ import type {
   NoteTurnChange,
   NoteTurnProblem,
   NoteTurnReading,
+  ProgramQuiet,
 } from "./noteCheckEvents";
 import type { AgentToolName } from "./noteTurns";
 
@@ -312,7 +313,7 @@ export interface NoteTurnEvent {
    */
   renewed: boolean;
   /** While it works: the AI has sent nothing for a while, and no call of it runs here. */
-  quiet: boolean;
+  quiet: ProgramQuiet;
   /** The model the run answers on, as its start names it ("claude-haiku-5-5"); null until it starts. */
   model: string | null;
   /** Each step so far, in order: the AI's own lines and each Tool call, as they happened. */

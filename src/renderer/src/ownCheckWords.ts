@@ -73,10 +73,21 @@ export function ownCheckWords(
 export const saidLine = (said: string | undefined, agent: string, t: Translate): string | null =>
   said === undefined ? null : t("agents.ownCheck.said", { agent, words: said });
 
+/** That nothing comes from the program checking, or that it can't reach its AI service. */
+export const silentLine = (
+  silent: true | "unreached" | undefined,
+  agent: string,
+  t: Translate,
+): string | null =>
+  silent
+    ? t(silent === "unreached" ? "agents.ownCheck.unreached" : "agents.ownCheck.quiet", { agent })
+    : null;
+
 const ANOTHER_CAN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "plan-limit",
   "billing",
   "org-plan-off",
+  "certificate",
   "signed-out",
   "missing",
   "too-old",
@@ -84,6 +95,15 @@ const ANOTHER_CAN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "service",
   "failed",
 ]);
+
+/** What nothing here mends, trying again included: it's changed in the program or the network. */
+const MENDED_ELSEWHERE: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
+  "org-plan-off",
+  "certificate",
+]);
+
+export const mendedElsewhere = (problem: OwnAiCheckProblem | undefined): boolean =>
+  problem !== undefined && MENDED_ELSEWHERE.has(problem);
 
 /** Whether another of the User's programs is offered in words: this one can't go on by itself now (#4995). */
 export const anotherCanCheck = (problem: OwnAiCheckProblem | undefined): boolean =>

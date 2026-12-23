@@ -23,12 +23,15 @@ export function FileAskAll({
   file,
   place,
   neutralCount = false,
+  leads = true,
   last = null,
   onAsked,
 }: {
   file: FileCheckView;
   place: CheckPlace;
   neutralCount?: boolean;
+  /** Whether one of these is the card's main button: not while Check the rest is. */
+  leads?: boolean;
   /** The card's other action, after these. */
   last?: ReactNode;
   onAsked(): void;
@@ -53,7 +56,7 @@ export function FileAskAll({
       key="copy"
       type="button"
       data-testid="file-check-copy-corrections"
-      className={buttonStyle(copyLeads ? "primary" : "secondary", "sm")}
+      className={buttonStyle(copyLeads && leads ? "primary" : "secondary", "sm")}
       onClick={() =>
         void core
           .fileCorrections(mindId)
@@ -79,7 +82,7 @@ export function FileAskAll({
               mindId={mindId}
               ask={ask}
               ofFile={item.kind === "file"}
-              primary={!copyLeads}
+              primary={!copyLeads && leads}
               neutralCount={neutralCount}
               onAsked={onAsked}
             />

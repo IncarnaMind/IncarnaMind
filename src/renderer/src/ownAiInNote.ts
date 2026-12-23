@@ -27,6 +27,7 @@ import type {
   NoteTurnProblem,
   NoteTurnReading,
   NoteUnseenTurn,
+  ProgramQuiet,
 } from "../../core/api";
 import { isFileCheckTarget } from "../../shared/fileCheckTarget";
 import { quoteCheckAfterEdit } from "../../shared/fixRequest";
@@ -145,7 +146,7 @@ export interface NoteAsk {
   made: NoteTurnEvent["made"];
   fresh: boolean;
   /** While it works, the AI has sent nothing for a while. */
-  quiet: boolean;
+  quiet: ProgramQuiet;
   documentsFound: number;
   /** What its AI asks now and waits on, oldest first (#3653). */
   questions: NoteQuestion[];

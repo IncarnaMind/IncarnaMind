@@ -92,6 +92,7 @@ export const HALTING_FAILURES: readonly OwnAiFailure[] = [
   "billing",
   "org-plan-off",
   "plan-limit",
+  "certificate",
 ];
 export const RETRY_OTHER_PROGRAM = new Set([
   "check-unsupported",

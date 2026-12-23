@@ -1813,6 +1813,8 @@ export type OwnAiFailure =
   | "service"
   /** The agent said it couldn't connect to its service: no answer came back at all. */
   | "offline"
+  /** Its service's certificate is one the agent doesn't trust, as where a company reads secure traffic. */
+  | "certificate"
   /**
    * Before anything was sent, the agent didn't take what a Note's conversation needs of it (#3653):
    * Claude Code didn't register the hook that makes a write to its own instructions ask. An update

@@ -43,6 +43,7 @@ export const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, Note
   isolation: "isolation",
   stalled: "stalled",
   offline: "offline",
+  certificate: "certificate",
   compaction: "compaction",
   unsupported: "failed",
   "check-unsupported": "failed",
@@ -73,6 +74,7 @@ export const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, Note
  */
 export const BEGUN: Record<OwnAiProgress["kind"], boolean> = {
   heard: false,
+  unreached: false,
   models: false,
   mode: false,
   modeRefused: false,
@@ -99,6 +101,7 @@ export const BEGUN: Record<OwnAiProgress["kind"], boolean> = {
  */
 export const ALLOWED_CONVERSATION_PROGRESS: ReadonlySet<OwnAiProgress["kind"]> = new Set([
   "heard",
+  "unreached",
   "taken",
   "answered",
   "compacting",

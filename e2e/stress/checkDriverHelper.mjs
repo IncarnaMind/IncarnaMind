@@ -421,6 +421,35 @@ function judgeWithEntries(
   };
 }
 
+/** Ends a run whose AI service can't be reached as Claude Code 2.1.348 does, once `retrying` is over. */
+async function endUnreached({ status, says }, say, retrying) {
+  for (let attempt = 1; attempt === 1 || retrying(); attempt += 1) {
+    say({
+      type: "system",
+      subtype: "api_retry",
+      attempt,
+      max_retries: 10,
+      retry_delay_ms: 200,
+      error_status: status,
+      error: status === null ? "unknown" : "server_error",
+    });
+    await sleep(200);
+  }
+  say({
+    type: "assistant",
+    error: status === null ? "server_error" : "unknown",
+    message: { content: [{ type: "text", text: says }] },
+  });
+  say({
+    type: "result",
+    subtype: "success",
+    is_error: true,
+    terminal_reason: "api_error",
+    api_error_status: status,
+    result: says,
+  });
+}
+
 /** Handles sealed `--restricted` Check turns (Note, File, Canvas, Reply) via real MCP tools. */
 export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish }) {
   const mindId =
@@ -555,6 +584,10 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         message: { content: [{ type: "text", text: cfg.failAfter.says }] },
       });
       finish(cfg.failAfter.says, true);
+      return;
+    }
+    if (cfg.unreachableAfter && round >= cfg.unreachableAfter.parts) {
+      await endUnreached(cfg.unreachableAfter, say, () => readCfg().unreachableAfter?.retrying);
       return;
     }
     if (typeof cfg.batchDelayMs === "number" && cfg.batchDelayMs > 0) {

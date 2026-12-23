@@ -114,7 +114,7 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
     [
       "en",
       { state: "failed", problem: "offline", agent: "Claude Code" } as NoteCheckStep,
-      "Claude Code couldn’t connect. Check your internet connection.",
+      "Claude Code couldn’t reach its AI service. Check your internet connection, or sign in to this network, and try again.",
       "failed",
     ],
     [
@@ -152,7 +152,7 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
     [
       "zh-CN",
       { state: "failed", problem: "offline", agent: "Claude Code" } as NoteCheckStep,
-      "Claude Code 无法连接。请检查网络连接。",
+      "Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络，再重试。",
       "failed",
     ],
     [
@@ -195,7 +195,7 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
     [
       "en",
       { state: "failed", problem: "offline", agent: "Claude Code", partly: true } as NoteCheckStep,
-      "Claude Code couldn’t connect. Check your internet connection. What it checked keeps its result.",
+      "Claude Code couldn’t reach its AI service. Check your internet connection, or sign in to this network, and try again. What it checked keeps its result.",
       "failed",
     ],
     ["zh-CN", { state: "checking", joined: true } as NoteCheckStep, "已经在核对笔记", "running"],
@@ -221,7 +221,7 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
     [
       "zh-CN",
       { state: "failed", problem: "offline", agent: "Claude Code", partly: true } as NoteCheckStep,
-      "Claude Code 无法连接。请检查网络连接。已核对的内容保留结果。",
+      "Claude Code 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络，再重试。已核对的内容保留结果。",
       "failed",
     ],
   ] as const)("renders %s %o as %s (%s)", async (language, check, expectedText, expectedState) => {

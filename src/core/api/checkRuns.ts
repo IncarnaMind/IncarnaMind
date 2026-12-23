@@ -49,6 +49,8 @@ export type OwnAiCheckProblem =
   | "service"
   /** It couldn't connect: its program said so, or named no cause while the computer was offline. */
   | "offline"
+  /** The network answers with a certificate the program doesn't trust: trying again never helps. */
+  | "certificate"
   /** A check report was refused twice for the same reason and stopped (#3961). */
   | "refused"
   /** Evidence for one or more sentences couldn't be kept while the other marks stood (#3961). */

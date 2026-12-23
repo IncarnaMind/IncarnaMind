@@ -62,6 +62,14 @@ export const checkedItemKey = (item: CheckedItem): string => JSON.stringify(item
 const itemIdOf = (item: CheckedItem): string =>
   item.kind === "file" ? item.documentId : item.canvasId;
 
+/** The file or Canvas whose check `targetId` is, as far as this window has shown it. */
+export function itemOfTarget(targetId: string): CheckedItem | null {
+  for (const [key, target] of Object.entries(useCheckDocStore.getState().targets)) {
+    if (target === targetId) return JSON.parse(key) as CheckedItem;
+  }
+  return null;
+}
+
 function withTargets(
   current: Readonly<Record<string, string>>,
   updates: readonly [string, string][],

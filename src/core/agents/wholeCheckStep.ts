@@ -36,6 +36,7 @@ const CHECK_STEP_PROBLEMS = new Set<string>([
   "unreadable",
   "service",
   "offline",
+  "certificate",
   "refused",
   "evidence-unkept",
   "disk-full",

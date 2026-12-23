@@ -12,7 +12,7 @@ import { checkInBackground } from "../itemCheck";
 import { noModelSetUp } from "../noModelSetUp";
 import { useOtherCheckers } from "../otherCheckers";
 import { useNoteAskShown } from "../ownAiInNote";
-import { anotherCanCheck } from "../ownCheckWords";
+import { anotherCanCheck, mendedElsewhere } from "../ownCheckWords";
 import { useAppStore } from "../store";
 
 /** A run that ended for one of these goes again as it is: "Try again", not "Check again". */
@@ -126,12 +126,12 @@ export function AskedCheckLine({
           onClick: () => void useAppStore.getState().pickDocuments(),
         }
       : fixFirst.before;
-  const orgOff = problem === "org-plan-off";
+  const elsewhere = mendedElsewhere(problem);
   const again = fixFirst.instead ? (
     <LineAction action={fixFirst.instead} />
   ) : (
     fixFirst.instead !== null &&
-    !orgOff &&
+    !elsewhere &&
     !sharedText && (
       <LineAction
         action={{
@@ -205,7 +205,7 @@ export function AskedCheckLine({
                 />
               ),
             // Nothing here helps until the User changed it in the program: the Note's Check comes back.
-            orgOff && (
+            elsewhere && (
               <LineAction
                 key="close"
                 action={{

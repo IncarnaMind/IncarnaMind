@@ -132,6 +132,11 @@ export interface OwnAiCheckConfig {
   resetsAt?: string;
   /** Ends with an error of the program's, in the words `says`, after this many parts of the check. */
   failAfter?: { parts: number; says: string };
+  /**
+   * Its service can't be reached after this many parts of the check: tries again while `retrying`,
+   * then ends as Claude Code 2.1.348 does, with `status` and `says` as it gives them.
+   */
+  unreachableAfter?: { parts: number; status: number | null; says: string; retrying?: boolean };
   holdFile?: string;
   stepFile?: string;
   readyFile?: string;

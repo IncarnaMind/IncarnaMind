@@ -2079,7 +2079,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let heardAt = awake();
     let calls = 0;
     let compacting = false;
-    let quiet = false;
+    let quiet: NoteTurnEvent["quiet"] = false;
     const startLimit = createStartLimit(START_MS, signal, () => {
       lost ??= "no-answer";
       stop.abort();
@@ -2087,7 +2087,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const heard = () => {
       startLimit.alive();
       heardAt = awake();
-      if (!quiet) return;
+      if (quiet !== true) return;
       quiet = false;
       tellWorking();
     };
@@ -2641,8 +2641,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ownStep(current, step.id, enrichAction(mirroredSteps.actionFor(step.action))).step,
           step,
         );
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (!isAllowedProgressStep(step) && !mirroredSteps.isMirroredRead(step)) {
         sessions.markUnknown(conversation.id);
@@ -2653,6 +2652,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (over || (signal.aborted && !takenInStop)) return;
       heard();
       if (step.kind === "heard" || step.kind === "outside") return;
+      if (step.kind === "unreached") {
+        quiet = step.now && "unreached";
+        tellWorking();
+        return;
+      }
       if (step.kind === "taken") {
         take(step.id);
         return;

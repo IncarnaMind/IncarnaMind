@@ -6,6 +6,7 @@ import type { UnreadPlace } from "../../../shared/unreadPlaces";
 import { unreadPlacesParts } from "../../../shared/unreadWords";
 import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
+import type { CardStage } from "../editor/checkCardStage";
 import type { FileCheckOutcome } from "../itemCheck";
 import type { NoteState } from "../noteState";
 
@@ -132,6 +133,8 @@ export function itemCheckButtonView(
     wholeCheck: boolean;
     /** Its last check ran to its end: what it found shows beside lines changed since (#4972). */
     ranToEnd?: boolean;
+    /** What its card's head says. */
+    stage?: CardStage | null;
     hasCheckDoc: boolean;
     referenceCount: number;
     /** The entries of its reference list its check left out, none when not given. */
@@ -187,6 +190,7 @@ export function itemCheckButtonView(
         justChecked: false,
         wholeCheck: input.wholeCheck,
         ranToEnd: input.ranToEnd,
+        stage: input.stage,
       },
       t,
       language,
