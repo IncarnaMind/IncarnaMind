@@ -427,14 +427,15 @@ export function framingReader(title: string): (element: Y.XmlElement) => string 
 
 /**
  * The lines a file's check sorts into claims, in the Note's order, each with the claim it is judged
- * as: a table row whole with its headings (or per cell for a #3920 workbook), else the sentence.
+ * as: a table row whole with its headings (or per cell for a #3920 workbook), else the sentence;
+ * and the words the User's AI is `asked` with where they are others (`TableClaim`).
  */
 export function fileCheckLines(
   blocks: Y.XmlFragment,
   verification: Verification,
   tableCache: TableCache = createTableCache(),
   sentences?: readonly SelectedSentence[],
-): (SelectedSentence & { said: string })[] {
+): (SelectedSentence & { said: string; asked?: string | undefined })[] {
   const doc = blocks.doc;
   if (!doc) return [];
   const workbook = workbookCellsOf(verification);
@@ -446,7 +447,7 @@ export function fileCheckLines(
     if (row === "not-a-claim") return [];
     const said = row ? row.claim : claimTextOf(sentence);
     // The model decides which lines state a claim, a short one with a figure too (#3412).
-    return WORDS.test(said) ? [{ ...sentence, said }] : [];
+    return WORDS.test(said) ? [{ ...sentence, said, asked: row?.asked }] : [];
   });
 }
 

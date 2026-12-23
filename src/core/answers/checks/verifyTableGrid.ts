@@ -9,6 +9,10 @@ import type { WorkbookCells } from "./verifyTables";
  */
 export const MAY_HEAD_ATTRIBUTE = "mayHead";
 
+/** Whether a table's first row is one that may name its columns, or not. */
+export const mayHead = (rows: readonly Y.XmlElement[]): boolean =>
+  rows[0]?.getAttribute(MAY_HEAD_ATTRIBUTE) !== undefined;
+
 export interface TableGridHeadings {
   headings: string[];
   cellColumns: Map<Y.XmlElement, readonly number[]>;
@@ -42,10 +46,10 @@ export function tableGridHeadings(
       .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
     const cols: number[] = [];
     const headerCells: { text: string; col: number; colspan: number; rowspan: number }[] = [];
-    const mayHead = r === 0 && row.getAttribute(MAY_HEAD_ATTRIBUTE) !== undefined;
-    if (mayHead) before.add(row);
+    const maybe = r === 0 && mayHead(rows);
+    if (maybe) before.add(row);
     const allHeaders =
-      mayHead || (cells.length > 0 && cells.every((cell) => cell.nodeName === "tableHeader"));
+      maybe || (cells.length > 0 && cells.every((cell) => cell.nodeName === "tableHeader"));
     if (!allHeaders) {
       if (workbook !== undefined && headerPlacements.length === 0) before.add(row);
       else inHeader = false;

@@ -5,7 +5,7 @@ import { formatClosestAdvice, type NearCitationCandidate } from "../citationAdvi
 import { type AgentCitation, citeTag } from "../citations";
 import { foundCitationNow } from "../citedPlaces";
 import { closestOf, givenNear, type NearGiven } from "../handleRepair";
-import type { SentenceRef } from "../inlineCitations";
+import { extractCitationToken, parseSentenceHandle, type SentenceRef } from "../inlineCitations";
 import type { PassageCiteLookup, PassagePlace } from "../passageCites";
 import { citeSpansOf } from "../passageSentences";
 import type { AccessStage2 } from "./base";
@@ -188,6 +188,15 @@ export function createCitationCore(
       documentId: found.documentId,
     };
   };
+  /** The name of the Document a handle or token given to the pairing cites. */
+  const documentOfCite =
+    (pairing: AdmittedPairing, inScope: ReadonlySet<string>) =>
+    (tag: string): string | null => {
+      const sentence = parseSentenceHandle(tag);
+      return sentence
+        ? resolveLiveSentenceHandle(pairing, inScope, sentence, false).document
+        : (deps.citations.find(pairing.id, extractCitationToken(tag))?.documentName ?? null);
+    };
   /**
    * Finds a unique live, in-scope, citable Citation token of this pairing at edit distance 1 from
    * `rawInner` (#4033). Returns null whenever 0 or >= 2 candidates match, and never crosses
@@ -262,6 +271,7 @@ export function createCitationCore(
     handledPassage,
     resolvePassageCite,
     resolveLiveSentenceHandle,
+    documentOfCite,
     uniqueNearCitation,
     givenLive,
     closestGiven,

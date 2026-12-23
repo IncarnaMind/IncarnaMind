@@ -153,7 +153,7 @@ import {
 import type { SumGap } from "./tableTotals";
 import { foundNoClaimIn } from "./textBox";
 import type { MindCheckScope } from "./verify";
-import { createTableCache, type TableCache } from "./verifyTables";
+import { createTableCache, type TableCache, type TableClaim } from "./verifyTables";
 import { cellAround } from "./workbookCellTree";
 
 export type JudgedVerdict =
@@ -613,6 +613,10 @@ const inAnswerBlock = (element: Y.XmlElement): boolean => {
   return false;
 };
 
+/** A line's words as the User's AI is given them, and told of it by. */
+const givenTextOf = (line: Line): string =>
+  line.inWorkbookCell ? line.text : (line.asked ?? line.said);
+
 const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">): string =>
   `${sentence.blockId}\u0000${sentence.occurrence}\u0000${sentence.text}\u0000${sentence.said}`;
 
@@ -833,7 +837,7 @@ interface GivenSentence {
 }
 
 /** A line a check of the Note judges, with the claim it is judged as. */
-interface Line extends SelectedSentence {
+interface Line extends SelectedSentence, Pick<TableClaim, "asked"> {
   /** Of the mail thread below the draft, which the whole Note's check leaves out. */
   inMailThread?: boolean;
   said: string;
@@ -1429,7 +1433,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 const result = carried(sentence).find(({ check }) => isSettled(check))?.check.id;
                 return {
                   n: index + 1,
-                  text: perCellWorkbook ? sentence.text : sentence.said,
+                  text: perCellWorkbook ? sentence.text : (sentence.asked ?? sentence.said),
                   id: lineId(sentence),
                   ...(result !== undefined && { result }),
                 };
@@ -1574,7 +1578,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               )?.rowText
             : undefined;
           const rowText = kept && rowTextAsGiven(kept, ctx?.cell);
-          const text = perCellWorkbook ? sentence.text : sentence.said;
+          const text = perCellWorkbook ? sentence.text : (sentence.asked ?? sentence.said);
           // Only cells stored by the workbook as numbers are grouped; text cells (postcodes,
           // account/phone numbers, date codes) and Note markdown tables have no numeric type (#4038).
           const isNumericWorkbookCell =
@@ -2132,8 +2136,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const rows = rowsReader();
           const evidenceUnkept: EvidenceUnkeptResult[] = [];
           const leftOut = noSourceOf(options.leftOutOf(mindId));
-          const heldTextOf = (sentence: Line): string =>
-            sentence.inWorkbookCell ? sentence.text : sentence.said;
           const reported = new Set<number>();
           const landedResult = new Set<number>();
           const results = new Map<string, string>();
@@ -2321,7 +2323,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
               citedOutside: options.citedOutside,
               length: sentence.said.length,
-              sentence: sentence.said,
+              sentence: sentence.asked ?? sentence.said,
               values,
               libraryVersions,
             });
@@ -2429,7 +2431,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   reason: badEvidence.reason,
                   ended: false,
                   ...leftOutReason(ended),
-                  text: heldTextOf(sentence),
+                  text: givenTextOf(sentence),
                 });
               }
               continue;
@@ -2527,7 +2529,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     cite: firstCiteOf(item.fullMark),
                     reason: keptOne.reason,
                     ended: false,
-                    text: heldTextOf(item.sentence),
+                    text: givenTextOf(item.sentence),
                   });
                   continue;
                 }
@@ -2558,13 +2560,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ) {
               explainAsked.add(item.id);
               explainAgain.push(item.each.n);
-              explainAgainTexts.push({ n: item.each.n, text: heldTextOf(item.sentence) });
+              explainAgainTexts.push({ n: item.each.n, text: givenTextOf(item.sentence) });
             }
             if (item.givenChangeVal && "notKept" in item.givenChangeVal) {
               changesNotKept.push({
                 n: item.each.n,
                 why: item.givenChangeVal.notKept,
-                text: heldTextOf(item.sentence),
+                text: givenTextOf(item.sentence),
               });
             }
             if (item.replacedOutsideScope) replacedOutsideScope.push(item.each.n);

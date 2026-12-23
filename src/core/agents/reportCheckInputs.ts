@@ -2,9 +2,12 @@ import { z } from "zod";
 import type { Worked } from "../answers/checks/judgedOutside";
 import type { Citation } from "../api";
 import { isRecord } from "../errors";
+import { EXPLANATION_CHARS } from "./access/constants";
+import { clip } from "./access/text";
 import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import { parseSentenceHandle } from "./inlineCitations";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
+import { reasonWithoutHandles } from "./reasonHandles";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
 
 export type ReportCiteInput = string | { readonly file: string; readonly quote: string };
@@ -23,8 +26,14 @@ export const parseOpeningFlag = (value: unknown): boolean | undefined => {
 export const isNumbered = (each: unknown): each is Record<string, unknown> & { n: number } =>
   isRecord(each) && Number.isInteger(each.n);
 
-export const givenWords = (value: unknown): string =>
-  typeof value === "string" ? value.trim() : "";
+/** The reason a result gives, as the check's card shows it. */
+export const givenReason = (
+  value: unknown,
+  documentOf: (tag: string) => string | null,
+): string | null =>
+  typeof value === "string"
+    ? clip(reasonWithoutHandles(value.trim(), documentOf), EXPLANATION_CHARS) || null
+    : null;
 
 /** Reads the `sums` a result says don't add up, permissively too (#2994). */
 export const parseSumIds = (value: unknown): number[] =>

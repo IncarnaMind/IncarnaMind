@@ -13,7 +13,7 @@ import {
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
-import { MAY_HEAD_ATTRIBUTE, spanOf, tableGridHeadings } from "./verifyTableGrid";
+import { mayHead, spanOf, tableGridHeadings } from "./verifyTableGrid";
 import { type TableCache, tableRowFrame } from "./verifyTables";
 
 const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
@@ -26,6 +26,8 @@ interface TableRead {
   firstRow: string;
   /** Each row whole, where its claim leaves out what places its values. */
   rowLines: readonly (string | null)[];
+  /** `rowLines`, and any row with a blank cell under a `firstRow`, whose words aren't asked with it. */
+  shownLines: readonly (string | null)[];
 }
 
 /**
@@ -59,13 +61,16 @@ const tableRead = perBlockText((table: Y.XmlElement): TableRead => {
   const isMarked = marked.some(Boolean);
   const headings = isMarked ? [] : (cellTable(own, { covered })?.headings ?? []);
   const found = headings.some(Boolean);
-  const mayHead = rows[0]?.getAttribute(MAY_HEAD_ATTRIBUTE) !== undefined;
+  const maybe = mayHead(rows);
+  const rowLines = (blankPlaced: boolean) =>
+    grid.map((words, at) =>
+      fromAbove[at] || (blankPlaced && words.includes("")) ? line(words) : null,
+    );
   return {
     headings: found ? line(headings) : "",
-    firstRow: mayHead ? line(marked) : found && headings[0] !== "" ? line(headings) : "",
-    rowLines: grid.map((words, at) =>
-      fromAbove[at] || (found && words.includes("")) ? line(words) : null,
-    ),
+    firstRow: maybe ? line(marked) : found && headings[0] !== "" ? line(headings) : "",
+    rowLines: rowLines(found),
+    shownLines: rowLines(found || maybe),
   };
 });
 
@@ -80,8 +85,8 @@ function fileTableFrame(
   const shownCaption =
     captionBlock && captionBlock.nodeName !== "heading" && !leftOut(captionBlock) ? caption : "";
   const label = clipLabel([shownCaption, section].filter(Boolean).join(" › "));
-  const { headings, firstRow, rowLines } = tableRead(table);
-  const rowLine = rowLines[rowIndex];
+  const { headings, firstRow, shownLines } = tableRead(table);
+  const rowLine = shownLines[rowIndex];
   return {
     ...(label && { table: label }),
     ...(firstRow ? { firstRow } : headings && { headers: headings }),

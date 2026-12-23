@@ -19,7 +19,7 @@ import type { TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
 import { rowCellsOf, type SelectedSentence, wordsOf, workbookCellsOfCheck } from "./sentences";
 import { inTextBox } from "./textBox";
-import { firstCellText, MAY_HEAD_ATTRIBUTE, tableGridHeadings } from "./verifyTableGrid";
+import { firstCellText, MAY_HEAD_ATTRIBUTE, mayHead, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf } from "./workbookCellTree";
 
 const cell = (type: string, text: string, right: boolean | undefined): NodeJSON => ({
@@ -30,12 +30,14 @@ const cell = (type: string, text: string, right: boolean | undefined): NodeJSON 
 
 /**
  * A table of cells as the Mind keeps it, its figures to the right. Its headings are a row of header
- * cells, never asked about, only where they leave the first cell blank or are `sure`: any other
- * may be a row that says something, as "Client | Fernway Ltd" over "Fee | £4,000" is (#3318).
+ * cells, never asked about, only where they leave the first cell blank or are `carried` from the page
+ * before: any other may be a row that says something, as "Client | Fernway Ltd" over "Fee | £4,000"
+ * is (#3318).
  */
-export function tableNode({ headings, rows, numeric }: TableGrid, sure = false): NodeJSON {
+export function tableNode({ headings, rows, numeric }: TableGrid, carried = false): NodeJSON {
   const headed = headings.some((heading) => heading !== "");
-  const mayHead = !sure && headings[0] !== "";
+  const maybe = headings[0] !== "";
+  const type = maybe && !carried ? "tableCell" : "tableHeader";
   return {
     type: "table",
     content: [
@@ -43,10 +45,8 @@ export function tableNode({ headings, rows, numeric }: TableGrid, sure = false):
         ? [
             {
               type: "tableRow",
-              ...(mayHead && { attrs: { [MAY_HEAD_ATTRIBUTE]: true } }),
-              content: headings.map((text, column) =>
-                cell(mayHead ? "tableCell" : "tableHeader", text, numeric[column]),
-              ),
+              ...(maybe && { attrs: { [MAY_HEAD_ATTRIBUTE]: true } }),
+              content: headings.map((text, column) => cell(type, text, numeric[column])),
             },
           ]
         : []),
@@ -258,7 +258,7 @@ function rowClaim(
   sentence: TableSentence,
   workbook?: WorkbookCells,
   tableCache?: TableCache,
-): { claim: string; context: string } | "not-a-claim" | null {
+): TableClaim | "not-a-claim" | null {
   const found = tableOf(sentence.element, workbook, tableCache);
   if (!found || inTextBox(sentence.element)) return null;
   const { cell, row, table, column, cellColumns, rows, headings, cached } = found;
@@ -271,16 +271,20 @@ function rowClaim(
   }
   if (isWorkbookSectionRow(texts) || isLabelAlone(texts)) return "not-a-claim";
   const label = anchor === 0 ? (texts[0] ?? "") : "";
-  const values = texts.flatMap((text, col) => {
-    if (text === "" || (label && col === 0)) return [];
-    const heading = headings[cellColumns[col] ?? col] ?? "";
-    return [heading ? `${heading}: ${text}` : text];
-  });
+  const said = (under: readonly string[]) => {
+    const values = texts.flatMap((text, col) => {
+      if (text === "" || (label && col === 0)) return [];
+      const heading = under[cellColumns[col] ?? col] ?? "";
+      return [heading ? `${heading}: ${text}` : text];
+    });
+    return values.length > 0 ? `${label ? `${label} — ` : ""}${values.join("; ")}` : label;
+  };
   const section = cached ? cached.sections.get(row) : sectionAbove(rows, row, workbook);
   const caption = cached ? cached.caption : captionOf(table);
-  const claim = values.length > 0 ? `${label ? `${label} — ` : ""}${values.join("; ")}` : label;
+  const claim = said(headings);
   const context = [caption, section].filter((each) => each).join("\n");
-  return { claim, context: context || claim };
+  const asked = mayHead(rows) ? said([]) : claim;
+  return { claim, context: context || claim, ...(asked !== claim && { asked }) };
 }
 
 /**
@@ -307,6 +311,11 @@ export function workbookCellHeadings(
 /** A table cell or row's claim, its prompt context, and optional per-cell standing frame and address. */
 export interface TableClaim {
   claim: string;
+  /**
+   * The row's own cells, as the User's AI is asked about a row under one that may not name the
+   * columns (#3318); its result is still known by the `claim`.
+   */
+  asked?: string | undefined;
   context: string;
   /** Table framing without sibling cell values (`[caption, section]`), for per-cell standing (#3920). */
   frame?: string;

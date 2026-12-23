@@ -1,7 +1,7 @@
 /**
  * The first row of a file's table that marks no headings (#3318): "Client | Fernway Ltd" over
  * "Fee | £4,000" is shaped as "Item | Amount" is, so the User's AI is given the row to tell which it
- * is, and the rows below keep it as their headings.
+ * is; the rows below are asked about by their own cells, the first row beside them.
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -108,7 +108,6 @@ async function checked(name: keyof typeof files, rows: string[][]) {
 
 // protects=the first row of a file's table that marks no headings is asked about, with the row beside every row of its table and the rule for both readings (#3318); fails_when="Client | Fernway Ltd" passes unread with nobody told, a heading row stops heading the rows below, or a row found to say nothing is asked about again
 describe.each(Object.keys(files) as (keyof typeof files)[])("the first row in %s", (name) => {
-  const heads = name !== "Terms.docx";
   test.each([
     ["a row that says something", ["Client", "Fernway Ltd"], ["Fee", "£4,000"], ["Rent", "£900"]],
     ["一行有内容的", ["客户", "蓝湾科技有限公司"], ["费用", "4,000元"], ["房租", "900元"]],
@@ -117,11 +116,10 @@ describe.each(Object.keys(files) as (keyof typeof files)[])("the first row in %s
   ])("%s", async (_, first, second, third) => {
     const { given, rules, leftOut, marked } = await checked(name, [first, second, third]);
     const rows = given.filter(({ frame }) => frame.firstRow !== undefined);
-    const under = heads ? `${first[1]}: ` : "";
     expect(rows.map(({ text }) => text)).toEqual([
       `${first[0]} — ${first[1]}`,
-      `${second[0]} — ${under}${second[1]}`,
-      `${third[0]} — ${under}${third[1]}`,
+      `${second[0]} — ${second[1]}`,
+      `${third[0]} — ${third[1]}`,
     ]);
     expect(new Set(rows.map(({ frame }) => frame.firstRow))).toEqual(
       new Set([`| ${first[0]} | ${first[1]} |`]),
@@ -149,6 +147,20 @@ test("a first row that leaves the corner blank names the columns, and isn't aske
   expect(rules).not.toContain(RULE);
 });
 
+test("a row with a blank cell is asked about with its line whole, which shows what stands where", async () => {
+  const { given } = await checked("Terms.pptx", [
+    ["Berth", "2023", "2024"],
+    ["North", "1,200", "1,500"],
+    ["South", "", "900"],
+  ]);
+  const rows = given.filter(({ frame }) => frame.firstRow === "| Berth | 2023 | 2024 |");
+  expect(rows.map(({ text, frame }) => [text, frame.rowLine])).toEqual([
+    ["Berth — 2023; 2024", undefined],
+    ["North — 1,200; 1,500", undefined],
+    ["South — 900", "| South |  | 900 |"],
+  ]);
+});
+
 const rowsOf = (node: ReturnType<typeof tableNode>) => {
   const doc = new Y.Doc();
   const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
@@ -173,8 +185,14 @@ test("the rows below read as they did when the first row was taken for headings"
   };
   const [first, ...below] = rowsOf(tableNode(grid));
   expect(first?.claim).toBe("Berth — Boats; Fee (£)");
-  expect(below).toHaveLength(2);
-  expect(below).toEqual(rowsOf(tableNode(grid, true)));
+  expect(below.map(({ claim, asked }) => [claim, asked])).toEqual([
+    ["North quay — Boats: 42; Fee (£): 1,260", "North quay — 42; 1,260"],
+    ["South quay — Fee (£): 830", "South quay — 830"],
+  ]);
+  const headed = tableNode(grid, true);
+  const [heading] = headed.content ?? [];
+  delete heading?.attrs;
+  expect(below.map(({ asked: _, ...known }) => known)).toEqual(rowsOf(headed));
 });
 
 // protects=a table that goes on over the page has its first row asked about once; fails_when=the headings it is given from the page before are asked about again
@@ -197,6 +215,10 @@ test("a table over the page carries its first row on, and doesn't ask about it a
   expect(tables.map(({ node }) => rowsOf(node).map(({ claim }) => claim))).toEqual([
     ["Item — Amount", "Fee — Amount: 4,000"],
     ["Rent — Amount: 900"],
+  ]);
+  expect(tables.map(({ node }) => rowsOf(node).at(-1)?.asked)).toEqual([
+    "Fee — 4,000",
+    "Rent — 900",
   ]);
   expect(tables.map(({ pages }) => pages)).toEqual([
     [1, 1],
