@@ -12,6 +12,8 @@ export const messages = {
   "skipped.next.docx": "Save it as .docx in Word, then add it",
   "skipped.next.extensionSpaces": "Its name has spaces after {ext}: remove them, then add it",
   "skipped.next.keynote": "Export it as PDF from Keynote, then add it",
+  "skipped.next.mail":
+    "Mail isn’t read yet: save it as PDF and add that, or paste its text into a note",
   "skipped.next.noExtension": "Its name has no extension, such as .pdf: rename it, then add it",
   "skipped.next.numbers": "Export it as PDF from Numbers, then add it",
   "skipped.next.other":

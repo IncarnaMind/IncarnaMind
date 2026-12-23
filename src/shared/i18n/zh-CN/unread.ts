@@ -47,6 +47,7 @@ export const messages = {
   "unread.reason.emptySheets": "工作表中没有任何内容。",
   "unread.reason.format":
     "暂不支持此格式（{extension}）。请转换为 PDF、Word、PowerPoint 或 Excel。",
+  "unread.reason.mail": "暂不支持读取邮件（{extension}）。请另存为 PDF，或把正文粘贴到笔记中。",
   "unread.reason.misnamed": "文件名与内容不符：请把扩展名改为 {extension}，然后重新添加。",
   "unread.reason.olderOffice": "这是旧版 Office 文件：请另存为 {extension}，然后重新添加。",
   "unread.reason.pages": "有些页面内容未能读取。",

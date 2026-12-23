@@ -9489,6 +9489,10 @@
     line-height: 18px;
     color: var(--color-ink-meta);
   }
+  /* The files a check couldn't read, at the size of the card's other notes. */
+  .claim-unread {
+    --text-ui: var(--text-small);
+  }
   .claim-part-source {
     min-width: 0;
     color: var(--color-ink-meta);

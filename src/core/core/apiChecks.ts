@@ -1,4 +1,5 @@
 import { fingerprintOfBlocks } from "../../shared/mindState";
+import { confirmCheckQuote } from "../answers/checks/confirmQuote";
 import { judgedNow } from "../answers/checks/standing";
 import { InvalidInputError, isRecord } from "../errors";
 import { inFlow } from "../timing/flows";
@@ -28,6 +29,8 @@ export function apiChecks(
   | "checkStates"
   | "readCheckDoc"
   | "fixedSince"
+  | "confirmCheckQuote"
+  | "pictureNotRead"
   | "editFileAsNote"
   | "planContradictionCheck"
   | "checkContradictions"
@@ -74,6 +77,7 @@ export function apiChecks(
     editAsks,
     edits,
     figureScheduleChangeFor,
+    fileChecks,
     handedFiles,
     jev,
     jevChanged,
@@ -114,6 +118,8 @@ export function apiChecks(
     checkStates: async (items) => checkItems.checkStates(items),
     readCheckDoc: async (item) => checkItems.readCheckDoc(item),
     fixedSince: async (item) => checkItems.fixedSince(item),
+    confirmCheckQuote: async (input) => confirmCheckQuote(fileChecks.content, input),
+    pictureNotRead: (input) => checks.pictureNotRead(input),
     editFileAsNote: (item) => fileNotes.edit(item),
     planContradictionCheck: (mindId) => checks.planContradictionCheck(mindId),
     checkContradictions: (input) =>

@@ -1,7 +1,9 @@
 /** The one Check's public types (#4170), apart from ../../api for its length. */
+import type { UnreadPicture } from "../../../shared/verification";
 import type {
   AgentPairing,
   ChatModelChoice,
+  CitationAttributes,
   FindClaimsResult,
   Mind,
   OwnAiCheckStart,
@@ -52,6 +54,24 @@ export interface CheckItemInput {
    * results a Document added or changed since could change (`documentsAddedSinceChecks`).
    */
   added?: boolean;
+}
+
+export interface ConfirmCheckQuoteInput {
+  /** The file's check, as its check document names it. */
+  targetId: string;
+  /** The sentence's result in it. */
+  checkId: string;
+  quote: CitationAttributes;
+  /** False takes the User's word back. */
+  matches: boolean;
+}
+
+/** A large picture that a check which found nothing didn't look at (#5038). */
+export interface PictureNotRead extends UnreadPicture {
+  documentId: string;
+  contentHash: string;
+  name: string;
+  kind: "pdf" | "pptx" | "docx";
 }
 
 /** What making a file's check document did (#4170). */

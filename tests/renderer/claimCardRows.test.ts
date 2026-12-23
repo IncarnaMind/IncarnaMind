@@ -11,12 +11,19 @@ import { act, type ComponentType, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import type { CitationAttributes, ClaimCheckAttributes, ClaimCheckPart } from "../../src/core/api";
+import type {
+  CitationAttributes,
+  ClaimCheckAttributes,
+  ClaimCheckPart,
+  PictureNotRead,
+  UnreadFile,
+} from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { checkWithParts } from "../../src/shared/claimParts";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { writeOpinionSentences } from "../../src/shared/opinions";
+import { recordCheckUnread } from "../../src/shared/unreadFiles";
 
 // The opinion card sits in a native popover in the top layer, placed by layout: this document has
 // neither, so the card is drawn in a plain dialog with its name.
@@ -103,8 +110,10 @@ const checkOf = (parts: ClaimCheckPart[]): ClaimCheckAttributes =>
 let root: Root | null = null;
 let container: HTMLElement;
 let editor: Editor | null = null;
+let pictureNotRead: PictureNotRead | null = null;
 
 beforeEach(() => {
+  pictureNotRead = null;
   const document = new DOMParser().parseFromString(
     "<html><head></head><body></body></html>",
     "text/html",
@@ -120,7 +129,7 @@ beforeEach(() => {
     "listFileWriteRequests",
   ]);
   const bridge = new Proxy(
-    { on: () => () => undefined },
+    { on: () => () => undefined, pictureNotRead: () => Promise.resolve(pictureNotRead) },
     {
       get: (each, name) =>
         name in each
@@ -182,7 +191,7 @@ async function card(
   language: Language,
   check: ClaimCheckAttributes,
   shown: Record<string, unknown> = { state: check.state },
-  mindId: string | null = null,
+  doc = new Y.Doc(),
 ) {
   const editor = await noteWith(language);
   const claim = {
@@ -204,9 +213,10 @@ async function card(
     root?.render(
       createElement(
         MindIdContext.Provider,
-        { value: mindId },
+        { value: "note" },
         createElement(ClaimCard, {
           rootRef: { current: null },
+          doc,
           claim,
           heading: "Supported",
           onSourcePickerChange: noop,
@@ -366,7 +376,7 @@ describe.each(["en", "zh-CN"] as const)("a part's reason (%s)", (language) => {
       const unsupported = { word: "not-found", reason: null, covered: null, uncovered: null };
       const versions = read ? [{ documentId: read, contentHash: "v1" }] : [];
       const check = { ...checkOf([]), state: "unsupported", unsupported, versions };
-      await card(language, check as ClaimCheckAttributes, undefined, "note");
+      await card(language, check as ClaimCheckAttributes);
       expect(container.querySelector('[data-testid="claim-nothing"]')?.textContent).toBe(
         t(inTranscript ? "claim.noPassage.transcript" : "claim.noPassage", {
           scope: t("composer.scope.all"),
@@ -418,6 +428,103 @@ describe.each([
     await card(example.language, check());
     expect(folded()?.textContent).toBe(example.now);
     expect(folded()?.querySelector(".claim-fold-icon")).not.toBeNull();
+  });
+});
+
+describe.each(["en", "zh-CN"] as const)("the files a check couldn't read (%s)", (language) => {
+  const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
+  const unsupported = { reason: null, covered: null, uncovered: null };
+  const locked: UnreadFile = {
+    id: "dues",
+    name: "Harbour dues.pdf",
+    reason: "password",
+    extension: null,
+    documentId: "dues",
+    pages: [],
+  };
+  const unreadBy = (...requests: string[]) => {
+    const doc = new Y.Doc();
+    for (const request of requests) {
+      recordCheckUnread(doc, request, [locked], new Set(requests));
+    }
+    return doc;
+  };
+  const line = () => container.querySelector('[data-testid="claim-unread"]');
+  const oneParted = (more: Partial<ClaimCheckAttributes>) => ({ ...checkOf([]), ...more });
+  const show = (check: ClaimCheckAttributes, doc: Y.Doc) => card(language, check, undefined, doc);
+
+  // protects=a card that found nothing, of one part or with a part that found nothing, counts the files its own check couldn't read and names each with why behind Show (#5038); fails_when=such a card says only that no Passage was found; no_claim=what each reason offers to do.
+  test.each([
+    { of: "one part", check: oneParted({ state: "unsupported", unsupported }) },
+    {
+      of: "two parts",
+      check: checkOf([
+        part(FIRST, { evidence: [passage(FIRST)] }),
+        part(SECOND, { verdict: "unsupported", unsupported }),
+      ]),
+    },
+  ])("a card of $of that found nothing names them", async ({ check }) => {
+    await show(check, unreadBy("request"));
+    expect(line()?.textContent).toContain(t("unread.count.one"));
+    expect(line()?.textContent).not.toContain("Harbour dues.pdf");
+    await act(() =>
+      container.querySelector<HTMLButtonElement>('[data-testid="claim-unread-show"]')?.click(),
+    );
+    expect(line()?.textContent).toContain("Harbour dues.pdf");
+    expect(line()?.textContent).toContain(t("unread.reason.password"));
+  });
+
+  // protects=a card that found nothing names the page or slide whose picture its check didn't look at, in its language (#5038); fails_when=such a card leaves the picture out, or a card with a Passage names one; no_claim=which picture the core finds.
+  test("a card that found nothing names a picture its check didn't look at", async () => {
+    const deck: PictureNotRead = {
+      documentId: "deck",
+      contentHash: "v1",
+      name: "Customer service Q4",
+      kind: "pptx",
+      page: 2,
+      words: "",
+    };
+    const says = () => container.querySelector('[data-testid="claim-picture-not-read"]');
+    const nothing = oneParted({ state: "unsupported", unsupported });
+    const at = async (kind: PictureNotRead["kind"], page: number | null) => {
+      pictureNotRead = { ...deck, kind, page };
+      await show({ ...nothing, id: `${kind}` }, new Y.Doc());
+      return says()?.textContent;
+    };
+    const line = (place: string) =>
+      t("claim.pictureNotRead.at", { name: "Customer service Q4", place });
+    expect(await at("pptx", 2)).toContain(line(t("location.slide.one", { range: 2 })));
+    expect(await at("pdf", 14)).toContain(line(t("location.page", { range: 14 })));
+    expect(await at("docx", null)).toContain(
+      t("claim.pictureNotRead", { name: "Customer service Q4" }),
+    );
+    await show(checkOf([part(FIRST, { evidence: [passage(FIRST)] })]), new Y.Doc());
+    expect(says()).toBeNull();
+  });
+
+  // protects=files another check couldn't read, and those beside a result with a Passage, stay off the card (#5038); fails_when=a supported card, or one whose own check read everything, names them; no_claim=the Check button's card, which counts every check's.
+  test.each([
+    {
+      card: "whose check read everything",
+      check: oneParted({ state: "unsupported", unsupported }),
+      request: "another",
+    },
+    {
+      card: "that is supported",
+      check: checkOf([part(FIRST, { evidence: [passage(FIRST)] })]),
+      request: "request",
+    },
+    {
+      card: "whose check found a Passage",
+      check: oneParted({
+        state: "unsupported",
+        unsupported: { ...unsupported, found: true as const },
+      }),
+      request: "request",
+    },
+  ])("a card $card has no such line", async ({ check, request }) => {
+    await show(check, unreadBy(request));
+    expect(line()).toBeNull();
   });
 });
 

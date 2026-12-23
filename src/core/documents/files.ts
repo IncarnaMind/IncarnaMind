@@ -35,8 +35,8 @@ export const DOCUMENT_EXTENSIONS: Readonly<Record<DocumentKind, readonly string[
 
 /**
  * Document formats IncarnaMind doesn't read yet, by extension: a file with one
- * is left out of a search, and says so (#740). Other kinds of file (programs,
- * mail, videos) aren't Documents, and aren't named.
+ * is left out of a search, and says so (#740), saved mail too (#5038). Other kinds
+ * of file (programs, videos) aren't Documents, and aren't named.
  */
 export const UNREAD_FORMATS: ReadonlySet<string> = new Set([
   ".doc",
@@ -61,6 +61,8 @@ export const UNREAD_FORMATS: ReadonlySet<string> = new Set([
   ".numbers",
   ".key",
   ".wpd",
+  ".eml",
+  ".msg",
 ]);
 
 const KINDS: ReadonlyMap<string, DocumentKind> = new Map(

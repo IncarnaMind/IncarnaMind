@@ -13,6 +13,7 @@ import type {
   FileCheckResult,
 } from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
+import { stillBeingRead } from "./addedDraft";
 import { forgetAsked, heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
@@ -239,11 +240,7 @@ const READ_WAIT_MS = 120_000;
 const waits = new Map<string, AbortController>();
 
 const beingRead = (documentIds: ReadonlySet<string>): boolean =>
-  useAppStore
-    .getState()
-    .documents.some(
-      ({ id, status }) => documentIds.has(id) && (status === "queued" || status === "extracting"),
-    );
+  stillBeingRead(useAppStore.getState().documents, documentIds);
 
 /**
  * Settles once the files added with the item are read, the item reading as being checked until

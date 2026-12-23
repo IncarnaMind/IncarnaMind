@@ -20,28 +20,26 @@ import {
   type KeptCitationText,
   MIND_CONTENT_FIELD,
   type MindContentSnapshot,
-  type UnreadFile,
 } from "../../core/api";
 import type { Language } from "../../core/language";
 import { liveVersions, tableShownIn } from "../../shared/analysisTables";
 import { appRecordLinesOf } from "../../shared/appRecordLines";
 import { citationState, type LiveDocument } from "../../shared/citations";
-import { checkSearchedNarrowerThanAll } from "../../shared/claimChecks";
 import { formatDateTime } from "../../shared/dates";
 import { keptBinding } from "../../shared/figureRuns";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import { versionsNow } from "../../shared/readAlike";
-import { checkUnreadOf } from "../../shared/unreadFiles";
 import { namedUnreadPlaces, type UnreadPlace, unreadPlacesParts } from "../../shared/unreadWords";
 import { type Verification, verificationOf } from "../../shared/verification";
 import { type WordFileState, wordFileState } from "../../shared/wordFileState";
-import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
+import { claimsOf, figurePlacesOf } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
 import { countedLinesOf } from "./editor/healthInput";
 import { noteExtensions } from "./editor/noteSchema";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { allOutdated, notCheckedOf, notCheckedWords, type Translate } from "./notCheckedWords";
+import { unreadInChecks } from "./unreadInChecks";
 import { keptInsideName } from "./walls";
 
 export type NoteStateKind = "not-checked" | "needs-look" | "not-yet-cited" | "checked";
@@ -249,30 +247,6 @@ export function noteStateShowsUnread(state: NoteState): boolean {
       state.kind === "not-yet-cited" ||
       (state.kind === "needs-look" && state.unreadMatters))
   );
-}
-
-/** The checks that looked in a scope narrower than all Documents: a Folder, a Tag, or Documents the User picked. */
-function narrowRequestsOf(claims: readonly ShownClaim[]): string[] {
-  return [
-    ...new Set(
-      claims
-        .filter((claim) => checkSearchedNarrowerThanAll(claim.check.scope))
-        .map((claim) => claim.check.request)
-        .filter((request) => request !== ""),
-    ),
-  ];
-}
-
-/**
- * The files the check card's unread line names: only those that keep the Note amber, or every
- * file its checks couldn't read when they don't (D261).
- */
-export function unreadForCard(
-  all: readonly UnreadFile[],
-  narrow: readonly UnreadFile[],
-  state: NoteState | null,
-): readonly UnreadFile[] {
-  return state?.unreadMatters === true ? narrow : all;
 }
 
 export type NoteReading = ReturnType<typeof readNoteState>;
@@ -499,12 +473,10 @@ function readingFromClaims(
     tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
     ...countedLinesOf(parsed.doc),
   });
-  const requests = new Set(claims.flatMap(({ check }) => check.request || []));
-  const unread = checkUnreadOf(parsed.doc, requests).length;
-  const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
+  const { unread, narrowUnread } = unreadInChecks(parsed.doc, claims);
   return {
     health,
-    state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
+    state: noteStateOf(health, unread.length, narrowUnread.length, differsOf(parsed.verification)),
     ...wordFileState(parsed.doc),
   };
 }

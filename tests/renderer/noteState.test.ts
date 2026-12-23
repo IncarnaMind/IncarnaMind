@@ -20,8 +20,8 @@ import {
   noteStateUnreadWords,
   nothingLeft,
   readNoteState,
-  unreadForCard,
 } from "../../src/renderer/src/noteState";
+import { unreadForCard } from "../../src/renderer/src/unreadInChecks";
 import { pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import type { LiveDocument } from "../../src/shared/citations";

@@ -793,7 +793,7 @@ interface LineContext extends SentenceContext {
   cell?: string;
 }
 
-function contextReader(
+export function contextReader(
   verification: Verification | null,
   tableCache: TableCache,
   title: string,

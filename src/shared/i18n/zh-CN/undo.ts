@@ -11,6 +11,7 @@ export const messages = {
   "undo.openAdded": "打开“{name}”",
   "undo.showAdded": "查看刚添加的文件",
   "undo.documentsAdded": "已添加 {count} 个文档",
+  "undo.addedUnread": "{count} 个未能读取",
   "undo.documentsRemoved": "已移除 {count} 个文档",
   "undo.editedComment": "已修改批注",
   "undo.examplesRemoved": "已移除示例",

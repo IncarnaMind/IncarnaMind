@@ -191,11 +191,11 @@ export async function isScanned(
   return (await pictureShare(page, ops)) >= MIN_PICTURE_SHARE;
 }
 
-/** Whether the page draws its text invisibly (mode 3), as a recognizer's searchable layer does. */
-export async function invisibleText(
+/** How many characters a page shows, spaces aside, and how many it draws invisibly (mode 3). */
+export async function shownCharacters(
   page: Pick<PDFPageProxy, "getOperatorList">,
   ops: PdfJs["OPS"],
-): Promise<boolean> {
+): Promise<{ hidden: number; visible: number }> {
   const { fnArray, argsArray } = await page.getOperatorList();
   const shows = new Set([
     ops.showText,
@@ -203,15 +203,35 @@ export async function invisibleText(
     ops.nextLineShowText,
     ops.nextLineSetSpacingShowText,
   ]);
+  const count = { hidden: 0, visible: 0 };
+  const kept: number[] = [];
   let mode = 0;
-  for (let index = 0; index < fnArray.length; index++) {
-    const op = fnArray[index] ?? 0;
+  fnArray.forEach((op, index) => {
     const args = argsArray[index] as unknown[] | null;
-    if (op === ops.setTextRenderingMode && Array.isArray(args)) mode = Number(args[0]);
-    else if (shows.has(op) && mode === 3) return true;
-  }
-  return false;
+    if (op === ops.save || op === ops.paintFormXObjectBegin) kept.push(mode);
+    else if (op === ops.restore || op === ops.paintFormXObjectEnd) mode = kept.pop() ?? mode;
+    else if (op === ops.setTextRenderingMode && Array.isArray(args)) mode = Number(args[0]);
+    else if (shows.has(op)) count[mode === 3 ? "hidden" : "visible"] += glyphsOf(args);
+  });
+  return count;
 }
+
+/** pdf.js gives shown text as its glyphs, with the gaps between them as numbers. */
+const glyphsOf = (args: readonly unknown[] | null): number =>
+  (args ?? [])
+    .flat()
+    .filter(
+      (glyph) =>
+        typeof glyph === "object" &&
+        glyph !== null &&
+        !("isSpace" in glyph && glyph.isSpace === true),
+    ).length;
+
+/** Whether the page draws text invisibly, as a recognizer's searchable layer does. */
+export const invisibleText = async (
+  page: Pick<PDFPageProxy, "getOperatorList">,
+  ops: PdfJs["OPS"],
+): Promise<boolean> => (await shownCharacters(page, ops)).hidden > 0;
 
 /** pdf.js's Node canvas (@napi-rs/canvas), as much of it as reading needs. */
 type Canvas = NonNullable<Parameters<PDFPageProxy["render"]>[0]["canvas"]> & {

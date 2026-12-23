@@ -221,7 +221,7 @@ export function PartQuote({
   editor,
   claim,
   citation,
-  decision,
+  decision: what = { kind: "none" },
   more,
   onOpen,
   citations,
@@ -293,7 +293,6 @@ export function PartQuote({
         {t(`citation.open.${openKind(location)}`)}
       </QuoteLink>
     ) : null;
-  const what = decision ?? { kind: "none" as const };
   const citing =
     what.kind === "already" ? (
       <OpenCitation
@@ -381,6 +380,7 @@ export function PartQuote({
             documents={documents}
             testId="claim-part-source"
             extras={[more, openPlace, link]}
+            openPage={open}
           >
             {citing}
           </QuoteSource>

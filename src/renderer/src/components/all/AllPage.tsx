@@ -196,6 +196,8 @@ export function AllPage() {
       view.search,
     ],
   );
+  const onlyUnread =
+    view.batchIds !== null && unread.length > 0 && unread.length === view.batchIds.size;
   const hasUnfiled = useMemo(() => items.some(isUnfiled), [items]);
   const [onlyFolder] = view.folderIds.size === 1 ? view.folderIds : [];
   const folder =
@@ -257,7 +259,13 @@ export function AllPage() {
         {linkedShown && <AllLinkedLine linked={linkedShown} />}
         {noAccess && <LinkedFolderNoAccess linked={noAccess.linked} name={noAccess.name} />}
         {shownLinked && <UnreadableFoldersLine linked={shownLinked} />}
-        <UnreadFilesLine files={unread} testId="all-unread" className="mb-3" />
+        <UnreadFilesLine
+          key={String(onlyUnread)}
+          files={unread}
+          testId="all-unread"
+          className="mb-3"
+          startsOpen={onlyUnread}
+        />
         <ActionProblemLine place="library" className="mb-3" />
         {findingSources && <FindSourcesPanel />}
         <ReferenceImportPanel />
