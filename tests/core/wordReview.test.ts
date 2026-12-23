@@ -477,7 +477,7 @@ describe("sentences whose check isn't good", () => {
     expect(commentsOn(exported)).toEqual([
       { comment: `Contradicted: ${says}`, on: "Halden held cash of £192.9m." },
       {
-        comment: "Not found: I didn’t find this in “All Documents”.",
+        comment: "Not found in “All Documents”.",
         on: "Margins widened in 2026.",
       },
       {
@@ -622,7 +622,7 @@ describe("sentences whose check isn't good", () => {
     const exported = await word(core, id, { commentFailedChecks: true });
 
     const comment = commentsOn(exported)[0]?.comment ?? "";
-    expect(comment).toContain("Not found: I didn’t find this in “All Documents”.");
+    expect(comment).toContain("Not found in “All Documents”.");
     expect(comment).toContain("Smith Dep. 45:3–12: Supported");
     expect(exported.checks).toEqual({
       contradicted: 0,
@@ -708,7 +708,7 @@ describe("sentences whose check isn't good", () => {
     expect(commentsOn(exported)).toEqual([
       {
         comment:
-          "Unsupported: your Documents say something different (“Spring tides happen at new moon.”, Tides, p. 1)",
+          "Unsupported: the Documents checked say something different (“Spring tides happen at new moon.”, Tides, p. 1)",
         on: "Spring tides happen at half moon.",
       },
     ]);

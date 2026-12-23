@@ -16,6 +16,8 @@ import { InvalidInputError } from "../errors";
 import { createExports, type ExportsDependencies } from "../exports";
 import type { NoteReader } from "../exports/agentWordFiles";
 import { createComparisonExport } from "../exports/comparisonExport";
+import type { NoteChoice } from "../exports/ledger";
+import { setMyCommentsIncluded } from "../exports/noteComments";
 import { textOnlyDocuments } from "../exports/sharedPictures";
 import { createWordCitationTracker } from "../exports/wordCitationTracker";
 import type { Stage12 } from "./setupCheckHelpers";
@@ -58,8 +60,8 @@ export function setupExports(ctx: Stage12) {
     language: () => settings.get().language,
     scopeItemName,
     citationStyle: (mindId) => {
-      const { style, textLanguage } = mindStyleAndText(mindId, notes);
-      return { style: citationStyles.resolve(style.style, textLanguage), textLanguage };
+      const { style, ...text } = mindStyleAndText(mindId, notes);
+      return { style: citationStyles.resolve(style.style, text.textLanguage), ...text };
     },
     font: (mindId) => exportedFamily(notes.readSettings(mindId, mindStyleOf).font),
     lineSpacing: (mindId) => {
@@ -95,6 +97,7 @@ export function setupExports(ctx: Stage12) {
     ...(adapters.pictures && { pictures: adapters.pictures }),
     wordPackage: (mindId) => notes.wordPackage?.(mindId) ?? late.wordImports.packageOf(mindId),
     author: () => settings.get().author,
+    userName: () => settings.get().user.authorName,
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
     hasWall: (mindId) => hasWallOutside(mindId),
@@ -143,6 +146,7 @@ export function setupExports(ctx: Stage12) {
     scopeItemName,
     localMode: () => embedding.localOnly(),
     language: () => settings.get().language,
+    userName: () => settings.get().user.authorName,
     printer: adapters.printer ?? null,
     paper: systemPaper,
     now,
@@ -165,6 +169,10 @@ export function setupExports(ctx: Stage12) {
     });
     if (!verifying) throw new InvalidInputError({ key: "error.verify.notVerifying" });
   };
+  const setNoteChoice = (mindId: string, { of, on }: NoteChoice) =>
+    of === "check"
+      ? setNoteComments(mindId, on)
+      : content.editSettings(mindId, (mindSettings) => setMyCommentsIncluded(mindSettings, on));
   /**
    * Sent as Word or PDF (#1933): History keeps the Note as it went, with the file's name. False
    * when it couldn't, which the result line says; the file is saved all the same.
@@ -248,7 +256,7 @@ export function setupExports(ctx: Stage12) {
     ownModelIn,
     recordExport,
     rememberExportChoices,
-    setNoteComments,
+    setNoteChoice,
     verificationOfNote,
   };
 }

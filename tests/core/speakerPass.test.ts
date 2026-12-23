@@ -580,8 +580,8 @@ describe("A speaker change inside a timed Transcript line", () => {
       const exported = async () =>
         new TextDecoder().decode((await core.exportMind(mind.id, { format: "markdown" })).data);
       const withSplit = await exported();
-      expect(withSplit).toContain(`Speaker 1 · ${clockTime(cue.startMs)}`);
-      expect(withSplit).toContain(`Speaker 2 · ${clockTime(second.startMs)}`);
+      expect(withSplit).toContain(`, ${clockTime(cue.startMs)}`);
+      expect(withSplit).toContain(`, ${clockTime(second.startMs)}`);
 
       await core.setTranscriptSpeakers({
         documentId: transcript.id,

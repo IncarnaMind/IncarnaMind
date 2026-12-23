@@ -8,6 +8,7 @@ import {
 } from "../../../shared/opinions";
 import { isVerifiedBlock, readVerification, writeVerification } from "../../../shared/verification";
 import { type ClaimPartPlan, MIND_SETTINGS_FIELD, type MindCheckRun } from "../../api";
+import { askedOf } from "./checkingMark";
 import { everySentence, markedSentences, type SelectedSentence, unmarkSentence } from "./sentences";
 import { cellAround } from "./workbookCellTree";
 
@@ -33,7 +34,7 @@ export function recordOpinions(blocks: Y.XmlFragment, sorted: readonly SortedSen
     for (const mark of markedSentences(blocks)) {
       if (mark.element === now.element && mark.from < now.to && mark.to > now.from) {
         if (
-          mark.check.text === now.text &&
+          askedOf(mark.check, now) &&
           mark.check.parts?.some((part) => part.kind === "opinion" && part.verdict !== null)
         )
           continue;
@@ -84,7 +85,7 @@ export function recordOpinions(blocks: Y.XmlFragment, sorted: readonly SortedSen
         mark.element === sentence.element &&
         mark.from < sentence.to &&
         mark.to > sentence.from &&
-        mark.check.text === sentence.text,
+        askedOf(mark.check, sentence),
     );
     if (!found && !mark) return [];
     const parts = mark?.check.parts?.map(planOf) ?? found?.parts;
@@ -187,7 +188,9 @@ export function finishVerifiedRun(
     stop,
     skipped: previous?.skipped ?? [],
     unexamined: previous?.unexamined ?? [],
-    ...(previous?.unchecked && { unchecked: previous.unchecked }),
-    ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
+    ...(stop && {
+      unchecked: previous?.unchecked ?? [],
+      uncheckedBlocks: previous?.uncheckedBlocks ?? [],
+    }),
   });
 }

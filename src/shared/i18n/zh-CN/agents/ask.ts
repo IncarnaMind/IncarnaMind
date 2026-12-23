@@ -14,6 +14,9 @@ export const messages = {
     "已复制，粘贴到{agent}中即可。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.copiedPartialFix":
     "已复制 {total} 句里的前 {sent} 句。粘贴到{agent}中发送，接受修订或保留原句后，再请求处理其余句子。",
+  "agents.ask.copiedPartialCorrections":
+    "已复制 {total} 句里的前 {sent} 句，粘贴到{agent}中即可。“复制更正”可以一次复制全部。",
+  "agents.ask.corrections": "请{agent}给出更正",
   "agents.ask.deckEdit.currentText": "当前文字：{text}",
   "agents.ask.deckEdit.deck": "演示文稿：{name}（documentId：{id}）",
   "agents.ask.deckEdit.request": "要求：{instruction}",
@@ -82,6 +85,8 @@ export const messages = {
   "agents.ask.opened": "已打开{agent}，请求已填好，在那里发送即可。",
   "agents.ask.openedDefaultTemplate":
     "已打开{agent}，请求已填好。无法使用所选模板，笔记将按默认格式整理。",
+  "agents.ask.openedPartialCorrections":
+    "已打开{agent}，先填入 {total} 句里的前 {sent} 句，在那里发送即可。“复制更正”可以一次复制全部。",
   "agents.ask.openedPartialFix":
     "已打开{agent}，先填入 {total} 句里的前 {sent} 句。在那里发送，接受修订或保留原句后，再请求处理其余句子。",
   "agents.ask.others": "交给其他智能体",
@@ -104,11 +109,16 @@ export const messages = {
   "agents.ask.request.fixFile":
     "在 IncarnaMind 中，你提交的文件{title}（第 {version} 版，来自 {path}）经核对，这一处{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档在文件里改正，其他内容不要改动，然后用 hand_over_file 重新提交这个文件。",
   "agents.ask.request.fixFile.item": "{n}. {where}这一处{verdict}：{sentence}{quote}",
+  "agents.ask.request.fixFile.notFound":
+    "这一处在我的文档中没有找到：请在文档中找到依据，或者告诉我确实没有。不要编造来源。",
   "agents.ask.request.fixFile.where": "在{where}：",
   "agents.ask.request.fixFileAll":
     "在 IncarnaMind 中，你提交的文件{title}（第 {version} 版，来自 {path}）经核对，有 {count} 处需要留意：\n\n{sentences}\n\n请根据我的文档在文件里逐一改正，其他内容不要改动，然后用 hand_over_file 重新提交这个文件。",
+  "agents.ask.request.fixFileAll.notFound":
+    "在我的文档中没有找到的是第 {numbers} 处：请逐一在文档中找到依据，或者告诉我确实没有。不要编造来源。",
   "agents.ask.request.fixMyFile":
-    "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，这句话{verdict}：\n\n{sentence}{quote}\n\n请根据我的文档改正这句话，在对话里告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。如果我的文档不足以改正这句话，请直接告诉我。",
+    "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，这句话{verdict}：\n\n{where}{sentence}{quote}\n\n请根据我的文档改正这句话，在对话里告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。如果我的文档不足以改正这句话，请直接告诉我。",
+  "agents.ask.request.fixMyFile.item": "{n}. {where}这句话{verdict}：{sentence}{quote}",
   "agents.ask.request.fixMyFileAll":
     "在 IncarnaMind 中，我的文件{title}（mindId：{mindId}）经核对，有 {count} 句需要留意：\n\n{sentences}\n\n请根据我的文档逐句改正，在对话里按同样的编号告诉我改后的句子。不要改动这个文件，也不要另写一个文件：我会自己把句子放进去。哪一句我的文档不足以改正，请直接告诉我。",
   "agents.ask.request.fixWordDeletedNote":

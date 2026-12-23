@@ -3684,7 +3684,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
 
       const { core, mindId, mindClient, ended, checkEnds, counts, cleanup } = await setupNote(
         adapter,
-        { sentenceCount: 1, client: "claude-code" },
+        { sentenceCount: 1, client: "codex" },
       );
       try {
         writeMind(mindClient, [note(longSentence)]);

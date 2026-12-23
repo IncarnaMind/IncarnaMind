@@ -25,6 +25,13 @@ export interface OwnAiCheckProgress {
   total: number;
 }
 
+/** Whether nothing has come for a minute from the program checking `mindId` (#4995). */
+export interface OwnAiCheckQuiet {
+  mindId: string;
+  pairingId: string;
+  quiet: boolean;
+}
+
 /** Built-in Check actions whose running state is shared across open windows (#3937). */
 export type RunningCheckAction =
   | Exclude<ClaimCheckAction, "find-support" | "check-against-document">
@@ -94,6 +101,7 @@ export type NoteTurnProblem =
   | Exclude<
       OwnAiCheckProblem,
       | OwnAiScopeProblem
+      | "no-new-results"
       | "partly-checked"
       | "changed"
       | "evidence-unkept"

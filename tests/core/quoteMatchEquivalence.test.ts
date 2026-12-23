@@ -208,10 +208,14 @@ const LONG_NOTE: Cited[] = [
 ];
 
 /**
- * The User's own Claude Code checking a Note of `cited` sentences, each with its Citation, then
- * the cite Tool's answer for each quote: every step as the agent and the User see it.
+ * The User's own Claude Code, or `program`, checking a Note of `cited` sentences, each with its
+ * Citation, then the cite Tool's answer for each quote: every step as the agent and the User see it.
  */
-async function checked(files: { file: string; body: string }[], cited: Cited[]) {
+async function checked(
+  files: { file: string; body: string }[],
+  cited: Cited[],
+  program: "claude-code" | "codex" = "claude-code",
+) {
   const steps: unknown[] = [];
   let client: MindClient | null = null;
   const noteAfter = async (after: string) => {
@@ -260,8 +264,8 @@ async function checked(files: { file: string; body: string }[], cited: Cited[]) 
   for (const doc of docs) await core.assignDocumentGroup(doc.id, coast.id);
   await core.setAgentsEnabled(true);
   const { launch } = await core.connectAgent({
-    name: "Claude Code",
-    client: "claude-code",
+    name: program === "codex" ? "Codex" : "Claude Code",
+    client: program,
     folderIds: [coast.id],
     propose: false,
   });
@@ -324,7 +328,7 @@ describe("what matching quotes decides in a check stays as it was (#3948)", () =
   // protects=the same transcript on one page of 130,000 characters (#3948): quotes at its start, middle and end, one on it twice and one not on it; fails_when=any step of the transcript differs from the recording
   it("quotes on a page of 130,000 characters", async () => {
     expect(LONG.length).toBe(130_000);
-    const transcript = await checked([{ file: "Survey.txt", body: LONG }], LONG_NOTE);
+    const transcript = await checked([{ file: "Survey.txt", body: LONG }], LONG_NOTE, "codex");
     await expect(transcript).toMatchFileSnapshot(snapshot("long-page"));
   }, 120_000);
 });

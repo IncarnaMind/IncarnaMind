@@ -756,6 +756,19 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
         path: join(OWN_AI_STILLS_DIR, `stopped-${mode}-en-1100.png`),
         animations: "disabled",
       });
+      if (mode === "unshared-own-ai") {
+        await w2.evaluate(async () => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const [meeting] = await core.listMeetings();
+          const folder = (await core.getLibrary()).groups.find(
+            ({ name }) => name === "Other folder",
+          );
+          if (!meeting || !folder) throw new Error("No meeting or no Folder.");
+          await core.moveToFolder({ mindIds: [meeting.mindId], folderId: folder.id });
+        });
+        await expect(w2.getByTestId("meeting-write-notes")).toBeVisible();
+        await expect(fillLine).toHaveCount(0);
+      }
     } finally {
       await closeMeetingApp(a2, dir);
       await removeStressFolder(bin);

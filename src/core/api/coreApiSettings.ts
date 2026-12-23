@@ -188,7 +188,8 @@ export interface SettingsCoreApi {
    * Writes a Mind's export again into the file this Mind's `saveMindExport` saved at `path`
    * since the app opened, in place, as it would be written now: for a choice changed under its
    * Saved line, so no second copy sits beside the first (#110). `checkComments`, for someone
-   * else's file, writes with that choice and keeps it for the Note once the file holds it. A file
+   * else's file, writes with that choice and keeps it for the Note once the file holds it, and so
+   * does `options.includeMyComments` for the User's own Note (#328). A file
    * the User changed since is left as it is, and the export is saved beside it instead
    * (`changedFile`). What it replaces is kept for `restoreMindExport`, under the `step` it
    * returns. Throws InvalidInputError for a file another Note exported or this session didn't
@@ -216,12 +217,23 @@ export interface SettingsCoreApi {
    */
   setCheckComments(mindId: string, on: boolean): Promise<void>;
   /**
+   * For the User's own Note: whether its Word file gets their own comments (#328). Off until they
+   * turn it on, for this Note only.
+   */
+  setMyComments(mindId: string, on: boolean): Promise<void>;
+  /**
    * Saves a record of what was checked in a Mind (#738) into the Output location, as
    * `saveMindExport` does, as a PDF and a CSV side by side under one name: each checked sentence
    * and each Citation with its result, the Document version, the model and the time. Nothing is
    * sent anywhere.
    */
   saveCheckRecord(mindId: string): Promise<SavedCheckRecord>;
+  /**
+   * A checked file's corrections as plain text (#4992), in the file's order: each line that needs a
+   * look, where it stands, and what to write instead or what is wrong with it. A Document kept
+   * inside its Folder gives neither its name, its words nor the change.
+   */
+  fileCorrections(targetId: string): Promise<string>;
   /**
    * Saves a comparison table as an Excel workbook (#132) into the Output location, as
    * `saveMindExport` does. A Document a row, a Question a column: each cell its Answer's text,
@@ -406,7 +418,9 @@ export const settingsCoreApiMethods: Record<keyof SettingsCoreApi, true> = {
   rewriteMindExport: true,
   restoreMindExport: true,
   setCheckComments: true,
+  setMyComments: true,
   saveCheckRecord: true,
+  fileCorrections: true,
   saveComparisonExport: true,
   saveComparisonCsvExport: true,
   formatCitations: true,

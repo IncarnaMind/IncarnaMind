@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -30,10 +30,9 @@ import {
   urlsOpened,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
-
 /*
  * A Check pressed with no model set up runs on the User's own Claude Code in the background (#3606).
  * A Node script stands in for `claude`: the app starts it as it would start Claude Code, and it
@@ -52,16 +51,8 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
-  await writeFile(
-    join(bin, "codex"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCodex.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "codex"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
+  await installProgram(programAt(bin, "codex"), join(__dirname, "fixtures", "fakeCodex.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
@@ -152,7 +143,7 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
   await claudeCodeInHome(home);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -346,11 +337,11 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
   }
 });
 
-test("with no model, a press checks the Note on the User's own Codex in the background; Stop ends it and the server it started; a stopped or failed run says why; a Codex that can't run here keeps the link; connecting it says what it reads", async () => {
+test("with no model, a press checks the Note on the User's own Codex in the background; Stop ends it and the server it started; a stopped or failed run says why; a Codex that can't be held to the check's Tools keeps the link, and one signed out says so and offers its app; connecting it says what it reads", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
-    ownCodex: join(bin, "codex"),
+    ownAi: programAt(bin, "claude"),
+    ownCodex: programAt(bin, "codex"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -399,7 +390,7 @@ test("with no model, a press checks the Note on the User's own Codex in the back
     expect(await urlsOpened(app)).toEqual([]);
     expect(await copied(window)).toBe("");
 
-    // A plan's limit, which Codex names no category for, and a run its watch stopped, say why.
+    // A plan's limit, which Codex tells by its sentence alone, and a run its watch stopped, say why.
     const second = await writeNote(
       window,
       "Harbour notes, second draft",
@@ -426,11 +417,9 @@ test("with no model, a press checks the Note on the User's own Codex in the back
     });
     await nextRun("limit");
     await pointAndClick(window, window.getByTestId("checks-asked-line-ask"));
-    await expect(asked).toHaveText(
-      "Codex stopped before finishing. Check your sign-in and usage in Codex.",
-    );
-    await both(app, window, "codex-service", async () => {
-      await expect(asked).toHaveText("Codex 未完成就停止了。在 Codex 中检查登录状态和用量。");
+    await expect(asked).toHaveText(/^Your Codex plan has reached its limit\. It resets .+$/);
+    await both(app, window, "codex-plan-limit", async () => {
+      await expect(asked).toHaveText(/^你的 Codex 订阅已达用量上限。重置时间：.+$/);
     });
     await nextRun("outside");
     await pointAndClick(window, window.getByTestId("checks-asked-line-ask"));
@@ -474,7 +463,7 @@ test("with no model, a press checks the Note on the User's own Codex in the back
     }, folderId);
     await nextRun("check");
     await pointAndClick(window, window.getByTestId("checks-asked-line-others"));
-    await pointAndClick(window, window.getByRole("menuitem", { name: "Ask Claude Code" }));
+    await pointAndClick(window, window.getByRole("menuitem", { name: "Check with Claude Code" }));
     await expect(window.locator('[data-testid="claim-mark"]')).toHaveCount(1);
     expect(await urlsOpened(app)).toHaveLength(1);
     await window.evaluate(async (id) => {
@@ -482,7 +471,7 @@ test("with no model, a press checks the Note on the User's own Codex in the back
       await bridge.disconnectAgent(id);
     }, claudeCode);
 
-    // A Codex that can't be held to the check's Tools, or isn't signed in, keeps the link, with no line saying so.
+    // A Codex that can't be held to the check's Tools keeps the link, with no line saying so; one signed out says so and offers its app (#4995).
     for (const [mode, opened] of [
       ["extra-tool", 2],
       ["signed-out", 3],
@@ -498,6 +487,11 @@ test("with no model, a press checks the Note on the User's own Codex in the back
       await open(window, note);
       await nextRun(mode);
       await checkNote(window);
+      if (mode === "signed-out") {
+        await expect(asked).toContainText("Codex isn’t signed in on this computer.");
+        expect(await urlsOpened(app)).toHaveLength(opened - 1);
+        await pointAndClick(window, window.getByTestId("checks-asked-line-app"));
+      }
       await expect.poll(() => urlsOpened(app)).toHaveLength(opened);
       // The press opens no card: its line is read from the card, opened as the User would.
       await expect(noteCheck(window)).not.toContainText("stopped");

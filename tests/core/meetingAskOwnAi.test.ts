@@ -373,9 +373,15 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         problem: { kind: "no-model", agent: started.pairing.name },
       });
       expect(fill.agentId).toBeUndefined();
-      expect(fill.problem?.message).toBe(
-        `${started.pairing.name} wasn’t given this note. Change what it reads in Settings › AI.`,
-      );
+      expect(fill.problem?.message).toBe(`${started.pairing.name} wasn’t given this note.`);
+
+      await started.core.updateAgent(started.pairing.id, {
+        folderIds: started.pairing.folderIds,
+      });
+      await started.core.fillMeetingNotes(started.meeting.id);
+      await expect
+        .poll(async () => (await started.core.listMeetings())[0]?.fill)
+        .toMatchObject({ state: "own-ai", agentId: started.pairing.id });
     } finally {
       started.core.close();
     }

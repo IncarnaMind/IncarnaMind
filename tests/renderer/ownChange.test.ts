@@ -17,12 +17,9 @@ import {
 import { useChecks } from "../../src/renderer/src/checks";
 import { placeChange } from "../../src/renderer/src/editor/changePlacement";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
-import {
-  ClaimChecks,
-  paragraphPlaces,
-  shownClaims,
-} from "../../src/renderer/src/editor/claimChecks";
+import { ClaimChecks, shownClaims } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
 import { useNotices } from "../../src/renderer/src/notices";
 import { acceptChange, changeAt, changeToMake } from "../../src/renderer/src/ownChange";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
@@ -261,6 +258,24 @@ describe("Accept writes the change and keeps every Citation and figure where it 
     expect(generatedText(editor)).toEqual(["one", "boat", " until 2027"]);
   });
 
+  // protects=words the source's quote holds aren't marked as AI text once the User accepts them, and words the AI wrote stay marked (#5017); fails_when=a quoted correction is marked as AI text, or the AI's own wording loses its mark
+  test("the source's own words aren't marked as AI text, and the AI's own words are", () => {
+    const text = "The pontoon takes two boats at a time.";
+    for (const [written, marks] of [
+      ["one boat at a time", []],
+      ["only one boat at a time", ["only", "one boat"]],
+    ] as const) {
+      const attrs = {
+        ...overstated(text, { replace: "two boats at a time", with: written }),
+        evidence: source,
+      };
+      const { editor, doc } = editorWith([marked(text, attrs)]);
+      expect(acceptChange(editor, MIND, doc, claim(editor), false)).toBe(true);
+      expect(textOf(editor)).toBe(`The pontoon takes ${written}.`);
+      expect(generatedText(editor)).toEqual(marks);
+    }
+  });
+
   test("a change around a Citation in the middle of the sentence keeps it after the words it cites", () => {
     const text = "Revenue rose 8% in Q3 and margins fell.";
     const attrs = overstated(text, { replace: "8% in Q3", with: "9% in Q4" });
@@ -308,6 +323,70 @@ describe("Accept writes the change and keeps every Citation and figure where it 
 
     expect(textOf(editor)).toBe(`Growth was ${INLINE_NODE} in Q4.`);
     expect(nodesOf(editor)).toEqual([figure.type]);
+  });
+});
+
+describe("a change to words with a raised digit is written as the AI wrote it (#5040)", () => {
+  const RAISED = { type: "superscript", attrs: {} };
+  /** The Note's words, a raised one as "<2>". */
+  const shownOf = (editor: Editor) => {
+    let words = "";
+    editor.state.doc.descendants((node) => {
+      const raised = node.marks.some((mark) => mark.type.name === "superscript");
+      if (node.isText) words += raised ? `<${node.text}>` : node.text;
+      return true;
+    });
+    return words;
+  };
+
+  // protects=a correction of 10², which the Note holds as "102" with its 2 raised, is offered and written as the AI wrote it, new digits plain unless it wrote them raised, a power it keeps still raised, and one Undo brings the power and its result back, in English and Chinese (#5040); fails_when=the change isn't offered, its new digits come out raised, the sentence keeps the old result, or Undo leaves plain digits
+  test.each([
+    ["10² litres", "102 litres", "The tank held 102 litres of water."],
+    ["10² litres", "10³ litres", "The tank held 10³ litres of water."],
+    ["10² litres", "10^2 litres", "The tank held 10^2 litres of water."],
+    ["10² litres", "10², or 100, litres", "The tank held 10<2>, or 100, litres of water."],
+    ["10² litres of water", "10² litres of oil", "The tank held 10<2> litres of oil."],
+    ["The tank held 10² litres", "A tank held 12 litres", "A tank held 12 litres of water."],
+    ["10²升", "102升", "储罐存有102升水。"],
+    ["10²升水", "10³升水", "储罐存有10³升水。"],
+  ])("%s to %s", (replace, written, shown) => {
+    const zh = replace.includes("升");
+    const [before, after] = zh
+      ? ["储罐存有10", "升水。"]
+      : ["The tank held 10", " litres of water."];
+    const attrs = {
+      ...overstated(`${before}2${after}`, { replace, with: written }),
+      raised: `${before}²${after}`,
+    };
+    const { editor, doc } = editorWith([
+      marked(before, attrs),
+      marked("2", attrs, [RAISED]),
+      marked(after, attrs),
+    ]);
+    const asked = shownOf(editor);
+    expect(claim(editor).shown.state).toBe("unsupported");
+
+    expect(acceptChange(editor, MIND, doc, claim(editor), false)).toBe(true);
+    expect(errors()).toEqual([]);
+    expect(shownOf(editor)).toBe(shown);
+    expect(claim(editor).shown).toEqual({ state: "needs-recheck", why: "edited" });
+
+    yUndoPluginKey.getState(editor.state)?.undoManager.undo();
+    expect(shownOf(editor)).toBe(asked);
+    expect(claim(editor).shown.state).toBe("unsupported");
+    expect(changeToMake(editor, MIND, claim(editor)).ok).toBe(true);
+  });
+
+  // protects=a result asked about "102" offers no change on 10² (#5040); fails_when=its change is written over the power
+  test("a result asked about the plain digits offers nothing on the power", () => {
+    const attrs = overstated("The tank held 102 litres.", { replace: "102", with: "120" });
+    const { editor } = editorWith([
+      marked("The tank held 10", attrs),
+      marked("2", attrs, [RAISED]),
+      marked(" litres.", attrs),
+    ]);
+    expect(claim(editor).shown).toEqual({ state: "needs-recheck", why: "edited" });
+    expect(changeToMake(editor, MIND, claim(editor)).ok).toBe(false);
   });
 });
 

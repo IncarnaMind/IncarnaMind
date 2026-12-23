@@ -23,6 +23,7 @@ import { isRecord } from "../core/errors";
 import type { NodeJSON } from "./blockJson";
 import { parseLocation } from "./locations";
 import { readProposalAttribute, targetHash } from "./proposals";
+import { type Quoted, quotedReadsOtherwise } from "./readAlike";
 import { comparableSentence } from "./sentences";
 
 export type { SignOffTarget };
@@ -492,20 +493,20 @@ export const figureSignOffSources = (
 /**
  * How a sign-off shows: checked while what it rests on is as it was, else changed. `versions`
  * are each live Document's version now: one newer than when the person checked it changes it
- * (than the version quoted, where the mark kept none), and one not known yet doesn't.
+ * (than the version quoted, where the mark kept none), and one not known yet doesn't. Of several
+ * `basisNow`, the mark may rest on any.
  */
 export function signOffShown(
   record: SignOffRecord,
-  basisNow: string,
-  sources: readonly { documentId?: string | null; contentHash?: string | null }[],
+  basisNow: string | readonly string[],
+  sources: readonly Quoted[],
   versions: ReadonlyMap<string, string> | null,
 ): SignOffShown {
-  const newer = sources.some(({ documentId, contentHash }) => {
-    const now = typeof documentId === "string" ? versions?.get(documentId) : undefined;
-    if (!documentId || now === undefined) return false;
-    return now !== (record.versions?.[documentId] ?? contentHash);
+  const newer = sources.some((source) => {
+    const read = record.versions?.[source.documentId ?? ""] ?? source.contentHash ?? "";
+    return quotedReadsOtherwise(versions, { ...source, contentHash: read });
   });
-  return record.contentHash === basisNow && !newer
+  return [basisNow].flat().includes(record.contentHash) && !newer
     ? { state: "checked", record }
     : { state: "changed", record };
 }
@@ -514,12 +515,12 @@ export function signOffShown(
 export function citationMarksNow(
   records: readonly SignOffRecord[],
   id: string,
-  sentence: string,
-  cited: { documentId: string | null; contentHash: string | null; quote: string | null },
+  sentences: readonly string[],
+  cited: Parameters<typeof citationSignOffBasis>[1] & Quoted,
   versions: ReadonlyMap<string, string> | null,
   personId: string | null,
 ): SignOffNow[] {
-  const basis = citationSignOffBasis(sentence, cited);
+  const basis = sentences.map((sentence) => citationSignOffBasis(sentence, cited));
   return records
     .filter(({ target }) => target.kind === "citation" && target.id === id)
     .map((record) => signOffNow(signOffShown(record, basis, [cited], versions), personId));

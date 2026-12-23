@@ -1,0 +1,111 @@
+import * as Y from "yjs";
+import { gridOfTable } from "../../../shared/charts";
+import { perBlockText } from "../../../shared/memo";
+import { targetHash } from "../../../shared/proposals";
+import { type JudgedWith, WORD_CHANGE_ID } from "../../api";
+import { cellTable } from "../../documents/tableCells";
+import { nodeOf } from "../blocks";
+import {
+  clipLabel,
+  leftOut,
+  type SectionsRead,
+  type SentenceContext,
+  sentenceContext,
+  type TableLayout,
+} from "./figureOccurrences";
+import { spanOf, tableGridHeadings } from "./verifyTableGrid";
+import { type TableCache, tableRowFrame } from "./verifyTables";
+
+const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
+
+/** What a table's rows are read with beside their claims. */
+interface TableRead {
+  /** The column headings, found by the cells, of a table whose file marks no heading row. */
+  headers: string;
+  /** Each row whole, where its claim leaves out what places its values. */
+  rowLines: readonly (string | null)[];
+}
+
+/**
+ * A row's claim is said with marked headings only, and few Word files mark a heading row; it also
+ * passes over blank cells, and a cell merged down from the rows above.
+ */
+const tableRead = perBlockText((table: Y.XmlElement): TableRead => {
+  const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
+  const { headings: marked, cellColumns } = tableGridHeadings(rows);
+  const grid = gridOfTable(nodeOf(table), WORD_CHANGE_ID).map((row) =>
+    row.map((cell) => cell?.text ?? ""),
+  );
+  const own: string[][] = [];
+  const covered: boolean[][] = [];
+  const fromAbove: boolean[] = [];
+  for (const [at, row] of rows.entries()) {
+    const words = grid[at] ?? [];
+    const texts = words.map(() => "");
+    const across = words.map(() => false);
+    const cells = row.toArray().filter((each) => each instanceof Y.XmlElement);
+    for (const [index, column] of (cellColumns.get(row) ?? []).entries()) {
+      const cell = cells[index];
+      texts[column] = words[column] ?? "";
+      if (cell instanceof Y.XmlElement)
+        across.fill(true, column + 1, column + spanOf(cell, "colspan"));
+    }
+    own.push(texts);
+    covered.push(across);
+    fromAbove.push(words.some((word, column) => word && !texts[column] && !across[column]));
+  }
+  const isMarked = marked.some(Boolean);
+  const headings = isMarked ? [] : (cellTable(own, { covered })?.headings ?? []);
+  const found = headings.some(Boolean);
+  return {
+    headers: found ? line(headings) : "",
+    rowLines: grid.map((words, at) =>
+      fromAbove[at] || (found && words.includes("")) ? line(words) : null,
+    ),
+  };
+});
+
+/** What a table row of a file is read with beside its claim, as the check gives it. */
+function fileTableFrame(
+  element: Y.XmlElement,
+  tableCache?: TableCache,
+): { table?: string; headers?: string; rowLine?: string } {
+  const found = tableRowFrame(element, tableCache);
+  if (!found) return {};
+  const { table, rowIndex, captionBlock, caption, section } = found;
+  const shownCaption =
+    captionBlock && captionBlock.nodeName !== "heading" && !leftOut(captionBlock) ? caption : "";
+  const label = clipLabel([shownCaption, section].filter(Boolean).join(" › "));
+  const { headers, rowLines } = tableRead(table);
+  const rowLine = rowLines[rowIndex];
+  return {
+    ...(label && { table: label }),
+    ...(headers && { headers }),
+    ...(rowLine && { rowLine }),
+  };
+}
+
+/**
+ * The fingerprint of what a table row of a file was given beside its claim and place (`standsOn`),
+ * which its result keeps (`JudgedWithKind`).
+ */
+export function rowGivenWith(element: Y.XmlElement, tableCache?: TableCache): JudgedWith {
+  const found = tableRowFrame(element, tableCache);
+  if (!found) return {};
+  const { headers, rowLines } = tableRead(found.table);
+  const given = [headers, rowLines[found.rowIndex] ?? ""];
+  return { table: targetHash(JSON.stringify(given).normalize("NFC")) };
+}
+
+/** `sentenceContext` for a line of a Word file, a PDF or a deck. */
+export function fileLineContext(
+  element: Y.XmlElement,
+  layouts: Map<Y.XmlElement, TableLayout>,
+  title: string,
+  read: SectionsRead,
+  tableCache: TableCache,
+): SentenceContext {
+  const { frame } = sentenceContext(element, layouts, false, title, read);
+  const all = { ...frame, ...fileTableFrame(element, tableCache) };
+  return Object.keys(all).length > 0 ? { frame: all } : {};
+}

@@ -718,7 +718,11 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     await full.ended;
     expect(full.steps).toContainEqual({ kind: "mode", mode: "dangerFullAccess" });
     await mode("conv-limit");
-    expect(await converse().ended).toEqual({ kind: "failed", reason: "plan-limit" });
+    expect(await converse().ended).toEqual({
+      kind: "failed",
+      reason: "plan-limit",
+      limit: { kind: "plan", resetsAt: expect.any(String) },
+    });
   });
 
   // protects=a turn Codex ends because it never reached its service is told as a lost connection by Codex's own error kind, and one its service answered with an error is not; fails_when=no connection reads as a plain failure, or a server's error reads as offline
@@ -857,7 +861,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       ["error", "service", {}],
     ] as const) {
       await mode(`conv-helper-then-${limit}`);
-      expect(await converse(options).ended).toEqual({ kind: "failed", reason });
+      expect(await converse(options).ended).toMatchObject({ kind: "failed", reason });
     }
   }, 20_000);
 

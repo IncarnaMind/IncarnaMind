@@ -152,6 +152,8 @@ export interface LoginShellOptions {
   reportError?(error: unknown): void;
   /** Minimum interval (ms) before ordinary calls re-read the login shell environment; defaults to 60_000. */
   refreshIntervalMs?: number;
+  /** What a program's variables need to reach the network from here, given the login shell's `own`. */
+  network?(env: Environment, command: string, own: Environment): Promise<Environment>;
   /** Clock used to throttle periodic refreshes; defaults to `Date.now`. */
   clock?: () => number;
 }
@@ -327,7 +329,10 @@ export function readLoginShellEnvironment(options: LoginShellOptions = {}): Prom
  * started detached, on macOS and Linux only: on Windows that would give it a
  * console of its own.
  */
-export function createProcessLauncher(environment: () => Promise<Environment>): ProcessLauncher {
+export function createProcessLauncher(
+  environment: () => Promise<Environment>,
+  network?: LoginShellOptions["network"],
+): ProcessLauncher {
   return {
     async spawn(command, args, options = {}) {
       const { omitEnv, replaceEnv } = options;
@@ -338,6 +343,7 @@ export function createProcessLauncher(environment: () => Promise<Environment>): 
         const inherited = Object.entries(await environment()).filter(([name]) => !omitEnv?.(name));
         env = { ...Object.fromEntries(inherited), ...options.env };
       }
+      if (network) env = await network(env, command, await environment());
       return spawnTrackedChild(command, args, env, options);
     },
   };
@@ -400,6 +406,6 @@ export function createLoginShellProcesses(options: LoginShellOptions = {}): Logi
       generation += 1;
       stale = true;
     },
-    ...createProcessLauncher(environment),
+    ...createProcessLauncher(environment, options.network),
   };
 }

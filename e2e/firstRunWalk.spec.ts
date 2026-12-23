@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge, WorkKind } from "../src/core/api";
@@ -22,10 +22,9 @@ import {
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
 import { chooseMeetings } from "./firstRunSetup";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
-
 /*
  * End-to-end coverage for every finding from the new-person first-run walk (#3819), in English and
  * Simplified Chinese, through the window as a User sees it.
@@ -56,11 +55,7 @@ test.beforeEach(async () => {
   bin = await realpath(await createDataFolder());
   modeFile = join(home, "own-ai-mode.txt");
   await writeFile(modeFile, "explain");
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 
 test.afterEach(async () => {
@@ -109,7 +104,7 @@ async function start(
     agentApps: options.agentApps === false ? [] : [apps],
     ...(options.installer && { claudeInstaller: options.installer.origin }),
     ...(options.ownAi && {
-      ownAi: join(bin, "claude"),
+      ownAi: programAt(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile },
     }),
   });
@@ -176,6 +171,7 @@ for (const language of LANGUAGES) {
     // Box 3: Install shows stage progress + bar while running without growing the row, then fixed
     // sign-in line + Reopen.
     const row = panel.getByTestId("setup-install-row");
+    await expect(row.getByTestId("setup-install-claude-code")).toBeFocused();
     const heightBeforeInstall = (await row.boundingBox())?.height ?? 0;
     await row.getByTestId("setup-install-claude-code").click();
     await expect(row.getByTestId("setup-install-line")).toContainText(
@@ -205,9 +201,10 @@ for (const language of LANGUAGES) {
     await expect(row.getByTestId("setup-install-signed-in")).toBeVisible();
 
     // Finish setup without connecting an AI app, landing on the example Note.
-    await panel.getByTestId("setup-skip").click();
-    await expect(window.getByTestId("setup-page")).toHaveCount(0);
+    await panel.getByTestId("setup-skip").press("Enter");
+    await expect(window.getByTestId("setup-panel")).toHaveCount(0);
     await expect(window.getByTestId("example-line")).toBeVisible();
+    await expect(window.locator('[data-testid="mind-tab"][aria-selected="true"]')).toBeFocused();
 
     // Box 2: ⌘J on the example Note focuses Connect your AI, and no assistant opens.
     await window.getByTestId("mind-editor").click();
@@ -381,7 +378,9 @@ for (const language of LANGUAGES) {
     await expect(window.getByTestId("setup-page")).toHaveCount(0);
 
     // Box 10: Legal example opens with 1 contradicted check mark and the "one figure" foot line.
-    await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.contracts[language].title);
+    await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.contracts[language].title, {
+      timeout: 15_000,
+    });
     await expect(window.getByTestId("example-line")).toContainText(
       say(language, "examples.line.credit"),
     );

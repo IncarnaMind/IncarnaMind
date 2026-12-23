@@ -346,13 +346,14 @@ export function ownFile(
         if (why) return { kind: "unwritable", why, name };
         throw error;
       }
-      // An app that has the file open writes its own copy over ours when it saves.
-      const lock = await lockFileOf(files, path);
-      if (lock) {
-        verifiedLocal = false;
-        return { kind: "unwritable", why: "locked", name, lock };
-      }
-      const held = await checkHolds(files, path, wrote, name, platform);
+      const expected = wrote;
+      const holds = async (): Promise<{ kind: "same" } | PlaceWritten> => {
+        // An app that has the file open writes its own copy over ours when it saves.
+        const lock = await lockFileOf(files, path);
+        if (lock) return { kind: "unwritable", why: "locked", name, lock };
+        return checkHolds(files, path, expected, name, platform);
+      };
+      const held = await holds();
       if (held.kind !== "same") {
         verifiedLocal = false;
         return held;
@@ -384,17 +385,15 @@ export function ownFile(
         }
         kept = true;
       }
-      const expected = wrote;
       let holdFailure: PlaceWritten | null = null;
       try {
         const replaced = await files.replaceFile(
           path,
           bytes,
           async () => {
-            const still = await checkHolds(files, path, expected, name, platform);
-            if (still.kind === "same") return true;
+            const still = await holds();
             if (still.kind === "unwritable") holdFailure = still;
-            return false;
+            return still.kind === "same";
           },
           info.mode & 0o7777,
         );

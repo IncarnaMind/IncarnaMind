@@ -13,6 +13,8 @@ export const messages = {
   "mind.noneOpen.check.title": "Check your Word file",
   "mind.noneOpen.checkDeck.body": "See whether your other files support each line.",
   "mind.noneOpen.checkDeck.title": "Check your PowerPoint deck",
+  "mind.noneOpen.checkOne.body": "See whether your other files support what it says.",
+  "mind.noneOpen.checkOne.title": "Check one of your files",
   "mind.noneOpen.checkWorkbook.body": "See whether your other files support each figure.",
   "mind.noneOpen.checkWorkbook.title": "Check your Excel workbook",
   "mind.noneOpen.title": "Start a note",

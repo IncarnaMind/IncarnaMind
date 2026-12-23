@@ -2,6 +2,7 @@ import type * as Y from "yjs";
 import type { LiveDocument } from "../../../shared/citations";
 import type { MessageKey, MessageParams } from "../../../shared/i18n/types";
 import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../../adapters";
+import type { CheckToStart } from "../../answers/checks/checkedFileNow";
 import type { OmittedChosenDocuments } from "../../answers/checks/chosenScopeReach";
 import type {
   CheckDraw,
@@ -34,7 +35,6 @@ import type {
   RecordAiUseInput,
   SearchScope,
 } from "../../api";
-import type { CheckRecord } from "../../checkRecord";
 import type { CitedPlace } from "../../citedPages";
 import type { CitationSource } from "../../documents";
 import type { SearchPage, WindowedPassage } from "../../documents/search";
@@ -58,13 +58,13 @@ import type { AgentRequests } from "../requests";
 import type { ResultBound } from "../resultBound";
 import type * as revise from "../reviseProposal";
 import type { SheetFramingInput } from "../sheetParts";
-import type { AgentReach, AgentWorkings } from "../workings";
-import type { CheckRuns } from "./checkTypes";
+import type { AgentReach, AgentWorkings, WorkOutDeps } from "../workings";
+import type { AgentCheckRecord, CheckRuns } from "./checkTypes";
 import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
 
 export interface AgentAccessDeps
-  extends Partial<ReferenceQuestionsApi>,
+  extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
     OwnChangesAccess,
     revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
@@ -137,8 +137,6 @@ export interface AgentAccessDeps
   citationSource(passageId: string): CitationSource | null;
   pageTexts: AnswerDocuments["pageTexts"];
   passagesCovering?: AnswerDocuments["passagesCovering"];
-  wholeFile?: import("../workings").WorkOutDeps["wholeFile"];
-  unreadParts?: import("../workings").WorkOutDeps["unreadParts"];
   /** Runs `run_analysis`'s code; absent where this computer can't run Python for IncarnaMind. */
   analysisRuntime?: AnalysisRuntime;
   /**
@@ -186,6 +184,11 @@ export interface AgentAccessDeps
   fileCheckTarget?(targetId: string): Mind | undefined;
   /** Whether `targetId` is a file's check (`file:<id>`), not a Canvas's. */
   checksAFile?(targetId: string): boolean;
+  /**
+   * Settles once the files saved again that the check searches are read, before an outside AI
+   * starts it. Resolves with what it is told when the checked file itself was saved again.
+   */
+  savedAgain?(check: CheckToStart, stop?: AbortSignal): Promise<string | null>;
   /** The pairing that handed over the file a file's check (`file:<id>`) is of; null for any other. */
   handedPairing?(targetId: string): string | null;
   /** The examples' Minds: never the User's, so no share of everything reaches one in no Folder. */
@@ -282,6 +285,11 @@ export interface AgentAccessDeps
   }>;
   /** Core-owned per-task sheet delivery store shared across connections of a run (#3974). */
   sheetDelivery?: SheetDeliveryStore;
+  /**
+   * Called before `documentIds` are searched for a task's sentences; call what it returns once the
+   * sentences were given with what the search found (#5036).
+   */
+  searching?(mindId: string, task: string, documentIds: ReadonlySet<string>): () => void;
   /** Marks a task's sentences with what the agent `agent` judged of them. */
   landJudged(
     mindId: string,
@@ -328,7 +336,7 @@ export interface AgentAccessDeps
     mindId: string,
     reach: ReadonlySet<string>,
     libraryVersion?: string | null,
-  ): Promise<Pick<CheckRecord, "models" | "sentences"> & Partial<Pick<CheckRecord, "notChecked">>>;
+  ): Promise<AgentCheckRecord>;
   /** The Checks agents started, shared by every connection (`createCheckRuns`). */
   checkRuns: CheckRuns;
   /** What IncarnaMind worked out for agents, shared by every connection (`createAgentWorkings`). */

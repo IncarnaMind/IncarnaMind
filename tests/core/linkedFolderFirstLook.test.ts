@@ -54,7 +54,7 @@ test("a folder read while a known file is being replaced neither reads the path 
   const settling = new Set([replaced.path, join(folder, "Fresh.md")]);
   await walkLinkedFolderParts(row, [folder], {
     ignore: () => false,
-    detectDataless: false,
+    onlineOnly: { detectDataless: false },
     downloading: false,
     isClosed: () => false,
     documentsUnder: () => [replaced, kept],

@@ -111,6 +111,7 @@ export function setupChecks(ctx: Stage10) {
             document.status,
             document.notCited,
             document.ownFile,
+            document.counted,
             document.readHiddenSheets,
           ]),
       ),
@@ -123,10 +124,17 @@ export function setupChecks(ctx: Stage10) {
     },
     existingCheck: (documentId, contentHash) =>
       fileChecks.find(documentId, contentHash)?.targetId ?? null,
-    createCheck: (documentId, contentHash) => fileChecks.create(documentId, contentHash).targetId,
+    createCheck: (documentId, contentHash, readAgain) =>
+      (readAgain
+        ? fileChecks.createReading(documentId, contentHash)
+        : fileChecks.create(documentId, contentHash)
+      ).targetId,
     document: (documentId) => documents.get(documentId),
     onStatus: (listener) => events.on("document.status", listener),
     readUnitsInPages: (documentId, pace) => documents.readUnitsInPages(documentId, pace),
+    units: (documentId) => documents.readUnits(documentId).units,
+    passagesByWords: (query, limit, documentIds) =>
+      documents.checkPassagesByWords(query, limit, documentIds),
     ...createFileShapes({
       document: (documentId) => documents.get(documentId),
       filePath: (documentId) => documents.filePath(documentId),
@@ -169,6 +177,7 @@ export function setupChecks(ctx: Stage10) {
     scopeDocuments,
     unread: unreadIn,
     evidence,
+    checkedFileNow: (targetId, stop) => late.checkedFileNow.require(targetId, stop),
     ...(adapters.analysisRuntime && { analysisRuntime: adapters.analysisRuntime }),
     libraryLists: libraryListsOf,
     documents: {
@@ -178,8 +187,18 @@ export function setupChecks(ctx: Stage10) {
       searchableBySize: (documentIds) => documents.searchableBySize(documentIds ?? undefined),
       searchableHasSheets: (documentIds) => documents.searchableHasSheets(documentIds ?? undefined),
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
-      joinedAfter: (documentIds, since, folderId) =>
-        documents.searchableJoinedAfter(documentIds ?? undefined, since, folderId),
+      joinedAfter: (documentIds, since, folderIds) =>
+        documents.searchableJoinedAfter(documentIds ?? undefined, since, folderIds),
+      sharing: (documentId, others) => {
+        const [document] = documents.getMany([documentId]);
+        return document
+          ? documents.textCopies.sharing(
+              [{ documentId, contentHash: document.contentHash }],
+              others,
+              new Set(),
+            )
+          : [];
+      },
       names: () => documents.names(),
       stillReading: () => documents.stillReadingIds(),
       live: (documentIds) => documents.getMany(documentIds),

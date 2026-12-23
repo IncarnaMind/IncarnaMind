@@ -43,7 +43,7 @@ import { resolveLanguage } from "../../core/language";
 import { leadGroupOf } from "../../core/workKinds";
 import { displayName } from "../../shared/documentNames";
 import { isProcessing, isSearchable } from "../../shared/documentStatus";
-import type { DocumentLocation } from "../../shared/documentViewer";
+import type { DocumentLocation, ViewerCitation } from "../../shared/documentViewer";
 import { errorForWindow } from "../../shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
@@ -90,6 +90,7 @@ import {
 } from "./libraryRenames";
 import type { WordsInLine } from "./lineNames";
 import { folderName as linkedFolderName } from "./linkedFolders";
+import { listPlace } from "./listPlace";
 import { isListedDocument } from "./meetingTranscript";
 import { showNotesOf } from "./meetingViews";
 import {
@@ -109,6 +110,7 @@ import { useNotices } from "./notices";
 import type { ObjectRef } from "./objects";
 import { useRequests } from "./requests";
 import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
+import { saveSpeakers } from "./speakersInNotes";
 import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
@@ -129,6 +131,7 @@ export interface LinkingFolder {
 
 /** What a Document tab shows: its Document, opened at a location. */
 export interface ViewerTarget extends DocumentLocation {
+  citation?: ViewerCitation;
   /** Counts every opening of the tab at a place, so opening it there again re-applies it. */
   request: number;
 }
@@ -137,7 +140,7 @@ export interface ViewerTarget extends DocumentLocation {
  * How a Document opens:
  * - "citation": from a Citation or link in a group (`from`), as a preview in the
  *   group to its right, the focus staying where it was (unless the groups are merged);
- * - "list": from the sidebar, ⌘K or a test, as a preview beside the Mind;
+ * - "list": from the sidebar, ⌘K or a test, as a preview beside the Mind, or over Home, All and the example;
  * - "library": from a Library row in group `from`, as a preview to its right;
  * - "here": a normal tab in group `from` (⌘-click in the Library).
  *
@@ -1574,7 +1577,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       useComposer.setState({ citedSource: null });
       const { documentId, ...place } = location;
       const item = { kind: "document", documentId } as const;
-      const at = Object.keys(place).length > 0 ? { place } : {};
+      const placed = Object.keys(place).length > 0;
+      const at = placed ? { place } : {};
       const focusViewer = how.focus === true;
       const origin = focusViewer ? document.activeElement : null;
       // A merged window shows one group: what opens to the side comes to the front.
@@ -1595,7 +1599,7 @@ export const useAppStore = create<AppState>()((set, get) => {
                 item,
                 ...at,
                 preview: true,
-                where: { in: "beside" },
+                where: listPlace(get(), placed),
                 focus: focusViewer || merged,
               }
             : {
@@ -1718,7 +1722,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           const was = get().documents.find((each) => each.id === documentId)?.speakers ?? null;
           if (!guard) shown(to);
           try {
-            const document = await core.setTranscriptSpeakers({
+            const document = await saveSpeakers({
               documentId,
               speakers: to ?? { labels: {}, lines: {} },
               ...guard,
@@ -1864,6 +1868,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             showLinked(await core.setLinkedFolderLayout(again.id, layout));
             useRequests.getState().ask({ showLinked: again.id });
           },
+          () => link.linkedFolderId,
         );
         // Its line shows at once, within 100 ms of the click, whatever the folder holds; its Undo waits for the link.
         linkSteps.set(step, link);

@@ -3,7 +3,12 @@ import type { ChatModelChoice, ChatReadiness, RunStop } from "./accounts";
 import type { AgentPairing } from "./agents";
 import type { SearchScope } from "./comparison";
 import type { ProviderError } from "./consent";
+import type { ExcludedEvidence } from "./documents";
 import type { ContradictionCheckOutcome, WaitingSentences } from "./mindChecks";
+import type { NoteTurnLimit } from "./noteAsk";
+
+/** A Document a check left out as "shared-text", as `ExcludedEvidence` names it. */
+export type SharedTextDocument = Pick<ExcludedEvidence, "documentId" | "documentName">;
 
 /**
  * Why a check IncarnaMind started on the User's own command-line AI (ADR-0032) didn't land: not
@@ -18,7 +23,12 @@ export type OwnAiCheckProblem =
   | "no-answer"
   | "plan-limit"
   | "billing"
+  /** The User's organization has switched off its plans in the program (#4995). */
+  | "org-plan-off"
+  /** A request of a Note's conversation, or a check asked by its link, ran out of its time. */
   | "timeout"
+  /** None of a background check's runs judged anything new for 15 minutes (#4232). */
+  | "no-new-results"
   /** It got nowhere for three minutes, sending nothing or only that it was alive, and was stopped. */
   | "stalled"
   /** Condensing its conversation so far didn't finish in ten minutes. */
@@ -65,8 +75,16 @@ export type OwnAiCheckProblem =
   | "newer-version"
   | "failed";
 
+/** What the program itself said of a problem (#4995): for the screen, never kept or logged. */
+export interface OwnAiCheckSaid {
+  /** For "plan-limit": whose limit it is and when it resets, as far as the program said. */
+  limit?: NoteTurnLimit;
+  /** Its own sentence, cleaned by the host, for a problem with no words of ours. */
+  said?: string;
+}
+
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
-export interface OwnAiCheckEnd {
+export interface OwnAiCheckEnd extends OwnAiCheckSaid {
   mindId: string;
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
@@ -114,12 +132,14 @@ export type CheckSentencesResult =
    * items may be deleted, or, `onlyLeftOut`, hold only what the check leaves out (the file the
    * Mind was made from). `unsearchable`: the scope holds Documents, but none with text yet (#3906):
    * "reading", some are still being read for the first time; "unreadable", none could be read.
+   * `sharedText`: the first Document left out as "shared-text", which the User can count (#5011).
    */
   | {
       kind: "no-documents";
       folderId: string | null;
       chosen?: { scope: SearchScope; onlyLeftOut: boolean };
       unsearchable?: "reading" | "unreadable";
+      sharedText?: SharedTextDocument;
     }
   /** The selection holds no sentence to check, or isn't in the Mind any more. */
   | { kind: "nothing" }

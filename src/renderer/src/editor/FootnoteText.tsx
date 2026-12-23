@@ -19,7 +19,7 @@ import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { type Ref, useContext, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { BLOCK_ID_ATTRIBUTE, FOOTNOTE_NODE } from "../../../core/api";
-import { withheldDocumentLabel } from "../../../core/checkRecord/wallGate";
+import { withheldDocumentLabel } from "../../../core/checkRecord/withheldLabel";
 import { translate } from "../../../shared/i18n";
 import type { Translate } from "../../../shared/locations";
 import { languageNow } from "../i18n";
@@ -27,10 +27,13 @@ import { useAppStore } from "../store";
 import { rendererWallGate } from "../walls";
 import { numberedFootnotes } from "./citationNumbers";
 import { Citation } from "./citationSchema";
+import { ClaimCheck } from "./claimChecks";
+import { contentDifference } from "./contentDifference";
 import { gateCopiedCitations } from "./copyNotes";
-import { inspectFootnoteWall, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
+import { isFootnoteWalled, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
 import { FOOTNOTE_CONTENT } from "./footnoteSchema";
 import { InFootnoteContext, MindIdContext } from "./mindContext";
+import { NoteClipboard } from "./noteClipboard";
 import { wordAtomView } from "./WordAtomView";
 import { WordAtom } from "./wordSchema";
 
@@ -126,21 +129,11 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
       const gate = rendererWallGate(library, store.documents, folderId);
       const language = languageNow();
       const t: Translate = (key, params) => translate(language, key, params);
-      const walledFolderNames = new Set(
-        (library?.groups ?? []).filter((group) => group.keepInside).map((group) => group.name),
-      );
-      const validWithheldLabels = new Set<string>(
-        libraryLoaded
-          ? [...walledFolderNames].map((folder) => withheldDocumentLabel(folder, t))
-          : [],
-      );
       return {
         schema,
         gate,
         libraryLoaded,
         documents: store.documents,
-        walledFolderNames,
-        validWithheldLabels,
         language,
         t,
         restricted: !libraryLoaded || !gate.seesAllDocuments,
@@ -171,30 +164,10 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
       const fullFootnote = footnoteNodeById(footnoteId);
       if (fullFootnote) candidates.push(fullFootnote);
       if (!this.editor.isDestroyed) candidates.push(this.editor.state.doc);
-      if (candidates.length === 0) {
-        return Fragment.from(schema.text(`[${withheldDocumentLabel("", state.t)}]`));
-      }
-      let walled = false;
-      const labels = new Set<string>();
-      for (const candidate of candidates) {
-        const wall = inspectFootnoteWall(
-          candidate,
-          state.gate,
-          state.libraryLoaded,
-          state.validWithheldLabels,
-          state.t,
-        );
-        if (wall.walled) {
-          walled = true;
-          for (const label of wall.labels) labels.add(label);
-        }
-      }
-      if (!walled) return null;
-      const labelText =
-        labels.size > 0
-          ? [...labels].join(state.t("export.parts.separator"))
-          : withheldDocumentLabel("", state.t);
-      return Fragment.from(schema.text(`[${labelText}]`));
+      const walled =
+        candidates.length === 0 ||
+        candidates.some((each) => isFootnoteWalled(each, state.gate, state.libraryLoaded));
+      return walled ? Fragment.from(schema.text(`[${withheldDocumentLabel(state.t)}]`)) : null;
     };
 
     const base = DOMSerializer.fromSchema(this.editor.schema);
@@ -210,19 +183,12 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
               gate: state.gate,
               libraryLoaded: state.libraryLoaded,
               documents: state.documents,
-              walledFolderNames: state.walledFolderNames,
               language: state.language,
               figureRuns: () => [],
             })
           : fragment);
       const out = base.serializeFragment(safe, options, target);
-      gateCopiedCitations(
-        out,
-        safe,
-        state.gate,
-        state.language,
-        state.libraryLoaded ? state.walledFolderNames : undefined,
-      );
+      gateCopiedCitations(out, safe, state.gate, state.language);
       return out;
     };
 
@@ -240,7 +206,6 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
               gate: state.gate,
               libraryLoaded: state.libraryLoaded,
               documents: state.documents,
-              walledFolderNames: state.walledFolderNames,
               language: state.language,
               figureRuns: () => [],
             });
@@ -258,7 +223,6 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
                     gate: state.gate,
                     libraryLoaded: state.libraryLoaded,
                     documents: state.documents,
-                    walledFolderNames: state.walledFolderNames,
                     language: state.language,
                     figureRuns: () => [],
                   })
@@ -282,7 +246,7 @@ const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
 
 /**
  * What a footnote's text can hold, for its own editor: the marks of a Note,
- * line breaks, Citations, and what a Word file's note keeps as is (#746), the
+ * its sentences' checks among them, line breaks, Citations, and what a Word file's note keeps as is (#746), the
  * same node and mark types as in the Mind, so its content moves between the
  * two as it is.
  */
@@ -311,35 +275,17 @@ export function footnoteTextExtensions(
     FootnoteDocument,
     Highlight,
     Citation.configure({ view: citationView }),
+    ClaimCheck,
     WordAtom.configure({ view: wordAtomView }),
     FootnoteTextKeys.configure(keys),
     FootnoteTextWallCopy.configure(wallCopy),
+    NoteClipboard,
   ];
 }
 
 /** The footnote's node in the Mind, by its ID, from the numbers worked out once per change. */
 const footnoteIn = (mind: Editor, id: string) =>
   numberedFootnotes(mind.state).find((each) => each.id === id) ?? null;
-
-/**
- * The change that turns `from` into `to`, as where it starts and ends in
- * each: unchanged text before and after stays as it is, with its marks and
- * the Citations in it.
- */
-function difference(from: Fragment, to: Fragment) {
-  const start = from.findDiffStart(to);
-  if (start === null) return null;
-  const end = from.findDiffEnd(to);
-  if (!end) return null;
-  let { a: endFrom, b: endTo } = end;
-  // Repeated text can make the two ends overlap the start: move them past it.
-  const overlap = start - Math.min(endFrom, endTo);
-  if (overlap > 0) {
-    endFrom += overlap;
-    endTo += overlap;
-  }
-  return { start, endFrom, endTo };
-}
 
 /** `node`'s content in another schema with the same node and mark types. */
 const contentIn = (schema: Schema, node: ProseMirrorNode) =>
@@ -431,7 +377,7 @@ export function FootnoteText({
         const found = footnoteIn(mind, id);
         if (!found) return;
         const next = contentIn(mind.schema, text.state.doc);
-        const change = difference(found.node.content, next);
+        const change = contentDifference(found.node.content, next);
         if (!change) return;
         const inside = found.pos + 1;
         const tr = mind.state.tr.replace(
@@ -471,7 +417,7 @@ export function FootnoteText({
       if (found.node === seen.current) return;
       seen.current = found.node;
       const next = contentIn(editor.schema, found.node);
-      const change = difference(editor.state.doc.content, next);
+      const change = contentDifference(editor.state.doc.content, next);
       if (!change) return;
       editor.view.dispatch(
         editor.state.tr

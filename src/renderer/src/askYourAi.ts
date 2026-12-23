@@ -10,6 +10,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { AgentAsk, AgentPairing, AgentRequest, SearchScope } from "../../core/api";
+import { saidNotInstalled } from "./agentNotInstalled";
 import { type AskedFor, rememberAsked } from "./askedAgent";
 import { openHomeIfHostedReaches, showNoAskableAgentNotice } from "./askScopeReach";
 import {
@@ -31,9 +32,9 @@ import {
 import { writeClipboardText } from "./clipboard";
 import { core } from "./core";
 import { documentsOnScreen } from "./documentsOnScreen";
-import { languageNow } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
 import { useNotices } from "./notices";
+import { type PartialFix, sayPartialFix } from "./partialFixNotice";
 import { useAppStore } from "./store";
 
 export { mergeConnectedAgents };
@@ -359,8 +360,8 @@ export async function askAgent(
   {
     openChat = false,
     onScreen,
-    fixTotal,
-  }: { openChat?: boolean; onScreen?: readonly string[]; fixTotal?: number } = {},
+    partial,
+  }: { openChat?: boolean; onScreen?: readonly string[]; partial?: PartialFix } = {},
 ): Promise<boolean> {
   try {
     const at = new Date().toISOString();
@@ -384,20 +385,8 @@ export async function askAgent(
           ? { kind: ask.action === "explain" ? "explain" : "change", mindId }
           : null;
     if (about) rememberAsked(agent, about, { copied: result.kind === "copy", at });
-    const partialFix =
-      ask.kind === "fix" && !openChat && fixTotal !== undefined && fixTotal > ask.sentences.length;
-    if (partialFix) {
-      const formatCount = new Intl.NumberFormat(languageNow());
-      useNotices
-        .getState()
-        .confirm(
-          result.kind === "opened" ? "agents.ask.openedPartialFix" : "agents.ask.copiedPartialFix",
-          {
-            agent: agent.name,
-            sent: formatCount.format(ask.sentences.length),
-            total: formatCount.format(fixTotal),
-          },
-        );
+    if (ask.kind === "fix" && !openChat && partial && partial.total > ask.sentences.length) {
+      sayPartialFix(result.kind, agent.name, ask.sentences.length, partial);
       return true;
     }
     useNotices
@@ -422,7 +411,7 @@ export async function askAgent(
       );
     return true;
   } catch (error) {
-    useAppStore.getState().reportError(error);
+    if (!(await saidNotInstalled(error, agent.client))) useAppStore.getState().reportError(error);
     return false;
   }
 }

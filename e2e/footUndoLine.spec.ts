@@ -188,13 +188,13 @@ for (const language of ["en", "zh-CN"] as const) {
       const foot = window.getByTestId("undo-line");
       const pill = window.getByTestId("undo-pill");
       await expect(foot).toContainText(WORDS[language].noGroup);
-      await window.clock.fastForward(6000);
+      await window.clock.fastForward(4000);
       await setSidebarShown(window, false);
       await expect(pill).toContainText(WORDS[language].noGroup);
-      await window.clock.fastForward(2000);
+      await window.clock.fastForward(1000);
       await setSidebarShown(window, true);
       await expect(foot).toContainText(WORDS[language].noGroup);
-      await window.clock.fastForward(2500);
+      await window.clock.fastForward(5500);
       await expect(foot).toBeEmpty({ timeout: 1000 });
     } finally {
       await app.close();

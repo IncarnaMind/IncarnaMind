@@ -1,11 +1,6 @@
 import { describe, expect, test } from "vitest";
-import {
-  INLINE_NODE,
-  isClaim,
-  lastSentence,
-  onlyNamesItsTable,
-  sentenceSpans,
-} from "../../src/shared/sentences";
+import { lastSentence } from "../../src/shared/lastSentence";
+import { INLINE_NODE, isClaim, onlyNamesItsTable, sentenceSpans } from "../../src/shared/sentences";
 
 const sentences = (text: string) => sentenceSpans(text).map(({ from, to }) => text.slice(from, to));
 
@@ -18,6 +13,29 @@ describe("The sentences of a paragraph", () => {
     ).toEqual([
       `Net leverage was 3.1× at the end of the quarter, ${INLINE_NODE} inside the 3.5× limit in clause 7.1.`,
       "Online sales grew 12% in the quarter.",
+    ]);
+  });
+
+  test("the number typed before a heading or a line is not a sentence of its own", () => {
+    expect(sentences("1. 摘要")).toEqual(["摘要"]);
+    expect(sentences("2.1. Trips over the year")).toEqual(["Trips over the year"]);
+    expect(sentences("II. 使用情况\nA. 全年骑行次数")).toEqual(["使用情况", "全年骑行次数"]);
+    expect(sentences("3. The workshop closed. It opened again in May.")).toEqual([
+      "The workshop closed.",
+      "It opened again in May.",
+    ]);
+  });
+
+  test("a number that says something stays a sentence", () => {
+    expect(sentences("42.")).toEqual(["42."]);
+    expect(sentences("How many stations are there? 24. The council built them.")).toEqual([
+      "How many stations are there?",
+      "24.",
+      "The council built them.",
+    ]);
+    expect(sentences("2025. Riders made more trips.")).toEqual([
+      "2025.",
+      "Riders made more trips.",
     ]);
   });
 
@@ -112,6 +130,101 @@ describe("The sentences of a paragraph", () => {
     expect(sentences("Smith Dep. 45:3–12. The first sentence cites only.")).toEqual([
       "Smith Dep. 45:3–12.",
       "The first sentence cites only.",
+    ]);
+  });
+
+  // protects=a source named in brackets after the stop, as a chat page's source label pastes, is checked with the sentence it stands after, never on its own and never left out (#5028); fails_when=Check asks whether "(City News)" is supported, or a sentence in brackets with a stop of its own joins the one before
+  test.each<[string, string[]]>([
+    ["The ferry ran on 341 days. (City News)", ["The ferry ran on 341 days. (City News)"]],
+    ["It ran on 341 days. (U.S. News, 2025).", ["It ran on 341 days. (U.S. News, 2025)."]],
+    ["全年运营341天。（海港日报）", ["全年运营341天。（海港日报）"]],
+    ["全年运营341天。（海港日报）。", ["全年运营341天。（海港日报）。"]],
+    ["Fares rose. (No boat ran in May.)", ["Fares rose.", "(No boat ran in May.)"]],
+    ["票价上涨。\n（海港日报）", ["票价上涨。", "（海港日报）"]],
+    ["票价上涨。(五月停航。)", ["票价上涨。", "(五月停航。)"]],
+    ["(City News)", ["(City News)"]],
+    ["（海港日报）", ["（海港日报）"]],
+  ])("a source's name in brackets goes with its sentence: %j", (text, found) => {
+    expect(sentences(text)).toEqual(found);
+  });
+
+  test.each([
+    // A name's initials, and an abbreviation written with spaces.
+    "A. Smith and B. Jones own 40% each.",
+    "J. K. Rowling wrote it.",
+    "James D. Taiclet signed the 2023 report.",
+    "The report was signed by Kenneth R. Possenriede and James D. Taiclet.",
+    "The court followed 573 U. S., at 324, in May.",
+    "The J. M. Smucker Company paid 3% more.",
+    "张伟引用了 J. K. Rowling 的说法。",
+    "业主 A. Smith 与 B. Jones 各持有 40%。",
+    "报告由James D. Taiclet签署。",
+    // An abbreviation with stops inside.
+    "The U.S. Government paid 3% more.",
+    "Sales to J.P. Morgan grew by 4%.",
+    "Several laws (e.g. Regulation 5) apply.",
+    "公司向 U.S. Steel 出售了 12% 的股份。",
+    // An abbreviation before a number or a bracket.
+    "NIST SP 800-53 Rev. 4 lists the controls.",
+    "Zhang et al. (2010) found a 12% drop.",
+    "Zhang 等人 (Li et al. 2016) 发现下降了 12%。",
+    "The duty is in Sec. 3502 and Art. 5 of the Act.",
+    "The cost is approx. 40 million.",
+    "The filing is due on Sept. 30 each year.",
+    // One party against another.
+    "The court followed Smith v. Jones in May.",
+  ])("a stop inside a name or an abbreviation ends no sentence: %j", (text) => {
+    expect(sentences(text)).toEqual([text]);
+  });
+
+  test.each([
+    ["The payments are set out in Schedule A.", "Rent is due in May."],
+    ["The rates are in Appendix A.", "Costs rose by 3%."],
+    ["Riders took vitamin D.", "Trips rose by 3%."],
+    ["The slowest was growth D.", "Trips rose by 3%."],
+    ["It was signed by James D.", "The company then paid 3%."],
+    ["The report is in Section V.", "In addition, costs rose."],
+    ["The office moved to the U.S.", "It opened again in May."],
+    ["It opened at 9 a.m.", "Riders came at noon."],
+    ["The deal closed in Sept.", "Riders came back in May."],
+    ["董事会选择了方案 A.", "Costs rose by 3%."],
+    ["Он приехал с Алексеем Ю.", "Впрочем, поезд опоздал."],
+    // Joined before #5013.
+    ["The buyer was Acme Inc.", "The price was $3 million."],
+    ["It covers rent, power, etc.", "However, food is extra."],
+    ["The pause lasted 300 ms.", "It ended at once."],
+    ["Did sales rise? No.", "They fell by 3%."],
+    ["买方是 Acme Ltd.", "However, the seller was not."],
+  ])("two sentences stay two: %j", (first, second) => {
+    const all = sentences(`${first} ${second}`);
+    expect(all.at(-1)).toBe(second);
+    expect(all.slice(0, -1).join(" ")).toBe(first);
+  });
+
+  test("a company's name goes on after its abbreviation", () => {
+    const text = "Acme Inc. Holdings and Baker Co. Ltd. paid $3 million.";
+    expect(sentences(text)).toEqual([text]);
+  });
+
+  test("an opening mark belongs to the sentence it opens", () => {
+    expect(sentences("研发投入增长2.3%。“十五五”时期继续提高。")).toEqual([
+      "研发投入增长2.3%。",
+      "“十五五”时期继续提高。",
+    ]);
+    expect(sentences("成本下降了 3%。（其中不含税费。）")).toEqual([
+      "成本下降了 3%。",
+      "（其中不含税费。）",
+    ]);
+  });
+
+  test("a source's number after a full stop belongs to the sentence it supports", () => {
+    expect(sentences("冻结编码器可以提高稳定性。[77] 最大的模型更贵。")).toEqual([
+      "冻结编码器可以提高稳定性。[77]",
+      "最大的模型更贵。",
+    ]);
+    expect(sentences("Costs fell by 3%.[12][13] Riders came back.")).toEqual([
+      "Costs fell by 3%.[12][13]",
+      "Riders came back.",
     ]);
   });
 

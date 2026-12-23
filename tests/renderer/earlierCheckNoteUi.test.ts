@@ -152,7 +152,7 @@ describe("earlier check Notes and non-mark file check UI (#4170)", () => {
   // protects=exporting an earlier Word check Note from the result card menu always passes checkComments: true, leaves the User's default export format untouched, and hides Change (#4170); fails_when=checkComments is omitted, default format is overwritten to docx, or Change stays enabled
   test("checked Word export of an earlier Note passes checkComments: true and keeps saved default format", async () => {
     const { canChangeExport, exportMind } = await import("../../src/renderer/src/exports");
-    await exportMind("earlier-note-uuid", "docx", undefined, true);
+    await exportMind("earlier-note-uuid", "docx", undefined, "checked");
 
     expect(mocks.saveMindExport).toHaveBeenCalledWith("earlier-note-uuid", {
       format: "docx",
@@ -177,8 +177,8 @@ describe("earlier check Notes and non-mark file check UI (#4170)", () => {
     expect(useItemChecks.getState().outcomes["earlier-note-uuid"]).toBeUndefined();
   });
 
-  // protects=FileCheckButton gives .md, .txt, .html, .rtf and .csv the card's result list while pdf, docx and web keep inline marks (#4170); fails_when=text/CSV files get listKind null
-  test("FileCheckButton gives .md, .txt, .html, .rtf and .csv the card's result list", async () => {
+  // protects=the card of every kind of file lists the places that need a look, a PDF's and a web page's too, whose text also has marks (#4170, #5040); fails_when=a kind gets no list or another kind's
+  test("the check card of every kind of file has a list of its places", async () => {
     const { FileCheckButton } = await import("../../src/renderer/src/viewer/FileCheckButton");
     const docOf = (kind: Document["kind"]) =>
       ({
@@ -198,9 +198,9 @@ describe("earlier check Notes and non-mark file check UI (#4170)", () => {
     }
 
     for (const [kind, expected] of [
-      ["pdf", null],
-      ["docx", null],
-      ["web", null],
+      ["pdf", "pdf"],
+      ["docx", "word"],
+      ["web", "web"],
       ["pptx", "deck"],
       ["xlsx", "workbook"],
     ] as const) {

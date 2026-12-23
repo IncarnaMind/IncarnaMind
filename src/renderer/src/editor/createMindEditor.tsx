@@ -21,10 +21,10 @@ import { figureRunsFor } from "../../../shared/figureRuns";
 import { askedInThisWindow } from "../askedChanges";
 import { shortcutLabel } from "../commands/keymap";
 import { citationNumbersShown } from "../commands/page";
-import { commentIdsOf } from "../comments";
 import { meetingTemplateSlashItems } from "../components/meetings/MeetingTemplatePicker";
 import { useConversations } from "../conversations";
 import { core } from "../core";
+import { drawnCommentIds } from "../earlierComments";
 import { translateNow } from "../i18n";
 import { fillNextIn, fillStateIn } from "../meetingFillSteps";
 import { useMeetings } from "../meetings";
@@ -64,6 +64,7 @@ import { InlineImageView } from "./InlineImageView";
 import { ListKeys } from "./listKeys";
 import { MathEditing } from "./MathEditor";
 import { MissingNumberView, missingNumberWordsNow } from "./MissingNumberView";
+import { MarkdownPaste } from "./markdownPaste";
 import { MeetingFillPlace } from "./meetingFillPlace";
 import { MeetingNotes } from "./meetingNotes";
 import type { MindEditorHost } from "./mindEditorHost";
@@ -75,6 +76,7 @@ import { NoteUndoKeys } from "./noteUndoKeys";
 import { pageBreakView } from "./PageBreakView";
 import { PictureView } from "./PictureView";
 import { PageCaret } from "./pageCaret";
+import { PagePaste } from "./pagePaste";
 import { Pictures } from "./pictures";
 import { ProposalReview } from "./proposalReview";
 import { ProposalRewrites } from "./proposalRewrites";
@@ -292,7 +294,7 @@ export function createMindEditor({
       Pictures,
       CitationClusters,
       ClaimChecks.configure({ context: () => host.initialClaimContext }),
-      commentDecorations(() => commentIdsOf(doc)),
+      commentDecorations(() => drawnCommentIds(doc)),
       UncheckedFigures,
       SlideBreaks.configure({
         slides: () => (doc ? deckSlides(doc) : null),
@@ -346,6 +348,8 @@ export function createMindEditor({
       Focus.configure({ className: "has-focus", mode: "shallowest" }),
       TitleLine,
       WordPaste,
+      PagePaste,
+      MarkdownPaste,
       SmartTypography,
       SlashMenu.configure({
         items: (place) => {

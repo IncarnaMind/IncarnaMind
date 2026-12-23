@@ -1,11 +1,15 @@
 import type { Editor } from "@tiptap/core";
 import type { CitationAttributes } from "../../../core/api";
 import { type LiveDocument, pageConfirmed } from "../../../shared/citations";
+import { isFileCheckTarget } from "../../../shared/fileCheckTarget";
 import { citationLocation } from "../../../shared/locations";
 import { unsureQuotesOf, withPageChecked } from "../../../shared/scanConfirmed";
+import { core } from "../core";
 import { useT } from "../i18n";
+import { useAppStore } from "../store";
+import { UndoRefused, useUndo } from "../undo";
 import { ClaimScanEvidence } from "./ClaimScanEvidence";
-import type { ShownClaim } from "./claimChecks";
+import { claimByKey, type ShownClaim } from "./claimChecks";
 import { writeSentenceCheck } from "./figurePlaces";
 import { confirmPage } from "./pageCheck";
 import { QuoteSource } from "./QuoteSource";
@@ -46,6 +50,41 @@ export function confirmScanQuote(
     );
     editor.view.dispatch(tr);
   });
+}
+
+/** Keeps the User's word that `quote` matches its page with a file's check, whose card edits no text (#5038). */
+async function confirmFileQuote(
+  targetId: string,
+  checkId: string,
+  quote: CitationAttributes,
+): Promise<void> {
+  const write = async (matches: boolean) => {
+    if (await core.confirmCheckQuote({ targetId, checkId, quote, matches })) return;
+    throw new UndoRefused((t) => t("edit.undo.changedSince"), null);
+  };
+  if (!(await core.confirmCheckQuote({ targetId, checkId, quote, matches: true }))) return;
+  useUndo.getState().push({
+    said: (t) => t("citation.pageChecked.undo"),
+    undo: () => write(false),
+    redo: () => write(true),
+  });
+}
+
+/** What the card's "Matches the page" does: on a Note's mark, or a file's check; null on a reply's. */
+export function matchesPage(
+  editor: Editor,
+  mindId: string,
+  markKey: string,
+  readOnly: boolean,
+): ((quote: CitationAttributes) => void) | null {
+  if (!readOnly)
+    return (quote) => confirmScanQuote(editor, claimByKey(editor.state, markKey), quote);
+  if (!isFileCheckTarget(mindId)) return null;
+  return (quote) => {
+    const now = claimByKey(editor.state, markKey);
+    if (!now) return;
+    void confirmFileQuote(mindId, now.check.id, quote).catch(useAppStore.getState().reportError);
+  };
 }
 
 const PageChecked = () => {

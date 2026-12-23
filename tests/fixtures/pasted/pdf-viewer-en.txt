@@ -1,0 +1,10 @@
+1. Summary
+The harbour ferry carried 218,600 passengers in 2025, up 12% from the year
+before. The last boat leaves at 23:40, and a single ticket costs EUR 4.20 since
+March.
+Table 1. Passengers by year
+Year Passengers Days run
+2024 195,200 338
+2025 218,600 341
+The service ran on 341 days. Storms kept it in port on the other days, most of
+them in January.

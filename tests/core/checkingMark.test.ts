@@ -9,6 +9,7 @@ test("a checking mark has the shared fields and keeps the caller's extra fields"
     providerId: null,
     modelId: "model",
     text: "Sentence.",
+    raised: undefined,
     scope: { folderId: null, widened: false },
     checkedAt: "2026-01-01T00:00:00.000Z",
     agent: "Program",

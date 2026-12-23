@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -16,10 +16,9 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
-
 let dataDir: string;
 let sources: string;
 let home: string;
@@ -30,11 +29,10 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeStreamingReply.mjs")}" "$@"\n`,
+  await installProgram(
+    programAt(bin, "claude"),
+    join(__dirname, "fixtures", "fakeClaudeStreamingReply.mjs"),
   );
-  await chmod(join(bin, "claude"), 0o755);
 });
 
 test.afterEach(async () => {
@@ -135,7 +133,7 @@ test("streams chat replies in English and Chinese with raw handles stripped and 
   test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_STREAM_REPLY_FILE: scenarioPath() },
   });
   await acceptPlainTextKeys(window);
@@ -400,7 +398,7 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
   test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_STREAM_REPLY_FILE: scenarioPath() },
   });
   await acceptPlainTextKeys(window);

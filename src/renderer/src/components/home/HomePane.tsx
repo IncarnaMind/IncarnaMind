@@ -3,6 +3,7 @@ import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useExports } from "../../exports";
 import { useHomeView, useMindNoteStates, useOwnMinds } from "../../home";
 import { useMinuteClock } from "../../minuteClock";
+import { usePasteStartsNote } from "../../pasteStartsNote";
 import { rowsIn, useSelectionOrder } from "../../selection";
 import { allExamples, isOwnDocument, useAppStore } from "../../store";
 import { useHomeNextStep } from "../../useHomeNextStep";
@@ -38,6 +39,7 @@ export function HomePane() {
   const starting = !exported && minds.length === 0 && !next;
   const empty = starting && !hasDocuments;
   const scroller = useRef<HTMLDivElement>(null);
+  usePasteStartsNote(scroller);
   const focusedOnOpen = useRef(false);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = useHomeView.getState().scrollTop;
@@ -71,7 +73,7 @@ export function HomePane() {
         <div
           className={`mx-auto w-full max-w-[760px] px-6 pb-24 @max-[760px]/home:px-4 ${empty ? "pt-[clamp(2rem,30vh-8rem,16rem)]" : "pt-10 @max-[760px]/home:pt-8"}`}
         >
-          <HomeHeader now={now} />
+          <HomeHeader now={now} welcome={minds.length === 0 && !hasDocuments} />
           <HomeAsk starting={starting} empty={empty} />
           {next && (
             <div className="mb-6">

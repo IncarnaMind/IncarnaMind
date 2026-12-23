@@ -8,6 +8,8 @@ import type { AddressInfo } from "node:net";
 
 export interface StandInBehavior {
   binary: string | null;
+  /** The copy found is one Anthropic's installer put there. */
+  updatable: boolean;
   install: "succeed" | "fail-network" | "hold";
   signIn: "hold" | "signed-in" | "no-plan";
   auth: "signed-out" | "signed-in" | "no-plan" | "missing";
@@ -28,6 +30,7 @@ export async function startInstallerStandIn(
 ): Promise<InstallerStandIn> {
   const behavior: StandInBehavior = {
     binary: null,
+    updatable: false,
     install: "succeed",
     signIn: "hold",
     auth: "signed-out",
@@ -43,7 +46,7 @@ export async function startInstallerStandIn(
     const url = req.url ?? "/";
     res.setHeader("Content-Type", "application/json");
     if (url === "/find") {
-      res.end(JSON.stringify({ binary: behavior.binary }));
+      res.end(JSON.stringify({ binary: behavior.binary, updatable: behavior.updatable }));
       return;
     }
     if (url === "/install") {

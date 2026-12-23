@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -27,10 +27,9 @@ import {
 } from "./app";
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
 import { chooseMeetings } from "./firstRunSetup";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
-
 /*
  * First run's Your AI step (#3791): the AI apps found on this computer are one list, one tick each,
  * the first of them ticked; one sentence says what connecting lets them read; Connect moves on by
@@ -65,21 +64,9 @@ test.beforeEach(async () => {
   home = await realpath(await createDataFolder());
   apps = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
-  await writeFile(
-    join(bin, "opencode"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeOpenCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "opencode"), 0o755);
-  await writeFile(
-    join(bin, "codex"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCodex.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "codex"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
+  await installProgram(programAt(bin, "opencode"), join(__dirname, "fixtures", "fakeOpenCode.mjs"));
+  await installProgram(programAt(bin, "codex"), join(__dirname, "fixtures", "fakeCodex.mjs"));
 });
 test.afterEach(async () => {
   await app?.close();
@@ -167,9 +154,9 @@ async function launch(
     firstRunSetup: true,
     home,
     agentApps: [apps],
-    ownAi: join(bin, "claude"),
-    ...(options.ownOpenCode && { ownOpenCode: join(bin, "opencode") }),
-    ...(options.ownCodex && { ownCodex: join(bin, "codex") }),
+    ownAi: programAt(bin, "claude"),
+    ...(options.ownOpenCode && { ownOpenCode: programAt(bin, "opencode") }),
+    ...(options.ownCodex && { ownCodex: programAt(bin, "codex") }),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     ...(options.installer && { claudeInstaller: options.installer.origin }),
   });
@@ -396,7 +383,7 @@ for (const language of LANGUAGES) {
     await expect(ai.getByTestId("setup-apps")).toBeVisible();
   });
 
-  // protects=with no AI app found, the step offers Claude Code's install as its one row and Another app…, downloads nothing unasked, and Set up later still ends in the example, where the input's place says to connect an AI, as Home does; fails_when=an app not on this computer shows as found, the install starts unasked, Set up later lands on Home, or the example offers a model in IncarnaMind
+  // protects=with no AI app found, the step offers Claude Code's install, ChatGPT's app (#5055) and Another app…, downloads nothing unasked, and Set up later still ends in the example, where the input's place says to connect an AI, as Home does; fails_when=an app not on this computer shows as found, the install starts unasked, Set up later lands on Home, or the example offers a model in IncarnaMind
   test(`none found, then Set up later: the example says to connect an AI (${language})`, async () => {
     test.setTimeout(180_000);
     installer = await startInstallerStandIn({ install: "hold" });
@@ -529,7 +516,7 @@ for (const language of LANGUAGES) {
     await ai.getByTestId("setup-connect").click();
     const claudeCode = ai.locator('[data-testid="setup-done-row"][data-client="claude-code"]');
     await expect(claudeCode).toHaveAttribute("data-state", "no-plan", { timeout: 30_000 });
-    await expect(claudeCode).toContainText(say(language, "agents.install.noPlan.title"));
+    await expect(claudeCode).toContainText(say(language, "agents.install.failed.noPlan"));
     await expect(claudeCode.getByTestId("setup-install-other-account")).toBeVisible();
     await expect(ai).toHaveAttribute("data-step", "ai");
     expect((await bridge(window).agents()).pairings.map((each) => each.client)).toEqual([

@@ -9,9 +9,10 @@ import type {
   ClaudeCodeAuthCheck,
   ClaudeCodeInstaller,
   ClaudeCodeSignInResult,
-} from "../core/adapters";
+} from "../core/agents/claudeCodeInstaller";
 import { stopProcessTree } from "../core/execution";
 import { createCommandFinder, envValue, localClaudeBinaryPath } from "./claudeBinary";
+import { claudeVersionsDir, installedByAnthropic } from "./claudeCodeOwnCopy";
 
 /** Official unmodified Anthropic Claude Code installer URLs over HTTPS (#3638). */
 const MAC_LINUX_INSTALLER_URL = "https://claude.ai/install.sh";
@@ -194,6 +195,7 @@ export function createClaudeCodeInstaller(
   const home = options.home;
   const localBinaryPath = localClaudeBinaryPath(home, platform);
 
+  const localShareClaudeDir = claudeVersionsDir(home);
   const findBinary = createCommandFinder("claude", { environment, home, platform });
 
   const resolvedChildEnv = async (): Promise<NodeJS.ProcessEnv> =>
@@ -204,9 +206,14 @@ export function createClaudeCodeInstaller(
     isRoot: checkIsRoot,
     findBinary,
 
-    async install({ signal, onStage }): Promise<ClaudeCodeAdapterInstallResult> {
+    updatable: async () =>
+      installedByAnthropic(await findBinary(), { launcher: localBinaryPath, home }),
+
+    async install({ signal, update = false, onStage }): Promise<ClaudeCodeAdapterInstallResult> {
       const existing = await findBinary();
-      if (existing !== null) return { kind: "already-installed", binaryPath: existing };
+      if (existing !== null && !update) {
+        return { kind: "already-installed", binaryPath: existing };
+      }
       if (checkIsRoot()) return { kind: "failed", reason: "root" };
       if (signal.aborted) return { kind: "cancelled" };
 
@@ -228,7 +235,6 @@ export function createClaudeCodeInstaller(
 
       const claudeDir = join(home, ".claude");
       const downloadsDir = join(claudeDir, "downloads");
-      const localShareClaudeDir = join(home, ".local", "share", "claude");
       const hadClaudeDir = existsSync(claudeDir);
       const hadDownloadsDir = existsSync(downloadsDir);
       const hadLocalShareClaudeDir = existsSync(localShareClaudeDir);
@@ -255,24 +261,17 @@ export function createClaudeCodeInstaller(
       try {
         await writeFile(scriptFile, scriptText, { mode: 0o600, encoding: "utf8" });
         const env = await resolvedChildEnv();
+        const powershell = join(
+          envValue(env, "SystemRoot") || "C:\\Windows",
+          "System32",
+          "WindowsPowerShell",
+          "v1.0",
+          "powershell.exe",
+        );
         const command =
           platform === "win32"
-            ? existsSync(
-                join(
-                  envValue(env, "SystemRoot") || "C:\\Windows",
-                  "System32",
-                  "WindowsPowerShell",
-                  "v1.0",
-                  "powershell.exe",
-                ),
-              )
-              ? join(
-                  envValue(env, "SystemRoot") || "C:\\Windows",
-                  "System32",
-                  "WindowsPowerShell",
-                  "v1.0",
-                  "powershell.exe",
-                )
+            ? existsSync(powershell)
+              ? powershell
               : "powershell.exe"
             : existsSync("/bin/bash")
               ? "/bin/bash"

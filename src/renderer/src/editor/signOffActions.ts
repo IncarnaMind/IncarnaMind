@@ -15,6 +15,7 @@ import {
 } from "../../../core/api";
 import { partCitations } from "../../../shared/claimParts";
 import { fingerprintOfMind } from "../../../shared/mindState";
+import { versionsNow } from "../../../shared/readAlike";
 import {
   addSignOff,
   checkedByMe,
@@ -38,7 +39,7 @@ import { translateNow } from "../i18n";
 import type { WordsInLine } from "../lineNames";
 import { useAppStore } from "../store";
 import { type Undoable, useUndo } from "../undo";
-import { sentenceAround } from "./citationSentence";
+import { citationBasesAt } from "./citationSentence";
 import { claimSpansIn } from "./claimChecks";
 import { asOneStep, offerEditorUndo, undoStackOf } from "./editorUndo";
 import { FigureRowsContext, MindIdContext, SignOffsContext } from "./mindContext";
@@ -123,7 +124,7 @@ export function useComparisonCellSignOff(
 /** Each live Document's version now, by id: a source quoted at an older one has changed. */
 export function useDocumentVersions(): ReadonlyMap<string, string> {
   const documents = useAppStore((state) => state.documents);
-  return useMemo(() => new Map(documents.map((each) => [each.id, each.contentHash])), [documents]);
+  return useMemo(() => versionsNow(documents), [documents]);
 }
 
 export function partCitationOwner(state: EditorState, id: string) {
@@ -134,9 +135,6 @@ export function partCitationOwner(state: EditorState, id: string) {
           return { citation, sentence: claim.sentence.text };
   return null;
 }
-
-const citationBasisAt = (doc: ProseMirrorNode, pos: number, attributes: CitationAttributes) =>
-  citationSignOffBasis(sentenceAround(doc, pos)?.text ?? "", attributes);
 
 /** The mark on the Citation at `pos` as it shows now, or null when no one marked it. */
 export function citationSignOff(
@@ -157,7 +155,7 @@ export function citationSignOff(
   const record = signOffOn(records, { kind: "citation", id: attributes.id }, personId);
   return record
     ? signOffNow(
-        signOffShown(record, citationBasisAt(state.doc, pos, attributes), [attributes], versions),
+        signOffShown(record, citationBasesAt(state.doc, pos, attributes), [attributes], versions),
         personId,
       )
     : null;
@@ -253,7 +251,7 @@ export function useSignOffCounts(editor: Editor): { checked: number; changed: nu
 
 /** The live Documents' versions now, by id. */
 export const liveVersions = (): ReadonlyMap<string, string> =>
-  new Map(useAppStore.getState().documents.map((each) => [each.id, each.contentHash]));
+  versionsNow(useAppStore.getState().documents);
 
 /** A mark made now: on what it rests on now, and its sources' versions now. */
 export const markBy = (
@@ -357,7 +355,7 @@ export function toggleCitationSignOff(editor: Editor, pos: number | string, sign
   const basis = owner
     ? citationSignOffBasis(owner.sentence, attributes)
     : typeof pos === "number"
-      ? citationBasisAt(editor.state.doc, pos, attributes)
+      ? citationBasesAt(editor.state.doc, pos, attributes)[0]
       : "";
   inEditor(
     editor,

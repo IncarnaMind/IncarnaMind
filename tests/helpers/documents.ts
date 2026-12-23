@@ -39,6 +39,12 @@ export async function writeSourceFile(
   return path;
 }
 
+/** As a file saved an hour ago: one just saved is read again before it is checked. */
+export async function savedLongAgo(path: string): Promise<void> {
+  const then = new Date(Date.now() - 3_600_000);
+  await utimes(path, then, then);
+}
+
 /**
  * A fresh, empty folder for the User's files, deleted when the current test
  * finishes. Its path has symbolic links resolved (macOS's temporary folder is

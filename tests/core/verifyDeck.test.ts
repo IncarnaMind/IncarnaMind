@@ -344,7 +344,10 @@ describe("Check a deck", () => {
     expect(result).toMatchObject({ kind: "checked", claims: 1, checked: 1 });
     const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(blocks.map((block) => block.type)).toEqual(["heading"]);
-    expect(verificationOf(client.doc)?.pictures).toBe(1);
+    expect(verificationOf(client.doc)?.unread).toEqual({
+      pages: [],
+      pictures: [{ page: 1, words: "" }],
+    });
 
     const versions = new Map(
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),

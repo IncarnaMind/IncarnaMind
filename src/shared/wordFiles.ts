@@ -97,6 +97,7 @@ export function readWordAtom(attributes: Record<string, unknown>): WordAtomAttri
       ...(typeof info.date === "string" && { date: info.date }),
       ...(typeof info.field === "string" && { field: info.field }),
       ...(info.display === true && { display: true }),
+      ...(info.prompt === true && { prompt: true }),
       ...(typeof info.name === "string" && { name: info.name }),
       ...(looks.length > 0 && { looks }),
     },
@@ -110,6 +111,34 @@ export function wordAtomText(atom: Pick<WordAtomAttributes, "kind" | "label" | "
   // A comment and a footnote are notes beside the text, not part of it.
   if (atom.kind === "comment" || atom.kind === "footnote" || atom.kind === "endnote") return "";
   return atom.text || atom.label;
+}
+
+/** What Word shows in a control nobody filled in, for Notes imported before `prompt` was recorded. */
+const WORD_PLACEHOLDER =
+  /^\s*(?:(?:click|tap|choose|enter|select)\b.*(?:\bhere\b|\bto enter\b|\ban item\b|\ba date\b)|(?:单击|点击|點擊|按一下).*(?:此处|此處|这里|這裡|输入|輸入)|选择一项|選擇一個項目)/iu;
+
+/** Whether an atom shows its prompt, a field still to fill in, and no words of the writer's (#4978). */
+export const showsPrompt = ({ kind, label, text, info }: WordAtomAttributes): boolean =>
+  info?.prompt === true || (kind === "control" && WORD_PLACEHOLDER.test(text || label));
+
+/** Where Word marks the start or end of text a tracked change moves. */
+const MOVE_MARKER = /w:(?:m|customXmlM)ove(?:From|To)Range(?:Start|End)#/;
+
+/**
+ * What an atom inside a sentence adds to it, its tracked changes accepted: a control's, a field's or
+ * an insertion's words, nothing for a deletion; null for an atom that holds no words of the
+ * sentence, as a check box's sign isn't one.
+ */
+export function wordAtomInSentence(attributes: Record<string, unknown>): string | null {
+  const atom = readWordAtom(attributes);
+  if (atom.kind === "deletion" || MOVE_MARKER.test(atom.source ?? "")) return "";
+  if (atom.kind !== "control" && atom.kind !== "insertion" && atom.kind !== "field") return null;
+  const words = wordAtomText(atom);
+  if (atom.info?.field === "TOC" || showsPrompt(atom)) return null;
+  // Word keeps an insertion someone else then deleted as an insertion with no words left.
+  if (atom.kind === "insertion") return words;
+  if (words.trim() === "") return null;
+  return atom.kind === "control" && !/[\p{L}\p{N}]/u.test(words) ? null : words;
 }
 
 const wordMap = (doc: Y.Doc) => doc.getMap<unknown>(MIND_WORD_FIELD);
@@ -203,6 +232,7 @@ export function startWordImport(
   map.set("origin", origin);
   map.set("report", report);
   map.set("import", { done: 0, total } satisfies WordImportProgress);
+  map.set("controls", "open");
 }
 
 /** Names the Document the original became after the import, when adding it then failed (#720). */
@@ -222,6 +252,10 @@ export function wordImportDone(doc: Y.Doc): number {
   const progress = wordMap(doc).get("import");
   return isRecord(progress) && typeof progress.done === "number" ? progress.done : 0;
 }
+
+/** Whether an import began before content controls opened, counting each control as one Block (#4978). */
+export const begunWithControlsClosed = (doc: Y.Doc): boolean =>
+  wordMap(doc).get("controls") !== "open";
 
 export function wordSourceOf(doc: Y.Doc, nodeId: string): WordSource | null {
   const source = sourcesMap(doc).get(nodeId);

@@ -44,6 +44,7 @@ export function run(
     strike?: boolean;
     highlight?: boolean;
     font?: string;
+    vertical?: "superscript" | "subscript";
   } = {},
 ): string {
   const rPr = [
@@ -53,6 +54,7 @@ export function run(
     format.strike ? "<w:strike/>" : "",
     format.highlight ? '<w:highlight w:val="yellow"/>' : "",
     format.u ? '<w:u w:val="single"/>' : "",
+    format.vertical ? `<w:vertAlign w:val="${format.vertical}"/>` : "",
   ].join("");
   return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}<w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
 }
@@ -78,7 +80,7 @@ export function paragraph(
 export function table(rows: readonly (readonly string[])[], grid?: number): string {
   const columns = grid ?? Math.max(...rows.map((row) => row.length));
   const cell = (inner: string) =>
-    inner.startsWith("<w:tcPr") || inner.startsWith("<w:p")
+    /^<w:(?:tcPr|tbl|p)/u.test(inner)
       ? `<w:tc>${inner}${inner.includes("<w:p") ? "" : "<w:p/>"}</w:tc>`
       : `<w:tc>${paragraph(inner)}</w:tc>`;
   return `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/></w:tblPr><w:tblGrid>${'<w:gridCol w:w="2000"/>'.repeat(columns)}</w:tblGrid>${rows
@@ -121,6 +123,8 @@ export interface WordFileInput {
   media?: Record<string, { name: string; data: Buffer }>;
   /** More of the document's relationships, as <Relationship> elements. */
   rels?: string;
+  /** More of the package's own relationships, such as its properties'. */
+  packageRels?: string;
   /** The main part's content type, if not a .docx's. */
   contentType?: string;
   /** false: no content type of their own for the other parts, as files made before Word was shown them had. */
@@ -214,7 +218,7 @@ export function wordFile(input: WordFileInput): Buffer {
     },
     {
       name: "_rels/.rels",
-      data: `${DECLARATION}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`,
+      data: `${DECLARATION}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/>${input.packageRels ?? ""}</Relationships>`,
     },
     {
       name: "word/document.xml",
@@ -235,10 +239,14 @@ export const PNG = Buffer.from(
   "base64",
 );
 
-/** An inline picture, in a run, of the media with relationship id `id`. */
-export function picture(id: string, alt: string, { floating = false } = {}): string {
+/** An inline picture, in a run, of the media with relationship id `id`; `size`, its sides in points. */
+export function picture(
+  id: string,
+  alt: string,
+  { floating = false, size = [75, 37.5] }: { floating?: boolean; size?: [number, number] } = {},
+): string {
   const frame = floating ? "wp:anchor" : "wp:inline";
-  return `<w:r><w:drawing><${frame}><wp:extent cx="952500" cy="476250"/><wp:docPr id="1" name="Picture 1" descr="${escapeXml(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="${id}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></${frame}></w:drawing></w:r>`;
+  return `<w:r><w:drawing><${frame}><wp:extent cx="${size[0] * 12_700}" cy="${size[1] * 12_700}"/><wp:docPr id="1" name="Picture 1" descr="${escapeXml(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="${id}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></${frame}></w:drawing></w:r>`;
 }
 
 /** A text box, in a run, written as Word writes one: DrawingML first, a VML fallback after. */

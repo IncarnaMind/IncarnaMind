@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
@@ -41,6 +41,7 @@ import {
   useCloudChatModel,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -432,17 +433,16 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
   const sources = await mkdtemp(join(tmpdir(), "incarnamind-4255-asks-"));
   const bin = await realpath(await createDataFolder());
   try {
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+    await installProgram(
+      programAt(bin, "claude"),
+      join(__dirname, "fixtures", "fakeClaudeCode.mjs"),
     );
-    await chmod(join(bin, "claude"), 0o755);
     const firstDoc = join(sources, "Harbour.txt");
     const secondDoc = join(sources, "Estuary.txt");
     await writeFile(firstDoc, "The 07:40 ferry runs daily from the north pier.\n");
     await writeFile(secondDoc, "Tidal gates close at 19:00 during spring tides.\n");
 
-    const launched = await launchApp(dataDir, { fakeChat: true, ownAi: join(bin, "claude") });
+    const launched = await launchApp(dataDir, { fakeChat: true, ownAi: programAt(bin, "claude") });
     app = launched.app;
     const window = launched.window;
     await setWindowSize(launched.app, window, 1280, 820);

@@ -12,6 +12,7 @@ import {
   judgedOtherwise,
   type NoteFooting,
 } from "../../../shared/claimChecks";
+import { askedWith } from "../../../shared/raisedWords";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
 import { workbookCellLines } from "../../../shared/workbookCell";
 import {
@@ -38,7 +39,10 @@ import {
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { skippedIn } from "../../referenceChecks/list";
+import { askedIn } from "./checkingMark";
+import { WORDS } from "./earlierCuts";
 import { framesAbove } from "./figureOccurrences";
+import { rowGivenWith } from "./fileTableFrame";
 import {
   createFramingPartsReader,
   framingNowFor,
@@ -430,9 +434,6 @@ export function framingReader(title: string): (element: Y.XmlElement) => string 
   return (element) => parts(element).legacy;
 }
 
-/** A letter or digit: a line with none states nothing to sort. */
-const WORDS = /[\p{L}\p{N}]/u;
-
 /**
  * The lines a file's check sorts into claims, in the Note's order, each with the claim it is judged
  * as: a table row whole with its headings (or per cell for a #3920 workbook), else the sentence.
@@ -486,7 +487,7 @@ export function judgedWithOf(
  * figure whose result kept the framing rows that apply to it, by those rows (#3986); else by the
  * file.
  */
-function fileNow(
+export function fileNow(
   sentence: SelectedSentence,
   recorded: JudgedWith,
   verification: Verification | null,
@@ -511,7 +512,12 @@ function fileNow(
     };
   }
   return recorded.file !== undefined
-    ? { file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache) }
+    ? {
+        file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+        ...(recorded.table !== undefined && {
+          table: rowGivenWith(sentence.element, tableCache).table ?? "none",
+        }),
+      }
     : {};
 }
 
@@ -611,6 +617,7 @@ export interface Reader {
 /** A stored result's place, as `checkedSentences` gives one. */
 interface MarkedPlace {
   sentence: string;
+  said: string;
   citations: SelectedSentence["citations"];
   noteText?: string;
   place?: RecordCitePlace;
@@ -626,7 +633,13 @@ export function readingOf(
   skippedOverride?: ReadonlySet<string>,
   resolved?: ResolvedWorkbookBasis,
 ) {
-  const { figureContexts } = figuresNow(blocks);
+  // Only what holds figures is compared with them, and a workbook has one in every cell.
+  let contexts: ReadonlyMap<string, string> | undefined;
+  const figureContextsFor = (check: ClaimCheckAttributes) => {
+    if (!check.figures?.length) return null;
+    contexts ??= figuresNow(blocks).figureContexts;
+    return contexts;
+  };
   const note = recordCiteNote(blocks);
   const verification = verificationIn(blocks);
   const skipped = skippedOverride ?? skippedIn(blocks);
@@ -650,7 +663,6 @@ export function readingOf(
     versions: reader.versions,
     folderId: reader.folderId,
     scope: reader.scope,
-    figureContexts,
     reach: reader.reach,
   };
   return {
@@ -658,7 +670,8 @@ export function readingOf(
     ofSentence: (sentence: SelectedSentence, check: ClaimCheckAttributes): ClaimCheckShown =>
       claimCheckShown(check, {
         ...now,
-        text: sentence.text,
+        figureContexts: figureContextsFor(check),
+        ...askedIn(sentence),
         citations: sentence.citations,
         note: note({ blockId: sentence.blockId, from: sentence.from }),
         noteText: () => noteTextOf(sentence),
@@ -672,7 +685,8 @@ export function readingOf(
     ofMarked: (marked: MarkedPlace, check: ClaimCheckAttributes): ClaimCheckShown =>
       claimCheckShown(check, {
         ...now,
-        text: marked.sentence,
+        figureContexts: figureContextsFor(check),
+        ...askedWith(marked.sentence, marked.said),
         citations: marked.citations,
         note: note(marked.place),
         ...noteTextOfMarked(marked),

@@ -2,12 +2,13 @@
  * Asking goes to the User's own AI (#3373, #3612, #3767): a Note asks it from its foot, or says
  * there how to connect one (#3764), and ⌘J hands it the Note or the Document in front.
  */
-import type { AgentPairing, ChatReadiness } from "../../core/api";
+import type { AgentPairing, ChatReadiness, Meeting } from "../../core/api";
 import {
   agentsToAsk,
   noteAgentsNow,
   useAgentsToAsk,
   useConnectedAgentsRead,
+  useNoModel,
   useNoteAgentsRead,
   useReadAgentsToAsk,
 } from "./askYourAi";
@@ -156,6 +157,25 @@ export function useNoAiForNote(mindId: string): boolean {
   const agents = useConnectedAgentsRead(mindId);
   const noteAgents = useNoteAgentsRead(mindId);
   return agents !== null && noteAgents !== null && agents.length === 0 && noteAgents.length === 0;
+}
+
+/**
+ * No AI of theirs could read a stopped meeting's Note at Stop, and one can now, given its Folder
+ * since: Write notes can ask it. A model set up here answers in its place, as Try again does.
+ */
+export function useNoteReadSinceStop(meeting: Meeting): boolean {
+  const { mindId, kind, fill } = meeting;
+  useReadAgentsToAsk(mindId);
+  const readers = useConnectedAgentsRead(mindId);
+  const noteReaders = useNoteAgentsRead(mindId);
+  const noModel = useNoModel();
+  const unread =
+    kind === "meeting" && fill?.state === "off" && fill.problem?.kind === "no-model" && noModel;
+  return (
+    unread &&
+    fill.problem?.agent !== undefined &&
+    ((readers?.length ?? 0) > 0 || (noteReaders?.length ?? 0) > 0)
+  );
 }
 
 /** None of the User's AIs is connected: nothing offers to ask. */

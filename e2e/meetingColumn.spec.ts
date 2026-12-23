@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, Meeting } from "../src/core/api";
@@ -20,10 +20,9 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
-
 /*
  * A recorded meeting's Note with its conversation in the window's column (#3762): the meeting's
  * control stays at the Note's foot, centred on its text, and the sheet it raises rises over the
@@ -40,11 +39,7 @@ test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "audit", "meetingClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "audit", "meetingClaudeCode.mjs"));
 });
 test.afterEach(async () => {
   for (const folder of [dataDir, home, bin]) await removeDataFolder(folder);
@@ -143,7 +138,7 @@ async function askedIntoColumn(language: Language) {
   const words = WORDS[language];
   const launch = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     transcriber: { lines: words.mine, theirLines: words.theirs },
   });

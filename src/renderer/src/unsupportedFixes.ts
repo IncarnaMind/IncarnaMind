@@ -27,8 +27,10 @@ import { readFigures } from "../../shared/figures";
 import { figureNumber } from "../../shared/formula";
 import type { MessageKey } from "../../shared/i18n";
 import { inlineRange } from "../../shared/inlineText";
-import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
+import { sameWords } from "../../shared/raisedWords";
+import { comparableSentence, sentenceSpans } from "../../shared/sentences";
 import { checkAgain, checkRestorer, fixesFree } from "./checks";
+import { cutRange } from "./cutRange";
 import { makeMine } from "./editor/aiText";
 import { citationsOf } from "./editor/alreadyCited";
 import { underReview } from "./editor/changePlacement";
@@ -43,6 +45,8 @@ import {
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { sentenceFigureContext, writeSentenceCheck } from "./editor/figurePlaces";
 import { checkedRowWords } from "./editor/rowResults";
+import { saidOf, wordsNow } from "./editor/saidWords";
+import { canRewrite, holdsWordValue } from "./editor/wordValues";
 import { requestEdit } from "./editWithAi";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
@@ -153,7 +157,7 @@ const ASKED: Partial<Record<MessageKey, AskVerdict>> = {
  * (#3373); null for a sentence that needs none, or the User can't change.
  */
 export const askVerdictOf = (editor: Editor, claim: ShownClaim): AskVerdict | null => {
-  if (claim.kind === "chart" || !editor.isEditable) return null;
+  if (!canRewrite(editor, claim)) return null;
   if (claim.shown.state === "unsupported" && claim.check.citedCaseUnchecked) return null;
   return ASKED[checkStateKey(editor, claim)] ?? null;
 };
@@ -206,13 +210,11 @@ export function figureFix(
 
 /** Whether the card offers Use {figure}: a figure worked out that disagrees with the sentence (#1247). */
 export function offersUseFigure(editor: Editor, claim: ShownClaim): boolean {
-  const { shown } = claim;
-  return (
-    claim.kind !== "chart" &&
-    editor.isEditable &&
-    (shown.state === "supported" || shown.state === "contradicted") &&
-    figureFix(claim.check.calculation, claim.sentence.text) !== null
-  );
+  if (claim.kind === "chart" || !editor.isEditable) return false;
+  if (claim.shown.state !== "supported" && claim.shown.state !== "contradicted") return false;
+  const fix = figureFix(claim.check.calculation, claim.sentence.text);
+  const place = fix && placeInSentence(editor.state, claim, fix);
+  return place !== null && !holdsWordValue(editor.state.doc, place);
 }
 
 const claimAt = (editor: Editor, offered: (editor: Editor, claim: ShownClaim) => boolean) => {
@@ -265,7 +267,7 @@ export function fixQuoteOf(editor: Editor, claim: ShownClaim): string | null {
  */
 export function askedSentenceOf(editor: Editor, claim: ShownClaim): AskedSentence | null {
   const verdict = askVerdictOf(editor, claim);
-  const sentence = comparableSentence(checkedRowWords(editor, claim) ?? claim.sentence.text);
+  const sentence = comparableSentence(checkedRowWords(editor, claim) ?? saidOf(claim));
   const quote = verdict === "not-found" ? null : fixQuoteOf(editor, claim);
   if (!verdict || !sentence) return null;
   return { sentence, verdict, checkId: claim.check.id, ...(quote && { quote }) };
@@ -317,23 +319,10 @@ export const searchedLess = (claim: ShownClaim): boolean =>
 export const searchAllDocuments = (editor: Editor, mindId: string, doc: Y.Doc, claim: ShownClaim) =>
   checkAgain(editor, mindId, doc, claim, true);
 
-const wordsAt = (doc: ProseMirrorNode, from: number, to: number) => {
-  let words = "";
-  doc.nodesBetween(from, to, (node, pos) => {
-    if (node.isText) words += (node.text ?? "").slice(Math.max(from, pos) - pos, to - pos);
-    else if (node.isInline) {
-      words += node.type.name === "hardBreak" ? "\n" : INLINE_NODE;
-      return false;
-    }
-    return true;
-  });
-  return words;
-};
-
 function claimWordsAt(doc: ProseMirrorNode, from: number, to: number): string | null {
   const start = doc.resolve(from);
   const end = doc.resolve(to);
-  if (!start.parent.isTextblock || start.parent !== end.parent) return null;
+  if (!start.parent.inlineContent || start.parent !== end.parent) return null;
   const places = claimPlaces(start.parent, start.start() - 1);
   const sentence = places.sentences.find((each) => each.from === from && each.to === to);
   if (sentence) return sentence.text;
@@ -365,16 +354,11 @@ export function cutSentence(editor: Editor, claim: ShownClaim): void {
     useNotices.getState().showError(new Error(translateNow("claim.cutSentence.moved")));
     return;
   }
+  const cut = cutRange(state.doc, claim.sentence);
   const $from = state.doc.resolve(from);
-  const [start, end] = [$from.start(), $from.end()];
-  const spaces = (pattern: RegExp, first: number, last: number) =>
-    pattern.exec(wordsAt(state.doc, first, last))?.[0].length ?? 0;
-  const lead = spaces(/\s*$/u, start, from);
-  const trail = spaces(/^\s*/u, to, end);
   const tr = state.tr;
-  if (from - lead === start && to + trail === end) tr.deleteRange($from.before(), $from.after());
-  else if (to + trail < end) tr.delete(from, to + trail);
-  else tr.delete(from - lead, to + trail);
+  if (cut.whole) tr.deleteRange($from.before(), $from.after());
+  else tr.delete(cut.from, cut.to);
   asOneStep(editor, () => editor.view.dispatch(tr));
   offerEditorUndo(editor, (t) => t("claim.cutSentence.done"));
   recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
@@ -449,7 +433,7 @@ export function applyDocumentWording(
 ): void {
   if (part.unsupported?.kind !== "forecast-certainty") return;
   if (
-    claim.check.text !== claim.sentence.text ||
+    !sameWords(claim.check, wordsNow(claim.sentence)) ||
     claim.shown.state === "needs-recheck" ||
     claim.shown.state === "checking"
   ) {
@@ -501,7 +485,8 @@ export function documentWordingAt(editor: Editor) {
         place &&
         place.from <= selection.from &&
         selection.to <= place.to &&
-        selection.from < place.to
+        selection.from < place.to &&
+        !holdsWordValue(editor.state.doc, place)
       )
         return { claim, part };
     }

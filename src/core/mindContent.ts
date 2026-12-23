@@ -4,7 +4,6 @@ import {
   CONTENT_SCHEMA_VERSION,
   CONTENT_SCHEMA_VERSION_KEY,
   type EditCause,
-  MIND_COMMENTS_FIELD,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
 } from "./api";
@@ -112,6 +111,11 @@ export interface MindContentOptions {
    * true when it changed anything. The change is stored, but not reported as an edit.
    */
   upgrade?(blocks: Y.XmlFragment): boolean;
+  /**
+   * `upgrade` is storing the Mind, `before` it and `after`; runs inside that write's transaction,
+   * and an error rolls the write back.
+   */
+  upgraded?(mindId: string, before: Y.Doc, after: Y.Doc): void;
   /** Some of the Mind's changes couldn't be stored, or (null) all of them are now. */
   unsaved?(
     mindId: string,
@@ -146,7 +150,12 @@ export const hasPendingMindChanges = (doc: Y.Doc) =>
 export function createMindContent(
   db: Database,
   now: () => string,
-  onChanged: (mindId: string, update: Uint8Array, cause: EditCause | undefined) => void,
+  onChanged: (
+    mindId: string,
+    update: Uint8Array,
+    cause: EditCause | undefined,
+    upgrade: boolean,
+  ) => void,
   options: MindContentOptions = {},
 ) {
   const loaded = new Map<string, LoadedMind>();
@@ -275,18 +284,24 @@ export function createMindContent(
     return updates.length;
   };
 
-  /** Reports what the document emitted since the last flush, and stores it. */
-  const flush = (mindId: string, mind: LoadedMind) => {
-    if (mind.outbox.length === 0) return;
+  /** Reports what the document emitted since the last flush, and hands it over to be stored. */
+  const report = (mindId: string, mind: LoadedMind, upgrade = false) => {
     const updates = mind.outbox.splice(0);
     for (const { update, cause } of updates) {
       try {
-        onChanged(mindId, update, cause);
+        onChanged(mindId, update, cause, upgrade);
       } catch (error) {
         // What follows a change (its index, the Mind's title) mustn't keep it from being stored.
         console.error(`Mind ${mindId}: what follows a change failed`, error);
       }
     }
+    return updates;
+  };
+
+  /** Reports what the document emitted since the last flush, and stores it. */
+  const flush = (mindId: string, mind: LoadedMind) => {
+    if (mind.outbox.length === 0) return;
+    const updates = report(mindId, mind);
     store(
       mindId,
       mind,
@@ -649,6 +664,41 @@ export function createMindContent(
     },
 
     /**
+     * As `edit`, for an upgrade the User didn't make (#5003): reported as one, so the Note keeps
+     * when they last edited it. Stored before the document changes, together with what
+     * `options.upgraded` writes: when either is refused it throws, and nothing has changed.
+     */
+    upgrade<T>(mindId: string, change: (blocks: Y.XmlFragment) => T): T {
+      const mind = load(mindId);
+      requireWritable(mind);
+      flush(mindId, mind);
+      if (mind.unsaved) throw new Error(`Mind ${mindId} has changes that aren't stored yet.`);
+      const after = docOf([{ data: Y.encodeStateAsUpdate(mind.doc) }]);
+      try {
+        const updates: Uint8Array[] = [];
+        after.on("update", (update: Uint8Array) => updates.push(update));
+        const result = after.transact(() => {
+          const changed = change(after.getXmlFragment(MIND_CONTENT_FIELD));
+          stampContentVersion(after);
+          return changed;
+        }, CORE_ORIGIN);
+        if (updates.length === 0) return result;
+        const at = now();
+        db.transaction(() => {
+          for (const update of updates) insert(mindId, update, at);
+          options.upgraded?.(mindId, mind.doc, after);
+        });
+        for (const update of updates) Y.applyUpdate(mind.doc, update, CORE_ORIGIN);
+        report(mindId, mind, true);
+        mind.stored = true;
+        mind.storedRows += updates.length;
+        return result;
+      } finally {
+        after.destroy();
+      }
+    },
+
+    /**
      * Reads the Mind's own choices (`MIND_SETTINGS_FIELD`), as `peek` reads its Blocks: a Mind
      * that isn't loaded is read from what is stored and left unloaded.
      */
@@ -661,22 +711,6 @@ export function createMindContent(
       } finally {
         doc.destroy();
       }
-    },
-
-    /** Changes the Mind's comments in one transaction, stored and reported like `edit`. */
-    editComments<T>(mindId: string, change: (comments: Y.Map<unknown>) => T): T {
-      const mind = load(mindId);
-      requireWritable(mind);
-      let result: T | undefined;
-      try {
-        mind.doc.transact(() => {
-          result = change(mind.doc.getMap(MIND_COMMENTS_FIELD));
-          stampContentVersion(mind.doc);
-        }, CORE_ORIGIN);
-      } finally {
-        flush(mindId, mind);
-      }
-      return result as T;
     },
 
     /** Changes the Mind's own choices in one transaction, stored and reported like `edit`. */

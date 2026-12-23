@@ -281,6 +281,10 @@
     --quote-wash: var(--color-chip);
     --quote-edge: var(--color-ink-secondary);
   }
+  [data-quote-tone="none"] {
+    --quote-wash: transparent;
+    --quote-edge: transparent;
+  }
   /* Contradicted is never green: no fill, the words outlined in red. */
   [data-quote-tone="contradicted"] {
     --quote-wash: transparent;
@@ -498,10 +502,10 @@
   .document-markdown {
     @apply font-serif text-body break-words text-ink;
 
-    :is(blockquote, li) > * + * {
+    :is(blockquote, li) > :where(:not(:first-child)) {
       margin-top: 16px;
     }
-    > * + * {
+    > :where(:not(:first-child)) {
       margin-top: 16px;
     }
     /* A list inside an item sits close under it. */
@@ -718,8 +722,21 @@
     border-end-end-radius: 0;
   }
   /* Contradicted is never green: no fill, the words outlined in red. */
-  [data-quote-tone="contradicted"] :is(.quote-highlight, .highlight) {
+  [data-quote-tone="contradicted"] :is(.highlight, .quote-highlight--picture) {
     box-shadow: 0 0 0 1.5px var(--color-danger);
+  }
+  /* A Transcript's quote is a mark per word: they share one outline, not a box each. */
+  [data-quote-tone="contradicted"] .quote-highlight:not(.quote-highlight--picture) {
+    border: 1.5px solid var(--color-danger);
+    margin-inline: -3.5px;
+    &.quote-highlight--joins-before {
+      border-inline-start: 0;
+      margin-inline-start: 0;
+    }
+    &.quote-highlight--joins-after {
+      border-inline-end: 0;
+      margin-inline-end: 0;
+    }
   }
   /*
    * The same wash over a cited page's picture, which is behind it rather than
@@ -788,7 +805,7 @@
   .viewer-slide-body {
     @apply mt-3 font-serif text-body leading-[26px] whitespace-pre-line text-ink;
 
-    > * + * {
+    > :where(:not(:first-child)) {
       margin-top: 12px;
     }
     ul {
@@ -852,6 +869,11 @@
     --grid-freeze: var(--color-ink-placeholder);
     /* The quote's wash over a cell's own fill. */
     --quote-overlay: color-mix(in srgb, var(--quote-wash) 70%, transparent);
+    /* A check's, on a frozen cell and over a cell's own fill. */
+    --check-wash-unsupported: var(--color-warning-wash);
+    --check-wash-contradicted: var(--color-danger-wash);
+    --check-overlay-unsupported: color-mix(in srgb, var(--color-warning-wash) 70%, transparent);
+    --check-overlay-contradicted: color-mix(in srgb, var(--color-danger-wash) 70%, transparent);
   }
   .viewer-grid-scroll {
     @apply bg-sheet;
@@ -871,7 +893,7 @@
         inset -1px 0 0 var(--color-rule),
         inset 0 -1px 0 var(--color-rule);
     }
-    /* Above frozen panes (z 2–4), pictures (1) and the Citation's mark (5). */
+    /* Above frozen panes (z 2–5), pictures (1) and the Citation's mark (5). */
     thead th {
       @apply top-0 z-[8] h-6 text-center;
     }
@@ -900,6 +922,20 @@
     td.viewer-cell--quote.quote-highlight--other {
       background: color-mix(in srgb, var(--quote-wash) 30%, transparent);
     }
+    /* A cell its check marked (#4972), washed and outlined as a file's sentence is. */
+    td.claim-wash--contradicted {
+      outline: 1.5px solid var(--color-danger);
+      outline-offset: -1.5px;
+    }
+    td.viewer-cell--check-corner {
+      @apply overflow-visible;
+    }
+    td.viewer-cell--check {
+      --check-line: var(--color-ink-placeholder);
+    }
+    td.viewer-cell--check[data-check="supported"] {
+      --check-line: var(--color-success);
+    }
     td.viewer-grid-corner {
       @apply sticky top-0 left-0 z-[10] bg-frame p-0;
     }
@@ -923,6 +959,56 @@
     @apply relative p-0 text-clip;
     color: #000;
     line-height: 1.2;
+  }
+  /* The mark's icon, at the side of the cell its text leaves free. */
+  .viewer-cell-check {
+    @apply pointer-events-none absolute inset-y-0 my-auto flex size-[15px] items-center justify-center rounded-sm;
+    background: color-mix(in srgb, var(--color-sheet) 80%, transparent);
+    color: var(--color-ink-meta);
+
+    &[data-side="left"] {
+      left: 2px;
+    }
+    &[data-side="right"] {
+      right: 2px;
+    }
+    &[data-corner] {
+      @apply inset-y-auto z-[1] my-0 size-3 rounded-full bg-sheet;
+      &[data-side="left"] {
+        left: -6px;
+      }
+      &[data-side="right"] {
+        right: -6px;
+      }
+      & > .margin-check-icon {
+        @apply size-2.5;
+      }
+    }
+    &[data-corner="top"] {
+      top: -6px;
+    }
+    &[data-corner="bottom"] {
+      bottom: -6px;
+    }
+    [data-check="supported"] > & {
+      color: var(--color-success);
+    }
+    [data-check="look"] > & {
+      color: var(--color-warning);
+    }
+    [data-check="contradicted"] > & {
+      color: var(--color-danger);
+    }
+  }
+  /* Two marked neighbours can meet at a corner: the one its sources say otherwise of shows there. */
+  [data-check="contradicted"]:has(> [data-side="right"][data-corner])
+    + [data-check="look"]
+    > .viewer-cell-check[data-side="left"][data-corner] {
+    @apply hidden;
+  }
+  /* The open cell's outline, over the cells and under the headers. */
+  .viewer-cell-claim {
+    @apply pointer-events-none absolute inset-0 z-[5];
   }
   .viewer-cell-box {
     @apply flex flex-col overflow-hidden;

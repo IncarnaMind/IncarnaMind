@@ -9,7 +9,7 @@ import { workbookTablesFromDoc } from "../../src/renderer/src/editor/workbookCel
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { readClaimCheck, storedCheck } from "../../src/shared/claimChecks";
 import { countingCheckOf } from "../../src/shared/markKeys";
-import { readMindCheck } from "../../src/shared/mindCheck";
+import { readMindCheck, WORKBOOK_ROWS_KEY } from "../../src/shared/mindCheck";
 import { verificationOf } from "../../src/shared/verification";
 import { parseWorkbookSkipKey, workbookReadBy } from "../../src/shared/workbookTable";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
@@ -456,7 +456,7 @@ describe("A workbook's figure, read by the rows without figures that apply to it
       "2200: supported",
       "14000: needs-recheck",
     ]);
-    expect((await note.check()).drawn).toEqual(["Costs!B2"]);
+    expect((await note.check({ rows: NARROWED })).drawn).toEqual(["Costs!B2"]);
     expect(await note.marks()).toEqual(CHECKED);
 
     note.edit("Moorings", "Berths");
@@ -465,6 +465,40 @@ describe("A workbook's figure, read by the rows without figures that apply to it
       "2200: needs-recheck",
       "14000: supported",
     ]);
+  });
+
+  // protects=#5002: a row edited so that it applies to more figures has them read again with its new words in the next check, and a check that says nothing of it has all of them; fails_when=a figure keeps a result read without a row the agent has just said applies to it, or another sheet's is asked again
+  test("a row whose new words apply to more figures asks them again", async () => {
+    const note = await workbookNote();
+    await note.check({ rows: NARROWED });
+    note.edit("Figures are budgets.", "All figures here are in euros.");
+    const wider = { ...NARROWED, "Inputs!6": "all" };
+    expect((await note.check({ rows: wider })).drawn).toEqual(["Inputs!B3", "Inputs!B2"]);
+    expect(await note.marks()).toEqual(CHECKED);
+    expect((await note.check({ rows: { ...wider, "Costs!4": "every one" } })).asked).toEqual([]);
+
+    note.edit("Costs exclude VAT.", "Costs include VAT.");
+    expect((await note.check()).drawn).toEqual(["Costs!B2", "Inputs!B2", "Inputs!B3"]);
+    expect(await note.marks()).toEqual(CHECKED);
+  });
+
+  // protects=#5002: a workbook checked before a check kept its rows' words has the figures read under other words asked again too, once; fails_when=an update leaves those results standing for good, or a workbook nobody edited is asked again
+  test("a workbook checked by an older build asks its figures again the same way", async () => {
+    const note = await workbookNote();
+    await note.check({ rows: NARROWED });
+    const forget = () => note.client.doc.getMap(MIND_SETTINGS_FIELD).delete(WORKBOOK_ROWS_KEY);
+    forget();
+    note.edit("Moorings", "Berths");
+    expect((await note.check({ rows: { ...NARROWED, "Inputs!6": "all" } })).drawn).toEqual([
+      "Inputs!B3",
+    ]);
+    forget();
+    note.edit("Figures are budgets.", "All figures here are in euros.");
+    expect((await note.check({ rows: { ...NARROWED, "Inputs!6": "all" } })).drawn).toEqual([
+      "Inputs!B3",
+      "Inputs!B2",
+    ]);
+    expect((await note.check({ rows: NARROWED })).asked).toEqual([]);
   });
 
   // protects=a row left out, or an answer for it that can't be read (not "all", not a list, an empty list, or a list with one entry that names no row with a figure), applies to every figure, and the reply says what to send instead; a report with no rows keeps the record from before; fails_when=a figure stays Supported after a row nobody narrowed in a way the code reads changes

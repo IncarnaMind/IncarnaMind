@@ -26,6 +26,7 @@ import {
   tableLayout,
 } from "../mindText";
 import { tabHeading } from "../noteTabs";
+import { readRaised } from "../raisedDigits";
 import { changedContent, changeEnding, changeSpans } from "../shownChanges";
 import { markRun } from "./citations";
 import type { ExportLabels } from "./labels";
@@ -303,7 +304,7 @@ class MarkdownWriter {
       case "rule":
         return "---";
       case "table":
-        return this.table(block.rows, inner);
+        return inner.table ? this.tableInCell(block.rows, inner) : this.table(block.rows, inner);
       case "chart":
         return this.chart(block, inner);
       case "image":
@@ -464,6 +465,14 @@ class MarkdownWriter {
     return lines.join("\n");
   }
 
+  /** A table in a table's cell, which Markdown has no table for: a line a row. */
+  private tableInCell(rows: Extract<Block, { kind: "table" }>["rows"], context: Context): string {
+    const lines = rows.map((row) =>
+      row.map((cell) => this.blocks(cell.content, context).replace(/\n+/g, " ")).filter(Boolean),
+    );
+    return lines.flatMap((cells) => cells.join(" \\| ") || []).join("\n");
+  }
+
   /** Inline content, someone's changes in it as CriticMarkup with who made each and when. */
   inline(content: readonly Inline[], context: Context): string {
     const spans = changeSpans(content);
@@ -542,7 +551,7 @@ class MarkdownWriter {
       }
       out += item.marks.code
         ? codeSpan(text, context.table)
-        : escapeMarkdownText(text, context.table);
+        : escapeMarkdownText(readRaised(text, item.marks.vertical), context.table);
     }
     closeFrom(0);
     return out;

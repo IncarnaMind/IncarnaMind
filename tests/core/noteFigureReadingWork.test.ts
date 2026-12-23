@@ -114,6 +114,39 @@ test("a 5,333-row table after 单位：万元 is read once for all its cells", (
   ]);
 });
 
+test.each([
+  ["Port", "Port", "Measure"],
+  ["港口", "北京", "收入（万元）"],
+])(
+  "a sheet of 100 columns and 100 rows is read once for all its cells: %s",
+  (corner, name, heading) => {
+    const columns = Array.from({ length: 100 }, (_, index) => index);
+    const words = (row: number, column: number) =>
+      row === 0
+        ? column === 0
+          ? corner
+          : `${heading} ${column}`
+        : column === 0
+          ? `${name} ${row}`
+          : String(1_000 + row * column);
+    const content: NodeJSON[] = [
+      {
+        type: "table",
+        attrs: { id: "t1" },
+        content: columns.map((at) =>
+          row(...columns.map((column) => cell(`${at}-${column}`, words(at, column), at === 0))),
+        ),
+      },
+    ];
+    const characters = columns
+      .flatMap((at) => columns.map((column) => words(at, column).length))
+      .reduce((sum, length) => sum + length, 0);
+    const figures = readNote(content, characters);
+    expect(figures.at(-1)?.reading.value).toBe(1_000 + 99 * 99);
+    expect(figures.at(-1)?.table?.columnLabel).toBe(`${heading} 99`);
+  },
+);
+
 const citation = (id: string): NodeJSON => ({
   type: CITATION_NODE,
   attrs: { id, documentName: "Accounts", quote: "Revenue grew." },

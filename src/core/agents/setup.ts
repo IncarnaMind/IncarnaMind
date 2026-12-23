@@ -59,6 +59,7 @@ import type {
 import { writeZip } from "../documents/formats/zip";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { AGENT_CLIENT_DEFINITIONS } from "./clientDefinitions";
+import { installOf } from "./clientInstalls";
 import {
   backupPathOf,
   type ClientDefinition,
@@ -776,9 +777,8 @@ export function createAgentSetup(options: AgentSetupOptions) {
           applications: options.applications,
           commandFolders,
         };
-        const listed = AGENT_CLIENT_DEFINITIONS.filter((c) => c.id !== "custom-acp");
         const all = await Promise.all(
-          listed.map(async (client) => {
+          AGENT_CLIENT_DEFINITIONS.filter((c) => c.id !== "custom-acp").map(async (client) => {
             const cmd =
               client.noteConversation === true && (await isCommandInstalled(client, places, look));
             const installed =
@@ -795,7 +795,7 @@ export function createAgentSetup(options: AgentSetupOptions) {
                 noteConversation: true,
                 noteConversationReady: cmd,
               }),
-              ...(client.installUrl && { installUrl: client.installUrl }),
+              ...installOf(client),
             };
           }),
         );

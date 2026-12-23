@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readdir, rm, rmdir, stat } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readdir, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import {
@@ -96,6 +96,33 @@ async function sweep(directory: string, before: number, failed: (error: unknown)
   }
 }
 
+/** Says that no file here is from before traces left out what tells of the program's own set-up. */
+const KEPT_LIST_MARK = ".kept-list-1";
+
+const entryAt = (path: string) =>
+  lstat(path).catch((error: unknown) => {
+    if (codeOf(error) === "ENOENT") return null;
+    throw error;
+  });
+
+/**
+ * Removes the traces of versions that kept a program's answers about itself whole, once: they can
+ * hold the User's account and settings. One that can't be removed is tried again at the next start.
+ */
+async function removeUnlisted(directory: string, failed: (error: unknown) => void) {
+  if ((await entryAt(directory))?.isSymbolicLink()) return;
+  const mark = join(directory, KEPT_LIST_MARK);
+  if (await entryAt(mark)) return;
+  let left = false;
+  await sweep(directory, Number.POSITIVE_INFINITY, (error) => {
+    left = true;
+    failed(error);
+  });
+  if (left) return;
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(mark, "", { mode: 0o600 });
+}
+
 interface ConversationWrites {
   tail: Promise<unknown>;
   deleted: boolean;
@@ -113,7 +140,10 @@ export function createRequestTraceStore(
     sweepFailed = true;
     log.warn("request.traceSweepFailed", { code: codeOf(error) });
   };
-  let ready = sweep(directory, Date.now() - RETENTION_MS, reportSweep).catch(reportSweep);
+  let ready = removeUnlisted(directory, reportSweep)
+    .catch(reportSweep)
+    .then(() => sweep(directory, Date.now() - RETENTION_MS, reportSweep))
+    .catch(reportSweep);
   const groups = new Map<string, ConversationWrites>();
   const disconnected = new Set<string>();
   let nextSweep = Date.now() + SWEEP_INTERVAL_MS;

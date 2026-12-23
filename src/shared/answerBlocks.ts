@@ -41,7 +41,7 @@ import { isLibraryDocumentId } from "./libraryFacts";
 import { withMissingNumbers } from "./missingNumbers";
 import { withoutFraming } from "./noteBlocks";
 import { printedValue } from "./printedFigures";
-import { comparableSentence, INLINE_NODE, sentenceSpans } from "./sentences";
+import { comparableSentence, INLINE_NODE, sentenceSpans, wordsAt } from "./sentences";
 
 /**
  * While it is written, what would still change how it looks is held back, and
@@ -234,17 +234,17 @@ export function withAnswerChecks(
       const range = inlineRange(projection, span.from, span.to);
       if (!range) return;
       const next = projection.starts[spans[index + 1]?.from ?? projection.text.length] ?? Infinity;
-      const extent = pieces
+      const to = pieces
         .filter((piece) => piece.kind === "citation" && piece.from >= range.to && piece.to <= next)
         .reduce((end, piece) => Math.max(end, piece.to), range.to);
       const cited = inlineLayout(content).flatMap(({ node, start }) =>
-        node.type === CITATION_NODE && start >= range.from && start < extent
+        node.type === CITATION_NODE && start >= range.from && start < to
           ? [identityOfCitation(node.attrs ?? {})]
           : [],
       );
       // The Answer's own reading drops the space a marker leaves before it: so does this key.
-      const words = projection.rawText.slice(range.from, extent).replace(beforeMarker, "");
-      const text = projection.text.slice(span.from, span.to);
+      const words = wordsAt(projection.rawText, { from: range.from, to }).replace(beforeMarker, "");
+      const text = wordsAt(projection.text, span);
       const mark = markFor(identityOf(comparableSentence(words), cited), text);
       if (mark) marks.push({ from: range.from, to: range.to, mark });
     });

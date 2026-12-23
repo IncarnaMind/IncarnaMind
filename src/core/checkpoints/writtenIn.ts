@@ -2,7 +2,7 @@ import type * as Y from "yjs";
 import { MIND_CONTENT_FIELD, MIND_PROPOSAL_REQUESTS_FIELD, MIND_SETTINGS_FIELD } from "../api";
 import { isRecord } from "../errors";
 
-const ordered = (value: unknown): unknown =>
+export const ordered = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.map(ordered)
     : isRecord(value)

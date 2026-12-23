@@ -52,6 +52,7 @@ import {
   openFolderInAll,
   sidebarFolder,
 } from "./all";
+import { guardClipboard } from "./clipboardGuard";
 import { type Engine, launchEnvironment, standIns } from "./launchEnvironment";
 import { assertPackagedMain, mainExecutable } from "./lifecycle";
 import { assertTestBuild } from "./testBuild";
@@ -573,6 +574,7 @@ export async function launchApp(
     )
     .first()
     .waitFor();
+  await guardClipboard(app);
   await waitUntilLive(app, window);
   if (citationNumbers) {
     await window.evaluate(() =>
@@ -597,7 +599,9 @@ export async function launchApp(
  * install file, which the User's own copy of Claude received.
  */
 async function recordOpens(app: ElectronApplication): Promise<void> {
-  await app.evaluate(({ shell }) => {
+  await app.evaluate(({ shell, app: electron }) => {
+    // Each app a test opens a link in counts as installed, whatever is on the computer it runs on.
+    electron.getApplicationNameForProtocol = () => "Stand-in";
     const kept = globalThis as {
       pathsOpened?: string[];
       urlsOpened?: string[];
@@ -3601,7 +3605,12 @@ export async function slideSelect(
     // After a drag, ProseMirror puts its selection back into the page in a task queued as the
     // mouse comes up; a key pressed before that task runs is undone by it. This waits for it.
     await window.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
-    if (!to) expect(await window.evaluate(() => getSelection()?.toString())).toBe(words);
+    const selected = (await window.evaluate(() => getSelection()?.toString())) ?? "";
+    if (to) {
+      const letters = (text: string) => text.replace(/\s+/g, "");
+      expect(letters(selected).startsWith(letters(words)), `selected "${selected}"`).toBe(true);
+      expect(letters(selected).endsWith(letters(to.words)), `selected "${selected}"`).toBe(true);
+    } else expect(selected).toBe(words);
   }).toPass({ timeout: 20_000 });
 }
 
@@ -4329,9 +4338,13 @@ export async function mindWrittenBefore(
   );
 }
 
+/** The clipboard format a Note's copy keeps its Citations in, for a paste into a Note (#5017). */
+export const NOTE_HTML_TYPE = "application/x-incarnamind-note";
+
 /**
  * Stubs the window's clipboard, so a test can read what Copy wrote and the
- * computer's own clipboard stays as it was. `copied()` gives it, by type.
+ * computer's own clipboard stays as it was. `copied()` gives it, by type. A Copy that asks the page
+ * for a copy event gets one with a clipboard of its own.
  */
 export async function stubClipboard(window: Page) {
   await window.evaluate(() => {
@@ -4341,6 +4354,16 @@ export async function stubClipboard(window: Page) {
       for (const item of items) {
         for (const type of item.types) copied[type] = await (await item.getType(type)).text();
       }
+    };
+    const run = document.execCommand.bind(document);
+    document.execCommand = (command, ...rest) => {
+      if (command !== "copy") return run(command, ...rest);
+      const data = new DataTransfer();
+      (document.activeElement ?? document.body).dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+      for (const type of data.types) copied[type] = data.getData(type);
+      return true;
     };
   });
   return () =>

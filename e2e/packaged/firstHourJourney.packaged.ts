@@ -680,9 +680,9 @@ async function runFullJourney(
       await expect(again).toBeVisible();
       await pointAndClick(window, again);
       press();
-      // Wait for the edited sentence's stale mark to clear and Check to finish (not merely before it starts).
+      // Wait for the edited sentence's mark to clear and Check to finish (not merely before it starts).
       await expect(
-        frontMind(window).locator('[data-testid="claim-mark"][data-check="stale"]'),
+        frontMind(window).locator('[data-testid="claim-mark"][data-check="needs-recheck"]'),
       ).toHaveCount(0, { timeout: 60_000 });
       await expect(
         frontMind(window).locator('[data-testid="claim-mark"][data-check="checking"]'),

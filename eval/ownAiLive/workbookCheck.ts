@@ -439,9 +439,9 @@ export async function runWorkbookCheckCase(options: {
         } else if (waited.value.outcome === "stopped") {
           endStatus = "stopped";
           endDetail = waited.value.problem;
-        } else if (waited.value.problem === "timeout") {
+        } else if (waited.value.problem === "no-new-results") {
           endStatus = "time-limit";
-          endDetail = "core 15-minute check time limit";
+          endDetail = "no new result for 15 minutes";
         } else {
           endStatus = "failed";
           endDetail = `${waited.value.outcome}: ${waited.value.problem ?? "unknown"}`;

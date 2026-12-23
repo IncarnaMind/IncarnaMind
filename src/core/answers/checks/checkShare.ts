@@ -58,6 +58,8 @@ export interface CheckShare {
   readonly refused: Set<string>;
   /** Each sentence given out again once its landed result needed a re-check, by its line. */
   readonly rechecked: Set<string>;
+  /** Each workbook row whose words had changed when a report of this check answered for it (#5002). */
+  readonly changedRows: Set<string>;
   /** Each task drawn, with its sentences' numbers, lines, and whether it was given back. */
   readonly tasks: Map<string, { numbers: number[]; lines: string[]; givenBack: boolean }>;
   /** How many sentences no task holds, as the last draw counted them and give-backs since. */
@@ -82,6 +84,7 @@ export const newCheckShare = (): CheckShare => ({
   unkept: new Set(),
   refused: new Set(),
   rechecked: new Set(),
+  changedRows: new Set(),
   tasks: new Map(),
   left: 0,
   next: 1,

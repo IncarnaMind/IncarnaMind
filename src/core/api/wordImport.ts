@@ -1,4 +1,4 @@
-import type { SavedExport, SavedFile } from "./exports";
+import type { SavedExport, SavedFile, UnnamedSources } from "./exports";
 
 /** What saving a comparison table as an Excel workbook did (`CoreApi.saveComparisonExport`). */
 export type SavedComparisonExport =
@@ -9,6 +9,7 @@ export type SavedComparisonExport =
       unverifiedCitations: number;
       /** The columns the file leaves out, for the app to say so. */
       hiddenColumns: number;
+      unnamedSources?: UnnamedSources;
     }
   | Exclude<SavedExport, { status: "saved" }>;
 
@@ -79,6 +80,8 @@ export interface WordAtomInfo {
   field?: string;
   /** Shown on a line of its own: a display equation, a drawing in a paragraph by itself. */
   display?: boolean;
+  /** A content control nobody filled in, or a change that holds one: its text is the prompt. */
+  prompt?: boolean;
   /** A bookmark's name. */
   name?: string;
   /**
@@ -150,9 +153,12 @@ export interface WordFileCheck {
    * isn't one it converts.
    */
   canConvert: boolean;
-  /** What the import screen starts on: someone else's when the file carries tracked changes or comments. */
+  /**
+   * What the import screen starts on: someone else's when the file carries tracked changes or
+   * comments other than a check's, unless the User's own Note has it.
+   */
   origin: WordOrigin;
-  /** Who wrote its tracked changes and comments, in the order they first appear. */
+  /** Who wrote its tracked changes and comments, a check's comments left out, in the order they first appear. */
   authors: string[];
   /** Its tracked changes, of every kind (paragraph marks, formatting and moves too). */
   changes: number;

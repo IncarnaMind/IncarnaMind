@@ -13,6 +13,7 @@
  * here) and then deleted is `w:del` inside `w:ins` (or `w:moveTo`), as Word
  * writes it.
  */
+import { INCARNAMIND } from "../../shared/checkComments";
 import type { MindComment } from "../api";
 import { elements, parseXml, type XmlElement } from "../documents/formats/xml";
 import type { FailedSentence, Footnote, Pending } from "../mindText";
@@ -26,6 +27,14 @@ import {
   startOf,
 } from "./packagePatch/text";
 import {
+  type Passages,
+  type Piece,
+  passagesOf,
+  type SentencePassages,
+  sentencePassagesOf,
+} from "./passages";
+import { commentOnFirstWords } from "./unreadComment";
+import {
   type CommentStyles,
   comment,
   commentEnd,
@@ -35,9 +44,6 @@ import {
   escapeXml,
   type WordIds,
 } from "./wordml";
-
-/** The author of IncarnaMind's own changes and comments. */
-export const INCARNAMIND = "IncarnaMind";
 
 /** A tracked change: what it does, by whom, and when (ISO 8601, or null for no date). */
 export interface Tracking {
@@ -52,6 +58,8 @@ export interface ReviewChoices {
   trackAs: string | null;
   markAiText: boolean;
   commentFailedChecks: boolean;
+  /** What the check left unread (#4978), as the comment on the file's first words says it; none when left out. */
+  unread?: string | null;
   /** When the file is written, ISO 8601: the date of the User's changes and of comments. */
   now: string;
   /** Writing back into an imported file (#105): its own comments are kept, and only new ones are added. */
@@ -312,70 +320,6 @@ export function trackBlocks(xml: string, tracking: Tracking, ids: WordIds): stri
 // ---------------------------------------------------------------------------
 // Comments
 
-/** Who wrote a piece of text, for finding the passages of AI text. */
-export type Authorship = "ai" | "own" | "neither";
-
-/** A piece of the text a writer writes, in document order, for finding where comments go. */
-export interface Piece {
-  key: object;
-  authorship: Authorship;
-  sentence?: FailedSentence | undefined;
-  /** The comment the text is on (#328), by the record's id. */
-  comments?: readonly string[];
-}
-
-/** Where IncarnaMind's comments on AI text start and end: at pieces of the text, by identity. */
-export interface Passages {
-  starts: ReadonlySet<object>;
-  ends: ReadonlySet<object>;
-}
-
-/**
- * The passages of AI text in some pieces of text, in document order: each from
- * its first piece of AI text to its last, across paragraphs, until the User's
- * own words. Pieces that are neither (a Citation, a space, what a change
- * still waiting adds) don't end one.
- */
-export function passagesOf(pieces: Iterable<{ key: object; authorship: Authorship }>): Passages {
-  const starts = new Set<object>();
-  const ends = new Set<object>();
-  let last: object | null = null;
-  for (const { key, authorship } of pieces) {
-    if (authorship === "ai") {
-      if (last === null) starts.add(key);
-      last = key;
-    } else if (authorship === "own" && last !== null) {
-      ends.add(last);
-      last = null;
-    }
-  }
-  if (last !== null) ends.add(last);
-  return { starts, ends };
-}
-
-/** Where IncarnaMind's comments on sentences start and end: at pieces of the text, by identity. */
-export interface SentencePassages {
-  starts: ReadonlyMap<object, FailedSentence>;
-  ends: ReadonlyMap<object, FailedSentence>;
-}
-
-/** Each sentence whose check isn't good, from its first piece of text to its last. */
-export function sentencePassagesOf(pieces: Iterable<Piece>): SentencePassages {
-  const first = new Map<string, { key: object; sentence: FailedSentence }>();
-  const last = new Map<string, object>();
-  for (const { key, sentence } of pieces) {
-    if (!sentence) continue;
-    if (!first.has(sentence.id)) first.set(sentence.id, { key, sentence });
-    last.set(sentence.id, key);
-  }
-  return {
-    starts: new Map([...first.values()].map(({ key, sentence }) => [key, sentence])),
-    ends: new Map(
-      [...first.values()].map(({ sentence }) => [last.get(sentence.id) as object, sentence]),
-    ),
-  };
-}
-
 /**
  * IncarnaMind's comments in one Word file, as both writers write them: on AI
  * text's passages, on Citations whose check failed and on sentences whose
@@ -589,7 +533,8 @@ export class Review {
       );
       out = out.replace(commentStart(id), "");
     }
-    return out;
+    const { unread } = this.choices;
+    return unread ? commentOnFirstWords(out, () => this.add(unread), this.styles().reference) : out;
   }
 
   commentedSentences(): FailedSentence[] {
@@ -622,8 +567,7 @@ export class Review {
       this.openComments.add(id);
       xml += commentStart(wordId);
     }
-    const sentence = this.sentences.starts.get(key);
-    if (sentence) {
+    for (const sentence of this.sentences.starts.get(key) ?? []) {
       const id = this.add(this.labels.failedSentence(sentence));
       this.openSentences.set(sentence.id, id);
       this.commented.set(sentence.id, sentence);
@@ -649,9 +593,9 @@ export class Review {
       this.open = null;
       this.aiTextMarks++;
     }
-    const sentence = this.sentences.ends.get(key);
-    const id = sentence && this.openSentences.get(sentence.id);
-    if (sentence && id !== undefined) {
+    for (const sentence of this.sentences.ends.get(key) ?? []) {
+      const id = this.openSentences.get(sentence.id);
+      if (id === undefined) continue;
       this.openSentences.delete(sentence.id);
       xml += commentEnd(id, this.styles().reference);
     }

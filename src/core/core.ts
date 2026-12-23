@@ -8,12 +8,14 @@ import { apiDecksCanvases } from "./core/apiDecksCanvases";
 import { apiDocuments } from "./core/apiDocuments";
 import { apiExports } from "./core/apiExports";
 import { apiFilesAgents } from "./core/apiFilesAgents";
+import { apiHandedFiles } from "./core/apiHandedFiles";
 import { apiLibrary } from "./core/apiLibrary";
 import { apiLifecycle } from "./core/apiLifecycle";
 import { apiLinkedFolders } from "./core/apiLinkedFolders";
 import { apiMeetings } from "./core/apiMeetings";
 import { apiMindStyle } from "./core/apiMindStyle";
 import { apiMinds } from "./core/apiMinds";
+import { apiNewVersions } from "./core/apiNewVersions";
 import { apiOwnAi } from "./core/apiOwnAi";
 import { apiProviders } from "./core/apiProviders";
 import { apiSettingsPrivacy } from "./core/apiSettingsPrivacy";
@@ -30,6 +32,7 @@ import { setupDocuments } from "./core/setupDocuments";
 import { setupEdits } from "./core/setupEdits";
 import { setupExports } from "./core/setupExports";
 import { setupFinalWiring } from "./core/setupFinalWiring";
+import { setupHandedOnDisk } from "./core/setupHandedOnDisk";
 import { setupHandOver } from "./core/setupHandOver";
 import { setupLibrary } from "./core/setupLibrary";
 import { setupMeetingAsk } from "./core/setupMeetingAsk";
@@ -92,7 +95,8 @@ export function createCore(adapters: CoreAdapters): Core {
   const s29 = { ...s28, ...setupDeckProposals(s28) };
   const s30 = { ...s29, ...setupAgentPrep(s29) };
   const s31 = { ...s30, ...setupAgents(s30) };
-  const s32 = { ...s31, ...setupMeetingSummaries(s31) };
+  const s31b = { ...s31, ...setupHandedOnDisk(s31) };
+  const s32 = { ...s31b, ...setupMeetingSummaries(s31b) };
   const s33 = { ...s32, ...setupMeetingBriefs(s32) };
   const s34 = { ...s33, ...setupOwnAiChecks(s33) };
   const s35 = { ...s34, ...setupOwnAiConversations(s34) };
@@ -103,6 +107,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ...apiConversations(ctx),
     ...apiSettingsPrivacy(ctx),
     ...apiDocuments(ctx),
+    ...apiNewVersions(ctx),
     ...apiLinkedFolders(ctx),
     ...apiLibrary(ctx),
     ...apiCitations(ctx),
@@ -114,6 +119,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ...apiCalendars(ctx),
     ...apiMeetings(ctx),
     ...apiFilesAgents(ctx),
+    ...apiHandedFiles(ctx),
     ...apiOwnAi(ctx),
     ...apiDecksCanvases(ctx),
     ...apiLifecycle(ctx),

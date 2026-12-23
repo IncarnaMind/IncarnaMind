@@ -5,6 +5,8 @@ import {
   type HomeFile,
   type HomeNote,
 } from "../../src/renderer/src/homeNextStep";
+import { nextStepParts } from "../../src/renderer/src/homeNextStepWords";
+import { checkAgainWords } from "../../src/renderer/src/notCheckedWords";
 import { noteStateOf } from "../../src/renderer/src/noteState";
 import { translate } from "../../src/shared/i18n";
 import { en } from "../../src/shared/i18n/en";
@@ -112,6 +114,21 @@ describe("Home's next step", () => {
     expect(
       choose({ note: note({ checkable: 3, toCheck: [1, 10, 24], tableCells: [24] }) }),
     ).toMatchObject({ kind: "check", count: 3 });
+  });
+
+  // protects=Home's number is what its press asks again (#5027); fails_when=a sentence too long to check is counted with those out of date
+  test("those out of date are counted without the sentences no check can settle", () => {
+    const step = choose({
+      note: note({
+        toCheck: [1, 2, 3],
+        recheck: [1, 2],
+        outdated: [1, 2],
+        failed: [3],
+        uncheckable: [3],
+        checkable: 3,
+      }),
+    });
+    expect(step).toMatchObject({ kind: "check", count: 2, again: true });
   });
 
   test("something that needs a look comes before anything not checked, and is named by its count", () => {
@@ -279,11 +296,41 @@ describe("A file the User's AI handed over (#4170)", () => {
     expect(translate("zh-CN", "home.next.check", { mind: "预算" })).toBe("核对“预算”");
   });
 
+  test("part of it checked and nothing found: Home offers Check for the lines that wait", () => {
+    const partly = { kind: "checked", total: 2, done: 1, partly: true } as const;
+    expect(choose(handed(partly))).toMatchObject({ kind: "check", count: 0 });
+    expect(choose(handed({ ...partly, look: 1 }))).toMatchObject({ kind: "look", count: 1 });
+  });
+
   const aboutFile = (step: ReturnType<typeof choose>) => step !== null && "file" in step;
 
   test("while it is checked, all of it fine, or older than the newest note, Home speaks of the note", () => {
     expect(aboutFile(choose(handed({ kind: "checking", total: 2, done: 1 })))).toBe(false);
     expect(aboutFile(choose(handed({ kind: "checked", total: 2, done: 2 })))).toBe(false);
     expect(aboutFile(choose(handed({}, "2026-10-20T09:00:00.000Z")))).toBe(false);
+  });
+
+  // protects=a workbook's results are of cells, so Home counts places (#5027); fails_when=it says sentences
+  test.each([
+    ["en", ["Check 3 places in “Budget” again", "Look at 1 place in “Budget”"]],
+    ["zh-CN", ["重新核对“Budget”中的 3 处", "查看“Budget”中需要留意的 1 处"]],
+  ] as const)("a workbook's step counts places (%s)", (language, words) => {
+    const said = (state: Partial<HomeFile["state"]>) => {
+      const step = choose({
+        ...handed({ kind: "checked", total: 4, done: 4, ...state }),
+        workbook: true,
+      });
+      if (!step) throw new Error("No step.");
+      const { before, name, after } = nextStepParts(
+        step,
+        (key, params) => translate(language, key, params),
+        language,
+      );
+      return `${before}${name}${after}`;
+    };
+    expect([said({ outdated: 3 }), said({ look: 1 })]).toEqual(words);
+    expect(
+      checkAgainWords(3, (key, params) => translate(language, key, params), language, true),
+    ).toBe(language === "en" ? "Check 3 again" : "重新核对 3 处");
   });
 });

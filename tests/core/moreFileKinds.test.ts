@@ -649,12 +649,26 @@ describe("Old Office, WPS, Pages and Keynote files say the plain next step (#762
     expect(en(skippedStep("Slides.dps").message)).toBe(
       "Save it as .pptx in WPS Office, then add it",
     );
+    expect(en(skippedStep("Call.M4A").message)).toBe(
+      "Recordings can’t be added yet. A transcript (.vtt) can.",
+    );
+    expect(zh(skippedStep("Call.mp4").message)).toBe(
+      "暂时无法添加录音或录像，可以添加转写稿（.vtt）。",
+    );
     expect(en(skippedStep("Report.pages").message)).toBe(
       "Export it as PDF from Pages, then add it",
     );
     expect(zh(skippedStep("Report.pages").message)).toBe("请从 Pages 导出为 PDF，然后再添加");
     expect(en(skippedStep("Talk.key").message)).toBe("Export it as PDF from Keynote, then add it");
     expect(zh(skippedStep("Talk.key").message)).toBe("请从 Keynote 导出为 PDF，然后再添加");
+    for (const name of ["Berths.eml", "Berths.MSG"]) {
+      expect(en(skippedStep(name, "unsupported-type").message)).toBe(
+        "Mail isn’t read yet: save it as PDF and add that, or paste its text into a note",
+      );
+      expect(zh(skippedStep(name, "unsupported-type").message)).toBe(
+        "暂不支持读取邮件：请另存为 PDF 后添加，或把正文粘贴到笔记中",
+      );
+    }
     expect(en(skippedStep("Archive.zip").message)).toBe(
       "IncarnaMind reads PDF, Word, Excel, PowerPoint, CSV, Markdown, pictures, RTF, HTML and text files",
     );

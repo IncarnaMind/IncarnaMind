@@ -14,6 +14,7 @@ export const messages = {
   "error.agent.noFolders": "至少选择一个文件夹，供智能体读取。",
   "error.agent.notConnected": "这个智能体尚未连接。",
   "error.agent.notConnectedNamed": "{agent} 尚未连接。",
+  "error.agent.notInstalled": "这台电脑未安装 {agent}。",
   "error.agent.proposeChoice": "是否允许智能体提出修改，必须是 true 或 false。",
   "error.agent.selectionTooLong": "文字太多，无法一次交给你的 AI。少选一些再试。",
   "error.agent.socketTooLong":

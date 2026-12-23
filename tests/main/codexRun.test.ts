@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { OwnAiProgress } from "../../src/core/agents/ownAiProgress";
 import {
   createRequestTraceChannel,
   type RequestTraceChannel,
@@ -36,6 +37,7 @@ import {
 } from "../../src/main/codexProvider";
 import { createOwnAi } from "../../src/main/ownAi";
 import { requestTraceLine } from "../../src/main/requestTraceStore";
+import { withSystemProxy } from "../../src/main/systemProxy";
 import { processRunning } from "../helpers/processRunning";
 import { runRecord } from "../helpers/runRecord";
 
@@ -250,6 +252,26 @@ describe("a check run on the User's own Codex (#3639)", () => {
     expect(existsSync(folder)).toBe(false);
   });
 
+  // protects=every call of a Tool is told as it starts and as it ends, so a Codex that then sends nothing is said to be silent; fails_when=a call's end isn't told and the check waits on it for good (#5003)
+  it("tells each Tool call as it starts and as it ends", async () => {
+    const steps: OwnAiProgress[] = [];
+    await createOwnAi({ command: null, codexCommand: "codex" }).run({
+      client: "codex",
+      server: server(),
+      tools: TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "The User pressed Check on their note “Tides” (mindId: m1). Check it.",
+      signal: new AbortController().signal,
+      progress: (step) => steps.push(step),
+    });
+    const calls = steps.filter((step) => step.kind === "tool");
+    const ended = calls.filter((step) => step.done);
+    expect(ended.length).toBeGreaterThan(0);
+    expect(calls.filter((step) => !step.done).map(({ id, name }) => ({ id, name }))).toEqual(
+      ended.map(({ id, name }) => ({ id, name })),
+    );
+  });
+
   // protects=a preflight that lists any tool besides IncarnaMind's allowed Tools and Codex's resource operations (a Codex that changed, a catalog field it no longer reads) ends the run before anything reaches a model, for the check to go by its link, and says nothing to the User; fails_when=exec starts beside a tool of Codex's own
   it("starts nothing when the preflight offers a tool of Codex's own", async () => {
     await mode("extra-tool");
@@ -262,13 +284,12 @@ describe("a check run on the User's own Codex (#3639)", () => {
     expect(execOf()).toBeUndefined();
   });
 
-  // protects=the watch stops a run at anything but its words, its reasoning and the allowed Tools' calls, and at a line it can't read, each with its own reason; a plan's limit, which Codex names no category for, reads as a service error; a Codex that ends before its turn starts sent nothing, for the link; fails_when=an outside action or an unreadable line goes on, or a limit reads as the check's own failure
+  // protects=the watch stops a run at anything but its words, its reasoning and the allowed Tools' calls, and at a line it can't read, each with its own reason; an ending Codex names no category for reads as a service error; a Codex that ends before its turn starts sent nothing, for the link; fails_when=an outside action or an unreadable line goes on, or a limit reads as the check's own failure
   it.each([
     ["outside", "outside"],
     ["other-tool", "outside"],
     ["other-server", "outside"],
     ["unreadable", "unreadable"],
-    ["limit", "service"],
     ["late", "unsupported"],
     ["early-item", "unsupported"],
     ["resource-list-elsewhere", "outside"],
@@ -278,6 +299,19 @@ describe("a check run on the User's own Codex (#3639)", () => {
   ])("ends a run that shows %s", async (shown, reason) => {
     await mode(shown);
     await expect(run()).resolves.toEqual({ kind: "failed", reason });
+  });
+
+  // protects=a ChatGPT plan at its limit, told by Codex's own sentence alone, reads as that with when it resets, in this computer's time (#4995); fails_when=the User is sent to check their sign-in, or reads a wrong time
+  it("tells a plan's limit and when it resets", async () => {
+    await mode("limit");
+    const resets = new Date();
+    resets.setDate(resets.getDate() + 4);
+    resets.setHours(21, 51, 0, 0);
+    await expect(run()).resolves.toEqual({
+      kind: "failed",
+      reason: "plan-limit",
+      limit: { kind: "plan", resetsAt: resets.toISOString() },
+    });
   });
 
   // protects=a catalog the binary prints that IncarnaMind can't read, and a preflight that exits on a switch this Codex no longer knows (a feature renamed in a later release), each leave the check to the link before exec starts; fails_when=a run starts with a catalog or switches Codex didn't take
@@ -356,20 +390,28 @@ describe("a check run on the User's own Codex (#3639)", () => {
     }
   });
 
-  // protects=a Codex that goes silent past the stall limit, or works past the run's limit, is stopped and says which; fails_when=a stuck or endless run keeps the check and its grant open
-  it("stops a run that stalls, and one that goes on past its limit", async () => {
+  // protects=a Codex that goes silent past the stall limit is stopped and says so, while one still at work goes on past the limit of a conversation's request until the check itself ends it (#4232); fails_when=a stuck run keeps the check and its grant open, or a run of a long check is cut off by a clock of its own
+  it("stops a run that stalls, and leaves one at work to its check's own clock", async () => {
     await mode("stall");
     await expect(run(undefined, undefined, { codexStallMs: 1_000 })).resolves.toEqual({
       kind: "failed",
       reason: "stalled",
     });
     await mode("slow");
-    await expect(
-      run(undefined, undefined, { runMs: 3_000, codexStallMs: 60_000 }),
-    ).resolves.toEqual({
-      kind: "failed",
-      reason: "timeout",
+    const check = new AbortController();
+    let started = false;
+    let ended = false;
+    const atWork = () => {
+      started = true;
+    };
+    const job = run(check.signal, atWork, { runMs: 500, codexStallMs: 60_000 }).finally(() => {
+      ended = true;
     });
+    await vi.waitFor(() => expect(started).toBe(true), { timeout: 15_000 });
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(ended).toBe(false);
+    check.abort();
+    await expect(job).rejects.toThrow();
   }, 30_000);
 
   // protects=a Codex check's thinking and its words as they come, however much of them, never count towards what a run may keep, while words it keeps past the cap stop it with its own reason, as on Claude Code (#3955); fails_when=a long honest check is cut off as "stopped before it finished", or a runaway goes on
@@ -512,16 +554,20 @@ describe("a check run on the User's own Codex (#3639)", () => {
 });
 
 describe("whether Codex can run a check", () => {
-  // protects=Codex runs a check only at 0.170.0 or later and signed in, by `codex login status`'s exit code alone; an older one, one signed out and one not found go by the link with nothing said; fails_when=an untested Codex or a signed-out one starts a run, or one that isn't there asks for consent
+  // protects=Codex runs a check only at 0.170.0 or later and signed in, by `codex login status`'s exit code alone; an older one, one signed out and one not found say which (#4995); fails_when=an untested Codex or a signed-out one starts a run, or the User is told to install a Codex they have
   it("reads missing, too old, signed out and ready", async () => {
     const own = createOwnAi({ command: null, codexCommand: "codex" });
     await expect(own.status("codex")).resolves.toEqual({ kind: "ready" });
     await mode("old");
     own.invalidatePreflight?.("codex");
-    await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
+    await expect(own.status("codex")).resolves.toEqual({
+      kind: "too-old",
+      found: "0.169.0",
+      lowest: "0.170.0",
+    });
     await mode("signed-out");
     own.invalidatePreflight?.("codex");
-    await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
+    await expect(own.status("codex")).resolves.toEqual({ kind: "signed-out" });
     shell.PATH = "/nowhere";
     own.invalidatePreflight?.("codex");
     await expect(own.installed("codex")).resolves.toBe(false);
@@ -568,6 +614,13 @@ describe("whether Codex can run a check", () => {
     const preflight = starts.find((start) => start.args[1] === "prompt-input");
     const exec = execOf();
     if (!preflight || !exec) throw new Error("expected preflight and exec");
+    // The system is asked how to reach the provider's own address, not only OpenAI's (#5055).
+    const asked: string[] = [];
+    await withSystemProxy({}, launch.mock.lastCall?.[0], async (url) => {
+      asked.push(url);
+      return "DIRECT";
+    });
+    expect(asked).toContain("https://api.deepseek.test");
     // Custom provider runs in isolated temp CODEX_HOME with 0o600 config.toml, no --ignore-user-config, and zero secrets in argv.
     expect(exec.args).not.toContain("--ignore-user-config");
     expect(exec.env.CODEX_HOME).toMatch(/codex-home$/);

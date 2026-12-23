@@ -223,6 +223,7 @@ export function NarrowAppliedDock({ editor, children }: { editor: Editor; childr
     <div
       ref={ref}
       data-testid="applied-change-narrow"
+      data-page-foot=""
       className="change-card-narrow"
       style={{ visibility: "hidden" }}
     >

@@ -66,7 +66,7 @@ export function keepScanFields(
   };
 }
 
-const samePlace = (a: CitationAttributes, b: CitationAttributes): boolean =>
+export const samePlace = (a: CitationAttributes, b: CitationAttributes): boolean =>
   a.documentId === b.documentId &&
   a.passageId === b.passageId &&
   a.quote === b.quote &&
@@ -84,14 +84,18 @@ export function unsureQuotesOf(
 
 /**
  * `check` with the User's word that `quote` matches its page (#535, #4346), on every copy of it the
- * mark keeps: its evidence, its parts' and the quotes beside them.
+ * mark keeps: its evidence, its parts' and the quotes beside them. `matches` false takes it back.
  */
 export function withPageChecked(
   check: ClaimCheckAttributes,
   quote: CitationAttributes,
+  matches = true,
 ): ClaimCheckAttributes {
-  const checked = (citation: CitationAttributes): CitationAttributes =>
-    samePlace(citation, quote) ? { ...citation, pageChecked: true } : citation;
+  const checked = (citation: CitationAttributes): CitationAttributes => {
+    if (!samePlace(citation, quote)) return citation;
+    const { pageChecked: _taken, ...rest } = citation;
+    return matches ? { ...rest, pageChecked: true } : rest;
+  };
   return {
     ...check,
     evidence: check.evidence && checked(check.evidence),

@@ -92,17 +92,17 @@ describe("the Citations a quote is checked with", () => {
   });
 });
 
-// protects=the shared splitter is main's: every check other than quoted words reads "i.e. “…”" as one sentence and keeps "。“" where it was, so claim checks and checks stored before are unchanged (#2712); fails_when=the splitter cuts after an abbreviation it doesn't list, or moves an opening mark, and old checks read edited; no_claim=quoted words, above.
+// protects=the shared splitter, which every check other than quoted words reads by, keeps "i.e. “…”" one sentence and an opening mark with the sentence it opens (#5013); fails_when=a check judges half a sentence, or a sentence with the mark of the next; no_claim=quoted words, above.
 test.each([
   [
     "The clause does not cover affiliates, i.e. “any entity controlled by the parent”.",
     ["The clause does not cover affiliates, i.e. “any entity controlled by the parent”."],
   ],
-  ["收入增长了。“每周收取5%的费用”董事会说。", ["收入增长了。“", "每周收取5%的费用”董事会说。"]],
+  ["收入增长了。“每周收取5%的费用”董事会说。", ["收入增长了。", "“每周收取5%的费用”董事会说。"]],
   [
     "Revenue rose. “The fee is 5% per week” said the board.",
     ["Revenue rose.", "“The fee is 5% per week” said the board."],
   ],
-])("every other check reads %s as main does", (text, sentences) => {
+])("every other check reads the sentences of %s", (text, sentences) => {
   expect(sentenceSpans(text).map(({ from, to }) => text.slice(from, to))).toEqual(sentences);
 });

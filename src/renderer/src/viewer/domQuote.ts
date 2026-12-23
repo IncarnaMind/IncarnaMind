@@ -5,8 +5,18 @@
  * Citation check's own matcher (`findQuoteInPieces`) over the DOM's text
  * nodes, a line break between blocks, so the badge and the highlight agree.
  */
-import { findQuoteInPieces, type TextPiece, type TextRange } from "../../../shared/quoteMatch";
-import { nestPieceSpans, type PieceSpan, preparePieces } from "../../../shared/quotePieces";
+import {
+  findQuoteInPieces,
+  type PieceRange,
+  type TextPiece,
+  type TextRange,
+} from "../../../shared/quoteMatch";
+import {
+  nestPieceSpans,
+  type PieceSpan,
+  type PreparedPieces,
+  preparePieces,
+} from "../../../shared/quotePieces";
 
 const BLOCKS = new Set([
   "P",
@@ -183,6 +193,27 @@ interface PieceWrap extends PieceSpan {
   style: MarkStyle;
 }
 
+/** A quote to mark; `pick` where the first place its words stand may not be its own. */
+export interface MarkedQuote {
+  quote: string;
+  style: MarkStyle;
+  pick?: "last" | "only";
+}
+
+/** The last place `quote` stands, or its only one; null when it stands in several. */
+function pickPlace(
+  pieces: PreparedPieces,
+  quote: string,
+  pick: "last" | "only",
+): PieceRange[] | null {
+  const found: PieceRange[][] = [];
+  pieces.find(quote, (ranges) => {
+    found.push(ranges);
+    return false;
+  });
+  return (pick === "last" || found.length === 1 ? found.at(-1) : null) ?? null;
+}
+
 /**
  * Finds and wraps many quotes in `nodes` in one pass: prepares `piecesOf(nodes)` once so the
  * document text is normalised once, prefers unclaimed occurrences when a quote appears more than
@@ -190,7 +221,7 @@ interface PieceWrap extends PieceSpan {
  */
 export function markTexts(
   nodes: readonly Text[],
-  items: readonly { quote: string; style: MarkStyle }[],
+  items: readonly MarkedQuote[],
 ): (HTMLElement[] | null)[] {
   if (nodes.length === 0 || items.length === 0) return items.map(() => null);
   const prepared = preparePieces(piecesOf(nodes));
@@ -209,7 +240,9 @@ export function markTexts(
   for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
     const item = items[itemIndex];
     if (!item) continue;
-    const found = prepared.find(item.quote, hasNoOverlap);
+    const found = item.pick
+      ? pickPlace(prepared, item.quote, item.pick)
+      : prepared.find(item.quote, hasNoOverlap);
     if (!found || found.length === 0) continue;
     for (let partIndex = 0; partIndex < found.length; partIndex++) {
       const part = found[partIndex];

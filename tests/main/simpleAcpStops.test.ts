@@ -3,8 +3,12 @@
  * the program the User's Stop apart from any other stop (#4144).
  */
 import { describe, expect, it } from "vitest";
-import type { AcpConversationRun } from "../../src/main/acpAdapter";
-import { executeSimpleAcpOwn, type SimpleAcpRuntime } from "../../src/main/ownAiSimpleAcp";
+import type { AcpConversationRun, AcpSealedCheckRun } from "../../src/main/acpAdapter";
+import {
+  executeSimpleAcpCheck,
+  executeSimpleAcpOwn,
+  type SimpleAcpRuntime,
+} from "../../src/main/ownAiSimpleAcp";
 
 const runtime: SimpleAcpRuntime = {
   runMs: 60_000,
@@ -63,5 +67,35 @@ describe("the simple ACP runner's stops (#4144)", () => {
     const { given, signal } = await runWith();
     expect(given?.stopSignal).toBe(signal);
     expect(given?.hardStop).toBeUndefined();
+  });
+});
+
+describe("a check on the simple ACP runner (#4232)", () => {
+  // protects=a check on OpenCode or Qwen Code has no time limit beside the check's own clock; fails_when=its run is cut off fifteen minutes after it began, however well it goes
+  it.each(["OpenCode", "Qwen Code"] as const)("leaves %s to the check's clock", async (agent) => {
+    const { signal } = new AbortController();
+    let given: AcpSealedCheckRun | undefined;
+    const end = await executeSimpleAcpCheck(
+      { ...runtime, runMs: 20 },
+      agent,
+      async (run) => {
+        given = run;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return run.signal.aborted
+          ? { kind: "failed", reason: "timeout" }
+          : { kind: "finished", reply: "Checked." };
+      },
+      {
+        client: agent === "OpenCode" ? "opencode" : "qwen-code",
+        server: { command: "agent", args: [], env: {} },
+        tools: ["check_mind_yourself"],
+        instructions: "Check.",
+        prompt: "Check the note.",
+        signal,
+      },
+      "/bin/agent",
+    );
+    expect(end).toEqual({ kind: "finished", reply: "Checked." });
+    expect(given?.signal).toBe(signal);
   });
 });

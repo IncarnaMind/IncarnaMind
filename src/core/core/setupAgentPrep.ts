@@ -2,13 +2,16 @@ import * as Y from "yjs";
 import { foundElsewhere } from "../../shared/claimChecks";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { mindScopeOf } from "../../shared/mindScope";
+import { isOutOfDate, outOfDateLook } from "../../shared/outOfDate";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { verificationOf } from "../../shared/verification";
 import type { HandedMarks } from "../agentFiles/handOver";
+import { placeWords } from "../agents/askWhere";
 import { createFileCiting } from "../agents/citedFiles";
 import { readCustomAcpCommand } from "../agents/customAcpCore";
 import type { FoundClaim } from "../agents/handedFiles";
 import { createSkillFiles, NO_SKILL_FILES } from "../agents/skillFiles";
+import { filePlacesOf } from "../answers/checks/filePlaces";
 import { checkedSentences } from "../answers/checks/sentences";
 import { readingOf } from "../answers/checks/standing";
 import { inTextBox } from "../answers/checks/textBox";
@@ -70,26 +73,23 @@ export function setupAgentPrep(ctx: Stage29) {
   function handedMarks(
     mindId: string,
     reach: ReadonlySet<string> | null,
-  ): Omit<HandedMarks, "needLook"> & { needLook: (FoundClaim & { checkId: string })[] } {
+  ): Omit<HandedMarks, "needLook" | "left"> & {
+    needLook: (FoundClaim & { checkId: string })[];
+    supportedIds: string[];
+    outdated: { all: number; look: number };
+  } {
     const say = (key: MessageKey, params?: MessageParams) =>
       translate(settings.get().language, key, params);
-    const kind = handedFiles.ofMind(mindId)?.file.kind;
+    const handed = handedFiles.ofMind(mindId)?.file.kind;
     return checkTargets.peek(mindId, (fragment) => {
       const verification = fragment.doc ? verificationOf(fragment.doc) : null;
-      const pages = verification?.pages ?? {};
-      // A workbook's tables each come under their sheet's name.
-      const sheets = new Map<string, string>();
-      let heading = "";
-      for (const block of fragment.toArray()) {
-        if (!(block instanceof Y.XmlElement)) continue;
-        if (block.nodeName === "heading") heading = textOfBlock(block);
-        else if (block.nodeName === "table") {
-          for (const each of block.createTreeWalker(() => true)) {
-            const id = each instanceof Y.XmlElement ? each.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-            if (typeof id === "string") sheets.set(id, heading);
-          }
-        }
-      }
+      const placeOf = filePlacesOf(
+        fragment,
+        handed ??
+          checkTargets.documentOf(mindId)?.kind ??
+          (verification?.workbook ? "xlsx" : verification?.slides ? "pptx" : undefined),
+        verification,
+      );
       const reading = readingOf(fragment, {
         versions: reach === null ? versionsFor(mindId) : documentVersions(),
         folderId: folderOfNote(mindId),
@@ -98,10 +98,23 @@ export function setupAgentPrep(ctx: Stage29) {
         title: checkTargets.title(mindId),
       });
       const liveDocs = documents.names();
-      let supported = 0;
+      // A wide sheet's row holds many results, and is read once for them all (#4972).
+      const rowTexts = new Map<Y.XmlElement, string>();
+      const textOfRow = (row: Y.XmlElement): string => {
+        const known = rowTexts.get(row);
+        if (known !== undefined) return known;
+        const text = row
+          .toArray()
+          .map((cell) => (cell instanceof Y.XmlElement ? textOfBlock(cell) : ""))
+          .join(" | ");
+        rowTexts.set(row, text);
+        return text;
+      };
+      const supportedIds: string[] = [];
       let checking = 0;
       let judged = 0;
       const stale: string[] = [];
+      const outdated = { all: 0, look: 0 };
       const needLook: (FoundClaim & { checkId: string })[] = [];
       for (const marked of checkedSentences(fragment)) {
         const { element, sentence } = marked;
@@ -114,10 +127,12 @@ export function setupAgentPrep(ctx: Stage29) {
         judged++;
         // Not counted: a check makes it again, and told as not checked if none can.
         if (shown.state === "needs-recheck") stale.push(check.id);
+        if (isOutOfDate(shown)) outdated.all++;
+        if (outOfDateLook(shown, check)) outdated.look++;
         // The writer's own view, and what the User keeps as theirs: the check doesn't rule on it.
         if (shown.state === "own-view" || shown.state === "kept") continue;
         if (shown.state === "supported" || foundElsewhere({ shown, check })) {
-          supported++;
+          supportedIds.push(check.id);
           continue;
         }
         if (shown.state === "not-checked" && shown.reason === "assistant-conclusion") continue;
@@ -128,8 +143,6 @@ export function setupAgentPrep(ctx: Stage29) {
               ? "not-checked"
               : shown.state;
         const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-        const page = typeof id === "string" ? pages[id] : undefined;
-        const sheet = typeof id === "string" ? sheets.get(id) : undefined;
         const row =
           element.parent instanceof Y.XmlElement && !inTextBox(element)
             ? element.parent.parent
@@ -144,21 +157,9 @@ export function setupAgentPrep(ctx: Stage29) {
             ? null
             : (check.says ?? check.unsupported?.reason ?? null);
         needLook.push({
-          where:
-            kind === "xlsx" && sheet
-              ? say("agents.handOver.where.sheet", { sheet })
-              : kind === "pptx" && page !== undefined
-                ? say("agents.handOver.where.slide", { n: page })
-                : kind === "pdf" && page !== undefined
-                  ? say("agents.handOver.where.page", { n: page })
-                  : null,
+          where: placeWords(typeof id === "string" ? placeOf(id) : null, say),
           text:
-            row instanceof Y.XmlElement && row.nodeName === "tableRow"
-              ? row
-                  .toArray()
-                  .map((cell) => (cell instanceof Y.XmlElement ? textOfBlock(cell) : ""))
-                  .join(" | ")
-              : sentence,
+            row instanceof Y.XmlElement && row.nodeName === "tableRow" ? textOfRow(row) : sentence,
           result,
           // Unknown reads may include a Document since deleted that was out of reach (#4080).
           says: readSet.unknown && reach !== null ? null : rawSays,
@@ -170,9 +171,11 @@ export function setupAgentPrep(ctx: Stage29) {
       }
       const workbook = verification?.workbook;
       return {
-        supported,
+        supported: supportedIds.length,
+        supportedIds,
         checking,
         stale,
+        outdated,
         judged,
         needLook,
         formulas: workbook

@@ -17,6 +17,8 @@ export const messages = {
   "agents.handOver.notChecked.consent-needed":
     "用户还没有允许把 IncarnaMind 的核对发送到其 AI 模型服务，所以没有核对。用户可以在它的笔记里核对。",
   "agents.handOver.notChecked.failed": "核对失败：{message}",
+  "agents.handOver.notChecked.left":
+    "这一版只核对了一部分：新写的和改过的内容还没有核对，不要告诉用户文件没有问题。等用户在 IncarnaMind 里点“核对”；如果用户让你核对，现在就核对：用它的 mindId 调用 check_mind_yourself，再用 report_check 交回结果。",
   "agents.handOver.notChecked.local-mode":
     "IncarnaMind 已开启“所有内容都留在这台电脑上”，所以没有核对。",
   "agents.handOver.notChecked.no-documents": "它所在的文件夹里没有可用来核对的文档。",
@@ -45,6 +47,7 @@ export const messages = {
   "agents.handOver.unreadable":
     "IncarnaMind 只读取你给出的路径上的文件，但那里没有能读取的文件：请给出文件本身的完整路径，不要给文件夹或链接。",
   "agents.handOver.untitled": "未命名文件",
+  "agents.handOver.where.cell": "工作表“{sheet}”的 {cell} 单元格",
   "agents.handOver.where.page": "第 {n} 页",
   "agents.handOver.where.sheet": "工作表“{sheet}”",
   "agents.handOver.where.slide": "第 {n} 张幻灯片",

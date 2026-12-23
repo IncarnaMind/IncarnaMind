@@ -4,6 +4,8 @@ export const messages = {
   "all.check.checking": "Checking {done} of {total}",
   "all.check.checking.uncounted": "Checking…",
   "all.check.look": "{count} to look at",
+  "all.check.outdated": "{count} to check again",
+  "all.check.outdated.one": "1 to check again",
   "all.column.check": "Check",
   "all.column.folder": "Folder",
   "all.column.name": "Name",

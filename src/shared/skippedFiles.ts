@@ -40,7 +40,15 @@ const STEPS: Readonly<Record<string, Step>> = {
   ".numbers": { convert: null, message: "skipped.next.numbers" },
   ".key": { convert: null, message: "skipped.next.keynote" },
   ".caj": { convert: null, message: "skipped.next.caj" },
+  ".eml": { convert: null, message: "skipped.next.mail" },
+  ".msg": { convert: null, message: "skipped.next.mail" },
 };
+
+const RECORDINGS: ReadonlySet<string> = new Set(
+  ".aac .aiff .amr .avi .flac .m4a .m4v .mka .mkv .mov .mp3 .mp4 .mpeg .mpg .oga .ogg .opus .wav .weba .webm .wma .wmv".split(
+    " ",
+  ),
+);
 
 /** The extension of a file's name, lower case with its dot; "" when it has none. */
 export function extensionOf(name: string): string {
@@ -54,6 +62,7 @@ const REASON_STEPS: Readonly<Partial<Record<SkipReason, MessageKey>>> = {
   "no-extension": "skipped.next.noExtension",
   "extension-spaces": "skipped.next.extensionSpaces",
   unreadable: "skipped.next.unreadable",
+  "in-use": "skipped.next.inUse",
 };
 
 /**
@@ -69,7 +78,9 @@ export function skippedStep(name: string, reason?: SkipReason): Step {
   if (message) {
     return { convert: null, message, params: { ext: extensionOf(name.trimEnd()) } };
   }
-  return STEPS[extensionOf(name)] ?? { convert: null, message: "skipped.next.other" };
+  const extension = extensionOf(name);
+  if (RECORDINGS.has(extension)) return { convert: null, message: "skipped.next.recording" };
+  return STEPS[extension] ?? { convert: null, message: "skipped.next.other" };
 }
 
 /** The step for a Word, Excel or PowerPoint 97–2003 file, whatever its name (#4032). */

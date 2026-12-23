@@ -12,7 +12,7 @@
  *    the Note".
  */
 
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -34,6 +34,7 @@ import {
   toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 let dataDir: string;
 let sources: string;
@@ -45,11 +46,7 @@ test.beforeEach(async () => {
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
 });
 
 test.afterEach(async () => {
@@ -137,7 +134,7 @@ async function waitTurnEnded(window: Page, mindId: string, before: number) {
 test("English: Document reply carries Citations (including not-found), checks on press with read-only ClaimCard, puts unchecked & checked replies in the Note with Undo, and stays clean for non-Document replies", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -287,7 +284,7 @@ test("English: Document reply carries Citations (including not-found), checks on
 test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCard, Put it in the Note, and non-Document reply", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);
@@ -391,7 +388,7 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
 test("a reply kept when the run's time ran out with a server still running in the background offers Check and Put it in the Note, with the line saying it was stopped; one with no words offers neither, in English and Chinese (#3903)", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
       INCARNAMIND_TEST_OWN_AI_RUN_MS: "4000",
@@ -480,7 +477,7 @@ test("a reply kept when the run's time ran out with a server still running in th
 test("while a server it started in the background runs on after its answer, the reply shows at once and the line says a command still runs and Stop ends it; Stop keeps the reply, in English and Chinese (#3903)", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   await acceptPlainTextKeys(window);

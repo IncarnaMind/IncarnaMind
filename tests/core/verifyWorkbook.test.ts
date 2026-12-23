@@ -169,6 +169,38 @@ describe("Check a workbook", () => {
     expect(Object.keys(verification?.pages ?? {}).length).toBeGreaterThan(8);
   });
 
+  test("a sum that stops short of the figure beside its range is kept, though its result is right", async () => {
+    const { core, sources } = await setUp();
+    const book = new WorkbookBuilder();
+    book
+      .sheet("Costs")
+      .text("B1", "Build cost")
+      .text("A2", "Airport")
+      .number("B2", 41000)
+      .text("A3", "Harbour")
+      .number("B3", 38000)
+      .text("A4", "Railway Station")
+      .number("B4", 52000)
+      .text("A5", "All stations")
+      .formula("B5", "SUM(B2:B3)", 79000);
+    const result = await checkBook(core, await writeSourceFile(sources, "Costs.xlsx", book.xlsx()));
+    const { client } = tableOf(result);
+    const workbook = verificationOf(client.doc)?.workbook;
+    expect(workbook).toMatchObject({
+      checked: 1,
+      differs: [],
+      leftOut: [
+        {
+          cell: "Costs!B5",
+          quote: "All stations\t79000",
+          figures: [{ heading: "Railway Station", shown: "52000" }],
+          more: 0,
+        },
+      ],
+    });
+    expect(workbook?.formulaBlocks).toContain(workbook?.leftOut?.[0]?.blockId);
+  });
+
   test("only the rows with typed-in numbers are claims: a formula's number is the workbook's own working", async () => {
     const { core, path, sorted } = await setUp();
     const result = await checkBook(core, path);
@@ -525,6 +557,11 @@ describe("Check a workbook", () => {
       checked: 2,
       differs: [{ cell: "Plan!C4", saved: "58000", worked: "57000" }],
     });
+    // The formula that differs needs a look, as the workbook's own card counts it.
+    const added = (await core.listDocuments()).find(({ name }) => name === "Plan and inputs");
+    expect(await core.checkStates([{ kind: "file", documentId: added?.id ?? "" }])).toMatchObject([
+      { kind: "checked", look: 1 },
+    ]);
   });
 
   // protects=a formula the file saved no result for shows what it works out to in its cell's own number format, as the file would show it (#3412); fails_when=a money or percent cell shows a plain number, or a cell with no format shows one

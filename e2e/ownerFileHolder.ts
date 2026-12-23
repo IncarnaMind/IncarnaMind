@@ -10,7 +10,21 @@ export interface OwnerFileHolder {
   release(): Promise<void>;
 }
 
-export async function holdOwnerFile(file: string, log: string): Promise<OwnerFileHolder> {
+export interface HoldOptions {
+  /** What other programs may still do with the file: read it, as Word leaves it, or nothing. */
+  share?: "Read" | "None";
+  /** What the holder opens it for. With `share` "None", only "ReadWrite" keeps Node from reading it. */
+  access?: "Read" | "ReadWrite";
+  /** A file the holder saves as `file`, as Office does (a new file beside it takes its place), and holds at once. */
+  saving?: string;
+}
+
+/** Holds a file open in a process of its own, as another program does on Windows. */
+export async function holdOwnerFile(
+  file: string,
+  log: string,
+  { share = "Read", saving, access = "Read" }: HoldOptions = {},
+): Promise<OwnerFileHolder> {
   const script = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -25,9 +39,16 @@ function Write-Event($value) {
 $stream = $null
 $started = $null
 try {
-  $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+  if ($env:INCARNAMIND_TEST_OWNER_SAVING) {
+    $beside = $file + '.~tmp'
+    [System.IO.File]::Copy($env:INCARNAMIND_TEST_OWNER_SAVING, $beside, $true)
+    [System.IO.File]::SetLastWriteTimeUtc($beside, [System.DateTime]::UtcNow)
+    [System.IO.File]::Delete($file)
+    [System.IO.File]::Move($beside, $file)
+  }
+  $stream = [System.IO.File]::Open($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::${access}, [System.IO.FileShare]::${share})
   $started = [System.DateTimeOffset]::UtcNow
-  Write-Event(@{ event = 'holding'; pid = $PID; at = $started.ToString('o'); file = $file; share = 'Read'; deleteShared = $false })
+  Write-Event(@{ event = 'holding'; pid = $PID; at = $started.ToString('o'); file = $file; share = '${share}'; deleteShared = $false })
   if ([Console]::In.ReadLine() -ne 'release') { throw 'The owner-file holder closed without being released.' }
 } finally {
   if ($stream) {
@@ -43,6 +64,7 @@ try {
       ...homeEnv(dirname(log)),
       INCARNAMIND_TEST_OWNER_FILE: file,
       INCARNAMIND_TEST_OWNER_HOLDER_LOG: log,
+      INCARNAMIND_TEST_OWNER_SAVING: saving ?? "",
     },
     windowsHide: true,
     stdio: "pipe",

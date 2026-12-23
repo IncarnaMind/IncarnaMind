@@ -2,9 +2,21 @@ name: Run named specs
 
 # The smoke specs a change touched, on a clean GitHub-hosted machine, so they need not run on your
 # computer: Actions › Run named specs › Run workflow, or `node scripts/run-specs.mjs`
-# (docs/agents/checks.md). By hand only and apart from ci.yml, so a run never blocks or replaces a
-# required check.
+# (docs/agents/checks.md). Apart from ci.yml, so a run never blocks or replaces a required check.
+# Nightly (nightly.yml) and the Windows sweep (windows-sweep.yml) run their specs through it too.
 on:
+  workflow_call:
+    inputs:
+      specs:
+        required: true
+        type: string
+      os:
+        required: true
+        type: string
+      batch:
+        description: Tells the runs of one caller apart, and from a run by hand
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       specs:
@@ -45,18 +57,18 @@ env:
 concurrency:
   # One run per branch and machine: a new dispatch replaces the one still going. macOS runners
   # are few, and the Nightly shares them.
-  group: specs-${{ github.ref }}-${{ inputs.os }}
+  group: specs-${{ github.ref }}-${{ inputs.os }}${{ inputs.batch }}
   cancel-in-progress: true
 
 jobs:
   specs:
     name: Specs on ${{ inputs.os }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os] }}
-    timeout-minutes: 45
+    timeout-minutes: 70
     # The inputs reach the steps only as environment variables, never inside a script's text.
     env:
       SPECS: ${{ inputs.specs }}
-      REPEAT: ${{ inputs.repeat }}
+      REPEAT: ${{ inputs.repeat || 1 }}
       GREP: ${{ inputs.grep }}
       WORKERS: ${{ inputs.workers }}
       PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/report.json
@@ -138,7 +150,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: specs-${{ inputs.os }}-${{ github.run_id }}
+          name: specs-${{ inputs.os }}${{ inputs.batch }}-${{ github.run_id }}
           path: test-results/
           retention-days: 7
           if-no-files-found: ignore
@@ -147,7 +159,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: specs-report-${{ inputs.os }}-${{ github.run_id }}
+          name: specs-report-${{ inputs.os }}${{ inputs.batch }}-${{ github.run_id }}
           path: test-results/report.json
           retention-days: 7
           if-no-files-found: ignore

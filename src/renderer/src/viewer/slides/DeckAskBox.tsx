@@ -7,6 +7,7 @@
  */
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentPairing, Document } from "../../../../core/api";
+import { saidNotInstalled } from "../../agentNotInstalled";
 import { writeClipboardText } from "../../clipboard";
 import { useViewerHandle } from "../../commands/handles";
 import { AskArrowIcon, RemoveIcon, StopLineIcon } from "../../components/icons";
@@ -183,7 +184,7 @@ export function DeckAskBox({
         }
         setInput("");
       } catch (err) {
-        setAskError(errorMessage(err, t));
+        if (!(await saidNotInstalled(err, primary.client))) setAskError(errorMessage(err, t));
       } finally {
         setSending(false);
       }

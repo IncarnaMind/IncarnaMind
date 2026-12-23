@@ -3,6 +3,7 @@ import type { Core, Document } from "../../src/core";
 import { quoteInUnits } from "../../src/shared/locations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { buildPdf } from "../helpers/pdf";
 
 /*
  * A Citation's quote as its Document's text reads it (#905), through the core's public
@@ -151,5 +152,52 @@ describe("A Citation's quote, read as words", () => {
     expect(await read(plain.core, plain.document, "**Role:** Dispatcher, Marlow Point depot")).toBe(
       "**Role:** Dispatcher, Marlow Point depot",
     );
+  });
+
+  // protects=#4992: a quote over several rows of a PDF's table is shown row by row, in Chinese too, whose stored page runs them together, while the quote itself and a paragraph's lines stay as they were; fails_when=two rows' figures stand on one line, or a paragraph is broken at its page's lines
+  test.each([
+    {
+      name: "Accounts.pdf",
+      text: ["The council paid for the roof at Mill Street and", "for the new boiler."],
+      rows: [
+        ["Item", "Budget", "Spent"],
+        ["Staff", "2,410", "2,385"],
+        ["Buildings", "610", "587"],
+        ["Total", "3,020", "2,972"],
+      ],
+      prose: "The council paid for the roof at Mill Street and for the new boiler.",
+    },
+    {
+      name: "决算表.pdf",
+      text: ["县农业农村局为冷库建设拨付", "专项资金。"],
+      rows: [
+        ["项目", "预算（万元）", "实际支出"],
+        ["鲜叶收购", "15,200", "14,980"],
+        ["人工", "3,100", "3,160"],
+        ["合计", "18,300", "18,140"],
+      ],
+      prose: "县农业农村局为冷库建设拨付专项资金。",
+    },
+  ])("a quote over several rows of a PDF's table keeps them apart: $name", async (words) => {
+    const { name, text, rows, prose } = words;
+    const placed = [
+      ...text.map((line, index) => ({ text: line, x: 72, y: 720 - index * 14 })),
+      ...rows.flatMap((row, index) =>
+        row.map((cell, column) => ({ text: cell, x: 72 + column * 130, y: 660 - index * 16 })),
+      ),
+    ];
+    const core = startCore(await createTempDataFolder());
+    const sources = await createTempDataFolder();
+    const [document] = await addAndProcess(core, [
+      await writeSourceFile(sources, name, buildPdf([{ placed }])),
+    ]);
+    const quote = `${rows[1]?.join(" ")} ${rows[2]?.join(" ")} ${rows[3]?.slice(0, 2).join(" ")}`;
+    const shown = await read(core, document as Document, quote);
+    expect(shown?.split("\n")).toEqual([
+      rows[1]?.join(" "),
+      rows[2]?.join(" "),
+      rows[3]?.slice(0, 2).join(" "),
+    ]);
+    expect(await read(core, document as Document, prose)).toBe(prose);
   });
 });

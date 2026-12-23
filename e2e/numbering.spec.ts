@@ -22,7 +22,8 @@ import {
  * schemes at every level from Aa › Numbering, their markers right-aligned 8px before the text at
  * Word's indents; a typed first marker beginning a list and ⌘Z putting it back; Tab and Shift-Tab,
  * one ⌘Z each; a list item's right-click menu and ⌘K reaching Numbering ›, Restart at 1 and
- * Continue numbering; a wide marker moving its text by 12px; markers neither copied nor found.
+ * Continue numbering; a wide marker moving its text by 12px; markers never found, and copied
+ * only into the plain text.
  * English at 1,600 px, Chinese at 900 px.
  */
 const UNDO = "ControlOrMeta+z";
@@ -263,7 +264,7 @@ for (const { language, width, items: words } of SETTINGS) {
     await app.close();
   });
 
-  test(`a list item's right-click menu and ⌘K reach Numbering ›, Restart at 1 and Continue numbering; markers aren't copied or found (${language}, ${width} px)`, async () => {
+  test(`a list item's right-click menu and ⌘K reach Numbering ›, Restart at 1 and Continue numbering; markers aren't found, and only plain text has them (${language}, ${width} px)`, async () => {
     test.setTimeout(120_000);
     const { app, window, editor } = await openMind(language, width);
     await window.keyboard.type(`1. ${words[0]}`);
@@ -336,6 +337,7 @@ for (const { language, width, items: words } of SETTINGS) {
     await window.keyboard.press(UNDO);
     await expect.poll(() => markers(editor)).toEqual(["1.", "2.", "1.", "2."]);
     await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expect.poll(() => markers(editor)).toEqual(["1.", "2.", "(a)", "(b)"]);
 
     // Cut, Copy and Paste in the menu do what the Edit menu's do, where the right-click was.
     await slideSelect(window, itemText(items(editor).nth(3)), words[3]);
@@ -363,6 +365,7 @@ for (const { language, width, items: words } of SETTINGS) {
       line: itemText(items(editor).nth(3)),
       words: words[3],
     });
+    const [, , third, fourth] = await markers(editor);
     const copied = await editor.evaluate((element) => {
       const data = new DataTransfer();
       element.dispatchEvent(
@@ -370,9 +373,8 @@ for (const { language, width, items: words } of SETTINGS) {
       );
       return { text: data.getData("text/plain"), html: data.getData("text/html") };
     });
-    expect(copied.text).toContain(words[2]);
     expect(copied.html).not.toContain("(a)");
-    expect(copied.text).not.toContain("(a)");
+    expect(copied.text).toBe(`${third} ${words[2]}\n${fourth} ${words[3]}`);
     await pointAndClick(window, itemText(items(editor).nth(3)));
     await window.keyboard.press("ControlOrMeta+F");
     await window.keyboard.type("(a)");

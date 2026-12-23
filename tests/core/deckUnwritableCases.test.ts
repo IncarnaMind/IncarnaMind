@@ -267,6 +267,35 @@ describe("Unwritable deck file cases via DeckFiles adapter (#149 part 3)", () =>
     expect(waiting).toMatchObject({ why: "locked", name: "Plan.pptx", lock: ".~lock.Plan.pptx#" });
   });
 
+  // protects=a deck an app opens while the write is on its way isn't replaced under it, and the change waits (#1741); fails_when=the lock file is looked for only before the write
+  it("an app that opens the deck while the write is on its way: reports locked, leaves the file, and keeps the edit", async () => {
+    const node = createNodeDeckFiles({ detectDataless: false });
+    let opened = false;
+    const { core, files, path, original, document } = await setup({
+      deckFiles: {
+        access: async (target, mode) => {
+          if (opened && mode === "exists" && target === join(files, "~$Plan.pptx")) return;
+          return node.access(target, mode);
+        },
+        replaceFile: async (target, data, stillSo, mode) => {
+          opened = true;
+          return node.replaceFile(target, data, stillSo, mode);
+        },
+      },
+    });
+
+    const waiting = asUnwritable(
+      await core.editDeck({
+        documentId: document.id,
+        sittingId: null,
+        shown: document.contentHash,
+        edits: moveBox(225),
+      }),
+    );
+    expect(waiting).toMatchObject({ why: "locked", name: "Plan.pptx" });
+    expect(await hashOn(path)).toBe(hashBytes(original));
+  });
+
   it("no access to its folder (access or temp-file stage): names folder and saves copy in Output location", async () => {
     const node = createNodeDeckFiles({ detectDataless: false });
     const { core, files, path, original, document } = await setup({

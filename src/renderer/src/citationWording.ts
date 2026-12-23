@@ -14,6 +14,7 @@ import { checkAgain, checkRestorer, fixesFree } from "./checks";
 import { underReview } from "./editor/changePlacement";
 import { placeInSentence, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
+import { holdsWordValue } from "./editor/wordValues";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
 import { useNotices } from "./notices";
@@ -49,7 +50,7 @@ export function citationWordingFix(editor: Editor, citation: number): CitationWo
   const words = quoted.answer.map((piece) => piece.text).join("");
   // Marks are one character each, so the sentence keeps its length and nothing after it moves.
   if (!differsOnlyInMarks(words, wording) || wording.length !== words.length) return null;
-  const claim = shownClaims(editor.state).find(
+  const claim = shownClaims(editor.state).findLast(
     (each) => each.sentence.from <= citation && citation < each.sentence.to,
   );
   if (!claim) return null;
@@ -58,6 +59,7 @@ export function citationWordingFix(editor: Editor, citation: number): CitationWo
   if (!range || claim.sentence.text.slice(range.start, range.end) !== words) return null;
   const place = placeInSentence(editor.state, claim, { from: range.start, to: range.end });
   if (!place || underReview(editor.state, place.from, place.to)) return null;
+  if (holdsWordValue(editor.state.doc, place)) return null;
   return { citation, from: place.from, to: place.to, wording, claim };
 }
 

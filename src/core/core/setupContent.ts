@@ -45,11 +45,11 @@ export function setupContent(ctx: Stage1) {
   const content = createMindContent(
     db,
     now,
-    (mindId, update, cause) => {
+    (mindId, update, cause, upgrade) => {
       events.emit("mind.update", { mindId, update, ...(cause && { cause }) });
       // Only notes the change; what became of AI text is worked out once the Mind is quiet.
       aiUse.contentStored(mindId);
-      late.checkpoints.edited(mindId);
+      if (!upgrade) late.checkpoints.edited(mindId);
       mindIndex.contentStored(mindId);
       noteConversations.changed(mindId);
       late.syncMeetingTemplate?.(mindId);
@@ -58,7 +58,7 @@ export function setupContent(ctx: Stage1) {
         const mind = minds.get(mindId);
         if (!mind.title) renameJoinedTranscripts(mind);
       }
-      if (minds.markEdited(mindId) || renamed) mindsChanged();
+      if ((!upgrade && minds.markEdited(mindId)) || renamed) mindsChanged();
     },
     {
       unsaved: unsaved.mindUnsaved,
@@ -77,6 +77,7 @@ export function setupContent(ctx: Stage1) {
           );
         }
       },
+      upgraded: (mindId, before, after) => late.checkpoints.redrawn(mindId, before, after),
       upgrade: (blocks) => {
         const keyed = keyMarks(blocks);
         const cleaned = cleanStagedProposals(blocks);

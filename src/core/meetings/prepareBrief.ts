@@ -1,5 +1,5 @@
 import { meetingBriefEvents } from "../../shared/meetingBrief";
-import { sentenceSpans } from "../../shared/sentences";
+import { sentenceSpansByLine } from "../../shared/sentences";
 import type {
   Citation,
   DataKind,
@@ -165,7 +165,7 @@ export function createBriefPreparation(options: Options) {
       check();
       const invitedCitations = first.flatMap(({ doc, passage }) => {
         if (!doc.invited || !passage || doc.contentHash !== passage.contentHash) return [];
-        const sentence = sentenceSpans(passage.text)[0];
+        const sentence = sentenceSpansByLine(passage.text)[0];
         const quote = sentence ? passage.text.slice(sentence.from, sentence.to) : passage.text;
         const citation = options.cite(passage.passageId, quote);
         return citation?.check === "found" && citation.contentHash === doc.contentHash

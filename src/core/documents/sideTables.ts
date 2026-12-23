@@ -10,11 +10,14 @@ import type {
   DocumentTag,
   ReferenceRecord,
   TagSource,
+  TranscriptVersions,
   WebPageInfo,
 } from "../api";
 import { referencesOfDocuments } from "../referenceRecords/store";
 import { foundSourcesOfDocuments } from "../sources/store";
 import type { Database } from "../storage";
+import { readAlikeOfAll } from "./readAlike";
+import { transcriptVersions } from "./transcriptVersions";
 import { type WebPageRow, webPageFromRows } from "./web/store";
 
 /** Above this many rows, scanning live side-table rows beats passing a JSON id list. */
@@ -27,12 +30,24 @@ export interface DocumentSideTables {
   importedMinds: ReadonlyMap<string, string>;
   handedBy: ReadonlyMap<string, string>;
   webPages: ReadonlyMap<string, WebPageInfo>;
+  readAlike: ReadonlyMap<string, readonly string[]>;
+  transcripts: ReadonlyMap<string, TranscriptVersions>;
 }
 
 /** Document fields the check record reads (no tags, reference, found source, import or handed-by). */
 export type CheckRecordDocument = Pick<
   Document,
-  "id" | "contentHash" | "name" | "title" | "speakers" | "notCited" | "path" | "size" | "web"
+  | "id"
+  | "contentHash"
+  | "readAlike"
+  | "transcript"
+  | "name"
+  | "title"
+  | "speakers"
+  | "notCited"
+  | "path"
+  | "size"
+  | "web"
 >;
 
 function tagsOfDocuments(
@@ -178,7 +193,7 @@ export function webPagesOfDocuments(
   return byDocument;
 }
 
-/** Loads all five side tables (plus `web_pages` when web Documents are present) in bulk. */
+/** Loads the side tables (plus `web_pages` when web Documents are present) in bulk. */
 export function loadDocumentSides(
   db: Database,
   rows: readonly { id: string; kind: string }[],
@@ -193,6 +208,8 @@ export function loadDocumentSides(
     importedMinds: importedMindsOfDocuments(db, filterIds),
     handedBy: handedByOfDocuments(db, filterIds),
     webPages: webPagesOfDocuments(db, webIds),
+    readAlike: readAlikeOfAll(db),
+    transcripts: transcriptVersions(db),
   };
 }
 
@@ -244,9 +261,13 @@ export function listCheckRecordDocuments(
   }
   const webIds = rows.filter((row) => row.kind === "web").map((row) => row.id);
   const webPages = webPagesOfDocuments(db, webIds);
+  const readAlike = readAlikeOfAll(db);
+  const transcripts = transcriptVersions(db);
   return rows.map((row) => ({
     id: row.id,
     contentHash: row.content_hash,
+    ...(readAlike.has(row.id) && { readAlike: readAlike.get(row.id) }),
+    ...(transcripts.has(row.id) && { transcript: transcripts.get(row.id) }),
     name: row.name,
     title: row.title,
     speakers: row.speakers === null ? null : readStoredSpeakers(row.speakers).speakers,

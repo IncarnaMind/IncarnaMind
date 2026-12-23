@@ -11,7 +11,8 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { type Core, DATABASE_FILE, type Document, type SearchScope } from "../../src/core";
 import { kindOf } from "../../src/core/documents/files";
 import { processFile } from "../../src/core/documents/processing";
-import { createTextCopies, heldShare, shinglesOf } from "../../src/core/documents/textCopies";
+import { createTextCopies } from "../../src/core/documents/textCopies";
+import { heldShare, shinglesOf } from "../../src/core/documents/textShingles";
 import { type Database, openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkingModel, isCheckRun } from "../helpers/checks";
@@ -648,9 +649,9 @@ describe("Fingerprinting what an older version stored", () => {
     const cleared = openDatabase(join(dataDir, DATABASE_FILE));
     cleared.run("DELETE FROM text_fingerprints");
     cleared.close();
+    const again = startCore(dataDir);
     rename("text_fingerprints", "text_fingerprints_unreadable");
     const reported = vi.spyOn(console, "error").mockImplementation(() => {});
-    const again = startCore(dataDir);
     try {
       const noTable = (call: unknown[]) => String(call[0]).includes("text_fingerprints");
       await again.fillTextFingerprints();

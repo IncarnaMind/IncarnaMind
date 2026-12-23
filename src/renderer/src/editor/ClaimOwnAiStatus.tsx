@@ -2,11 +2,11 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import type { ClaimCheckFailure } from "../../../core/api";
 import { runnerName, useAskedAgent } from "../askedAgent";
 import { askAgent } from "../askYourAi";
-import { openClaudeCodeSignIn } from "../claudeCodeInstall";
 import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { type ClaudeCodeFix, claudeCodeNeed, useClaudeCodeFix } from "../useClaudeCodeFix";
 import { measureCardRoom, scrollsWhole } from "./claimCardRoom";
 import { setOwnAiClaimProblem, useOwnAiClaimProblems } from "./followClaimCheck";
 
@@ -116,6 +116,12 @@ export function ClaimOwnAiStatus({
   const t = useT();
   const problem = useOwnAiClaimProblems((state) => (mindId ? state.byMind[mindId] : undefined));
   const openSettings = useAppStore((state) => state.openSettings);
+  const fix = useClaudeCodeFix(
+    mindId && problem
+      ? claudeCodeNeed(problem.problem, problem.pairing.client)
+      : claudeCodeNeed(markReason, markAgent && markAgent !== "Claude Code" ? null : "claude-code"),
+    "claim",
+  );
 
   useEffect(() => {
     if (!mindId) return;
@@ -137,26 +143,15 @@ export function ClaimOwnAiStatus({
       found: problem.versions?.found ?? "",
       lowest: problem.versions?.lowest ?? "",
     });
-    const signedOutClaude =
-      problem.problem === "signed-out" && problem.pairing.client === "claude-code";
     const openSettingsAction = SETTINGS_PROBLEMS.has(problem.problem);
     const byLinkOnly = BY_LINK_PROBLEMS.has(problem.problem);
     const byLink = byLinkOnly || problem.problem === "too-old";
-    const showRetry = !openSettingsAction && !byLinkOnly;
+    const showRetry = !openSettingsAction && !byLinkOnly && fix?.instead === undefined;
     return (
       <div data-testid="claim-own-ai-problem" role="status" className="claim-card-problem">
-        <p>{text}</p>
+        <p>{fix?.words ?? text}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {signedOutClaude && (
-            <button
-              type="button"
-              data-testid="claim-sign-in"
-              className={buttonStyle("primary", "sm")}
-              onClick={() => void openClaudeCodeSignIn()}
-            >
-              {t("noteAsk.signIn")}
-            </button>
-          )}
+          <FixButtons fix={fix} />
           {openSettingsAction && (
             <button
               type="button"
@@ -175,7 +170,7 @@ export function ClaimOwnAiStatus({
             <button
               type="button"
               data-testid="claim-ask-agent"
-              className={buttonStyle("primary", "sm")}
+              className={buttonStyle(fix?.action ? "secondary" : "primary", "sm")}
               onClick={() => {
                 setOwnAiClaimProblem(mindId, null);
                 onClose();
@@ -189,7 +184,7 @@ export function ClaimOwnAiStatus({
             <button
               type="button"
               data-testid="claim-own-ai-retry"
-              className={buttonStyle(signedOutClaude || byLink ? "secondary" : "primary", "sm")}
+              className={buttonStyle(fix?.action || byLink ? "secondary" : "primary", "sm")}
               onClick={() => {
                 setOwnAiClaimProblem(mindId, null);
                 onRetry();
@@ -219,19 +214,30 @@ export function ClaimOwnAiStatus({
       </div>
     );
   }
-  if (markReason === "signed-out" && (!markAgent || markAgent === "Claude Code")) {
+  if (fix) {
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          data-testid="claim-sign-in"
-          className={buttonStyle("primary", "sm")}
-          onClick={() => void openClaudeCodeSignIn()}
-        >
-          {t("noteAsk.signIn")}
-        </button>
+      <div role="status" className="flex flex-wrap items-center gap-2">
+        {fix.words && <p>{fix.words}</p>}
+        <FixButtons fix={fix} />
       </div>
     );
   }
   return null;
+}
+
+function FixButtons({ fix }: { fix: ClaudeCodeFix | null }) {
+  return [fix?.action, fix?.instead].map(
+    (action, at) =>
+      action && (
+        <button
+          key={action.testId}
+          type="button"
+          data-testid={action.testId}
+          className={buttonStyle(at === 0 ? "primary" : "secondary", "sm")}
+          onClick={action.onClick}
+        >
+          {action.label}
+        </button>
+      ),
+  );
 }

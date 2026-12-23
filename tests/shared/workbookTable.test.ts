@@ -402,6 +402,35 @@ describe("workbookTable shared rules (#3920)", () => {
     expect(afterSkipS1.isSkipped("b2", 0, "Payment is due in 30 days.")).toBe(false);
   });
 
+  test("a figure reads the same where its row moved, and not on another sheet (#4972)", () => {
+    const readsAsAt = (sheet: string, excelRow: number) => {
+      const figure = (blockId: string, column: string, text: string) => ({
+        ...textCell(text),
+        blockId,
+        cellRef: `${sheet}!${column}${excelRow}`,
+        sentences: [{ blockId, occurrence: 0, text }],
+      });
+      const rows = [
+        {
+          excelRow,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [figure("label", "A", "Heron"), figure("trips", "B", "200")],
+        },
+      ];
+      return resolveWorkbookBasis(
+        [{ caption: "", headings: ["Boat", "Trips"], rows }],
+        undefined,
+        new Set(),
+      )
+        .items.get(workbookItemKey("trips", 0, "200"))
+        ?.readsAs();
+    };
+    expect(readsAsAt("Plan", 2)).toBeDefined();
+    expect(readsAsAt("Plan", 3)).toBe(readsAsAt("Plan", 2));
+    expect(readsAsAt("Actual", 2)).not.toBe(readsAsAt("Plan", 2));
+  });
+
   test("P0-1 DAG: skipping a lower multi-cell row never collapses earlier all-skipped rows or marks above it", () => {
     const tables: WorkbookTableInput[] = [
       {

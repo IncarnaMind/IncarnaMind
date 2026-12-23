@@ -720,6 +720,12 @@ for (const language of ["en", "zh-CN"] as const) {
             "il",
             "ill",
             "illl",
+            "t",
+            "r",
+            "it",
+            "ir",
+            "tr",
+            "irr",
           ]) {
             for (let more = 0; more < 12; more++) {
               const candidate = `${text} ${"i".repeat(more)}${filler}`.trim();

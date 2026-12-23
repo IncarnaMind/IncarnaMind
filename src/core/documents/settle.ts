@@ -6,24 +6,31 @@
  * file of its kind does, so a copy written without pause isn't read over and over. A file that
  * stands still unfinished, a copy stalled on a slow drive, is looked at less and less often until
  * it is finished, and reported anyway once it has stood still for `GIVE_UP_MS`, as a copy that
- * ended early never finishes. Saves are reported after the usual two looks however often they
- * come, so a file appended to with pauses (a log) is read at each pause.
+ * ended early never finishes, or for `HELD_REPORT_MS` when another program holds it. Saves are
+ * reported after the usual two looks however often they come, so a file appended to with pauses
+ * (a log) is read at each pause.
  */
 import type { Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { extname } from "node:path";
+import { isHeldToRead } from "../heldFile";
+import { isOnlineOnly, type OnlineOnlyCheck } from "./files";
 
 export interface Look {
   /** Type, size and modified time, or "gone". */
   signature: string;
   /** False while the system says the file is still being written. */
   finished: boolean;
+  /** Another program holds it, so nobody else can read it (Windows). */
+  held?: boolean;
   /** It ends as a file of its kind does (a PDF, an Office file): it was written whole. */
   ends?: boolean;
 }
 
 /** How long an unfinished file has to stand still before it is reported all the same. */
 export const GIVE_UP_MS = 180_000;
+/** How long a file another program holds has to stand still before it is reported. */
+export const HELD_REPORT_MS = 5_000;
 /** The longest wait between two looks at an unfinished file. */
 const UNFINISHED_LOOK_MS = 5_000;
 /** The longest a file must stand still, however long it was written. */
@@ -101,17 +108,20 @@ async function tailOf(path: string, size: number, length: number): Promise<Buffe
 
 /**
  * Whether the file at `path` is finished: not being copied by Finder, not locked by the program
- * writing it (Windows), and, for a PDF or a zip (Office files), ending as one does. A file with a
- * size but nothing on disk is a cloud placeholder on macOS, left to the library, which never reads
- * one: reading its end would download it.
+ * writing it (Windows), and, for a PDF or a zip (Office files), ending as one does. A cloud
+ * placeholder is left to the library, which never reads one: reading its end would download it.
  */
-async function finished(path: string, info: Stats): Promise<Omit<Look, "signature">> {
+async function finished(
+  path: string,
+  info: Stats,
+  onlineOnly: OnlineOnlyCheck,
+): Promise<Omit<Look, "signature">> {
   const mac = process.platform === "darwin";
   if (mac && info.birthtimeMs === FINDER_BUSY_BIRTH_MS) return { finished: false };
-  if (mac && info.size > 0 && info.blocks === 0) return { finished: true };
   const kind = extname(path).toLowerCase();
   try {
     if (kind === ".pdf" || ZIP_FILES.has(kind)) {
+      if (await isOnlineOnly(onlineOnly, path, info)) return { finished: true };
       const ends =
         kind === ".pdf"
           ? await pdfEnds(path, info.size)
@@ -122,17 +132,20 @@ async function finished(path: string, info: Stats): Promise<Omit<Look, "signatur
     return { finished: true };
   } catch (error) {
     // Anything else is for the reader to say, as a Problem with the file.
-    return { finished: (error as NodeJS.ErrnoException).code !== "EBUSY" };
+    return isHeldToRead(error) ? { finished: false, held: true } : { finished: true };
   }
 }
 
 /** What a look at `path` finds. */
-export async function lookAt(path: string): Promise<Look> {
+export async function lookAt(
+  path: string,
+  onlineOnly: OnlineOnlyCheck = { detectDataless: process.platform === "darwin" },
+): Promise<Look> {
   try {
     const info = await lstat(path);
     const signature = `${info.isDirectory() ? "d" : "f"}:${info.size}:${info.mtimeMs}`;
     if (!info.isFile()) return { signature, finished: true };
-    return { signature, ...(await finished(path, info)) };
+    return { signature, ...(await finished(path, info, onlineOnly)) };
   } catch {
     return { signature: "gone", finished: true };
   }
@@ -152,13 +165,14 @@ export interface Settler {
   /** A change at `path`; `signature` when a sweep has just seen it. */
   touched(path: string, signature?: string): void;
   waiting(path: string): boolean;
+  waitingPaths(): string[];
   close(): void;
 }
 
 export function createSettler(
   settleMs: number,
   report: (path: string, signature: string) => void,
-  look: (path: string) => Promise<Look> = lookAt,
+  look: (path: string) => Promise<Look> = (path) => lookAt(path),
 ): Settler {
   const pending = new Map<string, Pending>();
   let closed = false;
@@ -188,7 +202,7 @@ export function createSettler(
       schedule(path, entry, seen.ends ? settleMs : standstillMs(entry, now));
       return;
     }
-    if (!seen.finished && now - entry.since < GIVE_UP_MS) {
+    if (!seen.finished && now - entry.since < (seen.held ? HELD_REPORT_MS : GIVE_UP_MS)) {
       entry.stood = true;
       const stillMs = Math.min(2 * (now - entry.since), UNFINISHED_LOOK_MS);
       schedule(path, entry, Math.max(settleMs, stillMs));
@@ -218,6 +232,7 @@ export function createSettler(
       schedule(path, created, settleMs);
     },
     waiting: (path) => pending.has(path),
+    waitingPaths: () => [...pending.keys()],
     close() {
       closed = true;
       for (const entry of pending.values()) clearTimeout(entry.timer);

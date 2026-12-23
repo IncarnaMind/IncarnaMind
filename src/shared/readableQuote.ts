@@ -2,12 +2,15 @@
  * A quote as a person reads it (#905). The Citation check matches a quote against a PDF's text
  * with its line breaks and the hyphens that split words at them; a card shows the words: a
  * hyphen that split a word at a line end is gone ("em-\nploy" reads "employ"), a quote that stops
- * at one runs to the end of the word, and a real hyphen stays. Shown only; matching is unchanged.
+ * at one runs to the end of the word, and a real hyphen stays. A browser's PDF that says ⽐ for 比
+ * reads 比 (#5023). Shown only; matching is unchanged.
  */
+import { LIST_NUMBER_END } from "./listNumbers";
 import { type Inline, parseInlineMarkdown } from "./markdownParse";
 import { vaultShownSlice } from "./obsidianQuote";
 import type { TextRange } from "./quoteMatch";
-import { isCjk } from "./text";
+import { foldRadicals, isCjk } from "./text";
+import type { UnitTable } from "./units";
 
 const SOFT_HYPHEN = "\u00ad";
 const HYPHENS: ReadonlySet<string> = new Set(["-", "\u2010", "\u2011"]);
@@ -60,6 +63,44 @@ function isRealHyphen(before: string, after: string, evidence: string): boolean 
  */
 export type QuoteLines = "join" | "keep";
 
+/** Stands for the end of a table's row in a text being read: the one break of a "join" that stays. */
+const ROW_END = "\u2028";
+
+/** A table the quoted text holds, by its cells. */
+type QuoteTable = Pick<UnitTable, "headings" | "rows">;
+
+/**
+ * Where a row of these tables starts or ends in `text`. Told by the row's own words, since the text
+ * a PDF is kept as closes the line breaks beside Chinese, a table's among them.
+ */
+function rowEdges(text: string, tables: readonly QuoteTable[]): ReadonlySet<number> {
+  const edges = new Set<number>();
+  if (tables.length === 0) return edges;
+  const places = [...text.matchAll(/\S/g)].map(({ index }) => index);
+  const closed = text.replace(WHITESPACE_RUN, "");
+  const inNumber = (at: number) =>
+    /^\d[.,]?\d/u.test(text.slice(at - 1)) && /\S/u.test(text[at] ?? "");
+  for (const cells of tables.flatMap(({ headings, rows }) => [headings, ...rows])) {
+    const row = cells.join("").replace(WHITESPACE_RUN, "");
+    if (cells.filter(Boolean).length < 2) continue;
+    for (let at = closed.indexOf(row); at >= 0; at = closed.indexOf(row, at + row.length)) {
+      const start = places[at] ?? 0;
+      const end = (places[at + row.length - 1] ?? 0) + 1;
+      if (inNumber(start) || inNumber(end)) continue;
+      edges.add(start).add(end);
+    }
+  }
+  return edges;
+}
+
+/** `text` from `start` to `end`, a table's rows told from a paragraph's lines (#4992). */
+function sliceWithRows(text: string, start: number, end: number, edges: ReadonlySet<number>) {
+  const within = [...edges].filter((at) => at > start && at < end).sort((a, b) => a - b);
+  return [start, ...within]
+    .map((from, index) => text.slice(from, within[index] ?? end))
+    .join(ROW_END);
+}
+
 function read(raw: string, evidence: string, lines: QuoteLines = "join"): string {
   const joined = raw.replace(LINE_END_HYPHEN, (match, hyphen: string, offset: number) => {
     if (hyphen === SOFT_HYPHEN) return "";
@@ -74,9 +115,10 @@ function read(raw: string, evidence: string, lines: QuoteLines = "join"): string
   });
   // Chinese and Japanese put no space between words, so a line break between them leaves none;
   // a space the writer typed (before a Latin word or a figure) stays.
-  return joined
+  return foldRadicals(joined)
     .replace(WHITESPACE_RUN, (run, offset: number) => {
-      if (!run.includes("\n")) return " ";
+      if (run.includes(ROW_END)) return "\n";
+      if (!run.includes("\n")) return run === LIST_NUMBER_END ? run : " ";
       if (lines === "keep") return run.replace(/[^\S\n]+/gu, "");
       const before = joined.charAt(offset - 1);
       const after = joined.charAt(offset + run.length);
@@ -148,14 +190,15 @@ export function readableQuote(
   text: string,
   ranges: readonly TextRange[],
   lines: QuoteLines = "join",
-  options?: { markdown?: boolean; vault?: boolean },
+  options?: { markdown?: boolean; vault?: boolean; tables?: readonly QuoteTable[] },
 ): string {
+  const rows = rowEdges(text, options?.tables ?? []);
   return ranges
     .map((range) => {
       const end = wholeWord(text, range);
       const slice = options?.vault
         ? vaultShownSlice(text, range.start, end)
-        : text.slice(range.start, end);
+        : sliceWithRows(text, range.start, end, rows);
       const shown = options?.markdown ? plainMarkdownQuote(slice) : slice;
       return read(shown, text, lines);
     })

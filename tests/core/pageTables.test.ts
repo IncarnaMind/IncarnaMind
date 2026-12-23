@@ -5,7 +5,7 @@
  * in columns. The real PDFs are in tests/eval/tableSet.test.ts.
  */
 import { describe, expect, test } from "vitest";
-import { documentBlocks } from "../../src/core/answers/checks/verifyTables";
+import { documentBlocks } from "../../src/core/answers/checks/documentBlocks";
 import { textLayerParts } from "../../src/core/documents/extract";
 import { anchorsBack } from "../../src/core/documents/scan/rotation";
 import { findTables, scannedRows } from "../../src/core/documents/tables";
@@ -42,6 +42,50 @@ const tables = (items: readonly object[]) =>
   );
 
 describe("tables on a page", () => {
+  describe("under a page's running header set in pieces over the columns", () => {
+    const small = (items: ReturnType<typeof line>) =>
+      items.map((each) => ({
+        ...each,
+        transform: [7, 0, 0, 7, ...each.transform.slice(4)],
+        height: 7,
+      }));
+    const rows = [
+      ["Rank", "Port", "Tonnes"],
+      ["10", "Harwick", "11,840"],
+      ["11", "Longmere", "10,930"],
+      ["12", "Overby", "9,870"],
+    ];
+    const set = (from: number, header: ReturnType<typeof line>) => [
+      ...header,
+      ...rows.slice(from).flatMap((row, index) =>
+        line(700 - index * 20, [
+          [row[0] ?? "", 72],
+          [row[1] ?? "", 180],
+          [row[2] ?? "", 340, "right"],
+        ]),
+      ),
+    ];
+
+    test("the headings printed again on the page are the table's own", () => {
+      const header = line(745, [
+        ["Port Authority", 160],
+        ["Bulletin No. 18", 270],
+      ]);
+      expect(tables(set(0, header))).toEqual([{ headings: rows[0], rows: rows.slice(1) }]);
+    });
+
+    test("rows that go on without headings have none", () => {
+      const header = small(
+        line(745, [
+          ["Bulletin", 72],
+          ["Port Authority", 170],
+          ["Page 2", 300],
+        ]),
+      );
+      expect(tables(set(1, header))).toEqual([{ headings: ["", "", ""], rows: rows.slice(1) }]);
+    });
+  });
+
   test("figures a few points apart stay in their own columns", () => {
     // Columns 6 points apart: under one font size, where a rule by the gap would join them.
     const rows = [
@@ -224,6 +268,37 @@ describe("tables on a page", () => {
       { cells: ["Cash", "3,820"], section: false },
       { cells: ["Receivables", "2,610"], section: false },
     ]);
+  });
+
+  test.each([
+    ["Table 2", " Budget"],
+    ["表2", "2025年预算与支出"],
+  ])("a caption close under the last row is no part of its label (%s)", (number, name) => {
+    const parts = textLayerParts([
+      ...line(700, [
+        ["Item", 72],
+        ["2025", 260, "right"],
+      ]),
+      ...line(686, [
+        ["Cash", 72],
+        ["3,820", 260, "right"],
+      ]),
+      ...line(672, [
+        ["Receivables", 72],
+        ["2,610", 260, "right"],
+      ]),
+      ...line(658, [
+        ["Total", 72],
+        ["6,430", 260, "right"],
+      ]),
+      ...line(645, [
+        [number, 72],
+        [name, 72 + (number.length + 2) * CHARACTER],
+      ]),
+    ]);
+    expect(parts?.map((part) => part.kind)).toEqual(["table", "text"]);
+    const [table] = parts ?? [];
+    expect(table?.kind === "table" && table.grid.rows.at(-1)?.cells).toEqual(["Total", "6,430"]);
   });
 
   test("two columns of prose, or references set in columns, are no table", () => {

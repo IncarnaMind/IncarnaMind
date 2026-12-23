@@ -18,16 +18,18 @@ import { type MarkMeasure, measureOf } from "./sheetMark";
  * in red, with no fill. A Citation of a scan's unsure words is quiet grey: the
  * words may not be what the page says (#535).
  */
-export type QuoteTone = "found" | "not-found" | "contradicted" | "cant-check";
+export type QuoteTone = "found" | "not-found" | "contradicted" | "cant-check" | "none";
 
 export const quoteTone = (citation: ViewerCitation | undefined): QuoteTone =>
-  citation?.check === "cant-check"
-    ? "cant-check"
-    : citation?.check === "not-found" || citation?.check === "unsupported"
-      ? "not-found"
-      : citation?.check === "contradicted"
-        ? "contradicted"
-        : "found";
+  citation?.settled
+    ? "none"
+    : citation?.check === "cant-check"
+      ? "cant-check"
+      : citation?.check === "not-found" || citation?.check === "unsupported"
+        ? "not-found"
+        : citation?.check === "contradicted"
+          ? "contradicted"
+          : "found";
 
 /**
  * A contradiction carries its mark even when opened from an unnumbered Check card quote. A
@@ -35,7 +37,7 @@ export const quoteTone = (citation: ViewerCitation | undefined): QuoteTone =>
  * at the page (#535).
  */
 export interface QuoteMark {
-  tone: QuoteTone;
+  tone: Exclude<QuoteTone, "none">;
   number?: number;
   /** Where the Citation points, e.g. "slide 4" (ADR-0011): shown after the number. */
   label?: string;
@@ -51,10 +53,11 @@ export interface QuoteMark {
 export function quoteMarkOf(citation: ViewerCitation | undefined): QuoteMark | null {
   if (!citation || (citation.number === undefined && citation.check !== "contradicted"))
     return null;
-  if (citation.check === "checking") return null;
+  const tone = quoteTone(citation);
+  if (tone === "none" || citation.check === "checking") return null;
   if (citation.check === "cant-check" && citation.checkReason !== "unsure-word") return null;
   return {
-    tone: quoteTone(citation),
+    tone,
     number: citation.number,
     ...(citation.label ? { label: citation.label } : {}),
   };

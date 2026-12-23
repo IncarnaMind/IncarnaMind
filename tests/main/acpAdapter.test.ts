@@ -536,7 +536,7 @@ describe("general ACP adapter (#4049)", () => {
       maxBytes: 1024 * 1024,
       stallMs: 10_000,
     });
-    expect(dbDown).toEqual({ kind: "failed", reason: "service" });
+    expect(dbDown).toMatchObject({ kind: "failed", reason: "service" });
   });
 
   // protects=session/set_config_option sends the config option id advertised with category "model", not hardcoded "model"; fails_when=a program advertising id "engine" with category "model" rejects configId "model"

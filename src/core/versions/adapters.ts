@@ -2,9 +2,10 @@ import { readFile, rm, rmdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import * as Y from "yjs";
 import { readClaimCheck } from "../../shared/claimChecks";
+import { madeForFootnote } from "../../shared/footnoteChecks";
 import { markValueOf } from "../../shared/markKeys";
 import { eachCitation } from "../answers/citedVersions";
-import { CLAIM_CHECK_MARK, type DocumentVersionText } from "../api";
+import { CLAIM_CHECK_MARK, type DocumentVersionText, FOOTNOTE_NODE } from "../api";
 import { extractDocx } from "../documents/formats/docx";
 import { writeWholeFile } from "../documents/writeWhole";
 import type { MindContent } from "../mindContent";
@@ -94,12 +95,14 @@ export function mindCheckState(
     return content.peek(mindId, (blocks) => {
       const seen = new Map<string, string>();
       const walk = (node: Y.XmlElement | Y.XmlFragment) => {
+        const inFootnote = node instanceof Y.XmlElement && node.nodeName === FOOTNOTE_NODE;
         for (const child of node.toArray()) {
           if (child instanceof Y.XmlText) {
             for (const delta of child.toDelta() as { attributes?: Record<string, unknown> }[]) {
               const raw = markValueOf(CLAIM_CHECK_MARK, delta.attributes);
               const parsed = raw ? readClaimCheck(raw) : null;
-              if (parsed) seen.set(parsed.id, parsed.state);
+              if (parsed && (!inFootnote || madeForFootnote(parsed)))
+                seen.set(parsed.id, parsed.state);
             }
           } else if (child instanceof Y.XmlElement) {
             walk(child);

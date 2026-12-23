@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { DocumentKind } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { nameInLine } from "../../../../shared/naming";
 import { useT } from "../../i18n";
 import { useJustAdded } from "../../justAdded";
+import { usePasteStartsNote } from "../../pasteStartsNote";
 import { useAppStore } from "../../store";
-import { checkAdded, useAddedDraft } from "../AddedFileActions";
+import { checkAdded, useAddedDraft, usePickAdded } from "../AddedFileActions";
 import { PlusLineIcon } from "../icons";
 import { buttonStyle } from "../ui";
 
@@ -15,13 +16,21 @@ const CHECK_WORDS: Partial<Record<DocumentKind, { title: MessageKey; body: Messa
   xlsx: { title: "mind.noneOpen.checkWorkbook.title", body: "mind.noneOpen.checkWorkbook.body" },
 };
 
-/** A window with no tab open: a way to start a Mind, or to check the draft just added. */
+const PICK_WORDS = {
+  title: "mind.noneOpen.checkOne.title",
+  body: "mind.noneOpen.checkOne.body",
+} as const;
+
+/** A window with no tab open: a way to start a Mind, or to check a file just added. */
 export function NoTabOpen() {
   const t = useT();
   const createMind = useAppStore((state) => state.createMind);
+  const page = useRef<HTMLDivElement>(null);
+  usePasteStartsNote(page);
   const [creating, setCreating] = useState(false);
   const added = useJustAdded((state) => state.ids);
   const draft = useAddedDraft(added);
+  const pick = usePickAdded(added, buttonStyle("primary"));
   // A double-click's second press comes while the first Note is still being made: it makes
   // none (#2771).
   const newNote = async () => {
@@ -33,10 +42,11 @@ export function NoTabOpen() {
       setCreating(false);
     }
   };
-  const words = draft && CHECK_WORDS[draft.kind];
+  const words = pick ? PICK_WORDS : draft && CHECK_WORDS[draft.kind];
   const whole = draft && t("undo.checkAdded", { name: draft.name });
   return (
     <div
+      ref={page}
       data-testid="mind-none-open"
       className="flex h-full flex-col items-center justify-center gap-2 px-10 pb-11 text-center"
     >
@@ -65,15 +75,20 @@ export function NoTabOpen() {
             </span>
           </button>
         )}
+        {pick?.button}
+        {pick?.menu}
         <button
           type="button"
           onClick={() => void newNote()}
-          className={buttonStyle(draft ? "secondary" : "primary")}
+          className={buttonStyle(draft || pick ? "secondary" : "primary")}
         >
           <PlusLineIcon />
           {t("sidebar.newMind")}
         </button>
       </div>
+      <p data-testid="empty-page-paste" className="mt-1 text-small text-ink-meta">
+        {t("home.paste")}
+      </p>
     </div>
   );
 }

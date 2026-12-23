@@ -14,6 +14,7 @@ import type {
   AgentCheckedClaim,
   AgentCheckedClaimPart,
   AgentCheckedNote,
+  AgentCheckRecord,
   CheckEnd,
 } from "./checkTypes";
 import type { createCitationCore } from "./citationCore";
@@ -27,7 +28,7 @@ import {
   READY_QUOTE_CHARS,
 } from "./constants";
 import type { createAccessShow } from "./show";
-import { type AgentCheckRecord, clip, firstWords } from "./text";
+import { clip, firstWords } from "./text";
 
 export function createCheckedNote(
   base: AccessStage4,
@@ -39,15 +40,14 @@ export function createCheckedNote(
   const { reachedRecord } = showMod;
   const checkEnd = (record: AgentCheckRecord, chosenCovered?: ChosenScopeCovered): CheckEnd =>
     summarizeCheckEnd(
-      record.sentences,
-      record.notChecked,
+      record,
       chosenCovered,
       firstWords,
       (result) => CLAIM_RESULTS[result],
       LOOK_LISTED,
     );
   const countedNote = (record: AgentCheckRecord, chosenCovered?: ChosenScopeCovered) =>
-    countNoteCheckRows(record.sentences, record.notChecked, chosenCovered);
+    countNoteCheckRows(record, chosenCovered);
   /**
    * The results a Note holds, as its page counts them, and what a Document says of each sentence
    * that needs a look: what this agent reaches only. The Documents read are in `read`.

@@ -11,200 +11,26 @@
 
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import type { OwnAiRunner } from "../../src/core/adapters";
 import type { AgentThisNoteCheck } from "../../src/core/agents/access";
 import type { OwnAiNoteCheck, OwnAiNoteCheckEnd } from "../../src/core/agents/ownRunPrompts";
 import { createWholeCheckController } from "../../src/core/agents/wholeCheckController";
 import { canReuseCheckAtSend } from "../../src/core/agents/wholeCheckStep";
-import type {
-  NoteStep,
-  NoteTurnEvent,
-  NoteTurnStepsEvent,
-  OwnAiCheckEnd,
-} from "../../src/core/api";
+import type { NoteStep, NoteTurnEvent, NoteTurnStepsEvent } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
-import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
-import { editMind, note, writeMind } from "../helpers/minds";
+import {
+  checkStepOf,
+  gate,
+  HARBOUR,
+  judgeAllSentences,
+  makeRunner,
+  setupHarbour,
+  structured,
+} from "../helpers/conversationCheck";
+import { editMind, note } from "../helpers/minds";
 
-interface Agent {
-  callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
-}
-type RunRequest = Parameters<OwnAiRunner["run"]>[0];
-type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
-
-const structured = <T>(result: unknown): T => {
-  const { isError, structuredContent, content } = result as {
-    isError?: boolean;
-    structuredContent?: T;
-    content?: { text?: string }[];
-  };
-  expect(isError ?? false, content?.[0]?.text).toBe(false);
-  return structuredContent as T;
-};
-
-interface Gate {
-  reached(): void;
-  open(): void;
-  at: Promise<void>;
-  shut: Promise<void>;
-}
-
-function gate(): Gate {
-  let reached: () => void = () => undefined;
-  let open: () => void = () => undefined;
-  const at = new Promise<void>((resolve) => {
-    reached = resolve;
-  });
-  const shut = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { reached: () => reached(), open: () => open(), at, shut };
-}
-
-const REPORT = [
-  "# Harbour Log",
-  "",
-  "Berth 1 handled 120 vessels in 2026.",
-  "Berth 2 handled 80 vessels in 2026.",
-  "Berth 3 handled 60 vessels in 2026.",
-  "Berth 2 handled 85 vessels in 2026.",
-].join("\n\n");
-
-const S1 = "Berth 1 handled 120 vessels in 2026.";
-const S2 = "Berth 2 handled 80 vessels in 2026.";
-const S3 = "Berth 3 handled 60 vessels in 2026.";
-const S2_EDITED = "Berth 2 handled 85 vessels in 2026.";
-
-function makeRunner(
-  handle: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
-  extra?: Partial<OwnAiRunner>,
-): OwnAiRunner {
-  return {
-    installed: async () => true,
-    status: async () => ({ kind: "ready" }),
-    choosesModes: (client: string) => client === "claude-code",
-    async purge() {
-      return true;
-    },
-    run: async (request) => {
-      request.started?.();
-      const agent = await connectLegacyAgent(request.server);
-      try {
-        return await handle(agent, request);
-      } finally {
-        await agent.close();
-      }
-    },
-    ...extra,
-  };
-}
-
-async function judgeAllSentences(
-  agent: Agent,
-  mindId: string,
-  judgedTexts: string[],
-  beforeReport?: () => Promise<void>,
-): Promise<void> {
-  const drawn = structured<{
-    task: string;
-    sentences: { n: number; text: string }[];
-  }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
-  if (drawn.sentences.length === 0) return;
-
-  const found = structured<{ passages?: { passageId?: string; text?: string }[] }>(
-    await agent.callTool({ name: "search", arguments: { query: "Berth" } }),
-  );
-  const passages = found.passages ?? [];
-  let task = drawn.task;
-  let sentences = drawn.sentences;
-  while (sentences.length > 0) {
-    if (beforeReport) await beforeReport();
-    const results = await Promise.all(
-      sentences.map(async (sentence) => {
-        judgedTexts.push(sentence.text);
-        const match = passages.find((p) => p.text?.includes(sentence.text)) ?? passages[0];
-        if (!match?.passageId) {
-          return { n: sentence.n, verdict: "not found", explanation: "Not in log." };
-        }
-        const cited = structured<{ citations?: { cite?: string }[] }>(
-          await agent.callTool({
-            name: "cite",
-            arguments: { citations: [{ passageId: match.passageId, quote: sentence.text }] },
-          }),
-        );
-        const handle = cited.citations?.[0]?.cite;
-        return { n: sentence.n, verdict: "supported", cites: handle ? [handle] : [] };
-      }),
-    );
-    const rep = structured<{ task?: string; sentences?: typeof drawn.sentences }>(
-      await agent.callTool({
-        name: "report_check",
-        arguments: { mindId, task, results },
-      }),
-    );
-    if (!rep.task || !rep.sentences?.length) break;
-    task = rep.task;
-    sentences = rep.sentences;
-  }
-}
-
-const checkStepOf = (steps: readonly NoteStep[]) =>
-  steps.find(
-    (step): step is Extract<NoteStep, { kind: "call" }> =>
-      step.kind === "call" && step.tool === "check_this_note",
-  );
-
-async function setupHarbour(
-  ownAi: OwnAiRunner,
-  opts?: { checkWaitMs?: number; clients?: ("claude-code" | "codex")[] },
-) {
-  const { core, dataDir } = await startAgentsCore(checkingModel({}, []), {
-    ownAi,
-    ownAiCheckMs: 30_000,
-    ...(opts?.checkWaitMs !== undefined && { agentCheckWaitMs: opts.checkWaitMs }),
-  });
-  onTestFinished(() => core.close());
-  await core.setAgentsEnabled(true);
-  core.on("consent.requested", (request) => {
-    void core.respondToConsent(request.requestId, true);
-  });
-
-  const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
-  const srcDir = await createSourceFolder();
-  const [doc] = await addAndProcess(core, [await writeSourceFile(srcDir, "Log.md", REPORT)]);
-  if (!doc) throw new Error("Document did not ingest.");
-  await core.assignDocumentGroup(doc.id, folder.id);
-
-  const pairings: Record<string, { id: string; name: string }> = {};
-  for (const client of opts?.clients ?? ["claude-code"]) {
-    const name = client === "codex" ? "Codex" : "Claude Code";
-    const { pairing } = await core.connectAgent({
-      name,
-      client,
-      folderIds: [folder.id],
-      propose: true,
-    });
-    await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
-    pairings[client] = pairing;
-  }
-
-  const mind = await core.createMind({ title: "Harbour brief", folderId: folder.id });
-  const client = await connectToMind(core, mind.id);
-  writeMind(client, [note(S1), note(S2), note(S3)]);
-  await client.settled();
-
-  const events: NoteTurnEvent[] = [];
-  const stepEvents: NoteTurnStepsEvent[] = [];
-  const checkEnds: OwnAiCheckEnd[] = [];
-  core.on("agents.noteTurn", (ev) => events.push(ev));
-  core.on("agents.noteTurnSteps", (ev) => stepEvents.push(ev));
-  core.on("agents.ownCheck", (ev) => checkEnds.push(ev));
-
-  return { core, dataDir, folder, mind, client, pairings, events, stepEvents, checkEnds };
-}
+const { s1: S1, s2: S2, s3: S3, s2Edited: S2_EDITED } = HARBOUR.en;
 
 describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => {
   beforeAll(buildAgentShim);
@@ -660,6 +486,7 @@ describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => 
     expect(checkStepOf((await core.noteConversation(convId))[0]?.steps ?? [])?.check).toEqual({
       state: "checking",
       checkedBy: "Codex",
+      joined: true,
     });
 
     releaseCheck.open();

@@ -179,6 +179,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
       );
     },
     fileCheckTarget: checkTargets.mind,
+    savedAgain: (check, stop) => late.checkedFileNow.outside(check, stop),
     checksAFile: (targetId) => checkTargets.documentOf(targetId) !== null,
     exampleNotes: () => examples.made().mindIds,
     exampleDocuments: (mindId) => examples.documentsOf(mindId),
@@ -229,7 +230,13 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
       inFlow("check-mind", () =>
         checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
       ),
-    ...outsideCheckAccess(checks, adapters),
+    ...outsideCheckAccess(checks, adapters, (mindId) =>
+      noteTranscripts(db).flatMap((each) => {
+        const contentHash = each.mindId === mindId && documents.versionNow(each.documentId);
+        const recording = [...late.liveMeetings.values()].includes(each.documentId);
+        return contentHash ? [{ documentId: each.documentId, contentHash, recording }] : [];
+      }),
+    ),
     ...checks.referenceQuestions,
     checkRecord: (mindId, reach, libVersion) =>
       checkRecord.build(mindId, reach, libVersion ?? null),

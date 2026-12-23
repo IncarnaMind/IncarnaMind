@@ -248,9 +248,10 @@ for (const [language, width] of [
     await pointAndClick(window, marks.nth(0));
     const correct = card.getByTestId("claim-correct");
     await expect(correct).toHaveText(translate(language, "claim.correction", { wording: "38.6%" }));
-    // The fix first, then Keep as written; Open the page is first under the card's ⋯ (#2869).
+    // The fix first, then Keep as written, Previous and Next; Open the page is first under the
+    // card's ⋯ (#2869).
     const actions = card.locator(".citation-card-actions button");
-    await expect(actions).toHaveCount(2);
+    await expect(actions).toHaveCount(4);
     await expect(actions.nth(0)).toHaveAttribute("data-testid", "claim-correct");
     await expect(actions.nth(1)).toHaveAttribute("data-testid", "claim-keep");
     const more = await openCardMenu(window, card);
@@ -267,7 +268,7 @@ for (const [language, width] of [
     await expect(firstLine).toContainText("38.6%");
     await expect(firstLine).not.toContainText("36.8%");
     await expect(firstLine.getByTestId("citation")).toHaveCount(1);
-    await expect(firstLine.locator("[data-generated]")).toHaveText("38.6%");
+    await expect(firstLine.locator("[data-generated]")).toHaveCount(0);
     await expect(marks.nth(0)).toHaveAttribute("data-check", "needs-recheck");
     await expect(window.getByTestId("undo-line")).toContainText(
       translate(language, "claim.usedDocumentWording"),

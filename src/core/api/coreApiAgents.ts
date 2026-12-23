@@ -27,6 +27,7 @@ import type {
   HandedFileOfMind,
   KeptDeckStates,
 } from "./canvases";
+import type { SavedFile } from "./exports";
 import type {
   NoteHeldEditInput,
   NoteMode,
@@ -231,6 +232,27 @@ export interface AgentsCoreApi {
    */
   handedFileOf(mindId: string): Promise<HandedFileOfMind | null>;
   /**
+   * Reads a file an agent handed over again, where the agent keeps it (#5002): when it holds
+   * something else now, that is its next version. `onDisk` is the hash of what is there, null when
+   * the file is gone, may not be read or isn't an agent's. `replacedEdit` is the number of the
+   * User's own version, edited here, that a version from outside stands over now, until
+   * `seenReplacedEdit`; null for none. Never rejects for the file.
+   */
+  readHandedFile(
+    documentId: string,
+  ): Promise<{ onDisk: string | null; replacedEdit: number | null }>;
+  /** The User has seen that their edit of a handed-over file was replaced: it isn't said again. */
+  seenReplacedEdit(documentId: string): Promise<void>;
+  /**
+   * Saves a version of a file an agent handed over as a file of the User's (#5002), byte for byte:
+   * the one with this number or hash, or, given null, the one its Document holds once it is read
+   * again.
+   */
+  saveHandedFileCopy(input: {
+    documentId: string;
+    version: { number: number } | { contentHash: string } | null;
+  }): Promise<SavedFile>;
+  /**
    * Makes one gesture's edits on a deck the User edits by hand and writes it (#149): a new version
    * of a deck IncarnaMind keeps, or the User's own file itself, the file as it stood kept first.
    * `shown` is the content hash of the version the viewer shows; the first gesture of a sitting
@@ -369,6 +391,9 @@ export const agentsCoreApiMethods: Record<keyof AgentsCoreApi, true> = {
   chooseNoteMode: true,
   ownAiRunsHere: true,
   handedFileOf: true,
+  readHandedFile: true,
+  seenReplacedEdit: true,
+  saveHandedFileCopy: true,
   editDeck: true,
   undoDeckEdit: true,
   redoDeckEdit: true,

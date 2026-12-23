@@ -156,13 +156,13 @@ describe("Word export of a checked Word file with results as comments", () => {
       {
         author: "IncarnaMind",
         comment:
-          "Unsupported by your Documents (“The harbour wall was raised in 1984.”, Tides, p. 2)",
+          "Unsupported by the Documents checked (“The harbour wall was raised in 1984.”, Tides, p. 2)",
         on: DIFFERS,
         marked: true,
       },
       {
         author: "IncarnaMind",
-        comment: "Not found: I didn’t find this in “All Documents”.",
+        comment: "Not found in “All Documents”.",
         on: NOT_FOUND,
         marked: true,
       },
@@ -202,8 +202,8 @@ describe("Word export of a checked Word file with results as comments", () => {
       .get("word/comments.xml")
       ?.toString("utf8");
     expect(savedXml).toContain("Contradicted: Tides says");
-    expect(savedXml).toContain("Unsupported by your Documents (“The harbour wall");
-    expect(savedXml).toContain("Not found: I didn’t find this in “All Documents”.");
+    expect(savedXml).toContain("Unsupported by the Documents checked (“The harbour wall");
+    expect(savedXml).toContain("Not found in “All Documents”.");
   });
 
   test("in Simplified Chinese the Word comments follow the check's Chinese wording", async () => {
@@ -254,7 +254,7 @@ describe("Word export of a checked Word file with results as comments", () => {
       }
       const review = await reviewOf(await openWordPackage(result.data));
       expect(review.comments).toBe(written.length);
-      expect(review.authors).toContain("IncarnaMind");
+      expect(review.ownComments).toBeGreaterThan(0);
     },
   );
 
@@ -282,7 +282,7 @@ describe("Word export of a checked Word file with results as comments", () => {
       {
         author: "IncarnaMind",
         comment:
-          "Unsupported by your Documents (“The harbour wall was raised in 1984.”, Tides, p. 2)",
+          "Unsupported by the Documents checked (“The harbour wall was raised in 1984.”, Tides, p. 2)",
         on: "1990The harbour wall was raised",
         marked: true,
       },

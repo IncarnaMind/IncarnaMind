@@ -27,6 +27,7 @@ import {
 // Vite's own source-map reader (the audit adds no dependency of its own).
 import { SourceMapConsumer } from "source-map-js";
 import { APP_ARGS, homeEnv, KEYCHAIN_ARGS } from "../../tests/helpers/home";
+import { guardClipboard } from "../clipboardGuard";
 import { launchEnvironment, standIns } from "../launchEnvironment";
 import { assertTestBuild } from "../testBuild";
 import { classifyFocusIndicator, type FocusStyleSample } from "./focusCheck";
@@ -183,6 +184,7 @@ export async function launch(
     await window.getByTestId(readyTestId).waitFor({ timeout: 60_000 });
     interactiveMs = Date.now();
   }
+  await guardClipboard(app);
   const firstPaintMs = await window
     .evaluate(() => {
       const paint = performance

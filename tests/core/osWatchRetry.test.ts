@@ -548,7 +548,7 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
     const logger = createUnreadableLogger();
 
     watchBehavior.nextError = (root) => (root === watchRoot ? errnoError("ENOSPC") : null);
-    const watchFactory = fsWatchFolder(30, 60_000);
+    const watchFactory = fsWatchFolder(30, { lookMs: 60_000 });
     const watchFaultWatcher = watchFactory(
       watchRoot,
       { onChange: () => undefined, onError: () => undefined },
@@ -599,7 +599,7 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
       vi.setSystemTime(0);
 
       const changes: string[][] = [];
-      const watchFactory = fsWatchFolder(30, 60_000);
+      const watchFactory = fsWatchFolder(30, { lookMs: 60_000 });
       const watcher = watchFactory(
         root,
         { onChange: (paths) => changes.push(paths), onError: () => undefined },
@@ -639,7 +639,7 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
     {
       const root = await makeTempDir("sweep-sees-first");
       const changes: string[][] = [];
-      const watchFactory = fsWatchFolder(30, 60_000);
+      const watchFactory = fsWatchFolder(30, { lookMs: 60_000 });
       const watcher = watchFactory(
         root,
         { onChange: (paths) => changes.push(paths), onError: () => undefined },

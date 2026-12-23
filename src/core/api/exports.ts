@@ -65,7 +65,8 @@ export interface WordExportPreferences {
   /**
    * In someone else's file, whether the User's own comments and replies go into the Word
    * file (#328). Chosen in Export options and kept for the Note named by `myCommentsFile`
-   * only, so another file starts off. Absent: off there, and always on in the User's own Note.
+   * only, so another file starts off. Absent: off there. The User's own Note holds its own
+   * choice (`setMyComments`).
    */
   includeMyComments?: boolean;
   /** The Note `includeMyComments` was chosen for (#328): no other Note's export takes it. */
@@ -129,10 +130,17 @@ export interface ExportMindOptions {
    */
   checkComments?: boolean;
   /**
-   * Word only (#328): whether the User's own comments and replies go into the file. The file's
-   * own imported comments always do. Absent: on in the User's own Note, off in someone else's.
+   * Word only (#328): whether the User's own comments go into the file. The file's own imported
+   * comments always do, and in the User's own Note so do their replies to them. Absent: as the
+   * Note has it (`setMyComments`), off until chosen.
    */
   includeMyComments?: boolean;
+  /**
+   * Word only: a copy to hand over, with nobody's comments, the User's edits as plain text and no
+   * AI marks, whatever the other choices say. Citations stay, and so do someone else's changes the
+   * User hasn't decided on, as tracked changes. Refused for someone else's file.
+   */
+  cleanCopy?: boolean;
   /**
    * A web page to share only: each Citation's marker opens a card with
    * its quote, the part of its Document around it, and its check. Off, the
@@ -184,14 +192,30 @@ export interface MindExportPreview {
   othersFile: boolean;
   /** For someone else's file: whether its Word export gets check comments (`setCheckComments`); false otherwise. */
   othersComments: boolean;
-  /** The User's own comments and replies in the Note (#328): what a Word file includes, or leaves out. */
+  /** The User's own comments and replies in the Note (#328). */
   myComments: number;
-  /** Whether the Word file includes them; true for a format that writes no comments. */
-  myCommentsShown: boolean;
-  /** Whether a Word export offers "Include my comments": the file came from someone else (#328). */
-  myCommentsOptional: boolean;
+  /** Of those, the ones that go into a Word file only if asked: not a reply in the User's own Note to someone's comment. */
+  myCommentsOptional: number;
+  /** Of `myCommentsOptional`, how many this file leaves out; 0 for a format that writes no comments. */
+  myCommentsLeftOut: number;
+  /** The User's own Note was told to include them (`setMyComments`). */
+  myCommentsIncluded: boolean;
+  /** The Note was made from someone else's file: it goes back to them. */
+  fromSomeoneElse: boolean;
+  /**
+   * For a clean copy: whose changes, still waiting, its tracked changes are ("" for a file that
+   * names nobody), and how many suggested changes it was written without, none out of date.
+   */
+  cleanCopy?: { changesBy: string[]; suggestedLeftOut: number };
   /** Comments and replies already in the original Word file, which a Word export always keeps (#3821). */
   fileComments: number;
+}
+
+/** The Documents a file leaves unnamed, kept inside a Folder the Note isn't in, for its Saved line. */
+export interface UnnamedSources {
+  count: number;
+  /** Those Folders' names, which are in no file. */
+  folders: string[];
 }
 
 /** The sentences an export holds whose check isn't good, by result (`MindExport.sentenceChecks`). */
@@ -388,7 +412,7 @@ export interface SavedFile {
 
 /** What saving an export did: a Skill's zip (`saveSkillExport`), and the base of a Mind's. */
 export type SavedExport =
-  | { status: "saved"; file: SavedFile }
+  | { status: "saved"; file: SavedFile; unnamedSources?: UnnamedSources }
   /** The User didn't choose where new files go, so nothing was saved. */
   | { status: "cancelled" }
   /** The Output location is inside a Linked folder the User said IncarnaMind may not add files to. */
@@ -400,5 +424,11 @@ export type SavedExport =
  * When neither could be saved, it throws the first failure.
  */
 export type SavedCheckRecord =
-  | { status: "saved"; file: SavedFile; withCsv: boolean; failures: CheckRecordFailure[] }
+  | {
+      status: "saved";
+      file: SavedFile;
+      withCsv: boolean;
+      failures: CheckRecordFailure[];
+      unnamedSources?: UnnamedSources;
+    }
   | Exclude<SavedExport, { status: "saved" }>;

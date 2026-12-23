@@ -1867,7 +1867,10 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           }
           return { kind: "finished", reply: "" };
         });
-        const { core, mindId, ended } = await written(run.adapter, lines, { log: lines });
+        const { core, mindId, ended } = await written(run.adapter, lines, {
+          log: lines,
+          program: "codex",
+        });
         if (language !== "en") await core.updateSettings({ user: { language } });
         await core.checkWithOwnAi(mindId);
         expect((await ended())[0]?.outcome).toBe("landed");
@@ -1898,7 +1901,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       handedSentences = call.given.sentences?.length ?? 0;
       return { kind: "finished", reply: "" };
     });
-    const one = await written(oneRun.adapter, [hugeOne]);
+    const one = await written(oneRun.adapter, [hugeOne], { program: "codex" });
     await one.core.checkWithOwnAi(one.mindId);
     await one.ended();
     expect(maxBytes).toBeGreaterThan(0);
@@ -2206,7 +2209,9 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         }
         return { kind: "finished", reply: "" };
       });
-      const shared = await written(sharedRun.adapter, [longSentence, shortSentence]);
+      const shared = await written(sharedRun.adapter, [longSentence, shortSentence], {
+        program: "codex",
+      });
       if (language !== "en") await shared.core.updateSettings({ user: { language } });
       await shared.core.checkWithOwnAi(shared.mindId);
       await shared.ended();
@@ -4033,8 +4038,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     await core.assignDocumentGroup(doc.id, folder.id);
     await core.setAgentsEnabled(true);
     await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
+      name: "Codex",
+      client: "codex",
       folderIds: [folder.id],
       propose: false,
     });

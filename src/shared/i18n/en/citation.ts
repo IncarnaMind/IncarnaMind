@@ -125,6 +125,7 @@ export const messages = {
   "citation.run.previous": "Previous Citation",
   "citation.scan": "Text read from a scan",
   "citation.scan.picture": "The page this scan’s text was read from: {document}",
+  "citation.scan.scannersText": "The scanner’s own text. Compare it with the page.",
   "citation.scan.unsure.one": "Text read from a scan · 1 word may be misread",
   "citation.scan.unsure.other": "Text read from a scan · {count} words may be misread",
   "citation.scan.unsureWord": "May be misread: check it on the page",

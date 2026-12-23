@@ -4,7 +4,10 @@ import type {
   CheckItemInput,
   CheckItemStart,
   CheckItemState,
+  ConfirmCheckQuoteInput,
   EditFileAsNoteResult,
+  FixedSince,
+  PictureNotRead,
 } from "../answers/checks/itemTypes";
 import type { ConsentRequest, DataFlowStatus, RegisteredDataFlow } from "../dataFlowTypes";
 import type { UiUsageEvent } from "../usageEvents";
@@ -26,6 +29,7 @@ import type {
   RunEstimateInput,
   SetChatModelInMenuInput,
 } from "./accounts";
+import type { AgentPairing } from "./agents";
 import type { CheckClaimInput, ClaimCheckResult } from "./answerEvents";
 import type { AgentOpened } from "./canvases";
 import type {
@@ -219,10 +223,31 @@ export interface ChecksCoreApi {
   checkItem(input: CheckItemInput): Promise<CheckItemStart>;
   /** Stops the check running on the item, whoever runs it: what is done stays. */
   stopItemCheck(item: CheckItem): Promise<void>;
+  /**
+   * The User's own AIs that can check the item now, connected and allowed to read it, one a program
+   * in Settings' order: who else to press Check on when one can't (#4995).
+   */
+  listItemCheckers(item: Exclude<CheckItem, { kind: "reply" }>): Promise<AgentPairing[]>;
   /** Where each item's check stands, the one count every list shows (#4170). */
   checkStates(items: readonly CheckItem[]): Promise<CheckItemState[]>;
   /** A file's or a Canvas's version's check document, a file's current one when no hash is given; null when it has none. */
   readCheckDoc(item: Extract<CheckItem, { kind: "file" | "canvas" }>): Promise<CheckDoc | null>;
+  /**
+   * What a checked version of a file fixed of the lines that needed a look in the one checked
+   * before it (#5002); null when either wasn't checked, or none needed one.
+   */
+  fixedSince(item: Extract<CheckItem, { kind: "file" }>): Promise<FixedSince | null>;
+  /**
+   * Keeps the User's word that a quote of a scan matches its page, or takes it back, with the
+   * file's check that waits on it (#5038): the verdict it was given then stands, and nothing is
+   * sent. False when that check no longer waits on the quote, as after a newer one.
+   */
+  confirmCheckQuote(input: ConfirmCheckQuoteInput): Promise<boolean>;
+  /**
+   * For a check of a Note or a file that found nothing, a large picture in one of the Documents it
+   * was given that it didn't look at, which may hold the answer (#5038); null when there is none.
+   */
+  pictureNotRead(input: { targetId: string; checkId: string }): Promise<PictureNotRead | null>;
   /**
    * Edit as a note (#4956): a checked Word file's version as a Note in the file's Folder, every
    * result on its sentence, or the Note already made of that check. Sends nothing.
@@ -510,8 +535,12 @@ export const checksCoreApiMethods: Record<keyof ChecksCoreApi, true> = {
   chooseRecordCiteSource: true,
   checkItem: true,
   stopItemCheck: true,
+  listItemCheckers: true,
   checkStates: true,
   readCheckDoc: true,
+  fixedSince: true,
+  confirmCheckQuote: true,
+  pictureNotRead: true,
   editFileAsNote: true,
   planContradictionCheck: true,
   checkContradictions: true,

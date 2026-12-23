@@ -54,6 +54,21 @@ export interface FormattedPassageWithSpan {
   readonly span: PassageWindowSpan;
 }
 
+/** What the agent may read now, and how a Passage of it is shown. */
+interface ReadScope<P extends WorkbookPassageCandidate> {
+  readonly inScope: ReadonlySet<string>;
+  formatWindow(
+    passage: P,
+    window: { start: number; end: number },
+    foundLocation?: string | null,
+  ): AgentPassage;
+  resolveCited(sentences: readonly AgentCheckSentence[]): {
+    sentence: AgentCheckSentence;
+    cited: AgentPassage[];
+    cites: { token: string; passage: AgentPassage }[];
+  }[];
+}
+
 export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate> {
   readonly scope: readonly string[];
   readonly frameById: ReadonlyMap<number, AgentCheckFrame>;
@@ -65,35 +80,26 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
   windowFor(
     passage: P,
     terms: readonly string[],
+    /** Words that decide between parts of the Passage that hold as many of `terms`. */
+    around?: readonly string[],
   ): {
     readonly start: number;
     readonly end: number;
     readonly location?: string | null;
   };
-  refreshScope(): {
-    readonly inScope: ReadonlySet<string>;
-    formatWindow(
-      passage: P,
-      window: { start: number; end: number },
-      foundLocation?: string | null,
-    ): AgentPassage;
-    resolveCited(sentences: readonly AgentCheckSentence[]): {
-      sentence: AgentCheckSentence;
-      cited: AgentPassage[];
-      cites: { token: string; passage: AgentPassage }[];
-    }[];
-  };
+  refreshScope(): ReadScope<P>;
 }
 
 function memoizedWindowOf<P extends WorkbookPassageCandidate>(
   windowFor: ResolveWorkbookPassagesDeps<P>["windowFor"],
   terms: readonly string[],
+  around?: readonly string[],
 ): (passage: P) => ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]> {
   const cache = new Map<P, ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]>>();
   return (passage) => {
     let hit = cache.get(passage);
     if (!hit) {
-      hit = windowFor(passage, terms);
+      hit = windowFor(passage, terms, around);
       cache.set(passage, hit);
     }
     return hit;
@@ -104,6 +110,27 @@ const byRank = <P extends DiversePassageCandidate>(passages: readonly P[]): P[] 
   [...passages].sort(
     (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
   );
+
+/**
+ * One ranking from two searches, each giving its best in turn. A Note's opening lines can tell two
+ * Documents apart, and can also be about something else than the sentence, such as what the User
+ * typed during a meeting.
+ */
+export function takeTurns<P extends WorkbookPassageCandidate>(
+  first: readonly P[],
+  second: readonly P[],
+): P[] {
+  const best = new Map<string, P>();
+  const [own, framed] = [byRank(first), byRank(second)];
+  for (let at = 0; at < Math.max(own.length, framed.length); at += 1) {
+    for (const passage of [own[at], framed[at]]) {
+      if (passage && !best.has(passage.passageId)) {
+        best.set(passage.passageId, { ...passage, rank: best.size + 1 });
+      }
+    }
+  }
+  return [...best.values()];
+}
 
 const TURN_YIELD_MS = 15;
 
@@ -117,6 +144,47 @@ export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
   return Date.now();
 }
 
+const sameMembers = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  a.size === b.size && [...a].every((each) => b.has(each));
+
+/**
+ * Each sentence's Passages, made with pauses for the rest of the app: a recording and the User's
+ * typing go on meanwhile (#5048). What the agent may read is read again after each pause, and all
+ * of it is made anew where that changed.
+ */
+async function assembled<P extends WorkbookPassageCandidate>(
+  sentences: readonly AgentCheckSentence[],
+  deps: ResolveWorkbookPassagesDeps<P>,
+  started: number,
+  make: (
+    sentence: AgentCheckSentence,
+    at: number,
+    state: ReadScope<P>,
+    cited: ReturnType<ReadScope<P>["resolveCited"]>[number] | undefined,
+  ) => WorkbookSentencePassages,
+): Promise<WorkbookSentencePassages[]> {
+  let turnStarted = await yieldTurnIfLong(started);
+  let state = deps.refreshScope();
+  let ofCitations = state.resolveCited(sentences);
+  let resolved: WorkbookSentencePassages[] = [];
+  for (let at = 0; at < sentences.length; at += 1) {
+    const turn = await yieldTurnIfLong(turnStarted);
+    if (turn !== turnStarted) {
+      turnStarted = turn;
+      const now = deps.refreshScope();
+      if (!sameMembers(now.inScope, state.inScope)) {
+        ofCitations = now.resolveCited(sentences);
+        resolved = [];
+        at = 0;
+      }
+      state = now;
+    }
+    const sentence = sentences[at];
+    if (sentence) resolved.push(make(sentence, at, state, ofCitations[at]));
+  }
+  return resolved;
+}
+
 export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
   deps: ResolveWorkbookPassagesDeps<P>,
@@ -125,48 +193,43 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   let turnStarted = Date.now();
   const found: (readonly P[])[] = [];
   const byQuery = new Map<string, readonly P[]>();
+  const searched = async (query: string): Promise<readonly P[]> => {
+    const cached = byQuery.get(query);
+    if (cached !== undefined) return cached;
+    turnStarted = await yieldTurnIfLong(turnStarted);
+    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
+    byQuery.set(query, hits);
+    return hits;
+  };
   for (const sentence of sentences) {
     if (deps.scope.length === 0) {
       found.push([]);
       continue;
     }
-    const query = searchTextForSentence(sentence, deps.frameById);
-    const cached = byQuery.get(query);
-    if (cached !== undefined) {
-      found.push(cached);
-      continue;
-    }
-    turnStarted = await yieldTurnIfLong(turnStarted);
-    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
-    byQuery.set(query, hits);
-    found.push(hits);
+    const framed = searchTextForSentence(sentence, deps.frameById);
+    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
+    const hits = await searched(own);
+    found.push(own === framed ? hits : takeTurns(hits, await searched(framed)));
   }
-  await yieldTurnIfLong(turnStarted);
-  const state = deps.refreshScope();
-  const ofCitations = state.resolveCited(sentences);
-  const resolved: WorkbookSentencePassages[] = [];
-  for (let at = 0; at < sentences.length; at += 1) {
-    const sentence = sentences[at];
-    if (!sentence) continue;
-    const terms = keywordTerms(searchTextForSentence(sentence, deps.frameById));
-    const windowOf = memoizedWindowOf(deps.windowFor, terms);
+  return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
+    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
+    const framed = keywordTerms(searchTextForSentence(sentence, deps.frameById));
+    const windowOf = memoizedWindowOf(deps.windowFor, keywordTerms(own), framed);
     const searched = selectSearchedCheckPassages(
       found[at] ?? [],
       state.inScope,
-      terms,
+      framed,
       windowOf,
     ).map((passage) => {
       const win = windowOf(passage);
       return state.formatWindow(passage, win, win.location);
     });
-    const entry = ofCitations[at];
-    resolved.push({
+    return {
       sentence: entry?.sentence ?? sentence,
       passages: [...(entry?.cited ?? []), ...searched],
       cites: entry?.cites ?? [],
-    });
-  }
-  return resolved;
+    };
+  });
 }
 
 /**
@@ -206,13 +269,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     foundByForm.push(await searched(query, FIGURE_SEARCH_PARAMETERS));
   }
 
-  await yieldTurnIfLong(turnStarted);
-  const state = deps.refreshScope();
-  const ofCitations = state.resolveCited(sentences);
-  const resolved: WorkbookSentencePassages[] = [];
-  for (let at = 0; at < sentences.length; at += 1) {
-    const sentence = sentences[at];
-    if (!sentence) continue;
+  return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
     const terms = keywordTerms(queries[at] ?? "");
     const windowOf = memoizedWindowOf(deps.windowFor, terms);
     const inScopeCandidates = (found[at] ?? []).filter((each) =>
@@ -279,16 +336,14 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
         state.formatWindow,
       );
     for (const [passage, span] of shortened?.spans ?? []) spans.set(passage, span);
-    const entry = ofCitations[at];
     for (const cited of entry?.cited ?? []) required.add(cited);
-    resolved.push({
+    return {
       sentence: entry?.sentence ?? sentence,
       passages: [...(entry?.cited ?? []), ...selected.map((item) => item.passage)],
       cites: entry?.cites ?? [],
       spans,
       required,
       ...(shortened && { figure: shortened }),
-    });
-  }
-  return resolved;
+    };
+  });
 }

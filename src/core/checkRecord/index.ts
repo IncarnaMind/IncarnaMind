@@ -12,7 +12,8 @@ import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { readableQuoteText } from "../../shared/readableQuote";
 import { SCOPE_KINDS, type ScopeKind, scopeIds } from "../../shared/searchScope";
-import { checkUnreadOf } from "../../shared/unreadFiles";
+import { sentWords } from "../../shared/sentWords";
+import type { UnreadPlace } from "../../shared/unreadPlaces";
 import type { Printer } from "../adapters";
 import type {
   ChatProvider,
@@ -21,6 +22,7 @@ import type {
   FigureScheduleRow,
   KeptCitationText,
   Mind,
+  UnnamedSources,
   UnreadFile,
 } from "../api";
 import { describeModel } from "../chatModelNames";
@@ -32,17 +34,16 @@ import { safeFileName } from "../fileNames";
 import type { Language } from "../language";
 import { firstLineOf } from "../mindText";
 import { renderCsv } from "./csv";
+import { gateFigureScheduleRow, type RecordFigureRow } from "./figureScheduleWall";
 import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
 import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
 import { collectDocumentRefs, type DocumentRefs } from "./recordRefs";
-import {
-  createWallGate,
-  gateFigureScheduleRow,
-  type RecordFigureRow,
-  withheldDocumentLabel,
-} from "./wallGate";
+import type { UnlistedPlaces } from "./unlistedPlaces";
+import { leftUnread } from "./unread";
+import { createWallGate } from "./wallGate";
 import { wallWording } from "./wallWording";
+import { unnamedSourcesOf, withheldDocumentLabel } from "./withheldLabel";
 
 export interface CheckRecordDependencies {
   /** Throws `NotFoundError` unless the Mind exists. */
@@ -62,6 +63,8 @@ export interface CheckRecordDependencies {
   scopeItemName(kind: ScopeKind, id: string): string | null;
   localMode(): boolean;
   language(): Language;
+  /** The name the User gave themselves, which stands for "Me" in what somebody else reads. */
+  userName?(): string | null;
   printer: Printer | null;
   paper(): PrintPaper;
   now(): string;
@@ -102,6 +105,10 @@ export interface CheckRecord {
   unread: UnreadFile[];
   /** Unread files kept in the count without naming them when walled or outside reach (#4050). */
   unreadUnnamed?: number;
+  /** What says something and no check reads (#4978); none when left out. */
+  unreadPlaces?: readonly UnreadPlace[];
+  /** A checked file's large pictures (#4992); none when left out. */
+  unreadPictures?: number;
   sentences: SentenceItem[];
   citations: CitationItem[];
   recordCites: RecordCiteItem[];
@@ -111,6 +118,9 @@ export interface CheckRecord {
   language: Language;
   /** How many unmarked claims and Analysis table columns not recalculated the page counts as not checked (#3460). */
   notChecked: number;
+  unlisted?: UnlistedPlaces;
+  /** For the User alone, and in no file; absent when the record is for an outside agent. */
+  unnamedSources?: UnnamedSources;
 }
 
 export interface CheckRecordFile {
@@ -126,18 +136,18 @@ export interface CheckRecordMaker {
 export function createCheckRecord(deps: CheckRecordDependencies) {
   /**
    * `reach`: the Documents an outside agent the record is for reaches; null for the User.
-   * `listKept`: see `RecordSources`.
+   * `listKept`: see `RecordSources`. `sent`: worded for somebody else to read (`sentWords`).
    */
   async function build(
     mindId: unknown,
     reach: ReadonlySet<string> | null = null,
     libraryVersion: string | null = null,
-    listKept = false,
+    { listKept = false, sent = false }: { listKept?: boolean; sent?: boolean } = {},
   ): Promise<CheckRecord> {
     const mind = deps.mind(mindId);
     const language = deps.language();
     const providers = await deps.providers();
-    const t = translatorFor(language);
+    const t = sent ? sentWords(language, deps.userName?.() ?? null) : translatorFor(language);
     const keptInside = deps.keptInside
       ? (documentId: string) => deps.keptInside?.(mind.id, documentId) ?? null
       : null;
@@ -162,7 +172,10 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       recordCites,
       unread,
       unreadUnnamed,
+      unreadPlaces,
+      unreadPictures,
       notChecked,
+      unlisted,
       rawFigures,
     } = deps.read(mind.id, (fragment) => {
       const refs =
@@ -211,22 +224,6 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         ...(hasWall !== undefined && { hasWall }),
         gate: loadedGate,
       });
-      const rawUnread = fragment.doc ? checkUnreadOf(fragment.doc, record.requests) : [];
-      const gatedUnread: UnreadFile[] = [];
-      let unnamed = 0;
-      for (const file of rawUnread) {
-        if (!file.documentId) {
-          if (loadedGate.hasWall) unnamed += 1;
-          else gatedUnread.push(file);
-          continue;
-        }
-        const outcome = loadedGate.checkId(file.documentId);
-        if (outcome.walledFolder === null && !outcome.outsideReach && !outcome.goneUnderWall) {
-          gatedUnread.push(file);
-        } else {
-          unnamed += 1;
-        }
-      }
       const loadedFigures =
         reach === null
           ? deps.figures(mind.id, {
@@ -239,8 +236,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         documents: loadedDocuments,
         gate: loadedGate,
         ...record,
-        unread: gatedUnread,
-        unreadUnnamed: unnamed,
+        ...leftUnread(fragment, record.requests, loadedGate),
         rawFigures: loadedFigures,
       };
     });
@@ -256,7 +252,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
               if (kind === "document") {
                 const outcome = gate.checkId(id);
                 if (outcome.walledFolder !== null) {
-                  return reach === null ? [withheldDocumentLabel(outcome.walledFolder, t)] : [];
+                  return reach === null ? [withheldDocumentLabel(t)] : [];
                 }
                 if (outcome.outsideReach || outcome.goneUnderWall) return [];
               }
@@ -292,6 +288,8 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         ),
       unread,
       ...(unreadUnnamed > 0 && { unreadUnnamed }),
+      unreadPlaces,
+      ...(unreadPictures > 0 && { unreadPictures }),
       sentences,
       citations,
       recordCites,
@@ -299,6 +297,8 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       documents,
       language,
       notChecked,
+      unlisted,
+      ...(reach === null && unnamedSourcesOf(gate)),
     };
   }
 
@@ -306,12 +306,12 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
     build,
 
     /** The record's files, the PDF first, each made when asked so that one failing leaves the other. */
-    async files(mindId: unknown): Promise<CheckRecordMaker[]> {
-      const record = await build(mindId, null, null, true);
+    async files(mindId: unknown): Promise<{ record: CheckRecord; makers: CheckRecordMaker[] }> {
+      const record = await build(mindId, null, null, { listKept: true, sent: true });
       const { language } = record;
       const t = translatorFor(language);
       const base = t("checkRecord.fileName", { name: safeFileName(record.mind, "Note") });
-      return [
+      const makers: CheckRecordMaker[] = [
         {
           format: "pdf",
           async make() {
@@ -320,7 +320,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
               language,
               paper: deps.paper(),
               title: base,
-              body: renderRecordHtml(record),
+              body: renderRecordHtml(record, deps.userName?.() ?? null),
               notes: [],
               footer: t("checkRecord.note"),
             });
@@ -334,6 +334,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
           },
         },
       ];
+      return { record, makers };
     },
   };
 }

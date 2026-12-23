@@ -120,7 +120,7 @@ describe("PR #4413 review regressions and parity checks", () => {
         if (!secretDoc) throw new Error("Expected secretDoc");
         const folderName = language === "zh-CN" ? "机密文件夹" : "Private Folder";
         const expectedWall =
-          language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
+          language === "zh-CN" ? "仅在所在文件夹内使用" : "Kept inside its Folder";
         const secretText =
           language === "zh-CN" ? "机密标题条款七七" : "Confidential Title Clause 77";
 
@@ -206,7 +206,7 @@ describe("PR #4413 review regressions and parity checks", () => {
       await core.assignDocumentGroup(secretDoc.id, privateFolder.id);
 
       const schedule = await core.getFigureSchedule(untitled.id);
-      expect(schedule.name).toBe("Heading: Kept inside Vault");
+      expect(schedule.name).toBe("Heading: Kept inside its Folder");
       expect(schedule.name).not.toContain(secretText);
     } finally {
       core.close();

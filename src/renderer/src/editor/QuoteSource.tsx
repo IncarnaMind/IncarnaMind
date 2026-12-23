@@ -11,6 +11,7 @@ import { formatLocation, locationSpeaker, openKind } from "../../../shared/locat
 import { MetaLine } from "../components/MetaLine";
 import { useLanguage, useT } from "../i18n";
 import { useKeptInsideOf } from "../turnWall";
+import { ScannersText } from "./ScannersText";
 
 /** Wraps a clickable quote and its source line as one press target (#4933). */
 export function QuoteTarget({ opens, children }: { opens: boolean; children: ReactNode }) {
@@ -58,6 +59,7 @@ export function QuoteSource({
   testId,
   lineTestId,
   extras = [],
+  openPage,
   children,
 }: {
   citation: CitationAttributes;
@@ -66,6 +68,8 @@ export function QuoteSource({
   testId: string;
   lineTestId?: string;
   extras?: readonly ReactNode[];
+  /** Given, a quote a scanner's own text says is said to be that, with this as its Open (#5038). */
+  openPage?: (() => void) | null;
   children?: ReactNode;
 }) {
   const t = useT();
@@ -106,6 +110,7 @@ export function QuoteSource({
           ...extras,
         ]}
       />
+      {openPage && <ScannersText citation={citation} onOpen={openPage} />}
       {keptInside && (
         <p data-testid="claim-kept-inside" className="claim-quote-where">
           {t("citation.reason.kept-inside", { folder: keptInside })}

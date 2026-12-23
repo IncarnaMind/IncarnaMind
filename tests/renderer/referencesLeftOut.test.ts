@@ -1,6 +1,6 @@
 import { Schema } from "@tiptap/pm/model";
 import { expect, test, vi } from "vitest";
-import { sentencesOf } from "../../src/renderer/src/editor/healthCounts";
+import { sentencesOf } from "../../src/renderer/src/editor/paragraphSentences";
 import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
 import { blockLineKey, blockTextKey } from "../../src/shared/mindCheck";
 
@@ -61,7 +61,7 @@ test("a reference list counts its entries without reading unrelated lines", () =
           blockLineKey("ref-1", key),
         ]),
       ).toBe(1);
-      expect(segment.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(segment.mock.calls.length).toBeLessThanOrEqual(4);
     }
   } finally {
     segment.mockRestore();

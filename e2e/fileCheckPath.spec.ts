@@ -8,11 +8,14 @@ import { plainDeck } from "../tests/helpers/pptx";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
+  clickEditItem,
   createDataFolder,
   dismissChatSetup,
   exportFromMenu,
   frontMind,
   launchApp,
+  linkFolderFromSidebar,
+  openExample,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -37,6 +40,11 @@ const VANS = "Every freight van uses the north ramp.";
 const RAMPS = `Most freight vans use the south ramp, ${"because the north ramp floods at spring tide and the gate there stays shut until the water has gone down again, ".repeat(3)}and the rest wait.`;
 
 const REPORT = wordFile({ body: [TRIPS, COST, VANS].map((text) => paragraph(text)).join("") });
+
+const screenshot = async (window: Page, name: string) => {
+  const folder = process.env["INCARNAMIND_SCREENSHOTS"];
+  if (folder) await window.screenshot({ path: join(folder, `${name}.png`) });
+};
 
 const added = (window: Page, paths: string[]) =>
   window.getByTestId("add-documents-input").setInputFiles(paths);
@@ -75,8 +83,9 @@ test.afterEach(async () => {
   for (const folder of folders) await removeDataFolder(folder);
 });
 
-const launched = async (language: "en" | "zh-CN") => {
+const launched = async (language: "en" | "zh-CN", examples = false) => {
   const { app, window } = await launchApp(dataDir, {
+    examples,
     ownAi: await installOwnAiDriverShim(ownBin),
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
@@ -199,21 +208,220 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-// protects=with two Word files among those added neither the line nor the empty page makes a guess: they stay as they are (#4956); fails_when=one offers to check one of them
-test("with two Word files added the line stays as it is", async () => {
-  await writeFile(join(sources, "Harbour letter.docx"), REPORT);
+// protects=with only Home open, the draft just added is Home's next step (Check, then what the check found) in place of the welcome, and it opens over Home in the whole window (#4956); fails_when=Home still says to add files, offers no Check, or the file gets half the window beside Home
+test("the draft just added is Home's next step, and opens over Home", async () => {
   const { app, window } = await launched("en");
   try {
-    await added(window, files("Harbour facts.md", "Harbour letter.docx", "Harbour report.docx"));
-    const line = window.getByTestId("undo-line");
-    await expect(line).toContainText("Added 3 Documents");
-    await expect(line.getByTestId("ask-added-documents")).toBeVisible();
-    await expect(line.getByTestId("check-added-document")).toHaveCount(0);
-    await expect(window.getByTestId("mind-none-open").getByRole("button")).toHaveText(["New note"]);
+    await window.getByTestId("sidebar-home").click();
+    const line = window.getByTestId("home-line");
+    await expect(line).toHaveText(translate("en", "home.welcome"));
+    await added(window, files("Harbour facts.md", "Ramps.md", "Harbour report.docx"));
+    await expect(line).not.toContainText(translate("en", "home.welcome"));
+    const next = window.getByTestId("home-next-step");
+    await expect(next).toHaveText(translate("en", "home.next.check", { mind: "Harbour report" }));
+
+    await pointAndClick(window, window.getByTestId("check-added-document"));
+    const button = window.getByTestId("file-check").getByTestId("note-check");
+    await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+    await expect(window.getByTestId("tab-group")).toHaveCount(1);
+
+    await window.keyboard.press("Escape");
+    await window.getByTestId("sidebar-home").click();
+    await expect(next).toHaveAttribute("data-step", "look");
+    await expect(next).toHaveText(
+      translate("en", "home.next.look", { mind: "Harbour report", count: "2" }),
+    );
   } finally {
     await app.close();
   }
 });
+
+// protects=a draft added and checked alone has nothing to check against, and the files added next are offered for its check, on the line and on Home (#4956); fails_when=the workbook among them is offered as the draft, or Home names it
+test("files added after a draft with nothing to check against are offered for its check", async () => {
+  await writeFile(join(sources, "Harbour budget.xlsx"), BUDGET);
+  const { app, window } = await launched("en");
+  try {
+    await window.getByTestId("sidebar-home").click();
+    await added(window, files("Harbour report.docx"));
+    await pointAndClick(window, window.getByTestId("check-added-document"));
+    const card = window.getByTestId("file-check-card");
+    await expect(card.getByTestId("file-check-add-documents")).toBeVisible({ timeout: 60_000 });
+    await window.keyboard.press("Escape");
+
+    await added(window, files("Harbour facts.md", "Ramps.md", "Harbour budget.xlsx"));
+    const check = translate("en", "undo.checkAdded", { name: "Harbour report" });
+    const line = window.getByTestId("undo-line").getByTestId("check-added-document");
+    await expect(line).toHaveText(check);
+    await window.getByTestId("sidebar-home").click();
+    const next = window.getByTestId("home-next-step");
+    await expect(next).toHaveText(check);
+    await pointAndClick(window, next);
+    const button = window.getByTestId("file-check").getByTestId("note-check");
+    await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+    await window.keyboard.press("Escape");
+    await window.getByTestId("sidebar-home").click();
+    await expect(next).toHaveText(
+      translate("en", "home.next.look", { mind: "Harbour report", count: "2" }),
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a corrected draft added beside the file it corrects is offered as that file's new version, and one press gives the checked file its text and name, keeps the results of the lines that didn't change and offers the check of what is left, with Undo (#5011); fails_when=the line only offers to check the draft as a file of its own, the results are lost, both files stay after the press, or Undo leaves one of them out
+  test(`a corrected draft becomes the checked file's new version, and Undo puts both back (${language})`, async () => {
+    const same = [
+      COST,
+      VANS,
+      "The harbour office opens at eight and closes at six on every working day of the year.",
+      "Visitors pay their fee there before they leave the pier, in cash or by card.",
+      "The pilot boats are painted each spring, before the first cruise ship of the season calls.",
+    ];
+    const draft = (first: string) =>
+      wordFile({ body: [first, ...same].map((text) => paragraph(text)).join("") });
+    await writeFile(join(sources, "Harbour report.docx"), draft(TRIPS));
+    await writeFile(
+      join(sources, "Harbour report v2.docx"),
+      draft("The boats took 214,000 people across in 2025."),
+    );
+    const { app, window } = await launched(language);
+    try {
+      await added(window, files("Harbour facts.md", "Ramps.md", "Harbour report.docx"));
+      await pointAndClick(window, window.getByTestId("check-added-document"));
+      const button = window.getByTestId("file-check").getByTestId("note-check");
+      await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+      await expect(button).toContainText("2");
+      await window.keyboard.press("Escape");
+
+      await added(window, files("Harbour report v2.docx"));
+      const line = window.getByTestId("undo-line");
+      const offer = line.getByTestId("make-new-version");
+      const name = "Harbour report";
+      await expect(offer).toHaveText(translate(language, "undo.newVersionOf", { name }));
+      await pointAndClick(window, offer);
+      await expect(line.getByTestId("undo-message")).toHaveText(
+        translate(language, "undo.newVersion.renamed", { name, document: "Harbour report v2" }),
+      );
+      const tabs = window.getByRole("tab");
+      await expect(tabs).toHaveText(["Harbour report v2"]);
+      await expect(button).toContainText("1");
+
+      await pointAndClick(window, line.getByTestId("check-new-version"));
+      const card = window.getByTestId("file-check-card");
+      await expect(card).toBeVisible({ timeout: 60_000 });
+      await expect(card.getByTestId("file-health-supported")).toContainText("1");
+      await expect(button).toHaveAttribute("data-state", "look");
+      await expect(button).toContainText("1");
+      await window.keyboard.press("Escape");
+
+      await clickEditItem(app, "edit.undo");
+      await expect(tabs).toHaveText(["Harbour report"]);
+      await expect(button).toContainText("2");
+      await openDocumentFromAll(window, "Harbour report v2");
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a folder linked with one draft in it offers that draft's check on its own line, before Undo, and the check runs against the folder's files; fails_when=the line offers only Undo, names a source, or the check can't start
+  test(`a new Linked folder's line offers to check its one draft (${language})`, async () => {
+    test.setTimeout(120_000);
+    const { app, window } = await launched(language);
+    try {
+      await linkFolderFromSidebar(app, window, sources);
+      const line = window.getByTestId("undo-line");
+      const check = line.getByTestId("check-added-document");
+      await expect(check).toHaveText(
+        translate(language, "undo.checkAdded", { name: "Harbour report" }),
+      );
+      await expect(line).toContainText(translate(language, "move.undo"));
+      await pointAndClick(window, check);
+      const button = window.getByTestId("file-check").getByTestId("note-check");
+      await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+      await expect(button).toContainText("2");
+    } finally {
+      await app.close();
+    }
+  });
+
+  // protects=the User's first file, opened with the example Note in front, has the whole window with the sidebar kept and the example still a tab, while a source of the example opens beside it; fails_when=the file gets half the window, the sidebar folds away, the example is closed, or its source covers it
+  test(`a file added with the example in front opens over it (${language})`, async () => {
+    test.setTimeout(120_000);
+    const { app, window } = await launched(language, true);
+    try {
+      await openExample(window);
+      const mindId = await frontMind(window).getAttribute("data-mind-id");
+      const example = window.locator(`[data-testid="mind-pane"][data-mind-id="${mindId}"]`);
+      const tab = window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`);
+      const sidebar = window.getByTestId("sidebar");
+      await expect(sidebar).toBeVisible();
+      await added(window, files("Harbour facts.md", "Ramps.md", "Harbour report.docx"));
+      await pointAndClick(window, window.getByTestId("check-added-document"));
+      const button = window.getByTestId("file-check").getByTestId("note-check");
+      await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+      await expect(window.getByTestId("tab-group")).toHaveCount(1);
+      await expect(sidebar).toBeVisible();
+      await expect(example).toBeHidden();
+
+      await window.keyboard.press("Escape");
+      await pointAndClick(window, tab);
+      await expect(example).toBeVisible();
+      await pointAndClick(window, example.getByTestId("citation-chip").first());
+      await pointAndClick(window, window.getByTestId("citation-open"));
+      await expect(window.getByTestId("tab-group")).toHaveCount(2);
+      await expect(example).toBeVisible();
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+for (const { language, letter } of [
+  { language: "en", letter: "Harbour letter" },
+  { language: "zh-CN", letter: "港口说明" },
+] as const) {
+  // protects=with several Word files among those added neither the line nor the empty page makes a guess: both let the User pick, from the files just added, the one to check, and its check runs (#5023); fails_when=one names a Word file itself, there is no way to check from either, or the pick checks another file
+  test(`with two Word files added the User picks the one to check (${language})`, async () => {
+    test.setTimeout(120_000);
+    await writeFile(join(sources, `${letter}.docx`), wordFile({ body: paragraph(TRIPS) }));
+    const { app, window } = await launched(language);
+    try {
+      await added(window, files("Harbour facts.md", `${letter}.docx`, "Harbour report.docx"));
+      const pick = translate(language, "undo.checkOneAdded");
+      const line = window.getByTestId("undo-line");
+      await expect(line.getByTestId("ask-added-documents")).toBeVisible();
+      await expect(line.getByTestId("check-added-document")).toHaveCount(0);
+      const page = window.getByTestId("mind-none-open");
+      await expect(page.getByRole("heading")).toHaveText(
+        translate(language, "mind.noneOpen.checkOne.title"),
+      );
+      await expect(page.getByRole("button")).toHaveText([
+        pick,
+        translate(language, "sidebar.newMind"),
+      ]);
+      await screenshot(window, `several-word-${language}`);
+      await pointAndClick(window, line.getByRole("button", { name: pick }));
+      const items = line.getByRole("menuitem");
+      await expect(items).toHaveCount(3);
+      await screenshot(window, `several-word-${language}-menu`);
+      await pointAndClick(window, items.filter({ hasText: letter }));
+      await expect(window.getByRole("tab", { name: letter })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(window.getByTestId("file-check").getByTestId("note-check")).toHaveAttribute(
+        "data-state",
+        "look",
+        { timeout: 60_000 },
+      );
+    } finally {
+      await app.close();
+    }
+  });
+}
 
 const DECK = plainDeck([
   { title: "Harbour in 2025", lines: [TRIPS, COST] },

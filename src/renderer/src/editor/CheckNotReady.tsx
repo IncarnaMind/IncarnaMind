@@ -1,8 +1,7 @@
 import type { AgentPairing, ChatReadiness } from "../../../core/api";
-import { useAskedAgent } from "../askedAgent";
 import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
+import { checkOnceConnected } from "../checkOnceConnected";
 import { dismissCheckProblem } from "../checks";
-import { openClaudeCodeSignIn } from "../claudeCodeInstall";
 import { AskAgentLine } from "../components/AskAgentLine";
 import { NoteCantReadLine } from "../components/noteAsk/NoteCantReadLine";
 import { ProblemLine } from "../components/ProblemLine";
@@ -12,8 +11,7 @@ import {
   readinessAlso,
 } from "../components/providers/ChatReadinessNotice";
 import { useT } from "../i18n";
-import { checkInBackground } from "../itemCheck";
-import { noModelSetUp } from "../noModelSetUp";
+import { checkInBackground, pressCheck } from "../itemCheck";
 import { useNoteAskShown } from "../ownAiInNote";
 import { useAppStore } from "../store";
 import { ConnectAiLine } from "./ConnectAiLine";
@@ -81,7 +79,14 @@ export function CheckNotReady({
       />
     );
   }
-  if (noModel) return <ConnectAiLine testId="checks-problem" onLeave={dismiss} />;
+  if (noModel) {
+    const item = { kind: "note", mindId } as const;
+    const leave = () => {
+      dismiss();
+      checkOnceConnected(item, () => void pressCheck(item));
+    };
+    return <ConnectAiLine testId="checks-problem" onLeave={leave} />;
+  }
   return (
     <ProblemLine
       testId="checks-problem"
@@ -91,95 +96,5 @@ export function CheckNotReady({
     >
       <ReadinessExplanation readiness={readiness} inLine />
     </ProblemLine>
-  );
-}
-
-/**
- * The Note's card while the User's own AI is asked to check it (#3587): what became of the request,
- * in the words the badge says, then Ask again, Continue in the open chat and the other AIs behind
- * its ⌄. The User's own AI is the way the card checks, so it offers no model to set up (#3756).
- */
-export function AskedCheckLine({ mindId }: { mindId: string }) {
-  const t = useT();
-  const readiness = useAppStore((state) => state.chatReadiness);
-  const asked = useAskedAgent({ kind: "check", mindId });
-  useReadAgentsToAsk(mindId);
-  const agents = useConnectedAgentsRead(mindId);
-  const inNote = useNoteAskShown(mindId);
-  if (!asked || !noModelSetUp(readiness)) return null;
-  const { agent, background, state } = asked.asked;
-  const others = (agents ?? []).filter((each) => each.id !== agent.id);
-  // While it runs in the background, the one thing to do is stop it (#3606): the Note's button says
-  // it is checking, with its Stop beside it (#3840), so the words here are only for a screen reader
-  // (#3756).
-  if (background && state === "working") {
-    return (
-      <span
-        role="status"
-        data-testid="checks-asked"
-        data-state={state}
-        className="sr-only top-0 left-0"
-      >
-        {asked.words}
-      </span>
-    );
-  }
-  // A run stopped for what it showed or on an unverified check version opens the check in the agent's app, as its line says (#3639, #4049).
-  const byLink =
-    background &&
-    ["outside", "unreadable", "check-unsupported", "managed-settings"].includes(
-      asked.asked.problem?.problem ?? "",
-    );
-  const signedOut =
-    background && asked.asked.problem?.problem === "signed-out" && agent.client === "claude-code";
-  // An agent that can run it in the background does so again; any other is asked by its link.
-  const ask = async (each: AgentPairing) => {
-    if (
-      (byLink && each.id === agent.id) ||
-      !(await checkInBackground({ kind: "note", mindId }, each.id))
-    )
-      await askAgent(each, mindId, { kind: "check" });
-  };
-  return (
-    <div className="mind-health-line">
-      <p role="status" data-testid="checks-asked" data-state={state}>
-        {asked.words}
-      </p>
-      <AskAgentLine
-        agents={[agent, ...others]}
-        label={(name) =>
-          name !== agent.name || byLink
-            ? t("agents.ask.action", { agent: name })
-            : state === "failed" &&
-                [
-                  "refused",
-                  "evidence-unkept",
-                  "partly-checked",
-                  "changed",
-                  "timeout",
-                  "bad-config",
-                  "settings-invalid",
-                  "settings-unreadable",
-                  "unreachable",
-                  "offline",
-                ].includes(asked.asked.problem?.problem ?? "")
-              ? t("agents.asked.tryAgain")
-              : t(background ? "agents.asked.checkAgain" : "agents.asked.again")
-        }
-        onAsk={(each) => void ask(each)}
-        {...(signedOut && {
-          before: {
-            label: t("noteAsk.signIn"),
-            testId: "checks-asked-sign-in",
-            onClick: () => void openClaudeCodeSignIn(),
-          },
-        })}
-        {...(!inNote && {
-          onContinue: (each: AgentPairing) =>
-            void askAgent(each, mindId, { kind: "check" }, undefined, { openChat: true }),
-        })}
-        testId="checks-asked-line"
-      />
-    </div>
   );
 }

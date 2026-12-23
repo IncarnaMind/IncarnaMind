@@ -279,13 +279,14 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.locator("td mark.claim-wash")).toHaveText(["Spring", "Autumn"]);
       await screenshot(window, `4170-word-footnotes-${language}`);
 
-      const shownWords = async () =>
-        (await window.locator(".quote-highlight").allTextContents()).join("");
-      for (const words of ["every 6 months", "Penguins nest on the harbour cliffs."]) {
-        if (!(await card.isVisible())) await pointAndClick(window, check);
-        await pointAndClick(window, look);
-        await expect.poll(shownWords).toContain(words);
-      }
+      await pointAndClick(window, look);
+      await expect(card).toBeHidden();
+      const sentence = window.getByTestId("claim-card");
+      await expect(sentence).toHaveAttribute("data-check", "contradicted");
+      await pointAndClick(window, sentence.getByTestId("claim-next"));
+      await expect(sentence).toHaveAttribute("data-check", "unsupported");
+      await pointAndClick(window, sentence.getByTestId("claim-previous"));
+      await expect(sentence).toHaveAttribute("data-check", "contradicted");
 
       await writeFile(join(sources, "Boats.md"), `# Boats\n\n${boats}\n`);
       await addDocuments(window, [join(sources, "Boats.md")]);
@@ -345,6 +346,70 @@ test("a workbook: its formulas are worked out again, and its typed-in numbers ch
     await app.close();
   }
 });
+
+const STATIONS = {
+  en: {
+    names: ["Airport", "Harbour", "Railway Station", "All stations"],
+    cost: "Build cost",
+    row: "All stations · Build cost leaves out Railway Station (52000)",
+    fine: "none differ",
+  },
+  "zh-CN": {
+    names: ["机场", "港口", "火车站", "全部站点"],
+    cost: "建设费用",
+    row: "全部站点 · 建设费用没有算进火车站（52000）",
+    fine: "结果都一致",
+  },
+} as const;
+
+/** The costs of three stations on the second sheet, whose total stops short of the third. */
+function stationCosts({ names, cost }: (typeof STATIONS)["en" | "zh-CN"]): Buffer {
+  const book = new WorkbookBuilder();
+  book.sheet("Trips").text("A1", "2026").number("B1", 84300);
+  const costs = book.sheet("Costs").text("B1", cost);
+  names.forEach((name, at) => {
+    costs.text(`A${at + 2}`, name);
+  });
+  costs.number("B2", 41000).number("B3", 38000).number("B4", 52000);
+  costs.formula("B5", "SUM(B2:B3)", 79000);
+  return book.xlsx();
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a workbook (${language}): a sum that leaves a row out is named, and its row opens the card of its cell`, async () => {
+    const words = STATIONS[language];
+    const { app, window } = await launch(
+      { "Finance notes.md": FINANCE, "Station costs.xlsx": stationCosts(words) },
+      language,
+    );
+    try {
+      const check = await openFile(window, "Station costs");
+      const card = await checkFile(window, check);
+      const leftOut = card.getByTestId("file-check-formula");
+      await expect(leftOut).toHaveText([words.row]);
+      await expect(card.getByTestId("file-check-formulas")).not.toContainText(words.fine);
+      // The card and the button count the formula with the cells it lists.
+      const listed = await card.getByTestId("file-check-item").count();
+      await expect(card.getByTestId("file-health-look")).toHaveAttribute(
+        "data-count",
+        String(listed + 1),
+      );
+      await expect(check.locator(".note-check-words")).toContainText(String(listed + 1));
+      await screenshot(window, `4972-left-out-card-${language}`);
+
+      await pointAndClick(window, leftOut);
+      await expect(
+        window.locator('td[data-check="look"]').filter({ hasText: "79000" }),
+      ).toBeVisible();
+      await expect(window.getByTestId("claim-card").getByTestId("claim-formula")).toHaveText(
+        words.row,
+      );
+      await screenshot(window, `4972-left-out-cell-${language}`);
+    } finally {
+      await app.close();
+    }
+  });
+}
 
 const NOTHING_TO_CHECK_AGAINST = {
   en: "Nothing to check against: add Documents first.",

@@ -23,9 +23,10 @@ import type {
 } from "../shared/openNoteEditor";
 import type { PrintDocument } from "../shared/printDocument";
 import type { AgentLauncher } from "./agents";
+import type { ClaudeCodeInstaller } from "./agents/claudeCodeInstaller";
 import type { NoteConversationClientId } from "./agents/clients";
 import type { ConversationFilesAdapter } from "./agents/conversationFilesAdapter";
-import type { OwnAiProgress } from "./agents/ownAiProgress";
+import type { OwnAiFailedEnd, OwnAiProgress } from "./agents/ownAiProgress";
 import type { OwnAiRunRequest } from "./agents/ownAiRunRequest";
 import type { AnswerEngine } from "./answers/engine";
 import type {
@@ -208,6 +209,12 @@ export interface CanvasFiles {
    * else is "unreadable", whatever the reason, so nothing more of the path is told.
    */
   readNamed(path: string, maxBytes: number): Promise<NamedFile>;
+  /**
+   * Whether that file changed, without reading it: `stamp` differs once its size or its time does;
+   * `settled` is false for one written a moment ago, which may change again within the same time.
+   * Null for what `readNamed` wouldn't read.
+   */
+  lookNamed(path: string): Promise<{ stamp: string; settled: boolean } | null>;
   /** Keeps `bytes` under `hash`, their SHA-256 in hex; bytes kept already stay as they are. */
   write(hash: string, bytes: Uint8Array): Promise<void>;
   /** The bytes kept under `hash`; null when there are none. */
@@ -239,7 +246,8 @@ export type NamedFile =
    * `file`: the file itself, the same by every path to it, a hard link's among them.
    */
   | { kind: "read"; bytes: Uint8Array; path: string; file?: string }
-  | { kind: "unreadable" }
+  /** `held`: another program has it open and lets nobody read it. */
+  | { kind: "unreadable"; held?: true }
   | { kind: "too-large" };
 
 /**
@@ -295,6 +303,12 @@ export interface LinkedFolderOptions {
    * placeholders (dataless files). Defaults to true on macOS only.
    */
   detectDatalessFiles?: boolean;
+  /**
+   * Whether a file whose size is set but whose stored blocks are none is a cloud placeholder, for
+   * a system where such a file may also be an ordinary small one (Windows). It must not read the
+   * file, which would download it. A folder's files are asked about together, in one go.
+   */
+  isCloudPlaceholder?: (path: string, size: number) => Promise<boolean>;
   /**
    * Starts watching a folder: a Linked folder at any depth, a folder holding
    * files added on their own without its subfolders. Defaults to `fs.watch`;
@@ -1375,6 +1389,8 @@ export interface CoreAdapters {
     commandFolders?(): Promise<readonly string[]>;
     /** Opens a link in an agent's app: Cursor's install link, or one with a request typed (#3373). */
     openLink?(url: string): Promise<void>;
+    /** Whether an app on this computer takes the link, asked of the system without opening it. */
+    takesLink?(url: string): boolean;
     /** Reaches a mounted editable Note editor in the host window for lossless agent writes (#3839). */
     openNoteEditor?: OpenNoteEditor;
     /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
@@ -1496,10 +1512,12 @@ export interface CoreAdapters {
    */
   ownAiTellMs?: number;
   /**
-   * How long a Note's check on the User's own AI may take, all its runs side by side together
-   * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.
+   * How long a check on the User's own AI may go without a new result from any of its runs side by
+   * side (#3946, #4232). Defaults to 15 minutes; tests shorten it.
    */
   ownAiCheckMs?: number;
+  /** The most programs all checks on the User's own AI run at once (#5048). Defaults to 8. */
+  checkProgramsAtOnce?: number;
   /** Test-only: shorten `CHECK_WAIT_MS` before `check_this_note` returns `running` (#4138). */
   agentCheckWaitMs?: number;
   /** Where each decision model host's requests go (#1907). Defaults to the hosts'; tests use a local fake. */
@@ -1826,6 +1844,8 @@ export type OwnAiFailure =
   | "unusable-path"
   /** The command-line program is no longer installed on this computer. */
   | "missing"
+  /** The User's organization has switched off its plans in the program, which said so by a code (#4995). */
+  | "org-plan-off"
   | "other";
 
 export type { OwnAiProgress };
@@ -1862,7 +1882,7 @@ export type OwnAiEnd =
       endedBy?: OwnAiFailure;
       endedLimit?: OwnAiLimit;
     }
-  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit; handOnQueued?: true };
+  | OwnAiFailedEnd;
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):
@@ -1977,52 +1997,4 @@ export interface OwnAiRunner {
    * the runner keeps none.
    */
   folder?(key: string): Promise<string | null>;
-}
-
-export type ClaudeCodeAdapterInstallResult =
-  | { kind: "installed"; binaryPath: string }
-  | { kind: "already-installed"; binaryPath: string }
-  | { kind: "cancelled" }
-  | {
-      kind: "failed";
-      reason: "network" | "checksum" | "unsupported" | "root" | "failed";
-      detail?: string;
-    };
-
-export type ClaudeCodeSignInResult =
-  | { kind: "signed-in" }
-  | { kind: "no-plan" }
-  | { kind: "cancelled" }
-  | { kind: "failed"; detail?: string };
-
-export type ClaudeCodeAuthCheck =
-  | { kind: "signed-in" }
-  | { kind: "signed-out" }
-  | { kind: "no-plan" }
-  | { kind: "missing" }
-  | { kind: "unknown" };
-
-/**
- * Host capability that installs Anthropic's official Claude Code binary into the User's folder
- * and launches Anthropic's own browser sign-in without ever seeing credentials (#3638).
- */
-export interface ClaudeCodeInstaller {
-  /** Display folder where Anthropic's installer places the launcher (`~/.local/bin`, `%USERPROFILE%\.local\bin`). */
-  readonly installDirectoryDisplay: string;
-  /** True when the app itself runs as root on POSIX, where Anthropic's user-space installer refuses to run. */
-  isRoot?(): boolean;
-  /** Returns the existing `claude` executable path if already installed, without starting it. */
-  findBinary(): Promise<string | null>;
-  /**
-   * Downloads and runs Anthropic's unmodified installer over HTTPS with no admin elevation.
-   * Aborting `signal` kills the installer process tree and cleans up partial downloads.
-   */
-  install(options: {
-    signal: AbortSignal;
-    onStage?(stage: "downloading" | "installing"): void;
-  }): Promise<ClaudeCodeAdapterInstallResult>;
-  /** Launches `claude auth login` so the User signs in directly with Anthropic in their browser. */
-  startSignIn(options: { signal: AbortSignal }): Promise<ClaudeCodeSignInResult>;
-  /** Checks whether Claude Code is signed in (`claude auth status --json`) without reading secrets. */
-  checkAuth(): Promise<ClaudeCodeAuthCheck>;
 }
