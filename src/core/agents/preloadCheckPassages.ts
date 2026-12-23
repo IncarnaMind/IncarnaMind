@@ -30,9 +30,10 @@ const passageKey = (passage: AgentPassage) => `${passage.passageId}\u0000${passa
 export const searchTextForSentence = (
   sentence: AgentCheckSentence,
   frameById: ReadonlyMap<number, AgentCheckFrame>,
+  { opening = true }: { opening?: boolean } = {},
 ): string => {
   const frame = sentence.frame !== undefined ? frameById.get(sentence.frame) : undefined;
-  const above = [frame?.opening, frame?.above].filter(Boolean).join("\n");
+  const above = [opening && frame?.opening, frame?.above].filter(Boolean).join("\n");
   const lead = above ? (above.length > 200 ? above.slice(-200) : above) : undefined;
   return [frame?.heading, lead, frame?.table, sentence.row, sentence.column, sentence.text]
     .filter(Boolean)

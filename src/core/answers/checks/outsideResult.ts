@@ -16,6 +16,7 @@ import type { FigureOccurrence } from "./figureOccurrences";
 import type { JudgedSentence, Worked } from "./judgedOutside";
 import { separateReplacedFromEvidence } from "./outsideReplaced";
 import { withScanQuotes } from "./scanQuotes";
+import { versionsRead } from "./searchedTranscripts";
 
 export type { EvidenceFallback };
 export { evidenceFallbackFor };
@@ -275,16 +276,14 @@ function onEachValue(
 }
 
 function resultOf(
-  { verdict, explanation, evidenceProblem }: JudgedSentence,
+  judged: JudgedSentence,
   evidence: readonly Citation[],
   libraryVersions: readonly CheckedVersion[],
   fallback?: EvidenceFallback,
 ): ClaimCheckResult {
+  const { verdict, explanation, evidenceProblem } = judged;
   const [quoted] = evidence;
-  const read = {
-    versions: evidence.map(({ documentId, contentHash }) => ({ documentId, contentHash })),
-    excluded: [],
-  };
+  const read = { versions: versionsRead(judged, evidence), excluded: [] };
   if (verdict === "library-unsettled") {
     const versions = [
       ...new Map(

@@ -292,7 +292,6 @@ import {
   type ScannedPhraseDoc,
 } from "./phraseScanState";
 import { NOTE_PICTURE_LIMITS } from "./pictures";
-import { attachPreloadOfferPassages } from "./preloadCheckPassages";
 import {
   activatePreloadOffer,
   giveBackHeldTasks,
@@ -511,7 +510,11 @@ export function createAgentAccess(
 
   const deps: AgentAccessDeps = { ...reach, lent };
 
-  const bound = deps.resultBound?.(pairingId) ?? DEFAULT_RESULT_BOUND;
+  // What a background check is given is parts of one text, as a long read's are (#4232).
+  const bound =
+    (grant?.kind === "check" ? deps.partBound?.(pairingId, false) : undefined) ??
+    deps.resultBound?.(pairingId) ??
+    DEFAULT_RESULT_BOUND;
 
   const currentPartBound = () =>
     deps.partBound?.(
@@ -2202,6 +2205,7 @@ export function createAgentAccess(
   );
   const {
     withPassages,
+    offerPassages,
     fitted,
     shareOf,
     omittedSheetLines,
@@ -2599,8 +2603,7 @@ export function createAgentAccess(
           });
         const offerWithPassages =
           givenHow && !sentSheets && (!sheets || sheets.length === 0)
-            ? await attachPreloadOfferPassages({
-                loadEntries: () => withPassages(mindId, claimed.value),
+            ? await offerPassages(mindId, claimed.value, {
                 onLoadError: (error) => {
                   if (error instanceof AgentRefusedError) throw error;
                   deps.reportError(error);

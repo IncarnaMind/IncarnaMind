@@ -37,6 +37,7 @@ import { isNewerVersionCheckStop } from "./newerVersionCheck";
 import { type NoteCheckShareLease, standaloneNoteCheckShare } from "./noteCheckShares";
 import { emptyScopeRefusal } from "./ownAiCheckStarted";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import { createCheckClock } from "./ownCheckClock";
 import {
   collectRunningOwnChecks,
   createSharedCheckFeedback,
@@ -84,8 +85,6 @@ import {
 /** About as many sentences as one run judges in good time; the most runs one check starts. */
 const SENTENCES_A_RUN = 15;
 const MOST_RUNS = 4;
-/** How long a Note's check may take, all its runs together: as long as the User is told one may. */
-const CHECK_MS = 15 * 60_000;
 
 type HeldBack = "access" | "local-mode" | "taken-back";
 
@@ -163,7 +162,7 @@ export interface OwnAiChecksOptions {
    * checked, and returns the count (#3961).
    */
   finalizeUnkept?(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
-  /** How long a Note's check may take, all its runs together: 15 minutes unless a test says. */
+  /** How long a check may go without a new result: 15 minutes unless a test says. */
   checkMs?: number;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
@@ -409,8 +408,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const canceled = observation.signal;
     if (canceled.aborted) return Promise.resolve({ kind: "stopped" });
     const stop = new AbortController();
-    const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
-    const signal = AbortSignal.any([options.lifetime, stop.signal, canceled, deadline]);
+    const clock = createCheckClock(options.checkMs);
+    const signal = AbortSignal.any([options.lifetime, stop.signal, canceled, clock.signal]);
     const traceScope =
       target.kind === "reply"
         ? target.conversationId
@@ -497,7 +496,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       ) {
         // A report's count is the marks it made.
         if ((call.count ?? 0) > 0) marks = true;
-        if (call.checkReport) verdicts.record(call.checkReport.verdicts);
+        if (call.checkReport) {
+          verdicts.record(call.checkReport.verdicts);
+          clock.judged(call.checkReport.verdicts.map(({ id }) => id));
+        }
       }
       if (
         call.tool === "check_mind_yourself" &&
@@ -546,7 +548,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     };
     /** The check's own clock ran out, not the User's Stop or the app's quitting. */
     const outOfTime = () =>
-      deadline.aborted && !stop.signal.aborted && !canceled.aborted && !options.lifetime.aborted;
+      clock.signal.aborted &&
+      !stop.signal.aborted &&
+      !canceled.aborted &&
+      !options.lifetime.aborted;
     const stoppedFor = () =>
       lost === "access" || lost === "beyond-reach"
         ? ("unshared" as const)
@@ -556,6 +561,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
 
     async function finish(): Promise<void> {
       over = true;
+      clock.end();
       quiet?.end();
       usage.end();
       let result: OwnAiCheckEnd | undefined;

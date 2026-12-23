@@ -136,6 +136,7 @@ import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import { recordOutsideCheckUse } from "./outsideMark";
 import { heldWhileRead, SEARCHED_BEFORE_START, scannedPagesLanded } from "./pagesReading";
 import { type ParsedCheck, parseCheck } from "./parseCheck";
+import { createPictureNotRead, type PictureNotReadOptions } from "./pictureNotRead";
 import {
   judgeResolvedRecordCites,
   notJudgedError,
@@ -233,6 +234,7 @@ export const READ_WAIT_MS = 120_000;
 
 export interface ChecksOptions
   extends FileShapes,
+    Pick<PictureNotReadOptions, "passagesByWords" | "units">,
     Pick<
       VerifyOptions,
       | "document"
@@ -1666,6 +1668,15 @@ export function createChecks(given: ChecksOptions) {
     now: options.now,
   });
 
+  const pictureNotRead = createPictureNotRead({
+    ...options,
+    content: judgedContent,
+    titleOf,
+    scopeOf: (targetId, allDocuments) => scopeOf(targetId, allDocuments),
+    documentsSince,
+    searched,
+  });
+
   /**
    * The model that answered, for its Answer's sentences: they are judged as part of its own
    * request, on the chat flow the User already allowed, never asking again (#2311).
@@ -1778,6 +1789,7 @@ export function createChecks(given: ChecksOptions) {
 
   return {
     ...verify,
+    pictureNotRead,
 
     /** An Answer's sentences with Citations, checked before it ends (./answerCheck). */
     checkAnswer: answerCheck.check,

@@ -115,6 +115,7 @@ export const messages = {
   "citation.run.previous": "上一个引用",
   "citation.scan": "从扫描件识别的文字",
   "citation.scan.picture": "“{document}”中这段引文所在的扫描页",
+  "citation.scan.scannersText": "这是扫描仪自带的文字，请对照原页核对。",
   "citation.scan.unsure.one": "从扫描件识别的文字 · 1 处可能识别有误",
   "citation.scan.unsure.other": "从扫描件识别的文字 · {count} 处可能识别有误",
   "citation.scan.unsureWord": "可能识别有误，请对照原页核对",

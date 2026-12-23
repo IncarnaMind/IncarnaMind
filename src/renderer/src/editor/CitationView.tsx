@@ -97,7 +97,6 @@ import { citationGroupOf, citationNumberOf } from "./citationNumbers";
 import { citationOpening } from "./citationOpening";
 import {
   QuoteWithUnsureWords,
-  ScanLine,
   ScanPagePicture,
   useReadableQuote,
   useScannedQuote,
@@ -129,6 +128,7 @@ import {
 } from "./peek";
 import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
 import { isQuietFocus } from "./quietFocus";
+import { ReadingLine } from "./ScannersText";
 import { ScreenCitationCard } from "./ScreenCitationCard";
 import { SignOffLine, SignOffToggle } from "./SignOff";
 import { StyledRuns } from "./StyledRuns";
@@ -1350,7 +1350,7 @@ function CitationCard({
             {withPdfPage}
           </p>
         )}
-        {scanned && <ScanLine scanned={scanned} />}
+        <ReadingLine scanned={scanned} citation={attributes} />
         {web && fetchedAt && (
           <p data-testid="citation-web-source" className="citation-card-source">
             {web.siteName} · {t("webPages.fetched", { date: pageDate(fetchedAt, language) })}

@@ -15,6 +15,7 @@ import {
   CheckNamedFile,
   useLinkedDraft,
 } from "./AddedFileActions";
+import { AddedUnread, useAddedUnread } from "./AddedUnread";
 import { NewVersionOffer, useNewVersionOffered } from "./NewVersionOffer";
 import { SidebarControlContext } from "./SidebarToggle";
 
@@ -101,13 +102,14 @@ export function UndoLineBody({
   const working = useRef<HTMLSpanElement>(null);
   const linked = useLinkedDraft(line.change?.linkedFolderId);
   const newVersion = useNewVersionOffered(line.change?.addedDocuments);
+  const unread = useAddedUnread(line.change?.addedDocuments);
   useFade(shown, fade);
   useBreathing(working, Boolean(line.note && line.busy));
 
   useGoesBy(
     line.change || line.told || (line.note && !line.busy) ? line.id : null,
     held,
-    newVersion?.older.id,
+    [newVersion?.older.id, unread.length > 0 && "unread"].filter(Boolean).join(" ") || undefined,
   );
   useDismissOnEscape(dismissOnEscape, () => useUndo.getState().dismiss());
 
@@ -199,8 +201,9 @@ export function UndoLineBody({
   if (also || addedDocuments || linked) {
     return (
       <div ref={shown} className={`${lineClass(inPill)} flex-col`}>
-        <span data-testid="undo-message" className="min-w-0 break-words text-balance">
-          {message}
+        <span className={`min-w-0 break-words ${unread.length > 0 ? "" : "text-balance"}`}>
+          <span data-testid="undo-message">{message}</span>
+          {unread.length > 0 && <AddedUnread files={unread} />}
         </span>
         {addedDocuments && <CheckAddedFile ids={addedDocuments} />}
         {newVersion && <NewVersionOffer offered={newVersion} />}

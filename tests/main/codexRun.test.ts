@@ -389,20 +389,28 @@ describe("a check run on the User's own Codex (#3639)", () => {
     }
   });
 
-  // protects=a Codex that goes silent past the stall limit, or works past the run's limit, is stopped and says which; fails_when=a stuck or endless run keeps the check and its grant open
-  it("stops a run that stalls, and one that goes on past its limit", async () => {
+  // protects=a Codex that goes silent past the stall limit is stopped and says so, while one still at work goes on past the limit of a conversation's request until the check itself ends it (#4232); fails_when=a stuck run keeps the check and its grant open, or a run of a long check is cut off by a clock of its own
+  it("stops a run that stalls, and leaves one at work to its check's own clock", async () => {
     await mode("stall");
     await expect(run(undefined, undefined, { codexStallMs: 1_000 })).resolves.toEqual({
       kind: "failed",
       reason: "stalled",
     });
     await mode("slow");
-    await expect(
-      run(undefined, undefined, { runMs: 3_000, codexStallMs: 60_000 }),
-    ).resolves.toEqual({
-      kind: "failed",
-      reason: "timeout",
+    const check = new AbortController();
+    let started = false;
+    let ended = false;
+    const atWork = () => {
+      started = true;
+    };
+    const job = run(check.signal, atWork, { runMs: 500, codexStallMs: 60_000 }).finally(() => {
+      ended = true;
     });
+    await vi.waitFor(() => expect(started).toBe(true), { timeout: 15_000 });
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(ended).toBe(false);
+    check.abort();
+    await expect(job).rejects.toThrow();
   }, 30_000);
 
   // protects=a Codex check's thinking and its words as they come, however much of them, never count towards what a run may keep, while words it keeps past the cap stop it with its own reason, as on Claude Code (#3955); fails_when=a long honest check is cut off as "stopped before it finished", or a runaway goes on

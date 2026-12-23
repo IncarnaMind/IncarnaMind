@@ -1,6 +1,8 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { translate } from "../src/shared/i18n";
+import { writeLockedPdf } from "../tests/helpers/lockedPdf";
 import { allItem, allItems, expectDocumentCount } from "./all";
 import {
   capture,
@@ -271,6 +273,54 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("all-show-all")).toHaveCount(0);
       await expect(allItem(window, /Harbour/)).toBeVisible();
       await expect.poll(async () => (await library(window)).length).toBe(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // protects=once an add is read its line counts the files that couldn't be, which it shows in All with what to do (#5038); fails_when=the line says only how many were added, or the press shows the others or no reason; no_claim=a line that has gone before a long scan is read.
+  test(`the line counts the added files that couldn't be read, and shows them (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await setWindowSize(app, window, 900, 560);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      const broken = join(sources, "Quay plan.pdf");
+      await writeFile(broken, "not a PDF at all");
+      const mail = join(sources, "Berths.eml");
+      await writeFile(mail, "Subject: Berths\n\n146 berths.\n");
+      await pick(window, [
+        ...(await textFiles("Tides", "Moons")),
+        await writeLockedPdf(sources, "Harbour dues.pdf", ["Dues 2026"], "neap"),
+        broken,
+        mail,
+      ]);
+      const line = window.getByTestId("undo-line");
+      const unread = line.getByTestId("show-added-unread");
+      await expect(unread).toHaveText(translate(language, "undo.addedUnread", { count: 2 }));
+      await expect(line.getByTestId("undo-message")).toHaveText(
+        translate(language, "undo.documentsAdded", { count: 4 }),
+      );
+      await expect(window.getByTestId("undo-action")).toBeInViewport({ ratio: 1 });
+      await capture(window, `added-unread-${language}`);
+
+      await unread.click();
+      await expect(allItems(window)).toHaveCount(2);
+      const rows = window.getByTestId("all-unread").getByTestId("unread-file");
+      await expect(rows).toHaveCount(2);
+      await expect(rows.first()).toContainText("Harbour dues.pdf");
+      await expect(rows.first().getByTestId("unread-file-unlock")).toBeVisible();
+      await expect(rows.last()).toContainText(translate(language, "unread.reason.damaged"));
+      await capture(window, `added-unread-shown-${language}`);
+
+      await window.getByTestId("all-show-all").click();
+      await expect(allItems(window)).toHaveCount(4);
+      await expect(rows).toHaveCount(0);
+      await window.getByTestId("skipped-files-show").click();
+      await expect(window.getByTestId("skipped-file")).toContainText(
+        translate(language, "skipped.next.mail"),
+      );
+      await capture(window, `added-mail-${language}`);
     } finally {
       await app.close();
     }

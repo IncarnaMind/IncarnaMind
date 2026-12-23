@@ -280,6 +280,8 @@ export interface AgentAccessDeps
   }>;
   /** Core-owned per-task sheet delivery store shared across connections of a run (#3974). */
   sheetDelivery?: SheetDeliveryStore;
+  /** Notes that a task's sentences were given with what a search of `documentIds` found for each (#5036). */
+  passagesGiven?(mindId: string, task: string, documentIds: ReadonlySet<string>): void;
   /** Marks a task's sentences with what the agent `agent` judged of them. */
   landJudged(
     mindId: string,

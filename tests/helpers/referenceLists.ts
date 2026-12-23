@@ -146,7 +146,7 @@ export type Unanswered = "leave" | "fail" | "stop";
 const mindIdIn = (request: RunRequest) => request.prompt.match(/mindId: ([\w:-]+)/)?.[1] ?? "";
 
 /**
- * The Harbour log in "Coast", Claude Code connected to it, and a User with no model set up unless
+ * The Harbour log in "Coast", Claude Code or `program` connected to it, and a User with no model set up unless
  * `modelSetUp`; with `propose`, Claude Code may write in Notes, as a Note's conversation needs, and
  * each run ends saying `reply`, the first as `unanswered` says when given. With `usage`, the User
  * shares usage data, each event kept there.
@@ -161,7 +161,9 @@ async function harbour(
     modelSetUp = false,
     usage,
     lookup,
+    program = "claude-code",
   }: {
+    program?: "claude-code" | "codex" | undefined;
     /** The base URL the reference check's services answer at: the local stand-in. */
     lookup?: string | undefined;
     apart?: number;
@@ -217,8 +219,8 @@ async function harbour(
   await core.assignDocumentGroup(log.id, coast.id);
   await core.setAgentsEnabled(true);
   await core.connectAgent({
-    name: "Claude Code",
-    client: "claude-code",
+    name: program === "codex" ? "Codex" : "Claude Code",
+    client: program,
     folderIds: [coast.id],
     propose,
   });
@@ -249,7 +251,8 @@ function countsOf(client: Pick<MindClient, "doc" | "blocks">) {
 }
 
 /**
- * Checks a file of `paragraphs` on the User's own AI, answering each page's question with `answer`;
+ * Checks a file of `paragraphs` on the User's own Claude Code, or `program` (Codex keeps a page at
+ * 32,000 bytes, #3948), answering each page's question with `answer`;
  * with `apart`, each run after the first starts that many milliseconds late, and with `leave`, the
  * first run walks away after its first page. With `lookUp`, the User then presses Check references,
  * the services the local stand-in, which knows no work.
@@ -261,13 +264,15 @@ export async function checkFile(
     apart = 0,
     leave = false,
     lookUp = false,
-  }: { apart?: number; leave?: boolean; lookUp?: boolean } = {},
+    program,
+  }: { apart?: number; leave?: boolean; lookUp?: boolean; program?: "codex" } = {},
 ) {
   const services = lookUp ? await startReferenceServices({ works: [] }) : null;
   const { core, coast, sources, seen, own } = await harbour(answer, {
     apart,
     ...(leave && { unanswered: "leave" as const }),
     lookup: services?.url,
+    program,
   });
   const [report] = await addAndProcess(core, [
     await writeSourceFile(sources, "Report.md", `${paragraphs.join("\n\n")}\n`),

@@ -162,7 +162,7 @@ export function apiExports(
     fileCorrections: (targetId) =>
       fileCorrections(
         {
-          build: checkRecord.build,
+          build: (id) => checkRecord.build(id, null, null, { sent: true }),
           read: checkTargets.peek,
           kindOf: (id) => checkTargets.documentOf(id)?.kind,
           printedPagesOf: (id) => {
@@ -216,6 +216,7 @@ export function apiExports(
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
         documents: liveDocs,
+        userName: settings.get().user.authorName,
         modelName: (model) => formatScheduleModel(providers, model, settings.get().language),
         gate: createWallGate({
           documents: liveDocs,

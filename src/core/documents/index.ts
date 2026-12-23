@@ -3004,6 +3004,20 @@ export function createDocuments(options: DocumentsOptions) {
       documentIds?: readonly string[],
     ): Promise<WindowedPassage[]> => checkHybrid.best(query, limit, documentIds),
 
+    /**
+     * As `bestCheckPassages`, by the words alone: no embedding model is asked, so nothing is sent
+     * to one online.
+     */
+    checkPassagesByWords: (
+      query: string,
+      limit: number,
+      documentIds: readonly string[],
+    ): WindowedPassage[] =>
+      windowedPassagesBySeq(
+        db,
+        checkKeywordSearch(db, query, limit, searchScope(documentIds, true)),
+      ),
+
     /** A live Passage of a live Document, as search returns it; null for any other. */
     passage: (passageId: string): WindowedPassage | null => livePassage(db, passageId),
 

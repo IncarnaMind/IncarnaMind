@@ -129,8 +129,9 @@ export function runner(act: (agent: Agent, request: RunRequest) => Promise<RunEn
 }
 
 /**
- * A User with no model set up, the stations' log in "Coast", Claude Code, and a Note of `lines`,
- * each citing its line of the log when `cited`, or the line of the log `quoting` gives for it.
+ * A User with no model set up, the stations' log in "Coast", Claude Code or `program` (Codex
+ * keeps a part of a check at 32,000 bytes, #3948), and a Note of `lines`, each
+ * citing its line of the log when `cited`, or the line of the log `quoting` gives for it.
  */
 export async function written(
   ownAi: OwnAiRunner,
@@ -140,6 +141,7 @@ export async function written(
     log = LOG,
     overrides = {} as TestAdapters,
     quoting = (line: string) => line,
+    program = "claude-code" as "claude-code" | "codex",
   } = {},
 ) {
   const { core, dataDir } = await startAgentsCore(
@@ -156,8 +158,8 @@ export async function written(
   await core.assignDocumentGroup(stations.id, coast.id);
   await core.setAgentsEnabled(true);
   await core.connectAgent({
-    name: "Claude Code",
-    client: "claude-code",
+    name: program === "codex" ? "Codex" : "Claude Code",
+    client: program,
     folderIds: [coast.id],
     propose: false,
   });

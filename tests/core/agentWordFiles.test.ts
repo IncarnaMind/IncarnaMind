@@ -685,6 +685,37 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     expect(readdirSync(output).sort()).toEqual(["Crossings memo.docx", "Harbour meeting.docx"]);
   });
 
+  // protects=the User's name from Settings stays out of the file an agent reads (#5036); fails_when=the agent's Word file names the User where the User's own export does
+  it("leaves the User's name out of a Transcript's footnote, which the User's own export gives", async () => {
+    const line = "We'll move the first North crossing to ten past seven.";
+    const { core, recordMeeting } = await startMeetingAgentsCore({
+      mine: [line],
+      theirs: ["The harbour can open the slipway earlier."],
+    });
+    await core.updateSettings({ user: { authorName: "Dana Whitfield" } });
+    const coast = await core.createLibraryGroup({ name: "Coast", description: "" });
+    const { mindId, transcriptId } = await recordMeeting(coast.id, "Harbour meeting");
+    await core.setOutputLocation(await createSourceFolder());
+    await core.setAgentsEnabled(true);
+    const agent = await connectLegacyAgent(
+      (await core.connectAgent({ name: "Claude Code", folderIds: [coast.id], propose: true }))
+        .launch,
+    );
+    const client = await connectToMind(core, mindId);
+    const cited = citation({ id: transcriptId, name: "Transcript" }, line);
+    const location = { kind: "time", from: 1000, to: 3000, speaker: "Me" };
+    writeMind(client, [
+      paragraphOf([text("The crossing moves"), { ...cited, attrs: { ...cited.attrs, location } }]),
+    ]);
+    await client.settled();
+
+    const theirs = partsOf(await savedFile(structured<Saved>(await save(agent, { mindId }))));
+    const mine = partsOf((await core.exportMind(mindId, { format: "docx" })).data);
+    expect(mine.footnotes.join()).toContain("Dana Whitfield · 0:01");
+    expect(theirs.footnotes.join()).toContain("0:01");
+    expect(theirs.all).not.toMatch(/Dana|Whitfield|\bMe ·/);
+  });
+
   // protects=Chinese content exports as Chinese Word text, its Citation a footnote naming the Chinese Document, part for part the file Export › Word writes of the same Markdown as a Note, and the interface's Chinese words reach the agent, for either mistake in what it gives (#3751); fails_when=Chinese text or a Chinese Document's name is garbled or lost, a part differs from Export › Word's, or one mistake is refused in words that fit only the other
   it("saves Chinese text as a Word file, with its Citation, and says in Chinese what to give", async () => {
     const { core, coast, writer } = await started([], { asItLands: false });

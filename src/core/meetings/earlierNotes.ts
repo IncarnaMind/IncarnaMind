@@ -5,6 +5,7 @@ import { nodeOf } from "../answers/blocks";
 import { BLOCK_ID_ATTRIBUTE, CLAIM_CHECK_MARK, GENERATED_MARK, MIND_CONTENT_FIELD } from "../api";
 import type { OwnAiTemplateEntry, StoredMeetingFill } from "./ownAiTemplate";
 import { type FillVersion, fillFingerprint } from "./refill";
+import { type LabelledSentence, labelledSentences } from "./speakerLabels";
 
 /**
  * The notes an earlier press of Write notes put in a meeting's Note (#4319): what writing them
@@ -63,7 +64,7 @@ export function notesFingerprint(element: Y.XmlElement): string {
   );
 }
 
-function findById(parent: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlElement | null {
+export function findById(parent: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlElement | null {
   for (const child of parent.toArray()) {
     if (!(child instanceof Y.XmlElement)) continue;
     if (child.getAttribute(BLOCK_ID_ATTRIBUTE) === id) return child;
@@ -79,7 +80,7 @@ export const idsOf = (entry: OwnAiTemplateEntry) => [
 ];
 
 /** The AI's words in a Block, read together: what the User typed among them doesn't count. */
-function aiWordsOf(element: Y.XmlElement): string {
+export function aiWordsOf(element: Y.XmlElement): string {
   const words: string[] = [];
   const walk = (node: NodeJSON) => {
     if (node.marks?.some((mark) => mark.type === GENERATED_MARK)) words.push(node.text ?? "");
@@ -122,18 +123,23 @@ const byId = <T>(ids: readonly string[], blocks: Y.XmlFragment, read: (e: Y.XmlE
 /**
  * What a press wrote, by Block id, as it lands: its own changes taken as accepted, on a copy, so
  * what the User types before accepting them is never counted as the AI's. For the Blocks it
- * rewrote, also the AI's words before and after.
+ * rewrote, also the AI's words before and after, and the sentences that name a Speaker by label.
  */
 export function writtenRecord(
   ids: readonly string[],
   rewritten: readonly string[],
   requests: readonly string[],
   blocks: Y.XmlFragment,
-): { written: Record<string, string>; words: Record<string, RewriteWords> } {
+): {
+  written: Record<string, string>;
+  words: Record<string, RewriteWords>;
+  labels: Record<string, LabelledSentence[]>;
+} {
   const ownRewrites = rewritten.filter((id) => ids.includes(id));
-  const { written, wrote } = decidedCopy(blocks, requests, "accept", (accepted) => ({
+  const { written, wrote, labels } = decidedCopy(blocks, requests, "accept", (accepted) => ({
     written: Object.fromEntries(byId(ids, accepted, notesFingerprint)),
     wrote: new Map(byId(ownRewrites, accepted, aiWordsOf)),
+    labels: byId(ids, accepted, labelledSentences).filter(([, found]) => found.length > 0),
   }));
   const before = decidedCopy(blocks, requests, "reject", (rejected) =>
     byId(ownRewrites, rejected, aiWordsOf),
@@ -142,7 +148,7 @@ export function writtenRecord(
     const now = wrote.get(id);
     return now === undefined ? [] : [[id, { before: was, wrote: now }]];
   });
-  return { written, words: Object.fromEntries(words) };
+  return { written, words: Object.fromEntries(words), labels: Object.fromEntries(labels) };
 }
 
 /**

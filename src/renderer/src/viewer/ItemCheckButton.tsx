@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
 import { useChecks } from "../checks";
+import { UnreadFilesLine } from "../components/UnreadFilesLine";
 import { buttonStyle } from "../components/ui";
 import {
   addedChecksOf,
@@ -349,6 +350,13 @@ export function ItemCheckButton({
                   onShow={({ page, words }) => shownAt(page ?? null, words || null)}
                 />
               </div>
+            )}
+            {!unreadable && !running && (
+              <UnreadFilesLine
+                files={evaluation?.unread ?? []}
+                testId="file-unread"
+                className="mind-unread"
+              />
             )}
             {!unreadable && note}
             {!unreadable && file && file.referencesLeftOut > 0 && (

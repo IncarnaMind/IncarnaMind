@@ -1,9 +1,11 @@
 import { citedLocation, type LiveDocument } from "../../shared/citations";
 import { differenceText, figurePlaceText, sourceValueText } from "../../shared/figureSchedule";
 import { translate } from "../../shared/i18n";
+import { sentWords } from "../../shared/sentWords";
 import { escapeHtml } from "../exports/escapeHtml";
 import { figureReason, statusWord } from "../exports/figureScheduleBook";
 import type { Language } from "../language";
+import { fileHashes } from "./fileHash";
 import type { CheckRecord } from "./index";
 import {
   checkersOf,
@@ -24,8 +26,6 @@ import { shapeOf } from "./shapes";
 import { recordCiteTranslatorFor } from "./strings";
 import { unreadRows } from "./unread";
 import type { RecordFigureRow } from "./wallGate";
-
-const shortHash = (sha256: string) => `${sha256.slice(0, 4)}…${sha256.slice(-4)}`;
 
 interface RenderContext {
   t: Translator;
@@ -54,16 +54,7 @@ function evidenceDetails(
         .filter((part) => part !== null)
         .map(escapeHtml)
     : [];
-  const hashCode = (sha256: string) =>
-    `<code class="record-hash">${escapeHtml(fullHash ? sha256 : shortHash(sha256))}</code>`;
-  const hash = evidence?.sha256
-    ? [
-        `SHA-256 ${hashCode(evidence.sha256)}`,
-        ...(evidence.sha256Now
-          ? [`${escapeHtml(t("checkRecord.readsTheSame"))} ${hashCode(evidence.sha256Now)}`]
-          : []),
-      ]
-    : [];
+  const hash = fileHashes(evidence, fullHash, t);
   return {
     document: evidence
       ? detail(documentLabel, escapeHtml(where.join(t("export.citation.separator"))))
@@ -100,7 +91,7 @@ const present = (values: readonly (string | null)[]): string[] =>
  * sentence, Citation and record cite as a block that stays whole on its page. Everything from
  * the Mind and its Documents is escaped: the page shows text, never markup it was given.
  */
-export function renderRecordHtml(record: CheckRecord): string {
+export function renderRecordHtml(record: CheckRecord, userName: string | null = null): string {
   const { language } = record;
   const t = translatorFor(language);
   const rt = recordCiteTranslatorFor(language);
@@ -183,7 +174,7 @@ export function renderRecordHtml(record: CheckRecord): string {
           ...record.recordCites.map((each) => renderRecordCiteItem(each, { t, number, language })),
         ]),
     ...(record.figures.length > 0
-      ? [renderFigures(record.figures, language, record.documents)]
+      ? [renderFigures(record.figures, language, record.documents, userName)]
       : []),
   ].join("");
 }
@@ -202,9 +193,11 @@ function renderFigures(
   rows: readonly RecordFigureRow[],
   language: Language,
   documents: readonly LiveDocument[],
+  userName: string | null,
 ): string {
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(language, key, params);
+  const sent = sentWords(language, userName);
   const cell = (main: string, under = "") =>
     `<td><div>${escapeHtml(main || "—")}</div>${under ? `<div class="record-label">${escapeHtml(under)}</div>` : ""}</td>`;
   const body = rows
@@ -221,7 +214,7 @@ function renderFigures(
         cell(hideSource ? "" : (sourceValueText(row) ?? "")),
         cell(
           withheld ? (row.withheldDocument ?? "") : (citation?.documentName ?? ""),
-          citation ? (citedLocation(citation, t, documents) ?? "") : "",
+          citation ? (citedLocation(citation, sent, documents) ?? "") : "",
         ),
         cell(hideSource ? "" : (differenceText(row, language) ?? "")),
         `<td><div><span class="record-shape">${shape}</span><b>${escapeHtml(t(statusWord(row)))}</b></div>${

@@ -5,8 +5,11 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import type { FakeScanScript } from "../src/core/documents/scan/fake";
 import { buildPdf } from "../tests/helpers/pdf";
-import { documentsInAll, expectDocumentStatus, openAll } from "./all";
+import { paragraph, wordFile } from "../tests/helpers/word";
+import { documentsInAll, expectDocumentStatus, openAll, openDocumentFromAll } from "./all";
 import {
+  addDocuments,
+  capture,
   checkNote,
   createDataFolder,
   dismissChatSetup,
@@ -17,6 +20,7 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
+  setLanguage,
   setWindowSize,
 } from "./app";
 import {
@@ -415,12 +419,14 @@ const SCAN_CHECK = {
   en: {
     matches: "Matches the page",
     checked: "Checked on the page by you",
+    done: "Checked",
     reason:
       "Can’t check this quote: the scan may have misread “74,450, 61,200”. Check it on the page.",
   },
   "zh-CN": {
     matches: "原页无误",
     checked: "已由你对照原页核对",
+    done: "已核对",
     reason: "无法核对这段引文：扫描件中的“74,450、61,200”可能识别有误，请对照原页核对。",
   },
 } as const;
@@ -510,6 +516,62 @@ for (const language of ["en", "zh-CN"] as const) {
     // One undo takes the User's word back.
     await editor.click();
     await window.keyboard.press("ControlOrMeta+z");
+    await expect(mark).toHaveAttribute("data-check", "not-checked");
+    await app.close();
+  });
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=on a file's card a Check held back for a scan's unsure word offers Matches the page too: pressing it shows the verdict on the file and in its count with no new Check, and Undo takes it back (#5038); fails_when=the card has no way on but a new Check, or the word isn't kept with the file's check; no_claim=what a new version ends, which the unit tests cover.
+  test(`Matches the page works on a file's card (${language})`, async () => {
+    test.setTimeout(120_000);
+    const chosen = FIGURES[language];
+    const words = SCAN_CHECK[language];
+    const script = join(sources, "scans.json");
+    const lines = [{ text: chosen.line }, ...linesOf(chosen.page).slice(1)];
+    await writeFile(
+      script,
+      JSON.stringify({ pages: { 1: { lines, unsure: ["74,450", "61,200"] } } }),
+    );
+    const files = [join(sources, "Harbour report.pdf"), join(sources, "Summary.docx")];
+    await writeFile(files[0] ?? "", buildPdf([{ scan: picture(chosen.page) }]));
+    await writeFile(files[1] ?? "", wordFile({ body: paragraph(chosen.line) }));
+    await writeOwnAiCheckConfig(scenarioDir, {
+      truth: [{ match: chosen.line, verdict: "supported", sourceQuote: chosen.line }],
+    });
+    const { app, window } = await launchApp(dataDir, {
+      scans: script,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    await dismissChatSetup(window);
+    await setLanguage(window, language);
+    await connectOwnAiStandIn(window);
+    await setWindowSize(app, window, 1440, 900);
+    await addDocuments(window, files);
+    await openDocumentFromAll(window, "Summary");
+    const check = window.getByTestId("file-check").getByTestId("note-check");
+    await pointAndClick(window, check);
+    const mark = window.getByTestId("file-check-marks").getByTestId("claim-mark");
+    const results = window.getByTestId("file-check-card");
+    await expect(results).toBeVisible({ timeout: 60_000 });
+    await capture(window, `file-matches-results-${language}`);
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, mark);
+    const card = window.getByTestId("claim-card");
+    await expect(card.getByTestId("claim-reason")).toHaveText(words.reason);
+    const press = card.getByTestId("claim-matches-page");
+    await expect(press).toHaveText(words.matches);
+    await capture(window, `file-matches-held-${language}`);
+
+    await pointAndClick(window, press);
+    await expect(card).toHaveAttribute("data-check", "supported");
+    await capture(window, `file-matches-shown-${language}`);
+    await expect(card.getByTestId("claim-page-checked")).toHaveText(words.checked);
+    await expect(check).toHaveText(words.done);
+    await window.keyboard.press("Escape");
+
+    await pointAndClick(window, window.getByTestId("undo-action"));
     await expect(mark).toHaveAttribute("data-check", "not-checked");
     await app.close();
   });

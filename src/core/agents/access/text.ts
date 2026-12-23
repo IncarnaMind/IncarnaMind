@@ -101,19 +101,28 @@ function makesAClaim(sentence: string): boolean {
 }
 
 /**
- * The sentence of a Passage that holds the most of the search's words; the first on a tie. When
+ * The sentence of a Passage that holds the most of the search's words; on a tie the one that holds
+ * the most of `around`, the words the search stands under, then the first. When
  * only a heading or another short line holds one, that line, so the result is placed where it is.
  */
-export function bestSentence(text: string, terms: readonly string[]): string | null {
+export function bestSentence(
+  text: string,
+  terms: readonly string[],
+  around: readonly string[] = [],
+): string | null {
   const sentences = sentencesOf(text);
   let best: string | null = null;
   let bestScore = -1;
+  let bestAround = -1;
   for (const sentence of sentences) {
     if (!makesAClaim(sentence)) continue;
     const score = matchingTerms(terms, sentence).length;
-    if (score > bestScore) {
+    if (score < bestScore) continue;
+    const scoreAround = matchingTerms(around, sentence).length;
+    if (score > bestScore || scoreAround > bestAround) {
       best = sentence;
       bestScore = score;
+      bestAround = scoreAround;
     }
   }
   if (bestScore <= 0) {

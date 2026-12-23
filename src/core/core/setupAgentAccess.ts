@@ -229,7 +229,12 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
       inFlow("check-mind", () =>
         checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
       ),
-    ...outsideCheckAccess(checks, adapters),
+    ...outsideCheckAccess(checks, adapters, (mindId) =>
+      noteTranscripts(db).flatMap((each) => {
+        const contentHash = each.mindId === mindId && documents.versionNow(each.documentId);
+        return contentHash ? [{ documentId: each.documentId, contentHash }] : [];
+      }),
+    ),
     ...checks.referenceQuestions,
     checkRecord: (mindId, reach, libVersion) =>
       checkRecord.build(mindId, reach, libVersion ?? null),
