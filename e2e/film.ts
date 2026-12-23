@@ -6,7 +6,8 @@ const HIDDEN_PAGE = /\/(?:citedPage|print)\.html/;
 /**
  * Films each window of the app into `dir`, until the returned function saves the films. Not the
  * hidden windows that draw a cited or a printed page, which Playwright's own `recordVideo` films
- * too: Chromium's graphics process then crashed on Linux, and the third crash ends the app (#1741).
+ * too: Chromium's graphics process then crashed in 10 of 30 runs on Linux and Windows, in none of
+ * 30 without the recording, and its third crash ends the app (#1741).
  */
 export async function filmWindows(
   app: ElectronApplication,
