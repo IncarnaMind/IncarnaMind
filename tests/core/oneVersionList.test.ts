@@ -4,6 +4,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
 import type { Core, WebPageResult } from "../../src/core";
 import { hashBytes } from "../../src/core/documents/files";
 import { migrate, openDatabase } from "../../src/core/storage";
@@ -258,6 +259,14 @@ describe("One version list for every kind of item (#4171)", () => {
       conversationId: "c-1",
       request: "Rewrite it for the credit committee",
     });
+
+    // Formatting the User gave the AI's text since is the User's.
+    const rewritten = client.blocks.get(0);
+    if (!(rewritten instanceof Y.XmlElement)) throw new Error("No paragraph.");
+    (rewritten.get(0) as Y.XmlText).format(0, "Rewritten".length, { bold: {} });
+    await client.settled();
+    const bolded = await core.listVersions({ kind: "mind", id: mind.id });
+    expect(bolded.versions.map(({ actor }) => actor.kind)).toEqual(["user", "ai", "user"]);
   });
 
   test("Canvas, handed workbook, and AI-written Word file: list, read, compare, put-back and undo", async () => {
