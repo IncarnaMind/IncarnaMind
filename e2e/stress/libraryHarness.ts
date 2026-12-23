@@ -4,6 +4,7 @@ import { type ElectronApplication, _electron as electron, type Page } from "@pla
 import type { CoreBridge, Document } from "../../src/core/api";
 import { APP_ARGS, homeEnv, KEYCHAIN_ARGS } from "../../tests/helpers/home";
 import { type FrameStats, memory, sealShell, startFrames } from "../audit/harness";
+import { guardClipboard } from "../clipboardGuard";
 import { launchEnvironment, standIns } from "../launchEnvironment";
 import { assertTestBuild } from "../testBuild";
 
@@ -90,6 +91,7 @@ export async function launchStressApp(options: StressLaunchOptions): Promise<Str
     await window.getByTestId(readyId).waitFor({ timeout: 90_000 });
     interactiveMs = Date.now();
   }
+  await guardClipboard(app);
   const fcpMs = await window
     .evaluate(() => {
       const paint = performance
