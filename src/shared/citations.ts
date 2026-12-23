@@ -295,7 +295,7 @@ export function citationState(
     typeof attributes.contentHash === "string" &&
     attributes.contentHash !== "" &&
     live.contentHash !== attributes.contentHash &&
-    !live.readAlike?.includes(attributes.contentHash);
+    (location?.kind === "properties" || !live.readAlike?.includes(attributes.contentHash));
   if (check === "checking") {
     return { check, reason: null, documentId: live?.id ?? own, changedAfterCited: false };
   }

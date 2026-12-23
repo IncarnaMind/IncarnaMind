@@ -58,7 +58,7 @@ import {
   readLibraryVersion,
 } from "./libraryFacts";
 import { parseLocation } from "./locations";
-import { quotedReadsOtherwise, readsOtherwise } from "./readAlike";
+import { citesProperty, type Quoted, quotedReadsOtherwise, readsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
@@ -756,13 +756,14 @@ export function restsOn(check: ClaimCheckAttributes): (CitationAttributes | Cita
  */
 function staleVersions(
   versions: ClaimCheckBasis["versions"],
-  relied: () => readonly { documentId: string | null }[],
+  relied: () => readonly (Quoted & { documentId: string | null })[],
   now: Pick<ClaimCheckNow, "versions" | "reach">,
   fromAnswer: boolean,
   grantLibrary = false,
 ): RecheckReason | null {
   if (!now.versions) return null;
-  const restsOnIds = new Set(relied().map((each) => each.documentId));
+  const sources = relied();
+  const restsOnIds = new Set(sources.map((each) => each.documentId));
   const useGrantLibrary =
     now.reach != null &&
     grantLibrary &&
@@ -792,6 +793,8 @@ function staleVersions(
       return "document-removed";
     if (readsOtherwise(now.versions, version.documentId, version.contentHash)) return "new-version";
   }
+  if (sources.some((each) => citesProperty(each) && quotedReadsOtherwise(now.versions, each)))
+    return "new-version";
   return null;
 }
 

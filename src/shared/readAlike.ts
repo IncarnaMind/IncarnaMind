@@ -1,7 +1,9 @@
 /**
  * Versions of a Document that read the same (#5027): what was found in the earlier one is in the
- * one there is now, so its results stand and its Citations need no look.
+ * one there is now, so its results stand and its Citations need no look. What rests on the file's
+ * own properties, its size and dates among them, is of its version alone.
  */
+import { parseLocation } from "./locations";
 
 type Versioned = { id: string; contentHash: string; readAlike?: readonly string[] };
 
@@ -40,9 +42,25 @@ export const readsOtherwise = (
   );
 };
 
-/** The same of a quote's version, where the versions, or the one quoted, may not be known. */
+/** What is read of a Citation, or of a source, to tell whether its Document reads otherwise now. */
+export type Quoted = {
+  documentId?: string | null;
+  contentHash?: string | null;
+  location?: unknown;
+};
+
+/** Whether a Citation is of a property of the file itself, not of what it reads. */
+export const citesProperty = ({ location }: Quoted): boolean =>
+  parseLocation(location)?.kind === "properties";
+
+/** `readsOtherwise` of a quote's version, where the versions, or the one quoted, may not be known. */
 export const quotedReadsOtherwise = (
   versions: ReadonlyMap<string, string> | null | undefined,
-  { documentId, contentHash }: { documentId: string; contentHash: string | null },
-): boolean =>
-  versions != null && contentHash !== null && readsOtherwise(versions, documentId, contentHash);
+  quoted: Quoted,
+): boolean => {
+  const { documentId, contentHash } = quoted;
+  if (versions == null || !documentId || contentHash == null) return false;
+  return citesProperty(quoted)
+    ? (versions.get(documentId) ?? contentHash) !== contentHash
+    : readsOtherwise(versions, documentId, contentHash);
+};

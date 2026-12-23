@@ -70,6 +70,9 @@ const swapped = (first: string, second: string) =>
 const oldStyle = (marks: string) =>
   `${STYLES}<w:style w:type="paragraph" w:styleId="Old"><w:name w:val="Old"/><w:rPr>${marks}</w:rPr></w:style>`;
 
+const basedOn = (style: string) =>
+  `<w:style w:type="paragraph" w:styleId="Price"><w:name w:val="Price"/><w:basedOn w:val="${style}"/></w:style>`;
+
 const cell = (at: string, value: string | number, formula?: string) =>
   typeof value === "number"
     ? `<c r="${at}">${formula ? `<f>${formula}</f>` : ""}<v>${value}</v></c>`
@@ -116,6 +119,12 @@ const deck = (given: { date?: string; tint?: number; line?: string } = {}) =>
 const pdf = (footer: string) =>
   Buffer.from(buildPdf([{ lines: [LINE, footer] }] as unknown as Parameters<typeof buildPdf>[0]));
 
+const savedBy = (person: string, modified: string) =>
+  corePropertiesXml({ creator: "Ada", modified }).replace(
+    "</cp:coreProperties>",
+    `<cp:lastModifiedBy>${person}</cp:lastModifiedBy></cp:coreProperties>`,
+  );
+
 /** Each file as it was and as it is saved again. */
 const ALIKE: Record<string, [string | Buffer, string | Buffer]> = {
   "a date in a Word footer.docx": [wordOf([LINE], "3 December"), wordOf([LINE], "10 December")],
@@ -131,8 +140,8 @@ const ALIKE: Record<string, [string | Buffer, string | Buffer]> = {
     }),
   ],
   "who saved it.docx": [
-    docxOf([{ text: LINE }], { coreXml: corePropertiesXml({ creator: "Ada" }) }),
-    docxOf([{ text: LINE }], { coreXml: corePropertiesXml({ creator: "Lin" }) }),
+    docxOf([{ text: LINE }], { coreXml: savedBy("Ada", "2026-12-03T09:00:00Z") }),
+    docxOf([{ text: LINE }], { coreXml: savedBy("Lin", "2026-12-10T09:00:00Z") }),
   ],
   "a sheet's footer and a cell's look.xlsx": [
     sheet({ footer: "3 December" }),
@@ -183,6 +192,20 @@ const CHANGED: Record<string, [string | Buffer, string | Buffer]> = {
   "a price struck out by its style.docx": [
     word({ body: paragraph(LINE, { style: "Old" }), styles: oldStyle("") }),
     word({ body: paragraph(LINE, { style: "Old" }), styles: oldStyle("<w:strike/>") }),
+  ],
+  "a price struck out by the style its own is based on.docx": [
+    word({
+      body: paragraph(LINE, { style: "Price" }),
+      styles: `${oldStyle("<w:strike/>")}${basedOn("Normal")}`,
+    }),
+    word({
+      body: paragraph(LINE, { style: "Price" }),
+      styles: `${oldStyle("<w:strike/>")}${basedOn("Old")}`,
+    }),
+  ],
+  "who wrote it.docx": [
+    docxOf([{ text: LINE }], { coreXml: corePropertiesXml({ creator: "Ada" }) }),
+    docxOf([{ text: LINE }], { coreXml: corePropertiesXml({ creator: "Lin" }) }),
   ],
   "a drawing on a sheet.xlsx": [sheet({ parts: "<a/>" }), sheet({ parts: "<b/>" })],
   "a sheet added.xlsx": [

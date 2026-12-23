@@ -18,7 +18,7 @@ const WHOLE_IN_TEXT: ReadonlySet<DocumentKind> = new Set(["text", "markdown", "c
 const LEFT_OUT = [
   /^\[Content_Types\]\.xml$/,
   /^_rels\//,
-  /^docProps\//,
+  /^docProps\/(?!core\.xml$)/,
   /^customXml\//,
   /\/theme\//,
   /\/printerSettings\//,
@@ -33,9 +33,17 @@ const TO_LEFT_OUT =
   /\/(?:theme|printerSettings|customXml|header|footer|settings|webSettings|fontTable|styles|stylesWithEffects|people|comments\w*)"/;
 
 const RELATIONSHIPS = /\.rels$/;
+const PROPERTIES = /^docProps\/core\.xml$/;
 const WORD_TEXT = /^word\/(document\d*|footnotes|endnotes)\.xml$/;
 const SLIDE = /^ppt\/(slides|notesSlides)\/[^/]+\.xml$/;
 const SHEET = /^xl\/worksheets\/[^/]+\.xml$/;
+
+/** The author, the title and when it was created, without what each save writes anew. */
+const ownProperties = (xml: string) =>
+  xml.replace(
+    /<((?:\w+:)?(?:modified|lastModifiedBy|revision|lastPrinted))\b[^>]*>[^<]*<\/\1>/g,
+    "",
+  );
 
 /** What Word writes anew each time it saves, and the page's own setup. */
 const wordText = (xml: string) =>
@@ -50,11 +58,13 @@ const slideText = (xml: string) =>
     /<p:ph\b[^>]*\btype="(?:dt|ftr|sldNum)"/.test(shape) ? "" : shape,
   );
 
-/** What a style or a shared string strikes out or hides: its words are in the Units all the same. */
-const struckBlocks = (xml: string, name: string) =>
-  [...xml.matchAll(new RegExp(`<((?:\\w+:)?${name})\\b[^>]*>[\\s\\S]*?</\\1>`, "g"))]
+const STRUCK = /<(?:\w+:)?(?:d?strike|vanish)\b/;
+
+/** The shared strings struck out in part: their words are in the Units all the same. */
+const struckStrings = (xml: string) =>
+  [...xml.matchAll(/<((?:\w+:)?si)\b[^>]*>[\s\S]*?<\/\1>/g)]
     .map(([block]) => block)
-    .filter((block) => /<(?:\w+:)?(?:d?strike|vanish)\b/.test(block))
+    .filter((block) => STRUCK.test(block))
     .sort()
     .join("\n");
 
@@ -84,21 +94,25 @@ const relationships = (xml: string) =>
 const readerOf = (name: string, struck: ReadonlySet<number>): ((xml: string) => string) | null =>
   RELATIONSHIPS.test(name)
     ? relationships
-    : WORD_TEXT.test(name)
-      ? wordText
-      : SLIDE.test(name)
-        ? slideText
-        : SHEET.test(name)
-          ? (xml) => sheetCells(xml, struck)
-          : null;
+    : PROPERTIES.test(name)
+      ? ownProperties
+      : WORD_TEXT.test(name)
+        ? wordText
+        : SLIDE.test(name)
+          ? slideText
+          : SHEET.test(name)
+            ? (xml) => sheetCells(xml, struck)
+            : null;
 
 async function packageParts(zip: ZipArchive): Promise<string[]> {
   const textOf = async (name: string) => (zip.has(name) && (await zip.readText(name))) || "";
   const cellStyles = await textOf("xl/styles.xml");
   const struck = struckStyles(cellStyles ? parseXml(cellStyles) : undefined);
+  const wordStyles = await textOf("word/styles.xml");
+  // A style takes a strike from the one it is based on, so one that strikes makes all of them count.
   const parts = [
-    struckBlocks(await textOf("word/styles.xml"), "style"),
-    struckBlocks(await textOf("xl/sharedStrings.xml"), "si"),
+    STRUCK.test(wordStyles) ? wordText(wordStyles) : "",
+    struckStrings(await textOf("xl/sharedStrings.xml")),
   ];
   for (const name of zip.names().sort()) {
     if (name.endsWith("/") || LEFT_OUT.some((each) => each.test(name))) continue;
