@@ -8,10 +8,13 @@
 import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckFrame, AgentCheckSentence, AgentPassage } from "./access";
 import {
+  byRank,
   CHECK_PASSAGE_SEARCH_PARAMETERS,
   type DiversePassageCandidate,
   selectSearchedCheckPassages,
+  takeTurns,
 } from "./diversePassages";
+import { type PeriodSheets, periodRowFinder } from "./periodRowPassages";
 import { type SentencePassages, searchTextForSentence } from "./preloadCheckPassages";
 import {
   passageHoldsRow,
@@ -55,7 +58,7 @@ export interface FormattedPassageWithSpan {
 }
 
 /** What the agent may read now, and how a Passage of it is shown. */
-interface ReadScope<P extends WorkbookPassageCandidate> {
+export interface ReadScope<P extends WorkbookPassageCandidate> {
   readonly inScope: ReadonlySet<string>;
   formatWindow(
     passage: P,
@@ -88,6 +91,7 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
     readonly location?: string | null;
   };
   refreshScope(): ReadScope<P>;
+  readonly sheets?: PeriodSheets<P>;
 }
 
 function memoizedWindowOf<P extends WorkbookPassageCandidate>(
@@ -104,32 +108,6 @@ function memoizedWindowOf<P extends WorkbookPassageCandidate>(
     }
     return hit;
   };
-}
-
-const byRank = <P extends DiversePassageCandidate>(passages: readonly P[]): P[] =>
-  [...passages].sort(
-    (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
-  );
-
-/**
- * One ranking from two searches, each giving its best in turn. A Note's opening lines can tell two
- * Documents apart, and can also be about something else than the sentence, such as what the User
- * typed during a meeting.
- */
-export function takeTurns<P extends WorkbookPassageCandidate>(
-  first: readonly P[],
-  second: readonly P[],
-): P[] {
-  const best = new Map<string, P>();
-  const [own, framed] = [byRank(first), byRank(second)];
-  for (let at = 0; at < Math.max(own.length, framed.length); at += 1) {
-    for (const passage of [own[at], framed[at]]) {
-      if (passage && !best.has(passage.passageId)) {
-        best.set(passage.passageId, { ...passage, rank: best.size + 1 });
-      }
-    }
-  }
-  return [...best.values()];
 }
 
 const TURN_YIELD_MS = 15;
@@ -193,11 +171,15 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   let turnStarted = Date.now();
   const found: (readonly P[])[] = [];
   const byQuery = new Map<string, readonly P[]>();
-  const searched = async (query: string): Promise<readonly P[]> => {
+  const searched = async (
+    query: string,
+    scope = deps.scope,
+    params = CHECK_PASSAGE_SEARCH_PARAMETERS,
+  ): Promise<readonly P[]> => {
     const cached = byQuery.get(query);
     if (cached !== undefined) return cached;
     turnStarted = await yieldTurnIfLong(turnStarted);
-    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
+    const hits = await deps.search(query, scope, params);
     byQuery.set(query, hits);
     return hits;
   };
@@ -211,6 +193,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     const hits = await searched(own);
     found.push(own === framed ? hits : takeTurns(hits, await searched(framed)));
   }
+  const rowsOfPeriod = await periodRowFinder(sentences, deps, searched);
   return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
     const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
     const framed = keywordTerms(searchTextForSentence(sentence, deps.frameById));
@@ -224,10 +207,13 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       const win = windowOf(passage);
       return state.formatWindow(passage, win, win.location);
     });
+    const passages = [...(entry?.cited ?? []), ...searched];
+    const rows = rowsOfPeriod(at, state, passages);
     return {
       sentence: entry?.sentence ?? sentence,
-      passages: [...(entry?.cited ?? []), ...searched],
+      passages: [...passages, ...rows],
       cites: entry?.cites ?? [],
+      ...(rows.length > 0 && { ifRoom: new Set(rows) }),
     };
   });
 }

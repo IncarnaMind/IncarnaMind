@@ -77,6 +77,15 @@ export function createCheckSheets(
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
       windowFor: batchWindowFor(),
+      sheets: {
+        among: (ids) =>
+          deps
+            .documentsNamed(ids)
+            .flatMap(({ id, kind }) => (kind === "xlsx" || kind === "csv" ? [id] : [])),
+        nameOf: (passage) => passage.documentName,
+        unitsOf: ({ documentId, contentHash, pageFrom, pageTo }) =>
+          deps.pageTexts(documentId, contentHash, pageFrom, pageTo),
+      },
       refreshScope: () => {
         const pairing = deps.admit(pairingId);
         noteToCheck(pairing, mindId);
