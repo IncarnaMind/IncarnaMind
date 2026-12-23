@@ -66,6 +66,7 @@ import { figureWithheldText } from "../figures";
 import type { ExportLabels } from "../labels";
 import { noteChecks } from "../noteChecks";
 import { checkWellFormed, PackagePartError, PackageWriter } from "../packagePatch/package";
+import { updateProperties } from "../packagePatch/properties";
 import {
   appendInside,
   applySplices,
@@ -111,6 +112,7 @@ import {
   RELATIONSHIP_TYPES,
   reserveIds,
 } from "./parts";
+import { rewordedParagraphs, rewordRepeatedTitles } from "./repeatedTitles";
 import {
   commentLosses,
   furnitureParts,
@@ -546,6 +548,13 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     input.takeOut ?? new Set(),
   );
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
+  // With the User's edits tracked, the file still reads the old words until they are accepted.
+  const reworded =
+    text === base.text || input.review.trackAs !== null
+      ? null
+      : rewordedParagraphs(importedByPlace, current, (node) => sourceOf(node)?.n ?? null);
+  if (reworded) await rewordRepeatedTitles(writer, pkg.part, documentRelationships, reworded);
+  await updateProperties(writer, reworded);
 
   const report: WordExportReport = {
     notKept: [

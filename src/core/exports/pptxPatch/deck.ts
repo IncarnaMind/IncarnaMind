@@ -5,9 +5,17 @@
  * layouts and notes, and the text shapes on a slide.
  */
 import { deflateRawSync } from "node:zlib";
-import { child, descendants, elements, local, type XmlElement } from "../../documents/formats/xml";
+import {
+  child,
+  descendants,
+  elements,
+  local,
+  parseXml,
+  type XmlElement,
+} from "../../documents/formats/xml";
 import { openPackage } from "../../documents/formats/zip";
 import { checkWellFormed, PackagePartError, PackageWriter } from "../packagePatch/package";
+import { plainWords, updateProperties } from "../packagePatch/properties";
 
 const OFFICE_RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
@@ -55,6 +63,9 @@ export interface Placeholder {
   idx: string | null;
 }
 
+/** The types of a slide's title placeholder. */
+export const TITLES: ReadonlySet<string> = new Set(["title", "ctrTitle"]);
+
 export interface TextShape {
   /** `p:cNvPr`'s id, unique on its slide. */
   id: string;
@@ -92,6 +103,15 @@ export function paragraphsOf(txBody: XmlElement): string[] {
         })
         .join(""),
     );
+}
+
+/** A slide's title in one line, as the deck's properties list it; "" for a slide without one. */
+function titleOf(slide: XmlElement): string {
+  const title = descendants(slide, "p:sp").find((shape) =>
+    TITLES.has(placeholderOf(shape)?.type ?? ""),
+  );
+  const txBody = title && child(title, "p:txBody");
+  return txBody ? plainWords(paragraphsOf(txBody).join(" ")) : "";
 }
 
 export class Deck {
@@ -178,8 +198,32 @@ export class Deck {
     });
   }
 
+  /** What each slide's title reads now, by what it read in the deck as opened. */
+  private async rewordedTitles(): Promise<Map<string, string | null>> {
+    const changed = new Set(this.pkg.changedParts());
+    const relationships = await this.pkg.relationshipsOf(await this.presentationPart());
+    const now = new Map<string, string>();
+    for (const { part: name } of await this.slides()) {
+      const part = await this.pkg.part(name);
+      if (part) now.set(name, titleOf(part.root));
+    }
+    const titles = new Map<string, string | null>([...now.values()].map((each) => [each, null]));
+    for (const { type, external, target } of relationships.existing) {
+      if (type !== PRESENTATION_RELATIONSHIPS.slide || external) continue;
+      if (now.has(target) && !changed.has(target)) continue;
+      const stored = await this.pkg.text(target);
+      const then = stored === null ? "" : titleOf(parseXml(stored));
+      if (!titles.has(then)) titles.set(then, now.get(target) ?? "");
+    }
+    return titles;
+  }
+
   /** The deck with every patch made, every other part copied byte for byte. */
-  save(): Promise<Uint8Array> {
+  async save(): Promise<Uint8Array> {
+    if (this.pkg.changedParts().length > 0) {
+      const titles = await this.rewordedTitles();
+      await updateProperties(this.pkg, (words) => titles.get(words) ?? null);
+    }
     return this.pkg.write(deflateRawSync, checkWellFormed);
   }
 }
