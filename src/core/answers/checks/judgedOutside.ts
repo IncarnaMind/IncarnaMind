@@ -615,8 +615,7 @@ const inAnswerBlock = (element: Y.XmlElement): boolean => {
 };
 
 /** A line's words as the User's AI is given them, and told of it by. */
-const givenTextOf = (line: Line): string =>
-  line.inWorkbookCell ? line.text : (line.asked ?? line.said);
+const givenTextOf = (line: Line) => (line.inWorkbookCell ? line.text : (line.asked ?? line.said));
 
 const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">): string =>
   `${sentence.blockId}\u0000${sentence.occurrence}\u0000${sentence.text}\u0000${sentence.said}`;
