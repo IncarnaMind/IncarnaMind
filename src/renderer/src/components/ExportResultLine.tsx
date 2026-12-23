@@ -58,7 +58,7 @@ import { useHeld } from "../useHeld";
 import { ExportChange } from "./ExportChange";
 import { CheckLineIcon, CheckStateIcon, CloseLineIcon, ExportLineIcon } from "./icons";
 import { PageFootToast } from "./PageFootToast";
-import { type ProblemAction, ProblemLine } from "./ProblemLine";
+import { AttentionDot, type ProblemAction, ProblemLine } from "./ProblemLine";
 import { SavedName, type SavedWithFile } from "./SavedFileName";
 import { WordExportLosses } from "./WordExportLosses";
 
@@ -391,13 +391,6 @@ function ResultBody({
     </>
   );
 }
-
-const AttentionDot = () => (
-  <span
-    aria-hidden="true"
-    className="mr-2 inline-block size-1.5 rounded-full bg-attention align-[2px]"
-  />
-);
 
 /**
  * The Documents whose reference records lack authors or a date, as one count and the way to fill

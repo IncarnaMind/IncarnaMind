@@ -15,6 +15,7 @@ import { buildAgentShim } from "../helpers/agents";
 import { heading, note } from "../helpers/minds";
 import {
   ALDRIDGE,
+  type Answer,
   BHATIA,
   COLE,
   every,
@@ -174,6 +175,36 @@ describe("the entries left out are counted as the Note stands (#4244)", () => {
       expect(marked).toContain(EDITED);
       expect(linesOf(ALDRIDGE, counted)).toEqual([]);
       expect(leftOut).toBe(2);
+    } finally {
+      handed.close();
+    }
+  }, 60_000);
+
+  // protects=in a Note's conversation too, an entry an earlier check judged as a sentence loses its mark when a check of every sentence again leaves it out; fails_when=its lines stay marked "not found" and are counted as left out
+  test("checking again leaves out entries an earlier check judged, their old marks gone", async () => {
+    let named: Answer = () => undefined;
+    const handed = await handedNote(
+      [
+        heading(1, "Harbour report"),
+        ...PROSE.map((line) => note(line)),
+        heading(1, "References"),
+        ...[ALDRIDGE, BHATIA, COLE].map((line) => note(line)),
+      ],
+      (asked) => named(asked),
+    );
+    try {
+      expect(await handed.ask()).toMatchObject({ state: "landed" });
+      expect(linesOf(ALDRIDGE, handed.counts().marked).length).toBeGreaterThan(0);
+      expect(handed.counts().leftOut).toBe(0);
+
+      named = every;
+      handed.seen.again = true;
+      expect(await handed.ask()).toMatchObject({ state: "landed" });
+      const { leftOut, marked, counted } = handed.counts();
+      expect(leftOut).toBe(3);
+      expect(linesOf([ALDRIDGE, BHATIA, COLE].join(" "), marked)).toEqual([]);
+      expect(marked).toEqual(expect.arrayContaining(PROSE));
+      expect(counted).toEqual(PROSE);
     } finally {
       handed.close();
     }

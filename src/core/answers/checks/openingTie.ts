@@ -3,7 +3,7 @@ import type { ClaimCheckAttributes } from "../../api";
 import type { CheckShare } from "./judgedOutside";
 import { type SentenceFramingParts, splitContextKey } from "./sentenceFraming";
 import { updateChecks } from "./sentences";
-import { openingDigest } from "./standing";
+import { openingDigest } from "./standingDigest";
 
 interface PriorOpeningMark {
   readonly markId: string;

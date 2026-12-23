@@ -172,6 +172,7 @@ import {
 import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
 import { matchesPage, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
 import { ClaimSentence } from "./ClaimSentence";
+import { ClaimSums } from "./ClaimSums";
 import { Working } from "./ClaimWorking";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import { CountableLeftOutLine } from "./CountableLeftOutLine";
@@ -2707,6 +2708,7 @@ export function ClaimCard({
         )}
       </div>
       <div className="claim-card-scroll" ref={scrollRef} data-scrolls={scrolls || undefined}>
+        {!stale && <ClaimSums check={check} />}
         {partsShown ? (
           <>
             {/* A screen reader hears every part, its verdict and why, in the sentence's order. */}

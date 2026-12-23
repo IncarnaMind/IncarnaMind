@@ -1,3 +1,4 @@
+import { sumComment } from "../../shared/checkedSums";
 import { unsupportedReasonText } from "../../shared/claimReason";
 import { formatDate } from "../../shared/dates";
 import { HEAD_WORDS } from "../../shared/headWords";
@@ -153,12 +154,13 @@ export function exportLabels(language: Language): ExportLabels {
       const done = (overall: string) =>
         [
           sentence.inNote ? t("export.comment.sentence.inNote", { sentence: sentence.inNote }) : "",
+          sentence.sums ? sumComment(t, sentence) : "",
           overall,
           ...(sentence.recordCites ?? []).map(citeText),
         ]
           .filter((text) => text !== "")
           .join("\n");
-      if (sentence.check === "record-cites") return done("");
+      if (sentence.check === "record-cites" || sentence.check === "sums") return done("");
       if (sentence.check === "needs-recheck") {
         return done(t(`export.comment.sentence.needs-recheck.${sentence.why}`));
       }

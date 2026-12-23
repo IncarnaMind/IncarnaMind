@@ -5,6 +5,7 @@
  * request marked as a Check, asked by any route, is the Note's Check, and every window shows what
  * this tells of it, started then ended, with Stop.
  */
+import type { AskedOfCheck, CheckGoingOn } from "../answers/checks/itemTypes";
 import type {
   AgentPairing,
   NoteRequestInput,
@@ -49,6 +50,12 @@ interface Asked {
   conversationId: string;
   turnId: string;
   at: string;
+  /** What it was asked for, for a press beside it (#5063). */
+  asked: AskedOfCheck;
+  ended: Promise<void>;
+  isStopping(): boolean;
+  stopped: boolean;
+  end(): void;
   /** Its request waits behind another of the conversation's, which still runs. */
   queued: boolean;
   quiet: boolean;
@@ -93,12 +100,21 @@ const outcomeOf = (event: NoteTurnEvent, unfinished: () => boolean): Outcome | n
   return { outcome: "failed", problem: problemOf(event.problem), ...saidOf(event) };
 };
 
+const askedOf = (purpose: NoteRequestInput["purpose"]): AskedOfCheck => ({
+  again: purpose?.kind === "check" && purpose.again === true,
+  added: false,
+  allDocuments: purpose?.kind === "check" && purpose.allDocuments === true,
+});
+
 export const isCheckRequest = (input: Pick<NoteRequestInput, "purpose"> | undefined): boolean =>
   input?.purpose?.kind === "check";
 
 export function createConversationNoteChecks(options: ConversationNoteChecksOptions) {
   const running = new Map<string, Asked>();
-  const starting = new Map<string, Promise<OwnAiCheckStart | null>>();
+  const starting = new Map<
+    string,
+    { started: Promise<OwnAiCheckStart | null>; asked: AskedOfCheck }
+  >();
   /** Notes whose Check was stopped while its press still chose a program or asked. */
   const stopping = new Set<string>();
 
@@ -127,12 +143,15 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     clearTimeout(asked.quietTimer);
     asked.unfollow();
     running.delete(mindId);
+    asked.end();
     options.ended({ mindId, pairingId: asked.pairing.id, ...outcome });
   }
 
   /** From now `asked` is the Note's Check, told to every window and followed to its end. */
   function follow(mindId: string, asked: Asked, early: readonly NoteTurnEvent[]): void {
-    running.get(mindId)?.unfollow();
+    const before = running.get(mindId);
+    before?.unfollow();
+    before?.end();
     running.set(mindId, asked);
     options.started(toldOf(mindId, asked));
     const tellQuiet = (quiet: boolean) =>
@@ -201,11 +220,17 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     // Stopped before it ran, as in its preflight: nothing to tell, the conversation says why.
     if (outcomes.includes(STOPPED)) return { start, followed: false };
     const now = options.turnNow(conversationId);
+    const { promise: ended, resolve: settle } = Promise.withResolvers<void>();
     const asked: Asked = {
       pairing: start.pairing,
       conversationId,
       turnId,
       at: options.now(),
+      asked: askedOf(input.purpose),
+      ended,
+      stopped: false,
+      isStopping: () => asked.stopped,
+      end: () => settle(),
       queued: now !== null && now.turnId !== turnId && now.state === "working",
       quiet: false,
       unfollow: () => undefined,
@@ -279,12 +304,12 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
         });
       }
       const pending = starting.get(mindId);
-      if (pending) return pending;
+      if (pending) return pending.started;
       const started = begin(mindId, pairingId, again, allDocuments).finally(() => {
         starting.delete(mindId);
         stopping.delete(mindId);
       });
-      starting.set(mindId, started);
+      starting.set(mindId, { started, asked: { again, added: false, allDocuments } });
       return started;
     },
     /** A request marked as a Check asked from the conversation, such as Try again there. */
@@ -292,8 +317,21 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
       (await askAsCheck(input)).start,
     stop(mindId: string): void {
       const asked = running.get(mindId);
-      if (asked) stopTurn(asked.conversationId, asked.turnId);
-      else if (starting.has(mindId)) stopping.add(mindId);
+      if (asked) {
+        asked.stopped = true;
+        stopTurn(asked.conversationId, asked.turnId);
+      } else if (starting.has(mindId)) stopping.add(mindId);
+    },
+    inProgress(mindId: string): CheckGoingOn | undefined {
+      const pending = starting.get(mindId);
+      return (
+        running.get(mindId) ??
+        (pending && {
+          asked: pending.asked,
+          ended: pending.started,
+          isStopping: () => stopping.has(mindId),
+        })
+      );
     },
     running(): OwnAiCheckStarted[] {
       return [...running].map(([mindId, asked]) => toldOf(mindId, asked));

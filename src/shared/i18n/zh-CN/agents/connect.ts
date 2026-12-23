@@ -41,12 +41,12 @@ export const messages = {
   "agents.connect.reads.all":
     "{agent}可以读取你的全部文档和笔记。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
   "agents.connect.reads.all.write":
-    "{agent}可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
+    "{agent}可以读取你的全部文档和笔记，也可以新建和修改笔记。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
   "agents.connect.reads.later": "也包括你以后添加的文档和笔记。",
   "agents.connect.reads.scoped":
     "{agent}可以读取你共享的文件夹。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
   "agents.connect.reads.scoped.write":
-    "{agent}可以读取你共享的文件夹，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
+    "{agent}可以读取你共享的文件夹，也可以新建和修改笔记。你提的问题和它读取的内容会发给{agent}使用的 AI 模型。",
   "agents.connect.reads.walled":
     "你提的问题和它读取的内容会发给{agent}使用的 AI 模型。只在本文件夹内工作的文件夹只能单独共享。",
   "agents.connect.showChange": "显示添加的内容",

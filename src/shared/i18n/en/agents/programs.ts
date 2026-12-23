@@ -21,23 +21,23 @@ export const messages = {
   "agents.customAcp.use": "Check and use",
   "agents.programs.checksOnly": "Used for checks",
   "agents.programs.consent.antigravity":
-    "Note requests run Antigravity in the note’s conversation; ask for a check there. It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to Antigravity’s AI model.",
+    "Note requests run Antigravity in the note’s conversation; ask for a check there. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to Antigravity’s AI model.",
   "agents.programs.consent.claude":
-    "Checks and note requests run Claude Code in the background on your Claude plan or API key. It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to Claude Code’s AI model.",
+    "Checks and note requests run Claude Code in the background on your Claude plan or API key. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to Claude Code’s AI model.",
   "agents.programs.consent.codex":
-    "Checks and note requests run Codex in the background on your ChatGPT plan or API key. It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to Codex’s AI model.",
+    "Checks and note requests run Codex in the background on your ChatGPT plan or API key. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to Codex’s AI model.",
   "agents.programs.consent.gemini":
-    "Note requests run Gemini CLI in the note’s conversation; ask for a check there. It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to Gemini CLI’s AI model. Gemini CLI keeps its own session files on this computer (~/.gemini, or GEMINI_CLI_HOME if set); deleting a conversation here doesn’t remove them.",
+    "Note requests run Gemini CLI in the note’s conversation; ask for a check there. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to Gemini CLI’s AI model. Gemini CLI keeps its own session files on this computer (~/.gemini, or GEMINI_CLI_HOME if set); deleting a conversation here doesn’t remove them.",
   "agents.programs.consent.goose":
-    "Note requests run Goose in the note’s conversation; ask for a check there. It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to Goose’s AI model.",
+    "Note requests run Goose in the note’s conversation; ask for a check there. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to Goose’s AI model.",
   "agents.programs.consent.customAcp":
-    "You chose this program. Note requests run it in the note’s conversation; ask for a check there. It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to its AI model.",
+    "You chose this program. Note requests run it in the note’s conversation; ask for a check there. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to its AI model.",
   "agents.programs.consent.kimi":
-    "Note requests run Kimi Code in the note’s conversation; ask for a check there. It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to Kimi Code’s AI model.",
+    "Note requests run Kimi Code in the note’s conversation; ask for a check there. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to Kimi Code’s AI model.",
   "agents.programs.consent.opencode":
-    "Note requests run OpenCode in the note’s conversation. It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to OpenCode’s AI model; with no model set up in OpenCode, they go to OpenCode’s own servers (opencode.ai).",
+    "Note requests run OpenCode in the note’s conversation. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to OpenCode’s AI model; with no model set up in OpenCode, they go to OpenCode’s own servers (opencode.ai).",
   "agents.programs.consent.qwen":
-    "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks. It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to Qwen Code’s AI model.",
+    "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks. It can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to Qwen Code’s AI model.",
   "agents.programs.external.configured": "Set up",
   "agents.programs.external.detail": "Adds IncarnaMind to {agent} settings and installs its Skill.",
   "agents.programs.external.setupButton": "Set up in {agent}…",

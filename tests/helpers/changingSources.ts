@@ -22,41 +22,43 @@ const shape = (text: string) => text.replace(NUMBER, "#").trim();
 const numbers = (text: string) => text.match(NUMBER)?.join(" ") ?? "";
 
 /** Supported where a given Passage says the line, contradicted where one gives another number. */
-export const reading = (asked: string[]) => async (agent: Agent, request: RunRequest) => {
-  const mindId = mindIdOf(request);
-  let { given } = await called(agent, "check_mind_yourself", { mindId });
-  while (given.task && (given.sentences ?? []).length > 0) {
-    const sentences = given.sentences ?? [];
-    asked.push(...sentences.map(({ text }) => text));
-    const said = (given.passages ?? []).flatMap(({ text }) =>
-      [...text.matchAll(HANDLED)].map(([, cite = "", words = ""]) => ({ cite, words })),
-    );
-    const reported = await called(agent, "report_check", {
-      mindId,
-      task: given.task,
-      results: sentences.map(({ n, text }) => {
-        const same = said.filter(({ words }) => shape(words) === shape(text));
-        const agree = same.filter(({ words }) => numbers(words) === numbers(text));
-        const otherwise = same.filter((each) => !agree.includes(each)).map(({ cite }) => cite);
-        const cites = agree.map(({ cite }) => cite).slice(0, 1);
-        if (same.length === 0)
-          return { n, verdict: "not found", cites: [], explanation: "No Document says it." };
-        return otherwise.length === 0
-          ? { n, verdict: "supported", cites }
-          : {
-              n,
-              verdict: "contradicted",
-              cites: [...cites, ...otherwise.slice(0, 1)],
-              otherwise: otherwise.slice(0, 1),
-              explanation: "A Document gives another number.",
-            };
-      }),
-    });
-    if (reported.refused) throw new Error(reported.text);
-    given = reported.given;
-  }
-  return { kind: "finished", reply: "" } as const;
-};
+export const reading =
+  (asked: string[], before?: () => unknown) => async (agent: Agent, request: RunRequest) => {
+    await before?.();
+    const mindId = mindIdOf(request);
+    let { given } = await called(agent, "check_mind_yourself", { mindId });
+    while (given.task && (given.sentences ?? []).length > 0) {
+      const sentences = given.sentences ?? [];
+      asked.push(...sentences.map(({ text }) => text));
+      const said = (given.passages ?? []).flatMap(({ text }) =>
+        [...text.matchAll(HANDLED)].map(([, cite = "", words = ""]) => ({ cite, words })),
+      );
+      const reported = await called(agent, "report_check", {
+        mindId,
+        task: given.task,
+        results: sentences.map(({ n, text }) => {
+          const same = said.filter(({ words }) => shape(words) === shape(text));
+          const agree = same.filter(({ words }) => numbers(words) === numbers(text));
+          const otherwise = same.filter((each) => !agree.includes(each)).map(({ cite }) => cite);
+          const cites = agree.map(({ cite }) => cite).slice(0, 1);
+          if (same.length === 0)
+            return { n, verdict: "not found", cites: [], explanation: "No Document says it." };
+          return otherwise.length === 0
+            ? { n, verdict: "supported", cites }
+            : {
+                n,
+                verdict: "contradicted",
+                cites: [...cites, ...otherwise.slice(0, 1)],
+                otherwise: otherwise.slice(0, 1),
+                explanation: "A Document gives another number.",
+              };
+        }),
+      });
+      if (reported.refused) throw new Error(reported.text);
+      given = reported.given;
+    }
+    return { kind: "finished", reply: "" } as const;
+  };
 
 /** A Word file of `lines`, a paragraph each. */
 export const wordOf = (lines: readonly string[], footer?: string) =>
@@ -68,10 +70,13 @@ export const wordOf = (lines: readonly string[], footer?: string) =>
     }),
   });
 
-/** The Linked folder holding `files` by name, with Claude Code connected to it. */
-export async function changingSources(files: Readonly<Record<string, string | Buffer>>) {
+/** The Linked folder holding `files` by name, with Claude Code connected to it, held by `before` as each run begins. */
+export async function changingSources(
+  files: Readonly<Record<string, string | Buffer>>,
+  before?: () => unknown,
+) {
   const asked: string[] = [];
-  const own = runner(reading(asked));
+  const own = runner(reading(asked, before));
   const { core } = await startAgentsCore(
     checkingModel({}, []),
     { ownAi: own.adapter },
@@ -149,6 +154,8 @@ export async function changingSources(files: Readonly<Record<string, string | Bu
     core,
     folderId,
     asked,
+    ends,
+    runs: own.runs,
     pathOf,
     read,
     save,

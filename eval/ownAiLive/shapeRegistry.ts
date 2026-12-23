@@ -147,6 +147,13 @@ export interface DryRunHelpers {
   /** Each line of the files in the conversation's `library/`; null when it has none. */
   libraryHandles: (cwd: string) => DryRunExtractedHandle[] | null;
   findHandle: (handles: readonly DryRunExtractedHandle[], needle: string) => string;
+  judgeSentence: (
+    sentenceText: string,
+    handles: readonly DryRunExtractedHandle[],
+    includeReplacedInCites?: boolean,
+    forceJudge?: boolean,
+  ) => Record<string, unknown>;
+  selectReferenceEntries: (references: unknown) => number[] | undefined;
   scopedSearch: (
     session: DryRunSession,
     query: string,
