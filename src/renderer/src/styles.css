@@ -2885,10 +2885,17 @@
       pointer-events: auto;
     }
   }
-  /* Shorter still, the line to tell everyone gives its room to the words said. */
+  /*
+   * Shorter still, the line to tell everyone gives its room to the words said, and those keep two
+   * lines, so the recording's buttons and its details stay in the sheet.
+   */
   @container meeting-sheet (height < 240px) {
     .meeting-sheet-consent {
       display: none;
+    }
+    .meeting-sheet > .meeting-sheet-body {
+      flex-basis: 0;
+      min-height: 48px;
     }
   }
   /* Write notes stands a clear step over the control: a button of its own, not a tip on it. */
@@ -3106,7 +3113,7 @@
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-meta);
   }
-  /* Three lines of the words said at the least, however short the window. */
+  /* Three lines of the words said at the least. */
   .meeting-sheet-body {
     display: flex;
     flex: 1 1 auto;
@@ -3429,8 +3436,8 @@
     flex: 1 1 0;
     min-width: 4rem;
     min-height: 32px;
-    /* Eight lines, then it scrolls. */
-    max-height: 176px;
+    /* Eight lines, then it scrolls; two at the least in a short window, which leaves the page above it room. */
+    max-height: min(176px, max(56px, 100vh - 320px));
     padding: 6px 0;
     border: 0;
     outline: none;

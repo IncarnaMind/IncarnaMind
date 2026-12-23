@@ -45,6 +45,7 @@ import { TipPopover } from "../TipPopover";
 import { TranscriptLines } from "../TranscriptLines";
 import { useTabPlace } from "../tabs/tabItems";
 import { buttonStyle } from "../ui";
+import { useFocusKept } from "../useFocusKept";
 import { useTip } from "../useTip";
 import { CaptureLine } from "./CaptureLine";
 import { LevelBars, levelName } from "./LevelBars";
@@ -108,7 +109,10 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const t = useT();
   const tabId = useTabPlace()?.tabId ?? "";
   const open = useSheetOpen(tabId, mindId);
-  const refocus = useSheet((state) => state.refocus[tabId] ?? 0);
+  const stack = useRef<HTMLDivElement>(null);
+  const [handed, setHanded] = useState(0);
+  const refocus = useSheet((state) => state.refocus[tabId] ?? 0) + handed;
+  useFocusKept(stack, () => setHanded((count) => count + 1));
   const live = isLive(meeting);
   const paused = meeting.status === "paused";
   const waiting = isWaitingForPermission(meeting);
@@ -170,7 +174,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
       .catch(useAppStore.getState().reportError);
   };
   return (
-    <div data-beside-conversation="" className="meeting-foot-stack">
+    <div ref={stack} data-beside-conversation="" className="meeting-foot-stack">
       <div className="meeting-foot-over">
         {live && !open && (
           <div className="meeting-foot-card">
@@ -475,6 +479,7 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
     meeting === undefined ? undefined : state.resumeProblems[meeting.id],
   );
   const sheet = useRef<HTMLElement>(null);
+  useFocusKept(sheet, () => sheet.current?.focus());
   const [added, setAdded] = useState<MessageKey | null>(null);
   const [review, setReview] = useState<SpeakerReviewOpener | null>(null);
   const [sheetActions, setSheetActions] = useState<SheetTranscriptActions | null>(null);
