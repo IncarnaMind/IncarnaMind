@@ -18,7 +18,7 @@ import { setAsideRowsMeaning } from "../prompt";
 import { CHECK_TAGS } from "./checkTags";
 import { slideHeading } from "./claims";
 import type { TextEnds } from "./textEnds";
-import { textEndsTold } from "./textEndsTold";
+import { clausesTold, textEndsTold } from "./textEndsTold";
 
 export { CHECK_TAGS };
 
@@ -253,6 +253,7 @@ export function claimPrompt(input: {
   language: Language;
   figures?: readonly CheckFigure[];
   textEnds?: TextEnds;
+  clauses?: readonly string[];
   /** One short line naming any Documents in scope read in part (#3962). */
   notRead?: string | null;
 }): string {
@@ -294,6 +295,7 @@ export function claimPrompt(input: {
     ...(input.notRead ? [input.notRead, WHOLE_CLAIM_RULE, ""] : []),
     "The sentence to check:",
     tagged("sentence", input.claim.trim(), "", CHECK_TAGS),
+    ...clausesTold(input.clauses),
     ...(worked.length > 0
       ? [
           "",

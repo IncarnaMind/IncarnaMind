@@ -97,6 +97,7 @@ import {
 } from "./leftOutCites";
 import { contextReader } from "./lineContext";
 import { withoutMailThread } from "./mailThread";
+import { clausesOf } from "./namedClauses";
 import {
   createCheckAnywayTracker,
   isLineSkipped,
@@ -126,7 +127,7 @@ import {
 } from "./referenceQuestions";
 import { rowCovered, rowKeyOf, rowKeysSaying } from "./rowResults";
 import { capMap, type TranscriptSearched } from "./searchedTranscripts";
-import { contextKeyOf, frameKeyOf } from "./sentenceFraming";
+import { besideHolds, contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
   hasAiText,
@@ -252,6 +253,8 @@ export interface CheckTask {
     column?: string;
     rowText?: string;
     sums?: SumGap[];
+    /** What stands in the text at each clause it names (#5090). */
+    clauses?: string[];
     /** Read with `peek`: the id of the result the sentence holds now, which a later one replaces. */
     result?: string;
   }[];
@@ -263,6 +266,8 @@ export interface CheckTask {
   opening?: boolean;
   /** True when any open sentence is a total its rows don't add up to (#2994). */
   sums?: boolean;
+  /** True when any open sentence names a clause of its own text (#5090). */
+  clauses?: boolean;
   /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
   referenceOffer?: OfferedEntry[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
@@ -1586,6 +1591,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(ctx?.column !== undefined && { column: ctx.column }),
             ...(rowText && { rowText }),
             ...(ctx?.sums?.gaps && { sums: ctx.sums.gaps }),
+            ...(ctx?.clauses && clausesOf(blocks, text)),
             ...resultOf(sentence),
           };
         });
@@ -1596,7 +1602,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const opening =
           frames.some((each) => each.opening !== undefined) ||
           (readFrames && open.some(({ element }) => contextOf(element).frame?.opening));
-        const sums = (draw ? open : sentences).some(({ element }) => contextOf(element).sums?.gaps);
+        const holds = besideHolds((draw ? open : sentences).map((each) => contextOf(each.element)));
         return {
           ok: true,
           value: {
@@ -1610,7 +1616,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }),
             ...(framed && { framed: true }),
             ...(opening && { opening: true }),
-            ...(sums && { sums }),
+            ...holds,
             ...(offer && !peek && { referenceOffer: offer }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),

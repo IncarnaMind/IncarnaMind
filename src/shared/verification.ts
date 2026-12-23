@@ -16,7 +16,6 @@ import { readPartPlans } from "./claimParts";
 
 import { isRecord } from "./record";
 import { isPrintedName } from "./units";
-import type { UnreadPlace } from "./unreadPlaces";
 import { wordSourceOf } from "./wordFiles";
 
 export const VERIFICATION_KEY = "verification";
@@ -133,6 +132,11 @@ export interface Verification {
    * words there read otherwise now, and when it was read again.
    */
   readOtherwise?: { count: number; at: string };
+  /**
+   * The number Word draws before each heading of a Word file, by Block id (#5090), which the Block
+   * itself doesn't hold; absent in a check made before.
+   */
+  headingNumbers?: Readonly<Record<string, string>>;
   /** A deck's slides as the file holds them, by slide number, for what its lines are read with (#3455). */
   slides?: Readonly<Record<string, string>>;
   /** A workbook's sheets as the file holds them, by sheet page number, for what its rows are read with (#3506). */
@@ -269,13 +273,6 @@ function readWorkbook(value: unknown): WorkbookCheck | undefined {
   };
 }
 
-/** Its unread pages as places a check doesn't read, the way a card names them. */
-export const unreadPages = (unread: FileUnread | undefined): UnreadPlace[] =>
-  (unread?.pages ?? []).map((page) => {
-    const printed = unread?.printed?.[page];
-    return { kind: "page", at: 0, words: "", page, ...(printed !== undefined && { printed }) };
-  });
-
 /** What a Mind's settings say it verifies; null for a Mind that verifies nothing. */
 export function readVerification(settings: Y.Map<unknown>): Verification | null {
   const value = settings.get(KEY);
@@ -337,6 +334,7 @@ function verificationFrom(
           at: value.readOtherwise.at,
         },
       }),
+    ...(isRecord(value.headingNumbers) && { headingNumbers: textsOf(value.headingNumbers) }),
     ...(isRecord(value.slides) && { slides: textsOf(value.slides) }),
     ...(isRecord(value.sheets) && { sheets: textsOf(value.sheets) }),
     ...(isRecord(value.canvas) && { canvas: { charts: count(value.canvas.charts) } }),
@@ -396,6 +394,7 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
     ...(verification.overPages && { overPages: { ...verification.overPages } }),
     ...(verification.kept !== undefined && { kept: verification.kept }),
     ...(verification.readOtherwise && { readOtherwise: { ...verification.readOtherwise } }),
+    ...(verification.headingNumbers && { headingNumbers: { ...verification.headingNumbers } }),
     ...(verification.slides !== undefined && { slides: { ...verification.slides } }),
     ...(verification.sheets !== undefined && { sheets: { ...verification.sheets } }),
     ...(verification.canvas && { canvas: { ...verification.canvas } }),
