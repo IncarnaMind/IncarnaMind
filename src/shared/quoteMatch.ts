@@ -95,6 +95,8 @@
  * and so quoted, in its number format ("Jun: 1,560") (#76). A quote found as
  * it is stays found, so a slide's other text is matched as before.
  */
+
+import { asReadBefore } from "./drawnRadicals";
 import { FOOTNOTE_MARK_CHAR, isFootnoteAfterFigure, numberFormatting } from "./figures";
 import { SIMPLIFIED } from "./hanVariants";
 import { listNumberSpans } from "./listNumbers";
@@ -535,6 +537,11 @@ export function findQuote(
   return null;
 }
 
+function findAsReadBefore(text: string, quote: string, options: MatchOptions): TextRange[] | null {
+  const before = asReadBefore(text);
+  return before === null ? null : findQuote(before, quote, options);
+}
+
 /**
  * The parts of a quote with an ellipsis, as `findQuote` reads them when the quote isn't in a text
  * as it is (see the module comment): none when it has no ellipsis, or a part too short to count.
@@ -566,7 +573,8 @@ export function findQuoteOccurrences(text: string, quote: string): TextRange[] {
     found.push({ start: first.start, end: last.end });
     from = match.last + 1;
   }
-  return found;
+  const before = found.length > 0 ? null : asReadBefore(text);
+  return before === null ? found : findQuoteOccurrences(before, quote);
 }
 
 /**
@@ -618,7 +626,7 @@ export function findQuoteInPieces(
     text += piece.text;
     if (piece.breakAfter) text += "\n";
   }
-  const ranges = findQuote(text, quote, options);
+  const ranges = findQuote(text, quote, options) ?? findAsReadBefore(text, quote, options);
   if (!ranges) return null;
   const covered: PieceRange[] = [];
   for (const range of ranges) {

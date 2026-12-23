@@ -5,6 +5,7 @@
  * from their pictures (#397), when reading is given.
  */
 import type { PDFPageProxy, TextItem } from "pdfjs-dist/types/src/display/api";
+import { pageTextContent } from "../../shared/drawnRadicals";
 import { readPdfPageText } from "../../shared/pdfFormText";
 import { CJK } from "../../shared/text";
 import type { Anchor, TextUnit, UnitTable } from "../../shared/units";
@@ -555,6 +556,7 @@ export async function pdfMetadata(
     ...(password !== undefined && { password }),
     ...pdfjsDataUrls(),
     cMapPacked: true,
+    fontExtraProperties: true,
     verbosity: 0,
   });
   try {
@@ -570,7 +572,7 @@ export async function pdfMetadata(
     let firstPageLines: PageLine[] = [];
     for (let number = 1; number <= Math.min(Math.max(pages, 1), document.numPages); number++) {
       const page = await document.getPage(number);
-      const { items } = await page.getTextContent();
+      const { items } = await pageTextContent(page);
       if (number <= pages) firstPages.push(pageText(items));
       if (number === 1) firstPageLines = pageLines(items, page.getViewport({ scale: 1 }).height);
       page.cleanup();
@@ -656,6 +658,7 @@ export async function pdfTablePages(
     ...(password !== undefined && { password }),
     ...pdfjsDataUrls(),
     cMapPacked: true,
+    fontExtraProperties: true,
     verbosity: 0,
   });
   try {
@@ -663,7 +666,7 @@ export async function pdfTablePages(
     const pages = new Map<number, PagePart[]>();
     for (let number = 1; number <= document.numPages; number++) {
       const page = await document.getPage(number);
-      const parts = textLayerParts((await page.getTextContent()).items);
+      const parts = textLayerParts((await pageTextContent(page)).items);
       page.cleanup();
       if (parts) pages.set(number, parts);
     }
@@ -730,6 +733,7 @@ async function extractPdf(
     disableFontFace: true,
     useSystemFonts: false,
     maxImageSize: MAX_PICTURE_PIXELS,
+    fontExtraProperties: true,
     verbosity: 0, // errors only
   });
   try {

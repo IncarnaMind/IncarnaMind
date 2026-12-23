@@ -22,6 +22,7 @@ import {
 import type { Language } from "../core/language";
 import { clockTime, parseClockTime } from "./clock";
 import { formatTime } from "./dates";
+import { asReadBefore } from "./drawnRadicals";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
 import { LIST_NUMBER_END } from "./listNumbers";
@@ -442,7 +443,11 @@ export function quoteInUnits(
   quote: string,
   options: Pick<MatchOptions, "lostLigatures" | "unique"> & { near?: TextRange } = {},
 ): TextRange[] | null {
-  return quoteInText(joinUnits(units).text, quote, { ...options, numbers: numbersIn(units) });
+  const { text } = joinUnits(units);
+  const matching = { ...options, numbers: numbersIn(units) };
+  const found = quoteInText(text, quote, matching);
+  const before = found ? null : asReadBefore(text);
+  return before === null ? found : quoteInText(before, quote, matching);
 }
 
 /**
