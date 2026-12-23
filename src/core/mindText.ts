@@ -956,7 +956,11 @@ export interface ComparisonReading {
   }[];
 }
 
-export function readComparisonTable(table: Y.XmlElement, options: ReadOptions): ComparisonReading {
+export function readComparisonTable(
+  table: Y.XmlElement,
+  options: ReadOptions,
+  keepsRow: (documentId: string) => boolean = () => true,
+): ComparisonReading {
   const say = options.comparisonText ?? ((key, params) => translate("en", key, params));
   const columns = comparisonQuestionsOf(table.getAttributes());
   const questions = options.leaveOutHiddenColumns ? visibleComparisonQuestions(columns) : columns;
@@ -966,6 +970,7 @@ export function readComparisonTable(table: Y.XmlElement, options: ReadOptions): 
     if (!(row instanceof Y.XmlElement) || row.nodeName !== COMPARISON_ROW_NODE) continue;
     const name = stringAttribute(row, "documentName");
     const documentId = stringAttribute(row, "documentId");
+    if (!keepsRow(documentId)) continue;
     const gatedName = options.comparisonRowName?.(documentId);
     const removed =
       documentId !== "" &&

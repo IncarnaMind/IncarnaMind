@@ -11,7 +11,7 @@ import {
   readinessAlso,
 } from "../components/providers/ChatReadinessNotice";
 import { useT } from "../i18n";
-import { checkInBackground, pressCheck } from "../itemCheck";
+import { checkInBackground, lastAskedOf, pressCheck } from "../itemCheck";
 import { useNoteAskShown } from "../ownAiInNote";
 import { useAppStore } from "../store";
 import { ConnectAiLine } from "./ConnectAiLine";
@@ -83,7 +83,8 @@ export function CheckNotReady({
     const item = { kind: "note", mindId } as const;
     const leave = () => {
       dismiss();
-      checkOnceConnected(item, () => void pressCheck(item));
+      const asked = lastAskedOf(item);
+      checkOnceConnected(item, () => void pressCheck(item, undefined, undefined, asked));
     };
     return <ConnectAiLine testId="checks-problem" onLeave={leave} />;
   }

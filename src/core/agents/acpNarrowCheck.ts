@@ -145,6 +145,7 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
     checkers: installedCandidates,
     stopWhole: (mindId: string): void => whole.stop(mindId),
     runningWhole: () => whole.running(),
+    wholeInProgress: whole.inProgress,
 
     /**
      * For a file, which no conversation checks: the User's program that checks only in a Note's
