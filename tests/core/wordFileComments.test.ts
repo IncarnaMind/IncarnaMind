@@ -1,5 +1,5 @@
 /**
- * What a Word file of the User's own Note carries (#5015): their remarks stay out until they
+ * What a Word file of the User's own Note carries (#5017): their remarks stay out until they
  * include them, for that Note only, and a clean copy holds nobody's comments, no marks and no
  * tracked edits of theirs, but never decides on someone else's changes.
  */

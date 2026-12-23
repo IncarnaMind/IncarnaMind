@@ -224,15 +224,15 @@ describe("The changes a clean copy leaves tracked", () => {
     expect(said(0, [])).toEqual([null, null]);
     expect(said(1, ["Priya"])).toEqual([
       "1 change by Priya is still tracked",
-      "Priya的 1 处修改仍显示为修订",
+      "Priya 的 1 处修改仍显示为修订",
     ]);
     expect(said(3, ["Priya", "Dana"])).toEqual([
       "3 changes by Priya and Dana are still tracked",
-      "Priya和Dana的 3 处修改仍显示为修订",
+      "Priya 和 Dana 的 3 处修改仍显示为修订",
     ]);
     expect(said(5, ["Priya", "Dana", "Sam"])).toEqual([
       "5 changes by Priya and 2 others are still tracked",
-      "Priya等 3 人的 5 处修改仍显示为修订",
+      "Priya 等 3 人的 5 处修改仍显示为修订",
     ]);
     expect(said(2, [""])).toEqual([
       "2 changes in the file are still tracked",

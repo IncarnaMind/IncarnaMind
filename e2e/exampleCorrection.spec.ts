@@ -95,7 +95,7 @@ for (const [language, width] of [
     const fixed = async () => {
       await expect(line).toContainText(fixedStart);
       await expect(line).not.toContainText("36.8%");
-      // The results' own figure isn't AI text (#5015).
+      // The results' own figure isn't AI text (#5017).
       await expect(line.locator("[data-generated]")).toHaveCount(0);
       await expect(line.getByTestId("citation")).toHaveCount(1);
     };

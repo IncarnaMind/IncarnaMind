@@ -3,19 +3,17 @@ import type * as Y from "yjs";
 import { INCARNAMIND } from "../../shared/checkComments";
 import type { CommentMessage, MindComment } from "../api";
 
-const INCLUDED = "myCommentsInWord";
+/** The User made that choice for one Note: a copy of it starts without. */
+export const MY_COMMENTS_KEY = "myCommentsInWord";
 
 /** The Note's own choice to put the User's comments in its Word file; off until they ask. */
 export const myCommentsIncluded = (settings: Y.Map<unknown>): boolean =>
-  settings.get(INCLUDED) === true;
+  settings.get(MY_COMMENTS_KEY) === true;
 
 export function setMyCommentsIncluded(settings: Y.Map<unknown>, on: boolean): void {
-  if (on) settings.set(INCLUDED, true);
-  else if (settings.has(INCLUDED)) settings.delete(INCLUDED);
+  if (on) settings.set(MY_COMMENTS_KEY, true);
+  else if (settings.has(MY_COMMENTS_KEY)) settings.delete(MY_COMMENTS_KEY);
 }
-
-/** The User left that choice with one Note: a copy of it starts without. */
-export const MY_COMMENTS_KEY = INCLUDED;
 
 // Only messages made here: an imported message keeps the file's own place, author and date, even
 // when the file names no author, and is never the User's.

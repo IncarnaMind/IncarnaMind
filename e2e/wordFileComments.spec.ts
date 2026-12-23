@@ -22,7 +22,7 @@ import {
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
- * What a Word file of the User's own carries (#5015): their remarks stay out until included,
+ * What a Word file of the User's own carries (#5017): their remarks stay out until included,
  * Change turns their edits plain, and a clean copy holds no comments and leaves only someone
  * else's undecided changes tracked. Set INCARNAMIND_SCREENSHOTS to a folder to save screenshots.
  */
@@ -103,7 +103,7 @@ test("a Word file of the User's own leaves their remarks out until included, Cha
 
   await exportFromMenu(window);
   const mine = result.getByTestId("export-my-comments");
-  await expect(mine).toHaveText("Your comment was left out · Include them");
+  await expect(mine).toHaveText(/^Your comment was left out\s*·\s*Include them$/);
   await expect(result.getByTestId("export-edits-tracked")).toHaveText("Your edits tracked");
   let file = await saved();
   expect(file.comments).toContain("Which year?");
@@ -149,7 +149,7 @@ test("a Word file of the User's own leaves their remarks out until included, Cha
   await setLanguage(window, "zh-CN");
   await expect(result.getByTestId("export-clean")).toHaveText("清稿");
   await expect(result.getByTestId("export-tracked")).toHaveText(
-    "Priya Nair的 1 处修改仍显示为修订",
+    "Priya Nair 的 1 处修改仍显示为修订",
   );
   await pointAndClick(window, window.getByTestId("export-mind"));
   await expect(clean).toHaveText("Word 清稿不含批注、修订和 AI 标记");

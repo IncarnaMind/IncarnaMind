@@ -203,15 +203,15 @@ export function stillTracked(count: number, by: readonly string[], t: Translate)
       ? t("export.clean.tracked.unnamed.one")
       : t("export.clean.tracked.unnamed", { count });
   }
-  const name =
+  const person =
     second === undefined
       ? first
       : others.length === 1
         ? t("export.clean.two", { first, second })
         : t("export.clean.more", { first, count: others.length, total: others.length + 1 });
   return count === 1
-    ? t("export.clean.tracked.one", { name })
-    : t("export.clean.tracked", { count, name });
+    ? t("export.clean.tracked.one", { person })
+    : t("export.clean.tracked", { count, person });
 }
 
 /** The changes waiting that went into a Word file as tracked changes; null when none did. */

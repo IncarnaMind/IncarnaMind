@@ -69,7 +69,7 @@ const rechecks = new Map<string, Promise<void>>();
 /**
  * Writes the change the User's own AI gave over its words, with one Undo (#3715): as AI text by
  * that agent, unless all of it stands in the quote its check found, when the words are the
- * source's (#5015). With a model set up in IncarnaMind the sentence is checked again like any
+ * source's (#5017). With a model set up in IncarnaMind the sentence is checked again like any
  * edit; with only the User's own AI it reads Needs re-check until that AI checks it again.
  * Nothing here turns it into Supported.
  */

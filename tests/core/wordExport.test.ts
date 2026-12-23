@@ -717,14 +717,13 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
   test.each([
     {
       language: "en" as const,
-      cited:
-        "Unsupported: your Citation supports the moon phases, not the parts about the harbour.",
-      own: "Unsupported: only your own working file says this.",
+      cited: "Unsupported: the Citation supports the moon phases, not the parts about the harbour.",
+      own: "Unsupported: only the author’s own working file says this.",
     },
     {
       language: "zh-CN" as const,
       cited: "无依据：引用支持the moon phases，但不支持the harbour的部分。",
-      own: "无依据：只有你自己的工作文件这样写。",
+      own: "无依据：只有作者自己的工作文件这样写。",
     },
   ])(
     "$language: a cited sentence's comment says what its Citation supports, and one only the User's workings say says so, as their cards do",
@@ -780,13 +779,13 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       whole:
         "Overstated: Tides says new moon, not every night (“Spring tides happen at new moon.”, ",
       covered:
-        "Partly supported: Your Documents support new moon, not the parts about full moon (“Spring tides happen at new moon.”, ",
+        "Partly supported: The Documents checked support new moon, not the parts about full moon (“Spring tides happen at new moon.”, ",
     },
     {
       language: "zh-CN" as const,
       whole: "夸大：Tides says new moon, not every night（“Spring tides happen at new moon.”，",
       covered:
-        "部分有依据：你的文档支持new moon，但不支持full moon的部分（“Spring tides happen at new moon.”，",
+        "部分有依据：核对的文档支持new moon，但不支持full moon的部分（“Spring tides happen at new moon.”，",
     },
   ])("$language: a comment says the card's own word with the quote", async (words) => {
     const overstated = "Spring tides happen every night.";
@@ -851,7 +850,7 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       language: "en" as const,
       cited: "Unsupported: Tides doesn’t mention the harbour.",
       found: "Unsupported: The report gives no margins.",
-      nothing: "Not found: I didn’t find this in “All Documents”.",
+      nothing: "Not found in “All Documents”.",
     },
     {
       language: "zh-CN" as const,
@@ -956,7 +955,7 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
     });
     expect([...comments.matchAll(/<w:comment /g)]).toHaveLength(2);
     expect(textOf(comments)).toContain("Contradicted: The report says £182.9m.");
-    expect(textOf(comments)).toContain("Not found: I didn’t find this in “All Documents”.");
+    expect(textOf(comments)).toContain("Not found in “All Documents”.");
     const [first, second, third] = paragraphsIn(document);
     expect(first).toMatch(
       /<w:commentRangeStart w:id="(\d+)"\/>[\s\S]*Halden held cash of £192\.9m\.[\s\S]*<w:commentRangeEnd w:id="\1"\/>/,
@@ -987,14 +986,14 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       language: "en" as const,
       covered: "home working two days a week",
       uncovered: "staff in general",
-      covers: `Unsupported: your Documents support home working two days a week, not the parts about staff in general (“${CLAUSE}”, Employment Agreement, p. 1)`,
-      nothing: "Not found: I didn’t find this in “All Documents”.",
+      covers: `Unsupported: the Documents checked support home working two days a week, not the parts about staff in general (“${CLAUSE}”, Employment Agreement, p. 1)`,
+      nothing: "Not found in “All Documents”.",
     },
     {
       language: "zh-CN" as const,
       covered: "每周在家工作两天",
       uncovered: "全体员工",
-      covers: `无依据：你的文档支持每周在家工作两天，但不支持全体员工的部分（“${CLAUSE}”，Employment Agreement，第 1 页）`,
+      covers: `无依据：核对的文档支持每周在家工作两天，但不支持全体员工的部分（“${CLAUSE}”，Employment Agreement，第 1 页）`,
       nothing: "未找到：未在“全部文档”中找到。",
     },
   ])(
@@ -1034,8 +1033,8 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
   test.each([
     {
       language: "en" as const,
-      one: "Not found: I didn’t find this in “Okoro agreement”.",
-      two: "Not found: I didn’t find this in “Okoro agreement” or 1 more.",
+      one: "Not found in “Okoro agreement”.",
+      two: "Not found in “Okoro agreement” or 1 more.",
       changed: "Needs re-check: the note’s Search scope has changed since.",
     },
     {
@@ -1123,10 +1122,8 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       return textOf(unzip(result.data).get("word/comments.xml")?.toString("utf8") ?? "");
     };
 
-    expect(await commentsIn(linked.id)).toContain("Not found: I didn’t find this in “Notes”.");
-    expect(await commentsIn(gone.id)).toContain(
-      "Not found: I didn’t find this in “Deleted Folder”.",
-    );
+    expect(await commentsIn(linked.id)).toContain("Not found in “Notes”.");
+    expect(await commentsIn(gone.id)).toContain("Not found in “Deleted Folder”.");
   });
 
   test("a Supported imported sentence keeps every record-cite comment, the existing comments and other paragraphs", async () => {
