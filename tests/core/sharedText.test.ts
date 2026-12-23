@@ -152,42 +152,34 @@ interface Task {
   sentences: { n: number; text: string }[];
 }
 
-test.each(LANGUAGES)(
-  "a sentence an AI finds only in the file itself or the draft the User checked before is Not found and names the draft; counted, the same quote supports it (%s)",
-  async (language) => {
-    const { core } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
-    const pair = pairOf(language, DRAFT);
-    const [draft, old] = await add(core, [pair.checked, pair.other, pairOf(language, REPLY).other]);
-    if (!draft || !old) throw new Error("Not added.");
-    await core.setAgentsEnabled(true);
-    const { pairing, launch } = await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: [ALL_SHARED_ID],
-      propose: true,
-    });
-    const agent = await connectLegacyAgent(launch);
-    const call = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
-      const result = await agent.callTool({ name, arguments: args });
-      const said = (result.content as { text?: string }[])[0]?.text ?? "";
-      if (result.isError) throw new Error(said);
-      return JSON.parse(said) as T;
-    };
-    await core.checkItem({ item: { kind: "file", documentId: old.id }, pairingId: "none" });
-    await core.checkItem({ item: { kind: "file", documentId: draft.id }, pairingId: "none" });
-    const client = await connectToFileCheck(core, draft.id);
-    const passagesOf = async (documentId: string) =>
+/** The User's own AI, whose check of a file quotes one sentence from the text it is given. */
+async function ownAi(core: Core, checked: Document) {
+  await core.setAgentsEnabled(true);
+  const { pairing, launch } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const call = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+    const result = await agent.callTool({ name, arguments: args });
+    const said = (result.content as { text?: string }[])[0]?.text ?? "";
+    if (result.isError) throw new Error(said);
+    return JSON.parse(said) as T;
+  };
+  await core.checkItem({ item: { kind: "file", documentId: checked.id }, pairingId: "none" });
+  const client = await connectToFileCheck(core, checked.id);
+  return {
+    close: () => agent.close(),
+    passagesOf: async (documentId: string) =>
       (
         await call<{ passages: { text: string }[] }>("read_passages", { documentId, cited: true })
       ).passages
         .map((each) => each.text)
-        .join("\n");
-    const passages = await passagesOf(old.id);
-    const itsOwn = await passagesOf(draft.id);
-    const handle = (sentence: string, within: string) =>
-      within.slice(within.indexOf(sentence)).match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0];
-
-    const checkedAs = async (again: boolean, within = passages) => {
+        .join("\n"),
+    /** The result of the first sentence that `within` holds too, called supported by its words there. */
+    checkedFrom: async (within: string, again: boolean) => {
       await core.askAgent({
         pairingId: pairing.id,
         mindId: client.targetId,
@@ -197,37 +189,123 @@ test.each(LANGUAGES)(
         mindId: client.targetId,
         ...(again && { again: true }),
       });
-      const sentence = task.sentences.find((each) => passages.includes(each.text));
-      if (!sentence) throw new Error("No sentence of the old draft in the task.");
+      const sentence = task.sentences.find((each) => within.includes(each.text));
+      if (!sentence) throw new Error("No sentence of that text in the task.");
+      const handle = within
+        .slice(within.indexOf(sentence.text))
+        .match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0];
       await call("report_check", {
         mindId: client.targetId,
         task: task.task,
-        results: [{ n: sentence.n, verdict: "supported", cites: [handle(sentence.text, within)] }],
+        results: [{ n: sentence.n, verdict: "supported", cites: [handle] }],
       });
       await client.settled();
       return claimSpans(readMind(client), null).find(
         (each) => each.check.text === sentence.text && each.check.state !== "checking",
       )?.check;
-    };
+    },
+  };
+}
+
+const notFoundBeside = (left: Document, reason: "same-text" | "shared-text") => ({
+  state: "unsupported",
+  unsupported: { word: "not-found" },
+  excluded: [{ documentId: left.id, documentName: left.name, reason }],
+});
+
+test.each(LANGUAGES)(
+  "a sentence an AI finds only in the file itself or the draft the User checked before is Not found and names the draft; counted, the same quote supports it (%s)",
+  async (language) => {
+    const { core } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
+    const pair = pairOf(language, DRAFT);
+    const [draft, old] = await add(core, [pair.checked, pair.other, pairOf(language, REPLY).other]);
+    if (!draft || !old) throw new Error("Not added.");
+    await core.checkItem({ item: { kind: "file", documentId: old.id }, pairingId: "none" });
+    const ai = await ownAi(core, draft);
     try {
-      expect(await checkedAs(false)).toMatchObject({
-        state: "unsupported",
-        unsupported: { word: "not-found" },
-        excluded: [{ documentId: old.id, documentName: old.name, reason: "shared-text" }],
-      });
-      expect(await checkedAs(true, itsOwn)).toMatchObject({
-        state: "unsupported",
-        unsupported: { word: "not-found" },
-        excluded: [{ documentId: old.id, documentName: old.name, reason: "shared-text" }],
-      });
+      const inOld = await ai.passagesOf(old.id);
+      expect(await ai.checkedFrom(inOld, false)).toMatchObject(notFoundBeside(old, "shared-text"));
+      const itsOwn = await ai.passagesOf(draft.id);
+      expect(await ai.checkedFrom(itsOwn, true)).toMatchObject(notFoundBeside(old, "shared-text"));
       await core.setCountedAsEvidence(old.id, true);
-      expect(await checkedAs(true)).toMatchObject({
+      expect(await ai.checkedFrom(inOld, true)).toMatchObject({
         state: "supported",
         evidence: { documentId: old.id },
         excluded: [],
       });
     } finally {
-      await agent.close();
+      await ai.close();
+    }
+  },
+  120_000,
+);
+
+test.each(LANGUAGES)(
+  "a sentence an AI finds only in a draft with one clause changed is Not found and names it (%s)",
+  async (language) => {
+    const { core } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
+    const pair = pairOf(language, "a draft with one clause changed");
+    const [draft, old] = await add(core, [pair.checked, pair.other, pairOf(language, REPLY).other]);
+    if (!draft || !old) throw new Error("Not added.");
+    const ai = await ownAi(core, draft);
+    try {
+      expect(await ai.checkedFrom(await ai.passagesOf(old.id), false)).toMatchObject(
+        notFoundBeside(old, "same-text"),
+      );
+    } finally {
+      await ai.close();
+    }
+  },
+  120_000,
+);
+
+const EMAIL = {
+  en: {
+    opening: "Dear Ms Lowe, thank you for the invoice of 3 June. The agreement says:",
+    closing: "We dispute two of its five lines and will pay the other three this week.",
+    added: "Please send us a new invoice.",
+  },
+  zh: {
+    opening: "刘经理您好，六月三日的发票已收到。合同约定：",
+    closing: "其中两项我们有异议，其余三项本周付款。",
+    added: "请重新开具发票。",
+  },
+} as const;
+
+test.each(LANGUAGES)(
+  "a short email is Supported by the long contract it quotes, though the User checked that too; its own earlier draft is left out (%s)",
+  async (language) => {
+    const { core } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
+    const { opening, closing, added } = EMAIL[language];
+    const email = (name: string, lines: readonly string[]): FixtureFile => ({
+      name,
+      bytes: wordOf(
+        { title: name, header: name, paragraphs: lines.map((text) => ({ text })) },
+        language,
+      ),
+    });
+    const lines = [opening, IN_DISPUTE[language], closing];
+    const [sent, first, contract] = await add(core, [
+      email("Email.docx", [...lines, added]),
+      email("Email first.docx", lines),
+      { name: "Contract.docx", bytes: wordOf(agreement(language), language) },
+    ]);
+    if (!sent || !first || !contract) throw new Error("Not added.");
+    for (const { id } of [first, contract])
+      await core.checkItem({ item: { kind: "file", documentId: id }, pairingId: "none" });
+    expect(await evidenceFor(core, sent, language)).toEqual({
+      evidence: new Set([contract.id]),
+      leftOut: [["Email first", "shared-text"]],
+    });
+    const ai = await ownAi(core, sent);
+    try {
+      expect(await ai.checkedFrom(await ai.passagesOf(contract.id), false)).toMatchObject({
+        text: IN_DISPUTE[language],
+        state: "supported",
+        evidence: { documentId: contract.id },
+      });
+    } finally {
+      await ai.close();
     }
   },
   120_000,

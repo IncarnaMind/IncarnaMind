@@ -145,7 +145,8 @@ export interface OwnFile {
  *   checked or an earlier version of it, whatever its format (#2216). Never
  *   evidence for that check.
  * - "shared-text": the User checked it too, and it holds at least a third of the text of the
- *   document being checked: an earlier draft, or a report on the same template. Counting it lets it count.
+ *   document being checked and is no more than four times as long: an earlier draft, or a report on
+ *   the same template. Counting it lets it count.
  */
 export const evidenceExclusions = [
   "own-file",
