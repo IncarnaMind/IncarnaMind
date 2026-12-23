@@ -5,6 +5,7 @@
  */
 import * as Y from "yjs";
 import { isLabelAlone } from "../../../shared/rowResults";
+import type { Verification } from "../../../shared/verification";
 import {
   formatWorkbookColumnHeading,
   isOnlyWorkedOutRow,
@@ -16,7 +17,7 @@ import {
 } from "../../../shared/workbookTable";
 import type { TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
-import { rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
+import { rowCellsOf, type SelectedSentence, wordsOf, workbookCellsOfCheck } from "./sentences";
 import { inTextBox } from "./textBox";
 import { firstCellText, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf } from "./workbookCellTree";
@@ -355,4 +356,15 @@ export function tableClaim(
   const frame = [caption, section].filter((each) => each).join("\n");
   const context = [cellRef, frame, fullRow].filter((each) => each).join("\n");
   return { claim, context: context || claim, frame, ...(cellRef && { cell: cellRef }) };
+}
+
+/** The claim of the table row a line stands for, checked whole with its result on one cell; null for any other line. */
+export function wholeRowOf(
+  sentence: TableSentence,
+  verification: Verification | null,
+  tableCache: TableCache,
+): string | null {
+  const workbook = verification?.workbook && workbookCellsOfCheck(verification.workbook);
+  const row = tableClaim(sentence, workbook, tableCache);
+  return row === null || row === "not-a-claim" ? null : row.claim;
 }

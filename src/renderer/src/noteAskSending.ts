@@ -27,7 +27,6 @@ export function sendingAsk(
     changed: 0,
     waiting: [],
     made: [],
-    fresh: false,
     quiet: false,
     documentsFound: 0,
     questions: [],

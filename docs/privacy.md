@@ -138,7 +138,9 @@ The Note's title and internal id go to the program, and it reads the Note's sent
 
 ### What each program keeps
 
-IncarnaMind keeps what you typed, the words you selected, the replies, the Notes a conversation touched, and what the program asked to do with your answers. It deletes them when you delete the conversation from History, delete its last Note for good, or disconnect the program. The program keeps its own copy on this computer:
+IncarnaMind keeps what you typed, the words you selected, the replies, the Notes a conversation touched, and what the program asked to do with your answers. It deletes them when you delete the conversation from History, delete its last Note for good, or disconnect the program. When the program no longer has a conversation, as after it cleared its own copy or on a new computer, your next request sends it the conversation's latest messages again, up to about 12,000 characters. They go only to the program the conversation is with, without a request you deleted.
+
+The program keeps its own copy on this computer:
 
 | Program | Started as | Its own copy of a conversation | Deleted with the conversation here |
 | --- | --- | --- | --- |

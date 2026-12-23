@@ -47,6 +47,6 @@ export function serializeProblemDetail(detail: StoredProblemDetail | null): stri
 
 export function serializeResultMeta(meta: StoredResultMeta | null): string | null {
   if (!meta) return null;
-  if (!meta.made?.length && !meta.waiting?.length && !meta.newest) return null;
+  if (!meta.made?.length && !meta.waiting?.length && !meta.newest && !meta.laterOnly) return null;
   return JSON.stringify(meta);
 }
