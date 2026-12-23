@@ -103,16 +103,32 @@ export function closeCellCard(check: SheetCheck | null): void {
   if (check) setOpenClaim(check.tab, null);
 }
 
+export interface CellIconPlace {
+  side: "left" | "right";
+  /** On the cell's top corner, over its neighbours' edges, where its text leaves no room in it. */
+  corner: boolean;
+}
+
 /**
- * How a marked cell is drawn: washed as a sentence is, its icon at the side its text leaves free,
- * and where that has no room, a line along its foot for a result with no wash of its own.
+ * How a marked cell is drawn: washed as a sentence is, its icon at the side its text leaves free.
+ * Where that has no room, a result that needs a look has its icon on the cell's corner (#5002), and
+ * one with no wash of its own a line along its foot. `under`: the side whose neighbour is drawn
+ * over the cell, as a row's number is over the first column, so no corner there shows whole.
  */
 export function cellCheckLook(
   mark: CellMark,
-  cell: { filled: boolean; textWidth: number; width: number; right: boolean },
-): { className: string; shadow: string | null; icon: "left" | "right" | null } {
+  cell: {
+    filled: boolean;
+    textWidth: number;
+    width: number;
+    right: boolean;
+    under: "left" | "right" | null;
+  },
+): { className: string; shadow: string | null; icon: CellIconPlace | null } {
   const room = cell.textWidth + 2 * ICON_ROOM <= cell.width || cell.textWidth === 0;
   const washed = mark.wash === "unsupported" || mark.wash === "contradicted";
+  const free = cell.right ? "left" : "right";
+  const shows = cell.under === "left" ? "right" : "left";
   return {
     className: `viewer-cell--check ${mark.wash ? `claim-wash claim-wash--${mark.wash}` : ""}`,
     shadow:
@@ -121,13 +137,22 @@ export function cellCheckLook(
         : washed || room
           ? null
           : "inset 0 -2px 0 var(--check-line)",
-    icon: room ? (cell.right ? "left" : "right") : null,
+    icon: room
+      ? { side: free, corner: false }
+      : washed
+        ? { side: free === cell.under ? shows : free, corner: true }
+        : null,
   };
 }
 
-export function CellCheckIcon({ mark, side }: { mark: CellMark; side: "left" | "right" }) {
+export function CellCheckIcon({ mark, at }: { mark: CellMark; at: CellIconPlace }) {
   return (
-    <span className="viewer-cell-check" data-side={side} aria-hidden="true">
+    <span
+      className="viewer-cell-check"
+      data-side={at.side}
+      data-corner={at.corner ? "" : undefined}
+      aria-hidden="true"
+    >
       <ClaimMarkIcon state={MARK_ICON[mark.state]} className="margin-check-icon" />
     </span>
   );

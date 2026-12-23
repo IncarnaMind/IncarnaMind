@@ -1262,6 +1262,7 @@ function Grid({
             textWidth: textWidthOf(layout),
             width,
             right: horizontal === "general" ? numeric : horizontal === "right",
+            under: column === 0 ? "left" : frozen || column < model.frozen.columns ? "right" : null,
           })
         : null;
       if (checkLook?.shadow) shadows.push(checkLook.shadow);
@@ -1362,7 +1363,7 @@ function Grid({
               />
             </div>
           )}
-          {checked && checkLook?.icon && <CellCheckIcon mark={checked} side={checkLook.icon} />}
+          {checked && checkLook?.icon && <CellCheckIcon mark={checked} at={checkLook.icon} />}
         </td>,
       );
       // The columns its text spilled over are drawn by it (a merge's are skipped above).

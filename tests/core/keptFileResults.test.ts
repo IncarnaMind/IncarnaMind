@@ -42,6 +42,8 @@ let targetId = "";
 let dataDir: string;
 /** What the User's AI says of a line, where it isn't what the survey says. */
 let verdictOf: (text: string) => "supported" | "contradicted" | undefined;
+/** What it says each row of words applies to. */
+let rowsSaid: Record<string, unknown> | undefined;
 
 const ownAi: OwnAiRunner = {
   installed: async () => true,
@@ -73,6 +75,7 @@ const ownAi: OwnAiRunner = {
         arguments: {
           mindId: targetId,
           task: given.task,
+          ...(rowsSaid && { rows: rowsSaid }),
           results: sentences.map(({ n, text }) => {
             const said = verdictOf(text);
             if (said === "supported") return { n, verdict: said, cites: [cite] };
@@ -190,6 +193,7 @@ describe("results a checked file keeps (#4972)", () => {
 
   beforeEach(async () => {
     verdictOf = () => undefined;
+    rowsSaid = undefined;
     ({ core, dataDir } = await startAgentsCore(
       checkingModel({}),
       { ownAi },
@@ -372,6 +376,62 @@ describe("results a checked file keeps (#4972)", () => {
     },
     60_000,
   );
+
+  const EAST = "Kestrel leaves from the east pier.";
+  const TWICE = "Heron is counted both ways.";
+  const ONCE = "Heron is counted one way.";
+  const noted = (east: string, heron: string, last?: string): Buffer =>
+    sections([
+      east,
+      ["Kestrel", 100],
+      heron,
+      ["Heron", 200],
+      ["Dunlin", 999],
+      ...(last ? [last] : []),
+    ]);
+
+  // protects=#5002: one sentence changed on a sheet asks again about the figures its check said it applies to, and no others, version after version; fails_when=the whole sheet is asked about again, or a figure keeps a result read by words that changed or that no answer was given for
+  test.each<{ what: string; said?: Record<string, unknown>; kept: string[]; asked: string[] }>([
+    {
+      what: "said to apply to one row",
+      said: { "Plan!2": ["Plan!3"], "Plan!4": ["Plan!5"] },
+      kept: ["100", "999"],
+      asked: ["Plan", ONCE, "200"],
+    },
+    {
+      what: "said to apply to its whole sheet",
+      said: { "Plan!2": ["Plan!3"], "Plan!4": "all" },
+      kept: [],
+      asked: ["Plan", EAST, "100", ONCE, "200", "999"],
+    },
+    {
+      what: "that no answer was given for",
+      said: { "Plan!2": ["Plan!3"] },
+      kept: [],
+      asked: ["Plan", EAST, "100", ONCE, "200", "999"],
+    },
+  ])(
+    "a workbook: a sentence changed, $what",
+    async ({ said, kept, asked }) => {
+      rowsSaid = said;
+      await begin("Plan.xlsx", noted(EAST, TWICE));
+      await save("Plan.xlsx", noted(EAST, ONCE));
+      expect(wordsOf(await resultsOf("Plan.xlsx"))).toEqual(kept);
+      expect(await check("Plan.xlsx")).toEqual(asked);
+    },
+    60_000,
+  );
+
+  // protects=#5002: a result kept by the rows it was read by still knows them in the version after; fails_when=the second edited sentence asks about the whole sheet, or a row of words put in is taken to say nothing of the figures
+  test("a workbook: a sentence changed in each of two versions, then one added", async () => {
+    rowsSaid = { "Plan!2": ["Plan!3"], "Plan!4": ["Plan!5"] };
+    await begin("Plan.xlsx", noted(EAST, TWICE));
+    await save("Plan.xlsx", noted(EAST, ONCE));
+    await save("Plan.xlsx", noted("Kestrel leaves from the west pier.", ONCE));
+    expect(wordsOf(await resultsOf("Plan.xlsx"))).toEqual(["999"]);
+    await save("Plan.xlsx", noted("Kestrel leaves from the west pier.", ONCE, "In thousands."));
+    expect(await resultsOf("Plan.xlsx")).toEqual([]);
+  }, 60_000);
 
   const trips: PlainSlide = {
     title: "Trips",

@@ -956,6 +956,18 @@
     &[data-side="right"] {
       right: 2px;
     }
+    &[data-corner] {
+      @apply -top-1.5 bottom-auto z-[1] my-0 size-3 rounded-full bg-sheet;
+      &[data-side="left"] {
+        left: -6px;
+      }
+      &[data-side="right"] {
+        right: -6px;
+      }
+      & > .margin-check-icon {
+        @apply size-2.5;
+      }
+    }
     [data-check="supported"] > & {
       color: var(--color-success);
     }
