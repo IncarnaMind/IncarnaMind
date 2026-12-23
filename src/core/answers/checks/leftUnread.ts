@@ -70,5 +70,8 @@ export async function leftUnreadOf(
 ): Promise<FileUnread> {
   if (slides) return unreadOfSlides(slides);
   if (word) return unreadOfWord(word.pictures);
-  return unreadOfPdf(units, await options.readDrawnPages(documentId));
+  const readFromPictures = units.flatMap(({ page, label, text }) =>
+    page !== null && label?.scan && !label.scan.unread && text.trim() !== "" ? [page] : [],
+  );
+  return unreadOfPdf(units, await options.readDrawnPages(documentId, new Set(readFromPictures)));
 }

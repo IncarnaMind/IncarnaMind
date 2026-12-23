@@ -24,6 +24,8 @@ import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   boxOf,
+  catchCopies,
+  copied,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -371,12 +373,9 @@ for (const [name, bytes] of [
         const asNote = language === "en" ? "Edit as a note" : "作为笔记编辑";
         await expect(buttons).toHaveText(name === "Quays.pdf" ? [copy, ask] : [ask, copy, asNote]);
         await screenshot(window, `${name.slice(6)}-${language}-check`);
+        await catchCopies(window);
         await pointAndClick(window, checkCard.getByTestId("file-check-copy-corrections"));
-        await expect
-          .poll(async () =>
-            (await app.evaluate(({ clipboard }) => clipboard.readText())).replaceAll("\r\n", "\n"),
-          )
-          .toContain(ASKS[language].entry);
+        await expect.poll(() => copied(window)).toContain(ASKS[language].entry);
         await pointAndClick(window, checkCard.getByTestId("file-health-look"));
         await expect(checkCard).toBeHidden();
         await expectCardAt(window, `mark.claim-wash:has-text("${FAR_APART[0]}")`);
