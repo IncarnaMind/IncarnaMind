@@ -83,6 +83,7 @@ import { sortedByDecision } from "./decisionSort";
 import { cellHeadings, inValueCell, type TableLayout } from "./figureOccurrences";
 import { type ClaimsFound, claimsAmong } from "./findClaims";
 import type { Searched } from "./judgedOutside";
+import { withoutMailThread } from "./mailThread";
 import { recordOpinions, type SortedSentence } from "./opinions";
 import { rowCoveredFor } from "./rowResults";
 import { checkRunOf } from "./runCheck";
@@ -599,7 +600,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const inWrite = blockIds === null ? null : new Set(blockIds);
       const sentences = inWrite
         ? every.filter((sentence) => inWrite.has(topLevelBlockId(sentence)))
-        : every;
+        : withoutMailThread(blocks, every);
       const opinions = blocks.doc ? resolveOpinions(every, readOpinionSentences(blocks.doc)) : [];
       // A run keeps what makes no claim by its words, which a value cell can share with another
       // sentence or hold from a run before #2447: its figure is checked all the same.

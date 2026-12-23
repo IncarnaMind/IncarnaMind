@@ -18,10 +18,17 @@ const IMAGE_NAME = /\.(png|jpe?g|heic|heif|webp|gif|bmp|avif)$/i;
 function holdsForeignPicture(html: string): boolean {
   if (html === "") return false;
   const document = new DOMParser().parseFromString(html, "text/html");
+  // A picture in a link that has words is the small mark beside a site's name.
   return [...document.querySelectorAll("img")].some(
-    (image) => !(image.getAttribute("src") ?? "").startsWith("data:image/"),
+    (image) =>
+      !(image.getAttribute("src") ?? "").startsWith("data:image/") &&
+      (image.closest("a")?.textContent ?? "").trim() === "",
   );
 }
+
+/** A sheet puts a picture of the copied cells beside them: nothing the cells don't hold. */
+const FROM_A_SHEET =
+  /urn:schemas-microsoft-com:office:(?:excel|spreadsheet)|<google-sheets-html-origin/i;
 
 /**
  * A picture the web engine can't read (a HEIC), as a PNG: this computer's own decoder,
@@ -216,11 +223,12 @@ export const Pictures = Extension.create({
             // Words copied with a picture that isn't the Note's own (a page's paragraph and its
             // chart, Word's text and a picture): the words paste as they are and the picture
             // isn't added, said once. Copied alone (Chrome's Copy image), a picture pastes.
-            if (words !== "" && (holdsForeignPicture(html) || pictureFilesOf(data).length > 0)) {
-              useNotices.getState().confirm("editor.picture.pastedAsText");
+            const files = pictureFilesOf(data);
+            if (words !== "" && (holdsForeignPicture(html) || files.length > 0)) {
+              if (holdsForeignPicture(html) || !FROM_A_SHEET.test(html))
+                useNotices.getState().confirm("editor.picture.pastedAsText");
               return false;
             }
-            const files = pictureFilesOf(data);
             if (files.length === 0) return false;
             event.preventDefault();
             void insertPictures(editor, files, { onProblem });

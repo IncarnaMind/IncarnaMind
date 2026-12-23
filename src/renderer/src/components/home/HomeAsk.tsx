@@ -294,6 +294,12 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
           <NewMenu place="home" />
         </span>
       </div>
+      {/* With an input here, what is pasted goes in it. */}
+      {agents !== null && !agent && (
+        <p data-testid="home-paste" className="text-small text-ink-meta">
+          {t("home.paste")}
+        </p>
+      )}
       {noAi && starting && <NoAiLine testId="home-ask" />}
     </section>
   );

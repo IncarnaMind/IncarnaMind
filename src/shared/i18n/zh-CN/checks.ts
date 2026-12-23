@@ -33,6 +33,8 @@ export const messages = {
   "checks.head.against": "对照“{scope}”（{count} 个文档）",
   "checks.head.against.all": "对照全部 {count} 个文档",
   "checks.head.against.all.none": "还没有可对照的文档",
+  "checks.mailThread": "没有核对下方的往来邮件",
+  "checks.mailThread.check": "一并核对",
   "checks.head.against.all.one": "对照你的 1 个文档",
   "checks.head.against.all.uncounted": "对照全部文档",
   "checks.head.against.none": "对照“{scope}”（没有文档）",

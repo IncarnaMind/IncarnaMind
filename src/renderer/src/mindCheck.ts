@@ -25,6 +25,7 @@ import type {
 } from "../../core/api";
 import { TranslatableError } from "../../core/errors";
 import { contradictionWatchOf } from "../../shared/contradictionWatch";
+import { mailThreadChecked } from "../../shared/mailThread";
 import { mindCheckOf, observeMindCheck } from "../../shared/mindCheck";
 import { isClaim } from "../../shared/sentences";
 import { forgetAsked } from "./askedAgent";
@@ -352,6 +353,7 @@ async function readSentencesToCheck(mindId: string): Promise<SentencesToCheck | 
     skipped,
     undefined,
     opinionSentenceRanges(editor.state.doc, doc),
+    mailThreadChecked(doc),
   );
   const cited = sentences.filter((place) => place.citations.length > 0 && isClaim(place.text));
   return {

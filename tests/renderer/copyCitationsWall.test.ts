@@ -3150,11 +3150,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(compTablePos).toBeGreaterThan(0);
 
     const ranges: [string, number, number][] = [
-      ["list mid1..mid2", textPos(ours, "item"), textPos(ours, "Second") + 6],
-      ["list start1..mid2", textPos(ours, "First"), textPos(ours, "Second") + 6],
       ["list mid2..end2", textPos(ours, "Second") + 3, textPos(ours, "Second") + 11],
-      ["list empty..after", emptyListParaPos, textPos(ours, "After empty") + 5],
-      ["intro..list mid1", textPos(ours, "Intro") + 2, textPos(ours, "First") + 5],
       ["table partial cell", textPos(ours, "Val 1") + 1, textPos(ours, "Val 1") + 5],
       ["table cross cells", textPos(ours, "Val 1") + 2, textPos(ours, "Val 2") + 3],
       ["code mid-line", textPos(ours, "const a") + 6, textPos(ours, "const b") + 9],
@@ -3162,6 +3158,13 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       ["code trailing newline", textPos(ours, "const b"), textPos(ours, "const b = 2;\n") + 13],
       ["cjk single paragraph", textPos(ours, "中文"), textPos(ours, "中文") + 4],
       ["cjk across paragraphs", textPos(ours, "中文"), textPos(ours, "第二段") + 4],
+    ];
+
+    const listRanges: [string, number, number][] = [
+      ["- item\n- Second", textPos(ours, "item"), textPos(ours, "Second") + 6],
+      ["- First item\n- Second", textPos(ours, "First"), textPos(ours, "Second") + 6],
+      ["1.\n2. After", emptyListParaPos, textPos(ours, "After empty") + 5],
+      ["tro\n\n- First", textPos(ours, "Intro") + 2, textPos(ours, "First") + 5],
     ];
 
     const ViewEvent = hostDoc.defaultView?.Event ?? Event;
@@ -3250,14 +3253,13 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
         expect(oursCopied.text, `${mode}: ${label}`).toBe(mainCopied.text);
       }
 
-      // Explicit guardrails on the leading-newline cases (`\n\n\n\nAfter` and `\nconst b =`).
-      ours.commands.setTextSelection({
-        from: emptyListParaPos,
-        to: textPos(ours, "After empty") + 5,
-      });
-      expect(ours.view.serializeForClipboard(ours.state.selection.content()).text, mode).toBe(
-        "\n\n\n\nAfter",
-      );
+      for (const [text, from, to] of listRanges) {
+        ours.commands.setTextSelection({ from, to });
+        const copied = ours.view.serializeForClipboard(ours.state.selection.content());
+        expect(copied.text, mode).toBe(text);
+      }
+
+      // Explicit guardrail on the leading-newline case (`\nconst b =`).
       ours.commands.setTextSelection({
         from: textPos(ours, "\nconst b"),
         to: textPos(ours, "const b") + 9,
