@@ -149,6 +149,8 @@ export type ExportResult = { tableId?: string } & (
       myCommentsShown: boolean;
       /** Comments and replies already in the original Word file, which Word exports keep (#3821). */
       fileComments: number;
+      /** Comments from an earlier check the Word file was written without. */
+      earlierComments?: number;
       /** Open: the choices that made this file, to change and export again (#1945). */
       changing?: ExportChanging;
     }
@@ -478,6 +480,7 @@ function savedResult(
       myComments: "myComments" in saved ? saved.myComments : 0,
       myCommentsShown: !("myCommentsShown" in saved) || saved.myCommentsShown,
       fileComments: "fileComments" in saved ? saved.fileComments : 0,
+      ...("earlierCheckComments" in saved && { earlierComments: saved.earlierCheckComments }),
     };
   }
   if (saved.status === "not-allowed") {

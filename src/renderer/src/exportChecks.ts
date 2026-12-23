@@ -127,6 +127,12 @@ export function fileCommentsPart(count: number, t: Translate): string | null {
   return count === 1 ? t("export.fileComments.one") : t("export.fileComments.other", { count });
 }
 
+/** The Saved line's part on the comments from an earlier check a Word file was written without. */
+export function earlierCommentsPart(count: number | undefined, t: Translate): string | null {
+  if (!count) return null;
+  return count === 1 ? t("export.earlierComments.one") : t("export.earlierComments", { count });
+}
+
 /**
  * The Export dialog's Word-options disclosure for comments already in the original Word file
  * (#3821); null when there are none.
