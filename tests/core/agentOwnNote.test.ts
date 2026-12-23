@@ -167,9 +167,9 @@ describe("an agent's changes to a Note it wrote (#3371)", () => {
       RANGE,
       "Neap tides come at the quarter moons.",
     ]);
-    // A Checkpoint of the Note as it was before each.
+    // A Checkpoint of the Note as it was before the first, and as each left it.
     const { checkpoints } = await core.listCheckpoints(mindId);
-    expect(checkpoints.filter((each) => each.reason === "accept")).toHaveLength(3);
+    expect(checkpoints.filter((each) => each.reason === "accept")).toHaveLength(4);
 
     const steps = told.flatMap((each) => (each.kind === "changed" && each.step ? [each.step] : []));
     expect(told.map((each) => [each.kind, each.agent, each.changed, each.added])).toEqual([
@@ -218,7 +218,7 @@ describe("an agent's changes to a Note it wrote (#3371)", () => {
     }
     expect(pendingProposals(client.blocks)).toEqual([]);
     const { checkpoints } = await core.listCheckpoints(mind.id);
-    expect(checkpoints.filter((each) => each.reason === "accept")).toHaveLength(3);
+    expect(checkpoints.filter((each) => each.reason === "accept")).toHaveLength(4);
     const steps = told.flatMap((each) => (each.kind === "changed" && each.step ? [each.step] : []));
     expect(steps).toHaveLength(3);
     for (const [index, step] of [...steps.entries()].reverse()) {

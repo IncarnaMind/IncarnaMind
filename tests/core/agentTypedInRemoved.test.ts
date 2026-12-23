@@ -177,7 +177,7 @@ describe("a paragraph a program's write removed while the User was typing in it 
     expect(linesOf(user)).toEqual(["Tides turn twice daily.", ...WITH_TYPED.slice(1)]);
 
     const { checkpoints } = await core.listCheckpoints(mind.id);
-    const before = checkpoints.find((each) => each.reason === "accept");
+    const before = checkpoints.findLast((each) => each.reason === "accept");
     if (!before) throw new Error("no Checkpoint before the write");
     await core.restoreCheckpoint(mind.id, before.id);
     await window.take();

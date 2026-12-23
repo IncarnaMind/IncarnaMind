@@ -39,6 +39,31 @@ export function LinkedFolderNoAccess({ linked, name }: { linked: LinkedFolder; n
   );
 }
 
+/** A Linked folder whose files all went at once: its drive may not be connected, and only the User knows. */
+export function LinkedFolderEmptied({ linked, name }: { linked: LinkedFolder; name: string }) {
+  const t = useT();
+  const store = useAppStore.getState;
+  return (
+    <ProblemLine
+      role="status"
+      testId="linked-folder-emptied"
+      className="mb-3"
+      action={{
+        label: t("linkedFolders.emptied.confirm"),
+        testId: "linked-folder-emptied-confirm",
+        onClick: () => void store().confirmLinkedFolderEmpty(linked.id),
+      }}
+      also={{
+        label: t("linkedFolders.locateAction"),
+        testId: "linked-folder-emptied-locate",
+        onClick: () => void store().locateLinkedFolder(linked.id),
+      }}
+    >
+      {t("linkedFolders.emptied.notice", { folder: name })}
+    </ProblemLine>
+  );
+}
+
 /** Folders inside a Linked folder that couldn't be read: one quiet line, the first named. */
 export function UnreadableFoldersLine({ linked }: { linked: LinkedFolder }) {
   const t = useT();

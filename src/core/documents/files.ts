@@ -221,8 +221,21 @@ export interface FoundFile {
   vaultRoot?: string | null;
 }
 
+/**
+ * Whether a stored path is one of this system's. A data folder brought from another computer can
+ * hold a Mac's on Windows, or the reverse: Node reads the first from the root of the drive, and the
+ * second as relative to where the app runs.
+ */
+export const isPathHere = (path: string): boolean =>
+  sep === "\\" ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(path) : path.startsWith("/");
+
+/** The name of the file or folder at a stored path, also one of another system's. */
+export const nameAt = (path: string): string =>
+  (isPathHere(path) ? basename(path) : path.split(/[\\/]/).findLast((part) => part !== "")) || path;
+
 /** A file's size and modified time, or undefined if there is no file at the path. */
 export async function statFile(path: string): Promise<Stats | undefined> {
+  if (!isPathHere(path)) return undefined;
   try {
     const info = await stat(path);
     return info.isFile() ? info : undefined;
@@ -263,6 +276,7 @@ export const fileIdentity = (
 
 /** Whether there is a folder at the path. Any failure counts as no. */
 export async function isFolder(path: string): Promise<boolean> {
+  if (!isPathHere(path)) return false;
   try {
     return (await stat(path)).isDirectory();
   } catch {
@@ -272,6 +286,7 @@ export async function isFolder(path: string): Promise<boolean> {
 
 /** Checks whether `path` is a reachable directory, absent (`gone`), or refused (`unreadable`). */
 export async function probeFolder(path: string): Promise<"ok" | "gone" | { unreadable: string }> {
+  if (!isPathHere(path)) return "gone";
   try {
     if (!(await stat(path)).isDirectory()) return "gone";
     // A folder there that it may not list is refused here, not found so by the walk after.

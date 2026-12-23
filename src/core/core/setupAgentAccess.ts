@@ -17,6 +17,7 @@ import { noteTranscripts } from "../meetings/oneItem";
 import { isKnownKind } from "../mindAccess";
 import { parseCreateMindInput } from "../minds";
 import { inFlow } from "../timing/flows";
+import { withAgentVersion } from "../versions/wire";
 import type { Stage30 } from "./setupAgentPrep";
 
 export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[0]["access"] {
@@ -60,6 +61,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     settings,
     transcripts,
     userLibraryVersion,
+    versions,
     wall,
     walledDocuments,
     walledFolderId,
@@ -213,7 +215,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
       checkpoints.save(mindId, "accept");
     },
     recordAiUse: (inputs) => recordAllAiUse(inputs),
-    noteChanged: (change) => events.emit("agents.noteChanged", change),
+    noteChanged: withAgentVersion(events.emit, versions.saveAiCheckpoint),
     ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
     ...(adapters.agents?.beforeCall && { beforeCall: adapters.agents.beforeCall }),
     mindMarkdown: agentMarkdown,

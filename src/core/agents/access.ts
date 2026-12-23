@@ -5769,6 +5769,7 @@ export function createAgentAccess(
                 appliedInEditor,
                 step,
               ),
+              hears ? undefined : { pairingId: pairing.id, request },
             );
           } catch (error) {
             reportHookError("noteChanged", mind.id, pairing, error);

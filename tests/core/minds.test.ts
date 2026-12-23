@@ -342,6 +342,30 @@ describe("Ordering Minds by last edited", () => {
     expect(titles(await startCore(dataDir).listMinds())).toEqual(["Middle", "Oldest", "Newest"]);
   });
 
+  // protects=tidying up never changes the date a Note goes by, so what was written last stays on top (#5078); fails_when=filing, deleting, restoring or deleting its Folder makes it "just now".
+  test("filing a Mind, deleting and restoring it, or its Folder, leave its date; renaming moves it", async () => {
+    const clock = manualClock();
+    const core = startCore(await createTempDataFolder(), { now: clock.now });
+    const old = await core.createMind({ title: "Old" });
+    clock.advance(60_000);
+    const recent = await core.createMind({ title: "Recent" });
+    const order = async () => (await core.listMinds()).map((each) => [each.id, each.updatedAt]);
+    const before = await order();
+    expect(before.map(([id]) => id)).toEqual([recent.id, old.id]);
+    clock.advance(60_000);
+    const folder = await core.createLibraryGroup({ name: "Finance", description: "" });
+    await core.moveToFolder({ mindIds: [old.id], folderId: folder.id });
+    expect(await order()).toEqual(before);
+    await core.deleteLibraryGroup(folder.id);
+    expect(await order()).toEqual(before);
+    await core.restore([{ kind: "folder", id: folder.id }]);
+    await core.deleteMind(old.id);
+    await core.restore([{ kind: "mind", id: old.id }]);
+    expect(await order()).toEqual(before);
+    await core.renameMind(old.id, "Old, renamed");
+    expect((await order())[0]).toEqual([old.id, clock.now().toISOString()]);
+  });
+
   test("typing moves a Mind's updatedAt at most once per interval, unless another Mind was edited in between", async () => {
     const clock = manualClock("2026-10-06T09:00:00.000Z");
     const core = startCore(await createTempDataFolder(), { now: clock.now });

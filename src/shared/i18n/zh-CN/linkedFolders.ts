@@ -3,9 +3,12 @@ import type { messages as english } from "../en/linkedFolders";
 export const messages = {
   "linkedFolders.downloadOnlineOnly.one": "下载并读取 1 个仅在云端的文件",
   "linkedFolders.downloadOnlineOnly.other": "下载并读取 {count} 个仅在云端的文件",
+  "linkedFolders.emptied.confirm": "确实是空的",
+  "linkedFolders.emptied.notice": "“{folder}”现在是空的。它所在的磁盘连接了吗？",
   "linkedFolders.locate.pickButton": "选择",
   "linkedFolders.locate.pickTitle": "定位“{name}”",
   "linkedFolders.locateAction": "定位文件夹…",
+  "linkedFolders.locateAction.confirm": "定位文件夹",
   "linkedFolders.more": "{name} 的更多操作",
   "linkedFolders.noAccess.notice": "IncarnaMind 无权读取“{folder}”。",
   "linkedFolders.nothingToRead.notice":
@@ -29,6 +32,8 @@ export const messages = {
     "已添加的关联文件夹“{names}”位于其中，将并入这里，保留标签和引用。",
   "linkedFolders.preview.merge.other":
     "已添加的关联文件夹{names}位于其中，将并入这里，保留标签和引用。",
+  "linkedFolders.preview.moved": "文件的引用、高亮和笔记都会保留。",
+  "linkedFolders.preview.moved.title": "这是你的关联文件夹“{name}”",
   "linkedFolders.preview.noFiles": "还没有支持的文件。之后放进去的文件会自动读取。",
   "linkedFolders.preview.onlineOnly.one": "1 个仅在云端的文件暂时跳过。",
   "linkedFolders.preview.onlineOnly.other": "{count} 个仅在云端的文件暂时跳过。",

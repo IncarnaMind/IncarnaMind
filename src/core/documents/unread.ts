@@ -1,4 +1,3 @@
-import { basename } from "node:path";
 import {
   failureExtension,
   isOlderOffice,
@@ -8,6 +7,7 @@ import {
 } from "../../shared/unreadFiles";
 import type { Document, UnreadFile, UnreadReason } from "../api";
 import type { BlockedWhy } from "./blockedFiles";
+import { nameAt } from "./files";
 
 /** Why a Document that failed couldn't be read (#740): "damaged" for a broken file or anything else. */
 const FAILED: Record<string, UnreadReason> = {
@@ -49,7 +49,7 @@ export function withChangedUnread(
     return [
       {
         id,
-        name: basename(row.path) || row.name,
+        name: nameAt(row.path) || row.name,
         reason: CHANGED[why],
         extension: null,
         documentId: id,
@@ -93,7 +93,7 @@ export function findUnreadDocuments(
     const partial = reason === "pages" && (withPassages?.has(document.id) ?? false);
     found.push({
       id: document.id,
-      name: basename(document.path) || document.name,
+      name: nameAt(document.path) || document.name,
       reason,
       extension: document.failure ? failureExtension(document.failure) : null,
       documentId: document.id,
