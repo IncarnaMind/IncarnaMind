@@ -337,6 +337,7 @@ describe("a file's Check where only a conversation checks (#4343)", () => {
     for (const { request } of [one, both]) {
       expect(request).toMatch(/^In IncarnaMind, the check of the file “/);
       expect(request).toContain("Don’t change the file");
+      expect(request).toContain("The file itself is no source");
       expect(request).not.toMatch(/\bnote\b/);
     }
   }, 90_000);
