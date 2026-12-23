@@ -4,7 +4,6 @@
  * Carrying a result to a file's next version, the counts an outside agent is told, a record of the
  * Note's checks and Check this Note's choice of what to check again all read results through it.
  */
-import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import {
   type ClaimCheckShown,
@@ -66,6 +65,8 @@ import {
   cachedPerVerification,
   createWorkbookBasisCache,
 } from "./standingCache";
+import { fingerprintOf } from "./standingDigest";
+import { sumNowReader } from "./tableTotals";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
 import { cellBlockIdOf, cellTree } from "./workbookCellTree";
 
@@ -401,10 +402,6 @@ export function standsOn(
   };
 }
 
-/** The fingerprint of what a result stands on (`standsOn`, `ClaimCheckBasis.judgedWith`). */
-export const fingerprintOf = ({ claim, context }: { claim: string; context: string }): string =>
-  createHash("sha256").update(`${claim}\n\n${context}`).digest("base64url").slice(0, 22);
-
 /**
  * Whether the Note's title, as the sidebar and its tab name it, frames its sentences (#3986). Not
  * yet: renaming a Note asks for no new check of them, while a "# Title" heading in its text frames
@@ -416,17 +413,11 @@ export const TITLE_FRAMES = false;
 /** What of a Note's title frames its sentences: the whole of it once `TITLE_FRAMES` says so. */
 export const framingTitle = (title: string) => (TITLE_FRAMES ? title.trim() : "");
 
-export type { SentenceFramingParts };
-
 /** Two-part framing reader for one Note as it is now (#4873). */
 export const framingPartsReader = (
   title: string,
 ): ((element: Y.XmlElement) => SentenceFramingParts) =>
   createFramingPartsReader("", framingTitle(title), fingerprintOf);
-
-/** Digest of an opening-lines string matching `SentenceFramingParts.opening` (#4873). */
-export const openingDigest = (opening: string): string =>
-  fingerprintOf({ claim: "opening:v1", context: opening.normalize("NFC") });
 
 /** Legacy combined framing reader (`framing:v1`), kept for frozen in-app checks (#3986, #4873). */
 export function framingReader(title: string): (element: Y.XmlElement) => string {
@@ -561,6 +552,7 @@ function* judgedEach(
   if (marks.length === 0) return;
   const framing = framingPartsReader(title);
   let fileOf: ((mark: (typeof marks)[number], recorded: JudgedWith) => JudgedWith) | undefined;
+  const sumNowFor = sumNowReader(verificationIn(blocks));
   const fileReader = () => {
     const verification = verificationIn(blocks);
     const skipped = skippedOverride ?? skippedIn(blocks);
@@ -594,6 +586,7 @@ function* judgedEach(
       Object.assign(now, fileOf(mark, check.judgedWith));
     }
     Object.assign(now, framingNowFor(check.judgedWith, mark.element, framing));
+    Object.assign(now, sumNowFor(check.judgedWith, mark.element));
     if (Object.keys(now).length > 0) {
       seen.add(check.id);
       yield { id: check.id, recorded: check.judgedWith, now };
@@ -658,6 +651,7 @@ export function readingOf(
   };
   let judged: Map<string, JudgedWith> | undefined;
   const framing = framingPartsReader(reader.title);
+  const sumNowFor = sumNowReader(verification);
   const now = {
     footing: reader.footing ?? NO_FOOTING,
     versions: reader.versions,
@@ -679,6 +673,7 @@ export function readingOf(
           ...(check.judgedWith &&
             fileNow(sentence, check.judgedWith, verification, skipped, basis(), tableCache)),
           ...framingNowFor(check.judgedWith, sentence.element, framing),
+          ...sumNowFor(check.judgedWith, sentence.element),
         }),
       }),
     /** A result at its mark, read with the sentences its mark is in. */

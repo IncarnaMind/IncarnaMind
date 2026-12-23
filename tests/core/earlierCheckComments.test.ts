@@ -70,6 +70,15 @@ const SENTENCES: readonly FailedSentence[] = [
     },
     quoted: PASSAGE,
   },
+  { id: "s", check: "sums", sums: [{ column: "", says: "118", adds: "120", differs: true }] },
+  {
+    ...UNSUPPORTED,
+    named: { word: "doesnt-add-up", why: null },
+    sums: [
+      { column: "2025", says: "118", adds: "120", differs: true },
+      { column: "2026", says: "140", adds: "140" },
+    ],
+  },
   { id: "s", check: "own-workings" },
   { id: "s", check: "needs-recheck", why: "edited" },
   { id: "s", check: "needs-recheck", why: "library" },

@@ -1,7 +1,7 @@
 // Sealed Check handler (--restricted) for e2e/stress/noteOwnAiDriver.mjs (#4256).
 // Drives IncarnaMind's real MCP server (check_mind_yourself, search, report_check) with
 // deterministic judgment matching the repo's scripted check rules, plus optional scenario
-// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth).
+// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth, wrongTotals).
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -618,7 +618,11 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         await callTool("search", { query, cited: true });
       }
       const { missingQuery: _missingQuery, ...reportResult } = result;
-      results.push(reportResult);
+      const gaps = (sentence.sums ?? []).filter((gap) => cfg.wrongTotals?.includes(gap.total));
+      results.push({
+        ...reportResult,
+        ...(gaps.length > 0 && { doesntAddUp: gaps.map((gap) => gap.id) }),
+      });
     }
 
     // "all" names every Block it is asked about; "entries" only those that read as a cited work,

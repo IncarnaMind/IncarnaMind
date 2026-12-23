@@ -11,6 +11,7 @@ import {
 import { type Figure, readFigures } from "../shared/figures";
 import type { FigureOccurrence } from "./answers/checks/figureOccurrences";
 import { figuresAt } from "./figureScheduleLookups";
+import { settledByTotals } from "./figureScheduleTotals";
 
 export interface HorizontalSpan {
   start: number;
@@ -123,7 +124,7 @@ function mergedTotalSlot(
   return { targetColumn: figureCols[0], occurrence, role: resolvedRole };
 }
 
-interface AxisInput {
+export interface AxisInput {
   tableId: string;
   grid: SourceGrid;
   spans: readonly (readonly (HorizontalSpan | undefined)[])[];
@@ -299,5 +300,5 @@ export function footTableAxis(input: AxisInput): FigureFooting[] {
       results.set(fact.id, fact);
     }
   }
-  return [...results.values()];
+  return input.axis === "row" ? settledByTotals(input, results) : [...results.values()];
 }

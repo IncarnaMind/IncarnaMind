@@ -1,6 +1,7 @@
 import type { PartVerdictWord } from "../../../shared/claimReason";
 import type { OutsideCheck } from "../../answers/checks/mindCheck";
 import type { ReferenceAsked, ReferenceQuestions } from "../../answers/checks/referenceEntries";
+import type { SumGap } from "../../answers/checks/tableTotals";
 import type { ClaimChange } from "../../api";
 import type { CheckRecord } from "../../checkRecord";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
@@ -50,6 +51,7 @@ export interface AgentCheckedClaim {
     | "overstated"
     | "partly-supported"
     | "units-may-differ"
+    | "doesnt-add-up"
     | "contradicted"
     | "not-found"
     | "not-checked"
@@ -129,6 +131,7 @@ export interface AgentCheckSentence {
   row?: string;
   column?: string;
   rowText?: string;
+  sums?: SumGap[];
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
   passages?: string[];
   /** The [cite:…] of each quote it cites, as `report_check` takes it. */
@@ -195,6 +198,8 @@ export interface AgentReportInput {
     change?: ClaimChange;
     /** True when the sentence cannot be read without its frame's `opening` lines (#4873). */
     opening?: boolean;
+    /** Of its `sums`, the ones whose total should be the plain sum of their rows (#2994). */
+    doesntAddUp?: number[];
   }[];
   /**
    * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on

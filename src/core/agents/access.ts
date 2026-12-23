@@ -233,13 +233,7 @@ import {
 } from "./askedChecks";
 import { canvasReached } from "./canvases";
 import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
-import {
-  type CheckHolds,
-  checkRulesCallbacks,
-  createCheckRulesTracker,
-  frameHolds,
-  type RulesWay,
-} from "./checkRulesPaging";
+import { checkRulesCallbacks, createCheckRulesTracker, type RulesWay } from "./checkRulesPaging";
 import { matchCitationParagraphs } from "./citationAdvice";
 import { citationOf } from "./citationAttributes";
 import { CITATION_TOKEN, citeTag, randomCiteCode } from "./citations";
@@ -273,6 +267,8 @@ import {
 } from "./noteWriteRefusal";
 import { resolveBuiltOnTold } from "./noteWriteVersion";
 import {
+  type CheckHolds,
+  frameHolds,
   type JudgingRules,
   OWN_VERDICTS,
   type OwnVerdict,
@@ -332,6 +328,7 @@ import { AgentRefusedError, NotReachedError, StoppedCall, text, whole } from "./
 import { NEWER_VERSION_WRITE_TOOLS, type ReplyWritingLandControl } from "./replyWritingTypes";
 import {
   parseOpeningFlag,
+  parseSumIds,
   parseWorkedCiteInput,
   type ReportCiteInput,
   resolveReportResultCites,
@@ -6553,6 +6550,7 @@ export function createAgentAccess(
           const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
+            const doesntAddUp = parseSumIds(each.doesntAddUp);
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             if (verdict === undefined) return [];
             const resolvedCites = resolveReportResultCites(each, resolveReportCite);
@@ -6620,6 +6618,7 @@ export function createAgentAccess(
                 ...(classified.replacedUnconfirmed && { replacedUnconfirmed: true }),
                 change,
                 ...(parseOpeningFlag(each.opening) === true && { opening: true }),
+                ...(doesntAddUp.length > 0 && { doesntAddUp }),
                 ...(rowsApply && { rowsApply }),
               },
             ];
@@ -6857,7 +6856,8 @@ export function createAgentAccess(
               seen.add(each.n);
               const id = byNumber.get(each.n);
               if (id === undefined || notStanding.has(each.n)) continue;
-              const result = each.verdict === "nothing-to-check" ? null : results.get(id);
+              const nothing = each.verdict === "nothing-to-check" ? null : undefined;
+              const result = results.get(id) ?? nothing;
               if (result !== undefined) holder.landed.set(id, result);
             }
           }

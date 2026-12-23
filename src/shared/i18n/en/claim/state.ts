@@ -1,6 +1,7 @@
 export const messages = {
   "claim.state.checking": "Checking…",
   "claim.state.contradicted": "Needs a look · Contradicted",
+  "claim.state.doesntAddUp": "Needs a look · Doesn’t add up",
   "claim.state.likely.contradicted": "Likely contradicted",
   "claim.state.likely.supported": "Likely supported",
   "claim.state.needs-recheck": "Needs a look · Needs re-check",
