@@ -3,7 +3,7 @@ export const messages = {
   "error.export.choice": "{name} must be true or false.",
   "error.export.citationPlace": "citationPlace must be “footnotes” or “list”.",
   "error.export.cleanCopy.someoneElses":
-    "This note came from someone else’s Word file, so its copy has to show your changes. Export as Word instead.",
+    "This note came from someone else’s Word file. Export as Word, which shows your changes.",
   "error.export.restore.changed":
     "“{name}” was changed after it was written, so it wasn’t put back.",
   "error.export.restore.copyGone": "The copy was deleted, so there’s nothing to put back.",

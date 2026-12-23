@@ -986,7 +986,7 @@ describe("sentences whose check isn't good, in an imported file (#900)", () => {
       language: "en" as const,
       covered: "home working two days a week",
       uncovered: "staff in general",
-      covers: `Unsupported: the Documents checked support home working two days a week, not the parts about staff in general (“${CLAUSE}”, Employment Agreement, p. 1)`,
+      covers: `Unsupported: the Documents support home working two days a week, not the parts about staff in general (“${CLAUSE}”, Employment Agreement, p. 1)`,
       nothing: "Not found in “All Documents”.",
     },
     {

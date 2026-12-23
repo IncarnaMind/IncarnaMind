@@ -49,7 +49,7 @@ export const messages = {
   "export.comment.sentence.unsupported.citations":
     "Unsupported: the Citations support {covered}, not the parts about {uncovered}.",
   "export.comment.sentence.unsupported.covers":
-    "Unsupported: the Documents checked support {covered}, not the parts about {uncovered} (“{quote}”, {source})",
+    "Unsupported: the Documents support {covered}, not the parts about {uncovered} (“{quote}”, {source})",
   "export.comment.sentence.unsupported.differs":
     "Unsupported: the Documents checked say something different (“{quote}”, {source})",
   "export.comment.sentence.unsupported.notConfirmed":
