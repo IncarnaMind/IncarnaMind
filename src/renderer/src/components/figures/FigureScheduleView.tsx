@@ -38,7 +38,9 @@ export interface FigureScheduleViewProps {
   onShowFigure(row: FigureScheduleRow): void;
   onOpenSource(citation: Citation): void;
   onExport(): void;
-  onStop?(): void;
+  /** What a running check of the note says, since the User's own AI marks nothing until its results land. */
+  checking: string | null;
+  onStop(): void;
   onKeep(ids: string[]): void;
   onCheckAgain(ids: string[]): void;
   /** "Checked by me" (#1933): marks the figures, or, `off`, takes the User's marks off. */
@@ -319,18 +321,15 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
   const toCheck = schedule.rows
     .filter((row) => row.shown.state === "not-checked" || row.shown.state === "needs-recheck")
     .map((row) => row.id);
-  const when = schedule.progress ? (
+  const progress = schedule.progress ? t("figures.progress", schedule.progress) : props.checking;
+  const when = progress ? (
     <>
       <span className="figure-live" aria-hidden="true" />
-      <span>{t("figures.progress", schedule.progress)}</span>
-      {props.onStop && (
-        <>
-          <span className="figure-sep">·</span>
-          <button type="button" className="figure-text-button" onClick={() => props.onStop?.()}>
-            {t("figures.stop")}
-          </button>
-        </>
-      )}
+      <span>{progress}</span>
+      <span className="figure-sep">·</span>
+      <button type="button" className="figure-text-button" onClick={() => props.onStop()}>
+        {t("figures.stop")}
+      </button>
     </>
   ) : toCheck.length > 0 ? (
     <>
@@ -385,7 +384,7 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
           <button
             type="button"
             className={`${buttonStyle("secondary", "sm")} figure-export`}
-            disabled={schedule.progress !== null}
+            disabled={Boolean(progress)}
             data-testid="figure-export"
             onClick={() => props.onExport()}
           >

@@ -978,6 +978,7 @@ describe("Support tiers (ADR-0019)", () => {
       expect(each.keyLine?.url, each.id).toMatch(/^https:\/\//);
     }
     expect(catalogProvider("google")?.keyLine?.link).toBe("pricing");
+    expect(catalogProvider("openai")?.keyLine?.link).toBe("pricing");
     expect(catalogProvider("openrouter")?.keyLine?.link).toBe("pricing");
   });
 

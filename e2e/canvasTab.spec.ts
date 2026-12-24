@@ -173,10 +173,45 @@ test("a Canvas says it is not checked against the User's files, follows the wind
     });
 
     await openFromAllByKey(window, `canvas:${canvasId}`);
+    const second = await showCanvasTab(window, canvasId);
+    await expect
+      .poll(() => inCanvas(app, second, "document.getElementById('summary')?.textContent ?? null"))
+      .toContain("Shorter.");
+
+    // Its first version, read in its own tab, beside what is there now, then put back.
+    const earlier = window.getByTestId("version-readonly-view");
+    const openFirstVersion = async () => {
+      await pointAndClick(window, window.getByTestId("version-chip").first());
+      const list = window.getByTestId("version-list-popover");
+      await pointAndClick(
+        window,
+        list.getByTestId("version-row").nth(1).getByRole("button").first(),
+      );
+      await expect(earlier.getByTestId("version-canvas-readonly")).toHaveAttribute(
+        "data-canvas-version",
+        "1",
+      );
+      const old = await earlier.getByTestId("canvas-frame").getAttribute("src");
+      await expect
+        .poll(() =>
+          inCanvas(app, old ?? "", "document.getElementById('summary')?.textContent ?? null"),
+        )
+        .toContain("The first draft.");
+    };
+    await openFirstVersion();
+    await shot(window, "canvas-earlier-version-en");
+    await pointAndClick(window, earlier.getByTestId("version-bar-back"));
+    await expect(earlier).toHaveCount(0);
+    await expect(window.getByTestId("canvas-view")).toHaveAttribute("data-canvas-version", "2");
+    await openFirstVersion();
+    await pointAndClick(window, earlier.getByTestId("version-bar-put-back"));
+    await expect(earlier).toHaveCount(0);
+    await expect(window.getByTestId("canvas-view")).toHaveAttribute("data-canvas-version", "3");
     const url = await showCanvasTab(window, canvasId);
     await expect
       .poll(() => inCanvas(app, url, "document.getElementById('summary')?.textContent ?? null"))
-      .toContain("Shorter.");
+      .toContain("The first draft.");
+
     const unchecked = window.getByTestId("canvas-unchecked");
     await expect(unchecked).toHaveText(/Not checked against your files/);
     await expect(unchecked).toContainText("Claude Code");
