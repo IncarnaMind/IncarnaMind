@@ -225,6 +225,7 @@ export function createCheckRulesTracker(deps: {
               ...((need.sums || last.sums) && { sums: true }),
               ...((need.clauses || last.clauses) && { clauses: true }),
               ...((need.firstRow || last.firstRow) && { firstRow: true }),
+              ...((need.lists || last.lists) && { lists: true }),
               sheets: need.sheets || last.sheets,
               notRead: need.notRead || last.notRead,
               rows: need.rows || last.rows,

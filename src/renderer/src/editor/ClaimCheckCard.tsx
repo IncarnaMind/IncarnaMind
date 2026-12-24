@@ -1863,7 +1863,13 @@ export function ClaimCard({
   const given = change ?? fileChange;
   const changeShown = given && !checking ? changeOnCard(editor.state.doc, claim, given) : null;
   const accept = placed?.ok && changeShown ? onAccept : null;
-  const chosenInWord = placed?.ok === false && placed.why === "choice" && changeShown !== null;
+  const chosenFrom: MessageKey | null = !changeShown
+    ? null
+    : placed?.ok === false && placed.why === "choice"
+      ? "claim.change.dropDown"
+      : fileChange && fileCard?.isOffList(check.id, saidOf(claim), fileChange)
+        ? "claim.change.offList"
+        : null;
 
   // One "Checked by me" for every Citation of the sentence the card shows (#2869).
   const signable = [
@@ -2887,9 +2893,9 @@ export function ClaimCard({
       </div>
       <div className="claim-card-end">
         {changeShown && <CheckChangeView view={changeShown} titled={!foldedLine} />}
-        {chosenInWord && (
+        {chosenFrom && (
           <p className="citation-card-note" data-testid="claim-change-choice">
-            {t("claim.change.dropDown")}
+            {t(chosenFrom)}
           </p>
         )}
         {added > 0 && (
