@@ -15,10 +15,9 @@ export const messages = {
   "webPages.add.invalid": "Not a web address: {line}",
   "webPages.add.keepLook": "Keep the page as it looks",
   "webPages.add.label": "Addresses",
-  "webPages.add.linked":
-    "The linked pages that aren’t in your Documents. Take out any you don’t want.",
+  "webPages.add.linked": "Linked pages not in your Documents. Take out any you don’t want.",
   "webPages.add.linked.folder":
-    "The linked pages that aren’t in your Documents. Take out any you don’t want; the rest go in “{folder}”.",
+    "Linked pages not in your Documents. Take out any you don’t want; the rest go in “{folder}”.",
   "webPages.add.note": "Paste an address, or several, one per line.",
   "webPages.add.title": "Add web pages",
   "webPages.copyAddress": "Copy address",

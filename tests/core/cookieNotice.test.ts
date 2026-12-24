@@ -51,9 +51,9 @@ test.each([
     "en",
     "Ferry returns on Monday",
     [
-      "The Harwich ferry sails again on Monday after four days of repairs.",
-      "The first boat leaves at 6.10 and the timetable is the one from March.",
-      "The harbour office said 3,100 passengers had used the bus instead.",
+      "The Harwich ferry sails again on Monday after four days of repairs to its engine, the harbour office said on Friday evening.",
+      "The first boat leaves at 6.10 and the timetable is the one printed in March, with a late boat on Saturdays.",
+      "Some 3,100 passengers had used the replacement bus instead, which stops running on Sunday night.",
     ],
   ],
   [
@@ -73,12 +73,12 @@ test.each([
   [
     "en",
     "Regulator fines three sites over cookies",
-    "The data regulator fined three news sites on Tuesday for storing cookies before readers had agreed. The largest fine, of 90,000 pounds, went to a site that hid its refuse button. The sites have two months to appeal, and the regulator says it will look at 40 more this year.",
+    "The data regulator fined three news sites on Tuesday for storing cookies before readers had agreed. The largest fine, of 90,000 pounds, went to a site that hid its refuse button. The sites have two months to appeal, and the regulator says it will look at 40 more this year, starting with sites that children read and those that sell tickets for buses and trains.",
   ],
   [
     "zh-CN",
     "监管机构因 Cookie 处罚三家网站",
-    "数据监管机构周二对三家新闻网站处以罚款，原因是它们在读者同意之前就存储了 Cookie。最高一笔罚款为9万元，涉事网站隐藏了拒绝按钮。三家网站可在两个月内提出申诉，监管机构表示今年还将检查另外40家网站。",
+    "数据监管机构周二对三家新闻网站处以罚款，原因是它们在读者同意之前就存储了 Cookie。最高一笔罚款为9万元，涉事网站隐藏了拒绝按钮。三家网站可在两个月内提出申诉，监管机构表示今年还将检查另外40家网站，首先是面向儿童的网站以及销售车票的网站，检查结果将在明年春季公布。",
   ],
 ] as const)("%s: news about cookies is added", (language, title, text) => {
   expect(refusal(pageHtml({ title, paragraphs: [text] }, language))).toBeNull();
