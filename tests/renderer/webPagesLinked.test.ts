@@ -65,3 +65,14 @@ test("the box fetches on Add alone, into the file's Folder, and remembers why a 
   state().closeDialog();
   expect(state().tried).toEqual({});
 });
+
+test("a page that fails after the box was closed says why at the next opening", async () => {
+  const state = () => webPages.useWebPages.getState();
+  answers.signIn = true;
+  state().openDialog({ addresses: [MEMBERS], folderId: "f" });
+  const added = state().submitDialog([MEMBERS], false);
+  state().closeDialog();
+  await added;
+  state().openDialog({ addresses: [MEMBERS], folderId: "f" });
+  expect(state().tried[MEMBERS]?.reason).toBe("needs-sign-in");
+});

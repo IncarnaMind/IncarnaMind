@@ -117,8 +117,12 @@ export function apiDocuments(
           at: (address) => addressPdfs.at(address),
           keep: async (pdf, address) => {
             made = true;
-            filed = true;
-            return addressPdfs.keep(pdf, address, typeof folderId === "string" ? folderId : null);
+            const into = typeof folderId === "string" ? folderId : null;
+            const document = await addressPdfs.keep(pdf, address, into);
+            filed = library
+              .snapshot()
+              .assignments.some((each) => each.documentId === document.id && each.groupId === into);
+            return document;
           },
         },
       );

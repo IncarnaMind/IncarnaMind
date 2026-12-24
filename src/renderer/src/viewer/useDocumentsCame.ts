@@ -1,8 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import type { CheckedItem } from "../fileCheckStore";
 import { dismissItemOutcome, type FileCheckOutcome } from "../itemCheck";
 import { useAppStore } from "../store";
 import type { fileCheckProblem } from "./fileCheckProblem";
+
+/** How many Documents a check that found none could read, by its outcome: kept while its file's tab is left. */
+const readyThen = new WeakMap<FileCheckOutcome, number>();
 
 /** Forgets that a check found nothing to check against once a Document it can read has come in (#5152). */
 export function useDocumentsCame(
@@ -26,10 +29,10 @@ export function useDocumentsCame(
       (each) => each.status === "ready" && (filed === null || filed.has(each.id)),
     ).length;
   });
-  const found = useRef<{ outcome: FileCheckOutcome; ready: number } | null>(null);
   useEffect(() => {
     if (!waits || !outcome) return;
-    if (found.current?.outcome !== outcome) found.current = { outcome, ready };
-    else if (ready > found.current.ready) dismissItemOutcome(item);
+    const then = readyThen.get(outcome);
+    if (then === undefined) readyThen.set(outcome, ready);
+    else if (ready > then) dismissItemOutcome(item);
   }, [waits, outcome, ready, item]);
 }

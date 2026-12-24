@@ -204,7 +204,18 @@ export const useWebPages = create<WebPagesState>()((set, get) => {
     tried: {},
 
     openDialog(linked) {
-      set({ dialogOpen: true, dialogLinked: linked ?? null, dialogAddresses: [] });
+      set((state) => ({
+        dialogOpen: true,
+        dialogLinked: linked ?? null,
+        dialogAddresses: [],
+        // One that failed after the box was closed has its reason in the sidebar alone.
+        tried: {
+          ...state.tried,
+          ...Object.fromEntries(
+            state.problems.flatMap((each) => (each.document ? [] : [[each.key, each]])),
+          ),
+        },
+      }));
     },
     async submitDialog(addresses, keepLook) {
       set({ dialogAddresses: [...new Set(addresses)] });

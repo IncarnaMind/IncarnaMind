@@ -40,7 +40,7 @@ const withFilesBeside = (html: string) =>
       "</head>",
       '<link rel="stylesheet" href="./Who takes the ferry_files/site.css"></head>',
     )
-    .replace("</nav>", '</nav><img src="./ferry_files/logo.png">');
+    .replace("</nav>", "</nav><img src='https://cdn.example/a_files'>");
 const withSingleFile = (html: string) =>
   html.replace("<html", "<!--\n Page saved with SingleFile \n url: https://a.example \n--><html");
 
@@ -95,6 +95,8 @@ test("a report another program wrote with its own files folder is read whole", a
       `<head><meta name="generator" content="${generator}">`,
     );
     expect(await read(html), generator).toContain(CHROME.en.footer);
+    const turned = html.replace(/name="generator" (content="[^"]+")/, '$1 name="generator"');
+    expect(await read(turned), generator).toContain(CHROME.en.footer);
   }
 });
 

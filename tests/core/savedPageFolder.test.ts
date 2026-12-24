@@ -68,3 +68,12 @@ test("such a folder linked itself is read like any other", async () => {
   await linkAndProcess(core, join(folder, "Fares_files"));
   expect(await namesIn(core)).toEqual(["logo.png", "saved_resource.html", "timetable.pdf"]);
 });
+
+test("a page still in iCloud keeps the files saved beside it out too", async () => {
+  const { folder, put } = await savedPages();
+  await put(".Tides.html.icloud", "placeholder\n");
+  await put("Tides_files", "map.png", PIXEL);
+  const core = startCore(await createTempDataFolder());
+  await linkAndProcess(core, folder);
+  expect(await namesIn(core)).not.toContain("map.png");
+});

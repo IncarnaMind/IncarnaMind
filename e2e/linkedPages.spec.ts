@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -78,7 +78,8 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
-  await removeDataFolder(root);
+  await removeDataFolder(join(root, "data"));
+  await rm(root, { recursive: true, force: true });
 });
 
 async function still(window: Page, name: string): Promise<void> {
