@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vitest";
-import { type CitationAttributes, type Core, DATABASE_FILE } from "../../src/core";
+import { type CitationAttributes, type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { FAKE_LINES } from "../../src/core/transcription/fake";
 import { setupCoreWithFiles, waitTurnEnded } from "../helpers/conversationFiles";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
@@ -17,8 +17,9 @@ import {
   linkAndProcess,
   writeSourceFile,
 } from "../helpers/documents";
+import { unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
-import { note, writeMind } from "../helpers/minds";
+import { note, readMind, writeMind } from "../helpers/minds";
 import { recordedMeeting, stoppedMeeting } from "../helpers/transcription";
 
 /** Where in the database a word is: `table.column`, or `table` for a word a search index finds. */
@@ -56,6 +57,24 @@ const deleteForGood = async (core: Core) => {
   const deleted = await core.listDeleted();
   await core.deletePermanently(deleted.map(({ kind, id }) => ({ kind, id })));
 };
+
+const citationOf = (document: Document): CitationAttributes => ({
+  documentId: document.id,
+  documentName: document.name,
+  contentHash: document.contentHash,
+  passageId: "passage",
+  pageFrom: 1,
+  pageTo: 1,
+  location: null,
+  quote: "Forty-one zebra.",
+  check: "found",
+  checkReason: null,
+});
+
+const PICTURE = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
 
 const run = (dataDir: string, sql: string) => {
   const db = new DatabaseSync(join(dataDir, DATABASE_FILE));
@@ -137,19 +156,7 @@ describe("What was deleted permanently", { timeout: 60_000 }, () => {
     const mind = await core.createMind({ title: "Count" });
     const client = await connectToMind(core, mind.id);
     const cited = note("Forty-one.");
-    const citation: CitationAttributes = {
-      documentId: document.id,
-      documentName: document.name,
-      contentHash: document.contentHash,
-      passageId: "passage",
-      pageFrom: 1,
-      pageTo: 1,
-      location: null,
-      quote: "Forty-one zebra.",
-      check: "found",
-      checkReason: null,
-    };
-    cited.content?.push({ type: "citation", attrs: citation });
+    cited.content?.push({ type: "citation", attrs: citationOf(document) });
     writeMind(client, [cited]);
     await client.settled();
     await core.closeMind(mind.id);
@@ -165,6 +172,28 @@ describe("What was deleted permanently", { timeout: 60_000 }, () => {
     await core.close();
     await startCore(dataDir, { now: clock.now }).close();
     expect(placesOf(dataDir, /zebra/i)).toEqual([]);
+  });
+
+  // protects=a Note goes on naming a picture it cites once the picture is deleted for good; fails_when=the Note or its Word file shows a Citation without a name because the picture has no kept text
+  test("is still named by a Note's Citation and its Word file, without any text read of it", async () => {
+    const core = startCore(await createTempDataFolder());
+    const [picture] = await addAndProcess(core, [
+      await writeSourceFile(await createSourceFolder(), "zebra plan.png", PICTURE),
+    ]);
+    if (!picture) throw new Error("Nothing was added.");
+    const mind = await core.createMind({ title: "Count" });
+    const client = await connectToMind(core, mind.id);
+    const cited = note("The crossing is drawn there.");
+    cited.content?.push({ type: "citation", attrs: { ...citationOf(picture), quote: "" } });
+    writeMind(client, [cited]);
+    await client.settled();
+
+    await core.deleteDocument(picture.id);
+    await deleteForGood(core);
+
+    expect(JSON.stringify(readMind(client).toJSON())).toContain("zebra plan");
+    const word = unzip((await core.exportMind(mind.id, { format: "docx" })).data);
+    expect(word.get("word/footnotes.xml")?.toString("utf8")).toContain("zebra plan");
   });
 
   // protects=a file of a Linked folder the User took out of the Library stays out; fails_when=clearing its name brings it back at the next look at the folder
