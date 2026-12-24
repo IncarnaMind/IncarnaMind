@@ -20,6 +20,7 @@ import {
   motionSettled,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -569,7 +570,9 @@ test("Accept writes around a sentence's Citation, and isn't offered where the ch
     // Up to the stop after its Citation: written around it, the Citation kept before the stop.
     const boats = await openCard(window, "The pontoon takes");
     await expect(boats.getByTestId("claim-change")).toBeVisible();
-    await pointAndClick(window, boats.getByTestId("claim-accept-change"));
+    await window.keyboard.press("Escape");
+    await expect(boats).toBeHidden();
+    await runCommandNamed(window, "check.acceptChange", "claim.acceptChange.command");
     await expect(boats).toBeHidden();
     await expect(lines.nth(0)).toContainText("The pontoon takes one boat at a time until 2027");
     await expect(lines.nth(0).getByTestId("citation")).toHaveCount(1);

@@ -22,6 +22,7 @@ import {
   pointAndClick,
   removeDataFolder,
   runCommand,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   undoMenuItem,
@@ -277,6 +278,26 @@ for (const [language, width] of [
     await pointAndClick(window, window.getByTestId("undo-action"));
     await expect(firstLine).toContainText("36.8%");
     await expect(firstLine.getByTestId("citation")).toHaveCount(0);
+    await expect(marks.nth(0)).toHaveAttribute("data-check", "contradicted");
+
+    // From ⌘K, with the caret in the sentence: the next place and back, and the same correction.
+    await pointAndClick(window, marks.nth(0));
+    await window.keyboard.press("Escape");
+    await runCommandNamed(window, "check.nextPlace", "claim.nextPlace");
+    await expect(card.getByTestId("claim-correct")).toHaveText(
+      translate(language, "claim.useDocumentWording"),
+    );
+    await runCommandNamed(window, "check.previousPlace", "claim.previousPlace");
+    await expect(card.getByTestId("claim-correct")).toHaveText(
+      translate(language, "claim.correction", { wording: "38.6%" }),
+    );
+    await window.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await runCommandNamed(window, "check.correctContradiction", "claim.correction.command");
+    await expect(firstLine).toContainText("38.6%");
+    await expect(firstLine).not.toContainText("36.8%");
+    await pointAndClick(window, window.getByTestId("undo-action"));
+    await expect(firstLine).toContainText("36.8%");
     await expect(marks.nth(0)).toHaveAttribute("data-check", "contradicted");
 
     await pointAndClick(window, marks.nth(1));

@@ -24,6 +24,7 @@ import {
   openMoreMenu,
   openPageMenu,
   pageMenuButton,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -515,7 +516,8 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
     "citation.remove",
   ]);
   await screenshot(window, "menu-citation");
-  await window.keyboard.press("Escape");
+  await pointAndClick(window, citationMenu.getByTestId("citation.open"));
+  await expect(window.getByTestId("viewer")).toBeVisible();
   await citation.getByTestId("citation-chip").hover();
   const card = window.getByTestId("citation-card");
   await expect(card).toBeVisible();

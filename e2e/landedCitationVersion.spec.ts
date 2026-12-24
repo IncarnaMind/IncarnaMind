@@ -453,6 +453,16 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       await screenshot(window, `7-updated-undone-${language}`);
 
+      // Update from the Citation's right-click menu asks the same way.
+      const turnsAgain = await noteTurnCount(window);
+      await window.mouse.move(0, 0);
+      await pointAndClick(window, chip, { button: "right" });
+      await pointAndClick(window, menu.getByTestId("citation.update"));
+      expect(await waitForLatestNoteTurn(window, turnsAgain)).toBe("landed");
+      await expect(editor).toContainText("forty-five (45)");
+      await undo();
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+
       // A Citation alone in its paragraph offers no Update and says why, beside Keep old (#4637).
       await editor.evaluate((dom) => {
         const ed = (dom as unknown as { editor: Editor }).editor;

@@ -807,6 +807,12 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await window.keyboard.press("ControlOrMeta+z");
         await expect(window.getByTestId("mind-editor")).toContainText(words.forecast);
+        // The sentence's own right-click menu does the same.
+        await pointAndClick(window, window.getByTestId("claim-mark"), { button: "right" });
+        await pointAndClick(window, window.getByTestId("check.useDocumentWording"));
+        await expect(window.getByTestId("mind-editor")).toContainText(words.quote);
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect(window.getByTestId("mind-editor")).toContainText(words.forecast);
 
         const verifySettings = new Y.Doc();
         const attributedParts = [

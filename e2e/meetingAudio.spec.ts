@@ -10,6 +10,7 @@ import {
   interceptSaveDialog,
   motionSettled,
   openMeetingDetails,
+  openMoreMenu,
   openPageMenu,
   pointAndClick,
   recordMeeting,
@@ -224,6 +225,22 @@ for (const language of ["en", "zh-CN"] as const) {
       const wav = readFileSync(path);
       expect(wav.toString("latin1", 0, 4)).toBe("RIFF");
       expect(wav.length).toBeGreaterThan(44 + 16_000 * 2);
+
+      // Its Transcript is left out of what is cited, and cited again, from the menu's More ›.
+      const more = async () => openMoreMenu(window, await openPageMenu(window));
+      const transcriptCited = () =>
+        window.evaluate(async () => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return (await core.listDocuments())
+            .filter((each) => each.meetingMindId)
+            .map((each) => !each.notCited);
+        });
+      await pointAndClick(window, (await more()).getByTestId("mind.dontCiteTranscript"));
+      await expect.poll(transcriptCited).toEqual([false]);
+      const again = await more();
+      await expect(again.getByTestId("mind.dontCiteTranscript")).toHaveCount(0);
+      await pointAndClick(window, again.getByTestId("mind.citeTranscriptAgain"));
+      await expect.poll(transcriptCited).toEqual([true]);
 
       // Delete now asks first, then the line says when, with no action.
       row = await audioRow(window);

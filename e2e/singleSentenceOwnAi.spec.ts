@@ -13,6 +13,7 @@ import {
   acceptPlainTextKeys,
   addDocuments,
   checkCard,
+  closeSettings,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -1040,9 +1041,19 @@ test("too-old or broken own AI shows its line and Ask hand-off inside the senten
       card.getByTestId("claim-own-ai-retry"),
     ]);
 
-    // Able to run again, Check again checks the sentence.
-    await writeOwnAiControl(scenarioDir, null);
+    // Taken off the computer, Check again says it is missing and opens Settings › AI.
+    await rm(claude);
     await pointAndClick(window, card.getByTestId("claim-own-ai-retry"));
+    await pointAndClick(window, card.getByTestId("claim-open-settings"));
+    await expect(card).toHaveCount(0);
+    await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
+    await closeSettings(window);
+
+    // Back and able to run, it checks the sentence.
+    await installOwnAiDriverShim(ownBin);
+    await writeOwnAiControl(scenarioDir, null);
+    await pointAndClick(window, mark);
+    await pointAndClick(window, card.getByTestId("claim-check-now"));
     await expect(mark).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
     await expect(card.getByTestId("claim-own-ai-problem")).toHaveCount(0);
   } finally {
