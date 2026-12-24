@@ -1,6 +1,6 @@
 /**
  * Says in the log when the app stood still: a window that stopped answering, by its page, and the
- * main process, which every window waits for. Nothing else tells of it once it goes on (#PLACE).
+ * main process, which every window waits for. Nothing else tells of it once it goes on (#5142).
  */
 import type { App, PowerMonitor } from "electron";
 import type { Logger } from "../core/adapters";

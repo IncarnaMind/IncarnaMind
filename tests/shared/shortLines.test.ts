@@ -52,6 +52,10 @@ const EXCEPTIONS: readonly Exception[] = [
     ],
   },
   {
+    why: "Says what a problem report holds, before the User attaches it and at its head (ADR-0014)",
+    keys: ["feedback.report.note", "problemReport.log"],
+  },
+  {
     why: "Says what leaves the computer, to whom and when: ADR-0022 keeps every fact, and only repetition goes",
     pattern:
       /^(consent\.data|privacy\.traffic|providers\.sends|status\.sends|agents\.connect\b|agents\.connectAll\.(body|reads)|agents\.programs\.consent\.|setupPage\.ai\.consent\.)/,

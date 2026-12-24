@@ -135,6 +135,7 @@ import {
   opencodeDbOf,
 } from "./ownPlaces";
 import { programSaid } from "./programSaid";
+import { programsSeen } from "./programsSeen";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import {
   clearRecordedQwenProjectRules,
@@ -1293,6 +1294,7 @@ export function createOwnAi({
     const state = `${status.kind} ${found}`;
     if (lastFound.get(program) === state) return;
     lastFound.set(program, state);
+    programsSeen.set(program, { program, state: status.kind, version: found });
     log?.info("ownAi.program", { program, state: status.kind, version: found });
   });
   const everFoundOnDisk = new Set<OwnAiClient>();

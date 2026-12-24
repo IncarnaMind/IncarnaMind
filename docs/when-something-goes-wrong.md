@@ -30,7 +30,7 @@ Setting up, files that couldn't be read, and an AI program that isn't found or s
 
 - **It freezes:** wait a minute. Then quit it (on macOS, **⌥⌘Esc**; on Windows, Task Manager) and open it again. What you wrote is saved as you type.
 - **It doesn't open after an update — what you see:** `IncarnaMind couldn’t start` with the reason. Click `Relaunch` once. With `Update IncarnaMind to open your data`, a newer version saved your data: click `Download the latest version`. Your data stays as it was.
-- **Nothing shows at all:** restart the computer, then send us the log as below. Don't delete the data folder: your notes are in it.
+- **Nothing shows at all:** restart the computer, then tell us as below. Don't delete the data folder: your notes are in it.
 
 ## Word repairs an exported file
 
@@ -46,6 +46,6 @@ Setting up, files that couldn't be read, and an AI program that isn't found or s
 
 Choose `Send feedback…` in the Help menu, or on [GitHub](https://github.com/IncarnaMind/IncarnaMind/issues/new/choose), which is public. Say what you pressed, what you saw, and about when.
 
-The log helps most. Click `Open logs folder` in `Settings`, open **incarnamind.log** in any text editor to read what is in it, and attach that one file to the form. It holds times, steps, versions and errors, not your text or the names of your files. Don't send anything else from the data folder: the rest of it holds your notes.
+A problem report helps most. In `Send feedback…`, click `Save a problem report…` and choose where to save it. It is one text file with the app's steps, versions and errors of its last day, never your text or file names. Read it first if you like, then attach it to the form: the app sends nothing itself.
 
-If IncarnaMind doesn't open, the log is in **~/Library/Application Support/IncarnaMind/logs** on macOS, **%APPDATA%\IncarnaMind\logs** on Windows and **~/.config/IncarnaMind/logs** on Linux.
+If IncarnaMind doesn't open, `IncarnaMind couldn’t start` has the same button. Don't send anything from the data folder: it holds your notes.

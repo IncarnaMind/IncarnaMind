@@ -228,7 +228,7 @@ export function createFileLogger(options: FileLoggerOptions): FileLogger {
     return { summary: `(${error === null ? "null" : typeof error})`, frames: [] };
   };
 
-  // A failure met at every keystroke, as on a full disk, would push out what led to it (#PLACE).
+  // A failure met at every keystroke, as on a full disk, would push out what led to it (#5142).
   let last = { said: "", at: 0, repeats: 0 };
   const write = (level: Level, event: string, fields?: LogFields, extra = "") => {
     const name = EVENT_NAME.test(event) ? event : "event";
