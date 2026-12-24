@@ -412,14 +412,12 @@ export const DEFAULT_FOLDER_ZH = `${process.platform === "darwin" ? "文稿" : "
 export const WORD_KEY = process.platform === "darwin" ? "Alt" : "Control";
 
 /**
- * No AI provider's address is found: a provider saved with a made-up key asks for its models. Any
- * other address is still looked up, so `scripts/namesLookedUp.ts` hears of one nobody named.
+ * A provider saved with a made-up key asks its host for its models: no such host is found. Any other
+ * name is still looked up, so `scripts/namesLookedUp.ts` hears of one nobody named.
  */
-const NO_PROVIDER = `--host-resolver-rules=${CATALOG_PROVIDERS.flatMap(({ endpoints }) => endpoints)
+const PROVIDER_HOSTS = CATALOG_PROVIDERS.flatMap(({ endpoints }) => endpoints)
   .map(({ baseUrl }) => URL.parse(baseUrl)?.hostname ?? "")
-  .filter((host) => host.includes(".") && host !== "127.0.0.1")
-  .map((host) => `MAP ${host} ~NOTFOUND`)
-  .join(", ")}`;
+  .filter((host) => host.includes(".") && host !== "127.0.0.1");
 
 /**
  * Launches the built app (`out/`) on the given data folder, with test hooks on
@@ -517,6 +515,7 @@ export async function launchApp(
     INCARNAMIND_TEST_CLAUDE: claude,
     INCARNAMIND_TEST_CLAUDE_SIGN_IN_MS: claudeSignInMs ? String(claudeSignInMs) : undefined,
     INCARNAMIND_TEST_COPILOT: copilot,
+    INCARNAMIND_TEST_NOT_FOUND: PROVIDER_HOSTS.join(","),
     INCARNAMIND_TEST_JEV: jev,
     INCARNAMIND_TEST_DECISIONS: decisions,
     INCARNAMIND_TEST_DECISIONS_BY_DEFAULT:
@@ -547,7 +546,7 @@ export async function launchApp(
     ...(packaged && { executablePath: mainExecutable() }),
     args: [
       ...KEYCHAIN_ARGS,
-      NO_PROVIDER,
+      ...(packaged ? [] : ["-r", resolve(__dirname, "noProviders.cjs")]),
       ...switches,
       ...(sandboxNotice === "switch" ? ["--no-sandbox"] : []),
       ...(packaged ? [] : [appDir]),
