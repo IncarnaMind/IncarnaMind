@@ -535,7 +535,12 @@ function Slides({
         : [],
     [highlight],
   );
-  const { step, stepper } = useQuoteSteps({ target, root: scroller, drawn: highlight, found });
+  const { step, stepper, stepped } = useQuoteSteps({
+    target,
+    root: scroller,
+    drawn: highlight,
+    found,
+  });
 
   // The slides fit the viewer's width, beside a gutter for the Citation's mark when there is one.
   useLayoutEffect(() => {
@@ -663,7 +668,7 @@ function Slides({
       several ? quoteSelector(startOf(target)) : CURRENT_QUOTE,
     );
     const isNew = appliedRequest.current !== target.request;
-    if (!isNew && (awaitedRequest.current !== target.request || !asked)) return;
+    if (!isNew && (awaitedRequest.current !== target.request || !asked || stepped)) return;
     appliedRequest.current = target.request;
     if (isNew) setNotesToggled(new Map());
     const first = asked ?? container.querySelector<HTMLElement>(CURRENT_QUOTE);
@@ -681,7 +686,7 @@ function Slides({
       );
     }
     if (!asked) awaitedRequest.current = target.request;
-  }, [highlight, target, viewWidth, padding, scrollTo]);
+  }, [highlight, target, viewWidth, padding, scrollTo, stepped]);
 
   const onScroll = () => {
     const container = scroller.current;

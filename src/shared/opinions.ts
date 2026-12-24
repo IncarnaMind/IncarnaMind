@@ -7,7 +7,8 @@ import {
 } from "../core/api";
 import { readClaimParts } from "./claimParts";
 
-const KEY = "opinionSentences";
+export const OPINIONS_KEY = "opinionSentences";
+const KEY = OPINIONS_KEY;
 export type OpinionLocation = Pick<OpinionSentence, "blockId" | "text" | "occurrence">;
 export type OpinionOwner = OpinionLocation & { id: string; parts?: readonly ClaimCheckPart[] };
 export type OmittedOpinion<T extends OpinionLocation = OpinionLocation> = T & {

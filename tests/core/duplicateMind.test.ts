@@ -3,13 +3,15 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { CheckMindInput } from "../../src/core";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { addSignOff, signOffsOf } from "../../src/shared/signOffs";
 import { wordFileOf, wordImportProgressOf } from "../../src/shared/wordFiles";
+import { changingSources, wordOf } from "../helpers/changingSources";
 import { checkGenerate, type Plan, sentenceOf } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, waitForDocuments, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { readMind } from "../helpers/minds";
+import { note, readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 import { paragraph, run, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
@@ -175,5 +177,60 @@ describe("a Note duplicated from its menu", () => {
     expect(shownToChecks.some((each) => each.document.startsWith("Draft memo"))).toBe(false);
     // The bank's Document is still evidence: the checks searched, and found it.
     expect(shownToChecks.some((each) => each.document.startsWith("Northgate Bank"))).toBe(true);
+  });
+
+  // A file saved under a new name starts without results too: the copy is made to be changed.
+  test.each([
+    {
+      title: "Sales report October 2026",
+      renamed: "Sales report November 2026",
+      october: ["Revenue in the North was 429 euros.", "Freight cost 663 euros."],
+      november: ["Revenue in the North was 454 euros.", "Freight cost 433 euros."],
+    },
+    {
+      title: "2026年10月销售月报",
+      renamed: "2026年11月销售月报",
+      october: ["华北区收入为429万元。", "运费支出为663万元。"],
+      november: ["华北区收入为454万元。", "运费支出为433万元。"],
+    },
+  ])("starts without the results and marks of $title", async (each) => {
+    const sources = await changingSources({ "10.docx": wordOf(each.october) });
+    const { core } = sources;
+    const made = await core.createMind({ title: each.title, folderId: sources.folderId });
+    const client = await connectToMind(core, made.id);
+    writeMind(
+      client,
+      each.october.map((line) => note(line)),
+    );
+    await client.settled();
+    await sources.press({ kind: "note", mindId: made.id });
+    await client.settled();
+    addSignOff(client.doc, {
+      id: "mark",
+      target: { kind: "figure", id: "429" },
+      at: "2026-11-02T09:00:00.000Z",
+      contentHash: "429",
+      deletedAt: null,
+    });
+    await client.settled();
+    const statesOf = (mind: typeof client) =>
+      claimSpans(readMind(mind), null).map((span) => span.check.state);
+    expect(statesOf(client)).toEqual(["supported", "supported"]);
+
+    const copy = await core.duplicateMind(made.id);
+    const copyClient = await connectToMind(core, copy.id);
+    await copyClient.settled();
+    expect(statesOf(copyClient)).toEqual([]);
+    expect(signOffsOf(copyClient.doc)).toEqual([]);
+    expect(await core.checkStates([{ kind: "note", mindId: copy.id }])).toMatchObject([
+      { kind: "not-checked" },
+    ]);
+
+    await core.renameMind(copy.id, each.renamed);
+    await sources.save("10.docx", wordOf(each.november));
+    expect(await sources.press({ kind: "note", mindId: copy.id })).toEqual(each.october);
+    await copyClient.settled();
+    expect(statesOf(copyClient)).toEqual(["contradicted", "contradicted"]);
+    expect(signOffsOf(client.doc)).toHaveLength(1);
   });
 });

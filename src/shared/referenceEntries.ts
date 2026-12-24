@@ -170,7 +170,7 @@ export function leavesOut(
 }
 
 /** Where a check keeps the model's answers about which reference-list Blocks are entries (#4382). */
-const ANSWERS_KEY = "referenceAnswers";
+export const REFERENCE_ANSWERS_KEY = "referenceAnswers";
 
 /** The model's answers, by `blockTextKey`: the Blocks it was asked about, and those it named. */
 export interface ReferenceAnswers {
@@ -182,7 +182,7 @@ const keysIn = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((each): each is string => typeof each === "string") : [];
 
 export function readReferenceAnswers(doc: Y.Doc | null | undefined): ReferenceAnswers {
-  const value = doc?.getMap(MIND_SETTINGS_FIELD).get(ANSWERS_KEY);
+  const value = doc?.getMap(MIND_SETTINGS_FIELD).get(REFERENCE_ANSWERS_KEY);
   const record =
     typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
   return { answered: new Set(keysIn(record.answered)), named: new Set(keysIn(record.named)) };
@@ -209,7 +209,7 @@ export function writeReferenceAnswers(
     if (named.has(blockId)) namedNow.add(key);
     else namedNow.delete(key);
   }
-  settings.set(ANSWERS_KEY, { answered: [...answered], named: [...namedNow] });
+  settings.set(REFERENCE_ANSWERS_KEY, { answered: [...answered], named: [...namedNow] });
 }
 
 /**
@@ -223,7 +223,10 @@ export function forgetReferenceAnswers(
   const before = readReferenceAnswers(settings.doc);
   const kept = (keys: ReadonlySet<string>) =>
     [...keys].filter((key) => !blockIds.has(key.slice(0, key.lastIndexOf("="))));
-  settings.set(ANSWERS_KEY, { answered: kept(before.answered), named: kept(before.named) });
+  settings.set(REFERENCE_ANSWERS_KEY, {
+    answered: kept(before.answered),
+    named: kept(before.named),
+  });
 }
 
 /** An entry the reference check may send, with the keys its model's answers are kept by. */

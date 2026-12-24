@@ -154,4 +154,30 @@ describe("The place a Document shows when another has its name and its folder", 
     useAppStore.setState({ settings: { language: "en", user: {} } } as never);
     expect(placesOf(documents, []).get("b")).toBe("合同 (2)");
   });
+
+  // Two files of one name in open tabs, as a folder per month gives, read the same without it.
+  test.each([
+    { language: "en", name: "Report", months: ["2026-10", "2026-11"] },
+    { language: "zh-CN", name: "月报", months: ["10月", "11月"] },
+  ] as const)("a tab names the folder of a file that shares its name ($language)", async (each) => {
+    const { tabTitle } = await import("../../src/renderer/src/tabs");
+    const documents = [
+      ...each.months.map((month) => ({ id: month, name: each.name, path: `/f/${month}/r.docx` })),
+      {
+        id: "alone",
+        name: "Budget",
+        path: `/f/${each.months[0]}/Budget.xlsx`,
+        linkedFolderId: "f",
+      },
+    ];
+    useAppStore.setState({
+      settings: { language: each.language, user: {} },
+      documents,
+      linkedFolders: [{ id: "f", path: "/f" }],
+    } as never);
+    const titles = documents.map(({ id }) =>
+      tabTitle(useAppStore.getState(), { kind: "document", documentId: id }, sayIn(each.language)),
+    );
+    expect(titles).toEqual([...each.months.map((month) => `${each.name} · ${month}`), "Budget"]);
+  });
 });
