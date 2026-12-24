@@ -142,7 +142,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await newMind(window, { title: true });
         await window.keyboard.type(note);
         await expect
-          .poll(() => viaCore(window, async (core) => (await core.listMinds())[0]?.title, null))
+          .poll(() => viaCore(window, async (core) => (await core.listMinds())[0]?.autoTitle, null))
           .toBe(note);
         await writeFile(manifestPath(profile), JSON.stringify({ cells: [], conversations: [] }));
         await app.close();
