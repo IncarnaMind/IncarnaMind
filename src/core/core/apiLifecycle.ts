@@ -61,6 +61,7 @@ export function apiLifecycle(
     keepUnsentLine,
     layouts,
     leftEmptyNotes,
+    libraryCopies,
     lifetime,
     liveSummaries,
     meetingFill,
@@ -131,6 +132,7 @@ export function apiLifecycle(
       // As if each tab closed, before anything below stops (#1337).
       leftEmptyNotes.quitting();
       lifetime.abort();
+      libraryCopies.close();
       // First, so no layout reads a Document after the database below has closed.
       const filesDone = filesClosing.closingFiles();
       checkItems.close();

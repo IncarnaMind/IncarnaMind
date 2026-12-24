@@ -1,47 +1,21 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import {
-  app,
-  BrowserWindow,
-  dialog,
-  type IpcMainEvent,
-  type IpcMainInvokeEvent,
-  shell,
-} from "electron";
-import {
-  type CallWatcher,
-  type ChatModelFactory,
-  type Core,
-  createCore,
-  resolveLanguage,
-} from "../core";
+import { app, BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { type CallWatcher, type ChatModelFactory, type Core, createCore } from "../core";
 import type { CallWatchProblem, SandboxProblem } from "../core/api";
-import { DataFromNewerVersionError } from "../core/errors";
-import type { Language } from "../core/language";
-import { translate } from "../shared/i18n";
-import { systemReason } from "../shared/systemReasons";
 import type { AppEnd } from "./appEnd";
 import { createFakeCallWatcher, type FakeCalls } from "./calls/fakeWatcher";
 import { callWatcherPath } from "./calls/helper";
 import { createCallWatcher } from "./calls/watcher";
-import { libraryLoss, moveLibraryAside } from "./libraryAside";
+import { createLibraryCopiesAdapter } from "./libraryCopyStore";
 import type { FileLogger } from "./log";
 import { createFileLoginItem, createSystemLoginItem } from "./loginItem";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
 import { chooseExecutor, createElectronAdapters, systemBrowser } from "./platform";
-import { saveProblemReport } from "./saveProblemReport";
-import { relaunchOptions } from "./startDuringQuit";
-import {
-  DOWNLOAD_BUTTON,
-  FOLDER_BUTTON,
-  RELAUNCH_BUTTON,
-  RELEASES_PAGE,
-  REPORT_BUTTON,
-  START_EMPTY_BUTTON,
-  startupDialog,
-} from "./startupError";
+import { RESTORE_LIBRARY } from "./startDuringQuit";
+import { askAboutLibrary, showStartupError } from "./startupScreen";
 
 export interface CoreStartParams {
   logger: FileLogger;
@@ -105,71 +79,27 @@ function callWatching(logger: FileLogger): { callWatcher?: CallWatcher } {
   };
 }
 
-async function showStartupError(logger: FileLogger, error: unknown): Promise<void> {
-  logger.exception("app.startFailed", error);
-  const language = resolveLanguage("system", app.getPreferredSystemLanguages());
-  const dataDir = app.getPath("userData");
-  const options = startupDialog(error, language, dataDir);
-  const ask = () => dialog.showMessageBox({ type: "error", ...options });
-  const lost = libraryLoss(error) !== null;
-  let { response } = await ask();
-  while (response === REPORT_BUTTON || (lost && response === START_EMPTY_BUTTON)) {
-    if (response === START_EMPTY_BUTTON) {
-      if (startEmpty(logger, dataDir, language)) return;
-      ({ response } = await ask());
-      continue;
-    }
-    await saveProblemReport(null, dataDir, language).catch((reportError: unknown) => {
-      logger.exception("problemReport.failed", reportError);
-      const words = reportError instanceof Error ? reportError.message : String(reportError);
-      const reason = systemReason(words);
-      dialog.showErrorBox(
-        translate(language, "problemReport.failed"),
-        reason ? translate(language, reason) : words,
-      );
-    });
-    ({ response } = await ask());
-  }
-  if (error instanceof DataFromNewerVersionError) {
-    if (response === DOWNLOAD_BUTTON) {
-      await systemBrowser.open(RELEASES_PAGE).catch((openError: unknown) => {
-        logger.exception("app.startFailed", openError);
-      });
-    }
-    return;
-  }
-  if (lost) {
-    if (response === FOLDER_BUTTON) {
-      const failure = await shell.openPath(dataDir);
-      if (failure) logger.error("app.dataFolderNotShown", { error: failure });
-    }
-    return;
-  }
-  if (response === RELAUNCH_BUTTON) relaunch();
+/** How long the database stands still before a copy is made of it, which a test can't wait for. */
+function testCopyQuiet(): { quietMs?: number } {
+  const given =
+    import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_COPY_QUIET_MS) : NaN;
+  return Number.isFinite(given) && given > 0 ? { quietMs: given } : {};
 }
 
-function relaunch(): void {
-  app.releaseSingleInstanceLock();
-  app.relaunch(relaunchOptions());
-}
-
-/** Whether the Library's files were moved aside, and IncarnaMind opens again without them. */
-function startEmpty(logger: FileLogger, dataDir: string, language: Language): boolean {
-  try {
-    moveLibraryAside(dataDir);
-  } catch (error) {
-    logger.exception("app.startEmptyFailed", error);
-    const words = error instanceof Error ? error.message : String(error);
-    const reason = systemReason(words);
-    dialog.showErrorBox(
-      translate(language, "error.startup.library.notMoved"),
-      reason ? translate(language, reason) : words,
-    );
-    return false;
+/**
+ * After "Restart to restore": asks before anything opens the Library. The windows wait meanwhile,
+ * and come back when the User opens it as it is.
+ */
+async function openedDamaged(params: CoreStartParams): Promise<"as it is" | "restored or quit"> {
+  const windows = BrowserWindow.getAllWindows().filter((window) => window.isVisible());
+  for (const window of windows) window.hide();
+  if (!(await askAboutLibrary(params.logger, "asked"))) return "restored or quit";
+  for (const window of windows) {
+    if (window.isDestroyed()) continue;
+    if (params.testNoFocus) window.showInactive();
+    else window.show();
   }
-  logger.info("app.startEmpty");
-  relaunch();
-  return true;
+  return "as it is";
 }
 
 export async function startMainCore(params: CoreStartParams): Promise<Core | null> {
@@ -182,6 +112,11 @@ export async function startMainCore(params: CoreStartParams): Promise<Core | nul
   const { executor, problem: sandboxProblem } = sandbox;
   try {
     if (held) throw held;
+    const paused = process.argv.includes(RESTORE_LIBRARY);
+    if (paused && (await openedDamaged(params)) !== "as it is") {
+      appEnd?.quit("startFailed");
+      return null;
+    }
     const adapters = await createElectronAdapters(logger, {
       dataDirIsDefault: params.dataDirOverride === undefined,
     });
@@ -198,6 +133,10 @@ export async function startMainCore(params: CoreStartParams): Promise<Core | nul
         noFocus: params.testNoFocus,
       }),
       ...callWatching(logger),
+      libraryCopies: createLibraryCopiesAdapter(app.getPath("userData"), logger, {
+        paused,
+        ...testCopyQuiet(),
+      }),
       loginItem: params.systemLoginItems
         ? createSystemLoginItem({
             platform: process.platform,

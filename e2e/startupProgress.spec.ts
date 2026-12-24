@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, openSync, writeSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -121,7 +121,8 @@ function start(
   mode = "ready",
   extraPreloads: string[] = [],
   language = "en",
-  choice?: "relaunch" | "report" | "show-folder" | "start-empty",
+  choice?: "relaunch" | "report" | "show-folder" | "start-empty" | "restore" | "open-anyway",
+  { args = [], copyQuietMs }: { args?: string[]; copyQuietMs?: number } = {},
 ): ChildProcess {
   const copy = startLifecycleCopy(
     data,
@@ -129,6 +130,7 @@ function start(
     [
       tag,
       "--remote-debugging-port=0",
+      ...args,
       ...extraPreloads.flatMap((file) => ["-r", join(__dirname, file)]),
       "-r",
       join(__dirname, "startupProgress.cjs"),
@@ -138,6 +140,7 @@ function start(
       INCARNAMIND_TEST_STARTUP_MODE: mode,
       INCARNAMIND_TEST_STARTUP_LANGUAGE: language,
       ...(choice && { INCARNAMIND_TEST_STARTUP_CHOICE: choice }),
+      ...(copyQuietMs && { INCARNAMIND_TEST_COPY_QUIET_MS: String(copyQuietMs) }),
     },
   );
   started.push(copy);
@@ -607,6 +610,159 @@ test("a database whose damage shows only after its migrations can be moved aside
   const aside = (await readdir(data)).filter((name) => name.startsWith("Old data "));
   expect(aside).toHaveLength(1);
   expect(damaged.equals(await readFile(join(data, aside[0] ?? "", "incarnamind.db")))).toBe(true);
+});
+
+const copiesFolder = () => join(data, "Library copies");
+const copiesKept = async () =>
+  existsSync(copiesFolder())
+    ? (await readdir(copiesFolder())).filter((name) => name.endsWith(".db"))
+    : [];
+const restoreButton = {
+  en: /^Restore the copy of \d+ \w+( \d{4})?, \d+:\d\d( [ap]m)?$/,
+  "zh-CN": /^恢复 .*\d+月\d+日 .*\d+:\d\d 的副本$/,
+};
+
+/** Leaves a Library with the Note "Harbour" and one copy of it, after the app was killed. */
+async function libraryWithCopy(): Promise<string> {
+  const writing = start();
+  await inCopyWindow(await ownerWindow(writing), async (window) => {
+    await (await coreOf(window)).evaluate((api) => api.createMind({ title: "Harbour" }));
+  });
+  await kill(writing);
+  const copy = start("ready", [], "en", undefined, { copyQuietMs: 500 });
+  await ownerWindow(copy);
+  await expect
+    .poll(
+      async () => {
+        const [name] = await copiesKept();
+        return name ? titlesIn(join(copiesFolder(), name)) : [];
+      },
+      { timeout: 30_000 },
+    )
+    .toContain("Harbour");
+  await kill(copy);
+  return (await copiesKept())[0] ?? "";
+}
+
+async function kill(copy: ChildProcess): Promise<void> {
+  const exited = once(copy, "exit");
+  copy.kill("SIGKILL");
+  await exited;
+  await waitForHelpersToEnd(data);
+}
+
+function titlesIn(file: string): unknown[] {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT title FROM minds")
+      .all()
+      .map((row) => row.title);
+  } finally {
+    db.close();
+  }
+}
+
+const problemsShown = async () => (await events()).filter((event) => event.kind === "problem");
+const oldData = async () => (await readdir(data)).filter((name) => name.startsWith("Old data "));
+
+// protects=a damaged database gives way to the newest copy that opens, and stays as it was beside it; fails_when=a broken copy is offered or put back, the damaged file is lost or changed, or the Notes aren't there at the next start; no_claim=the new start itself, which Electron makes after exit.
+for (const language of ["en", "zh-CN"] as const)
+  test(`a start that finds the database damaged restores its newest good copy (${language})`, async () => {
+    test.setTimeout(150_000);
+    const good = await libraryWithCopy();
+    await writeFile(
+      join(copiesFolder(), "incarnamind-2099-01-01T000000Z.db"),
+      "not a database at all ".repeat(500),
+    );
+    const database = join(data, "incarnamind.db");
+    damageTable(database, "minds");
+    const damaged = await readFile(database);
+
+    await done(start("ready", [], language, "restore"));
+
+    const [problem] = await problemsShown();
+    expect(problem).toMatchObject({
+      visibleWindows: 0,
+      buttons: [
+        expect.stringMatching(restoreButton[language]),
+        ...(language === "en"
+          ? ["Quit", "Save a problem report…", "Show the folder", "Start empty"]
+          : ["退出", "保存问题报告…", "显示文件夹", "从空白开始"]),
+      ],
+    });
+    expect((await events()).filter((event) => event.kind === "relaunch")).toHaveLength(1);
+    const [aside = ""] = await oldData();
+    expect(damaged.equals(await readFile(join(data, aside, "incarnamind.db")))).toBe(true);
+    expect(await copiesKept()).toContain(good);
+
+    await inCopyWindow(await ownerWindow(start()), async (window) => {
+      const minds = await (await coreOf(window)).evaluate((api) => api.listMinds());
+      expect(minds.map((mind) => mind.title)).toContain("Harbour");
+    });
+    expect(await problemsShown()).toHaveLength(1);
+  });
+
+// protects=damage in a part of the database nobody reads is told once, with a way back that asks before it does anything, and opening the Library as it is keeps the good copy; fails_when=the notice doesn't come or comes with no copy, the restart isn't asked to restore, or a later copy pushes the good one out; no_claim=the new start itself, which Electron makes after exit.
+test("damage found while the app runs offers a restart that restores, or opens as it is", async () => {
+  test.setTimeout(240_000);
+  const made = await libraryWithCopy();
+  const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+  const good = `incarnamind-${twoDaysAgo.slice(0, 19).replaceAll(":", "")}Z.db`;
+  await rename(join(copiesFolder(), made), join(copiesFolder(), good));
+  damageTable(join(data, "incarnamind.db"), "word_export_files");
+
+  const running = start("ready", [], "en", "restore", { copyQuietMs: 500 });
+  await inCopyWindow(await ownerWindow(running), async (window) => {
+    const notice = window.getByTestId("library-damage");
+    await expect(notice).toContainText(
+      /The file that holds your notes is damaged\. There is a copy of \d+ \w+/,
+      { timeout: 30_000 },
+    );
+    await window.screenshot({ path: test.info().outputPath("library-damage.png") });
+    await notice.getByTestId("library-damage-restart").click();
+  });
+  await done(running);
+  await waitForHelpersToEnd(data);
+  const asked = (await events()).filter((event) => event.kind === "relaunch");
+  expect(asked).toMatchObject([
+    { options: { args: expect.arrayContaining(["--restore-library"]) } },
+  ]);
+  expect(await problemsShown()).toEqual([]);
+  expect(await copiesKept()).toEqual([good]);
+
+  const anyway = start("ready", [], "en", "open-anyway", {
+    args: ["--restore-library"],
+    copyQuietMs: 500,
+  });
+  await inCopyWindow(await ownerWindow(anyway), async (window) => {
+    const minds = await (await coreOf(window)).evaluate((api) => api.listMinds());
+    expect(minds.map((mind) => mind.title)).toContain("Harbour");
+  });
+  expect(await problemsShown()).toMatchObject([
+    {
+      title: "Restore your notes from a copy",
+      visibleWindows: 0,
+      buttons: [
+        expect.stringMatching(restoreButton.en),
+        "Quit",
+        "Save a problem report…",
+        "Show the folder",
+        "Open anyway",
+      ],
+    },
+  ]);
+  await kill(anyway);
+  expect(await copiesKept()).toEqual([good]);
+
+  await done(start("ready", [], "en", "restore", { args: ["--restore-library"] }));
+  const restarts = (await events()).filter((event) => event.kind === "relaunch");
+  expect(restarts).toHaveLength(2);
+  expect(restarts.at(-1)).toMatchObject({
+    options: { args: expect.not.arrayContaining(["--restore-library"]) },
+  });
+  expect(await oldData()).toHaveLength(1);
+  expect(titlesIn(join(data, "incarnamind.db"))).toContain("Harbour");
 });
 
 function damageTable(file: string, table: string): void {

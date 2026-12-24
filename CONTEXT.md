@@ -254,6 +254,10 @@ _Avoid_: snapshot, version, backup, undo
 The hand edits of one deck made in one go, from the first gesture on its slides until no tab of the window shows the deck any more, the deck changes elsewhere or is put back, or the window closes (#149); one whose change waits to be written goes on until it is. Each gesture of a sitting is one step of Undo. Before a deck of the User's own takes its first, IncarnaMind keeps the file as it stood (ADR-0010), which Put back as it was writes back; a deck an agent handed over takes one new version for the sitting. The interface doesn't name it.
 _Avoid_: session, editing session
 
+**Library copy**:
+A copy of the database that IncarnaMind makes by itself in the data folder, for at most 7 days, to restore the User's Notes from when the database is damaged or lost. Never a backup, which the User makes and keeps elsewhere.
+_Avoid_: backup, snapshot, Checkpoint
+
 **Recently deleted**:
 Where a deleted Note, Conversation, Document, Folder or Canvas waits for 30 days, from where it can be restored or deleted permanently. Deleting never touches the User's files.
 _Avoid_: trash, bin, archive
