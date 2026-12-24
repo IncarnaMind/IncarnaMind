@@ -8,7 +8,8 @@
  * laughs"). Only the five predefined entities and numeric character
  * references are decoded.
  */
-import { ExtractionError } from "./errors";
+import { ExtractionError, tooLargeToOpen } from "./errors";
+import { MAX_PART_BYTES } from "./zip";
 
 export interface XmlElement {
   /** The qualified name as written, e.g. "w:p". */
@@ -199,7 +200,8 @@ export function textOf(node: XmlNode): string {
  * chunks, one complete element at a time, parsed: for parts too large to
  * parse whole, such as a sheet's rows. What comes between them is skipped,
  * and they mustn't nest in each other. Stop early by breaking out of the loop. A part that ends
- * inside one of them throws, unless `lastMayBeCut`: then that element is left out.
+ * inside one of them throws, unless `lastMayBeCut`: then that element is left out. So does one
+ * longer than `MAX_PART_BYTES` characters, the most any part parsed whole may hold.
  */
 export async function* streamElements(
   chunks: AsyncIterable<string>,
@@ -208,8 +210,29 @@ export async function* streamElements(
 ): AsyncGenerator<XmlElement> {
   const open = new RegExp(`<(?:[\\w.-]+:)?(?:${names.join("|")})(?=[\\s/>])`, "g");
   let buffer = "";
+  // The element being read, while its end hasn't come: only what arrives is searched for the end,
+  // since searching all of it again for each chunk takes hours on an element that never closes.
+  let pieces: string[] = [];
+  let held = 0;
+  let awaited = "";
+  let tail = "";
+  let unclosed = "";
   for await (const chunk of chunks) {
-    buffer += chunk;
+    if (awaited !== "") {
+      pieces.push(chunk);
+      held += chunk.length;
+      if (held > MAX_PART_BYTES) throw tooLargeToOpen(MAX_PART_BYTES / 1024 / 1024);
+      const searched = tail + chunk;
+      if (!searched.includes(awaited)) {
+        tail = searched.slice(-awaited.length);
+        continue;
+      }
+      buffer = pieces.join("");
+    } else {
+      buffer += chunk;
+    }
+    awaited = "";
+    unclosed = "";
     let consumed = 0;
     for (;;) {
       open.lastIndex = consumed;
@@ -222,28 +245,32 @@ export async function* streamElements(
       const tagEnd = buffer.indexOf(">", start.index);
       if (tagEnd < 0) {
         consumed = start.index;
+        awaited = ">";
+        unclosed = start[0];
         break;
       }
       let end: number;
       if (buffer[tagEnd - 1] === "/") {
         end = tagEnd + 1;
       } else {
-        const qualified = start[0].slice(1);
-        const close = buffer.indexOf(`</${qualified}>`, tagEnd);
-        if (close < 0) {
+        const close = `</${start[0].slice(1)}>`;
+        const closed = buffer.indexOf(close, tagEnd);
+        if (closed < 0) {
           consumed = start.index;
+          awaited = close;
+          unclosed = start[0];
           break;
         }
-        end = close + qualified.length + 3;
+        end = closed + close.length;
       }
       yield parseXml(buffer.slice(start.index, end));
       consumed = end;
     }
     buffer = buffer.slice(consumed);
+    pieces = awaited === "" ? [] : [buffer];
+    held = buffer.length;
+    tail = buffer.slice(-awaited.length);
   }
-  if (lastMayBeCut) return;
-  open.lastIndex = 0;
   // A part that ends inside an element asked for lost the rest of it (#3963).
-  const unclosed = open.exec(buffer);
-  if (unclosed) throw broken(`${unclosed[0]}> isn't closed`);
+  if (unclosed && !lastMayBeCut) throw broken(`${unclosed}> isn't closed`);
 }
