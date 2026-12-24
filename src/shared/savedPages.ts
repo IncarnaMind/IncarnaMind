@@ -10,17 +10,25 @@ export interface SavedFromPage {
   status?: DocumentStatus;
   web?: { address: string } | null;
   found?: { address: string | null } | null;
+  savedFrom?: string | null;
 }
+
+/** The pages a Document is a copy of, by `pageKey`: as added, as found, or as its own file says. */
+export const pagesSavedAs = ({ web, found, savedFrom }: SavedFromPage): string[] => [
+  ...new Set(
+    [web?.address, found?.address, savedFrom].flatMap((each) => (each ? [pageKey(each)] : [])),
+  ),
+];
 
 const entryKey = (page: string) => `saved-page:${page}`;
 
 /** An entry for each page a Document that can be searched was saved from. */
 export function savedPageEntries(documents: Iterable<SavedFromPage>): Map<string, string> {
   const entries = new Map<string, string>();
-  for (const { id, status, web, found } of documents) {
-    if (status !== "ready") continue;
-    const pages = [web?.address, found?.address].flatMap((each) => (each ? [pageKey(each)] : []));
-    for (const page of new Set(pages)) {
+  for (const document of documents) {
+    if (document.status !== "ready") continue;
+    const { id } = document;
+    for (const page of pagesSavedAs(document)) {
       const known = entries.get(entryKey(page));
       entries.set(entryKey(page), known === undefined ? id : `${known},${id}`);
     }

@@ -16,7 +16,7 @@ import {
   type Document,
   type ReferenceLookupResult,
 } from "../../src/core";
-import { METADATA_VERSION } from "../../src/core/documents/processing";
+import { METADATA_CURRENT_SINCE } from "../../src/core/documents/metadataVersion";
 import { webPageReference } from "../../src/core/referenceRecords/read";
 import { openDatabase } from "../../src/core/storage";
 import { missingDetails } from "../../src/shared/references";
@@ -352,7 +352,7 @@ describe("Reference records, read from the file", () => {
     // As a database from before migration 42 leaves them: read by an older metadata version, no record.
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     db.run("DELETE FROM reference_records");
-    db.run("UPDATE documents SET metadata_version = ?", [BigInt(METADATA_VERSION - 1)]);
+    db.run("UPDATE documents SET metadata_version = ?", [BigInt(METADATA_CURRENT_SINCE - 1)]);
     db.close();
 
     const core = startCore(dataDir);
