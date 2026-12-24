@@ -1,0 +1,238 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import type { SystemCalendarEvent } from "../src/core/adapters";
+import { translate } from "../src/shared/i18n";
+import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
+import {
+  capture,
+  coreOf,
+  createDataFolder,
+  dismissChatSetup,
+  interceptSkillPicker,
+  launchApp,
+  pointAndClick,
+  removeDataFolder,
+  runCommand,
+  setLanguage,
+  setWindowSize,
+  showSettingsPage,
+} from "./app";
+
+/*
+ * What a User sets before a meeting, each of the smaller controls pressed as a person would and
+ * looked at for what it did (#332), at the width of a small laptop: the calendars behind Coming
+ * up, the switches of Settings › Meetings and the meeting templates.
+ */
+
+const HOUR = 3_600_000;
+
+const BOARD = `---
+name: harbour-board
+description: Harbour boards
+metadata:
+  incarnamind-kind: meeting-template
+---
+
+Record the resolutions.
+`;
+
+let dataDir: string;
+let sources: string;
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+  sources = await createDataFolder();
+});
+test.afterEach(async () => {
+  for (const dir of [dataDir, sources]) await removeDataFolder(dir);
+});
+
+const event = (calendarId: string, title: string, inHours: number): SystemCalendarEvent => ({
+  calendarId,
+  id: title,
+  externalId: title,
+  occurrence: null,
+  title,
+  start: new Date(Date.now() + inHours * HOUR).toISOString(),
+  end: new Date(Date.now() + (inHours + 1) * HOUR).toISOString(),
+  allDay: false,
+  status: "confirmed",
+  organizer: null,
+  attendees: [],
+  url: null,
+  notes: null,
+  location: null,
+});
+
+const deviceSettings = async (window: Page) =>
+  (await coreOf(window)).evaluate(async (core) => (await core.getSettings()).device);
+
+for (const language of ["en", "zh-CN"] as const) {
+  const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
+
+  // protects=a calendar connected from Home, one of its calendars left out, its meetings from ⌘K, and Disconnect with Undo; fails_when=a press does nothing, the wrong calendar is left out, or Undo doesn't bring it back.
+  test(`the calendars behind Coming up, from Home, Settings and ⌘K (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir, {
+      systemCalendar: {
+        access: "not-asked",
+        answer: "allowed",
+        calendars: [
+          { id: "home", title: "Home", source: "iCloud", kind: "caldav" },
+          { id: "work", title: "Work", source: "iCloud", kind: "caldav" },
+        ],
+        events: [event("home", "Dentist", 1), event("work", "Design review", 2)],
+      },
+    });
+    try {
+      await setWindowSize(app, window, 1024, 700);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+
+      const comingUp = window.getByTestId("home-coming-up");
+      const titles = comingUp.getByTestId("home-meeting-title");
+      await expect(comingUp.getByTestId("home-coming-up-none")).toBeVisible();
+      await pointAndClick(window, comingUp.getByTestId("calendar-connect-menu"));
+      const choices = window.getByTestId("calendar-connect-choice");
+      await expect(choices).toHaveCount(1);
+      await capture(window, `connect-calendar-menu-${language}`);
+      await pointAndClick(window, choices);
+      await expect(titles).toHaveText(["Dentist", "Design review"]);
+      await capture(window, `coming-up-${language}`);
+
+      // One of the account's calendars left out, and Undo at its own section.
+      await runCommand(window, "calendars.choose", t("comingUp.command.choose"));
+      const settings = window.getByTestId("settings");
+      const calendars = settings.getByTestId("calendar-settings");
+      const detail = calendars.getByTestId("calendar-account-detail");
+      await expect(detail).toHaveText(t("calendars.counted.mac", { counted: 2, total: 2 }));
+      await pointAndClick(window, calendars.getByTestId("calendar-choose"));
+      const home = calendars.getByTestId("calendar-choice").filter({ hasText: "Home" });
+      await expect(home).toHaveAttribute("aria-checked", "true");
+      await capture(window, `choose-calendars-${language}`);
+      await pointAndClick(window, home);
+      await expect(home).toHaveAttribute("aria-checked", "false");
+      await expect(detail).toHaveText(t("calendars.counted.mac", { counted: 1, total: 2 }));
+      await window.keyboard.press("Escape");
+      await expect(home).toHaveCount(0);
+      await window.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(titles).toHaveText(["Design review"]);
+
+      // ⌘K takes notes for the meeting it names.
+      await runCommand(window, "comingUp.takeNotes1", "Design review");
+      await expect(window.locator('[data-testid="event-bar"]:visible')).toBeVisible();
+      await expect(window.locator('[data-testid="mind-tab"][aria-selected="true"]')).toContainText(
+        "Design review",
+      );
+
+      await runCommand(window, "calendars.choose", t("comingUp.command.choose"));
+      await pointAndClick(window, calendars.getByTestId("calendar-disconnect"));
+      await expect(calendars.getByTestId("calendar-account")).toHaveCount(0);
+      const undone = calendars.getByTestId("undo-message");
+      await expect(undone).toContainText(
+        t("calendars.disconnected", { service: t("calendars.service.mac") }),
+      );
+      await capture(window, `calendar-disconnected-${language}`);
+      await pointAndClick(window, calendars.getByTestId("undo-action"));
+      await expect(calendars.getByTestId("calendar-account")).toHaveCount(1);
+      await pointAndClick(window, calendars.getByTestId("calendar-disconnect"));
+      await expect(calendars.getByTestId("calendar-account")).toHaveCount(0);
+      await window.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await runCommand(window, "calendars.connect", t("comingUp.command.connect"));
+      await expect(calendars.getByTestId("calendar-connect-row")).toBeInViewport();
+    } finally {
+      await app.close();
+    }
+  });
+
+  // protects=the switches and the number of Settings › Meetings are kept, and the templates' folder import, its Cancel, its reason, filling and Restore do what they say; fails_when=a setting isn't kept, Cancel imports, or a removed template stays gone.
+  test(`Settings › Meetings: its switches, the pictures of a meeting and the templates (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await setWindowSize(app, window, 1024, 700);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await pointAndClick(
+        window,
+        window.getByTestId("sidebar-footer").getByRole("button", { name: t("sidebar.settings") }),
+      );
+      const page = await showSettingsPage(window, "meetings");
+
+      const { meetingScreenAsk, meetingPanel } = await deviceSettings(window);
+      const screen = page.getByTestId("meetings-screen-ask");
+      await pointAndClick(window, screen);
+      await expect
+        .poll(async () => (await deviceSettings(window)).meetingScreenAsk)
+        .toBe(!meetingScreenAsk);
+      await expect(screen).toHaveAttribute("aria-checked", `${!meetingScreenAsk}`);
+      const panel = page.getByTestId("help-panel-setting");
+      await pointAndClick(window, panel);
+      await expect
+        .poll(async () => (await deviceSettings(window)).meetingPanel)
+        .toBe(!meetingPanel);
+      await expect(panel).toHaveAttribute("aria-checked", `${!meetingPanel}`);
+
+      const pictures = page.getByLabel(t("meetings.settings.pictureLimit"));
+      await pictures.fill("12");
+      await pictures.press("Tab");
+      const limit = async () => (await deviceSettings(window)).meetingScreenPictureLimit;
+      await expect.poll(limit).toBe(12);
+      await pictures.fill("-3");
+      await pictures.press("Tab");
+      await expect(pictures).toHaveValue("12");
+      expect(await limit()).toBe(12);
+      await capture(window, `meeting-settings-${language}`);
+
+      // A template from a folder: looked at and left, then a folder with none says why.
+      await pointAndClick(window, page.getByTestId("meeting-templates-disclosure"));
+      const section = page.getByTestId("skills-meetings");
+      const templates = section.getByTestId("skill-item");
+      const all = await templates.count();
+      const board = join(sources, "harbour-board");
+      await mkdir(board);
+      await writeFile(join(board, "SKILL.md"), BOARD);
+      const choose = async (folder: string) => {
+        await interceptSkillPicker(window, folder);
+        await pointAndClick(window, section.getByTestId("skill-import"));
+        await pointAndClick(window, section.getByTestId("skill-import-folder"));
+      };
+      await choose(board);
+      const preview = section.getByTestId("skill-preview");
+      await expect(preview.getByTestId("skill-preview-description")).toHaveText("Harbour boards");
+      await capture(window, `template-preview-${language}`);
+      await pointAndClick(
+        window,
+        preview.getByRole("button", { name: t("skills.preview.cancel") }),
+      );
+      await expect(preview).toHaveCount(0);
+      await expect(templates).toHaveCount(all);
+      const empty = join(sources, "Empty");
+      await mkdir(empty);
+      await choose(empty);
+      const problem = section.getByTestId("skill-import-error");
+      await pointAndClick(window, problem.getByText(t("skills.error.details"), { exact: true }));
+      await expect(problem.locator("details p")).not.toHaveText("");
+      await capture(window, `template-refused-${language}`);
+
+      const sales = section.locator('[data-skill-name="meeting-sales"]');
+      const fill = section.getByTestId("meeting-template-fill-uncovered");
+      await pointAndClick(window, sales.getByTestId("skill-menu"));
+      const filled = (await fill.getAttribute("aria-checked")) === "true";
+      await capture(window, `template-menu-${language}`);
+      await pointAndClick(window, fill);
+      await expect(fill).toHaveCount(0);
+      await pointAndClick(window, sales.getByTestId("skill-menu"));
+      await expect(fill).toHaveAttribute("aria-checked", `${!filled}`);
+      await pointAndClick(window, section.getByTestId("skill-remove"));
+      await expect(sales).toHaveCount(0);
+      const restore = section.getByTestId("skill-restore-built-ins");
+      await capture(window, `template-removed-${language}`);
+      await pointAndClick(window, restore);
+      await expect(sales).toHaveCount(1);
+      await expect(restore).toHaveCount(0);
+    } finally {
+      await app.close();
+    }
+  });
+}
