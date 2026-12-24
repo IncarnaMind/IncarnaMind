@@ -128,6 +128,7 @@ jobs:
   # The way of a new User on Windows, from the first run to a checked Word file. The Linux shards
   # above can't see what only Windows does: its file locks, PowerShell, window buttons and fonts
   # (#4983). Every spec there takes 8 hours, so the rest runs before a release (windows-sweep.yml).
+  # The last four are here for the meeting panel's field, which Linux doesn't show (#2925).
   specs-windows:
     name: Smoke specs (Windows)
     uses: ./.github/workflows/specs.yml
@@ -142,6 +143,8 @@ jobs:
         e2e/checkInConversation.spec.ts e2e/agentsSettings.spec.ts e2e/settings.spec.ts
         e2e/export.spec.ts e2e/exportChecks.spec.ts e2e/savedWordFile.spec.ts
         e2e/failedWrite.spec.ts e2e/aiWriteUndo.spec.ts e2e/lazyStartup.spec.ts
+        e2e/quickNote.spec.ts e2e/askBar.spec.ts e2e/callHelpThread.spec.ts
+        e2e/meetingInAppModel.spec.ts
 
   packaged-linux:
     name: Packaged app (Linux)

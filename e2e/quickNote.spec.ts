@@ -251,7 +251,7 @@ test("quick note: ⌃⌥N opens a collapsed or closed panel with the cursor in t
   await app.close();
 });
 
-test('quick note: "/su" lists Sum up so far first and Enter asks it; Esc closes the list and clears the "/"; a "/" later in a line opens nothing', async () => {
+test('quick note: "/su" lists Sum up so far first and Enter asks it, as a click on a row does; Esc closes the list and clears the "/"; a "/" later in a line opens nothing', async () => {
   test.setTimeout(90_000);
   const { app, window, panel } = await recording();
   const field = fieldOf(panel);
@@ -275,6 +275,16 @@ test('quick note: "/su" lists Sum up so far first and Enter asks it; Esc closes 
   await expect(list).toBeVisible();
   await panel.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+
+  await panel.keyboard.type("/what");
+  await pointAndClick(
+    panel,
+    list.getByTestId("help-prompt").filter({ hasText: "What to ask next" }),
+  );
+  await expect(list).toHaveCount(0);
+  await expect(suggestion.last().getByTestId("help-heading")).toContainText("What to ask next");
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
 
