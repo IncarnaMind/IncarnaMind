@@ -709,3 +709,60 @@ for (const ask of ["none", "light", "detailed"] as const)
     if (ask !== "none") say(`ASKED ${JSON.stringify(await allocators(day.app, day.window, ask))}`);
     await day.app.close();
   });
+
+for (const [length, rounds] of [
+  ["briefly", 5],
+  ["whole", 240],
+] as const)
+  test(`what makes the steps slower, ${length}`, async () => {
+    test.setTimeout(200 * 60_000);
+    let day = await start();
+    const QUICK = [
+      "open and close a Note",
+      "open and close a PDF",
+      "open and close a workbook",
+      "type in a Note",
+      "search",
+    ];
+    const measure = async (title: string) => {
+      for (let round = 0; round < 3; round++) for (const name of QUICK) await run(day, name);
+      taken.clear();
+      for (let round = 0; round < 15; round++) for (const name of QUICK) await run(day, name);
+      const ms = Object.fromEntries(
+        [...taken].map(([name, each]) => [name, Math.round(each.ms / each.times)]),
+      );
+      taken.clear();
+      say(`SPEED ${title}: ${JSON.stringify(ms)}`);
+    };
+    try {
+      await measure("at first");
+      const names = Object.keys(STEPS).filter((name) => !name.startsWith("ask"));
+      for (let round = 0; round < rounds; round++)
+        for (const name of names)
+          if (!/meeting|second window/.test(name) || round % 5 === 0) await run(day, name);
+      await measure("after the day");
+      await day.window.reload();
+      await expect(day.window.getByTestId("sidebar")).toBeVisible({ timeout: 20_000 });
+      await measure("the window loaded again");
+      await day.app.close();
+      const { app, window } = await launchApp(folders.data, {
+        home: folders.home,
+        ownAi: await installOwnAiDriverShim(folders.bin),
+        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: folders.ai },
+        transcriber: { theirLines: ["The ramp works start on the third of March."] },
+      });
+      app.context().setDefaultTimeout(30_000);
+      await setWindowSize(app, window, 1440, 900);
+      day = { ...day, app, window };
+      await measure("the app started again");
+      const meetings = await window.evaluate(async () => {
+        const core = (globalThis as unknown as Core).incarnamind;
+        const all = await core.listMeetings();
+        return all.length;
+      });
+      say(`MEETINGS ${meetings}`);
+    } finally {
+      await day.app.close();
+    }
+    expect(failed).toBe(0);
+  });
