@@ -1,5 +1,5 @@
 /**
- * Off-main-thread `fs.watch` host used on macOS and Linux (#4407).
+ * Off-main-thread `fs.watch` host (#4407).
  * - On macOS, libuv's `uv__fsevents_close` waits synchronously on `fseventsd`, which can stall
  *   the Electron main process for seconds when the OS daemon is busy.
  * - On Linux, Node's JS recursive watcher (`internal/fs/recursive_watch.js`) calls `lstatSync` /
@@ -7,6 +7,8 @@
  *   `ENOTDIR`, raising an uncaught exception when a watched root or subfolder turns unreadable or
  *   is replaced. Hosting `fs.watch` in this unref'd worker isolates the core process and tears down
  *   only the faulting folder's watcher so sibling folders keep their live watch.
+ * - On Windows, libuv asks the disk for the long name of every changed file before it calls back,
+ *   on the thread that watches: a busy disk held the Electron main process for seconds (#4184).
  */
 import { type FSWatcher, openSync, readSync, realpathSync, watch } from "node:fs";
 import { resolve, sep } from "node:path";

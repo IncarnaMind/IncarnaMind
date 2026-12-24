@@ -25,7 +25,7 @@ const FACTS = `# Harbour facts\n\n${LINES.join("\n\n")}\n`;
 
 async function setUp() {
   const clock = manualClock();
-  const checking = await checkingCore(() => "supported", undefined, clock.now);
+  const checking = await checkingCore(() => "supported", undefined, { now: clock.now });
   const { core, press } = checking;
   const files = await createSourceFolder();
   const facts = await writeSourceFile(files, "Harbour facts.md", FACTS);
@@ -126,7 +126,7 @@ describe("a folder unlinked, then linked again", { timeout: 60_000 }, () => {
     clock.advance(31 * DAY);
     await core.close();
 
-    const { core: next } = await checkingCore(() => "supported", dataDir, clock.now);
+    const { core: next } = await checkingCore(() => "supported", dataDir, { now: clock.now });
     expect(held().checks.join()).not.toContain("moorings");
     expect(JSON.stringify(held().quotes)).not.toContain("moorings");
     await linkAndProcess(next, files);
