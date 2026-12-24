@@ -58,6 +58,7 @@ describe("the periods a text and its sentences are for", () => {
       { year: 2026, part: "q4" },
     ]);
     expect(periodsOfText(own, "Monthly report\nThe West was up on October.")).toEqual([own]);
+    expect(periodsOfText(null, "Annual report 2026\nMore")).toEqual([{ year: 2026 }]);
     expect(periodsOfText(null, "Supply agreement\nSigned on 3 March 2026")).toEqual([]);
   });
 

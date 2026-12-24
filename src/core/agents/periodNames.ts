@@ -28,13 +28,24 @@ const PARTS: readonly (readonly [form: RegExp, part: (found: string) => string])
   [/([上下])半年/u, (found) => (found === "上" ? "h1" : "h2")],
 ];
 
+const inName = (name: string) =>
+  periodsIn(
+    name
+      .normalize("NFKC")
+      .replace(/_/g, " ")
+      .replace(/(?<!\d)(20\d{2})(0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])?(?!\d)/g, "$1-$2"),
+  );
+
+/** What a file's name says besides its period: the same for each month's file of one kind. */
+export const nameWithoutPeriod = (name: string): string =>
+  PARTS.reduce((rest, [form]) => rest.replace(form, " "), inName(name).rest)
+    .replace(/[^\p{L}\d]+/gu, " ")
+    .trim()
+    .toLowerCase();
+
 /** The period one name gives: its finest, with the year standing elsewhere in it. */
 function periodOfName(name: string): Period | null {
-  const text = name
-    .normalize("NFKC")
-    .replace(/_/g, " ")
-    .replace(/(?<!\d)(20\d{2})(0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])?(?!\d)/g, "$1-$2");
-  const { periods, rest } = periodsIn(text);
+  const { periods, rest } = inName(name);
   const whole = periods.find(({ part }) => part !== undefined);
   if (whole) return whole;
   const year = periods.find((each) => each.year !== undefined)?.year;
@@ -111,7 +122,7 @@ function partsIn(line: string): string[] {
 
 const MONTHS_LONG = { m: 1, q: 3, h: 6 };
 /** The first month of a part, and its last. */
-function monthsOf(part: string): readonly [first: number, last: number] {
+export function monthsOf(part: string): readonly [first: number, last: number] {
   const long = MONTHS_LONG[part[0] as keyof typeof MONTHS_LONG];
   const last = Number(part.slice(1)) * long;
   return [last - long + 1, last];
@@ -163,10 +174,12 @@ function partsNamed(line: string, own: Period | undefined): Period[] {
 /** The periods a sentence of a text for `own` names, or compares with. */
 export function periodsNamed(line: string, own: Period | undefined): Period[] {
   const { periods } = periodsIn(line);
+  const ofYear = own?.year !== undefined && own.part === undefined;
   const before = own && MONTH_BEFORE.test(line) ? monthsAway(own, -1) : null;
-  const lastYear = own && YEAR_BEFORE.test(line) ? monthsAway(own, -12) : null;
+  const yearBefore = ofYear ? { year: (own.year ?? 0) - 1 } : own && monthsAway(own, -12);
+  const lastYear = YEAR_BEFORE.test(line) ? yearBefore : null;
   return distinct([
-    ...periods.filter(isMonthly),
+    ...periods.filter((each) => isMonthly(each) || (ofYear && !each.part && !each.unsure)),
     ...partsNamed(line, own),
     ...(before ? [before] : []),
     ...(lastYear ? [lastYear] : []),
@@ -179,6 +192,9 @@ const same = (a: Period, b: Period) =>
 const distinct = (periods: readonly Period[]): Period[] =>
   periods.filter((each, at) => periods.findIndex((other) => same(other, each)) === at);
 
+const yearsIn = (title: string): Period[] =>
+  periodsIn(title).periods.flatMap(({ year, part }) => (year && !part ? [{ year }] : []));
+
 /**
  * The periods a text is for: what its file's name and folder say, and the first of its opening
  * lines that gives one. The two differ where a copy still carries last month's name or title.
@@ -187,7 +203,9 @@ const distinct = (periods: readonly Period[]): Period[] =>
 export function periodsOfText(file: Period | null, begins: string): Period[] {
   for (const [at, line] of begins.split("\n").entries()) {
     const [stated] =
-      at === 0 ? periodsNamed(line, file ?? undefined) : periodsIn(line).periods.filter(isMonthly);
+      at === 0
+        ? [...periodsNamed(line, file ?? undefined), ...(file ? [] : yearsIn(line))]
+        : periodsIn(line).periods.filter(isMonthly);
     if (!stated) continue;
     if (!file) return [stated];
     return distinct([{ ...file, ...(same(file, stated) && yearOf(stated)) }, stated]);

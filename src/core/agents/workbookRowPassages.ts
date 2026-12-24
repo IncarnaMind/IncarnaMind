@@ -15,18 +15,13 @@ import {
   selectSearchedCheckPassages,
   takeTurns,
 } from "./diversePassages";
-import { ownPeriodSwap, type TextPeriods } from "./ownPeriodPassages";
+import { periodPassages } from "./monthFiles";
+import type { TextPeriods } from "./ownPeriodPassages";
 import { fromHeading, type PassageStatements } from "./passageStatements";
 import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
 import { type PeriodSheets, periodRowFinder, type SearchIn } from "./periodRowPassages";
 import { type SentencePassages, searchTextForSentence } from "./preloadCheckPassages";
-import {
-  passageHoldsRow,
-  selectPassagesForWorkbookCell,
-  stripCiteMarkers,
-  textHoldsRow,
-  workbookPassagesCoverCell,
-} from "./workbookCellCover";
+import { passageHoldsRow, selectPassagesForWorkbookCell, textHoldsRow } from "./workbookCellCover";
 import { workbookFigureOf } from "./workbookFigureForms";
 import {
   FIGURE_SEARCH_PARAMETERS,
@@ -41,8 +36,6 @@ import {
   underHeading,
 } from "./workbookOtherFigures";
 import { hasWorkbookCells } from "./workbookPageSize";
-
-export { stripCiteMarkers, workbookPassagesCoverCell };
 
 export interface PassageWindowSpan {
   readonly start: number;
@@ -161,7 +154,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     const hits = await searched(own);
     found.push(own === framed ? hits : takeTurns(hits, await searched(framed)));
   }
-  const ofOwnPeriod = await ownPeriodSwap(sentences, found, ownText, deps);
+  const ofPeriods = await periodPassages(sentences, found, ownText, deps);
   const rowsOfPeriod = await periodRowFinder(sentences, deps, searchIn);
   return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
     const own = ownText(sentence);
@@ -174,7 +167,8 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       windowOf,
       deps.sheets?.sheetOf,
     );
-    const searched = ofOwnPeriod(at, state.inScope, picked).map((passage) => {
+    const given = ofPeriods(at, state.inScope, picked);
+    const searched = given.picked.map((passage) => {
       const win = windowOf(passage);
       return state.formatWindow(passage, win, win.location);
     });
@@ -185,6 +179,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       passages: [...passages, ...rows],
       cites: entry?.cites ?? [],
       ...(rows.length > 0 && { ifRoom: new Set(rows) }),
+      ...(given.months && { months: given.months }),
     };
   });
 }
@@ -227,7 +222,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     foundByForm.push(await searched(query, FIGURE_SEARCH_PARAMETERS));
   }
 
-  const ofOwnPeriod = await ownPeriodSwap(sentences, found, queryOf, deps);
+  const ofPeriods = await periodPassages(sentences, found, queryOf, deps);
 
   const { statements } = deps;
   statements.trim();
@@ -248,7 +243,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     const windowOf = memoizedWindowOf(deps.windowFor, terms);
     const reachable = (found[at] ?? []).filter((each) => state.inScope.has(each.documentId));
     const searchedFirst = selectSearchedCheckPassages(reachable, state.inScope, terms, windowOf);
-    const basePicked = ofOwnPeriod(at, state.inScope, searchedFirst);
+    const { picked: basePicked, months } = ofPeriods(at, state.inScope, searchedFirst);
     const givenWay = searchedFirst.filter((each) => !basePicked.includes(each));
     const inScopeCandidates = reachable.filter((each) => !givenWay.includes(each));
     const formatItem = (passage: P): FormattedPassageWithSpan => {
@@ -329,6 +324,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
       spans,
       required,
       ...(shortened && { figure: shortened }),
+      ...(months && { months }),
     };
   });
 }

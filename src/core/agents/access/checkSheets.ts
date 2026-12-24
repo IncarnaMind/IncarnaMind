@@ -14,7 +14,7 @@ import { citeTag } from "../citations";
 import { allDocumentsOfGrant } from "../conversationFilesSession";
 import { fitCheckTaskPassages } from "../fitWorkbookPassages";
 import { RULES_GIVEN } from "../ownCheck";
-import { textPeriods } from "../ownPeriodPassages";
+import { isSheetFile, textPeriods } from "../ownPeriodPassages";
 import { PassageStatements } from "../passageStatements";
 import { attachPreloadOfferPassages, resolveCitedForTask } from "../preloadCheckPassages";
 import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
@@ -27,8 +27,6 @@ import type { AgentCheckTask, CheckAside, DrawnPart } from "./checkTypes";
 import type { createCitationCore } from "./citationCore";
 import type { AdmittedPairing } from "./noteTypes";
 import type { createAccessScope } from "./scope";
-
-const isSheetFile = (kind: string) => kind === "xlsx" || kind === "csv";
 
 /** What the runs that share a check have read, so each Passage is split once for all of them (#4232). */
 const statementsByShare = new WeakMap<object, PassageStatements<WindowedPassage>>();

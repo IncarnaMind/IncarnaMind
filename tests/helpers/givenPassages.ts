@@ -10,14 +10,24 @@ import { called, mindIdOf, runner } from "./ownRunShared";
 
 export type Given = { document: string; folder?: string; text: string };
 
+export interface GivenPage {
+  how: string;
+  sentences: string[];
+}
+
 /** The Passages a check of `target` hands over with each sentence, `files` being a Linked folder. */
-export async function givenFor(files: Readonly<Record<string, Buffer>>, target: string) {
+export async function givenFor(
+  files: Readonly<Record<string, Buffer>>,
+  target: string,
+  onPage: (page: GivenPage) => void = () => undefined,
+) {
   const given = new Map<string, Given[]>();
   const own = runner(async (agent, request) => {
     const mindId = mindIdOf(request);
     let page = (await called(agent, "check_mind_yourself", { mindId })).given;
     const passages = new Map<string, Given>();
     while (page.task && page.sentences?.length) {
+      onPage({ how: page.how ?? "", sentences: page.sentences.map(({ text }) => text) });
       for (const { ref, ...passage } of page.passages ?? []) passages.set(ref, passage);
       for (const { text, row, passages: refs = [] } of page.sentences) {
         given.set(

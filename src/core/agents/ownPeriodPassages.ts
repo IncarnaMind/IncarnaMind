@@ -13,13 +13,20 @@ import { yieldTurnIfLong } from "./passagesWithPauses";
 import { answers, partFor, periodOfFile, periodsNamed, periodsOfText } from "./periodNames";
 import { FIGURE } from "./periodRowPassages";
 import { type Period, periodOfCell, periodsIn } from "./statedPeriods";
+import { type YearOfText, yearOfText } from "./textYear";
 import { FIGURE_SEARCH_PARAMETERS } from "./workbookFigurePassages";
 import type { ResolveWorkbookPassagesDeps, WorkbookPassageCandidate } from "./workbookRowPassages";
+
+export const isSheetFile = (kind: string) => kind === "xlsx" || kind === "csv";
 
 /** What a check knows of the periods its text and its Documents are for. */
 export interface TextPeriods {
   readonly own: readonly Period[];
+  /** Null where the text counts by a financial year and doesn't say when that runs. */
+  readonly year: YearOfText | null;
   periodOf(documentId: string): Period | null;
+  /** The workbooks among `documentIds`, each with the folder it is in. */
+  workbooks(documentIds: readonly string[]): { id: string; name: string; folder?: string }[];
 }
 
 export function textPeriods(
@@ -29,8 +36,15 @@ export function textPeriods(
   const foldersOf = (documentId: string) => deps.placed?.foldersOf(documentId) ?? [];
   const checked = deps.checkedDocumentOf?.(mind.id);
   const file = periodOfFile(mindName(mind), checked ? foldersOf(checked) : []);
+  const begins = deps.textEnds?.(mind.id)?.begins ?? "";
   return {
-    own: periodsOfText(file, deps.textEnds?.(mind.id)?.begins ?? ""),
+    own: periodsOfText(file, begins),
+    year: yearOfText(begins),
+    workbooks: (documentIds) =>
+      deps.documentsNamed(documentIds).flatMap(({ id, name, kind }) => {
+        const [folder] = foldersOf(id);
+        return isSheetFile(kind) ? [{ id, name, ...(folder && { folder }) }] : [];
+      }),
     periodOf: (documentId) => {
       const [document] = deps.documentsNamed([documentId]);
       return document ? periodOfFile(document.name, foldersOf(documentId)) : null;
@@ -49,7 +63,7 @@ function periodOfTable(frame: AgentCheckFrame | undefined): Period | undefined {
 }
 
 /** The periods a sentence's figure may be of: its text's own, and those it names. */
-function periodsAsked(
+export function periodsAsked(
   sentence: AgentCheckSentence,
   own: readonly Period[],
   frame: AgentCheckFrame | undefined,
