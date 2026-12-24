@@ -5,12 +5,13 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import { paragraph, wordFile } from "../tests/helpers/word";
-import { openAll } from "./all";
+import { openAll, openFolderInAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
   linkFolderFromSidebar,
+  openLinkedFolderMenu,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -199,7 +200,7 @@ test("a source another app saved and holds: the check names it, and it is read b
   }
 });
 
-// protects=a linked folder's online-only file is counted and left on the server; fails_when=it is read, and so downloaded, unasked; no_claim=the attributes a real OneDrive file has, which only OneDrive can show.
+// protects=a linked folder's online-only file is counted and left on the server until the User asks for it; fails_when=it is read, and so downloaded, unasked, or asked for and not read; no_claim=the attributes a real OneDrive file has, which only OneDrive can show.
 test("an online-only file of a linked folder is left alone", async () => {
   test.setTimeout(120_000);
   const { app, window, files } = await launched("en");
@@ -212,7 +213,10 @@ test("an online-only file of a linked folder is left alone", async () => {
     execFileSync("fsutil", ["sparse", "setflag", away]);
     await truncate(away, 0);
     execFileSync("fsutil", ["file", "seteof", away, "400000"]);
+    const fees = join(folder, "Quay fees.md");
+    await writeFile(fees, "Mooring at the quay costs £40 a night.\n");
     execFileSync("attrib", ["+O", away]);
+    execFileSync("attrib", ["+O", fees]);
 
     await linkFolderFromSidebar(app, window, folder);
     await expect
@@ -222,13 +226,31 @@ test("an online-only file of a linked folder is left alone", async () => {
           return (await incarnamind.listLinkedFolders()).map(({ onlineOnly }) => onlineOnly.files);
         }),
       )
-      .toEqual([1]);
-    const names = await window.evaluate(async () => {
-      const { incarnamind } = globalThis as unknown as { incarnamind: CoreBridge };
-      return (await incarnamind.listDocuments()).map(({ name }) => name);
-    });
-    expect(names).toContain("Local");
-    expect(names).not.toContain("Away");
+      .toEqual([2]);
+    const names = () =>
+      window.evaluate(async () => {
+        const { incarnamind } = globalThis as unknown as { incarnamind: CoreBridge };
+        return (await incarnamind.listDocuments()).map(({ name }) => name);
+      });
+    expect(await names()).toContain("Local");
+    expect(await names()).not.toContain("Away");
+    expect(await names()).not.toContain("Quay fees");
+
+    // Asked for, they are read.
+    const row = await openFolderInAll(window, "OneDrive - Harbour");
+    const menu = await openLinkedFolderMenu(row);
+    await pointAndClick(window, menu.getByTestId("linkedFolder.download"));
+    await expect.poll(names, { timeout: 30_000 }).toContain("Quay fees");
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async () => {
+            const { incarnamind } = globalThis as unknown as { incarnamind: CoreBridge };
+            return (await incarnamind.searchDocumentText("Mooring")).length;
+          }),
+        { timeout: 30_000 },
+      )
+      .toBeGreaterThan(0);
   } finally {
     await app.close();
   }

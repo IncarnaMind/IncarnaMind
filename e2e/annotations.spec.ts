@@ -730,6 +730,15 @@ test("a plain-text Document draws its highlight and its comment mark", async () 
     window.getByTestId("annotations-panel").getByTestId("annotation-missing"),
   ).toHaveCount(1);
   await expect(lost).toHaveCount(0);
+
+  // Dismissed, the line goes and the list still keeps the highlight.
+  const tab = window.getByTestId("document-tab").locator("..");
+  await tab.getByTestId("tab-close").first().click();
+  await expect(viewer).toHaveCount(0);
+  await openDocumentAt(window, { documentId: await documentIdOf(window) });
+  await pointAndClick(window, viewer.getByTestId("viewer-lost-highlights-dismiss"));
+  await expect(lost).toHaveCount(0);
+  await expect(viewer.getByTestId("viewer-text")).toContainText("Nothing of it is left.");
   await app.close();
 });
 

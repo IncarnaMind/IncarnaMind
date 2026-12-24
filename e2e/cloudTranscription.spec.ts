@@ -267,6 +267,29 @@ test("with the Qwen key from Models and nothing chosen, the first recording send
   await shot(window, "meeting-sheet-qwen-refused-zh");
   await refused.getByTestId("meeting-line-change-key").click();
   await expect(window.getByTestId("settings")).toBeVisible();
+  await closeSettings(window);
+  await stopMeeting(window);
+
+  // The key replaced by one for Alibaba Cloud's other region: no audio goes there unasked, and the
+  // line leads to where the User chooses again.
+  await window.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const [old] = await bridge.listChatProviders();
+    await bridge.saveChatProvider({
+      kind: "qwen",
+      endpoint: "intl",
+      apiKey: "sk-qwen-intl-test",
+      modelId: "qwen3.7-plus",
+    });
+    if (old) await bridge.deleteChatProvider(old.id);
+  });
+  await setLanguage(window, "en");
+  await recordMeeting(window);
+  await openMeetingSheet(window);
+  await expect(refused).toBeVisible({ timeout: 20_000 });
+  await shot(window, "meeting-sheet-qwen-moved-en");
+  await pointAndClick(window, refused.getByTestId("meeting-line-choose-again"));
+  await expect(window.getByTestId("settings").getByTestId("meetings-route")).toBeVisible();
 });
 
 test("Settings › Meetings' line describes the route chosen in Settings › AI: this computer's line with cloud keys saved and in Local mode, a cloud service's line once chosen (#2661)", async () => {

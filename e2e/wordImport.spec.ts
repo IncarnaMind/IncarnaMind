@@ -400,6 +400,14 @@ test("a file that can't be imported says why, and no Mind is made", async () => 
   );
   await expect(dialog.getByTestId("word-import-confirm")).toHaveCount(0);
   await screenshot(dialog, "word-import-refused");
+  // Another file from the same dialog is read in its place.
+  const other = join(files, "New minutes.docx");
+  await writeFile(other, wordFile({ body: paragraph("The minutes, saved again.") }));
+  await interceptOpenDialog(app, other);
+  await pointAndClick(window, dialog.getByTestId("word-import-choose-another"));
+  await expect(dialog.getByTestId("word-import-refusal")).toHaveCount(0);
+  await expect(dialog.getByTestId("word-import-confirm")).toBeEnabled();
+  await expect(dialog).toContainText("New minutes");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   expect(await minds()).toBe(before);

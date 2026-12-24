@@ -6,9 +6,12 @@ import { createFakeCalendars, type FakeCalendarsServer } from "../tests/helpers/
 import {
   acceptPlainTextKeys,
   confirmFirstRecording,
+  coreOf,
   createDataFolder,
   interceptOpenExternal,
   launchApp,
+  openSettings,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -142,11 +145,15 @@ for (const language of ["en", "zh-CN"] as const) {
       // Linux with no keyring: the sign-in is kept only once the User accepts plain text.
       await acceptPlainTextKeys(window, calendars);
       await google.getByTestId("calendar-connect").click();
-      await expect(calendars.getByTestId("calendar-signing-in")).toHaveText(
-        new RegExp(t("calendars.signingIn")),
-      );
+      const signingIn = calendars.getByTestId("calendar-signing-in");
+      await expect(signingIn).toHaveText(new RegExp(t("calendars.signingIn")));
       await expect.poll(() => urlsOpened(app)).toHaveLength(1);
-      const [authorize] = await urlsOpened(app);
+      await pointAndClick(window, signingIn.getByTestId("calendar-sign-in-cancel"));
+      await expect(signingIn).toHaveCount(0);
+      await google.getByTestId("calendar-connect").click();
+      await expect(signingIn).toBeVisible();
+      await expect.poll(() => urlsOpened(app)).toHaveLength(2);
+      const authorize = (await urlsOpened(app)).at(-1);
       const back = fake.redirectFor(authorize ?? "");
       back.hostname = "127.0.0.1";
       expect((await fetch(back)).status).toBe(200);
@@ -163,6 +170,15 @@ for (const language of ["en", "zh-CN"] as const) {
         calendars.locator('[data-testid="calendar-account"][data-service="mac"]'),
       ).toContainText(t("calendars.counted.mac.one", { counted: 1, total: 1 }));
       await screenshot(window, `calendars-settings-connected-${language}-1440`);
+
+      // The service doesn't answer: the line says so, and Try again reads it once it does.
+      fake.google.failing = 503;
+      await (await coreOf(window)).evaluate(async (core) => void (await core.syncCalendars()));
+      await expect(connected.getByTestId("calendar-problem")).toBeVisible();
+      await screenshot(window, `calendars-problem-${language}`);
+      fake.google.failing = null;
+      await pointAndClick(window, connected.getByTestId("calendar-fix"));
+      await expect(connected.getByTestId("calendar-problem")).toHaveCount(0);
       await window.keyboard.press("Escape");
       await expect(settings).toBeHidden();
 
@@ -223,6 +239,15 @@ for (const language of ["en", "zh-CN"] as const) {
       // The Meeting takes over from the event's bar, recording after the first time's sheet.
       await expect(window.locator('[data-testid="event-bar"]:visible')).toHaveCount(0);
       await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
+
+      // Disconnected, its line offers to connect it again, which opens the sign-in.
+      const again = await openSettings(window, "meetings");
+      const opened = (await urlsOpened(app)).length;
+      await pointAndClick(window, connected.getByTestId("calendar-disconnect"));
+      await expect(connected).toHaveCount(0);
+      await pointAndClick(window, window.getByTestId("calendar-connect-again"));
+      await expect(again.getByTestId("calendar-signing-in")).toBeVisible();
+      await expect.poll(async () => (await urlsOpened(app)).length).toBe(opened + 1);
     } finally {
       await app.close();
     }

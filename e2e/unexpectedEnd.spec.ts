@@ -1,4 +1,4 @@
-import { access, mkdir, readFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -11,6 +11,7 @@ import {
   launchApp,
   nameMind,
   newMind,
+  pointAndClick,
   removeDataFolder,
 } from "./app";
 
@@ -243,6 +244,36 @@ test("a run killed while it hangs, with typing it never took, never says everyth
   await expect(next.window.getByTestId("unexpected-end").locator("p")).toHaveText(CLOSED);
   await expect(next.window.getByTestId("tab-group")).toContainText("Written before it hung");
   await expect(next.window.getByText("Everything up to then was kept")).toHaveCount(0);
+});
+
+// protects=the line after a session's end that couldn't store a Note's last changes, whose Open opens that Note (#332); fails_when=Open opens nothing, or the line stays silent; no_claim=a computer really shutting down with its disk full, whose record of the end the test writes itself.
+test("after a session's end that couldn't store a Note's changes, the next start names it and Open opens it", async () => {
+  const first = await launchApp(dataDir);
+  await dismissChatSetup(first.window);
+  await newMind(first.window);
+  await nameMind(first.window, "Site visit");
+  const mindId = await first.window.evaluate(async () => {
+    const { incarnamind } = globalThis as unknown as { incarnamind: CoreBridge };
+    return (await incarnamind.listMinds()).find((each) => each.title === "Site visit")?.id;
+  });
+  await newMind(first.window);
+  await nameMind(first.window, "Shopping");
+  await first.app.close();
+
+  const record = join(dataDir, "instance-info.json");
+  const ended = JSON.parse(await readFile(record, "utf8"));
+  const unsaved = { unsavedAtEnd: 2, unsavedMindsAtEnd: [{ mindId, count: 2 }] };
+  await writeFile(record, JSON.stringify({ ...ended, phase: "quitting", ...unsaved }));
+
+  const { app, window } = await launchApp(dataDir);
+  const line = window.getByTestId("unexpected-end");
+  await expect(line).toContainText("Site visit");
+  await screenshot(window, "session-end-note");
+  await pointAndClick(window, line.getByTestId("unexpected-end-open"));
+  await expect(window.locator('[data-testid="mind-tab"][aria-selected="true"]')).toContainText(
+    "Site visit",
+  );
+  await app.close();
 });
 
 test("a page that crashes a third time in a minute is left, and the log says so", async () => {

@@ -1,5 +1,5 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -10,9 +10,11 @@ import {
   createDataFolder,
   dismissChatSetup,
   exportFromMenu,
+  interceptOpenPath,
   nameMind,
   newMind,
   openExportOptions,
+  pathsOpened,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -182,5 +184,25 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await pointAndClick(window, result.getByTestId("export-unmarked-options"));
   await expect(sheet).toBeVisible();
   await expect(sheet.getByTestId("export-comment-failed-checks")).not.toBeChecked();
+
+  // A saved file the User changed since stays theirs: Change writes one beside it, and Open opens it.
+  await sheet.getByTestId("export-comment-failed-checks").check();
+  await sheet.getByTestId("export-save").click();
+  await expect(sheet).toBeHidden();
+  await openMenu();
+  await pointAndClick(window, docx);
+  await expect(comments).toHaveText("1 check comment");
+  const before = await readdir(out);
+  await writeFile(join(out, "Memo 4.docx"), "Changed by hand");
+  await pointAndClick(window, change);
+  await pointAndClick(window, change.getByTestId("export-comments-leave"));
+  await expect.poll(async () => (await readdir(out)).length).toBe(before.length + 1);
+  expect(await readFile(join(out, "Memo 4.docx"), "utf8")).toBe("Changed by hand");
+  const [beside] = (await readdir(out)).filter((name) => !before.includes(name));
+  await interceptOpenPath(app);
+  await pointAndClick(window, window.getByTestId("undo-open-copy"));
+  await expect
+    .poll(async () => (await pathsOpened(app)).map((path) => basename(path)))
+    .toEqual([beside]);
   await app.close();
 });
