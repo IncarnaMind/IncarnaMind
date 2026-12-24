@@ -1,0 +1,31 @@
+import { DatabaseSync } from "node:sqlite";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { buildAgentShim } from "../helpers/agents";
+import { makeRunner, setupHarbour } from "../helpers/conversationCheck";
+
+describe("an app left open for days", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=a conversation that grows prepares no statement of its own for each length it has had, so the statements the app keeps stay the same few; fails_when=a query names each turn or conversation with its own placeholder, so every request adds statements that are kept until the app quits
+  it("prepares no new statement for another request in a Note", async () => {
+    const { core, mind, events, pairings } = await setupHarbour(
+      makeRunner(async () => ({ kind: "finished", reply: "The harbour is busy." })),
+    );
+    const landed = () => events.filter((event) => event.state === "landed").length;
+    const askOnce = async (at: number) => {
+      await core.askInNote({ mindId: mind.id, words: `Question ${at}` });
+      await expect.poll(landed, { timeout: 10_000 }).toBe(at);
+      await core.noteTurnsForMind(mind.id);
+      await core.noteConversations();
+      await core.listAgentActivity(pairings["claude-code"]?.id ?? "");
+    };
+    for (let at = 1; at <= 4; at++) await askOnce(at);
+
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    for (let at = 5; at <= 8; at++) await askOnce(at);
+    expect(prepare.mock.calls.map(([sql]) => sql)).toEqual([]);
+    prepare.mockRestore();
+  });
+});
