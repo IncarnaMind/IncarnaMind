@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
@@ -27,5 +28,21 @@ describe("an app left open for days", () => {
     for (let at = 5; at <= 8; at++) await askOnce(at);
     expect(prepare.mock.calls.map(([sql]) => sql)).toEqual([]);
     prepare.mockRestore();
+  });
+
+  // protects=a request that ended is let go: a listener left on a signal joined to the app's own keeps the whole request in memory until the app quits; fails_when=a part of the request, such as the limit on its start, listens for its stop and never takes that back
+  it("leaves nothing listening for the stop of a request that ended", async () => {
+    const joined = vi.spyOn(AbortSignal, "any");
+    const { core, mind, events } = await setupHarbour(
+      makeRunner(async () => ({ kind: "finished", reply: "The harbour is busy." })),
+    );
+    await core.askInNote({ mindId: mind.id, words: "Is it busy?" });
+    await expect.poll(() => events.at(-1)?.state, { timeout: 10_000 }).toBe("landed");
+    const signals = joined.mock.results.map((each) => each.value as AbortSignal);
+    expect(signals.length).toBeGreaterThan(0);
+    await expect
+      .poll(() => signals.filter((each) => getEventListeners(each, "abort").length > 0).length)
+      .toBe(0);
+    joined.mockRestore();
   });
 });

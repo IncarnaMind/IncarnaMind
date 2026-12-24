@@ -31,6 +31,7 @@ export function createStartLimit(
   const end = () => {
     clearTimeout(timer);
     timer = undefined;
+    stopping.removeEventListener("abort", end);
   };
   stopping.addEventListener("abort", end, { once: true });
   return {
