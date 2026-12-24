@@ -57,6 +57,8 @@ const languageOf = (seed: number): Language => (seed % 4 < 2 ? "en" : "zh-CN");
 const ANSWERS_WITHIN_MS = 2_000;
 /** Nothing the scripted AI, the check or an export does takes this long: what still turns is stuck. */
 const WORK_ENDS_WITHIN_MS = 45_000;
+/** What a check says of a sentence it has not judged as it reads now. */
+const UNSETTLED = /^(?:checking|needs-recheck|kept|not-checked|opinion|none|)$/;
 /** For how many steps a control that came up is a new one. */
 const NEW_FOR = 6;
 /** What the search for a fault's shortest walk may take, for each seed. */
@@ -1061,10 +1063,7 @@ class Walk {
       ...look.wrong,
       ...look.marks.flatMap((mark) => {
         const first = this.judged.get(mark.id);
-        const settled = !/^(?:checking|needs-recheck|kept|not-checked|opinion|none|)$/.test(
-          mark.state,
-        );
-        return settled && first !== undefined && first !== mark.sentence
+        return !UNSETTLED.test(mark.state) && first !== undefined && first !== mark.sentence
           ? [
               {
                 kind: "a check result on a changed sentence",
@@ -1087,8 +1086,10 @@ class Walk {
       const still = new Set(reading(now).map(signature));
       for (const each of first) if (still.has(signature(each))) this.found(each);
     }
+    if (now.controls.some((each) => each.key.startsWith("note-check-stop"))) this.judged.clear();
     for (const mark of now.marks)
-      if (!this.judged.has(mark.id)) this.judged.set(mark.id, mark.sentence);
+      if (UNSETTLED.test(mark.state)) this.judged.delete(mark.id);
+      else if (!this.judged.has(mark.id)) this.judged.set(mark.id, mark.sentence);
     this.compareWords(now, step);
     this.shown.set(page, new Set(Object.keys(now.notes)));
     await this.compareClosed(page, now, step);
@@ -1311,6 +1312,8 @@ class Walk {
     if (!spot?.id) return null;
     await this.pressAt(page, spot.x, spot.y);
     await page.keyboard.press("End");
+    // The editor hears of a click a moment after it: nobody types within that moment.
+    await page.waitForTimeout(150);
     const inside = await page.evaluate(
       (id) =>
         document.activeElement?.matches('[data-testid="mind-editor"]') === true &&
@@ -1473,6 +1476,8 @@ class Walk {
         const target = await this.onScreen(page, step);
         if (!target || LEAVES_THE_TEST.test(`${target.key} ${target.name}`)) return;
         this.pressed.set(target.key, (this.pressed.get(target.key) ?? 0) + 1);
+        // A new check judges a sentence as it reads by then.
+        if (/^(?:note-check|claim-check-again) /.test(target.key)) this.judged.clear();
         return this.pressAt(page, target.x, target.y, step.kind === "menu" ? "right" : "left");
       }
       case "type":

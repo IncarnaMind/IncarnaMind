@@ -10700,7 +10700,7 @@
       box-shadow: none;
     }
   }
-  .format-menu-sizes {
+  .editor-popover.format-menu-sizes {
     width: 120px;
     max-height: min(360px, 60vh);
     overflow-y: auto;
