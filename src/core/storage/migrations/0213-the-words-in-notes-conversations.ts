@@ -22,7 +22,7 @@ export const migration: Migration = {
         tokenize = 'unicode61 remove_diacritics 2'
       );
 
-      INSERT INTO own_ai_turn_words (turn_id) SELECT id FROM own_ai_turns;
+      INSERT INTO own_ai_turn_words (turn_id) SELECT id FROM own_ai_turns WHERE deleted_at IS NULL;
 
       CREATE TRIGGER own_ai_turn_words_added AFTER INSERT ON own_ai_turns
       WHEN new.deleted_at IS NULL BEGIN
@@ -39,6 +39,11 @@ export const migration: Migration = {
       CREATE TRIGGER own_ai_turn_words_soft_delete AFTER UPDATE OF deleted_at ON own_ai_turns
       WHEN new.deleted_at IS NOT NULL BEGIN
         DELETE FROM own_ai_turn_words WHERE turn_id = new.id;
+      END;
+      -- A discarded request brought back with Undo.
+      CREATE TRIGGER own_ai_turn_words_restored AFTER UPDATE OF deleted_at ON own_ai_turns
+      WHEN old.deleted_at IS NOT NULL AND new.deleted_at IS NULL BEGIN
+        INSERT INTO own_ai_turn_words (turn_id) VALUES (new.id);
       END;
       CREATE TRIGGER own_ai_turn_words_delete AFTER DELETE ON own_ai_turns BEGIN
         DELETE FROM own_ai_turn_words WHERE turn_id = old.id;

@@ -22,11 +22,15 @@ import { note, writeMind } from "../helpers/minds";
 type Act = (agent: Agent, request: RunRequest, folder: string) => Promise<string | undefined>;
 
 async function setUp(replies: Record<string, string>, act?: Act) {
-  const world = await setupCoreWithFiles(async (agent, request, folder) => {
-    const said = await act?.(agent, request, folder);
-    const asked = Object.keys(replies).find((words) => request.prompt.includes(words));
-    return { kind: "finished", reply: said ?? (asked ? replies[asked] : "Done.") ?? "Done." };
-  });
+  const signedIn = { now: true };
+  const world = await setupCoreWithFiles(
+    async (agent, request, folder) => {
+      const said = await act?.(agent, request, folder);
+      const asked = Object.keys(replies).find((words) => request.prompt.includes(words));
+      return { kind: "finished", reply: said ?? (asked ? replies[asked] : "Done.") ?? "Done." };
+    },
+    { status: async () => ({ kind: signedIn.now ? "ready" : "signed-out" }) },
+  );
   const { core, events, pairing } = world;
   const noteWith = async (title: string, text = "The harbour opens in spring.") => {
     const mind = await core.createMind({ title });
@@ -46,7 +50,7 @@ async function setUp(replies: Record<string, string>, act?: Act) {
     expect(ended.state).toBe("landed");
     return { conversationId: ended.conversationId, turnId: ended.turnId };
   };
-  return { ...world, noteWith, ask };
+  return { ...world, signedIn, noteWith, ask };
 }
 
 const found = async (core: Core, query: string) =>
@@ -129,6 +133,36 @@ describe("the words in Notes' conversations", { timeout: 60_000 }, () => {
     await core.disconnectAgent(pairing.id);
     expect(await found(core, "turpentine")).toEqual([]);
     expect(indexed(dataDir, "turpentine")).toBe(0);
+  });
+
+  // protects=a request that wasn't sent, discarded and brought back with Undo, is found again, and so is its reply once it is sent; fails_when=the discard takes it out of the index for good
+  test("a discarded request is out at once, and found again after Undo", async () => {
+    const { core, dataDir, pairing, signedIn, noteWith, ask } = await setUp({
+      "quicksilver drums": "They are in the turpentine shed.",
+    });
+    const mindId = await noteWith("Kept");
+    signedIn.now = false;
+    const words = "Where are the quicksilver drums?";
+    const unsent = await core.askInNote({ mindId, pairingId: pairing.id, words });
+    if (unsent.kind !== "problem" || !unsent.conversationId || !unsent.turnId)
+      throw new Error("Expected an unsent request");
+    const { conversationId, turnId } = unsent;
+    expect(await core.searchNoteConversations("quicksilver")).toMatchObject([{ turnId }]);
+
+    expect(await core.discardInNote(conversationId, turnId)).toBe(true);
+    expect(await found(core, "quicksilver")).toEqual([]);
+    expect(indexed(dataDir, "quicksilver")).toBe(0);
+    expect(await core.restoreDiscardedInNote(conversationId, turnId, { request: words })).toBe(
+      "restored",
+    );
+    expect(await core.searchNoteConversations("quicksilver")).toMatchObject([{ turnId }]);
+
+    signedIn.now = true;
+    const sent = await ask(mindId, words, conversationId);
+    await core.discardInNote(conversationId, turnId);
+    expect(await core.searchNoteConversations("turpentine")).toMatchObject([
+      { turnId: sent.turnId, excerpt: "They are in the turpentine shed." },
+    ]);
   });
 
   // protects=conversations from before the update are found too, without the start waiting for them; fails_when=only new ones are
