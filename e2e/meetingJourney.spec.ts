@@ -1,7 +1,6 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import type { SystemCalendarEvent } from "../src/core/adapters";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import {
@@ -10,7 +9,6 @@ import {
   createDataFolder,
   dismissChatSetup,
   firstTranscriptLine,
-  interceptSkillPicker,
   launchApp,
   openMeetingSheet,
   panelOf,
@@ -20,7 +18,6 @@ import {
   runCommand,
   setLanguage,
   setWindowSize,
-  showSettingsPage,
   transcriptSaved,
 } from "./app";
 
@@ -43,18 +40,8 @@ test.afterEach(async () => {
   for (const dir of [dataDir, sources]) await removeDataFolder(dir);
 });
 
-const deviceSettings = async (window: Page) =>
-  (await coreOf(window)).evaluate(async (core) => (await core.getSettings()).device);
 const theMeeting = async (window: Page) =>
   (await coreOf(window)).evaluate(async (core) => (await core.listMeetings())[0] ?? null);
-const openMeetingSettings = async (window: Page, t: (key: MessageKey) => string) => {
-  await pointAndClick(
-    window,
-    window.getByTestId("sidebar-footer").getByRole("button", { name: t("sidebar.settings") }),
-  );
-  return showSettingsPage(window, "meetings");
-};
-
 for (const language of ["en", "zh-CN"] as const) {
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
 

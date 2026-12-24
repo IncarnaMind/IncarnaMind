@@ -126,8 +126,8 @@ const noteShown = (window: Page) => window.locator('[data-testid="mind-editor"]:
 for (const language of ["en", "zh-CN"] as const) {
   const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
 
-  // protects=a PDF's page, zoom, Find and area controls, also where a narrow viewer folds them into ⋯; fails_when=a press does nothing, goes the wrong way, or a folded tool differs from its button.
-  test(`a PDF's pages, zoom, Find and area, wide and narrow (${language})`, async () => {
+  // protects=a PDF's page, zoom and Find controls, also where a narrow viewer folds them into ⋯; fails_when=a press does nothing, goes the wrong way, or a folded tool differs from its button.
+  test(`a PDF's pages, zoom and Find, wide and narrow (${language})`, async () => {
     test.setTimeout(120_000);
     const { app, window } = await launchApp(dataDir);
     try {
@@ -170,12 +170,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await capture(window, `pdf-found-${language}`);
       await window.keyboard.press("Escape");
       await expect(viewer.getByTestId("pdf-find-bar")).toHaveCount(0);
-
-      const area = viewer.getByTestId("viewer-area-select");
-      await runCommand(window, "viewer.area.select", t("command.viewer.area.select"));
-      await expect(area).toHaveAttribute("aria-pressed", "true");
-      await window.keyboard.press("Escape");
-      await expect(area).toHaveAttribute("aria-pressed", "false");
 
       // Beside a Note, narrow: the zoom is in ⋯, and does the same there.
       await (await coreOf(window)).evaluate(async (core) => {
@@ -279,7 +273,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("picture-viewer")).toBeVisible();
       await capture(window, `markdown-picture-${language}`);
       await window.keyboard.press("Escape");
-      await expect(window.getByTestId("picture-viewer")).toHaveCount(0);
+      await expect(window.getByTestId("picture-viewer")).toBeHidden();
 
       await goByOutline(
         viewer,

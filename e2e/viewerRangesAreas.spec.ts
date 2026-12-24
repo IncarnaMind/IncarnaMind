@@ -22,6 +22,7 @@ import {
   paletteFound,
   pointAndClick,
   removeDataFolder,
+  runCommand,
   setLanguage,
   setWindowSize,
   stubClipboard,
@@ -696,6 +697,13 @@ test("an area over a PDF chart or picture hands off to the User's own AI, by too
     const pictureReq = await readWaitingRequest(launch);
     expect(pictureReq.title).toBe("Picture");
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
+
+    // ⌘K turns it on as the button does, and Esc stops it.
+    const area = window.getByTestId("viewer-area-select");
+    await runCommand(window, "viewer.area.select", "Select an area as a figure");
+    await expect(area).toHaveAttribute("aria-pressed", "true");
+    await window.keyboard.press("Escape");
+    await expect(area).toHaveAttribute("aria-pressed", "false");
   } finally {
     await app.close();
   }
