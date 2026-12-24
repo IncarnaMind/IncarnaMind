@@ -73,11 +73,28 @@ const idOf = (window: Page, name: string) =>
     name,
   );
 
-/** Presses the Check in front and waits until the run has ended. */
+/** What the Check button says, in either language, of sentences a check hasn't read. */
+const WAITING = /not checked yet|未核对/;
+
+/**
+ * Presses the Check in front and waits until the run has ended. Since alpha.10 a file read again
+ * keeps what stands of its results, and its card checks the rest.
+ */
 async function pressCheck(window: Page, kind: "note" | "file"): Promise<void> {
   const button = checkInFront(window, kind);
-  await expect(button).toHaveAttribute("data-state", "check", { timeout: 30_000 });
+  await expect(button).toHaveAttribute("data-state", kind === "file" ? /^(check|look)$/ : "check", {
+    timeout: 30_000,
+  });
+  const kept = (await button.getAttribute("data-state")) === "look";
   await pointAndClick(window, button);
+  if (kept) {
+    await expect(button).toHaveAttribute("title", WAITING);
+    await pointAndClick(
+      window,
+      window.getByTestId("file-check-card").getByTestId("file-check-again"),
+    );
+    await expect(button).not.toHaveAttribute("title", WAITING, { timeout: 60_000 });
+  }
   await expect(button).not.toHaveAttribute("data-state", "check", { timeout: 60_000 });
   await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 120_000 });
   await expect(button).not.toHaveAttribute("data-state", "checking");
