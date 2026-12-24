@@ -8,6 +8,7 @@ import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
+  caretAfter,
   catchCopies,
   checkCard,
   checkNote,
@@ -24,6 +25,7 @@ import {
   openSettings,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   urlsOpened,
   useLocalChatModel,
@@ -260,6 +262,18 @@ test("an agent-only User finds a bare page and a pill that asks their own AI; th
     await expect.poll(() => urlsOpened(app)).toHaveLength(4);
     expect(typedIn((await urlsOpened(app))[3])).toBe(noteNamed);
 
+    // So does ⌘K, for the sentence the caret is in and for all of them.
+    const fuelLine = frontMind(window).getByTestId("mind-editor").locator("p").first();
+    await caretAfter(window, fuelLine, "cost doubled");
+    await runCommandNamed(window, "check.askAgent", "agents.ask.fixCommand");
+    await expect.poll(() => urlsOpened(app)).toHaveLength(5);
+    expect(typedIn((await urlsOpened(app))[4])).toBe(fixLine);
+    await runCommandNamed(window, "check.askAgentAll", "agents.ask.fixAllCommand");
+    await expect.poll(() => urlsOpened(app)).toHaveLength(6);
+    expect(typedIn((await urlsOpened(app))[5])).toBe(
+      `Fix the 2 sentences IncarnaMind flagged in “${TITLE}”.`,
+    );
+
     // The pill's ⌄ holds the User's own AIs only, by the keyboard: no model is set up in
     // IncarnaMind from it (#3767).
     await window.getByTestId("own-ai-pill-others").focus();
@@ -283,8 +297,8 @@ test("an agent-only User finds a bare page and a pill that asks their own AI; th
       "已打开 Claude Code，请求已填好，在那里发送即可。",
     );
     await shot(window, "ask-opened-line-zh-CN");
-    await expect.poll(() => urlsOpened(app)).toHaveLength(5);
-    expect(typedIn((await urlsOpened(app))[4])).toBe(
+    await expect.poll(() => urlsOpened(app)).toHaveLength(7);
+    expect(typedIn((await urlsOpened(app))[6])).toBe(
       `把 IncarnaMind 在笔记“${TITLE}”里标出来的那句改好。`,
     );
     await pointAndClick(window, mark);

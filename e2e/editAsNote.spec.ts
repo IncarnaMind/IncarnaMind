@@ -16,6 +16,7 @@ import {
   noteCheck,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -32,19 +33,22 @@ const COST = "Dredging took 42% of annual capital spend.";
 const VANS = "Every freight van uses the north ramp.";
 const SOURCE = `# Harbour facts\n\nThe ferry carried 214,000 passengers in 2025.\n\n${COST}\n\nMost freight vans use the south ramp.\n`;
 
-const REPORT = wordFile({
-  numbering: NUMBERING,
-  body: [
-    paragraph("Harbour report", { style: "Heading1" }),
-    paragraph(`${run(TRIPS)}${run(` ${COST}`)}`),
-    paragraph(VANS),
-    paragraph("Moorings", { numId: 1 }),
-    table([
-      ["Quarter", "Trips"],
-      ["Spring", "120"],
-    ]),
-  ].join(""),
-});
+const reportWith = (...more: string[]) =>
+  wordFile({
+    numbering: NUMBERING,
+    body: [
+      paragraph("Harbour report", { style: "Heading1" }),
+      paragraph(`${run(TRIPS)}${run(` ${COST}`)}`),
+      paragraph(VANS),
+      paragraph("Moorings", { numId: 1 }),
+      table([
+        ["Quarter", "Trips"],
+        ["Spring", "120"],
+      ]),
+      ...more,
+    ].join(""),
+  });
+const REPORT = reportWith();
 
 let dataDir: string;
 let sources: string;
@@ -117,8 +121,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(button).toHaveAttribute("data-state", "look", { timeout: 30_000 });
       const count = (await button.getAttribute("title")) ?? "";
       expect(count).toContain("2");
-      const runs = (await readFile(log, "utf8")).length;
-
       const openCard = async () => {
         const card = window.getByTestId("file-check-card");
         if (!(await card.isVisible())) await pointAndClick(window, button);
@@ -131,6 +133,20 @@ for (const language of ["en", "zh-CN"] as const) {
         translate(language, "corrections.copy"),
         translate(language, "checks.file.editAsNote"),
       ]);
+
+      // Saved over since it was checked, the file isn't opened as a Note with old results: the card
+      // says so and checks the new version.
+      await writeFile(join(sources, "Harbour report.docx"), reportWith(paragraph("Signed.")));
+      await pointAndClick(window, actions.last());
+      const asked = (await readFile(log, "utf8")).length;
+      await pointAndClick(window, window.getByTestId("file-check-new-version"));
+      await expect
+        .poll(async () => (await readFile(log, "utf8")).length, { timeout: 30_000 })
+        .toBeGreaterThan(asked);
+      await expect(button).toHaveAttribute("data-state", "look", { timeout: 30_000 });
+      expect(await notesNamed(window, "Harbour report")).toBe(0);
+      const runs = (await readFile(log, "utf8")).length;
+      await openCard();
       await pointAndClick(window, actions.last());
 
       const note = frontMind(window);
@@ -139,8 +155,7 @@ for (const language of ["en", "zh-CN"] as const) {
       expect((await readFile(log, "utf8")).length).toBe(runs);
 
       await openDocumentFromAll(window, "Harbour report");
-      await openCard();
-      await pointAndClick(window, window.getByTestId("file-check-edit-as-note"));
+      await runCommandNamed(window, "check.editAsNote", "checks.file.editAsNote");
       await expect(note.getByTestId("mind-editor")).toContainText(TRIPS);
       expect(await notesNamed(window, "Harbour report")).toBe(1);
 

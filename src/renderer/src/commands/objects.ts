@@ -201,7 +201,8 @@ export const documentCommands: readonly Command[] = [
   },
   {
     id: "document.openBeside",
-    label: "command.openBeside",
+    // A Document opens to the left of what is in front (../../../core/layout).
+    label: "command.openBesideLeft",
     group: "open",
     appliesTo: ["document"],
     when: (ctx) => besideFront(ctx, "document"),

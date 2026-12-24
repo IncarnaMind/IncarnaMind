@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor, JSONContent } from "@tiptap/core";
 import type { CoreBridge } from "../src/core";
 import type { Language } from "../src/core/language";
+import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import { wordFile } from "../tests/helpers/word";
 import { allItems, openAll } from "./all";
@@ -21,6 +22,7 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   slideSelect,
@@ -522,6 +524,44 @@ for (const language of ["en", "zh-CN"] as const) {
     await pointAndClick(window, table.locator("td, th").first());
     await expect(tablePopover).toHaveCount(0);
 
+    // Table size… by the pointer: from column to column, the whole width typed, Cancel, and Apply.
+    const inUnit = (px: number) => (unit === "in" ? px / 96 : (px * 2.54) / 96);
+    const typedWidth = tablePopover.getByTestId("table-size-table-width");
+    const shownColumn = async (px: number) =>
+      expect
+        .poll(async () =>
+          Math.abs(
+            Number(await tablePopover.getByTestId("table-size-col-width").inputValue()) -
+              inUnit(px),
+          ),
+        )
+        .toBeLessThan(0.1);
+    const wholeWidth = unit === "in" ? "4.5" : "12";
+    const wholePx = (Number(wholeWidth) * 96) / (unit === "in" ? 1 : 2.54);
+    await openTableMenu();
+    await pointAndClick(window, menu.getByTestId("table.size"));
+    await pointAndClick(window, tablePopover.getByTestId("table-size-col-next"));
+    await shownColumn(at(savedTableWidths, 1));
+    await pointAndClick(window, tablePopover.getByTestId("table-size-col-prev"));
+    await shownColumn(at(savedTableWidths, 0));
+    await typedWidth.fill(wholeWidth);
+    await pointAndClick(
+      window,
+      tablePopover.getByRole("button", { name: translate(language, "editor.table.sizeCancel") }),
+    );
+    await expect(tablePopover).toHaveCount(0);
+    await expectWidths(savedTableWidths);
+    await openTableMenu();
+    await pointAndClick(window, menu.getByTestId("table.size"));
+    await typedWidth.fill(wholeWidth);
+    await pointAndClick(window, tablePopover.getByTestId("table-size-apply"));
+    await expect(tablePopover).toHaveCount(0);
+    await expect
+      .poll(async () => Math.abs((await tableBoxOf(table)).width - wholePx))
+      .toBeLessThan(4);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expectWidths(savedTableWidths);
+
     // 10. Picture exact size typing in region units (Enter on handle -> popover), keeps proportions & clamps.
     await pointAndClick(window, editor.locator("p").last());
     await afterEditorFocus(window);
@@ -573,6 +613,71 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.press("Enter");
     await expect(picPopover).toBeVisible();
     await pointAndClick(window, editor.locator("p").last());
+    await expect(picPopover).toHaveCount(0);
+
+    // Keep proportions: a height sets the width, unticked it stands alone, ticked again it follows.
+    const openPictureSize = async () => {
+      await pointAndClick(window, image);
+      await seHandle.focus();
+      await window.keyboard.press("Enter");
+      await expect(picPopover).toBeVisible();
+    };
+    const sizeOf = () =>
+      image.evaluate((el) => [Number(el.getAttribute("width")), Number(el.getAttribute("height"))]);
+    const saved = [savedPicW, savedPicH];
+    const picWidth = picPopover.getByTestId("picture-size-width");
+    const picHeight = picPopover.getByTestId("picture-size-height");
+    const lock = picPopover.getByTestId("picture-size-lock");
+    const heightTyped = unit === "in" ? "1.2" : "3";
+    const proportion = async () =>
+      Number(await picWidth.inputValue()) / Number(await picHeight.inputValue());
+    await openPictureSize();
+    await picHeight.fill(heightTyped);
+    expect(await proportion()).toBeCloseTo(360 / 140, 1);
+    const widthSet = await picWidth.inputValue();
+    await pointAndClick(window, lock);
+    await expect(lock).not.toBeChecked();
+    await picHeight.fill(unit === "in" ? "2" : "5");
+    await expect(picWidth).toHaveValue(widthSet);
+    await pointAndClick(window, lock);
+    await expect(lock).toBeChecked();
+    expect(await proportion()).toBeCloseTo(360 / 140, 1);
+    await pointAndClick(
+      window,
+      picPopover.getByRole("button", { name: translate(language, "editor.table.sizeCancel") }),
+    );
+    await expect(picPopover).toHaveCount(0);
+    expect(await sizeOf()).toEqual(saved);
+    await openPictureSize();
+    await pointAndClick(window, lock);
+    await picHeight.fill(heightTyped);
+    await pointAndClick(window, picPopover.getByTestId("picture-size-apply"));
+    await expect(picPopover).toHaveCount(0);
+    const stretched = Math.round((Number(heightTyped) * 96) / (unit === "in" ? 1 : 2.54));
+    await expect.poll(sizeOf).toEqual([savedPicW, stretched]);
+    await expect(image).toBeFocused();
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect.poll(sizeOf).toEqual(saved);
+
+    // The selected picture's sizes from ⌘K, each with one Undo.
+    const widthNow = async () => (await sizeOf())[0] ?? 0;
+    for (const [id, name, changed] of [
+      ["picture.larger", "editor.picture.larger", (width: number) => width > savedPicW],
+      ["picture.smaller", "editor.picture.smaller", (width: number) => width < savedPicW],
+      ["picture.fitWidth", "editor.picture.fitWidth", (width: number) => width > 360],
+      ["picture.actualSize", "editor.picture.actualSize", (width: number) => width === 360],
+    ] as const) {
+      await pointAndClick(window, image);
+      await runCommandNamed(window, id, name);
+      await expect.poll(async () => changed(await widthNow()), { message: id }).toBe(true);
+      await expect(editor).toBeFocused();
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(sizeOf, { message: `${id}, undone` }).toEqual(saved);
+    }
+    await pointAndClick(window, image);
+    await runCommandNamed(window, "picture.size", "editor.picture.sizeMenu");
+    await expect(picPopover).toBeVisible();
+    await window.keyboard.press("Escape");
     await expect(picPopover).toHaveCount(0);
 
     // 11. Restart persistence: table column widths, row height, and picture size all survive restart.

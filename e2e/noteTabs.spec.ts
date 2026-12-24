@@ -276,7 +276,14 @@ test("a Note in three tabs: one shown at a time, each keeping its place; moved b
       /^Rename/,
       /^Delete tab/,
     ]);
-    await window.keyboard.press("Escape");
+    await pointAndClick(window, menu.getByRole("menuitem", { name: "Rename" }));
+    const renaming = outline.getByTestId("note-tab-name");
+    await expect(renaming).toBeFocused();
+    await window.keyboard.type("Vessels");
+    await window.keyboard.press("Enter");
+    await expect(tabRows(outline)).toHaveText(["Summary", "Vessels", "Appendix"]);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(tabRows(outline)).toHaveText(words.tabs);
 
     // ⌘K finds a tab by its title.
     await pointAndClick(window, tabRows(outline).first());

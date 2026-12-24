@@ -26,6 +26,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  urlsOpened,
 } from "./app";
 import {
   assertNoBuiltInChatModel,
@@ -226,6 +227,9 @@ test("a checked file's references are looked up, and the invented one is flagged
     "https://doi.org/10.1162/neco.1997.9.8.1735",
   );
   await screenshot(window, "references-flagged-en");
+  // Its DOI opens the work in the browser.
+  await pointAndClick(window, record.getByTestId("reference-doi"));
+  await expect.poll(() => urlsOpened(app)).toEqual(["https://doi.org/10.1162/neco.1997.9.8.1735"]);
   // Clicking it is the consent: nothing asked; only the references went, one a request.
   expect(await asked()).toEqual([]);
   expect(services.requests.length).toBeGreaterThanOrEqual(3);
@@ -233,6 +237,22 @@ test("a checked file's references are looked up, and the invented one is flagged
     expect(decodeURIComponent(request.path)).not.toContain("Recurrent networks remember");
     expect(decodeURIComponent(request.path).replace(/\+/g, " ")).not.toContain("511 vessels");
   }
+
+  // Hide folds the list away and Show brings it back; Check again asks the services once more.
+  const toggle = line.getByTestId("references-toggle");
+  await expect(toggle).toHaveText("Hide");
+  await pointAndClick(window, toggle);
+  await expect(listed).toHaveCount(0);
+  await expect(toggle).toHaveText("Show");
+  await pointAndClick(window, toggle);
+  await expect(flagged).toBeVisible();
+  const asks = services.requests.length;
+  await pointAndClick(window, line.getByTestId("references-again"));
+  await expect.poll(() => services.requests.length).toBeGreaterThan(asks);
+  await expect(line.getByTestId("references-done")).toHaveText(
+    "Checked 4 references·1 not in Crossref or OpenAlex",
+  );
+  await expect(flagged).toHaveAttribute("data-mark", "not-listed");
 
   // Shown by keyboard too: the entry shows its place in the paper.
   await flagged.focus();

@@ -130,6 +130,16 @@ test.afterEach(async () => {
   }
 });
 
+/** The version of its Document each Citation of the Note cites, in order. */
+const quotedVersions = (editor: Locator) =>
+  editor.evaluate((dom) => {
+    const versions: unknown[] = [];
+    (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+      if (node.type.name === "citation") versions.push(node.attrs.contentHash);
+    });
+    return versions;
+  });
+
 /** The version of the Document at `path` that is indexed, through the core's bridge. */
 const contentHashOf = (window: Page, path: string) =>
   window.evaluate(async (wanted) => {
@@ -453,6 +463,16 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       await screenshot(window, `7-updated-undone-${language}`);
 
+      // Update from the Citation's right-click menu asks the same way.
+      const turnsAgain = await noteTurnCount(window);
+      await window.mouse.move(0, 0);
+      await pointAndClick(window, chip, { button: "right" });
+      await pointAndClick(window, menu.getByTestId("citation.update"));
+      expect(await waitForLatestNoteTurn(window, turnsAgain)).toBe("landed");
+      await expect(editor).toContainText("forty-five (45)");
+      await undo();
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+
       // A Citation alone in its paragraph offers no Update and says why, beside Keep old (#4637).
       await editor.evaluate((dom) => {
         const ed = (dom as unknown as { editor: Editor }).editor;
@@ -571,6 +591,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await untilRead(window, file);
       const before = await editor.locator("p").allTextContents();
       const turnsBefore = await noteTurnCount(window);
+      const stale = await editor.evaluate((dom) => {
+        const found: Record<string, unknown>[] = [];
+        (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+          if (node.type.name === "citation") found.push({ ...node.attrs });
+        });
+        return found[0];
+      });
       let card = await showCitationCard(window, chip);
       // Wait for useQuoteLook to settle on the moved quote before checking NoteHealth (not while pending).
       await expect(card.getByTestId("citation-changed-quote")).toBeVisible();
@@ -602,6 +629,38 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await editor.locator("p").allTextContents()).toEqual(before);
       expect(await noteTurnCount(window)).toBe(turnsBefore);
       await expect(window.getByTestId("undo-message")).toContainText(words.updated);
+
+      // Two quotes of that place side by side, both citing the old version: the one card they
+      // share offers Update on each quote, and it switches that quote alone.
+      await editor.evaluate((dom, attrs) => {
+        const ed = (dom as unknown as { editor: Editor }).editor;
+        const { tr, schema } = ed.state;
+        tr.doc.descendants((node, pos) => {
+          if (node.type.name !== "citation") return;
+          const beside = { ...attrs, id: "c-same-place", quote: "period is sixty (60) days" };
+          tr.setNodeMarkup(pos, undefined, attrs);
+          tr.insert(pos + node.nodeSize, schema.nodes.citation?.create(beside) ?? []);
+        });
+        ed.view.dispatch(tr);
+      }, stale);
+      const shared = editor.getByTestId("citation-chip").filter({ visible: true });
+      await expect(shared).toHaveCount(1);
+      await expect(shared).toHaveAttribute("data-recheck", "true");
+      await window.mouse.move(0, 0);
+      await pointAt(window, shared);
+      const group = window.getByTestId("citation-group-card");
+      const waiting = group.locator('[data-testid="citation-group-quote"][data-recheck="true"]');
+      await expect(waiting).toHaveCount(2);
+      await screenshot(window, `moved-group-${language}`);
+      const changed = await quotedVersions(editor);
+      await pointAndClick(window, waiting.first().getByRole("button", { name: words.update }));
+      await expect
+        .poll(async () => {
+          const now = await quotedVersions(editor);
+          return now.map((each, at) => each === changed[at]);
+        })
+        .toEqual([false, true]);
+      expect(await noteTurnCount(window)).toBe(turnsBefore);
     } finally {
       await app.close();
     }

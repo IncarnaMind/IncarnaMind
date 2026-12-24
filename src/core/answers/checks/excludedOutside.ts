@@ -13,11 +13,12 @@ const NAMED_EXCLUSIONS: ReadonlySet<EvidenceExclusion> = new Set([
   "same-text",
   "shared-text",
   "own-note",
+  "own-file",
   "own-workings",
 ]);
 
 /**
- * Attaches excluded same-text copies, own Notes and own workings (#2216, #4256) to an
+ * Attaches excluded same-text copies, own Notes, own files and own workings (#2216, #4256) to an
  * outside-agent `unsupported` result so its card names the left-out Document just as built-in checks do.
  */
 export function withExcludedSameText(

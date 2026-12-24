@@ -560,7 +560,9 @@ for (const language of ["en", "zh-CN"] as const) {
     if (language === "zh-CN") await setLanguage(window, "zh-CN");
     await answerPrintDialog(app);
 
-    await runCommand(window, "mind.print", language === "zh-CN" ? "打印" : "Print");
+    // By ⌘P from the text, and from ⌘K.
+    if (language === "en") await window.keyboard.press("ControlOrMeta+p");
+    else await runCommand(window, "mind.print", "打印");
     await expect.poll(() => printCalls(app), { timeout: 30_000 }).toHaveLength(1);
     const [printed] = await printCalls(app);
     expect(printed?.lang).toBe(language);

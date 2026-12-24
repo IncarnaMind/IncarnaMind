@@ -279,6 +279,17 @@ for (const [language, width] of [
     await expect(
       window.getByTestId("viewer").locator('[data-page-number="2"] [data-quote-highlight]').first(),
     ).toBeVisible();
+    // The number of a Citation already there opens its Document at its own line.
+    if (width >= 1000) {
+      await open("cited");
+      await pointAndClick(window, card.getByTestId("claim-already-chip"));
+      await expect(card).toHaveCount(0);
+      await expect
+        .poll(() =>
+          window.getByTestId("viewer").locator("[data-quote-highlight]").allTextContents(),
+        )
+        .toContain(LINES.staff);
+    }
     await app.close();
   });
 }

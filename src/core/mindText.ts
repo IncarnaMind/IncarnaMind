@@ -732,7 +732,7 @@ export function countQuestions(blocks: Y.XmlFragment): number {
     .filter((child) => child instanceof Y.XmlElement && child.nodeName === QUESTION_BLOCK).length;
 }
 
-/** What a Block left out reads as: a line for all in a row where the first is, none for an empty one. */
+/** What a Block left out reads as: a line for all in a row where the first is, none for an empty one or without words. */
 function leftOutLine(
   children: readonly unknown[],
   index: number,
@@ -750,6 +750,7 @@ function leftOutLine(
   let after = index + 1;
   while (holds(after) === false) after += 1;
   const text = textOf(holds(after) === true);
+  if (text === "") return [];
   return [{ kind: "paragraph", content: [{ kind: "text", text, marks: NO_MARKS }] }];
 }
 

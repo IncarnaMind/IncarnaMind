@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -5,8 +6,10 @@ import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { type MessageKey, translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
+import { pictureDeck } from "../tests/helpers/pptx";
 import {
   addDocuments,
+  checkNote,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -17,9 +20,12 @@ import {
   pointAndClick,
   pointAt,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
+  showEveryCheckResult,
   tokenColor,
+  useLocalChatModel,
 } from "./app";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
@@ -70,6 +76,9 @@ const WORDS = {
     replaced: "Net debt fell to £40 million.",
     scan: "The interim dividend was 4.2p a share.",
     unsure: "£96",
+    deck: ["Customer service in the fourth quarter", "Average wait by month, Q4"],
+    waited: "Customers waited 42 seconds on average for an answer in Q4.",
+    survey: "The energy survey counted 472 units across the four cold stores.",
   },
   "zh-CN": {
     fact: "第三季度基础 EBITDA 为 9,600 万英镑",
@@ -95,6 +104,9 @@ const WORDS = {
     replaced: "净债务降至 4,000 万英镑。",
     scan: "中期股息为每股 4.2 便士。",
     unsure: "9,600",
+    deck: ["客服中心第四季度回顾", "第四季度客户平均等待时间（按月）"],
+    waited: "第四季度客户平均等待 42 秒才有人接听。",
+    survey: "The energy survey counted 472 units across the four cold stores.",
   },
 } as const;
 
@@ -812,6 +824,173 @@ for (const [language, width] of [
     );
     await pointAndClick(window, unsure);
     await expect(window.getByTestId("viewer")).toBeVisible();
+    await app.close();
+  });
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  const t = (key: MessageKey) => translate(language, key);
+
+  // protects=each way on from a result works at the press: the slide with the picture no check read opens, Cut takes the unsupported part out from the card and from ⌘K with one Undo each, a result with no reason is checked again, a scanner's own text opens its page and the working unfolds (#332); fails_when=a press changes nothing, opens another place, or Undo leaves half of it; no_claim=the verdicts, which are written into the page.
+  test(`the card's quieter ways on do what they say (${language}, 1024px)`, async () => {
+    test.setTimeout(180_000);
+    const words = WORDS[language];
+    const scan = readFileSync(join(__dirname, "../tests/fixtures/scans/en-clean.jpg"));
+    const files = ["Northwind Retail.pdf", "Customer service.pptx", "Energy survey.pdf"].map(
+      (name) => join(sources, name),
+    );
+    const [report = "", deck = "", survey = ""] = files;
+    await writeFile(report, REPORT);
+    await writeFile(deck, pictureDeck(words.deck));
+    // Under 100 characters a page counts as a scan still to be read, not as a scanner's own text.
+    const surveyLines = [
+      "Energy survey 2025, carried out for the depot by the site engineers.",
+      words.survey,
+      "Every meter was read twice, in January and again in July of the year.",
+    ];
+    await writeFile(survey, buildPdf([{ scan, invisibleText: true, lines: surveyLines }]));
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    await dismissChatSetup(window);
+    await useLocalChatModel(window);
+    await setLanguage(window, language);
+    await setWindowSize(app, window, 1024, 768);
+    await addDocuments(window, files);
+    const documents = await window.evaluate(() =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+    );
+    const quote = (id: string, name: string, text: string) => {
+      const of = documents.find((each) => each.name === name);
+      if (!of) throw new Error(`${name} wasn't added.`);
+      return {
+        id,
+        passageId: `passage-${id}`,
+        documentId: of.id,
+        documentName: name,
+        contentHash: of.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote: text,
+        check: "found",
+        checkReason: null,
+      };
+    };
+    const card = window.getByTestId("claim-card");
+    const editor = window.getByTestId("mind-editor");
+    const mark = window.getByTestId("claim-mark");
+
+    // Nothing backs the sentence, and the slide that may is named: Open shows it.
+    await newMind(window);
+    await write(window, [[{ type: "text", text: words.waited }]]);
+    await checkNote(window);
+    await expect(mark).toHaveAttribute("data-check", "unsupported", { timeout: 30_000 });
+    await pointAndClick(window, mark);
+    await screenshot(window, `ways-on-picture-${language}`);
+    await pointAndClick(window, card.getByTestId("claim-picture-open"));
+    const viewer = window.getByTestId("viewer");
+    await expect(viewer.getByTestId("viewer-slide").nth(1)).toBeInViewport();
+
+    // Cut takes out the part the Citation doesn't back, from the card and from ⌘K.
+    await newMind(window);
+    const text = words.joined(words.fact, words.stores);
+    const cited = quote("q-cut", "Northwind Retail", "Underlying EBITDA was 96 million.");
+    const partly = claimCheck("cut", "unsupported", text, {
+      unsupported: { reason: null, covered: words.fact, uncovered: words.stores },
+    });
+    await write(window, [
+      [
+        { type: "text", text: words.fact, marks: [partly] },
+        { type: "citation", attrs: cited },
+        { type: "text", text: text.slice(words.fact.length), marks: [partly] },
+      ],
+    ]);
+    await pointAndClick(window, mark);
+    await expect(card.getByTestId("claim-cut")).toHaveText(t("claim.cutUnsupported"));
+    await screenshot(window, `ways-on-cut-${language}`);
+    await pointAndClick(window, card.getByTestId("claim-cut"));
+    await expect(editor).not.toContainText(words.stores);
+    await expect(editor).toContainText(words.fact);
+    await expect(editor.getByTestId("citation")).toHaveCount(1);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(editor).toContainText(words.stores);
+    await expect(mark).toHaveAttribute("data-check", "unsupported");
+    await pointAndClick(window, mark);
+    await window.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await runCommandNamed(window, "check.cutUnsupported", "claim.cutUnsupported");
+    await expect(editor).not.toContainText(words.stores);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(editor).toContainText(words.stores);
+
+    // A result that gives no reason says so, and checks the sentence again.
+    const bare = claimCheck("bare", "unsupported", `${words.fact}.`, {});
+    await write(window, [
+      [
+        { type: "text", text: words.fact, marks: [bare] },
+        { type: "citation", attrs: quote("q-bare", "Northwind Retail", "Underlying EBITDA") },
+        { type: "text", text: ".", marks: [bare] },
+      ],
+    ]);
+    await pointAndClick(window, mark);
+    await expect(card.getByTestId("claim-no-reason")).toContainText(
+      t("claim.unsupported.noReason"),
+    );
+    await screenshot(window, `ways-on-no-reason-${language}`);
+    await pointAndClick(window, card.getByTestId("claim-no-reason-check"));
+    await expect(mark).not.toHaveAttribute("data-claim", "bare", { timeout: 30_000 });
+    await window.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+
+    // A quote of a scanner's own text opens its page, and how the figure was worked out unfolds.
+    const surveyed = quote("q-survey", "Energy survey", words.survey);
+    await write(window, [
+      [
+        {
+          type: "text",
+          text: words.survey,
+          marks: [
+            claimCheck("survey", "supported", words.survey, {
+              evidence: surveyed,
+              parts: [
+                {
+                  span: { start: 0, end: words.survey.length },
+                  kind: "fact",
+                  verdict: "supported",
+                  reason: null,
+                  evidence: [surveyed],
+                  says: null,
+                  unsupported: null,
+                  calculation: null,
+                  detail: null,
+                  versions: [],
+                  excluded: [],
+                  citedCaseUnchecked: false,
+                  citedCaseFound: false,
+                  working: {
+                    title: "Units",
+                    code: "print(4 * 118)",
+                    rows: [{ citation: surveyed, range: "A2:A5", count: 4 }],
+                    ranAt: CHECKED_AT,
+                  },
+                },
+              ],
+            }),
+          ],
+        },
+      ],
+    ]);
+    await showEveryCheckResult(window);
+    await pointAndClick(window, mark);
+    const working = card.getByTestId("claim-working");
+    await expect(working.locator("code")).toBeHidden();
+    await pointAndClick(window, working.locator("summary"));
+    await expect(working.locator("code")).toHaveText("print(4 * 118)");
+    await expect(working).toContainText("A2:A5");
+    await screenshot(window, `ways-on-working-${language}`);
+    await pointAndClick(window, card.getByTestId("scanners-text-open"));
+    await expect(
+      window.getByTestId("viewer").locator("[data-quote-highlight]").first(),
+    ).toBeVisible();
     await app.close();
   });
 }

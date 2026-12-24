@@ -13,6 +13,7 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   useLocalChatModel,
@@ -184,7 +185,12 @@ for (const [language, width] of [
     await screenshot(window, `fix-judge-before-${language}-${width}`);
 
     const earlierId = await mark.getAttribute("data-claim");
-    await pointAndClick(window, change);
+    if (width === 900) {
+      await window.keyboard.press("Escape");
+      await runCommandNamed(window, "check.fixSentence", "claim.fixSentence.command");
+    } else {
+      await pointAndClick(window, change);
+    }
     await expect(line).toContainText(words.to);
     await expect(line).not.toContainText(words.from);
     // The words are written at once; the verdict then comes from the check the press asked for.
