@@ -33,8 +33,7 @@ export function createLibraryCopiesAdapter(
         return made.outcome;
       },
       remove: async (ids) => removeLibraryCopies(dataDir, ids),
-      newestGood: async () =>
-        (await run({ kind: "newest-good", dataDir })) as LibraryCopy | null,
+      newestGood: async () => (await run({ kind: "newest-good", dataDir })) as LibraryCopy | null,
       changedAt: async () => databaseChangedAt(dataDir),
     },
   };

@@ -12,13 +12,7 @@ import { join } from "node:path";
 import { DATABASE_FILE } from "../core/core/types";
 import type { LibraryCopy } from "../core/libraryCopies";
 import { databaseDamaged } from "../core/storage";
-import {
-  COPIES_FOLDER,
-  flush,
-  flushFolder,
-  libraryCopyPath,
-  namesIn,
-} from "./libraryCopyFiles";
+import { COPIES_FOLDER, flush, flushFolder, libraryCopyPath, namesIn } from "./libraryCopyFiles";
 
 /**
  * What the core keeps in the data folder beside its database, and clears by the database's rows:

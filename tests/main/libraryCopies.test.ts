@@ -22,7 +22,7 @@ import { note, writeMind } from "../helpers/minds";
 const quiet = { info() {}, warn() {}, error() {} };
 const MODE = process.platform === "win32" ? 0 : 0o777;
 /** The last migration v0.1.0-alpha.10 shipped. */
-const ALPHA_10 = 213;
+const ALPHA_10 = 211;
 
 async function library(...titles: string[]): Promise<string> {
   const dataDir = await createTempDataFolder();
@@ -30,7 +30,9 @@ async function library(...titles: string[]): Promise<string> {
   for (const title of titles) {
     const mind = await core.createMind({ title });
     const client = await connectToMind(core, mind.id);
-    writeMind(client, [note(`The ${title} report was filed on 3 March. The ${title} keeper signed it.`)]);
+    writeMind(client, [
+      note(`The ${title} report was filed on 3 March. The ${title} keeper signed it.`),
+    ]);
     await core.closeMind(mind.id);
   }
   await core.close();

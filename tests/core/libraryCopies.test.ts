@@ -5,12 +5,8 @@ import type {
   LibraryCopy,
   LibraryCopyOutcome,
 } from "../../src/core/libraryCopies";
-import {
-  createTempDataFolder,
-  manualClock,
-  nextEvent,
-  startCore,
-} from "../helpers/core";
+import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
+import { createTempDataFolder, manualClock, nextEvent, startCore } from "../helpers/core";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -58,8 +54,15 @@ async function start(bytes?: number) {
   const clock = manualClock();
   const { shelf: copies, adapter } = shelf(clock, bytes);
   const dataDir = await createTempDataFolder();
-  const open = (overrides: Partial<LibraryCopiesAdapter> = {}) =>
-    startCore(dataDir, { now: clock.now, libraryCopies: { ...adapter, ...overrides } });
+  const open = (
+    overrides: Partial<LibraryCopiesAdapter> = {},
+    adapters: Parameters<typeof startCore>[1] = {},
+  ) =>
+    startCore(dataDir, {
+      now: clock.now,
+      libraryCopies: { ...adapter, ...overrides },
+      ...adapters,
+    });
   return { clock, copies, open };
 }
 
@@ -234,13 +237,15 @@ describe("the copies of the Library", () => {
   });
 
   it("none is made while a Meeting records", async () => {
-    const { copies, open } = await start();
-    const core = open({ quietMs: 40 });
-    const { meeting } = await core.createMeeting({});
+    const { clock, copies, open } = await start();
+    const core = open({}, { audioCapture: createFakeCapture() });
+    const meeting = await core.createMeeting({});
     await core.startMeeting({ meetingId: meeting.id, systemAudio: false });
+    const before = copies.tried;
+    clock.advance(2 * DAY);
     await quietFor(4);
-    expect(copies.tried).toBe(0);
+    expect(copies.tried).toBe(before);
     await core.stopMeeting(meeting.id);
-    await until(() => copies.tried === 1);
+    await until(() => copies.tried === before + 1);
   });
 });
