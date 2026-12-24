@@ -216,4 +216,20 @@ describe("a folder unlinked, then linked again", { timeout: 60_000 }, () => {
     expect(await core.listLinkedFolders()).toHaveLength(1);
     expect((await core.getLibrary()).groups).toHaveLength(1);
   });
+
+  // protects=an Undo or an unlink pressed before the files are found again loses nothing; fails_when=the next link starts from nothing though the days aren't over
+  test("unlinked again before its files were found: the next link still has them", async () => {
+    const { core, clock, files, report, folder, unlink } = await setUp();
+    const before = await has(core, report);
+    await unlink();
+    clock.advance(DAY);
+    await core.addLinkedFolder(files);
+    await unlink();
+    expect(await core.listDocuments()).toEqual([]);
+    clock.advance(DAY);
+    await linkAndProcess(core, files);
+    expect(await has(core, report)).toEqual(before);
+    expect(await core.listDocuments()).toHaveLength(2);
+    expect((await core.getLibrary()).groups).toMatchObject([{ id: folder.id, name: folder.name }]);
+  });
 });

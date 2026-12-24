@@ -28,16 +28,24 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
     );
 
   return {
-    /** The Linked folder last unlinked from this path, if Documents that left with it can still come back. */
-    folderAt: (path: string): string | null =>
-      db.get<{ id: string }>(
-        `SELECT l.id FROM linked_folders l
-         WHERE l.path = ? AND l.deleted_at >= ? AND EXISTS (
-           SELECT 1 FROM documents d
-           WHERE d.linked_folder_id = l.id AND d.deleted_at = l.deleted_at AND d.purged_at IS NULL)
-         ORDER BY l.deleted_at DESC LIMIT 1`,
-        [path, earliestRestorable(now())],
-      )?.id ?? null,
+    /**
+     * The Linked folder last unlinked from this path, if Documents that left with it can still come
+     * back: also those still waiting for their file when it was unlinked once more.
+     */
+    folderAt(path: string): string | null {
+      const since = earliestRestorable(now());
+      return (
+        db.get<{ id: string }>(
+          `SELECT l.id FROM linked_folders l
+           WHERE l.path = ? AND l.deleted_at >= ? AND EXISTS (
+             SELECT 1 FROM documents d
+             WHERE d.linked_folder_id = l.id AND d.purged_at IS NULL AND (d.deleted_at = l.deleted_at
+               OR (d.file_status = ? AND d.deleted_at >= ?)))
+           ORDER BY l.deleted_at DESC LIMIT 1`,
+          [path, since, WAITS_FOR_FILE, since],
+        )?.id ?? null
+      );
+    },
 
     /** Links it again, reading: the Documents that left with it, by the unlink's own moment, wait for their files. */
     link(id: string, at: string): void {
