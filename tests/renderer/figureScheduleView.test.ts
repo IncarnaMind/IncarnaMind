@@ -249,11 +249,12 @@ let notices: typeof import("../../src/renderer/src/notices");
 /** As FigureScheduleView takes them; the view itself is imported at run time, as a .tsx file. */
 interface ViewProps {
   schedule: FigureSchedule | null;
+  checking: string | null;
   onFocusFigure(row: FigureScheduleRow | null): void;
   onShowFigure(row: FigureScheduleRow): void;
   onOpenSource(source: Citation): void;
   onExport(): void;
-  onStop?(): void;
+  onStop(): void;
   onKeep(ids: string[]): void;
   onCheckAgain(ids: string[]): void;
   onSignOff(ids: string[], off: boolean): void;
@@ -263,7 +264,7 @@ interface ViewProps {
   onTotalRole(id: string, axes: ("row" | "column")[], total: boolean): void;
 }
 let View: ComponentType<ViewProps>;
-let actions: Omit<ViewProps, "schedule">;
+let actions: Omit<ViewProps, "schedule" | "checking">;
 beforeEach(async () => {
   const document = new DOMParser().parseFromString(
     "<html><head></head><body></body></html>",
@@ -346,8 +347,8 @@ afterEach(async () => {
   root = null;
   vi.unstubAllGlobals();
 });
-async function render(value: FigureSchedule | null) {
-  await act(() => root?.render(createElement(View, { ...actions, schedule: value })));
+async function render(value: FigureSchedule | null, checking: string | null = null) {
+  await act(() => root?.render(createElement(View, { ...actions, schedule: value, checking })));
 }
 async function click(target: Element | null, extra: Record<string, boolean> = {}) {
   if (!target) throw new Error("Missing click target");
@@ -422,6 +423,12 @@ test("a run in progress disables export and offers Stop; figures left unchecked 
   expect(button("Export schedule")?.hasAttribute("disabled")).toBe(true);
   await click(button("Stop"));
   expect(actions.onStop).toHaveBeenCalledWith();
+  // The User's own AI marks nothing while it checks: the run itself says so (#332).
+  await render(source, "Checking this note in Claude Code.");
+  expect(container.textContent).toContain("Checking this note in Claude Code.");
+  expect(button("Check the rest")).toBeNull();
+  await click(button("Stop"));
+  expect(actions.onStop).toHaveBeenCalledTimes(2);
   await render(source);
   expect(container.querySelector('[data-testid="figure-when"]')?.textContent).toContain(
     "45 of 47 figures checked",

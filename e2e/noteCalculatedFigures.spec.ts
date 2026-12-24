@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CalculatedFigure, CoreBridge } from "../src/core/api";
@@ -19,6 +19,7 @@ import {
   pointAt,
   removeDataFolder,
   runCommand,
+  useOutputLocation as saveNewFilesIn,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -248,15 +249,28 @@ for (const [language, width] of [
       await markers.nth(0).focus();
       await window.keyboard.press("Escape");
       await expect(card).toBeHidden();
-      await pointAndClick(window, figures.nth(1), { button: "right" });
-      await pointAndClick(
-        window,
-        window.getByRole("menuitem", { name: t("figures.inline.convert") }),
-      );
+      const fromMenu = async (label: string) => {
+        await pointAndClick(window, figures.nth(1), { button: "right" });
+        await pointAndClick(window, window.getByRole("menuitem", { name: label }));
+      };
+      await fromMenu(t("figures.inline.convert"));
       await expect(figures).toHaveCount(1);
       await expect(editor).toContainText("83.0%");
       await window.keyboard.press("ControlOrMeta+z");
       await expect(figures).toHaveCount(2);
+
+      // Its menu opens the card, which stays, and Delete takes the number out with its working.
+      await fromMenu(t("figures.inline.open"));
+      await window.mouse.move(0, 0);
+      await expect(card).toContainText("83.0%");
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+      await fromMenu(t("figures.inline.delete"));
+      await expect(figures).toHaveCount(1);
+      await expect(editor).not.toContainText("83.0%");
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(figures).toHaveCount(2);
+      await expect(editor).toContainText("83.0%");
     } finally {
       await app.close();
     }
@@ -400,6 +414,101 @@ for (const [language, width] of [
           .update(await readFile(file))
           .digest("hex"),
       ).toBe(before);
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=the figure schedule's own buttons start and stop its Check, sort, filter, unfold a figure to its inputs, open an input's place in its file and save the schedule; fails_when=a press does nothing, or Stop leaves the Check running.
+  test(`the figure schedule's own buttons do what they say (${language})`, async () => {
+    test.setTimeout(180_000);
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate(language, key, params);
+    const bytes = dcfWorkbook().xlsx();
+    const file = join(sources, "DCF model.xlsx");
+    await writeFile(file, bytes);
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      ownAi: await installOwnAiDriverShim(binDir),
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      await addDocuments(window, [file]);
+      await setLanguage(window, language);
+      await newMind(window);
+      const [traced] = await traceWorkbookFigures(window, "DCF model", bytes, language, [
+        { tool: "trace_formulas", cell: "DCF!E5", label: "2027 EBITDA" },
+      ]);
+      if (!traced) throw new Error("Expected a traced workbook figure.");
+      await insertIntoEditor(window.getByTestId("mind-editor"), [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: language === "en" ? "2027 EBITDA is " : "2027 年 EBITDA 为 " },
+            calculatedFigureNode(traced, "ebitda-2027"),
+            { type: "text", text: language === "en" ? "." : "。" },
+          ],
+        },
+      ]);
+
+      await runCommand(window, "mind.figures", t("figures.title"));
+      const schedule = window.getByTestId("figure-schedule");
+      const button = (key: Parameters<typeof translate>[1]) =>
+        schedule.getByRole("button", { name: t(key), exact: true });
+      const rows = schedule.locator("tbody tr[data-figure-id]");
+      await expect(rows).toHaveCount(1);
+
+      // Nothing is supported yet: Show all brings the figure back.
+      await pointAndClick(window, schedule.locator('[data-filter="supported"]'));
+      await expect(rows).toHaveCount(0);
+      await pointAndClick(window, button("figures.showAll"));
+      await expect(rows).toHaveCount(1);
+      await expect(schedule.locator('[data-filter="all"]')).toHaveAttribute("aria-pressed", "true");
+
+      await writeOwnAiCheckConfig(scenarioDir, { mode: "wait" });
+      await pointAndClick(window, button("figures.checkRemaining"));
+      await expect(button("figures.stop")).toBeVisible({ timeout: 30_000 });
+      await expect(schedule.getByTestId("figure-export")).toBeDisabled();
+      await pointAndClick(window, button("figures.stop"));
+      await expect(button("figures.stop")).toHaveCount(0);
+      await expect(rows.first()).not.toHaveAttribute("data-state", "supported");
+      await writeOwnAiCheckConfig(scenarioDir, {
+        truth: [{ match: "254.7", verdict: "supported" }],
+      });
+      await pointAndClick(window, button("figures.checkRemaining"));
+      await expect(rows.first()).toHaveAttribute("data-state", "supported", { timeout: 60_000 });
+      await expect(button("figures.checkRemaining")).toHaveCount(0);
+
+      const sort = button("figures.sortStatus");
+      await pointAndClick(window, sort);
+      await expect(sort).toHaveAttribute("aria-pressed", "true");
+      await pointAndClick(window, sort);
+      await expect(sort).toHaveAttribute("aria-pressed", "false");
+
+      await pointAndClick(window, button("figures.expand"));
+      const inputs = schedule.locator('tr[data-kid="input"]');
+      await expect(inputs).toHaveCount(3);
+      await screenshot(window, `figure-schedule-inputs-${language}`);
+      const source = inputs.first().locator("button.figure-link");
+      await expect(source).toContainText("DCF model");
+      await pointAndClick(window, source);
+      const workbook = window.getByRole("tab", { name: /^DCF model/ });
+      await expect(workbook).toBeVisible();
+      if (!(await schedule.isVisible())) {
+        await pointAndClick(window, window.locator('[role="tab"][data-kind="figures"]').first());
+      }
+      await pointAndClick(window, button("figures.collapse"));
+      await expect(inputs).toHaveCount(0);
+
+      await saveNewFilesIn(window, sources);
+      await pointAndClick(window, schedule.getByTestId("figure-export"));
+      await expect(window.getByTestId("export-result").getByTestId("export-done")).toBeVisible();
+      expect((await readdir(sources)).filter((name) => name.endsWith(".xlsx"))).toHaveLength(2);
     } finally {
       await app.close();
     }

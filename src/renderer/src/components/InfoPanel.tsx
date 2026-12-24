@@ -23,6 +23,7 @@ import { scanWords } from "../scanStatus";
 import { useAppStore } from "../store";
 import { CitedInRow } from "./CitedInRow";
 import { DocumentStatusLines } from "./DocumentStatusLines";
+import { ImportedAsRow } from "./ImportedAsRow";
 import { Row, Rows } from "./InfoRows";
 import { DocumentLineIcon, FolderLineIcon } from "./icons";
 import { buttonClass } from "./ui";
@@ -337,20 +338,7 @@ function DocumentInfo({ document }: { document: Document }) {
           {folder?.name ?? t("library.unsorted")}
         </Row>
         <CitedInRow documentId={document.id} />
-        {importedAs && (
-          <Row label={t("info.mind")} testId="info-imported-as">
-            <span className="block">{t("info.importedAs")}</span>
-            <button
-              type="button"
-              data-testid="info-open-mind"
-              title={t("document.openMind")}
-              onClick={() => useAppStore.getState().openMind(importedAs.id)}
-              className="rounded-sm text-left text-accent underline-offset-2 hover:underline"
-            >
-              {mindName(importedAs) || t("mind.untitled")}
-            </button>
-          </Row>
-        )}
+        {importedAs && <ImportedAsRow mind={importedAs} />}
         {missing.length > 0 && (
           <Row label={t("info.fonts")} testId="info-fonts">
             <span className="block">

@@ -1164,6 +1164,8 @@ test("a wordless slide capture succeeds at fractional page zoom and with docked 
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1);
     });
+    await runCommand(window, "viewer.slide.ask", "Ask about this slide");
+    await expect.poll(() => urlsOpened(app), { timeout: 15_000 }).toHaveLength(2);
     if (process.platform !== "win32") {
       const fullWidth = await window.evaluate(() => globalThis.innerWidth);
       await app.evaluate(({ BrowserWindow }) => {
@@ -1179,7 +1181,7 @@ test("a wordless slide capture succeeds at fractional page zoom and with docked 
       try {
         await slide.hover();
         await pointAndClick(window, slide.getByTestId("viewer-slide-ask"));
-        await expect.poll(() => urlsOpened(app), { timeout: 15_000 }).toHaveLength(2);
+        await expect.poll(() => urlsOpened(app), { timeout: 15_000 }).toHaveLength(3);
         await expect(window.getByTestId("error-notice")).toHaveCount(0);
       } finally {
         await app.evaluate(({ BrowserWindow }) => {

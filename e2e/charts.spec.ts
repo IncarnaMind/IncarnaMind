@@ -135,8 +135,12 @@ for (const [language, width] of [
       await expect(actions.getByRole("menuitem")).toHaveText(
         words.menu.map((label) => new RegExp(`^${label}`)),
       );
-      await window.keyboard.press("Escape");
+      await pointAndClick(window, actions.getByTestId("chart.rename"));
       await expect(actions).toBeHidden();
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue(words.title);
+      await window.keyboard.press("Escape");
+      await expect(field).toHaveCount(0);
 
       await expect(chart.getByTestId("chart-legend")).toHaveText(/2024\s*2025/);
       await expect(chart.getByTestId("chart-source")).toContainText(words.source);

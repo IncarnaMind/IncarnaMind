@@ -347,6 +347,8 @@ test("in Chinese: typing in a Chinese line keeps its bold run, and the lines rea
       "修改会直接保存到文件。打开版本列表可以恢复之前的版本。",
     );
     await still(window, "09-saved-zh");
+    await pointAndClick(window, window.getByTestId("tip").getByTestId("tip-close"));
+    await expect(window.getByTestId("tip")).toHaveCount(0);
   } finally {
     await app.close();
   }

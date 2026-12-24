@@ -712,6 +712,15 @@ test("damage found while the app runs offers a restart that restores, or opens a
   await rename(join(copiesFolder(), made), join(copiesFolder(), good));
   damageTable(join(data, "incarnamind.db"), "word_export_files");
 
+  // Dismissed, it goes for this run and comes again at the next, for the file is as damaged.
+  const dismissed = start("ready", [], "en", "restore", { copyQuietMs: 500 });
+  await inCopyWindow(await ownerWindow(dismissed), async (window) => {
+    const notice = window.getByTestId("library-damage");
+    await notice.getByTestId("library-damage-dismiss").click({ timeout: 30_000 });
+    await expect(notice).toHaveCount(0);
+  });
+  await kill(dismissed);
+
   const running = start("ready", [], "en", "restore", { copyQuietMs: 500 });
   await inCopyWindow(await ownerWindow(running), async (window) => {
     const notice = window.getByTestId("library-damage");
