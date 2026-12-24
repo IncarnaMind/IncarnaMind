@@ -10,6 +10,7 @@ import { migration as m0209 } from "./0209-when-a-document-took-its-version";
 import { migration as m0210 } from "./0210-which-versions-read-the-same";
 import { migration as m0211 } from "./0211-when-a-note-was-last-written";
 import { migration as m0212 } from "./0212-pictures-read-in-documents";
+import { migration as m0213 } from "./0213-the-words-in-notes-conversations";
 import type { Migration } from "./types";
 
 export const migrations0201To0300: readonly Migration[] = [
@@ -25,4 +26,5 @@ export const migrations0201To0300: readonly Migration[] = [
   m0210,
   m0211,
   m0212,
+  m0213,
 ];

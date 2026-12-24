@@ -68,6 +68,7 @@ export function apiLifecycle(
     meetings,
     mindIndex,
     modelSpend,
+    noteConversationSearch,
     outputs,
     ownAiConversations,
     privacy,
@@ -179,6 +180,7 @@ export function apiLifecycle(
       checkpoints.close();
       aiUse.close();
       mindIndex.close();
+      noteConversationSearch.close();
       citedIn.close();
       reframed.close();
       events.clear();

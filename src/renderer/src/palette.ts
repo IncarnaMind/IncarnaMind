@@ -8,12 +8,12 @@ import { NodeSelection } from "@tiptap/pm/state";
 import { create } from "zustand";
 import type {
   AnnotationMatch,
-  ConversationMatch,
   Document,
   DocumentKind,
   DocumentTextMatch,
   Mind,
   MindTextMatch,
+  NoteConversationSummary,
   TabItem,
   TextRange,
 } from "../../core/api";
@@ -38,7 +38,7 @@ import {
   labelOf,
 } from "./commands/registry";
 import { paletteFocusOf } from "./commands/targets";
-import { conversationLabel, openConversation } from "./conversations";
+import { openConversation } from "./conversations";
 import { nameWithPlace } from "./documentPlaces";
 import { figureHandle } from "./editor/figureHandle";
 import { noteShowing } from "./editor/noteKeymap";
@@ -47,6 +47,7 @@ import { type FindableKind, type FoundObject, findable } from "./finding";
 import { matchItem, matchName, type NameMatch, queryWords } from "./matcher";
 import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript";
 import type { ObjectRef, Translate } from "./objects";
+import { openNoteConversation } from "./openNoteConversation";
 import type { MoreItem } from "./paletteShortened";
 import { useSelection } from "./selection";
 import { refKey } from "./selectionModel";
@@ -196,6 +197,8 @@ export type PaletteItem =
       conversationId: string;
       /** The Answer that holds the words, to show; null when it is a Question. */
       answerId: string | null;
+      /** A Note's conversation: the Note it opens in, and the turn that holds the words. */
+      inNote?: { mindId: string; conversation: NoteConversationSummary; turnId: string | null };
       name: string;
       meta: string;
       excerpt: string;
@@ -557,27 +560,6 @@ export function meetingTextItems(
   });
 }
 
-/** "In your conversations": the conversations whose messages hold the words, with the first that does. */
-export function conversationTextGroup(found: readonly ConversationMatch[]): PaletteGroup[] {
-  const items = found.flatMap(({ conversation, messages }): PaletteItem[] => {
-    const [message] = messages;
-    if (!message) return [];
-    return [
-      {
-        kind: "said",
-        key: `said:${conversation.id}`,
-        conversationId: conversation.id,
-        answerId: message.kind === "answer" ? message.messageId : null,
-        name: conversationLabel(conversation),
-        meta: "",
-        excerpt: message.excerpt,
-        highlights: message.highlights,
-      },
-    ];
-  });
-  return items.length > 0 ? [{ id: "conversationText", items }] : [];
-}
-
 /**
  * The row Enter acts on: the one chosen with the arrows or the pointer, else the first. While
  * the words inside are still being searched for, a row from an earlier query is never the
@@ -641,6 +623,10 @@ export async function runItem(
       }
       return;
     case "said":
+      if (item.inNote) {
+        openNoteConversation(item.inNote.conversation, item.inNote.mindId, item.inNote.turnId);
+        return;
+      }
       await openConversation(item.conversationId, item.answerId ?? undefined);
       return;
     case "more":
