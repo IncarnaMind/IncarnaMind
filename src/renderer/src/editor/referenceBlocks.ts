@@ -5,6 +5,7 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { FOOTNOTE_NODE } from "../../../core/api";
 import { type FormLine, standingAnswers } from "../../../shared/formAnswers";
+import { keptBlockOf } from "../../../shared/keptList";
 import { skippedNow } from "../../../shared/mindCheck";
 import {
   type ReferenceProposal,
@@ -25,6 +26,8 @@ export function listBlocksOf(root: ProseMirrorNode): ListBlock[] {
     if (node.type.name === "orderedList") {
       for (const item of node.children) numbered.add(item.firstChild);
     }
+    const kept = keptBlockOf(node.type.name, node.attrs);
+    if (kept) blocks.push(kept);
     if (!node.isTextblock) return true;
     const id: unknown = node.attrs.id;
     if (typeof id === "string") {

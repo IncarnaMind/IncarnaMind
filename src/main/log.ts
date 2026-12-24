@@ -12,7 +12,8 @@
  * (src/core/activityLog.ts); everything here
  * goes through the crash-report scrubber (./crashScrubber) on its way in.
  * Errors keep their type, the first line of their message with anything
- * quoted and anything like a key or hash removed, and their stack's frames;
+ * quoted and anything like a key or hash removed, their cause's code, and their
+ * stack's frames; a field that holds words is kept as a message is;
  * fields and frames lose file paths (except IncarnaMind's own code, kept as
  * `app:///…`), URLs' queries, e-mail and IP addresses. So the log can be
  * attached to a bug report as it is.
@@ -37,12 +38,36 @@ const MAX_LOG_FILES = 3;
 const MAX_ENTRY_LENGTH = 16 * 1024;
 /** The most stack frames an error keeps. */
 const MAX_FRAMES = 12;
+/** How far down an error's causes a code is looked for. */
+const MAX_CAUSES = 4;
+/** How long the same warning or error is counted rather than written again. */
+const REPEATED_MS = 60_000;
 const MAX_FIELD_LENGTH = 200;
 const EVENT_NAME = /^[A-Za-z][\w.-]{0,63}$/;
 const FIELD_NAME = /^[A-Za-z][\w.-]{0,39}$/;
 /** Field values written without quotes. */
 const BARE_VALUE = /^[\w.:/@+[\]-]{1,200}$/;
 const ERROR_CODE = /^[A-Z][A-Z0-9_]{1,39}$/;
+
+const codeOf = (error: unknown): string | null => {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === "string" && ERROR_CODE.test(code) ? code : null;
+};
+
+/**
+ * The code of what an error wraps: `fetch` says only "fetch failed", and why (ENOTFOUND, a
+ * certificate's code) is its cause's. Never the cause's words, which name the server.
+ */
+function causeCodeOf(error: Error): string | null {
+  let cause = error.cause;
+  for (let depth = 0; depth < MAX_CAUSES && cause !== undefined; depth++) {
+    const inner = cause instanceof AggregateError ? cause.errors.find(codeOf) : undefined;
+    const code = codeOf(cause) ?? codeOf(inner);
+    if (code) return code;
+    cause = cause instanceof Error ? cause.cause : undefined;
+  }
+  return null;
+}
 
 /** The log's files, newest first: incarnamind.log, incarnamind.1.log, … */
 export function logFileNames(maxFiles = MAX_LOG_FILES): string[] {
@@ -166,7 +191,9 @@ export function createFileLogger(options: FileLoggerOptions): FileLogger {
     }
     if (typeof input !== "string") return undefined;
     const scrubbed = scrubber.text(input).slice(0, MAX_FIELD_LENGTH);
-    return BARE_VALUE.test(scrubbed) ? scrubbed : JSON.stringify(scrubbed);
+    if (BARE_VALUE.test(scrubbed)) return scrubbed;
+    // Words, such as an error's message, can quote what they failed on.
+    return JSON.stringify(scrubber.message(input).slice(0, MAX_FIELD_LENGTH));
   };
 
   const fieldsText = (fields: LogFields | undefined) => {
@@ -184,25 +211,40 @@ export function createFileLogger(options: FileLoggerOptions): FileLogger {
     if (error instanceof Error) {
       const name = scrubber.text(error.name || "Error").slice(0, 60);
       const message = scrubber.message(error.message);
-      const code = (error as NodeJS.ErrnoException).code;
       const frames = (error.stack ?? "")
         .split("\n")
         .filter((line) => /^\s+at /.test(line))
         .slice(0, MAX_FRAMES)
         .map((line) => scrubber.text(appRelative(line.trim())));
-      const codeText = typeof code === "string" && ERROR_CODE.test(code) ? ` [${code}]` : "";
-      return { summary: `${name}${codeText}: ${message}`, frames };
+      const code = codeOf(error);
+      const cause = causeCodeOf(error);
+      return {
+        summary: `${name}${code ? ` [${code}]` : ""}: ${message}${cause ? ` (cause: ${cause})` : ""}`,
+        frames,
+      };
     }
     if (typeof error === "string") return { summary: scrubber.message(error), frames: [] };
     // Anything else could hold anything: only its type is kept.
     return { summary: `(${error === null ? "null" : typeof error})`, frames: [] };
   };
 
+  // A failure met at every keystroke, as on a full disk, would push out what led to it (#5142).
+  let last = { said: "", at: 0, repeats: 0 };
   const write = (level: Level, event: string, fields?: LogFields, extra = "") => {
     const name = EVENT_NAME.test(event) ? event : "event";
-    let entry = `${now().toISOString()} ${level.toUpperCase().padEnd(5)} ${name}${fieldsText(fields)}${extra}`;
-    if (entry.length > MAX_ENTRY_LENGTH) entry = `${entry.slice(0, MAX_ENTRY_LENGTH - 1)}…`;
-    file.write(entry);
+    const at = now();
+    const said = `${level.toUpperCase().padEnd(5)} ${name}${fieldsText(fields)}${extra}`;
+    if (level !== "info" && said === last.said && at.getTime() - last.at < REPEATED_MS) {
+      last.repeats += 1;
+      return;
+    }
+    const time = at.toISOString();
+    if (last.repeats > 0) file.write(`${time} INFO  log.repeated times=${last.repeats}`);
+    last = { said, at: at.getTime(), repeats: 0 };
+    const entry = `${time} ${said}`;
+    file.write(
+      entry.length > MAX_ENTRY_LENGTH ? `${entry.slice(0, MAX_ENTRY_LENGTH - 1)}…` : entry,
+    );
   };
 
   const exception: FileLogger["exception"] = (

@@ -182,14 +182,80 @@ describe("what the log says", () => {
     const logged = await text();
     expect(logged).toBe(
       [
-        `2026-10-07T09:30:00.000Z ERROR handedFile.takeBack.failed step="bytes before" message="EACCES: permission denied, open '[path]'"`,
-        `2026-10-07T09:30:00.000Z WARN  handedFile.takeBack.unreadFile message="ENOENT: no such file or directory, open '[path]'"`,
+        '2026-10-07T09:30:00.000Z ERROR handedFile.takeBack.failed step="bytes before" message="EACCES: permission denied, open [redacted]"',
+        '2026-10-07T09:30:00.000Z WARN  handedFile.takeBack.unreadFile message="ENOENT: no such file or directory, open [redacted]"',
         "",
       ].join("\n"),
     );
     for (const secret of ["Survey Disk", "Linked notes", "Quay survey", "Harbour office"]) {
       expect(logged).not.toContain(secret);
     }
+  });
+
+  // protects=a field holding an error's words is kept as an error's message is: what it quotes, a key and every line but the first are gone, in English and Chinese, while names of models, ids and codes stay; fails_when=a calendar event's title, a call's window title or a key stands in the log a tester sends
+  test("a field that holds words loses what they quote, keys and later lines", async () => {
+    const { logger, text } = await startLogger();
+    const parsing = (json: string) => {
+      try {
+        return String(JSON.parse(json));
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+
+    logger.warn("systemCalendar.malformed", { reason: parsing(`${QUESTION} 10:00`), bytes: 41 });
+    logger.warn("calls.pactlListUnread", { message: parsing("与星河医疗的并购谈判 10:00") });
+    logger.warn("transcription.keyCheckFailed", {
+      route: "soniox",
+      message: `Incorrect API key provided: ${API_KEY}\n${DOCUMENT_TEXT}`,
+    });
+    logger.info("timing.not_recorded", {
+      model: "claude-haiku-4-5-20251001",
+      turnId: "0b8f3c1e-5d2a-4c7b-9e60-1f2a3b4c5d6e",
+      why: "it has no part 12",
+    });
+
+    const logged = await text();
+    expect(logged).toBe(
+      [
+        '2026-10-07T09:30:00.000Z WARN  systemCalendar.malformed reason="Unexpected token [redacted], [redacted]... is not valid JSON" bytes=41',
+        '2026-10-07T09:30:00.000Z WARN  calls.pactlListUnread message="Unexpected token [redacted], [redacted] is not valid JSON"',
+        '2026-10-07T09:30:00.000Z WARN  transcription.keyCheckFailed route=soniox message="Incorrect API key provided: [redacted]"',
+        '2026-10-07T09:30:00.000Z INFO  timing.not_recorded model=claude-haiku-4-5-20251001 turnId=0b8f3c1e-5d2a-4c7b-9e60-1f2a3b4c5d6e why="it has no part 12"',
+        "",
+      ].join("\n"),
+    );
+    for (const secret of [...SECRETS, DOCUMENT_TEXT, "星河"]) expect(logged).not.toContain(secret);
+  });
+
+  // protects=a failure that only wraps another says the other's code, however deep, and never its words, which name a company's server; fails_when=the log says "fetch failed" and nothing tells a blocked network from a wrong certificate
+  test("an error says the code of its cause, never the cause's words", async () => {
+    const { logger, text } = await startLogger();
+    const coded = (code: string) =>
+      Object.assign(new Error(`getaddrinfo ${code} proxy.northwind.example`), { code });
+    const failures = [
+      new TypeError("fetch failed", { cause: coded("ENOTFOUND") }),
+      new TypeError("fetch failed", {
+        cause: new AggregateError([new Error("x"), coded("ECONNREFUSED")]),
+      }),
+      new Error("The list couldn't be read", {
+        cause: new TypeError("fetch failed", { cause: coded("SELF_SIGNED_CERT_IN_CHAIN") }),
+      }),
+      new Error("The list couldn't be read", { cause: "northwind" }),
+    ];
+    for (const error of failures) {
+      error.stack = "";
+      logger.exception("console.warn", error);
+    }
+
+    const logged = await text();
+    expect(logged.match(/error=.*/g)).toEqual([
+      'error="TypeError: fetch failed (cause: ENOTFOUND)"',
+      'error="TypeError: fetch failed (cause: ECONNREFUSED)"',
+      'error="Error: The list couldn\'t be read (cause: SELF_SIGNED_CERT_IN_CHAIN)"',
+      'error="Error: The list couldn\'t be read"',
+    ]);
+    expect(logged).not.toContain("northwind");
   });
 
   test("what isn't an error or text is logged by its type alone", async () => {
@@ -273,4 +339,20 @@ describe("what the log says", () => {
       ].join("\n"),
     );
   });
+});
+
+// protects=a failure met at every keystroke doesn't push out what led to it; fails_when=each is written, or how often it came is lost
+test("the same error again and again is written once, with how often it came", async () => {
+  const { logger, text } = await startLogger();
+  const full = new Error("database or disk is full");
+  for (let times = 0; times < 50; times += 1) logger.console("error", ["Not saved:", full]);
+  logger.info("app.quit");
+  logger.info("app.quit");
+  const lines = (await text()).split("\n").filter((line) => /^\d{4}-/.test(line));
+  expect(lines.map((line) => line.split(/\s+/).slice(1, 4).join(" "))).toEqual([
+    'ERROR console.error message="Not',
+    "INFO log.repeated times=49",
+    "INFO app.quit",
+    "INFO app.quit",
+  ]);
 });

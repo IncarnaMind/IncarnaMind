@@ -224,6 +224,7 @@ export function createCheckRulesTracker(deps: {
               ...((need.opening || last.opening) && { opening: true }),
               ...((need.sums || last.sums) && { sums: true }),
               ...((need.clauses || last.clauses) && { clauses: true }),
+              ...((need.numbers || last.numbers) && { numbers: true }),
               ...((need.firstRow || last.firstRow) && { firstRow: true }),
               ...((need.lists || last.lists) && { lists: true }),
               sheets: need.sheets || last.sheets,

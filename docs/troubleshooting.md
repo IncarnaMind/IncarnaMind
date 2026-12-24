@@ -49,4 +49,4 @@ Test builds are not yet signed on every platform (see the [code signing policy](
 
 - [Quick start](quick-start.md)
 - [Connect your AI](connect-your-ai.md)
-- [Turning the sandbox back on, on Linux](linux-sandbox.md)
+- [When something goes wrong](when-something-goes-wrong.md)

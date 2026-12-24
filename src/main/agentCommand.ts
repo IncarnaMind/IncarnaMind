@@ -7,7 +7,7 @@
 import type { ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
@@ -108,7 +108,7 @@ export async function short(
     });
   } catch (error) {
     const code = error instanceof Error && "code" in error ? error.code : undefined;
-    if (code !== "ENOENT") console.warn(`Could not start ${command} ${args.join(" ")} (${code}).`);
+    if (code !== "ENOENT") console.warn(`Could not start ${basename(command)} (${code}).`);
     return code === "ENOENT" ? { kind: "absent" } : { kind: "no-answer" };
   }
   let out = "";

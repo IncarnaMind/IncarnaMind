@@ -620,7 +620,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           options.log.warn("agents.ownCheckEnded", {
             problem: outcome.problem ?? (failed ? PROBLEM_OF[failed] : "failed"),
             runs,
+            notChecked,
           });
+        } else {
+          options.log.info("agents.ownCheckEnded", { outcome: outcome.outcome, runs, notChecked });
         }
         if (target.kind === "reply") {
           options.replyEnded?.({

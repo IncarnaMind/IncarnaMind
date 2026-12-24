@@ -9,11 +9,13 @@
 import { arch, release } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { app } from "electron";
+import { app, powerMonitor } from "electron";
 import { ANALYSIS_ORIGIN } from "../shared/analysisWindow";
+import { aboutTheComputer } from "./aboutComputer";
 import { pageName } from "./appEnd";
 import { createScrubber } from "./crashScrubber";
 import { createFileLogger, createLogFile, type FileLogger, logConsole, logsFolder } from "./log";
+import { logStalls, logStuckWindows } from "./stalls";
 
 /** Starts the log in the data folder's `logs/`. Call once, as early as the data folder is known. */
 export function startLogging(dataDir: string): FileLogger {
@@ -80,5 +82,8 @@ export function startLogging(dataDir: string): FileLogger {
     packaged: app.isPackaged,
     pid: process.pid,
   });
+  logger.info("app.computer", aboutTheComputer(dataDir));
+  logStuckWindows(app, logger, (url) => pageName(url, ownPages));
+  void app.whenReady().then(() => logStalls(powerMonitor, logger));
   return logger;
 }

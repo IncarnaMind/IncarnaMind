@@ -206,6 +206,19 @@ describe("reading a first page leaves out what it doesn't plainly print", () => 
     expect(read.institution).toBeUndefined();
   });
 
+  test("a name whose first letters spell a small word is an author (Inés)", () => {
+    const read = readFirstPage([
+      line("Smart plugs and the evening peak", 17),
+      line("Inés Duarte and Tomás Ortega", 11),
+      line("Abstract", 12),
+      line("Plugs in 412 homes shifted a tenth of the evening load to the night."),
+    ]);
+    expect(read.authors).toEqual([
+      { family: "Duarte", given: "Inés" },
+      { family: "Ortega", given: "Tomás" },
+    ]);
+  });
+
   test("a page set in one size has no title to read, and a received date is no year", () => {
     expect(
       readFirstPage([

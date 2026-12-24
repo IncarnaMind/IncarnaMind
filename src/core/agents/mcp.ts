@@ -39,7 +39,7 @@ import type { AgentPeerProcess } from "../adapters";
 import type { AgentToolName } from "../api";
 import { type AgentAccess, MAX_AROUND, MAX_CHANGE_CHARS, MAX_DRAFT_CHARS } from "./access";
 import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
-import { checkFrame, checkSentence } from "./checkItemSchemas";
+import { checkFrame, checkSentence, citedNumbers, referenceBlocks } from "./checkItemSchemas";
 import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import {
   installWithheldToolDispatch,
@@ -136,13 +136,6 @@ const passageOut = z.object({
 });
 
 const checkPassage = passageOut.extend({ ref: z.string() });
-const referenceBlocks = z
-  .array(z.object({ b: z.number(), text: z.string() }))
-  .optional()
-  .describe(
-    "Paragraphs of the file's reference list to say which are entries of, in report_check.",
-  );
-
 const GIVEN_PASSAGES =
   "The Passages the sentences name by ref: those their Citations quote, then those a search for their words found.";
 const LEFT_TO_GIVE = "How many of the note's sentences are still to be given out after these.";
@@ -896,6 +889,7 @@ export function createAgentServer(
           .optional()
           .describe("Shared Note framing entries referenced by sentences[].frame."),
         sentences: z.array(activeCheckSentence),
+        citedNumbers,
         references: referenceBlocks,
         passages: z.array(checkPassage).optional().describe(activeGivenPassages),
         left: z.number().optional().describe(LEFT_TO_GIVE),
@@ -956,6 +950,7 @@ export function createAgentServer(
           .array(activeCheckSentence)
           .optional()
           .describe("The note's next sentences to judge."),
+        citedNumbers,
         references: referenceBlocks,
         passages: z.array(checkPassage).optional().describe(activeGivenPassages),
         left: z.number().optional().describe(LEFT_TO_GIVE),

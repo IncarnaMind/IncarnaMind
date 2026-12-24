@@ -4,6 +4,7 @@
  * of prose. Read by the core to check the list, and by the editor to offer
  * the check, so both count the same entries.
  */
+import { withoutInertBrackets } from "./inertBrackets";
 import {
   AUTHORS_GO_ON,
   ENTRY_START,
@@ -92,6 +93,8 @@ export interface ListBlock {
   text: string;
   /** Whether it opens an item of a numbered list, whose number its text doesn't hold. */
   numbered?: boolean;
+  /** Whether it is kept as a Word file has it, a line for each paragraph: it has no sentence to check. */
+  kept?: boolean;
 }
 
 export interface ListedReference {
@@ -198,8 +201,11 @@ interface Part {
 }
 
 function partsOf(blocks: readonly ListBlock[]): Part[] {
-  return blocks.flatMap((block) => {
-    const text = block.text.replace(/\s+/g, " ").trim();
+  const lines = blocks.flatMap((block) =>
+    block.kept ? block.text.split("\n").map((text) => ({ ...block, text })) : [block],
+  );
+  return lines.flatMap((block) => {
+    const text = withoutInertBrackets(block.text).replace(/\s+/g, " ").trim();
     const parts = block.heading || HEADING.test(text) ? [text] : text.split(NUMBERED);
     return parts
       .map((part) => part.trim())

@@ -59,6 +59,8 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
   for (const id of entries.flatMap((entry) => entry.blockIds)) {
     holders.set(id, (holders.get(id) ?? 0) + 1);
   }
+  const kept = new Set(blocks.flatMap((block) => (block.kept ? [block.id] : [])));
+  const isWholeList = (id: string) => (texts.get(id) ?? "").trim().includes("\n");
   const shown = (id: string) => shownCharacters(texts.get(id) ?? "").length;
   // One answer about a shared Block would leave out part of an entry that goes on past it.
   const sharedAcross = new Set(
@@ -74,7 +76,7 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
       mayBeSent(entry) &&
       !other.has(first) &&
       (shown(first) <= SHOWN_CHARACTERS || holders.get(first) === 1) &&
-      !entry.blockIds.some((id) => sharedAcross.has(id))
+      !entry.blockIds.some((id) => sharedAcross.has(id) || kept.has(id))
     );
   });
   const proposed = new Set<string>();
@@ -98,7 +100,10 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
     }
     at = Math.max(end, at + 1);
   }
-  const lookedUp = entries.filter(mayBeSent);
+  // One answer about a content control would stand for the whole list: its entries go by their shape.
+  const lookedUp = entries.filter(
+    (entry) => mayBeSent(entry) && !entry.blockIds.some((id) => kept.has(id) && isWholeList(id)),
+  );
   return lookedUp.length > 0 ? { entries: lookedUp, proposed, texts } : null;
 }
 
