@@ -141,7 +141,8 @@ export function setupTranscripts(ctx: Stage21) {
         db
           .all<{ path: string }>(
             `SELECT path FROM documents
-             WHERE kind = 'transcript' AND source_kind = 'data-folder' AND purged_at IS NOT NULL`,
+             WHERE kind = 'transcript' AND source_kind = 'data-folder' AND purged_at IS NOT NULL
+               AND path IS NOT NULL`,
           )
           .map((row) => row.path),
       saved: (meetingId) => late.transcriptSaved(meetingId),

@@ -32,6 +32,7 @@ import { WAITS_FOR_FILE } from "./documents/linkedAgain";
 import { NOTE_FIGURE_CHECKPOINT_PREFIX } from "./documents/retention";
 import { earliestRestorable } from "./earliestRestorable";
 import { InvalidInputError, isRecord, NotFoundError } from "./errors";
+import { forgetGonePlaces, forgetPurged } from "./forgetPurged";
 import type { createLibrary } from "./library";
 import type { RestoredMeeting } from "./meetings";
 import type { createMindContent } from "./mindContent";
@@ -211,7 +212,9 @@ export function purgeExpired(db: Database, now: string, documentText: DocumentTe
       const list = ids.map((row) => row.id);
       purge(db, kind, list, now, documentText);
     }
+    forgetPurged(db, now);
   });
+  forgetGonePlaces(db, now);
 }
 
 interface DeletedRow {
@@ -321,10 +324,11 @@ export function createRecentlyDeleted(options: {
         throw new NotFoundError({ key: "error.restore.documentGone" });
       const tag = rowOf("tag", tagId);
       if (!tag || tag.deleted_at !== null)
-        throw new NotFoundError({
-          key: "error.restore.tagGone",
-          values: { name: tag?.name ?? "" },
-        });
+        throw new NotFoundError(
+          tag?.name
+            ? { key: "error.restore.tagGone", values: { name: tag.name } }
+            : { key: "error.restore.unknown" },
+        );
     }
   }
 
@@ -452,10 +456,7 @@ export function createRecentlyDeleted(options: {
           const name = nameOf(kind, row);
           if (row.deleted_at !== null) {
             if (row.purged_at !== null)
-              throw new NotFoundError({
-                key: "error.restore.deletedPermanently",
-                values: { name },
-              });
+              throw new NotFoundError({ key: "error.restore.deletedPermanently" });
             if (row.deleted_at < since)
               throw new NotFoundError({
                 key: "error.restore.expired",
@@ -588,6 +589,7 @@ export function createRecentlyDeleted(options: {
             purge(db, "document", documentsWith(id, row.deleted_at), at, documentText);
           }
         }
+        forgetPurged(db, at);
       });
       // Only once purged for good: a rollback keeps the Minds, and what still waits in them.
       const minds = refs.flatMap(({ kind, id }) => (kind === "mind" ? [id] : []));

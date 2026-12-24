@@ -1,7 +1,7 @@
 import type { messages as english } from "../../en/error/restore";
 
 export const messages = {
-  "error.restore.deletedPermanently": "“{name}”已彻底删除，无法恢复。",
+  "error.restore.deletedPermanently": "它已彻底删除，无法恢复。",
   "error.restore.documentBack": "“{name}”已重新加入资料库，无法恢复。",
   "error.restore.documentGone": "这个文档已删除，请先恢复。",
   "error.restore.expired": "“{name}”已删除超过 {days} 天，无法恢复。",
