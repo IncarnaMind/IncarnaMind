@@ -1,4 +1,5 @@
 /** A sentence that links to a web page is judged by that page once it is among the Documents (#5152). */
+import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, expect, test } from "vitest";
@@ -6,6 +7,7 @@ import * as Y from "yjs";
 import { linksGiven, linksNow } from "../../src/core/answers/checks/linkedDocuments";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
 import type { PageFetch } from "../../src/core/documents/web/fetch";
+import { pagesNotAdded } from "../../src/renderer/src/editor/linkedPages";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { versionsNow } from "../../src/shared/readAlike";
 import { buildAgentShim } from "../helpers/agents";
@@ -13,7 +15,8 @@ import { checkingCore } from "../helpers/checkedFiles";
 import { addAndProcess, createSourceFolder, waitForProcessing } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { pageHtml, type SiteLanguage } from "../helpers/linkedBriefing";
-import { note, noteMark, paragraph, run, wordFile } from "../helpers/word";
+import { connectToMind } from "../helpers/mindClient";
+import { note, noteMark, paragraph, run, table, wordFile } from "../helpers/word";
 
 const SITE = "https://www.kestrelbay.example";
 const HYPERLINK = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
@@ -40,6 +43,7 @@ const SAID = {
     footnoted: "The night service carries 86 passengers on an average evening.",
     numbered: "Ferry staff grew to 57 people [2].",
     unsaved: "The council held 12 public meetings.",
+    row: ["Night passengers", "86"],
     list: "Sources",
     entries: [
       "[1] Kestrel Bay Council. The night service. 2025.",
@@ -64,6 +68,7 @@ const SAID = {
     footnoted: "夜间航班平均每晚运送86名乘客。",
     numbered: "渡轮员工增加到57人[2]。",
     unsaved: "市政府召开了12次公开会议。",
+    row: ["夜间乘客", "86"],
     list: "资料来源",
     entries: ["[1] 星港市政府. 夜间航班. 2025.", "[2] 渡轮员工，市政府网页"],
     words: { fare: "单程票价", night: "夜间航班", staff: "渡轮员工", name: "星港" },
@@ -71,8 +76,9 @@ const SAID = {
 } as const;
 
 const siteFetch =
-  (language: SiteLanguage): PageFetch =>
+  (language: SiteLanguage, heard: string[]): PageFetch =>
   async (address) => {
+    heard.push(address);
     const { pathname } = new URL(address);
     const said = SAID[language];
     const page = {
@@ -127,6 +133,7 @@ function draft(language: SiteLanguage): Buffer {
       paragraph(`${run(said.footnoted)}${noteMark("footnote", 1)}`),
       paragraph(said.numbered),
       line(said.unsaved, [[said.unsaved.slice(0, 4), "/meetings"]]),
+      table([[said.row[0], line(said.row[1], [[said.row[1], "/night"]])]]),
       paragraph(said.list, { style: "Heading1" }),
       paragraph(said.entries[0]),
       line(said.entries[1], [[said.entries[1].slice(4), "/staff"]]),
@@ -137,8 +144,9 @@ function draft(language: SiteLanguage): Buffer {
 }
 
 async function setUp(language: SiteLanguage) {
+  const heard: string[] = [];
   const started = await checkingCore(() => "supported", undefined, {
-    webPages: { fetch: siteFetch(language) },
+    webPages: { fetch: siteFetch(language, heard) },
   });
   const { core } = started;
   const folder = await core.createLibraryGroup({ name: "Ferries", description: "" });
@@ -169,8 +177,9 @@ async function setUp(language: SiteLanguage) {
   const press = () => started.press({ kind: "file", documentId: file.id });
   /** How each sentence shows, read with the Documents as they are now, as the window reads it. */
   const shown = async () => {
-    const { blocks } = await connectToFileCheck(core, file.id);
+    const { blocks, targetId } = await connectToFileCheck(core, file.id);
     const versions = versionsNow(await core.listDocuments());
+    const { lines } = await core.judgedWithNow(targetId);
     return new Map(
       checkedSentences(blocks).map(({ sentence, check }) => [
         sentence.replace("\uFFFC", "").trim(),
@@ -182,12 +191,23 @@ async function setUp(language: SiteLanguage) {
             versions,
             folderId: folder.id,
             scope: null,
+            judgedWith: () => lines[check.id] ?? null,
           }),
         },
       ]),
     );
   };
-  return { ...started, folder, other, save, press, shown };
+  return {
+    ...started,
+    pressItem: started.press,
+    folder,
+    other,
+    add,
+    save,
+    press,
+    shown,
+    heard,
+  };
 }
 
 beforeAll(buildAgentShim, 60_000);
@@ -213,6 +233,7 @@ test.each(["en", "zh-CN"] as const)(
     ]);
     expect(linksOf(said.footnoted)).toEqual([{ on: "footnote", document: night.name }]);
     expect(linksOf(said.numbered)).toEqual([{ on: "[2]", document: staff.name }]);
+    expect(linksOf(said.row[0])).toEqual([{ on: said.row[1], document: night.name }]);
     expect(linksOf(said.name)).toBeUndefined();
     expect(linksOf(said.unsaved)).toBeUndefined();
     expect(JSON.stringify(asked.given.map(({ links }) => links))).not.toContain("kestrelbay");
@@ -221,6 +242,8 @@ test.each(["en", "zh-CN"] as const)(
     // The minutes state the fare word for word; the page it links to says nothing of it.
     const fare = (await shown()).get(said.fare[0]);
     expect(fare?.check.evidence?.documentId).toBe(fares.id);
+    for (const [sentence, each] of await shown())
+      expect(each.shown.state, sentence).not.toBe("needs-recheck");
   },
   60_000,
 );
@@ -307,3 +330,120 @@ test("a row is asked again once a link in one of its cells changes or comes in",
   // One from before results kept their links says nothing of them.
   expect(linksNow({ frame: "a" }, rowOf("/night"), () => words)).toEqual({});
 });
+
+/** A Note of `lines`, checked by the ferry folder's pages, whose links the User writes and takes out. */
+async function noteOf(language: SiteLanguage, lines: readonly string[]) {
+  const started = await setUp(language);
+  const { core, folder } = started;
+  const mind = await core.createMind({ title: "Notes", folderId: folder.id });
+  const client = await connectToMind(core, mind.id);
+  client.doc.transact(() => {
+    client.blocks.insert(
+      0,
+      lines.map((text) => {
+        const block = new Y.XmlElement("paragraph");
+        block.setAttribute("id", randomUUID());
+        const said = new Y.XmlText();
+        said.insert(0, text);
+        block.insert(0, [said]);
+        return block;
+      }),
+    );
+  });
+  await client.settled();
+  const link = (text: string, words: string, path: string | null) => {
+    for (const block of client.blocks.toArray())
+      for (const each of block instanceof Y.XmlElement ? block.toArray() : []) {
+        const at = each instanceof Y.XmlText ? `${each.toString()}`.replace(/<[^>]*>/g, "") : "";
+        if (each instanceof Y.XmlText && at === text)
+          each.format(text.indexOf(words), words.length, {
+            link: path === null ? null : { href: `${SITE}${path}` },
+          });
+      }
+  };
+  const shown = async () => {
+    await client.settled();
+    const { lines: judged } = await core.judgedWithNow(mind.id);
+    const versions = versionsNow(await core.listDocuments());
+    return checkedSentences(client.blocks).map(({ sentence, check }) => {
+      const { state, ...rest } = claimCheckShown(check, {
+        footing: "not-yet-known",
+        text: check.text,
+        versions,
+        folderId: folder.id,
+        scope: null,
+        judgedWith: () => judged[check.id] ?? null,
+      });
+      return [sentence.trim(), "why" in rest ? `${state} (${rest.why})` : state];
+    });
+  };
+  return {
+    ...started,
+    link,
+    shown,
+    press: () => started.pressItem({ kind: "note", mindId: mind.id }),
+  };
+}
+
+// protects=a link the User adds to a sentence that had none asks for that sentence again, and only it, and a result is not out of date for a link taken out again; fails_when=the old result goes on standing though the page it now links to never judged it
+test.each(["en", "zh-CN"] as const)(
+  "a link added after the check asks for its sentence again (%s)",
+  async (language) => {
+    const said = SAID[language];
+    const { asked, save, link, shown, press } = await noteOf(language, [
+      said.fare[0],
+      said.footnoted,
+    ]);
+    await save("/night");
+    await press();
+    const stands = [
+      [said.fare[0], "supported"],
+      [said.footnoted, "supported"],
+    ];
+    expect(await shown()).toEqual(stands);
+
+    link(said.fare[0], said.words.fare, "/night");
+    expect(await shown()).toEqual([
+      [said.fare[0], "needs-recheck (linked-page)"],
+      [said.footnoted, "supported"],
+    ]);
+    link(said.fare[0], said.words.fare, null);
+    expect(await shown()).toEqual(stands);
+
+    link(said.fare[0], said.words.fare, "/night");
+    await shown();
+    asked.sentences.length = 0;
+    await press();
+    expect(asked.sentences).toEqual([said.fare[0]]);
+    expect(await shown()).toEqual(stands);
+  },
+  60_000,
+);
+
+// protects=a page the User saved in the browser and added as a file is the page a sentence links to, told by the address the file itself names, with nothing fetched; fails_when=it stays missing, or the site is asked
+test.each(["en", "zh-CN"] as const)(
+  "a page saved by the browser is the page a sentence links to (%s)",
+  async (language) => {
+    const said = SAID[language];
+    const { core, asked, add, press, shown, heard } = await setUp(language);
+    const html = pageHtml(
+      { title: said.fares[0], paragraphs: [PAD[language], said.fares[1], PAD[language]] },
+      language,
+    ).replace("<html", `<!-- saved from url=(0040)${SITE}/fares?from=draft#top -->\n<html`);
+    await press();
+    expect((await shown()).get(said.fare[0])?.shown).toEqual({ state: "supported" });
+
+    const file = await add("Fares.html", html);
+    expect(pagesNotAdded([`${SITE}/fares?from=draft`], await core.listDocuments())).toEqual([]);
+    expect((await shown()).get(said.fare[0])?.shown).toEqual({
+      state: "needs-recheck",
+      why: "linked-page",
+    });
+    await press();
+    expect(asked.given.findLast(({ text }) => text === said.fare[0])?.links).toEqual([
+      { on: said.words.fare, document: file.name },
+    ]);
+    expect(heard).toEqual([]);
+  },
+  60_000,
+);

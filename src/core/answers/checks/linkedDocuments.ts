@@ -119,15 +119,22 @@ const linksIn = perNote((blocks) => {
   return { byElement, byBlock };
 });
 
+/** Every link of the text `element` is in; null where it has none. */
+function linksAround(element: Y.XmlElement) {
+  let root: unknown = element.parent;
+  while (root instanceof Y.XmlElement) root = root.parent;
+  if (!(root instanceof Y.XmlFragment)) return null;
+  const links = linksIn(root);
+  return links.byBlock.size === 0 ? null : { root, ...links };
+}
+
 type WholeRow = () => string | null;
 
 /** `wholeRow`: the whole row, for a sentence judged as one. */
 function pageLinks({ element, from, to, text }: Line, wholeRow: WholeRow): PageLink[] {
-  let root: unknown = element.parent;
-  while (root instanceof Y.XmlElement) root = root.parent;
-  if (!(root instanceof Y.XmlFragment)) return [];
-  const { byElement, byBlock } = linksIn(root);
-  if (byBlock.size === 0) return [];
+  const links = linksAround(element);
+  if (links === null) return [];
+  const { root, byElement, byBlock } = links;
   const row = wholeRow();
   const around = row === null || inTextBox(element) ? null : cellAround(element)?.parent;
   const own =
@@ -143,10 +150,10 @@ function pageLinks({ element, from, to, text }: Line, wholeRow: WholeRow): PageL
             .flatMap((id) => byBlock.get(id) ?? [])
             .map(({ page }) => ({ on: `[${number}]`, page })),
         );
-  const links = new Map(
+  const told = new Map(
     [...own, ...listed].map(({ on, page }) => [`${on}\n${page}`, { on, page }] as const),
   );
-  return [...links.values()];
+  return [...told.values()];
 }
 
 /** The Documents a sentence's links stand for, each link with its own. */
@@ -186,8 +193,24 @@ export function linksTold(
   };
 }
 
+/**
+ * `line` as its result's mark tells it, which stands on text alone: with the footnotes after it,
+ * and without one it opens with.
+ */
+function asMarked(line: Line): Line {
+  let { from, to } = line;
+  for (const { node, start, size } of layout(line.element)) {
+    if (node instanceof Y.XmlText) continue;
+    if (start === from) from += size;
+    if (start === to) to += size;
+  }
+  return { ...line, from, to };
+}
+
 const pagesOf = (line: Line, row: WholeRow): string[] =>
-  [...new Set(pageLinks(line, row).map(({ page }) => page))].sort();
+  linksAround(line.element) === null
+    ? []
+    : [...new Set(pageLinks(asMarked(line), row).map(({ page }) => page))].sort();
 
 /**
  * What a result was judged with of the pages its sentence links to: which Documents they were. One
