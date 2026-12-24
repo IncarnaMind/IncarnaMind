@@ -155,6 +155,8 @@ describe("restoring a copy", () => {
       join("Word imports", "report.docx"),
       join("Cited pages", "page.png"),
       join("Cited page slices", "page", "1.png"),
+      join("Web pages", "pictures", "berth.png"),
+      join("Web pages", "looks", "berth.pdf"),
     ];
     for (const file of since) {
       await mkdir(join(dataDir, file, ".."), { recursive: true });

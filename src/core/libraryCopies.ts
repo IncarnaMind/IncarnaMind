@@ -106,7 +106,10 @@ export function createLibraryCopies(options: {
   async function found(): Promise<LibraryDamage> {
     damageKnown = true;
     if (!damage) {
-      const good = await adapter?.store.newestGood();
+      const good = await adapter?.store.newestGood().catch((error: unknown) => {
+        options.reportError(error);
+        return null;
+      });
       damage ??= { copyMadeAt: good?.madeAt ?? null };
     }
     return damage;

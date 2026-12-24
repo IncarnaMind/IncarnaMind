@@ -122,7 +122,14 @@ export function restoreLibraryCopy(
 }
 
 /** The folders whose files the core deletes at a start that finds no row for them. */
-const CLEARED_AT_START = ["Kept decks", "Word imports", "Cited pages", "Cited page slices"];
+const CLEARED_AT_START = [
+  "Kept decks",
+  "Word imports",
+  "Cited pages",
+  "Cited page slices",
+  "Web pages/pictures",
+  "Web pages/looks",
+];
 
 /** Gives every file in `from` a second name in `to`, or copies it where the disk can't. */
 function keepAgain(from: string, to: string): void {
