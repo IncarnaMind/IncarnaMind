@@ -37,7 +37,7 @@ const WORDS = {
     needsSignIn: "Not added: the page needs a sign-in",
     couldNot: "Couldn’t fetch: the page needs a sign-in",
     byHand: "Open it in your browser, save it as PDF, and add the file.",
-    itsLink: "Its link isn’t in your Documents: www.kestrelbay.example/members",
+    itsLink: "Its link isn’t in your Documents: kestrelbay.example/members",
   },
   "zh-CN": {
     check: "核对",
@@ -47,7 +47,7 @@ const WORDS = {
     needsSignIn: "未添加：网页需要登录",
     couldNot: "无法抓取：网页需要登录",
     byHand: "请在浏览器中打开它，另存为 PDF，再添加文件。",
-    itsLink: "它链接的网页不在你的文档中：www.kestrelbay.example/members",
+    itsLink: "它链接的网页不在你的文档中：kestrelbay.example/members",
   },
 } as const;
 
