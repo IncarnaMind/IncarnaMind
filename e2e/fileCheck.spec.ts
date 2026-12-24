@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
 import { unzip } from "../tests/helpers/docx";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -14,8 +15,10 @@ import {
   dismissChatSetup,
   interceptOpenDialog,
   interceptOpenExternal,
+  interceptOpenPath,
   launchApp,
   motionSettled,
+  pathsOpened,
   pointAndClick,
   releaseReading,
   removeDataFolder,
@@ -418,6 +421,14 @@ for (const language of ["en", "zh-CN"] as const) {
         words.row,
       );
       await screenshot(window, `4972-left-out-cell-${language}`);
+
+      await interceptOpenPath(app);
+      const inExcel = window.getByTestId("claim-card").getByTestId("claim-open-in");
+      await expect(inExcel).toHaveText(translate(language, "viewer.sheet.openInExcel"));
+      await pointAndClick(window, inExcel);
+      await expect
+        .poll(() => pathsOpened(app))
+        .toEqual([expect.stringMatching(/Station costs.*\.xlsx$/)]);
     } finally {
       await app.close();
     }

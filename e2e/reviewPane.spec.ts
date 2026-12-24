@@ -360,8 +360,8 @@ test("Accept and Reject on the selected card act at once with Undo, from the mou
   await palette("Next change");
   await expect(cards.nth(3)).toHaveAttribute("data-selected", "true");
   const waiting = pane.locator('[data-testid="review-change"][data-state="waiting"]');
-  const undone = async () => {
-    await expect(pane.locator("[data-review-id]:focus")).toHaveCount(1);
+  const undone = async (from = "[data-review-id]:focus") => {
+    await expect(pane.locator(from)).toHaveCount(1);
     await window.keyboard.press("ControlOrMeta+z");
     await expect(waiting).toHaveCount(6);
   };
@@ -390,16 +390,16 @@ test("Accept and Reject on the selected card act at once with Undo, from the mou
   await fromMore("review-accept-all");
   await expect(waiting).toHaveCount(0);
   await expect(notice).toHaveAttribute("data-state", "accepted");
-  await undone();
+  await undone(":focus");
   await fromMore("review-reject-all");
   await expect(supply).toHaveAttribute("data-state", "rejected");
-  await undone();
+  await undone(":focus");
   await fromMore("review-accept-author", "Dana Kim");
   await expect(waiting).toHaveCount(1);
-  await undone();
+  await undone(":focus");
   await fromMore("review-reject-author", "Luis Ortega");
   await expect(cards.nth(3)).toHaveAttribute("data-state", "rejected");
-  await undone();
+  await undone(":focus");
   for (const [id, name, state] of [
     ["proposal.acceptAll", "Accept all changes", "accepted"],
     ["proposal.rejectAll", "Reject all changes", "rejected"],

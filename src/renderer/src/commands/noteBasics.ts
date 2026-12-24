@@ -42,6 +42,7 @@ export const noteBasicsCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+P" },
     group: "main",
     appliesTo: ["mind", "tab"],
+    orInFront: true,
     // Printing changes nothing.
     reversible: true,
     when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,

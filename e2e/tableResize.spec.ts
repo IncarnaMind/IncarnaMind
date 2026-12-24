@@ -655,7 +655,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(picPopover).toHaveCount(0);
     const stretched = Math.round((Number(heightTyped) * 96) / (unit === "in" ? 1 : 2.54));
     await expect.poll(sizeOf).toEqual([savedPicW, stretched]);
-    await expect(editor).toBeFocused();
+    await expect(image).toBeFocused();
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(sizeOf).toEqual(saved);
 

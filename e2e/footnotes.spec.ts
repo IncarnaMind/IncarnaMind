@@ -366,6 +366,15 @@ test("in Chinese: footnotes typed with an input method number together with an A
   await expect(citationRow).toHaveAttribute("data-number", "3");
   await expect(citationRow).toHaveAttribute("data-check", "found");
   await expect(citationRow).toContainText("Tides");
+  // Its number goes to the Citation in the text, the caret after it.
+  await pointAndClick(window, citationRow.locator(".footnote-area-number"));
+  await expect(editor).toBeFocused();
+  expect(
+    await editor.evaluate((dom) => {
+      const { $from } = (dom as unknown as { editor: Editor }).editor.state.selection;
+      return [$from.nodeBefore?.type.name, $from.parent.textContent];
+    }),
+  ).toEqual(["citation", expect.stringContaining("Spring tides happen")]);
 
   // A footnote holding a found Citation: the Answer's, copied into a new footnote's text.
   const copied = await editor.evaluate((dom) => {
@@ -474,18 +483,6 @@ test("two Citations of one page show that page's one footnote number, as Word nu
   );
   await expect(editor.getByTestId("citation-chip")).toHaveText(["1", "1"]);
   await screenshot(window, "citations-same-page-en");
-
-  // The number under the text goes to its first Citation, the caret after it, ready to type.
-  const row = window.getByTestId("footnote-area").getByTestId("footnote-row-citation");
-  await pointAndClick(window, row.locator(".footnote-area-number"));
-  await expect(editor).toBeFocused();
-  expect(
-    await editor.evaluate((dom) => {
-      const { state } = (dom as unknown as { editor: Editor }).editor;
-      const { $from } = state.selection;
-      return [$from.nodeBefore?.type.name, $from.parent.textContent];
-    }),
-  ).toEqual(["citation", expect.stringContaining("Spring tides happen")]);
 
   // The Word file holds that one footnote, the second mark a cross-reference to it.
   const files = unzip(await bridge(window).exportDocx());

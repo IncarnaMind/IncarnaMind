@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type * as Y from "yjs";
@@ -474,6 +474,7 @@ test("Export options remembers the format and its options; Export and ⇧⌘E us
   await interceptOpenDialog(app, out);
   await pointAndClick(window, sheet.getByTestId("export-save-to-change"));
   await expect(saveTo).toHaveText(usual);
+  await rmdir(elsewhere);
   // AI text left as it is, for this sheet until Save keeps it.
   const leave = sheet.getByTestId("export-mark-ai-text-leave");
   await pointAndClick(window, leave.locator(".."));

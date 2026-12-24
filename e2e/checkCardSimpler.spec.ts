@@ -951,12 +951,21 @@ for (const language of ["en", "zh-CN"] as const) {
           marks: [
             claimCheck("survey", "supported", words.survey, {
               evidence: surveyed,
-              working: {
-                title: "Units",
-                code: "print(4 * 118)",
-                rows: [{ citation: surveyed, range: "A2:A5", count: 4 }],
-                ranAt: CHECKED_AT,
-              },
+              parts: [
+                {
+                  span: { start: 0, end: words.survey.length },
+                  kind: "fact",
+                  verdict: "supported",
+                  reason: null,
+                  evidence: [surveyed],
+                  working: {
+                    title: "Units",
+                    code: "print(4 * 118)",
+                    rows: [{ citation: surveyed, range: "A2:A5", count: 4 }],
+                    ranAt: CHECKED_AT,
+                  },
+                },
+              ],
             }),
           ],
         },

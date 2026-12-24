@@ -1,16 +1,23 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { formatDateTime } from "../src/shared/dates";
 import { translate } from "../src/shared/i18n";
 import { paragraph, wordFile } from "../tests/helpers/word";
-import { allItem, openAll, openDocumentFromAll, openFromAllByKey } from "./all";
+import {
+  allItem,
+  expectDocumentStatus,
+  openAll,
+  openDocumentFromAll,
+  openFromAllByKey,
+} from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
   createDataFolder,
   dismissChatSetup,
+  interceptOpenDialog,
   launchApp,
   noteCheck,
   pointAndClick,
@@ -383,6 +390,66 @@ test("a Note's check that left a sentence is finished from its card", async () =
       .poll(async () => (await results(window)).sort(), { timeout: 60_000 })
       .toEqual(["contradicted", "supported"]);
     await expect(again).toHaveText(translate("en", "claim.checkAgain"));
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a check whose program is gone from the computer opens Settings at AI, from a file's card and a Note's, and a Note with nothing to check against adds Documents from its card and is then checked, in English and Chinese; fails_when=the button does nothing, opens another page, or the check can't go on after the files came
+test("a check whose program is gone opens Settings, and one with no Documents adds them", async () => {
+  test.setTimeout(180_000);
+  await writeOwnAiCheckConfig(bin, { truth });
+  const { app, window } = await launched();
+  try {
+    const mindId = await writeNote(
+      window,
+      "Harbour notes",
+      LINES.slice(0, 2).map((text) => ({ text })),
+    );
+    for (const name of ["claude", "claude.cmd"]) await rm(join(bin, name), { force: true });
+    const settings = window.getByTestId("settings");
+    const inSettings = async () => {
+      await expect(settings.getByTestId("agents-settings")).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+    };
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      const missing = translate(language, "agents.ownCheck.problem.missing", {
+        agent: "Claude Code",
+      });
+      await openDocumentFromAll(window, "Draft");
+      const { button, card, problem } = parts(window);
+      await pointAndClick(window, button);
+      await expect(problem).toContainText(missing, { timeout: 30_000 });
+      await shot(window, `own-ai-missing-file-${language}`);
+      await pointAndClick(window, card.getByTestId("file-check-open-settings"));
+      await inSettings();
+
+      await openFromAllByKey(window, `mind:${mindId}`);
+      await pointAndClick(window, noteCheck(window));
+      await expect(window.getByTestId("checks-asked")).toHaveText(missing, { timeout: 30_000 });
+      await shot(window, `own-ai-missing-note-${language}`);
+      await pointAndClick(window, window.getByTestId("checks-asked-line-open-settings"));
+      await inSettings();
+    }
+
+    await installOwnAiDriverShim(bin);
+    await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      for (const each of await core.listDocuments()) await core.deleteDocument(each.id);
+    });
+    await pointAndClick(window, noteCheck(window));
+    const add = window.getByTestId("checks-asked-add-files");
+    await expect(add).toHaveText(translate("en", "checks.addFiles"), { timeout: 30_000 });
+    await interceptOpenDialog(app, join(sources, "Berths.md"));
+    await pointAndClick(window, add);
+    await expectDocumentStatus(window, "Berths");
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await pointAndClick(window, noteCheck(window));
+    await expect
+      .poll(async () => results(window), { timeout: 60_000 })
+      .toEqual(["supported", "supported"]);
   } finally {
     await app.close();
   }
