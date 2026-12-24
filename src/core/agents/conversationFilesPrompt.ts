@@ -104,7 +104,7 @@ export const FILES_MODE_TOOL_TEXT = {
   handOverFile: (dir = CONVERSATION_LIBRARY_DIR) =>
     `Hand over any .pptx, .xlsx, .pdf (or existing .docx) you made by full path, unasked; never hand over files from ${dir}/. Call again if changed or running.`,
   runAnalysis: (kinds: string, dir = CONVERSATION_LIBRARY_DIR) =>
-    `Run Python for a figure no file states directly: totals/averages/counts over a sheet/CSV ({name, documentId}, row 1 headings) or Library ({name, library}: "documents" [name, kind: ${kinds}, folder, folder_path], "folders" [name, inside, path, documents], "notes" [name, folder, folder_path]), never text files in ${dir}/. Code reads pandas DataFrame inputs["name"], outputs via result("name", value), and returns a run id for report_check.`,
+    `Run Python for a figure no file states: totals/averages/counts over a sheet/CSV ({name, documentId}, row 1 headings) or Library ({name, library}: "documents" [name, kind: ${kinds}, folder, folder_path], "folders" [name, inside, path, documents], "notes" [name, folder, folder_path]), never text files in ${dir}/. Code reads DataFrame inputs["name"], gives result("name", value, of=[input names]); returns a run id for report_check.`,
   checkSentenceCited:
     "The Citation id of each quote it cites, to give in report_check's cites as it is.",
   givenPassages:

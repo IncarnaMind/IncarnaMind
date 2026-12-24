@@ -8,7 +8,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { AnalysisRuntime } from "../../src/core/adapters";
-import { NOT_DATA, workedFrom } from "../../src/core/agents/workings";
+import { workedFrom } from "../../src/core/agents/ownWorking";
+import { isNoData, NOT_DATA } from "../../src/core/agents/runBacking";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import type { Citation } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -1149,6 +1150,55 @@ describe("the numbers a working may write that no quote gives (#3661)", () => {
       ok: false,
       problem: expect.stringMatching(/^4 is written into the expression/),
     });
+    for (const [expression, figure] of [
+      ["(m0 + m1 + m2) * 3", "270"],
+      ["3 * (m0 + m1 + m2)", "270"],
+      ["m0 + m1 + m2 + 3", "93"],
+      ["(3 + m0 + m1 + m2) / 3", "31"],
+    ] as const) {
+      expect(average(expression, figure), expression).toMatchObject({
+        ok: false,
+        problem: expect.stringMatching(/^3 is written into the expression/),
+      });
+    }
+  });
+
+  // protects=a figure given exactly and rounded once more is taken as the one number it is; fails_when=its second number refuses it, or a range, a share or another number beside it passes
+  it.each([
+    ["379,105.75元，四舍五入为379,106元", true],
+    ["379,105.75元（约37.91万元）", true],
+    ["€379,106 (€379,105.75 before rounding)", true],
+    ["379,105.75元，四舍五入为379,107元", false],
+    ["379,105.75元，即每月31,592元", false],
+    ["379,105.75 (37.9%)", false],
+    ["379,105.75 to 379,106", false],
+  ])("takes %s for 379,105.75: %s", (figure, taken) => {
+    const cite = { documentId: "d", contentHash: "h", quote: "379,000.50 105.25" } as Citation;
+    const inputs = [379_000.5, 105.25].map((value, at) => ({
+      name: `m${at}`,
+      value,
+      cite: "[:1]",
+    }));
+    const given = workedFrom({ inputs, expression: "m0 + m1", figure }, () => cite);
+    expect(given).toMatchObject(
+      taken
+        ? { worked: { backing: { workedOut: `379,000.5 + 105.25 = ${figure}` } } }
+        : { ok: false, problem: expect.stringContaining("doesn't write those digits") },
+    );
+  });
+
+  // protects=a run's average over its twelve sheets stands, and a price of 12 no quote gives doesn't; fails_when=the count is refused for a label or comment that writes it too, or a price passes for the count
+  it.each([
+    ['result("mean", total / 12, "Average of 12 months")  # 12 sheets', true],
+    ["mean = round(total /12, 2)", true],
+    ["if len(months) == 12:\n  mean = total / 12", true],
+    ["price = 12\nsales = units * price", false],
+    ["sales = units * 12", false],
+    ["sales = 12 * units / 12", false],
+    ["sales = total(units, price=12)", false],
+  ])("tells the count in a run's code from a price: %s", (code, counts) => {
+    expect(isNoData({ text: "12", value: 12 }, 12, code)).toBe(counts);
+    expect(isNoData({ text: "12", value: 12 }, 11, code)).toBe(false);
   });
 
   // protects=a working may write without a quote only the numbers a run's code may (counting, halves, percentages); fails_when=one list grows and the other doesn't

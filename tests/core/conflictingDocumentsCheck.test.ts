@@ -109,6 +109,9 @@ describe("conflicting Documents in own-AI Check (#4299)", () => {
     await buildAgentShim();
   });
 
+  // Shortening this rule needs a run on a real model (#5132): without "give no `change` when nothing
+  // tells which is right" and "say in `explanation` that it was replaced", Claude Haiku 5.5 asked for
+  // a look in 6 of 10 runs, and with them in 10 of 10.
   // protects=own-AI check rules tell the model that two Documents disagreeing on the same subject is contradicted (never plain supported), with the dated-amendment exception, no added search, and no change suggested, while leaving the frozen in-app prompt unchanged; fails_when=the rule is missing from howToJudge or leaks into judgingRules
   it("carries the conflicting-Documents rule in ownCheck without changing judgingRules", () => {
     for (const how of [howToJudge(null, true, false), howToJudge("folder-1", false, false)]) {
@@ -117,9 +120,13 @@ describe("conflicting Documents in own-AI Check (#4299)", () => {
         "when one Document states the sentence and another states otherwise for the same subject",
       );
       expect(how).toContain("with no added search");
+      expect(how).toContain("and give no `change` when nothing tells which is right");
       expect(how).toContain("unless a dated newer Document updates the older one");
+      expect(how).toContain(
+        "(say in `explanation` that it was replaced; where dates do not tell which is newer, it is contradicted)",
+      );
       expect(how).toContain("the older Document's quote goes in `replaced`, not in `cites`");
-      expect(how).toContain("say in `explanation` that it was replaced");
+      expect(how).toContain("or to say a newer dated Document replaced an older one");
       expect(how).toContain("disagree with nothing telling which Document is right");
       expect(how).toContain("The year or month a Document reports on isn't its date");
     }

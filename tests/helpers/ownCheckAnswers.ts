@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { expect } from "vitest";
+import type { AnalysisRuntime } from "../../src/core/adapters";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
@@ -17,6 +18,7 @@ export async function checkOnOwnAi(
   files: Record<string, string | Uint8Array>,
   /** How many pages each run answers before it stops. */
   pagesARun = 10,
+  analysisRuntime?: AnalysisRuntime,
 ) {
   const pages: Given[] = [];
   const how: string[] = [];
@@ -35,7 +37,11 @@ export async function checkOnOwnAi(
     }
     return { kind: "finished", reply: "" };
   });
-  const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+  const { core } = await startAgentsCore(
+    checkingModel({}, []),
+    { ownAi, ...(analysisRuntime && { analysisRuntime }) },
+    { modelSetUp: false },
+  );
   const sources = await createSourceFolder();
   const paths: string[] = [];
   for (const [name, words] of Object.entries(files))

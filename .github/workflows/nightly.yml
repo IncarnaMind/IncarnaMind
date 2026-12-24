@@ -245,7 +245,7 @@ jobs:
       # the test that checks the cells a figure skips against pandas itself (#2577).
       - name: Build the app's Python
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs -e "import('./scripts/pythonRuntime.ts').then(({ preparePythonRuntime }) => preparePythonRuntime('resources/python'))"
-      - run: npx vitest run tests/main/analysisPandasMissing.test.ts
+      - run: npx vitest run tests/main/analysisPandasMissing.test.ts tests/main/analysisSeveralInputs.test.ts
         env:
           INCARNAMIND_TEST_PYTHON_ENGINE: required
 

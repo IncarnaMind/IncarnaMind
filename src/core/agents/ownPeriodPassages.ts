@@ -11,7 +11,14 @@ import type { AgentAccessDeps, AgentCheckFrame, AgentCheckSentence } from "./acc
 import { BEING_READ } from "./access/partPlan";
 import { byRank } from "./diversePassages";
 import { yieldTurnIfLong } from "./passagesWithPauses";
-import { answers, partFor, periodOfFile, periodsNamed, periodsOfText } from "./periodNames";
+import {
+  answers,
+  nameWithoutPeriod,
+  partFor,
+  periodOfFile,
+  periodsNamed,
+  periodsOfText,
+} from "./periodNames";
 import { FIGURE } from "./periodRowPassages";
 import { type Period, periodOfCell, periodsIn } from "./statedPeriods";
 import { type YearOfText, yearOfText } from "./textYear";
@@ -37,6 +44,44 @@ export interface TextPeriods {
   workbooks(documentIds: readonly string[]): SheetFile[];
   /** The workbooks the check could read, did they hold anything to read. */
   unread(): (SheetFile & { readonly reading: boolean })[];
+}
+
+type Named = Pick<AgentAccessDeps, "documentsNamed" | "placed">;
+
+/** The period a Document is for, as its name or its folder gives it. */
+function periodOfDocument(deps: Named, documentId: string): Period | null {
+  const [document] = deps.documentsNamed([documentId]);
+  return document
+    ? periodOfFile(
+        document.name,
+        deps.placed?.foldersOf(documentId) ?? [],
+        deps.placed?.foldersOfAlike(documentId) ?? [],
+      )
+    : null;
+}
+
+/** Whether `documentIds` are one workbook of several months, one for each: "Sales Jan", "Sales Feb". */
+export function areMonthsOfOne(deps: Named, documentIds: readonly string[]): boolean {
+  const months = new Set(
+    documentIds.map((id) => {
+      const period = periodOfDocument(deps, id);
+      return period?.part?.startsWith("m") ? `${period.year ?? ""}-${period.part}` : null;
+    }),
+  );
+  // "Berlin/2026-01/Sales" and "Paris/2026-02/Sales" are two series; "2026-01" and "01" name none.
+  const kinds = new Set(
+    deps
+      .documentsNamed(documentIds)
+      .map(({ id, name }) =>
+        [
+          nameWithoutPeriod(name),
+          ...(deps.placed?.foldersOf(id) ?? [])
+            .map(nameWithoutPeriod)
+            .filter((each) => /\p{L}/u.test(each)),
+        ].join("/"),
+      ),
+  );
+  return !months.has(null) && months.size === documentIds.length && kinds.size === 1;
 }
 
 export function textPeriods(
@@ -72,12 +117,7 @@ export function textPeriods(
         return { ...file, reading: own !== undefined && BEING_READ.has(own) };
       });
     },
-    periodOf: (documentId) => {
-      const [document] = deps.documentsNamed([documentId]);
-      return document
-        ? periodOfFile(document.name, foldersOf(documentId), alikeOf(documentId))
-        : null;
-    },
+    periodOf: (documentId) => periodOfDocument(deps, documentId),
   };
 }
 
@@ -100,13 +140,17 @@ export function periodsAsked(
   const named = periodsNamed(sentence.text, own[0]);
   const ofText = FIGURE.test(sentence.text) || named.length > 0 ? [...own, ...named] : [];
   const byTable = periodOfTable(frame) ?? own[0];
-  const headed = (cells: readonly (string | undefined)[]) =>
+  const headed = (cells: readonly (string | undefined)[], table = byTable) =>
     cells.flatMap((cell) => {
       const period = cell ? periodOfCell(cell) : null;
-      return period?.part ? [{ ...partFor(period.part, byTable), ...period }] : [];
+      if (!period || period.unsure) return [];
+      return [period.part ? { ...partFor(period.part, table), ...period } : period];
     });
-  const ofCell = headed([sentence.column, sentence.row]);
-  if (ofCell.length > 0) return ofCell;
+  // "March" under "2025" is March 2025, whatever year the table is for.
+  const itsYear = headed([sentence.column, sentence.row]).find((each) => !each.part);
+  const ofCell = headed([sentence.column, sentence.row], itsYear);
+  const months = ofCell.filter((each) => each.part);
+  if (ofCell.length > 0) return months.length > 0 ? months : ofCell;
   // A file's table is asked by the row, so its figures are of every period the columns name.
   return [...headed((frame?.headers ?? frame?.firstRow ?? "").split("|")), ...ofText];
 }
