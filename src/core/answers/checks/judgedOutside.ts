@@ -130,7 +130,7 @@ import {
 } from "./referenceQuestions";
 import { rowCovered, rowKeyOf, rowKeysSaying } from "./rowResults";
 import { capMap, type TranscriptSearched } from "./searchedTranscripts";
-import { besideHolds, contextKeyOf, frameKeyOf } from "./sentenceFraming";
+import { type BesideHolds, besideHolds, contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
   hasAiText,
@@ -239,7 +239,7 @@ export interface CheckFrame extends SentenceFrame {
   id: number;
 }
 
-export interface CheckTask {
+export interface CheckTask extends BesideHolds {
   /**
    * Names the Note's sentences as numbered here, for every report on them: results after any of
    * their words changed are refused. Empty when read with `peek` and no draw, which gives each
@@ -272,14 +272,6 @@ export interface CheckTask {
   framed?: boolean;
   /** True when that framing holds a Note's opening lines (#4873). */
   opening?: boolean;
-  /** True when any open sentence is a total its rows don't add up to (#2994). */
-  sums?: boolean;
-  /** True when any open sentence names a clause of its own text (#5090). */
-  clauses?: boolean;
-  /** True when any open sentence is of a table whose first row may be its headings (#3318). */
-  firstRow?: boolean;
-  /** True when any open sentence is a cell chosen from a list (#5137). */
-  lists?: boolean;
   /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
   referenceOffer?: OfferedEntry[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
