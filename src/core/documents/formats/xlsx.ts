@@ -64,7 +64,7 @@ import {
 import { openPackage } from "./zip";
 
 /** The largest a sheet or the shared strings may inflate to while being read. */
-const MAX_STREAMED_BYTES = 256 * 1024 * 1024;
+export const MAX_STREAMED_BYTES = 256 * 1024 * 1024;
 
 /** The furthest column the preview's layout follows formatting to. */
 const MAX_LAYOUT_COLUMNS = 512;

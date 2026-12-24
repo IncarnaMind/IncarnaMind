@@ -5,6 +5,7 @@
  * its name, its words nor the change (#4050).
  */
 import * as Y from "yjs";
+import { isOffList, listAt } from "../../shared/cellLists";
 import { changedSentence } from "../../shared/checkChange";
 import { formulaResults } from "../../shared/formulaResults";
 import { quotedName } from "../../shared/naming";
@@ -186,6 +187,10 @@ export async function fileCorrections(
         ? changeText(sentence, change, t)
         : t("corrections.write", { sentence: oneLine(row) });
     };
+    const offList = ({ blockId, text }: SentenceItem, change: ClaimChange): boolean => {
+      const { lists, cells } = verification?.workbook ?? {};
+      return isOffList(listAt(lists, cells?.[blockId ?? ""]), text, change);
+    };
     const formulaCells = [
       ...(verification?.workbook?.differs ?? []),
       ...(verification?.workbook?.leftOut ?? []),
@@ -208,6 +213,7 @@ export async function fileCorrections(
             ? []
             : [
                 ...(item.change ? [changeLine(item, sentence, item.change)] : wrongLines(item, t)),
+                ...(item.change && offList(item, item.change) ? [t("claim.change.offList")] : []),
                 ...sourceLines(item, t),
               ]),
         ]);

@@ -1,4 +1,5 @@
 import type * as Y from "yjs";
+import { takesOnlyAt } from "../../../shared/cellLists";
 import type { Verification } from "../../../shared/verification";
 import { numbersOfBlock } from "./citedNumbers";
 import {
@@ -8,7 +9,7 @@ import {
   type TableLayout,
 } from "./figureOccurrences";
 import { fileLineContext } from "./fileTableFrame";
-import { questionOf } from "./formLines";
+import { questionBeside } from "./formLines";
 import { clausesOfBlock } from "./namedClauses";
 import { textOf } from "./readText";
 import type { SelectedSentence } from "./sentences";
@@ -24,6 +25,8 @@ export interface LineContext extends SentenceContext {
   clauses?: string[];
   /** What the numbers its Block cites stand for, for the same (#5143). */
   numbers?: string[];
+  /** The only values its cell can be given, where it has a list (#5137). */
+  takesOnly?: readonly string[];
 }
 
 export function contextReader(
@@ -51,7 +54,7 @@ export function contextReader(
       verification && wholeRowOf({ element, text: textOf(element) }, verification, tableCache);
     const context = framed(element);
     const { above = "" } = context.frame ?? {};
-    const question = perCellWorkbook ? "" : questionOf(line);
+    const question = perCellWorkbook ? "" : questionBeside(line, Boolean(row));
     const asked = !above.endsWith(question) && {
       frame: { ...context.frame, above: [above, question].filter(Boolean).join("\n") },
     };
@@ -61,6 +64,7 @@ export function contextReader(
       ...(sums && { sums }),
       ...clausesOfBlock(element, row),
       ...numbersOfBlock(element, row),
+      ...takesOnlyAt(verification?.workbook?.lists, context.cell),
     };
   };
 }

@@ -149,17 +149,16 @@ describe("a box to tick in a Word form", () => {
   test("is told to the check as the sign it shows, and asked about again once it changes", async () => {
     const above = new Map<string, string>();
     const { core, files, checked, press } = await checkedFilesCore(facts, (text, _n, lines) => {
-      if (/[☒☐]/u.test(lines) && !text.startsWith("Question"))
-        above.set(text.replaceAll("\uFFFC", "").replace(/\s+/gu, " ").trim(), lines);
+      if (/[☒☐]/u.test(text + lines) && !text.startsWith("Question")) above.set(text, lines);
       return "supported";
     });
     const { document } = await checked(await writeSourceFile(files, "Form.docx", form(true)));
     expect(Object.fromEntries(above)).toEqual({
-      "Yes No": `${encrypted}\n☒ Yes  ☐ No`,
-      "是 否": `${stored}\n☒ 是  ☐ 否`,
+      "☒ Yes  ☐ No": encrypted,
+      "☒ 是  ☐ 否": stored,
       "Sole trader": "Legal form:\n☐ Sole trader",
       "Limited company": "Legal form:\n☒ Limited company",
-      [`${alone} — Yes No`]: expect.stringMatching(/Sole trader\n☐ Yes {2}☒ No$/u),
+      [`${alone} — ☐ Yes  ☒ No`]: expect.stringMatching(/Sole trader$/u),
     });
 
     above.clear();
@@ -173,7 +172,7 @@ describe("a box to tick in a Word form", () => {
     await core.makeNewVersion({ documentId: document.id, addedId: draft.id });
     await waitForProcessing(core, [document.id]);
     await press({ kind: "file", documentId: document.id });
-    expect(above.get("Yes No")).toBe(`${encrypted}\n☐ Yes  ☒ No`);
+    expect(above.get("☐ Yes  ☒ No")).toBe(encrypted);
     expect(above.size).toBe(5);
 
     // As a source it says the same.
@@ -188,7 +187,9 @@ describe("a box to tick in a Word form", () => {
       verdict: "contradicted",
       change: /vans/u.test(text)
         ? { replace: "12 vans", with: "14 vans" }
-        : { replace: "Yes", with: "No" },
+        : text.startsWith(alone)
+          ? { replace: "☒ Yes  ☐ No", with: "☐ Yes  ☒ No" }
+          : { replace: "Yes", with: "No" },
     }));
     const choice = `${box(true)}${run(" Yes  ")}${box(false)}${run(" No")}`;
     const body = [

@@ -46,8 +46,8 @@ const entriesIn = perNote((blocks: Y.XmlFragment): ReadonlyMap<number, NumberedE
 /** Those `texts` cite, each once; a line of the list isn't one that cites its own entry. */
 export function citedNumbers(blocks: Y.XmlFragment, texts: readonly string[]): CitedNumber[] {
   const cited = texts.map((text) => ({ text, numbers: numbersCited(text) }));
-  if (cited.every(({ numbers }) => numbers.length === 0)) return [];
-  const entries = entriesIn(blocks);
+  const entries = cited.some(({ numbers }) => numbers.length > 0) ? entriesIn(blocks) : NONE;
+  if (entries.size === 0) return [];
   const found = new Map<number, CitedNumber>();
   for (const { text, numbers } of cited) {
     const words = withoutInertBrackets(text).replace(/\s+/gu, " ").trim();
@@ -67,7 +67,7 @@ export function numbersOfBlock(
 ): { numbers?: string[] } {
   let at: unknown = element.parent;
   while (at instanceof Y.XmlElement) at = at.parent;
-  if (!(at instanceof Y.XmlFragment)) return {};
+  if (!(at instanceof Y.XmlFragment) || entriesIn(at).size === 0) return {};
   const cited = citedNumbers(at, [row ?? wordsOf(element)]);
   return cited.length > 0 ? { numbers: cited.map(told) } : {};
 }

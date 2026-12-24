@@ -124,6 +124,8 @@ export interface BesideHolds {
   numbers?: boolean;
   /** A line is of a table whose first row may be its headings (#3318). */
   firstRow?: boolean;
+  /** A line is a cell chosen from a list (#5137). */
+  lists?: boolean;
 }
 
 /** What any of these lines are given beside their words, which a check's rules then speak of. */
@@ -132,6 +134,7 @@ export const besideHolds = (lines: readonly LineContext[]): BesideHolds => ({
   ...(lines.some(({ clauses }) => clauses) && { clauses: true }),
   ...(lines.some(({ numbers }) => numbers) && { numbers: true }),
   ...(lines.some(({ frame }) => frame?.firstRow) && { firstRow: true }),
+  ...(lines.some(({ takesOnly }) => takesOnly) && { lists: true }),
 });
 
 export const contextKeyOf = (ctx: LineContext): string => {

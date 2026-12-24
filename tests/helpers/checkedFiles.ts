@@ -20,7 +20,14 @@ export type Verdict = (
 interface Asked {
   sentences: string[];
   /** Each sentence as the request gave it, with its table's row. */
-  given: { text: string; row?: string; column?: string; headers?: string; rowLine?: string }[];
+  given: {
+    text: string;
+    row?: string;
+    column?: string;
+    headers?: string;
+    rowLine?: string;
+    takesOnly?: string[];
+  }[];
   passages: string[];
   /** How each part of a check said its text begins and ends. */
   textEnds: Given["textEnds"][];
@@ -45,7 +52,7 @@ const checkingBy =
     const inBoth = (given.how ?? "").includes("The Documents are in");
     while (given.task && (given.sentences ?? []).length > 0) {
       asked.sentences.push(...(given.sentences ?? []).map(({ text }) => text));
-      for (const { text, row, column, frame } of given.sentences ?? []) {
+      for (const { text, row, column, frame, takesOnly } of given.sentences ?? []) {
         const known = given.frames?.find(({ id }) => id === frame);
         const { headers, rowLine } = known ?? { headers: undefined, rowLine: undefined };
         asked.given.push({
@@ -54,6 +61,7 @@ const checkingBy =
           ...(column && { column }),
           ...(headers && { headers }),
           ...(rowLine && { rowLine }),
+          ...(takesOnly && { takesOnly }),
         });
       }
       asked.textEnds.push(given.textEnds);

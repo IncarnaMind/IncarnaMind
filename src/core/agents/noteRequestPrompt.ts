@@ -10,6 +10,8 @@ export interface OwnAiLiveMeeting {
   stopped?: boolean;
   /** `"memo"` for a Voice memo; omitted or `"meeting"` for a Meeting. */
   kind?: "meeting" | "memo";
+  /** Nobody in its Transcript is “Me”, as in a room, so nobody in it is known to be the User (#3602). */
+  noMe?: boolean;
   /** Optional Meeting template plan when writing notes with a template (#4270). */
   template?: WriteupPlan | null;
   /**

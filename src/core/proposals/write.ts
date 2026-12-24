@@ -32,6 +32,7 @@
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../shared/aiText";
 import { citationsBeforeTheStop, citedAttributesCover } from "../../shared/citationStop";
+import { LIST_ITEMS } from "../../shared/emptiedLists";
 import {
   hasTablePipe,
   looksLikeTable,
@@ -102,6 +103,18 @@ import {
 } from "../edits/prompt";
 import { cutAtRaised, isRaised, readRaised, verticalIn } from "../raisedDigits";
 import {
+  BLOCK_MARKER,
+  blockMarker,
+  escapeMarkers,
+  isItemKind,
+  kindBeside,
+  kindOf,
+  listOf,
+  readBlockMarker,
+  unescapeMarkers,
+  WRAPPERS,
+} from "./blockKinds";
+import {
   diffSteps,
   hunksOf,
   JOINED_CHARS,
@@ -128,14 +141,6 @@ import { graphemesOf, partsWords, type Reading, readChars } from "./readChars";
 const TEXT_BLOCKS: ReadonlySet<string> = new Set(["paragraph", "heading"]);
 /** Elements whose text isn't edited, and whose Blocks aren't looked into. */
 const NOT_EDITED: ReadonlySet<string> = new Set(["question", "codeBlock", "blockMath"]);
-/** Containers a removed paragraph takes with it when it is all they hold. */
-const WRAPPERS: ReadonlySet<string> = new Set([
-  "listItem",
-  "bulletList",
-  "orderedList",
-  "blockquote",
-]);
-
 /** What a table holds, which a new table climbs out of to go beside: tables don't go in tables. */
 const TABLE_PARTS: ReadonlySet<string> = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
 
@@ -200,70 +205,6 @@ interface Segment {
    * otherwise, as a part of a Block has no marker.
    */
   kind: BlockKind;
-}
-
-/** A paragraph's or heading's kind of Block, from where it is. */
-function kindOf(element: Y.XmlElement): BlockKind {
-  if (element.nodeName === "heading") {
-    return `heading:${Math.min(6, Math.max(1, Number(element.getAttribute("level")) || 1))}`;
-  }
-  const parent = element.parent;
-  if (parent instanceof Y.XmlElement && parent.nodeName === "listItem") {
-    const list = parent.parent;
-    return list instanceof Y.XmlElement && list.nodeName === "orderedList" ? "numbered" : "bullet";
-  }
-  if (parent instanceof Y.XmlElement && parent.nodeName === "blockquote") return "quote";
-  return "paragraph";
-}
-
-/** How the model reads a paragraph's kind: a Markdown-like marker at its start; none for a plain one. */
-function blockMarker(kind: BlockKind): string {
-  if (kind.startsWith("heading:")) return `${"#".repeat(Number(kind.slice("heading:".length)))} `;
-  return kind === "bullet" ? "- " : kind === "numbered" ? "1. " : kind === "quote" ? "> " : "";
-}
-
-/** A Block's marker at a line's start, as the model writes it. */
-const BLOCK_MARKER = String.raw`(?:#{1,6}|[-*•]|\d+[.)]|>)[ \t]`;
-
-/**
- * Lines whose text starts like a Block's marker (a typed "1. Background", a
- * pasted "• Revenue grew"), after any backslashes that escape one: from the
- * paragraph's start, or only after its first line.
- */
-const LOOKS_MARKED = {
-  start: new RegExp(String.raw`(^|\n)(?=\\*${BLOCK_MARKER})`, "g"),
-  next: new RegExp(String.raw`(\n)(?=\\*${BLOCK_MARKER})`, "g"),
-};
-const ESCAPED_MARKER = {
-  start: new RegExp(String.raw`(^|\n)\\(?=\\*${BLOCK_MARKER})`, "g"),
-  next: new RegExp(String.raw`(\n)\\(?=\\*${BLOCK_MARKER})`, "g"),
-};
-
-/**
- * A paragraph's text with each line that would read as a Block's marker
- * escaped the way Markdown does ("\1. Background"), so that it stays text
- * (#703). The first line has nothing to escape after a marker of its own.
- */
-const escapeMarkers = (text: string, kind: BlockKind) =>
-  text.replace(LOOKS_MARKED[kind === "paragraph" ? "start" : "next"], "$1\\");
-
-/** One of the model's paragraphs with those escapes taken off: one backslash each. */
-const unescapeMarkers = (paragraph: string, marked: boolean) =>
-  paragraph.replace(ESCAPED_MARKER[marked ? "next" : "start"], "$1");
-
-/** A marker at the start of one of the model's paragraphs: its kind, and how long the marker is. */
-function readBlockMarker(paragraph: string): { kind: BlockKind; length: number } | null {
-  const marker = new RegExp(`^${BLOCK_MARKER}+`).exec(paragraph)?.[0];
-  if (marker === undefined) return null;
-  const hashes = /^#+/.exec(marker)?.[0].length;
-  const kind: BlockKind = hashes
-    ? `heading:${hashes}`
-    : marker.startsWith(">")
-      ? "quote"
-      : /^\d/.test(marker)
-        ? "numbered"
-        : "bullet";
-  return { kind, length: marker.length };
 }
 
 /** A stretch of a Mind's text, read for Edit with AI. */
@@ -560,7 +501,7 @@ function blockOf(segment: Segment, blocks: Y.XmlFragment): unknown {
   let block: Y.XmlElement | null = null;
   for (let at: unknown = segment.element; at instanceof Y.XmlElement; at = at.parent) {
     if (at.nodeName === "table") return at;
-    if (at.nodeName === "listItem" && block === null) block = at;
+    if (LIST_ITEMS.has(at.nodeName) && block === null) block = at;
     // An XmlElement is an XmlFragment too: only the Mind's own fragment is the top.
     if (at.parent === blocks) return block ?? segment.element;
   }
@@ -1462,7 +1403,7 @@ function newParagraphs(
               ...(first.name === null && second.name === null && strayOf(second.rest)),
               ...(second.name !== null && { name: second.name }),
               marker,
-              paragraph: unescaped(unescapeMarkers(second.rest, marker !== null)),
+              paragraph: unescaped(unescapeMarkers(second.rest, marker?.kind ?? null)),
               namesOne: namesOne(second.rest),
             };
           }),
@@ -1909,7 +1850,7 @@ function paragraphOf(
 }
 
 /** The element a removed paragraph takes with it: the list item, list or quote that holds only it. */
-function removedWith(element: Y.XmlElement): Y.XmlElement {
+export function removedWith(element: Y.XmlElement): Y.XmlElement {
   let current = element;
   let parent = current.parent;
   while (parent instanceof Y.XmlElement && WRAPPERS.has(parent.nodeName) && parent.length === 1) {
@@ -2035,16 +1976,16 @@ function addBlock(
     heading ? "heading" : "paragraph",
     heading ? { level: Number(kind.slice("heading:".length)) } : {},
   );
-  const listType = kind === "bullet" ? "bulletList" : kind === "numbered" ? "orderedList" : null;
+  const list = listOf(kind);
   const item = place.element.parent;
   if (
-    listType &&
+    list &&
     item instanceof Y.XmlElement &&
-    item.nodeName === "listItem" &&
+    item.nodeName === list.item.type &&
     item.parent instanceof Y.XmlElement &&
-    item.parent.nodeName === listType
+    item.parent.nodeName === list.type
   ) {
-    const added = createElement({ type: "listItem" });
+    const added = createElement(list.item);
     setProposal(added, proposal);
     added.insert(0, [text]);
     addBeside(item, [added], place.side);
@@ -2056,10 +1997,10 @@ function addBlock(
     return text;
   }
   let block = text;
-  if (listType) {
-    const added = createElement({ type: "listItem" });
+  if (list) {
+    const added = createElement(list.item);
     added.insert(0, [text]);
-    block = createElement({ type: listType });
+    block = createElement({ type: list.type });
     block.insert(0, [added]);
   } else if (kind === "quote") {
     block = createElement({ type: "blockquote" });
@@ -2329,7 +2270,6 @@ function placeLikeness(segment: Segment, paragraph: NewParagraph): number {
  * AI edits), so a bullet on a degree never reads as turning into one on a job.
  */
 const COUNTERPART_LIKENESS = 0.25;
-const LIST_ITEMS: ReadonlySet<BlockKind> = new Set(["bullet", "numbered"]);
 
 const SCRIPTS: readonly [string, RegExp][] = [
   ["cjk", /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u],
@@ -2362,7 +2302,7 @@ function scriptOf(tokens: readonly { text?: string }[]): string | null {
  * is being translated, since a translation shares no words with it.
  */
 function counterpart(segment: Segment, alike: number, translating: boolean): boolean {
-  return !LIST_ITEMS.has(segment.kind) || alike >= COUNTERPART_LIKENESS || translating;
+  return !isItemKind(segment.kind) || alike >= COUNTERPART_LIKENESS || translating;
 }
 
 /**
@@ -3639,20 +3579,13 @@ export function createRewriteStream(
             const paragraph = paragraphs[taken];
             const segment = segments[0];
             if (!paragraph) continue;
-            const sameKind =
-              segment !== undefined &&
-              !paragraph.table &&
-              (paragraph.kind === null || paragraph.kind === segment.kind);
-            if (taken === 0 && sameKind) pairWith(paragraph, 0);
-            // After a list item, a paragraph that names no kind is the next item.
-            else if (
-              segment &&
-              LIST_ITEMS.has(segment.kind) &&
-              paragraph.kind === null &&
-              !paragraph.table
-            )
-              addNew({ ...paragraph, kind: segment.kind });
-            else addNew(paragraph);
+            if (!segment || paragraph.table) {
+              addNew(paragraph);
+              continue;
+            }
+            const kind = kindBeside(segment.kind, paragraph.kind, taken === 0);
+            if (taken === 0 && (kind === null || kind === segment.kind)) pairWith(paragraph, 0);
+            else addNew({ ...paragraph, kind });
           }
           return;
         }

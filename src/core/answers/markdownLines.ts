@@ -3,6 +3,7 @@
  * `fencedCodeRanges` (#4392), tracking each line's exact character offsets in the source text.
  */
 
+import type { NodeJSON } from "../../shared/blockJson";
 import { tableCellRanges, tableStart } from "../../shared/markdownTables";
 
 export interface SourceLine {
@@ -114,7 +115,14 @@ export interface ListMarker {
   contentIndent: number;
   first: string;
   firstOffset: number;
+  /** The box after a bullet, "[ ]" or "[x]", which makes it a checklist's item: whether it is ticked. */
+  ticked?: boolean;
 }
+
+const BOX = /^\[([ xX])\](?:[ \t]+|$)/;
+/** A last line that is only the start of a marker, its box included, could still become anything. */
+export const PARTIAL_MARKER =
+  /^[ \t]*(?:[-*+_]{1,2}|\d{1,9}[.)]?|#{1,6}|>|[`~]{1,2}|\$|\\|[-*+][ \t]+\[(?:[ xX]\]?)?)$/;
 
 export function listMarker(line: string): ListMarker | null {
   if (RULE.test(line)) return null;
@@ -122,12 +130,15 @@ export function listMarker(line: string): ListMarker | null {
   if (!match) return null;
   const [, indent = "", marker = "-", spacing = "", first = ""] = match;
   const gap = spacing.length === 0 || spacing.length > 4 ? 1 : spacing.length;
+  const box = spacing.length > 4 || isOrdered(marker) ? null : BOX.exec(first);
   return {
     indent: indent.length,
     marker,
     contentIndent: indent.length + marker.length + gap,
-    first: spacing.length > 4 ? `${spacing.slice(1)}${first}` : first,
-    firstOffset: indent.length + marker.length + (spacing.length === 0 ? 0 : gap),
+    first: spacing.length > 4 ? `${spacing.slice(1)}${first}` : first.slice(box?.[0].length ?? 0),
+    firstOffset:
+      indent.length + marker.length + (spacing.length === 0 ? 0 : gap) + (box?.[0].length ?? 0),
+    ...(box && { ticked: box[1] !== " " }),
   };
 }
 
@@ -135,6 +146,27 @@ export const isOrdered = (marker: string) => /\d/.test(marker);
 /** Items continue a list when they use the same kind of marker: the same bullet, or the same number delimiter. */
 export const sameList = (a: string, b: string) =>
   isOrdered(a) ? isOrdered(b) && a.slice(-1) === b.slice(-1) : a === b;
+
+/** The list these items make: a checklist when any has a box, where one without is not ticked. */
+export function listOfItems(
+  items: readonly { marker: ListMarker; content: NodeJSON[] }[],
+): NodeJSON {
+  const first = items[0]?.marker.marker ?? "-";
+  const boxed = items.some(({ marker }) => marker.ticked !== undefined);
+  const content = items.map(({ marker, content: held }) =>
+    boxed
+      ? { type: "taskItem", attrs: { checked: marker.ticked === true }, content: held }
+      : { type: "listItem", content: held },
+  );
+  if (isOrdered(first)) {
+    return {
+      type: "orderedList",
+      attrs: { start: Number.parseInt(first, 10) || 1 },
+      content,
+    };
+  }
+  return { type: boxed ? "taskList" : "bulletList", content };
+}
 
 export function collectQuotedLines(
   lines: readonly SourceLine[],

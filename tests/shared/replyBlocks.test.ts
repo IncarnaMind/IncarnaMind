@@ -143,12 +143,13 @@ describe("a reply's Citations, as a Note holds them (#3765)", () => {
     );
   });
 
-  test("incremental parser matches replyBlocks on every prefix when lists or quotes meet fences or lists", () => {
+  test("incremental parser matches replyBlocks on every prefix when lists, checklists or quotes meet fences or lists", () => {
     const cases = [
       "Steps:\n1. Install it\n```bash\nnpm i\n\nnpm run x\n```\nDone.",
       "> Note\n```bash\nnpm i\n\nnpm run x\n```\nDone.",
       "> Quoted intro\n1. First item\n\n2. Second item\n\nAfter list.",
       "1. First\n\n2. ```bash\n   npm i\n\n   npm run x\n   ```\nDone.",
+      "To do:\n- plain\n- [ ] Send **it**\n  - [x] Ask\n\n- [x] Book\n\n- [x](https://a.example)\nDone.",
       "> Lead\n> More\n1. Step one\n```bash\na\n\nb\n```\nEnd.",
     ];
     for (const sample of cases) {

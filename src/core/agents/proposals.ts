@@ -31,6 +31,7 @@ import { REFUSAL_WORDS } from "../../shared/changeRefusals";
 import { gridOfTable, readChart, redrawnData } from "../../shared/charts";
 import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationAttributesOf } from "../../shared/citations";
+import { LIST_ITEMS } from "../../shared/emptiedLists";
 import { INERT_BRACKET, inertBrackets } from "../../shared/inertBrackets";
 import {
   escapeTableCell,
@@ -99,6 +100,7 @@ import { codeFence, PICTURE_IN_NOTE } from "../exports/markdown";
 import { shownWithUserName, type UserNameOptions, withUserName } from "../meetings/userName";
 import type { MindContent } from "../mindContent";
 import { createChanges, refusalOf, type WriteReport, type Wrote } from "../proposals/apply";
+import { isTicked } from "../proposals/blockKinds";
 import { selectionFormulas } from "../proposals/inlineFormula";
 import {
   CITING,
@@ -114,6 +116,7 @@ import {
   layout,
   proposeRewrite,
   readSelection,
+  removedWith,
   type Selection,
   setProposal,
   textBlocks,
@@ -121,6 +124,7 @@ import {
 } from "../proposals/write";
 import { readRaised, verticalIn } from "../raisedDigits";
 import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableDimensions";
+import { type BoxedItem, boxedItem, rebuiltFrom, rebuiltPlaceOf } from "./checklistChanges";
 import { CITATION_TOKEN } from "./citations";
 import { visualUserNameReplacer, withNoteUserName } from "./conversationUserName";
 import * as meetingUsers from "./meetingNotesGuard";
@@ -792,7 +796,8 @@ export function namedNote(
   // Put in the place of a Block that takes no name, the Block keeps its name, taken out, so a
   // change by that name still lands in its place (#3970).
   const replacing = (element: Y.XmlElement, blockId: string) => {
-    const replacement = onceIn === null ? null : replacementOf(element, own);
+    const put = (at: Y.XmlElement) => replacementOf(at, own);
+    const replacement = onceIn === null ? null : (put(element) ?? rebuiltPlaceOf(element, put));
     if (!replacement || !takesAName(replacement)) return false;
     replaced.add(element);
     takers.set(replacement, blockId);
@@ -1260,7 +1265,7 @@ function settledIn(
           content: targetHash(parts.slice(at).join("\u0001")),
         });
       } else {
-        const place = `${path}/${child.nodeName}:${proposalOf(child)}`;
+        const place = `${path}/${child.nodeName}${isTicked(child) ? "[x]" : ""}:${proposalOf(child)}`;
         // A row or cell with no words in it is read as one: added, it changes the version (#4033).
         if (table) parts.push(place);
         visit(child, place, table);
@@ -1380,14 +1385,6 @@ function topElement(element: Y.XmlElement): Y.XmlElement {
 }
 
 const NON_PROSE_BLOCKS: ReadonlySet<string> = new Set(["codeBlock", "blockMath", "horizontalRule"]);
-const EMPTY_WRAPPERS: ReadonlySet<string> = new Set([
-  "listItem",
-  "taskItem",
-  "bulletList",
-  "orderedList",
-  "taskList",
-  "blockquote",
-]);
 
 function codeTextOf(block: Y.XmlElement): string {
   let text = "";
@@ -1558,6 +1555,7 @@ export class ChangeRefused extends Error {
       | UpdateCitationRefusal
       | "agents.propose.visualAdded"
       | "agents.propose.emptyTab"
+      | "agents.propose.checklist"
       | "agents.propose.visualKept"
       | "agents.propose.tableTwice"
       | "agents.propose.tableAndText"
@@ -1925,7 +1923,9 @@ function addAfter(
 ): void {
   const item = paragraph.parent instanceof Y.XmlElement ? paragraph.parent : null;
   const list =
-    item?.nodeName === "listItem" && item.parent instanceof Y.XmlElement ? item.parent : null;
+    item && LIST_ITEMS.has(item.nodeName) && item.parent instanceof Y.XmlElement
+      ? item.parent
+      : null;
   if (item && list && nodes.every((node) => node.type === list.nodeName)) {
     const items = nodes.flatMap((node) =>
       (node.content ?? []).map((each) => proposedElement(each, options)),
@@ -2571,6 +2571,7 @@ function writeChanges(
     return { paragraph, element };
   };
 
+  const boxed: BoxedItem[] = [];
   const rewrites: {
     element: Y.XmlElement;
     selection: Selection;
@@ -2618,6 +2619,11 @@ function writeChanges(
     if (!read.ok) throw new HeldParagraph(paragraph, read.reason === "busy" ? "busy" : "waiting");
     const keeps: Keeps = { selection: read.selection, named: new Set() };
     keepsAt.set(change.at, keeps);
+    const box = change.kind === "rewrite" && boxedItem(element, paragraph, change);
+    if (box) {
+      boxed.push(box);
+      continue;
+    }
     // A top-level paragraph written as a heading, a list, a quote, code or a rule takes its place
     // whole, as the Blocks it means (#3747), with what it keeps by handle: a rewrite of its words
     // would keep their marks as words. One inside a list or a table is rewritten as one there,
@@ -2677,39 +2683,29 @@ function writeChanges(
     const table = element && tableOf(element);
     return table && acceptedNode(table, options.request);
   };
-  const removableTarget = (element: Y.XmlElement): Y.XmlElement => {
-    let target = element;
-    while (
-      target.parent instanceof Y.XmlElement &&
-      EMPTY_WRAPPERS.has(target.parent.nodeName) &&
-      target.parent.length === 1
-    ) {
-      target = target.parent;
-    }
-    return target;
-  };
   // Taken out and put in its place, a Block is one change for the User to decide.
   const replaceWhole = (
     element: Y.XmlElement,
     nodes: readonly NodeJSON[],
     follows: readonly string[] = [],
+    copies = false,
   ) => {
     const proposal = {
       id: options.newId(),
       request: options.request,
       ...(follows.length > 0 && { follows: [...follows] }),
     };
-    const target = nodes.length === 0 ? removableTarget(element) : element;
-    setProposal(target, blockProposal(proposal, "delete", targetText(target)));
+    const target = nodes.length === 0 ? removedWith(element) : element;
+    const taken = targetText(target);
+    setProposal(target, blockProposal(proposal, "delete", taken));
     if (nodes.length === 0) return;
     const parent = element.parent instanceof Y.XmlElement ? element.parent : blocks;
+    // Copied words aren't told from words the User types there: a decline keeps neither.
+    const added = blockProposal(proposal, "insert", copies ? taken : "");
     parent.insert(
       parent.toArray().indexOf(element) + 1,
       nodes.map((node) =>
-        createElement({
-          ...node,
-          attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: blockProposal(proposal, "insert", "") },
-        }),
+        createElement({ ...node, attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: added } }),
       ),
     );
   };
@@ -2729,6 +2725,18 @@ function writeChanges(
     if (keeps) tallyKept(placed, element, options.request, made.kept);
     else tallyCiting(placed, element, options.request, -1);
     replaceWhole(element, made.nodes);
+  }
+  for (const { target, nodes } of rebuiltFrom(boxed, (name) => {
+    throw new ChangeRefused("agents.propose.checklist", name);
+  })) {
+    const made = nodes(acceptedNode(target, options.request), (item) => {
+      const each = newBlocks(item.text, item.name, options, null, keepsAt.get(item.at));
+      if (item.sameWords) return each.nodes;
+      citedAnew.push(...each.cited);
+      tallyKept(placed, item.paragraph, options.request, each.kept);
+      return each.nodes;
+    });
+    replaceWhole(target, made, [], true);
   }
   // A table's new cells are made from their words, keeping by handle what the table holds, with
   // the look of their column's cells.

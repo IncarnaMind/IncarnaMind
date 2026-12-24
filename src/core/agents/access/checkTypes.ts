@@ -129,6 +129,7 @@ export interface AgentCheckSentence {
   n: number;
   text: string;
   grouped?: string;
+  takesOnly?: readonly string[];
   frame?: number;
   cell?: string;
   row?: string;

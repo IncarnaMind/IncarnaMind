@@ -87,7 +87,7 @@ import { explanationLanguage } from "./explanations";
 import { inValueCell, type SentenceFrame } from "./figureOccurrences";
 import { rowGivenWith } from "./fileTableFrame";
 import { saysForeignQuote, withoutStrayFigures } from "./foreignQuoteSays";
-import { answerKeys, isChoice, questionGiven } from "./formLines";
+import { answerKeys, isChoice, questionGiven, withSigns } from "./formLines";
 import { heldEarlySentences } from "./heldEarly";
 import {
   type EndedUnkept,
@@ -252,6 +252,8 @@ export interface CheckTask extends BesideHolds {
     n: number;
     text: string;
     grouped?: string;
+    /** The only values its cell can be given, where it has a list (#5137). */
+    takesOnly?: readonly string[];
     id?: string;
     frame?: number;
     cell?: string;
@@ -621,7 +623,8 @@ const inAnswerBlock = (element: Y.XmlElement): boolean => {
 };
 
 /** A line's words as the User's AI is given them, and told of it by. */
-const givenTextOf = (line: Line) => (line.inWorkbookCell ? line.text : (line.asked ?? line.said));
+const givenTextOf = (line: Line) =>
+  line.inWorkbookCell ? line.text : withSigns(line.element, line.asked ?? line.said);
 
 const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">): string =>
   `${sentence.blockId}\u0000${sentence.occurrence}\u0000${sentence.text}\u0000${sentence.said}`;
@@ -1440,7 +1443,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 const result = carried(sentence).find(({ check }) => isSettled(check))?.check.id;
                 return {
                   n: index + 1,
-                  text: perCellWorkbook ? sentence.text : (sentence.asked ?? sentence.said),
+                  text: givenTextOf(sentence),
                   id: lineId(sentence),
                   ...(result !== undefined && { result }),
                 };
@@ -1584,7 +1587,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               )?.rowText
             : undefined;
           const rowText = kept && rowTextAsGiven(kept, ctx?.cell);
-          const text = perCellWorkbook ? sentence.text : (sentence.asked ?? sentence.said);
+          const text = givenTextOf(sentence);
           // Only cells stored by the workbook as numbers are grouped; text cells (postcodes,
           // account/phone numbers, date codes) and Note markdown tables have no numeric type (#4038).
           const isNumericWorkbookCell =
@@ -1596,6 +1599,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             n: numbers[index] ?? index + 1,
             text,
             ...(grouped !== null && { grouped }),
+            ...(ctx?.takesOnly && { takesOnly: ctx.takesOnly }),
             id: lineId(sentence),
             ...(frame !== undefined && { frame }),
             ...(ctx?.cell !== undefined && { cell: ctx.cell }),

@@ -74,6 +74,8 @@ export function changeOf(
   if (chart || !CHANGED.has(judged.verdict)) return { notKept: "takes-none" };
   const problem = changeProblem(change);
   if (problem) return { notKept: problem };
+  const inText = (cells ?? [text]).some((words) => words.includes(change.replace));
+  if (!inText && boxesIn(change.replace) > 0 && isChoice(change.replace)) return { notKept: "box" };
   const placed = cells && cellChange(cells, change);
   if (cells && !placed) return { notKept: "not-one-cell" };
   if (boxesIn(change.replace) === 0 && isChoice(placed?.cell ?? text)) return { notKept: "box" };

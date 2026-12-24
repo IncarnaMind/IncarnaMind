@@ -772,6 +772,7 @@ export function createVerify(options: VerifyOptions) {
     const leftOut = leftOutOfTotals(engine);
     const unread =
       chosen.allSheets && (await leftUnreadOf(options, options.document(document.id), { units }));
+    const lists = await options.readCellLists(document.id);
     if (options.document(document.id).contentHash !== expectedHash) {
       return VERSION_CHANGED_UNREADABLE;
     }
@@ -865,6 +866,7 @@ export function createVerify(options: VerifyOptions) {
           formulaBlocks,
           typedBlocks,
           ...(Object.keys(cells).length > 0 && { cells }),
+          ...(lists.length > 0 && { lists }),
           checked: sum((formulas) => formulas.checked),
           unsaved: sum((formulas) => formulas.unsaved),
           unchecked: sum((formulas) => formulas.unchecked),
