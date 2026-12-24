@@ -1,6 +1,6 @@
 /** Where the User keeps each file, as far as it tells one Document from another. */
 import { sep } from "node:path";
-import { displayName, whereShown } from "../../shared/documentNames";
+import { shownNameKey, whereShown } from "../../shared/documentNames";
 import type { Database } from "../storage";
 import { documentDataStamp } from "./searchCatalog";
 
@@ -15,6 +15,8 @@ export interface PlacedDocument {
 export interface PlacedDocuments {
   /** The folders a file is in, nearest first; none for one IncarnaMind keeps itself. */
   foldersOf(documentId: string): readonly string[];
+  /** The folders of each other Document of the same name, as `foldersOf` gives them. */
+  foldersOfAlike(documentId: string): readonly (readonly string[])[];
   /** The folders, among `reached`, that tell the Document from those of the same name (#1507). */
   folderAmongAlike(documentId: string, reached: () => ReadonlySet<string>): string | undefined;
 }
@@ -30,8 +32,6 @@ export function createPlacedDocuments(db: Database, dataDir: string): PlacedDocu
     byId: ReadonlyMap<string, PlacedDocument>;
     alike: ReadonlyMap<string, readonly PlacedDocument[]>;
   } | null = null;
-  const nameOf = (document: PlacedDocument) =>
-    displayName(document).normalize("NFC").toLocaleLowerCase();
   const placed = () => {
     const stamp = documentDataStamp(db);
     if (cached?.stamp === stamp) return cached;
@@ -44,7 +44,7 @@ export function createPlacedDocuments(db: Database, dataDir: string): PlacedDocu
       if (row.path.startsWith(`${dataDir}${sep}`)) continue;
       const document = { ...row, path: row.path.replace(HOME, "") };
       byId.set(row.id, document);
-      const name = nameOf(document);
+      const name = shownNameKey(document);
       const named = alike.get(name);
       if (named) named.push(document);
       else alike.set(name, [document]);
@@ -54,10 +54,16 @@ export function createPlacedDocuments(db: Database, dataDir: string): PlacedDocu
   };
   return {
     foldersOf: (documentId) => foldersIn(placed().byId.get(documentId)?.path ?? ""),
+    foldersOfAlike(documentId) {
+      const { byId, alike } = placed();
+      const document = byId.get(documentId);
+      const named = document ? (alike.get(shownNameKey(document)) ?? []) : [];
+      return named.filter(({ id }) => id !== documentId).map(({ path }) => foldersIn(path));
+    },
     folderAmongAlike(documentId, reached) {
       const { byId, alike } = placed();
       const document = byId.get(documentId);
-      const named = document && alike.get(nameOf(document));
+      const named = document && alike.get(shownNameKey(document));
       if (!named || named.length < 2) return undefined;
       const inReach = reached();
       const places = whereShown(

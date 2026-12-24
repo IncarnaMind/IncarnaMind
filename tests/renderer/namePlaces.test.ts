@@ -5,6 +5,7 @@ import { embeddingProviderLabel } from "../../src/renderer/src/components/provid
 import { readDocumentsText } from "../../src/renderer/src/editor/readDocumentsText";
 import { withKeys } from "../../src/renderer/src/editor/withShortcut";
 import { savedOutsideLine } from "../../src/renderer/src/fileNoticeLines";
+import { formatFullDateTime } from "../../src/shared/dates";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 /*
@@ -211,4 +212,53 @@ describe("The place a Document shows when another has its name and its folder", 
     expect(said("2026-11")).not.toContain("你添加的");
     expect(said(null)).toContain("你添加的");
   });
+
+  // Such a file is kept in a folder of IncarnaMind's own, named by a random id.
+  test.each([
+    { language: "en", day: "3 Jan" },
+    { language: "zh-CN", day: "1月3日" },
+  ] as const)(
+    "files an AI made under one name say the day, never where IncarnaMind keeps them ($language)",
+    async ({ language, day }) => {
+      vi.useFakeTimers({ now: new Date(2026, 0, 11, 12), toFake: ["Date"] });
+      const { tabTitle } = await import("../../src/renderer/src/tabs");
+      const { metaParts } = await import("../../src/renderer/src/components/all/itemWords");
+      const morning = new Date(2025, 11, 24, 9, 5).toISOString();
+      const afternoon = new Date(2025, 11, 24, 14, 5).toISOString();
+      const made = [morning, afternoon, new Date(2026, 0, 3).toISOString()];
+      const documents = [
+        ...made.map((createdAt, index) => ({
+          id: `made-${index}`,
+          name: "Report",
+          path: `/data/Handed files/${crypto.randomUUID()}/file-1.docx`,
+          keptByApp: true,
+          createdAt,
+        })),
+        { id: "own", name: "Report", path: "/f/2026-11/Report.docx", keptByApp: false },
+      ];
+      useAppStore.setState({
+        settings: { language, user: {} },
+        documents,
+        linkedFolders: [],
+      } as never);
+      const say = sayIn(language);
+      const places = [
+        formatFullDateTime(morning, language),
+        formatFullDateTime(afternoon, language),
+        day,
+        "2026-11",
+      ];
+      expect(
+        documents.map(({ id }) =>
+          tabTitle(useAppStore.getState(), { kind: "document", documentId: id }, say),
+        ),
+      ).toEqual(places.map((place) => `Report · ${place}`));
+
+      const item = { kind: "docx", madeBy: "Claude Code", meetingMs: null, added: false } as never;
+      const card = metaParts(item, morning, new Date(), language, say, day, morning);
+      expect(card.identity).toContain(` · ${places[0]}`);
+      expect(card.time).toBe("");
+      vi.useRealTimers();
+    },
+  );
 });

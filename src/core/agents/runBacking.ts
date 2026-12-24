@@ -16,6 +16,13 @@ import { sheetOf } from "./runSource";
  */
 export const NOT_DATA: readonly number[] = [0, 1, 2, -1, 100];
 
+/**
+ * Whether a number a working or a run writes itself gives no data: the count of what it read too,
+ * which an average over the months of a year divides by.
+ */
+export const isNoData = (value: number, inputs: number): boolean =>
+  NOT_DATA.includes(value) || (inputs > 2 && value === inputs);
+
 /** Whether a number a working or a run wrote itself stands, by its digits, in one of `quotes`. */
 export const quoted = (value: number, quotes: readonly string[]) =>
   quotes.some((quote) => locate(value, quote)?.inCharacters === false);

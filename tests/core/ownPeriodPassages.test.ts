@@ -2,13 +2,10 @@
  * What a check of a report that comes back every month hands the User's AI: each month's workbook
  * holds the same rows, so only the file's name or its folder tells one month's from another's.
  */
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import type { OwnAiCheckEnd } from "../../src/core/api";
-import { buildAgentShim, startAgentsCore } from "../helpers/agents";
-import { checkingModel } from "../helpers/checks";
-import { createSourceFolder, waitForProcessing } from "../helpers/documents";
+import { buildAgentShim } from "../helpers/agents";
+import { grouped, monthFile, wordOf } from "../helpers/annualReports";
+import { type Given, givenFor } from "../helpers/givenPassages";
 import {
   figuresOf,
   type MonthlyLanguage,
@@ -18,64 +15,7 @@ import {
   monthName,
 } from "../helpers/monthlyReports";
 import { xlsxOf } from "../helpers/office";
-import { called, mindIdOf, runner } from "../helpers/ownRunShared";
 import { paragraph, wordFile } from "../helpers/word";
-
-type Given = { document: string; folder?: string; text: string };
-
-/** The Passages a check of `target` hands over with each sentence, `files` being a Linked folder. */
-async function givenFor(files: Readonly<Record<string, Buffer>>, target: string) {
-  const given = new Map<string, Given[]>();
-  const own = runner(async (agent, request) => {
-    const mindId = mindIdOf(request);
-    let page = (await called(agent, "check_mind_yourself", { mindId })).given;
-    const passages = new Map<string, Given>();
-    while (page.task && page.sentences?.length) {
-      for (const { ref, ...passage } of page.passages ?? []) passages.set(ref, passage);
-      for (const { text, row, passages: refs = [] } of page.sentences) {
-        given.set(
-          row ? `${row}: ${text}` : text,
-          refs.flatMap((ref) => passages.get(ref) ?? []),
-        );
-      }
-      const results = page.sentences.map(({ n }) => ({ n, verdict: "nothing to check" }));
-      page = (await called(agent, "report_check", { mindId, task: page.task, results })).given;
-    }
-    return { kind: "finished", reply: "" };
-  });
-  const { core } = await startAgentsCore(
-    checkingModel({}, []),
-    { ownAi: own.adapter },
-    { modelSetUp: false },
-  );
-  const root = await createSourceFolder();
-  for (const [name, content] of Object.entries(files)) {
-    await mkdir(dirname(join(root, name)), { recursive: true });
-    await writeFile(join(root, name), content);
-  }
-  const { bound } = await core.addLinkedFolder(root);
-  await core.reconcileDocuments();
-  const documents = await core.listDocuments();
-  await waitForProcessing(
-    core,
-    documents.map(({ id }) => id),
-  );
-  await core.setAgentsEnabled(true);
-  await core.connectAgent({
-    name: "Claude Code",
-    client: "claude-code",
-    folderIds: bound ? [bound.folder.id] : [],
-    propose: false,
-  });
-  const ended = new Promise<OwnAiCheckEnd>((resolve) => core.on("agents.ownCheck", resolve));
-  const checked = documents.find(({ path }) => path === join(root, target));
-  const start = await core.checkItem({
-    item: { kind: "file", documentId: checked?.id ?? "" },
-  });
-  expect(start.kind).toBe("own-ai");
-  await ended;
-  return given;
-}
 
 const names = {
   en: { sales: (m: number) => `Sales ${monthName("en", m)}.xlsx`, report: "Report November.docx" },
@@ -173,6 +113,49 @@ describe("the sources of the period a report is for", () => {
     expect(documentsOf(given.get("Freight: 66379"))).toContain("Sales November");
     expect(documentsOf(given.get("Rent: 69315"))).toContain("Sales November");
   }, 120_000);
+
+  // protects=a January report's December is last December, in a sentence and in a table's column; fails_when=the row of the December before that comes along instead, which a figure left standing agrees with
+  it.each(["en", "zh-CN"] as const)(
+    "gives January's report last December's row (%s)",
+    async (language) => {
+      const en = language === "en";
+      const months = [0, 1, 9, 10, 11, 12, 13];
+      const regions = figuresOf(language, 1).regions.map(([name]) => String(name));
+      const [north, , east] = regions;
+      const of = (month: number, row: number) =>
+        grouped(Number(figuresOf(language, month).regions[row]?.[1]));
+      const line = en
+        ? `Revenue in the ${north} was ${of(13, 0)} euros, up from ${of(12, 0)} in Dec.`
+        : `${north}收入为${of(13, 0)}元，12月为${of(12, 0)}元。`;
+      const given = await givenFor(
+        {
+          ...Object.fromEntries(
+            months.map((month) => [monthFile(language, month), monthlyWorkbook(language, month)]),
+          ),
+          "Report.docx": wordOf([
+            en ? "Monthly report, January 2027" : "2027年1月月报",
+            line,
+            [
+              en ? ["Region", "January", "December"] : ["区域", "1月", "12月"],
+              ...regions.map((name, row) => [name, of(13, row), of(12, row)]),
+            ],
+          ]),
+        },
+        "Report.docx",
+      );
+      const inTable = [...given.keys()].find((text) => text.startsWith(`${east} — `));
+      for (const text of [line, inTable ?? ""]) {
+        expect(
+          documentsOf(given.get(text)).map((name) => `${name}.xlsx`),
+          text,
+        ).toEqual(expect.arrayContaining([monthFile(language, 13), monthFile(language, 12)]));
+        expect(documentsOf(given.get(text))).not.toContain(
+          monthFile(language, 0).replace(".xlsx", ""),
+        );
+      }
+    },
+    120_000,
+  );
 
   // protects=two files of one name reach the AI told apart by their folder's name, never the path; fails_when=both are only "Sales", the path goes along, or a file whose name is its own carries its folder
   it("tells files of one name apart by their folder", async () => {

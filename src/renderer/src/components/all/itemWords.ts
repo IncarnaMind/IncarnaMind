@@ -1,5 +1,6 @@
 import type { CheckItemState, Folder, LibraryGroup } from "../../../../core/api";
 import type { Language } from "../../../../core/language";
+import { formatShortDateTime } from "../../../../shared/dates";
 import type { MessageKey, MessageParams } from "../../../../shared/i18n";
 import type { AllItem, AllKind } from "../../allItems";
 import { timeAgo } from "../../dates";
@@ -44,19 +45,18 @@ export function metaParts(
   now: Date,
   language: Language,
   t: Say,
-  /** The folder of a file another shares its name with, said in place of who added it. */
+  /** What tells a file from another of its name: its folder, said in place of who it is from. */
   folder: string | null = null,
+  /** For one IncarnaMind keeps itself, when it got it (ISO 8601): said in place of both. */
+  gotAt: string | null = null,
 ): MetaParts {
   const who =
     item.meetingMs !== null
       ? meetingLength(item.meetingMs, t)
-      : item.madeBy
-        ? item.madeBy
-        : item.added
-          ? (folder ?? t("all.addedByYou"))
-          : null;
+      : ((gotAt === null ? folder : formatShortDateTime(gotAt, language, { now })) ??
+        (item.madeBy || (item.added ? t("all.addedByYou") : null)));
   const identity = [kindWords(item.kind, item.madeBy !== null, t), who].filter(Boolean).join(" · ");
-  return { identity, time: timeAgo(new Date(at), now, language, t) };
+  return { identity, time: gotAt === null ? timeAgo(new Date(at), now, language, t) : "" };
 }
 
 export type CardMetaLayout = "full" | "no-time" | "wrap";

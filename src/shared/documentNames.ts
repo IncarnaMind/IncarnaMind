@@ -109,7 +109,9 @@ export interface NamedDocument {
 }
 
 const foldersOf = (path: string) => path.split(/[\\/]/).filter(Boolean).slice(0, -1);
-const sameName = (name: string) => name.normalize("NFC").toLocaleLowerCase();
+/** What two Documents of one shown name have in common, whatever its case. */
+export const shownNameKey = (document: Pick<NamedDocument, "name" | "title">): string =>
+  displayName(document).normalize("NFC").toLocaleLowerCase();
 
 /**
  * Where each Document stands among those it shares its shown name with (#1507), by id: the
@@ -124,7 +126,7 @@ export function whereShown(
 ): Map<string, string> {
   const byName = new Map<string, NamedDocument[]>();
   for (const document of documents) {
-    const key = sameName(displayName(document));
+    const key = shownNameKey(document);
     const group = byName.get(key);
     if (group) group.push(document);
     else byName.set(key, [document]);

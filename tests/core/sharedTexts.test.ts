@@ -193,6 +193,35 @@ describe("Documents that share a text, all asked at once", () => {
     expect(ask([draft, other], [saved, second])).toEqual([[], []]);
   });
 
+  // protects=a Document read again while its text is being compared is still told as the pair says now; fails_when=the answer found before is lost and it says that nothing is shared
+  test.each(["the Document added", "the source"] as const)(
+    "%s read again meanwhile is compared again",
+    async (again) => {
+      const made = library();
+      const words = writer(randomFrom(5), "en");
+      const base = words(204);
+      const added = made.add(textOf(base, "en"));
+      const source = made.add(textOf([...base.slice(0, 150), ...words(54)], "en"));
+      const copies = createTextCopies(made.db, () => "");
+      const reading = again === "the source" ? source : added;
+      const text = textOf([...base.slice(0, 180), ...words(24)], "en");
+      const real = textsRead.getMockImplementation();
+      if (!real) throw new Error("Nothing reads a text.");
+      textsRead.mockImplementationOnce((units) => {
+        const before = real(units);
+        made.db.run("UPDATE document_pages SET text = ? WHERE document_id = ?", [
+          text,
+          reading.documentId,
+        ]);
+        copies.record(reading, [{ text }]);
+        return before;
+      });
+      const told = await copies.sharingAmongInSlices([added.documentId], [source.documentId]);
+      expect(sorted(told, [added])).toEqual([[added.documentId, [source.documentId]]]);
+      expect(sorted(told, [added])).toEqual(byPairs(made, [added], [source.documentId]));
+    },
+  );
+
   /** What asking cost: how often a text was read, and how often two were compared in full. */
   const workOf = (ask: () => unknown) => {
     textsRead.mockClear();
