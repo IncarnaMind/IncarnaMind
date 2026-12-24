@@ -45,9 +45,9 @@ import {
 test.use({ trace: "off", video: "off", screenshot: "off" });
 
 const OUT = resolve(__dirname, "..", "..", "test-results", "left-open");
-const BLOCKS = Number(process.env.LEFT_OPEN_BLOCKS ?? 2);
-const ROUNDS = Number(process.env.LEFT_OPEN_ROUNDS ?? 2);
-const REPEATS = Number(process.env.LEFT_OPEN_REPEATS ?? 3);
+const BLOCKS = Number(process.env.LEFT_OPEN_BLOCKS ?? 15);
+const ROUNDS = Number(process.env.LEFT_OPEN_ROUNDS ?? 20);
+const REPEATS = Number(process.env.LEFT_OPEN_REPEATS ?? 30);
 
 type Core = { incarnamind: CoreBridge };
 const say = (line: string) => {
@@ -116,6 +116,7 @@ async function start(): Promise<Day> {
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: folders.ai },
     transcriber: { theirLines: ["The ramp works start on the third of March."] },
   });
+  app.context().setDefaultTimeout(30_000);
   await app.evaluate(() => {
     const kept = globalThis as { leftOpenWarnings?: string[] };
     kept.leftOpenWarnings = [];
@@ -457,6 +458,19 @@ function tellGrown(title: string, before: Heaps, after: Heaps, least: number) {
 
 const warnings = (app: ElectronApplication) =>
   app.evaluate(() => (globalThis as { leftOpenWarnings?: string[] }).leftOpenWarnings ?? []);
+
+test("the working day, briefly", async () => {
+  test.setTimeout(20 * 60_000);
+  const day = await start();
+  try {
+    for (const name of Object.keys(STEPS)) await run(day, name);
+    say(`TIMES ${JSON.stringify(await timings(day))}`);
+    say(`ROWS ${JSON.stringify(tables(folders.data))}`);
+  } finally {
+    await day.app.close();
+  }
+  expect(failed).toBe(0);
+});
 
 test("the working day, repeated", async () => {
   test.setTimeout(330 * 60_000);

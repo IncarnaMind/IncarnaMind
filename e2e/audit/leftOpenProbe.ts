@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CDPSession, ElectronApplication, Page } from "@playwright/test";
@@ -353,7 +362,12 @@ export function tables(dataDir: string): Record<string, number> {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   const file = readdirSync(dataDir).find((name) => /\.(sqlite3?|db)$/.test(name));
   if (!file) return {};
-  const db = new DatabaseSync(join(dataDir, file), { readOnly: true });
+  // The app holds its database locked: a copy is read, its write-ahead log with it.
+  const copy = mkdtempSync(join(tmpdir(), "left-open-db-"));
+  for (const suffix of ["", "-wal"])
+    if (existsSync(join(dataDir, file + suffix)))
+      copyFileSync(join(dataDir, file + suffix), join(copy, file + suffix));
+  const db = new DatabaseSync(join(copy, file));
   try {
     const rows: Record<string, number> = {};
     for (const { name } of db
@@ -370,5 +384,6 @@ export function tables(dataDir: string): Record<string, number> {
     return rows;
   } finally {
     db.close();
+    rmSync(copy, { recursive: true, force: true });
   }
 }
