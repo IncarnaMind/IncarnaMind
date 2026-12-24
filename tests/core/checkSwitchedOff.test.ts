@@ -32,7 +32,7 @@ const WORDS = [
     row: ["句子", "有依据 1", "未核对 1"],
     whole: ["句子", "有依据 1"],
   },
-];
+] as const;
 
 /** The Note with its last two Blocks switched out, or on again. */
 const switched = (included: false | null) => (blocks: JSONContent[]) =>
@@ -136,13 +136,13 @@ describe.each(WORDS)("a Block switched out of what an AI reads ($language)", (wo
       if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
       const pdf = printed.at(-1)?.body ?? "";
       const csv = readFileSync(join(out, saved.file.name.replace(/\.pdf$/, ".csv")), "utf8");
-      const [label = ""] = words.row;
+      const [label] = words.row;
       return [
         pdf.match(`>${label}</th><td><div>([^<]*)`)?.[1],
         csv.split(/\r?\n/).find((line) => line.startsWith(`${label},`)),
       ];
     };
-    const rowsOf = ([label, ...counts]: string[]) => [
+    const rowsOf = ([label, ...counts]: readonly string[]) => [
       counts.join(" · "),
       `${label},${counts.join("; ")}`,
     ];
