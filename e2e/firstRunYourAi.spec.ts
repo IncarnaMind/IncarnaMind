@@ -563,7 +563,10 @@ for (const language of LANGUAGES) {
     await expect(row.getByTestId("setup-done-optional")).toHaveText(
       say(language, "setupPage.ai.row.commandOptional", { agent: "OpenCode" }),
     );
-    await expect(row.getByTestId("setup-done-copy")).toBeVisible();
+    const copy = row.getByTestId("setup-done-copy");
+    await pointAndClick(window, copy);
+    await expect(copy).toHaveText(say(language, "agents.pairing.copied"));
+    expect(await copied(window)).toContain("incarnamind");
     await expect(row.getByTestId("setup-done-details")).toBeVisible();
 
     const next = ai.getByTestId("setup-next");
