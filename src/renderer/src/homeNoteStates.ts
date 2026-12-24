@@ -6,6 +6,7 @@ import {
   type HomeReadingContext,
   type NoteReading,
   type NoteSnapshot,
+  yieldRendererTurn,
 } from "./noteState";
 
 export type HomeNoteTarget = Pick<Mind, "id" | "folderId">;
@@ -20,6 +21,9 @@ export type HomeNoteReading = NoteReading & { writer: string | null };
  */
 export const framingKnown = (snapshot: HomeSnapshot): snapshot is HomeSnapshot & NoteSnapshot =>
   snapshot.judged !== null;
+
+/** How long Notes are read in one go before the window gets a turn. */
+const SLICE_MS = 16;
 
 interface CachedSnapshot {
   decoded: DecodedHomeSnapshot;
@@ -96,31 +100,52 @@ export function createHomeNoteStateReader({
     }
   };
 
+  let sliceStart = 0;
+  const giveTurn = async () => {
+    if (performance.now() - sliceStart < SLICE_MS) return;
+    await yieldRendererTurn();
+    sliceStart = performance.now();
+  };
+
+  const toEvaluate = new Set<string>();
+  let evaluating = false;
+
+  /**
+   * Reads the Notes again in rounds, each Note against what is known as its turn comes. Every round
+   * ends, so with Documents changing all the while no Note is left waiting for the last of them.
+   */
   const evaluateIds = async (ids: readonly string[]) => {
-    const owned = new Map<string, number>();
-    for (const mindId of ids) {
-      const gen = ++evalSeq;
-      evalGenByMind.set(mindId, gen);
-      owned.set(mindId, gen);
-    }
-    let changed = false;
-    for (const [mindId, gen] of owned) {
-      if (disposed) return;
-      if (evalGenByMind.get(mindId) !== gen) continue;
-      const entry = snapshots.get(mindId);
-      if (!entry || !folders.has(mindId)) continue;
-      const reading = await evaluateOne(mindId, entry);
-      if (disposed) return;
-      if (evalGenByMind.get(mindId) !== gen || snapshots.get(mindId) !== entry) continue;
-      if (!folders.has(mindId)) continue;
-      if (reading) {
-        readings.set(mindId, reading);
-      } else {
-        readings.delete(mindId);
+    for (const mindId of ids) toEvaluate.add(mindId);
+    if (evaluating) return;
+    evaluating = true;
+    try {
+      while (toEvaluate.size > 0) {
+        const round = [...toEvaluate];
+        toEvaluate.clear();
+        let changed = false;
+        for (const mindId of round) {
+          await giveTurn();
+          if (disposed) return;
+          const entry = snapshots.get(mindId);
+          if (!entry || !folders.has(mindId)) continue;
+          const gen = ++evalSeq;
+          evalGenByMind.set(mindId, gen);
+          const reading = await evaluateOne(mindId, entry);
+          if (disposed) return;
+          if (evalGenByMind.get(mindId) !== gen || snapshots.get(mindId) !== entry) continue;
+          if (!folders.has(mindId)) continue;
+          if (reading) {
+            readings.set(mindId, reading);
+          } else {
+            readings.delete(mindId);
+          }
+          changed = true;
+        }
+        if (changed) emit();
       }
-      changed = true;
+    } finally {
+      evaluating = false;
     }
-    if (changed && !disposed) emit();
   };
 
   const fetchIds = (ids: readonly string[]) => {
@@ -133,6 +158,7 @@ export function createHomeNoteStateReader({
         const byId = new Map(fetched.map((snapshot) => [snapshot.mindId, snapshot]));
         let changed = false;
         for (const mindId of ids) {
+          await giveTurn();
           if (disposed) return;
           if (requestedGen.get(mindId) !== gen) continue;
           const snapshot = byId.get(mindId);
