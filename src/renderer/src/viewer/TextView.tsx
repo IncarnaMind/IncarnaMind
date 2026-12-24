@@ -25,8 +25,9 @@ import { type CitedArea, useCitedArea, useCitedAreaFailure } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
 import { type DocumentText, readDocumentText, shownTextOf } from "./documentText";
+import { blockCount, MOST_BLOCKS } from "./drawLimits";
 import { MarkdownBlocks, MarkdownDocumentContext, Slice } from "./MarkdownBlocks";
-import { parseMarkdown } from "./markdown";
+import { type Block, parseMarkdown } from "./markdown";
 import { scrollToTextTarget, useVaultLinks, VaultViewContext } from "./ObsidianBlocks";
 import { looksLikeCode } from "./plainText";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
@@ -42,15 +43,16 @@ import { sourceSelection, useSelectionReader } from "./selectedText";
 import { headingIndexes, headingsOf } from "./textHeadings";
 import { type DomFind, useDomFind } from "./useDomFind";
 import { ViewerHeader } from "./ViewerHeader";
-import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
+import { FileGone, OpeningDocument, TooLargeToDraw, ViewerMessage } from "./ViewerMessage";
 import { scrollToElement } from "./viewScroll";
 
-type TextFailure = "viewer.textTooLarge" | "viewer.textUnreadable" | "viewer.textLoadFailed";
+type TextFailure = "viewer.textUnreadable" | "viewer.textLoadFailed";
 
 type Loaded =
   | { kind: "loading" }
   | ({ kind: "ready" } & DocumentText)
   | { kind: "missing" }
+  | { kind: "too-large"; message: string }
   /** `retry`: the file could be read a second time; a refusal's couldn't. */
   | { kind: "failed"; key: TextFailure; message: string; retry?: boolean };
 
@@ -96,11 +98,12 @@ export function TextView({ document, target }: { document: Document; target: Vie
         } catch (error) {
           // A reader that refuses a file (too large, or a broken one) says so here, never "loading" forever.
           const tooLarge = error instanceof ExtractionError && error.reason === "too-large";
-          setLoaded({
-            kind: "failed",
-            key: tooLarge ? "viewer.textTooLarge" : "viewer.textUnreadable",
-            message: error instanceof Error ? error.message : "",
-          });
+          const message = error instanceof Error ? error.message : "";
+          setLoaded(
+            tooLarge
+              ? { kind: "too-large", message }
+              : { kind: "failed", key: "viewer.textUnreadable", message },
+          );
         }
       },
       (error: unknown) => {
@@ -110,11 +113,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
           return;
         }
         if (error instanceof TooLargeDocumentError) {
-          setLoaded({
-            kind: "failed",
-            key: "viewer.textTooLarge",
-            message: error.message,
-          });
+          setLoaded({ kind: "too-large", message: error.message });
           return;
         }
         logCaught(error);
@@ -129,30 +128,40 @@ export function TextView({ document, target }: { document: Document; target: Vie
     return () => controller.abort();
   }, [document.id, document.contentHash, document.textEncoding, attempt]);
 
+  const markdown = document.kind !== "text";
+  const literal = document.kind !== "markdown";
+  const vault = document.obsidianVault === true;
+  const blocks = useMemo(
+    () => (loaded.kind === "ready" && markdown ? parseMarkdown(text, { literal, vault }) : null),
+    [loaded.kind, text, markdown, literal, vault],
+  );
+  const tooLarge = useMemo(
+    () => loaded.kind === "too-large" || (blocks !== null && blockCount(blocks) > MOST_BLOCKS),
+    [loaded.kind, blocks],
+  );
+  const drawn = loaded.kind === "ready" && !tooLarge;
+
   useCitedAreaFailure(
-    loaded.kind === "missing"
-      ? loaded.kind
+    loaded.kind === "missing" || tooLarge
+      ? `${loaded.kind}: not drawn`
       : loaded.kind === "failed"
         ? loaded.message || loaded.kind
         : loaded.kind === "ready" && text.trim() === ""
           ? "empty"
           : null,
   );
-  const markdown = document.kind !== "text";
-  const literal = document.kind !== "markdown";
   const written = document.kind === "markdown";
   const markdownHandle = useMemo(
     () =>
-      written && loaded.kind === "ready"
+      written && drawn
         ? { documentId: document.id, source, toggle: () => setSource((shown) => !shown) }
         : null,
-    [written, loaded.kind, document.id, source],
+    [written, drawn, document.id, source],
   );
   useViewerHandle("markdown", markdownHandle);
   const units = useMemo(
-    () =>
-      loaded.kind !== "ready" ? [] : markdown ? markdownUnits(text, { literal }) : lineUnits(text),
-    [loaded.kind, text, markdown, literal],
+    () => (!drawn ? [] : markdown ? markdownUnits(text, { literal }) : lineUnits(text)),
+    [drawn, text, markdown, literal],
   );
   const outline = useMemo(() => (markdown ? headingsOf(units) : []), [markdown, units]);
   const reload = () => setAttempt((count) => count + 1);
@@ -166,13 +175,20 @@ export function TextView({ document, target }: { document: Document; target: Vie
             <OutlineButton open={outlineOpen} onToggle={() => setOutlineOpen((open) => !open)} />
           )
         }
-        placeGone={loaded.kind === "ready" && citedPlaceGone(target, units.length)}
-        find={loaded.kind === "ready" && text.trim() !== "" ? find : undefined}
+        placeGone={drawn && citedPlaceGone(target, units.length)}
+        find={drawn && text.trim() !== "" ? find : undefined}
       />
       {loaded.kind === "loading" ? (
         <OpeningDocument key={attempt} retry={reload} />
       ) : loaded.kind === "missing" ? (
         <FileGone quote={target.quote} />
+      ) : tooLarge ? (
+        <DocumentFix
+          document={document}
+          message={loaded.kind === "too-large" ? loaded.message : ""}
+          reload={reload}
+          fallback={<TooLargeToDraw />}
+        />
       ) : loaded.kind === "failed" ? (
         <DocumentFix
           document={document}
@@ -198,8 +214,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
           <TextContent
             document={document}
             text={text}
-            markdown={markdown}
-            literal={literal}
+            blocks={blocks}
             source={source}
             units={units}
             outline={outlineOpen ? outline : null}
@@ -215,8 +230,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
 function TextContent({
   document,
   text,
-  markdown,
-  literal,
+  blocks,
   source,
   units,
   outline,
@@ -225,9 +239,8 @@ function TextContent({
 }: {
   document: Document;
   text: string;
-  markdown: boolean;
-  /** The text is the words it holds: no emphasis, code or links to read (#762). */
-  literal: boolean;
+  /** Null for a plain text file. */
+  blocks: readonly Block[] | null;
   /** A Markdown file's text as written, rather than formatted. */
   source: boolean;
   units: readonly SourceUnit[];
@@ -284,12 +297,8 @@ function TextContent({
     });
     return ranges.length > 0 ? ranges.sort((a, b) => a.start - b.start) : NO_HIGHLIGHT;
   }, [text, quotes, target.pageFrom, cited]);
-  const blocks = useMemo(
-    () => (markdown ? parseMarkdown(text, { literal, vault: obsidianVault === true }) : null),
-    [text, markdown, literal, obsidianVault],
-  );
   const vaultView = useVaultLinks(documentId, obsidianVault === true, blocks);
-  const code = useMemo(() => !markdown && looksLikeCode(text), [text, markdown]);
+  const code = useMemo(() => blocks === null && looksLikeCode(text), [text, blocks]);
   const citedHeading = useMemo(() => {
     if (!cited) return null;
     let heading: number | null = null;

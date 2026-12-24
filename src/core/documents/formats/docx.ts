@@ -452,6 +452,8 @@ export interface DocxHeading {
 export interface DocxResult {
   units: TextUnit[];
   headings: DocxHeading[];
+  /** How many paragraphs its body holds, the empty ones and those in tables among them. */
+  paragraphs: number;
   /** The ids of the paragraph styles that are headings: the viewer finds headings by them. */
   headingStyles: string[];
   /** Relationships parts that couldn't be read; the rest was read without what they name. */
@@ -633,6 +635,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     headingStyles: [...styles.levels].filter(([, level]) => level > 0).map(([id]) => id),
     unreadable: pkg.unreadable,
     // One after the last of the text stands in the last section.
+    paragraphs: paragraphs.length,
     pictures: pictures.map((each) => ({ ...each, unit: Math.min(each.unit, sections) })),
     embedded: [...rels.values()].flatMap((rel) =>
       !rel.external && EMBEDDED_TYPES.some((type) => rel.type.endsWith(type))

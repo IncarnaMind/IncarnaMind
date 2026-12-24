@@ -45,6 +45,7 @@ export const messages = {
   "library.fix.tooLarge": "This file is too large to open: split it into smaller files",
   "library.fix.tooLargeLimit":
     "This file is too large to open (limit {limit}): split it into smaller files",
+  "library.fix.unreadable": "This file can’t be read",
   "library.format.csv": "CSV",
   "library.format.docx": "Word",
   "library.format.folder": "Folder",

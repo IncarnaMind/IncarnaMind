@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Document } from "../../../core/api";
-import { type DocxResult, extractDocx } from "../../../core/documents/formats/docx";
 import { quoteAsDrawn, quotesAsDrawn } from "../../../shared/numberedQuotes";
 import { highlightsOf, useAnnotations, useDocumentAnnotations } from "../annotations";
 import { EarlierCommentsLine } from "../components/EarlierCommentsLine";
@@ -13,9 +12,10 @@ import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
 import { markAnnotationsInDom, unmarkAnnotationsInDom } from "./annotationMarks";
 import { useCitedArea, useCitedAreaFailure } from "./citedArea";
 import { type DrawnWord, renderWord } from "./docxDraw";
-import { readEarlierCheck, useDocxNotes } from "./docxEarlierNotes";
+import { useDocxNotes } from "./docxEarlierNotes";
 import { type DocxComment, fitZoom, fixSymbols, PADDING, takeComments } from "./docxPages";
 import { useQuotedPictures } from "./docxPictureQuote";
+import { readWordFile, type WordFile } from "./docxRead";
 import {
   markQuote,
   quoteNodesIn,
@@ -53,19 +53,6 @@ const MARK_ROOM = 40;
 /** The gap a mark keeps from a comment's note in the margin. */
 const NOTE_MARK_GAP = 4;
 
-interface Loaded {
-  bytes: Uint8Array;
-  docx: DocxResult;
-  /** The `w:id`s of the comments an earlier check's export left in it. */
-  earlierCheck: ReadonlySet<string>;
-}
-
-const read = async (bytes: Uint8Array): Promise<Loaded> => ({
-  bytes,
-  docx: await extractDocx(bytes),
-  earlierCheck: await readEarlierCheck(bytes),
-});
-
 /**
  * A Word Document (ADR-0011): drawn page-like by docx-preview (Apache-2.0),
  * its pages split only where the file breaks them, so they are not Word's
@@ -77,7 +64,7 @@ const read = async (bytes: Uint8Array): Promise<Loaded> => ({
  * `data:` URLs, so the app's Content-Security-Policy stays as it is.
  */
 export function DocxView({ document, target }: { document: Document; target: ViewerTarget }) {
-  const { loaded, reload } = useDocumentFile(document.id, document.contentHash, read);
+  const { loaded, reload } = useDocumentFile(document.id, document.contentHash, readWordFile);
   return (
     <FileStates
       document={document}
@@ -102,7 +89,7 @@ function DocxPages({
   target,
 }: {
   document: Document;
-  loaded: Loaded;
+  loaded: WordFile;
   target: ViewerTarget;
 }) {
   const scroller = useRef<HTMLDivElement>(null);

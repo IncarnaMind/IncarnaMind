@@ -180,6 +180,8 @@ const files: FilesBridge = {
     listen<ConversationAt>(FILES_CHANNELS.openConversation, listener),
   showPermissionGuide: (source) => invoke(FILES_CHANNELS.showPermissionGuide, source),
   closePermissionGuide: () => send(FILES_CHANNELS.closePermissionGuide),
+  stoppedItems: () => invoke(FILES_CHANNELS.stoppedItems),
+  drawing: (item) => send(FILES_CHANNELS.drawing, item),
   restartForPermission: () => send(FILES_CHANNELS.restartForPermission),
   onPermissionGuide: (listener) => {
     const stop = listen<PermissionGuideState | null>(FILES_CHANNELS.permissionGuide, listener);

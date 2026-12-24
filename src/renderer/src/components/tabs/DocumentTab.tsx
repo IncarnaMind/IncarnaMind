@@ -29,6 +29,7 @@ import { steadyVersion, useHandVersions, wroteByHand } from "../../viewer/slides
 import { DocumentToolbar, type ViewerFrame, ViewerFrameContext } from "../../viewer/ViewerHeader";
 import { DocumentRemoved } from "../../viewer/ViewerMessage";
 import { ActionProblemLine } from "../ActionProblemLine";
+import { DrawnItemGate } from "./DrawnItemGate";
 
 /** How far the User scrolls a preview, at least, to keep it: the jump to the quote doesn't count. */
 const KEEP_AFTER_SCROLL_PX = 120;
@@ -361,11 +362,13 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                     ) : (
                       <Suspense key={fileKey} fallback={null}>
                         <SelectionReaderContext.Provider value={lendReader}>
-                          {showingCited ? (
-                            <CitedVersionView document={document} target={target} />
-                          ) : (
-                            <DocumentView document={document} target={target} />
-                          )}
+                          <DrawnItemGate kind="document" id={documentId}>
+                            {showingCited ? (
+                              <CitedVersionView document={document} target={target} />
+                            ) : (
+                              <DocumentView document={document} target={target} />
+                            )}
+                          </DrawnItemGate>
                         </SelectionReaderContext.Provider>
                       </Suspense>
                     )}

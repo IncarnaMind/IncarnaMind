@@ -43,6 +43,7 @@ export const messages = {
   "library.fix.scan": "这是扫描件，暂时没有文字",
   "library.fix.tooLarge": "这个文件太大，无法打开：请把它拆分成几个较小的文件",
   "library.fix.tooLargeLimit": "这个文件太大，无法打开（上限 {limit}）：请把它拆分成几个较小的文件",
+  "library.fix.unreadable": "无法读取此文件",
   "library.format.csv": "CSV",
   "library.format.docx": "Word",
   "library.format.folder": "文件夹",

@@ -6,6 +6,7 @@ import { FigureScheduleTab } from "../figures/FigureScheduleTab";
 import { HomePane } from "../home/HomePane";
 import { PanelBoundary } from "../PanelBoundary";
 import { DocumentTab } from "./DocumentTab";
+import { DrawnItemGate } from "./DrawnItemGate";
 import { MindTab } from "./MindTab";
 import { TabPlaceContext } from "./tabItems";
 
@@ -23,7 +24,9 @@ export function TabContent({ tab, groupId }: { tab: LayoutTab; groupId: string }
       >
         {tab.item.kind === "mind" ? (
           // Keyed, so another Mind starts a fresh title field and editor.
-          <MindTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
+          <DrawnItemGate kind="mind" id={tab.item.mindId}>
+            <MindTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
+          </DrawnItemGate>
         ) : tab.item.kind === "figures" ? (
           <FigureScheduleTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
         ) : tab.item.kind === "library" ? (
