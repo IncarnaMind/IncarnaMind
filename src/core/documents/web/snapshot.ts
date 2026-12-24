@@ -12,6 +12,7 @@ import { CJK } from "../../../shared/text";
 import { escapeXml } from "../../exports/wordml";
 import { BLOCK_ELEMENTS, readWebPage } from "../formats/web";
 import { isAdHost } from "./adHosts";
+import { isCookieNotice } from "./cookieNotice";
 import { WebPageError } from "./errors";
 import { PICTURE_LIMITS, type PictureCandidate } from "./pictures";
 
@@ -539,13 +540,12 @@ export function snapshotOf(html: string, url: string, address: string): Snapshot
     "</html>\n",
   ].join("\n");
 
-  const count = readable(
-    readWebPage(xhtml)
-      .blocks.map((block) => block.text)
-      .join(" "),
-  );
-  if (count < MIN_READABLE || (video && count < MIN_BEHIND_SIGN_IN)) refuse(count);
-  if (signIn && count < MIN_BEHIND_SIGN_IN) refuse(count);
+  const texts = readWebPage(xhtml).blocks.map((block) => block.text);
+  const count = readable(texts.join(" "));
+  if (!video && !signIn && isCookieNotice(texts, [title, address], readable)) {
+    throw new WebPageError("cookie-notice", "The page has only its cookie notice to read.");
+  }
+  if (count < (video || signIn ? MIN_BEHIND_SIGN_IN : MIN_READABLE)) refuse(count);
   return { xhtml, title, siteName, author, published, pictures: writer.pictures.list };
 }
 

@@ -267,7 +267,9 @@ export function HealthCardBody({
           >
             {rest
               ? t("steps.check.checkTheRest")
-              : checkAgainWords(again, t, language, neutralCount)}
+              : stage?.kind === "not-checked"
+                ? t("claim.checkNow")
+                : checkAgainWords(again, t, language, neutralCount)}
           </button>
         </div>
       )}

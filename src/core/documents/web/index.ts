@@ -22,9 +22,15 @@ import type { Database } from "../../storage";
 import { hashBytes } from "../files";
 import { writeWholeFile } from "../writeWhole";
 import { WebPageError } from "./errors";
-import { type FetchLimits, fetchPage, type PageFetch } from "./fetch";
+import {
+  type FetchedPage,
+  type FetchLimits,
+  fetchPage,
+  fetchPageOrPdf,
+  type PageFetch,
+} from "./fetch";
 import { type FetchedPicture, fetchPictures, type PictureLimits } from "./pictures";
-import { type PageReuse, parseSaveInput, pictureName } from "./saveInput";
+import { type PageReuse, type PdfKeeper, parseSaveInput, pictureName } from "./saveInput";
 import type { ShownPicture, Snapshot } from "./snapshot";
 import {
   claimForUser,
@@ -173,29 +179,23 @@ export function createWebPages(options: WebPagesOptions) {
     };
   }
 
-  async function pageFor(
-    address: string,
-    html: string | undefined,
-    fetch = options.fetch,
-  ): Promise<PageToWrite> {
-    const page =
-      html === undefined
-        ? await fetchPage(address, {
-            fetch,
-            limits: options.limits,
-            languages: options.languages(),
-          })
-        : { html, url: address };
+  const fetchedWith = (fetch = options.fetch) => ({
+    ...(fetch ? { fetch } : {}),
+    ...(options.limits ? { limits: options.limits } : {}),
+    languages: options.languages(),
+  });
+
+  /** `given`: the HTML came with the address, so nothing is fetched. */
+  async function pageFor(address: string, page: FetchedPage, given: boolean): Promise<PageToWrite> {
     const { snapshotOf, withPictures } = await import("./snapshot");
     const snapshot = snapshotOf(page.html, page.url, address);
     // HTML given is saved as it is: nothing is fetched, its pictures neither.
-    const fetched =
-      html === undefined
-        ? await fetchPictures(snapshot.pictures, options.pictureFetch, {
-            ...(options.pictureLimits ? { limits: options.pictureLimits } : {}),
-            ...(options.reportError ? { reportError: options.reportError } : {}),
-          })
-        : { kept: [], leftOut: 0 };
+    const fetched = given
+      ? { kept: [], leftOut: 0 }
+      : await fetchPictures(snapshot.pictures, options.pictureFetch, {
+          ...(options.pictureLimits ? { limits: options.pictureLimits } : {}),
+          ...(options.reportError ? { reportError: options.reportError } : {}),
+        });
     const shown = new Map<number, ShownPicture>();
     const pictures: WebPagePicture[] = [];
     const hashes = fetched.kept.map((picture) => hashBytes(picture.bytes));
@@ -398,7 +398,8 @@ export function createWebPages(options: WebPagesOptions) {
      * Document's id inside the same transaction, before it is processed.
      * `fetch` fetches the page instead of the configured one: web search's (#128). `origin` says who
      * saves it; the User saving an address a search saved makes it theirs. `reuse` limits which
-     * page saved already is given back; without it, any is.
+     * page saved already is given back; without it, any is. `pdfs` keeps a PDF at the address;
+     * without it, one is refused.
      */
     save(
       input: unknown,
@@ -407,6 +408,7 @@ export function createWebPages(options: WebPagesOptions) {
       origin: WebPageOrigin = "user",
       reuse?: PageReuse,
       beforeAnnounce?: (documentId: string) => void,
+      pdfs?: PdfKeeper,
     ): Promise<WebPageResult> {
       const { address: typed, html, keepLook, localModeOnce } = parseSaveInput(input);
       const address = normaliseAddress(typed);
@@ -428,12 +430,26 @@ export function createWebPages(options: WebPagesOptions) {
       };
       const known = documentAtAddress(db, address, reuse?.reusable);
       if (known) return Promise.resolve(claimed(saved(known)));
+      const keptPdf = pdfs?.at(address);
+      if (keptPdf) {
+        return Promise.resolve({ outcome: "saved", document: keptPdf, existing: true });
+      }
       if (options.localOnly?.() && html === undefined && !fetch && !localModeOnce) {
         return Promise.resolve(heldInLocalMode(address));
       }
       return once(reuse ? `${reuse.key}\n${address}` : address, async () => {
         try {
-          return await withPage(await pageFor(address, html, fetch), async (page) => {
+          const fetched =
+            html === undefined
+              ? await fetchPageOrPdf(address, fetchedWith(fetch), pdfs !== undefined)
+              : { html, url: address };
+          if ("pdf" in fetched) {
+            if (!pdfs) throw new WebPageError("not-a-page", "The address is a PDF.");
+            const document = await pdfs.keep(fetched, address);
+            return { outcome: "saved", document, existing: false };
+          }
+          const toWrite = await pageFor(address, fetched, html !== undefined);
+          return await withPage(toWrite, async (page) => {
             const meanwhile = documentAtAddress(db, address, reuse?.reusable);
             if (meanwhile) return saved(meanwhile);
             const id = randomUUID();
@@ -475,7 +491,8 @@ export function createWebPages(options: WebPagesOptions) {
         return Promise.resolve(heldInLocalMode(info.address));
       return once(`document:${document.id}`, async () => {
         try {
-          return await withPage(await pageFor(info.address, undefined), async (page) => {
+          const fetched = await fetchPage(info.address, fetchedWith());
+          return await withPage(await pageFor(info.address, fetched, false), async (page) => {
             const current = documents.get(document.id);
             const file = await write(current.path, page.xhtml);
             record(current.id, file, info.address, page, originOf(db, current.id) ?? info.origin);

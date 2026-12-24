@@ -51,7 +51,6 @@ import { comparableSentence } from "../../../shared/sentences";
 import { checkedByMe } from "../../../shared/signOffs";
 import { unreadFiguresOf } from "../../../shared/unreadFigures";
 import { verificationOf } from "../../../shared/verification";
-import { savedPageSource } from "../../../shared/webSource";
 import { useAddedDocuments } from "../addedDocuments";
 import { askToFix, searchWebWithOwnAi, useFixingSentence } from "../askAboutNote";
 import { askedAbout, useAgentRequests, useAgentsToAsk, useNoModel } from "../askYourAi";
@@ -171,6 +170,7 @@ import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanE
 import { matchesPage, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
 import { ClaimSentence } from "./ClaimSentence";
 import { ClaimSums } from "./ClaimSums";
+import { ClaimWebPages } from "./ClaimWebPages";
 import { Working } from "./ClaimWorking";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import { CountableLeftOutLine } from "./CountableLeftOutLine";
@@ -1676,16 +1676,6 @@ export function ClaimCard({
       ]
     : [];
   const wholeRead = readDocumentsText(check.readDocuments ?? [], documents, t, language);
-  const evidenceDocument = evidence
-    ? documents.find((each) => each.id === evidence.documentId)
-    : undefined;
-  const savedPage = evidenceDocument?.web;
-  const savedFrom = savedPage && {
-    address: savedPage.address,
-    savedAt:
-      savedPage.versions.find((each) => each.contentHash === evidence?.contentHash)?.fetchedAt ??
-      savedPage.fetchedAt,
-  };
   const nothingFound = saysNotFound(shown, check, cited.length);
   const pickRead = check.action === "check-against-document" ? check.read : null;
   const findSourcesOffered = offersFindSources(editor, claim);
@@ -2842,15 +2832,12 @@ export function ClaimCard({
                 <CitationChip citation={decision.citation} testId="claim-replace-chip" />
               </p>
             )}
-            {savedFrom && (
-              <p
-                data-testid="claim-web-source"
-                className="citation-card-source whitespace-normal"
-                title={savedPageSource(savedFrom, language, t, { compact: false })}
-              >
-                {savedPageSource(savedFrom, language, t, { compact: true })}
-              </p>
-            )}
+            <ClaimWebPages
+              editor={editor}
+              mindId={mindId}
+              sentence={claim.sentence}
+              evidence={evidence}
+            />
             <ChangedCitations cited={cited} />
             {calculation && <Working calculation={calculation} onOpen={onOpen} />}
             {soleRow?.part.calculation && (

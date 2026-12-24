@@ -1,6 +1,7 @@
 import type { Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
+import type { DocumentKind } from "../api";
 import { slots } from "../runs/stop";
 import {
   errorCodeOf,
@@ -31,6 +32,27 @@ export async function vaultRootAbove(root: string, start: string): Promise<strin
   }
   return null;
 }
+
+const PAGE_FILES = /^(.+)(?:_files|\.files)$/i;
+const lowered = (name: string) => name.normalize("NFC").toLowerCase();
+
+/** Whether a folder named `name` among `siblings` holds the files of a page a browser saved. */
+function isPageFiles(name: string, siblings: readonly string[]): boolean {
+  const page = PAGE_FILES.exec(name)?.[1];
+  if (page === undefined) return false;
+  const pages = [".html", ".htm", ".xhtml"].map((extension) => lowered(page + extension));
+  return siblings.some((each) => pages.includes(lowered(each)));
+}
+
+/** As `isPageFiles`, where a walk starts; a folder linked itself is the User's. */
+async function startsInPageFiles(root: string, folder: string): Promise<boolean> {
+  const name = basename(folder);
+  if (folder === root || !isInside(root, folder) || !PAGE_FILES.test(name)) return false;
+  return isPageFiles(name, await readdir(dirname(folder)).catch(() => []));
+}
+
+/** What a browser puts there: pictures and frames; its scripts and styles aren't Documents anyway. */
+const isPagePart = (kind: DocumentKind) => kind === "image" || kind === "html";
 
 export interface WalkOptions {
   /** The Linked folder `start` is in: ignore rules apply to paths relative to it. */
@@ -79,6 +101,8 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
     path: string,
     vaultRoot: string | null,
     result: WalkResult,
+    /** Whether `path` is a page's files folder if it is a folder, or in one if it is a file. */
+    pageFiles: { is: boolean; in: boolean },
     stats?: Stats,
   ): Promise<void> => {
     if (options.skip?.(path)) return;
@@ -98,6 +122,7 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
         mtimeMs: info.mtimeMs,
         onlineOnly: true,
         ...(kind === "markdown" && { vaultRoot }),
+        ...(pageFiles.in && isPagePart(kind) && { besidePage: true }),
       });
       return;
     }
@@ -121,7 +146,10 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
         const batch = entries.slice(from, from + LOOKS_AT_ONCE).map(async (entry) => {
           const found = nothingFound();
           try {
-            await consider(join(path, entry), vaultHere, found);
+            await consider(join(path, entry), vaultHere, found, {
+              is: isPageFiles(entry, entries),
+              in: pageFiles.is,
+            });
           } catch {
             // gone meanwhile, or can't be read: left out
           }
@@ -149,6 +177,7 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       mtimeMs: info.mtimeMs,
       onlineOnly: false,
       ...(kind === "markdown" && { vaultRoot }),
+      ...(pageFiles.in && isPagePart(kind) && { besidePage: true }),
     };
     result.files.push(file);
     if (isDataless(info)) dataless.push([file, info]);
@@ -156,11 +185,10 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
   const dataless: [FoundFile, Stats][] = [];
   const result = nothingFound();
   const stats = await lstat(start);
-  const vaultRoot = await vaultRootAbove(
-    options.root,
-    stats.isDirectory() ? start : dirname(start),
-  );
-  await consider(start, vaultRoot, result, stats);
+  const folder = stats.isDirectory() ? start : dirname(start);
+  const vaultRoot = await vaultRootAbove(options.root, folder);
+  const beside = await startsInPageFiles(options.root, folder);
+  await consider(start, vaultRoot, result, { is: beside, in: beside }, stats);
   await Promise.all(
     dataless.map(async ([file, info]) => {
       file.onlineOnly = await isOnlineOnly(options.onlineOnly, file.path, info);

@@ -49,6 +49,7 @@ export function apiDocuments(
   const {
     adapters,
     addDocuments,
+    addressPdfs,
     citedPages,
     content,
     dataDir,
@@ -112,6 +113,14 @@ export function apiDocuments(
         "user",
         { key: wallKey(into) },
         fileInto,
+        {
+          at: (address) => addressPdfs.at(address),
+          keep: async (pdf, address) => {
+            made = true;
+            filed = true;
+            return addressPdfs.keep(pdf, address, typeof folderId === "string" ? folderId : null);
+          },
+        },
       );
       if (result.outcome === "saved" && !result.existing && !made) fileInto(result.document.id);
       const notFiled =

@@ -3,6 +3,7 @@ import { typedAddresses } from "../../../shared/webAddresses";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import {
+  canSaveByHand,
   canTryAgain,
   heldInLocalMode,
   reasonKey,
@@ -38,27 +39,39 @@ import { useModal } from "./useModal";
 export function AddWebPageDialog() {
   const t = useT();
   const open = useWebPages((state) => state.dialogOpen);
+  const linked = useWebPages((state) => state.dialogLinked);
   const submitted = useWebPages((state) => state.dialogAddresses);
   const fetching = useWebPages((state) => state.fetching);
   const problems = useWebPages((state) => state.problems);
+  const tried = useWebPages((state) => state.tried);
   const close = useWebPages((state) => state.closeDialog);
   const keepByDefault = useAppStore((state) => state.settings?.user.keepWebPageLook === true);
   const dialog = useModal(open);
   const [text, setText] = useState("");
-  const [tried, setTried] = useState(false);
+  const [pressed, setPressed] = useState(false);
   const [keepLook, setKeepLook] = useState(keepByDefault);
   const id = useId();
   const lines = typedAddresses(text);
   const invalid = lines.find((line) => line.address === null);
   const addresses = lines.flatMap((line) => (line.address ? [line.address] : []));
   const problemOf = (address: string) => problems.find((each) => each.key === address);
+  const failedBefore = addresses.flatMap((address) => tried[address] ?? []);
+  const byHand = submitted.filter((address) => {
+    const problem = problemOf(address);
+    return problem !== undefined && canSaveByHand(problem);
+  });
+  const folderName = useAppStore((state) =>
+    linked === null
+      ? null
+      : (state.library?.groups.find((group) => group.id === linked.folderId)?.name ?? null),
+  );
   const allAdded =
     submitted.length > 0 &&
     submitted.every((address) => !fetching.includes(address) && !problemOf(address));
 
   const finish = () => {
     setText("");
-    setTried(false);
+    setPressed(false);
     close();
   };
 
@@ -71,9 +84,13 @@ export function AddWebPageDialog() {
     if (open) setKeepLook(keepByDefault);
   }, [open, keepByDefault]);
 
+  useEffect(() => {
+    if (open && linked) setText(linked.addresses.join("\n"));
+  }, [open, linked]);
+
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    setTried(true);
+    setPressed(true);
     if (invalid || addresses.length === 0) return;
     void useWebPages.getState().submitDialog(addresses, keepLook);
   };
@@ -92,7 +109,13 @@ export function AddWebPageDialog() {
         </h2>
         {submitted.length === 0 ? (
           <>
-            <p className={dialogTextClass}>{t("webPages.add.note")}</p>
+            <p className={dialogTextClass}>
+              {linked === null
+                ? t("webPages.add.note")
+                : folderName === null
+                  ? t("webPages.add.linked")
+                  : t("webPages.add.linked.folder", { folder: folderName })}
+            </p>
             <DetailsLine
               testId="add-web-page-fetch"
               className={dialogTextClass}
@@ -110,7 +133,7 @@ export function AddWebPageDialog() {
                 id={`${id}-addresses`}
                 data-testid="add-web-page-addresses"
                 value={text}
-                rows={4}
+                rows={linked === null ? 4 : Math.min(12, Math.max(4, linked.addresses.length + 1))}
                 spellCheck={false}
                 autoCapitalize="off"
                 autoCorrect="off"
@@ -121,12 +144,19 @@ export function AddWebPageDialog() {
                 }}
                 className={`${inputClass} resize-y font-mono text-ui leading-5`}
               />
-              {tried && invalid && (
+              {pressed && invalid && (
                 <ProblemLine testId="add-web-page-invalid">
                   {t("webPages.add.invalid", { line: invalid.line })}
                 </ProblemLine>
               )}
             </div>
+            {failedBefore.length > 0 && (
+              <ul data-testid="add-web-page-failed-before" className="flex flex-col gap-3">
+                {failedBefore.map((problem) => (
+                  <FailedBefore key={problem.key} problem={problem} />
+                ))}
+              </ul>
+            )}
             <div className="flex flex-col gap-1">
               <label className={checkRowClass}>
                 <input
@@ -145,16 +175,23 @@ export function AddWebPageDialog() {
             </div>
           </>
         ) : (
-          <ul data-testid="add-web-page-results" className="flex flex-col gap-3">
-            {submitted.map((address) => (
-              <AddressResult
-                key={address}
-                address={address}
-                fetching={fetching.includes(address)}
-                problem={problemOf(address)}
-              />
-            ))}
-          </ul>
+          <>
+            <ul data-testid="add-web-page-results" className="flex flex-col gap-3">
+              {submitted.map((address) => (
+                <AddressResult
+                  key={address}
+                  address={address}
+                  fetching={fetching.includes(address)}
+                  problem={problemOf(address)}
+                />
+              ))}
+            </ul>
+            {byHand.length > 0 && (
+              <p data-testid="add-web-page-by-hand" className={dialogTextClass}>
+                {t(byHand.length === 1 ? "webPages.add.byHand.one" : "webPages.add.byHand")}
+              </p>
+            )}
+          </>
         )}
         <div className={dialogActionsClass}>
           {submitted.length === 0 ? (
@@ -184,6 +221,23 @@ export function AddWebPageDialog() {
         </div>
       </form>
     </dialog>
+  );
+}
+
+/** An address the box couldn't add when it was last open, and why. */
+function FailedBefore({ problem }: { problem: WebPageProblem }) {
+  const t = useT();
+  return (
+    <li data-address={problem.address} className="min-w-0">
+      <span title={problem.address} className="block truncate font-mono text-ui leading-5 text-ink">
+        {problem.address}
+      </span>
+      <ProblemLine role="status" testId="add-web-page-failed-reason" title={problem.message}>
+        {t(canTryAgain(problem) ? "webPages.couldNotFetch" : "webPages.notAdded", {
+          reason: t(reasonKey(problem.reason)),
+        })}
+      </ProblemLine>
+    </li>
   );
 }
 

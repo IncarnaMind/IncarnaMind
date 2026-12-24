@@ -1423,12 +1423,13 @@ export function createLibrary(options: LibraryOptions) {
       const path = await resolveFolder(input);
       const linked = liveFolders();
       const outer = ownerOf(path, linked);
-      const { files } = await walk(path, {
+      const walked = await walk(path, {
         root: path,
         ignore: createIgnore(),
         skip: inAppsFolder,
         onlineOnly: options,
       });
+      const files = walked.files.filter((file) => !file.besidePage);
       const local = files.filter((file) => !file.onlineOnly);
       const placeholders = files.filter((file) => file.onlineOnly);
       const seconds = options.readingSeconds(local);
