@@ -11,7 +11,6 @@ import {
   openFolderInAll,
 } from "./all";
 import {
-  addDocuments,
   coreOf,
   createDataFolder,
   dismissChatSetup,

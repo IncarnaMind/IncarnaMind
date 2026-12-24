@@ -19,7 +19,7 @@ import {
   placeMenu,
   wasPointerLast,
 } from "./popoverMenuPlace";
-import { isSlidingTo, type Point } from "./submenuSlide";
+import { isSlidingTo, onceRested, type Point } from "./submenuSlide";
 import { useFocusReturn } from "./useFocusReturn";
 import { usePlacedOnResize } from "./usePlacedOnResize";
 
@@ -31,11 +31,6 @@ const EDGE_PX = 8;
 const ITEMS = '[role^="menuitem"]';
 /** Letters typed this close together jump to a name; a pause starts a new one. */
 export const TYPE_AHEAD_MS = 600;
-
-/** A row crossed on the way to an open submenu takes over once the pointer has rested on it this long. */
-const SLIDE_REST_MS = 300;
-/** That rest is counted in steps: a window held up hears no moves, so a hold counts as one (#1741). */
-const SLIDE_REST_STEPS = 6;
 
 const itemsOf = (menu: HTMLElement | null) =>
   Array.from(menu?.querySelectorAll<HTMLElement>(ITEMS) ?? []);
@@ -211,7 +206,7 @@ export function usePopoverMenu({
   /** Whether the User has pressed a key or the pointer in the menu since it opened. */
   const touched = useRef(false);
   const apex = useRef<Point | null>(null);
-  const crossing = useRef<{ row: Element; timer: number } | null>(null);
+  const crossing = useRef<{ row: Element; stop: () => void } | null>(null);
   /** Where the User was when the menu opened, to give the focus back to. */
   const focusReturn = useFocusReturn();
   /** Esc asked for the focus back: it is given once the popover has closed (see `onToggle`). */
@@ -220,26 +215,19 @@ export function usePopoverMenu({
   const quiet = useRef(false);
 
   const stopCrossing = () => {
-    if (crossing.current) window.clearTimeout(crossing.current.timer);
+    crossing.current?.stop();
     crossing.current = null;
   };
   const keepWhileCrossing = (row: Element) => {
     stopCrossing();
-    const restFor = (steps: number) => {
-      const timer = window.setTimeout(() => {
-        if (steps > 1) {
-          restFor(steps - 1);
-          return;
-        }
-        crossing.current = null;
-        // The pointer may have reached the submenu since its last move over the menu.
-        for (const { submenu } of openSubmenus(menu.current)) {
-          if (!submenu.matches(":hover")) closeSubmenusBut(menu.current, row);
-        }
-      }, SLIDE_REST_MS / SLIDE_REST_STEPS);
-      crossing.current = { row, timer };
-    };
-    restFor(SLIDE_REST_STEPS);
+    const stop = onceRested(() => {
+      crossing.current = null;
+      // The pointer may have reached the submenu since its last move over the menu.
+      for (const { submenu } of openSubmenus(menu.current)) {
+        if (!submenu.matches(":hover")) closeSubmenusBut(menu.current, row);
+      }
+    });
+    crossing.current = { row, stop };
   };
 
   const place = useCallback(() => {
@@ -264,7 +252,7 @@ export function usePopoverMenu({
   useEffect(() => {
     if (open) return;
     apex.current = null;
-    if (crossing.current) window.clearTimeout(crossing.current.timer);
+    crossing.current?.stop();
     crossing.current = null;
   }, [open]);
 
