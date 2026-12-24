@@ -203,8 +203,8 @@ describe("a long check", () => {
     60_000,
   );
 
-  // protects=Stop ends the sessions that had just taken over, and starts none after them, with the marks made so far kept; fails_when=a program still runs, or another starts, after Stop
-  it("ends the sessions that took over when the User stops it", async () => {
+  // protects=Stop ends the sessions that had just taken over, and starts none after them, with the marks made so far kept; carried on, the check judges only the rest, and after ten edits only those ten; fails_when=a program still runs, or another starts, after Stop, or a sentence with a result is judged again
+  it("stops, carries on, and is checked again after ten edits as a short one is", async () => {
     let stop = () => {};
     const check = await checked(
       {},
@@ -217,13 +217,34 @@ describe("a long check", () => {
       },
     );
 
-    expect(await check.ended()).toEqual([expect.objectContaining({ outcome: "stopped" })]);
+    const ends = await check.ended();
+    expect(ends).toEqual([expect.objectContaining({ outcome: "stopped" })]);
     const started = check.run.runs.length;
     await expect.poll(check.alive).toBe(0);
     expect(check.run.runs).toHaveLength(started);
-    expect(supported(await check.marks())).toBeGreaterThan(0);
-    expect(supported(await check.marks())).toBeLessThan(LONG.length);
-  }, 60_000);
+    const kept = supported(await check.marks());
+    expect(kept).toBeGreaterThan(0);
+    expect(kept).toBeLessThan(LONG.length);
+
+    const pressed = async (press: number) => {
+      const before = check.run.runs.length;
+      await check.core.checkWithOwnAi(check.mindId);
+      await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(press);
+      expect(ends.at(-1)).toMatchObject({ outcome: "landed", problem: null });
+      return sentencesOf(check.pages.slice(before));
+    };
+    stop = () => {};
+    expect(await pressed(2)).toHaveLength(LONG.length - kept);
+    expect(supported(await check.marks())).toBe(LONG.length);
+
+    editMind(check.client, (blocks) =>
+      blocks.map((block, at) => (at >= 60 && at < 70 ? note(`Berth ${at} is closed.`) : block)),
+    );
+    await check.client.settled();
+    expect((await pressed(3)).toSorted()).toEqual(
+      Array.from({ length: 10 }, (_, at) => `Berth ${at + 60} is closed.`),
+    );
+  }, 90_000);
 
   // protects=table rows a session left without a result reach the next one under their own table's heading, with their row, their column and the Passages of their page; fails_when=a new session reads one table's rows with nothing that says which table they are of (#5121)
   it("gives left-over table rows with their table's heading and Passages", async () => {
