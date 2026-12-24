@@ -45,7 +45,7 @@ import { useSpendingCapShown } from "../SpendingCapSettings";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { UndoLineAt } from "../UndoLine";
 import { noticeClass } from "../ui";
-import { AccountsSection } from "./AccountsSection";
+import { AccountsSection, searchKeyKind } from "./AccountsSection";
 import { AddSheet, useEntryName, usePlansOffered } from "./AddSheet";
 import { JobsSection } from "./JobsSection";
 import { hostKept, jevKept } from "./keptFromSorting";
@@ -197,6 +197,8 @@ export function AiSettings() {
   // A key kept for one job (transcription, search), or kept from sorting, is listed with no
   // model set up too.
   const keysKept =
+    providers.length > 0 ||
+    searchKeyKind(embedding) !== null ||
     hosts.some((each) => each.ready || hostKept(each)) ||
     jevKept(jev) ||
     rerank?.hasApiKey === true ||

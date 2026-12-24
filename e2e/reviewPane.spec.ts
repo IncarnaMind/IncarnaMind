@@ -389,13 +389,17 @@ test("Accept and Reject on the selected card act at once with Undo, from the mou
   };
   await fromMore("review-accept-all");
   await expect(waiting).toHaveCount(0);
-  await expect(notice).toHaveAttribute("data-state", "accepted");
+  for (const card of [supply, cards.nth(3)]) {
+    await expect(card).toHaveAttribute("data-state", "accepted");
+  }
   await undone(":focus");
   await fromMore("review-reject-all");
   await expect(supply).toHaveAttribute("data-state", "rejected");
   await undone(":focus");
   await fromMore("review-accept-author", "Dana Kim");
   await expect(waiting).toHaveCount(1);
+  await expect(supply).toHaveAttribute("data-state", "accepted");
+  await expect(cards.nth(3)).toHaveAttribute("data-state", "waiting");
   await undone(":focus");
   await fromMore("review-reject-author", "Luis Ortega");
   await expect(cards.nth(3)).toHaveAttribute("data-state", "rejected");
@@ -424,6 +428,21 @@ test("Accept and Reject on the selected card act at once with Undo, from the mou
   // In Unresolved, a card decided leaves; the last leaves nothing to review.
   await pointAndClick(window, pane.getByTestId("review-filter-unresolved").locator(".."));
   await expect(pane.locator('[data-testid="review-change"]')).toHaveCount(5);
+  // Once all of one person's leave, the first card left is the selected one, so the keys act on it.
+  await window.keyboard.press("ControlOrMeta+z");
+  await expect(waiting).toHaveCount(6);
+  await pointAndClick(window, supply.locator("[data-review-id]"));
+  await fromMore("review-accept-author", "Dana Kim");
+  await expect(waiting).toHaveCount(1);
+  await expect(pane.locator("[data-selected] [data-review-id]")).toBeFocused();
+  await window.keyboard.press("ControlOrMeta+Enter");
+  await expect(waiting).toHaveCount(0);
+  await window.keyboard.press("ControlOrMeta+z");
+  await expect(waiting).toHaveCount(1);
+  await window.keyboard.press("ControlOrMeta+z");
+  await expect(waiting).toHaveCount(6);
+  await fromMore("review-accept-author", "Luis Ortega");
+  await expect(waiting).toHaveCount(5);
   await pointAndClick(window, pane.getByTestId("review-author-menu"));
   await pointAndClick(window, window.getByTestId("review-author").filter({ hasText: "Dana Kim" }));
   await setLanguage(window, "zh-CN");

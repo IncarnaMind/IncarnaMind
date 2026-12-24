@@ -10,15 +10,19 @@ import { readFileSync } from "node:fs";
 import { constants } from "node:os";
 import { pathToFileURL } from "node:url";
 
-// The runner's own agent and network, and the Python runtime the build fetches
+// The runner's own agent, network and package service, and the Python runtime the build fetches
 // (scripts/pythonRuntime.ts).
 const MACHINE =
-  /(?:^|\.)(?:githubapp\.com|actions\.githubusercontent\.com|blob\.core\.windows\.net|internal\.cloudapp\.net|compute\.internal|cdn\.jsdelivr\.net)$/;
+  /(?:^|\.)(?:githubapp\.com|actions\.githubusercontent\.com|blob\.core\.windows\.net|internal\.cloudapp\.net|compute\.internal|snapcraft\.io|cdn\.jsdelivr\.net)$/;
 // Names no server can have (RFC 2606), which the tests use, and names of one word.
 const NOWHERE =
   /(?:^|\.)(?:example|test|invalid|localhost|local)$|(?:^|\.)example\.(?:com|net|org)$|^[^.]+$/;
 
-const TOLD = ["docs/privacy.md", "src/core/providers/catalog/providers.ts"];
+const TOLD = [
+  "docs/privacy.md",
+  "src/core/providers/catalog/providers.ts",
+  "src/core/providers/catalog/presets.ts",
+];
 
 /**
  * The names programs asked this machine's resolver for in `lookups`, tcpdump's lines for port 53,

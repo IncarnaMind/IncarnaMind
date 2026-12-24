@@ -1348,7 +1348,7 @@ export async function openSettings(window: Page, page: SettingsPage): Promise<Lo
   }
   await window
     .getByTestId("sidebar-footer")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: /^(Settings|设置)$/ })
     .click();
   return showSettingsPage(window, page);
 }
@@ -1506,7 +1506,7 @@ export async function openAddSheet(settings: Locator): Promise<Locator> {
 /** Closes Settings with its close button. */
 export async function closeSettings(window: Page): Promise<void> {
   const settings = window.getByTestId("settings");
-  await settings.getByRole("button", { name: "Close Settings" }).click();
+  await settings.getByTestId("settings-close").click();
   await expect(settings).toBeHidden();
 }
 
@@ -3856,7 +3856,11 @@ export async function showCountWhileWriting(window: Page): Promise<void> {
 
 /** Runs a command from ⌘K, typing its name in the window's language and pressing Enter. */
 export async function runCommandNamed(window: Page, id: string, name: MessageKey): Promise<void> {
-  const label = translate(await windowLanguage(window), name);
+  await runCommandWorded(window, id, translate(await windowLanguage(window), name));
+}
+
+/** The same for a command whose name holds another, such as a Settings page's. */
+export async function runCommandWorded(window: Page, id: string, label: string): Promise<void> {
   const row = await commandRow(window, id, label);
   await expect(row).toContainText(label);
   await enterCommand(window, row);

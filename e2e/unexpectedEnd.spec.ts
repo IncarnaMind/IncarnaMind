@@ -11,6 +11,7 @@ import {
   launchApp,
   nameMind,
   newMind,
+  pointAndClick,
   removeDataFolder,
 } from "./app";
 
@@ -164,6 +165,9 @@ test("after a run is killed the next start says IncarnaMind closed, in English a
   await expect(notice.locator("p")).toHaveText("IncarnaMind 意外关闭，你最后的改动可能未保存。");
   await expect(second.window.getByTestId("tab-group")).toContainText("关闭前的笔记");
   await screenshot(second.window, "closed-unexpectedly-zh");
+  await pointAndClick(second.window, notice.getByTestId("unsaved-lost-dismiss"));
+  await expect(notice).toHaveCount(0);
+  await expect(second.window.getByTestId("tab-group")).toContainText("关闭前的笔记");
   expect(await lastRunOf()).toMatch(
     / WARN {2}app\.lastRunEndedUnexpectedly pid=\d+ startedAt=\S+\n/,
   );

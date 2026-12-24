@@ -517,6 +517,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(open(rows.first())).toHaveText("Harbour note 198");
       await searchAll(window, "Harbour note 199");
       await expect(allItem(window, "Harbour note 199")).toBeVisible();
+
+      // From its ⋯ menu, the same.
+      await rows.first().hover();
+      await pointAndClick(window, rows.first().getByTestId("sidebar-conversation-more"));
+      await pointAndClick(window, window.getByTestId("sidebar-conversation-delete"));
+      await pointAndClick(window, window.getByTestId("confirm-delete-note-conversation"));
+      await expect(open(rows.first())).toHaveText("Harbour note 197");
     } finally {
       await app.close();
     }
