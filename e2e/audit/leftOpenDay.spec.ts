@@ -35,9 +35,11 @@ import { grown, type Heap } from "./leftOpenHeap";
 import {
   type Counts,
   mainHeap,
+  openTimerBook,
   type Reading,
   read,
   tables,
+  timerBook,
   watchIntervals,
   windowHeap,
 } from "./leftOpenProbe";
@@ -554,3 +556,45 @@ for (const [part, names] of Object.entries({
     }
     expect(failed).toBe(0);
   });
+
+test("what stays after a quiet spell", async () => {
+  test.setTimeout(330 * 60_000);
+  const day = await start();
+  await openTimerBook(day.app);
+  try {
+    for (const name of [
+      "ask in a Note",
+      "ask and stop",
+      "check a file and close its card",
+      "a short meeting",
+    ]) {
+      for (let at = 0; at < 3; at++) await run(day, name);
+      await day.window.waitForTimeout(150_000);
+      const first = await heaps(day);
+      const before = flat(
+        await read(day.app, day.window, { data: folders.data, home: folders.home }),
+      );
+      const booked = await timerBook(day.app);
+      for (let at = 0; at < 20; at++) await run(day, name);
+      say(`AT ONCE ${name}`);
+      for (const [place, count] of Object.entries(await timerBook(day.app)))
+        if (count - (booked[place] ?? 0) > 2)
+          say(`  timers +${count - (booked[place] ?? 0)} ${place}`);
+      await day.window.waitForTimeout(150_000);
+      const after = flat(
+        await read(day.app, day.window, { data: folders.data, home: folders.home }),
+      );
+      say(`QUIET ${name} x 20`);
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
+        if ((after[key] ?? 0) !== (before[key] ?? 0))
+          say(`  ${key}: ${before[key] ?? 0} -> ${after[key] ?? 0}`);
+      for (const [place, count] of Object.entries(await timerBook(day.app)))
+        if (count !== (booked[place] ?? 0))
+          say(`  timers ${booked[place] ?? 0} -> ${count} ${place}`);
+      tellGrown(name, first, await heaps(day), 18);
+    }
+  } finally {
+    await day.app.close();
+  }
+  expect(failed).toBe(0);
+});

@@ -387,3 +387,66 @@ export function tables(dataDir: string): Record<string, number> {
     rmSync(copy, { recursive: true, force: true });
   }
 }
+
+/** Writes down where each timer of the main process was set, until it has run or is cleared. */
+export const openTimerBook = (app: ElectronApplication) =>
+  app.evaluate(() => {
+    const open = new Map<unknown, string>();
+    (globalThis as { leftOpenTimers?: Map<unknown, string> }).leftOpenTimers = open;
+    const place = () =>
+      (new Error().stack ?? "")
+        .split("\n")
+        .slice(3, 9)
+        .filter((line) => !line.includes("node:internal"))
+        .slice(0, 4)
+        .map((line) =>
+          line
+            .trim()
+            .replace(/^at /, "")
+            .replace(/\(?[^\s(]*[/\\]out[/\\]main[/\\]/, "("),
+        )
+        .join(" < ");
+    const scope = globalThis as unknown as Record<string, (...given: unknown[]) => unknown>;
+    for (const name of ["setInterval", "setTimeout"]) {
+      const original = scope[name];
+      if (!original) continue;
+      const wrapped = (
+        callback: (...given: unknown[]) => unknown,
+        ms: unknown,
+        ...rest: unknown[]
+      ) => {
+        const timer: unknown = original(
+          (...given: unknown[]) => {
+            if (name === "setTimeout") open.delete(timer);
+            return callback(...given);
+          },
+          ms,
+          ...rest,
+        );
+        open.set(timer, `${name} ${String(ms ?? 0)} ${place()}`);
+        return timer;
+      };
+      for (const key of Reflect.ownKeys(original))
+        if (typeof key === "symbol") Object.assign(wrapped, { [key]: original[key as never] });
+      scope[name] = wrapped as (...given: never[]) => unknown as (typeof scope)[string];
+    }
+    for (const name of ["clearInterval", "clearTimeout"]) {
+      const original = scope[name];
+      if (!original) continue;
+      scope[name] = (timer: unknown) => {
+        open.delete(timer);
+        return original(timer);
+      };
+    }
+  });
+
+export const timerBook = (app: ElectronApplication): Promise<Counts> =>
+  app.evaluate(() => {
+    const counts: Record<string, number> = {};
+    const open = (globalThis as { leftOpenTimers?: Map<unknown, string> }).leftOpenTimers;
+    for (const [timer, place] of open ?? []) {
+      if ((timer as { _destroyed?: boolean })._destroyed) continue;
+      counts[place] = (counts[place] ?? 0) + 1;
+    }
+    return counts;
+  });
