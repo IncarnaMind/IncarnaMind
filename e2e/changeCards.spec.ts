@@ -452,12 +452,12 @@ test("an applied change beside three that wait is taken back from their bar, and
       ...rest,
     ]);
     const paragraphs = editor.locator(":scope > p");
-    // First: once Claude Code's own change is in the Note, its next ones go in at once (#3371).
-    await proposeRewrite(
-      launch,
-      mindId,
-      rest.map((text, at) => ({ paragraph: `¶${at + 2}`, text: text.replace("six", "seven") })),
-    );
+    // New wording for most of the Note, so it waits for the User instead of going in at once.
+    await proposeRewrite(launch, mindId, [
+      { paragraph: "¶2", text: "Ships may berth on the northern side from seven each morning." },
+      { paragraph: "¶3", text: "Southern moorings stay shut until the harbour master arrives." },
+      { paragraph: "¶4", text: "Eastern steps are for passengers and never take freight." },
+    ]);
     await expect(editor.locator("ins.proposal-insert")).toHaveCount(3);
     await slideSelect(window, paragraphs.first(), "twice");
     await window.getByTestId("note-ask-input").fill("Make this louder");
