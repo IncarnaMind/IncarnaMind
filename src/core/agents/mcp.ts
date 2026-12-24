@@ -1055,7 +1055,7 @@ export function createAgentServer(
       title: "Run code over a file or the Library's lists",
       description: filesMode
         ? FILES_MODE_TOOL_TEXT.runAnalysis(Object.keys(DOCUMENT_KINDS).join("/"), filesDir)
-        : `Run Python for a figure no Passage states: totals/averages/counts over a sheet/CSV ({name, documentId} or {name, passageId}, row 1 headings) or Library ({name, library}: "documents" [name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path], "folders" [name, inside, path, documents], "notes" [name, folder, folder_path]). Code reads pandas DataFrame inputs["name"], outputs via result("name", value), and returns a run id for report_check.`,
+        : `Run Python for a figure no Passage states: totals/averages/counts over a sheet/CSV ({name, documentId} or {name, passageId}, row 1 headings) or Library ({name, library}: "documents" [name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path], "folders" [name, inside, path, documents], "notes" [name, folder, folder_path]). Code reads DataFrame inputs["name"], gives result("name", value, of=[input names]); returns a run id for report_check.`,
       inputSchema: z.object({
         title: z.string().optional(),
         inputs: z

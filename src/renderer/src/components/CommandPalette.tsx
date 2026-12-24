@@ -25,7 +25,6 @@ import {
   actionGroup,
   activeOf,
   annotationTextGroup,
-  conversationTextGroup,
   documentTextGroup,
   findings,
   meetingTextGroup,
@@ -42,6 +41,7 @@ import {
   usePalette,
 } from "../palette";
 import { closestGroup, nothingHolds } from "../paletteClosest";
+import { conversationTextGroup, searchSaid } from "../paletteConversations";
 import { isFull, MOST_FOUND, opensInPreview, shortened } from "../paletteShortened";
 import { useAppStore } from "../store";
 import { SearchLineIcon } from "./icons";
@@ -134,7 +134,7 @@ function Palette() {
   const annotations = useFound(searching, text, (words) =>
     core.searchAnnotations(words, { limit: MOST_FOUND }),
   );
-  const said = useFound(searching, text, core.searchConversations);
+  const said = useFound(searching, text, searchSaid);
 
   const matched: PaletteGroup[] = useMemo(() => {
     if (actionsOnly) return actionGroup(words, context, language, found.names, true);
@@ -154,7 +154,7 @@ function Palette() {
       ...(passages ? meetingTextGroup(meetingTextItems(passages.items, documents, minds, t)) : []),
       ...(passages ? documentTextGroup(passages.items, documents, t, alike) : []),
       ...(annotations ? annotationTextGroup(annotations.items, documents, t, alike) : []),
-      ...(said ? conversationTextGroup(said.items) : []),
+      ...(said ? conversationTextGroup(said.items, minds, t) : []),
     ];
   }, [
     actionsOnly,

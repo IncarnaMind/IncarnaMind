@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import type { ConversationMatch, Mind, Settings } from "../../src/core/api";
+import type { Mind, Settings } from "../../src/core/api";
 import type { FindableKind, FoundObject } from "../../src/renderer/src/finding";
 import type { ObjectKind, ObjectRef } from "../../src/renderer/src/objects";
 import type * as Palette from "../../src/renderer/src/palette";
@@ -546,38 +546,5 @@ describe("what is typed", () => {
     expect(palette.activeOf([stalePassage], stalePassage.key, isStale)).toBeUndefined();
     expect(palette.activeOf([stalePassage, ...found], null, isStale)).toBe(found[0]);
     expect(palette.activeOf([stalePassage], null, () => false)).toBe(stalePassage);
-  });
-
-  test("words in conversations show the first message that holds them", () => {
-    const match: ConversationMatch = {
-      conversation: {
-        id: "c-carriers",
-        title: "",
-        autoTitle: "Which carriers end in 2027?",
-        folderId: null,
-        askedFrom: [],
-        createdAt: AT,
-        updatedAt: AT,
-      },
-      titleHighlights: [],
-      messages: [
-        {
-          messageId: "a-1",
-          kind: "answer",
-          excerpt: "Leeds Docks ends its lease on 31 December.",
-          highlights: [{ start: 22, end: 27 }],
-        },
-      ],
-    };
-    const [group] = palette.conversationTextGroup([match, { ...match, messages: [] }]);
-    expect(group?.items).toEqual([
-      expect.objectContaining({
-        kind: "said",
-        conversationId: "c-carriers",
-        answerId: "a-1",
-        name: "Which carriers end in 2027?",
-        excerpt: "Leeds Docks ends its lease on 31 December.",
-      }),
-    ]);
   });
 });

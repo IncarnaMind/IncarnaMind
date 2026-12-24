@@ -9,6 +9,7 @@ import { parseSentenceHandle } from "./inlineCitations";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
 import { reasonWithoutHandles } from "./reasonHandles";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
+import { isRunId, parseRunFigures } from "./runSource";
 
 export type ReportCiteInput = string | { readonly file: string; readonly quote: string };
 
@@ -61,8 +62,8 @@ const buildReportCheckInputSchema = (
     ? "run_analysis id (sheets/CSV/Library only)."
     : "run_analysis id.";
   const workingDesc = withFileQuotes
-    ? "Worked calculation from at most 12 cited numbers (larger aggregates: verify and put deciding quotes in cites)."
-    : "Worked calculation from cited numbers.";
+    ? "Calculation from at most 12 cited numbers (larger aggregates: verify and put deciding quotes in cites)."
+    : "Calculation from cited numbers.";
   return z.object({
     mindId: z.string(),
     task: z.string().describe("Task id."),
@@ -81,6 +82,7 @@ const buildReportCheckInputSchema = (
           .optional()
           .describe("Fix for overstated/partly supported/contradicted if quotes state it."),
         run: z.string().optional().describe(runDesc),
+        figure: z.preprocess(parseRunFigures, z.string().optional()),
         working: z
           .object({
             inputs: z
@@ -88,11 +90,11 @@ const buildReportCheckInputSchema = (
                 z.object({
                   name: z.string(),
                   value: z.number(),
-                  cite: citeEntry.describe("This number's source."),
+                  cite: citeEntry.describe("Source or run id."),
                 }),
               )
               .min(1),
-            expression: z.string().describe("Formula over input names."),
+            expression: z.string().describe("Over input names."),
             figure: z.string().describe("Result with unit."),
           })
           .optional()
@@ -194,7 +196,7 @@ export function resolveReportResultCites(
       ? ((working as Record<string, unknown>).inputs as unknown[]).flatMap((entry) => {
           if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
           const cite = asReportCite((entry as Record<string, unknown>).cite);
-          if (cite === null) return [];
+          if (cite === null || isRunId(cite)) return [];
           return [
             {
               outcome: resolveCite(cite),
@@ -218,15 +220,17 @@ export function resolveReportResultCites(
 export function citesOfReport(
   results: readonly unknown[],
   resolveCite: (given: ReportCiteInput) => ReportCiteOutcome,
-): Map<unknown, ResolvedReportCites & { alongside: Citation[] }> {
+): Map<unknown, ResolvedReportCites & { alongside: Citation[]; onRun: number; figure: unknown }> {
   const onRun = new Map<unknown, Citation[]>();
+  const numbered = results.filter(isNumbered);
   return new Map(
-    results.filter(isNumbered).map((each) => {
+    numbered.map((each) => {
       const cites = resolveReportResultCites(each, resolveCite);
       const alongside = onRun.get(each.run) ?? [];
       if (typeof each.run === "string") onRun.set(each.run, alongside);
       alongside.push(...cites.cited);
-      return [each, { ...cites, alongside }];
+      const sharing = numbered.filter(({ run }) => run === each.run).length;
+      return [each, { ...cites, alongside, onRun: sharing, figure: each.figure }];
     }),
   );
 }

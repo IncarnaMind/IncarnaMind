@@ -22,6 +22,7 @@ export function apiConversations(
   | "listConversations"
   | "getConversation"
   | "searchConversations"
+  | "searchNoteConversations"
   | "searchMinds"
   | "listMindSnippets"
   | "readMindContents"
@@ -59,6 +60,7 @@ export function apiConversations(
     minds,
     noModelForChecks,
     noteAdding,
+    noteConversationSearch,
     noteConversations,
     reframed,
     removeConversation,
@@ -79,6 +81,7 @@ export function apiConversations(
     listConversations: async (options) => conversations.list(options),
     getConversation: async (conversationId) => conversations.content(conversationId),
     searchConversations: async (query) => conversations.search(query),
+    searchNoteConversations: async (query) => noteConversationSearch.search(query),
     searchMinds: async (query) => {
       const unlisted = new Set(
         listedMinds()
