@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import type { OwnAiRunner } from "../core/adapters";
+import type { Logger, OwnAiRunner } from "../core/adapters";
 import type { OwnAiPlaces } from "./conversationsFolder";
 import { createOwnAiWhenPlaced } from "./ownAi";
 
@@ -58,6 +58,7 @@ export function createTestOwnAiRunner(
   installedMs: number,
   stallMs: number,
   runMs: number,
+  log: Logger,
 ): OwnAiRunner | undefined {
   if (!hasTestOwnAiCommand(commands) && installedMs <= 0) return undefined;
   const offlineFile = process.env.INCARNAMIND_TEST_OFFLINE_FILE;
@@ -71,6 +72,7 @@ export function createTestOwnAiRunner(
     geminiCommand: commands.geminiCommand ?? null,
     gooseCommand: commands.gooseCommand ?? null,
     extraSearchFolders: cliFolders,
+    log,
     ...(stallMs > 0 && { stallMs, codexStallMs: stallMs }),
     ...(runMs > 0 && { runMs }),
   });

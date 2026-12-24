@@ -115,6 +115,11 @@ export interface FilesBridge {
   /** Shows the data folder's `logs/` in the system's file manager, e.g. to attach the log to a bug report. */
   openLogsFolder(): Promise<void>;
   /**
+   * Save a problem report…: the system's save dialog, then one text file of the app's versions,
+   * steps and errors, shown in the file manager. False when they chose nowhere.
+   */
+  saveProblemReport(): Promise<boolean>;
+  /**
    * Shows the system's open dialog for a Skill to import: a folder, or a zip
    * file. Resolves with its absolute path, or null if the User cancelled.
    */
@@ -323,6 +328,7 @@ export const FILES_CHANNELS = {
   saveMeetingRecording: "files:saveMeetingRecording",
   openDataFolder: "files:openDataFolder",
   openLogsFolder: "files:openLogsFolder",
+  saveProblemReport: "files:saveProblemReport",
   pickSkill: "files:pickSkill",
   openDocumentExternally: "files:openDocumentExternally",
   showDocumentInFolder: "files:showDocumentInFolder",

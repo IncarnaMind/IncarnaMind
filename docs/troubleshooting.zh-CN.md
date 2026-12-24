@@ -49,4 +49,4 @@
 
 - [快速上手](quick-start.zh-CN.md)
 - [连接你的 AI](connect-your-ai.zh-CN.md)
-- [在 Linux 上重新开启沙盒](linux-sandbox.md)
+- [出现问题时](when-something-goes-wrong.zh-CN.md)
