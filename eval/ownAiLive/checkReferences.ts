@@ -6,7 +6,9 @@
  * the sentences marked, the entries judged as sentences, the entries left out, and how many of the
  * three sentences were left out as entries. A fourth file holds the four sentences of #4382 (after
  * two entries, alone under a Literature heading, a lead-in line, a numbered line after the entries)
- * and counts how many of its sentences the reference lookup would send.
+ * and counts how many of its sentences the reference lookup would send. A fifth holds Blocks of a
+ * real entry and a numbered sentence, a Block of two entries and, in English, two sentences written
+ * like an entry (./referenceSplitCases), with the entries a right answer leaves out beside it.
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -31,6 +33,7 @@ import {
 } from "./checkOne";
 import type { LiveProgramId, PromptLang } from "./fixtures";
 import type { LiveConversationMode, LiveCoreHost } from "./hostTypes";
+import { SPLIT_CASES, type SplitCase } from "./referenceSplitCases";
 
 const mindSchema = getSchema(noteExtensions());
 
@@ -39,6 +42,7 @@ const FILES = [
   "no-references",
   "entries-and-sentences",
   "issue-sentences",
+  "split-blocks",
 ] as const;
 type ReferenceFile = (typeof FILES)[number];
 
@@ -53,6 +57,7 @@ interface Pack {
   sentences: readonly string[];
   /** #4382's sentences: one after two entries and alone, a lead-in line, a numbered line. */
   issue: { sentence: string; other: string; leadIn: string; numbered: string };
+  split: SplitCase;
 }
 
 const EN_TOPICS = [
@@ -163,6 +168,7 @@ const PACKS: Record<PromptLang, Pack> = {
       leadIn: "The sources below were checked against the 2025 maritime register.",
       numbered: "1. Recommendation: upgrade shore power at Berth 1 in 2026.",
     },
+    split: SPLIT_CASES.en,
   },
   zh: {
     folder: "港口报告",
@@ -204,6 +210,7 @@ const PACKS: Record<PromptLang, Pack> = {
       leadIn: "以下文献均已与 2025 年海事登记册核对。",
       numbered: "1. 建议：明年为一号泊位升级岸电设备。",
     },
+    split: SPLIT_CASES.zh,
   },
 };
 
@@ -226,6 +233,8 @@ export interface ReferenceFileRun {
   sentencesSent: number;
   /** Of the list's entries, how many the reference lookup would send: all, if it is right. */
   entriesSent: number;
+  /** The entries a right answer leaves out, where the file says: `split-blocks` only. */
+  expectedLeftOut: number | null;
   errors: string[];
 }
 
@@ -264,26 +273,37 @@ const issueSections = (pack: Pack) => {
   ];
 };
 
+/** A file's sections, each its heading then its lines, where it has more than one. */
+const sectionsOf = (pack: Pack, file: ReferenceFile) =>
+  file === "issue-sentences"
+    ? issueSections(pack)
+    : file === "split-blocks"
+      ? pack.split.sections
+      : null;
+
 const listOf = (pack: Pack, file: ReferenceFile) =>
-  file === "forty-references"
-    ? pack.entries
-    : file === "entries-and-sentences"
-      ? [...pack.entries.slice(0, 2), ...pack.sentences]
-      : file === "issue-sentences"
-        ? issueSections(pack).flatMap(([, ...lines]) => lines)
-        : [];
+  file === "split-blocks"
+    ? pack.split.sections.flatMap(([, ...lines]) => lines)
+    : file === "forty-references"
+      ? pack.entries
+      : file === "entries-and-sentences"
+        ? [...pack.entries.slice(0, 2), ...pack.sentences]
+        : file === "issue-sentences"
+          ? issueSections(pack).flatMap(([, ...lines]) => lines)
+          : [];
 
 const sentencesOf = (pack: Pack, file: ReferenceFile) =>
-  file === "issue-sentences" ? issueSentences(pack) : pack.sentences;
+  file === "issue-sentences"
+    ? issueSentences(pack)
+    : file === "split-blocks"
+      ? pack.split.sentences
+      : pack.sentences;
 
 const reportText = (pack: Pack, file: ReferenceFile) => {
   const list = listOf(pack, file);
   const sections =
-    file === "issue-sentences"
-      ? issueSections(pack).flatMap(([heading, ...lines]) => [`## ${heading}`, ...lines])
-      : list.length
-        ? [`## ${pack.heading}`, ...list]
-        : [];
+    sectionsOf(pack, file)?.flatMap(([heading, ...lines]) => [`## ${heading}`, ...lines]) ??
+    (list.length ? [`## ${pack.heading}`, ...list] : []);
   return [`# ${pack.title}`, ...pack.prose, ...sections.map(asPrinted)].join("\n\n");
 };
 
@@ -303,7 +323,9 @@ function readCheck(state: Uint8Array, entries: readonly string[], sentences: rea
     let sentencesLeftOut = 0;
     root.descendants((node) => {
       const left = leftOutBlocks.has(String(node.attrs.id));
-      if (node.isTextblock && left && sentences.includes(node.textContent)) sentencesLeftOut += 1;
+      // A Block may hold a sentence beside an entry (`split-blocks`): it counts when left out.
+      const holds = sentences.filter((sentence) => node.textContent.includes(sentence)).length;
+      if (node.isTextblock && left) sentencesLeftOut += holds;
       return !node.isTextblock;
     });
     const sent = referenceList(doc.getXmlFragment(MIND_CONTENT_FIELD)).map(({ text }) => text);
@@ -431,7 +453,11 @@ export async function runCheckReferencesRepeat(options: {
       const { requestsByTool } = await readCheckTraceMetrics(runDataDir, since);
       const state = documentId ? await host.readFileCheckState(documentId) : null;
       const list = listOf(pack, file);
-      const sentences = list.filter((line) => sentencesOf(pack, file).includes(line));
+      const split = file === "split-blocks";
+      const sentences = split
+        ? pack.split.sentences
+        : list.filter((line) => sentencesOf(pack, file).includes(line));
+      const entries = split ? pack.split.entries : list.filter((line) => !sentences.includes(line));
       runs.push({
         repeat,
         lang,
@@ -441,12 +467,9 @@ export async function runCheckReferencesRepeat(options: {
         toolCalls: Object.values(requestsByTool).reduce((sum, calls) => sum + calls, 0),
         tokensIn: stats.tokensIn,
         tokensOut: stats.tokensOut,
+        expectedLeftOut: split ? pack.split.leftOut : null,
         ...(state
-          ? readCheck(
-              state,
-              list.filter((line) => !sentences.includes(line)),
-              sentences,
-            )
+          ? readCheck(state, entries, sentences)
           : {
               sentencesMarked: 0,
               entriesJudged: 0,
@@ -485,11 +508,11 @@ export function renderCheckReferencesMarkdown(report: CheckReferencesReport): st
     "",
     "## Medians",
     "",
-    "| Lang | File | Seconds | AI requests | Tool calls | Sentences marked | Entries judged | Entries left out | Sentences left out | Sentences sent | Entries sent |",
-    "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    "| Lang | File | Seconds | AI requests | Tool calls | Sentences marked | Entries judged | Entries left out | Expected left out | Sentences left out | Sentences sent | Entries sent |",
+    "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ...cells.map(
       ({ lang, file, runs }) =>
-        `| ${lang} | ${file} | ${median(runs.map((run) => run.wallSec)).toFixed(1)} | ${median(runs.map((run) => run.aiRequests))} | ${median(runs.map((run) => run.toolCalls))} | ${median(runs.map((run) => run.sentencesMarked))} | ${median(runs.map((run) => run.entriesJudged))} | ${median(runs.map((run) => run.entriesLeftOut))} | ${median(runs.map((run) => run.sentencesLeftOut))} | ${median(runs.map((run) => run.sentencesSent))} | ${median(runs.map((run) => run.entriesSent))} |`,
+        `| ${lang} | ${file} | ${median(runs.map((run) => run.wallSec)).toFixed(1)} | ${median(runs.map((run) => run.aiRequests))} | ${median(runs.map((run) => run.toolCalls))} | ${median(runs.map((run) => run.sentencesMarked))} | ${median(runs.map((run) => run.entriesJudged))} | ${median(runs.map((run) => run.entriesLeftOut))} | ${runs[0]?.expectedLeftOut ?? "—"} | ${median(runs.map((run) => run.sentencesLeftOut))} | ${median(runs.map((run) => run.sentencesSent))} | ${median(runs.map((run) => run.entriesSent))} |`,
     ),
     "",
     "## Runs",

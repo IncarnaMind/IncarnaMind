@@ -1,7 +1,8 @@
 /**
  * A file's reference list kept out of its sentence check (#4244). Code proposes the Blocks it reads
  * as entries and what goes on between them (../../../shared/referenceEntries), a page that goes to
- * the model asks about each Block of as many entries as fit beside its sentences, the model says
+ * the model asks about each Block of as many entries as fit beside its sentences, a Block that holds
+ * several entries by each of them, the model says
  * which are entries or parts of one in the report it makes anyway, and a Block is left out only when
  * it is named. Everything else is checked.
  */
@@ -26,12 +27,17 @@ export interface OfferedBlock {
   text: string;
   /** All its words when it was asked about, for its answer to stand only while it says them. */
   full: string;
+  /** The entries it holds, when they are several: each asked about by its own words. */
+  pieces?: readonly string[] | undefined;
   /** The lines the page holds for it, by their ids then: none for one a Check never leaves out. */
   lines: readonly string[];
 }
 
 /** A Block a page asks about. */
-export interface ReferenceAsk extends ReferenceAsked, OfferedBlock {}
+export interface ReferenceAsk extends ReferenceAsked, OfferedBlock {
+  /** Which of its Block's `pieces` it asks about. */
+  piece?: number;
+}
 
 /** An entry a draw offers its page: its Blocks still to ask about, in order. */
 export type OfferedEntry = readonly OfferedBlock[];
@@ -46,7 +52,14 @@ const shown = (text: string): string => {
 
 /** The Blocks of `entries` as a page asks about them, numbered from 1. */
 export const numberedAsks = (entries: readonly OfferedEntry[]): ReferenceAsk[] =>
-  entries.flat().map((block, at) => ({ ...block, b: at + 1 }));
+  entries
+    .flat()
+    .flatMap((block) =>
+      block.pieces
+        ? block.pieces.map((text, piece) => ({ ...block, text: shown(text), piece }))
+        : [block],
+    )
+    .map((ask, at) => ({ ...ask, b: at + 1 }));
 
 /**
  * Whether a page's answer about `asked` is one: a list, an empty one too, of numbers it asked by.
@@ -55,10 +68,16 @@ export const numberedAsks = (entries: readonly OfferedEntry[]): ReferenceAsk[] =
 export const answered = (asked: readonly ReferenceAsked[], answer: unknown): answer is number[] =>
   Array.isArray(answer) && answer.every((b) => asked.some((each) => each.b === b));
 
-/** The Blocks of `asked` the model named as entries: none when its answer isn't one. */
+/**
+ * The Blocks of `asked` the model named as entries, one it was asked about by several only when it
+ * named each: none when its answer isn't one.
+ */
 export function namedOf(asked: readonly ReferenceAsk[], answer: unknown): Set<string> {
   if (!answered(asked, answer)) return new Set();
-  return new Set(asked.filter(({ b }) => answer.includes(b)).map(({ blockId }) => blockId));
+  const missed = new Set(
+    asked.filter(({ b }) => !answer.includes(b)).map(({ blockId }) => blockId),
+  );
+  return new Set(asked.map(({ blockId }) => blockId).filter((blockId) => !missed.has(blockId)));
 }
 
 /** The proposed Blocks a shared check's pages asked about, and what each task's page asked. */
@@ -107,7 +126,8 @@ export function referenceOfferIn<L extends { blockId: string }>(
     const blocks = blockIds.filter(toAsk).map((blockId): OfferedBlock => {
       offered.add(blockId);
       const full = proposal.texts.get(blockId) ?? "";
-      return { blockId, text: shown(full), full, lines: (byBlock.get(blockId) ?? []).map(idOf) };
+      const lines = (byBlock.get(blockId) ?? []).map(idOf);
+      return { blockId, text: shown(full), full, pieces: proposal.pieces.get(blockId), lines };
     });
     return blocks.length > 0 ? [blocks] : [];
   });

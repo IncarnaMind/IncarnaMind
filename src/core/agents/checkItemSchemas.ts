@@ -60,7 +60,7 @@ export const referenceBlocks = z
   .array(z.object({ b: z.number(), text: z.string() }))
   .optional()
   .describe(
-    "Paragraphs of the file's reference list to say which are entries of, in report_check.",
+    "Paragraphs of the file's reference list, one that holds several entries one entry at a time, to say which are entries of, in report_check.",
   );
 
 export const citedNumbers = z

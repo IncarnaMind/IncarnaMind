@@ -1618,7 +1618,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const opening =
           frames.some((each) => each.opening !== undefined) ||
           (readFrames && open.some((sentence) => contextOf(sentence).frame?.opening));
-        const holds = besideHolds((draw ? open : sentences).map((each) => contextOf(each)));
+        const holds = besideHolds(draw ? open : sentences, contextOf);
         return {
           ok: true,
           value: {

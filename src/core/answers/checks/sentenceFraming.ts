@@ -8,6 +8,7 @@ import {
   type TableLayout,
 } from "./figureOccurrences";
 import type { LineContext } from "./lineContext";
+import { joinsQuotation, namesPaper } from "./saidOfSources";
 
 /** Two-part framing digests of one sentence (`frame` + optional `opening`, plus legacy `framing`, #4873). */
 export interface SentenceFramingParts {
@@ -122,20 +123,33 @@ export interface BesideHolds {
   clauses?: boolean;
   /** A line cites an entry of its own text's reference list by its number (#5143). */
   numbers?: boolean;
+  /** A line says which paper reported something, by author and year or by number (#5143). */
+  papers?: boolean;
+  /** A line quotes words with some left out between them (#5143). */
+  joined?: boolean;
   /** A line is of a table whose first row may be its headings (#3318). */
   firstRow?: boolean;
   /** A line is a cell chosen from a list (#5137). */
   lists?: boolean;
 }
 
-/** What any of these lines are given beside their words, which a check's rules then speak of. */
-export const besideHolds = (lines: readonly LineContext[]): BesideHolds => ({
-  ...(lines.some(({ sums }) => sums?.gaps) && { sums: true }),
-  ...(lines.some(({ clauses }) => clauses) && { clauses: true }),
-  ...(lines.some(({ numbers }) => numbers) && { numbers: true }),
-  ...(lines.some(({ frame }) => frame?.firstRow) && { firstRow: true }),
-  ...(lines.some(({ takesOnly }) => takesOnly) && { lists: true }),
-});
+/** What any of these lines say or are given beside their words, which a check's rules then speak of. */
+export const besideHolds = <L extends { text: string }>(
+  lines: readonly L[],
+  contextOf: (line: L) => LineContext,
+): BesideHolds => {
+  const given = lines.map(contextOf);
+  const numbers = given.some((each) => each.numbers);
+  return {
+    ...(given.some(({ sums }) => sums?.gaps) && { sums: true }),
+    ...(given.some(({ clauses }) => clauses) && { clauses: true }),
+    ...(numbers && { numbers: true }),
+    ...((numbers || lines.some(({ text }) => namesPaper(text))) && { papers: true }),
+    ...(lines.some(({ text }) => joinsQuotation(text)) && { joined: true }),
+    ...(given.some(({ frame }) => frame?.firstRow) && { firstRow: true }),
+    ...(given.some(({ takesOnly }) => takesOnly) && { lists: true }),
+  };
+};
 
 export const contextKeyOf = (ctx: LineContext): string => {
   const structural = ctx.frame
