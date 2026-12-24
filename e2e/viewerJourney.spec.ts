@@ -172,12 +172,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(viewer.getByTestId("pdf-find-bar")).toHaveCount(0);
 
       // Beside a Note, narrow: the zoom is in ⋯, and does the same there.
-      await (await coreOf(window)).evaluate(async (core) => {
-        const [mind] = await core.listMinds();
-        if (!mind) throw new Error("No Note.");
-        const item = { kind: "mind", mindId: mind.id } as const;
-        await core.changeLayout("main", { type: "open", item, where: { in: "beside" } });
-      });
+      await pointAndClick(window, window.getByRole("tab", { name: "Tides" }));
+      await openDocumentBeside(window, "Harbour guide");
       await expect(window.getByTestId("tab-group")).toHaveCount(2);
       await motionSettled(window);
       await window.evaluate(async () => {
@@ -228,6 +224,22 @@ for (const language of ["en", "zh-CN"] as const) {
         ["Harbour costs.md", "Update.pptx", "Revenue.xlsx"].map((name) => join(sources, name)),
       );
       const viewer = window.getByTestId("viewer").last();
+
+      const address = `http://127.0.0.1:${port}/tea`;
+      await window.getByTestId("plus-menu").click();
+      await window.getByTestId("plus-more").click();
+      await window.getByTestId("plus-add-web-page").click();
+      const dialog = window.getByTestId("add-web-page-dialog");
+      await dialog.getByTestId("add-web-page-addresses").fill(address);
+      await dialog.getByTestId("add-web-page-confirm").click();
+      await expect(dialog).toBeHidden();
+      await expect
+        .poll(async () =>
+          (await coreOf(window)).evaluate(async (core) =>
+            (await core.listDocuments()).some((each) => each.web && each.status === "ready"),
+          ),
+        )
+        .toBe(true);
 
       // A comment on words: Cancel keeps none of it, Save keeps it, a click on it opens it again.
       await openDocumentFromAll(window, "Harbour costs");
@@ -300,21 +312,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await capture(window, `deck-outline-${language}`);
       await hideOutline(viewer);
 
-      const address = `http://127.0.0.1:${port}/tea`;
-      await window.getByTestId("plus-menu").click();
-      await window.getByTestId("plus-more").click();
-      await window.getByTestId("plus-add-web-page").click();
-      const dialog = window.getByTestId("add-web-page-dialog");
-      await dialog.getByTestId("add-web-page-addresses").fill(address);
-      await dialog.getByTestId("add-web-page-confirm").click();
-      await expect(dialog).toBeHidden();
-      await expect
-        .poll(async () =>
-          (await coreOf(window)).evaluate(async (core) =>
-            (await core.listDocuments()).some((each) => each.web && each.status === "ready"),
-          ),
-        )
-        .toBe(true);
       await openDocumentBeside(window, "Tea");
       await expect(viewer.getByTestId("viewer-web-title")).toBeVisible();
       await goByOutline(

@@ -5861,7 +5861,7 @@
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
   }
-  .meeting-sheet-lines .meeting-line {
+  .meeting-sheet-lines :is(.meeting-line, .meeting-screen-line) {
     padding: 0;
   }
   .meeting-screen-text {
