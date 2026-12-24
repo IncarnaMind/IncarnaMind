@@ -156,12 +156,16 @@ for (const language of ["en", "zh-CN"] as const) {
   const { profile, question, note } = OLD_WORK[language];
   test(`the old assistant's work is still there, ${language}`, async () => {
     test.setTimeout(10 * 60_000);
-    await restore(join(SNAPSHOTS, profile), join(WORK, profile));
-    const dirs = profileDirs(WORK, profile);
     const before = JSON.parse(await readFile(manifestPath(profile), "utf8")) as {
       cells: string[];
       conversations: { id: string; title: string; messages: number }[];
     };
+    test.skip(
+      before.conversations.length === 0,
+      "The earlier release has no assistant; the pass from v0.1.0-alpha.9 covers its work.",
+    );
+    await restore(join(SNAPSHOTS, profile), join(WORK, profile));
+    const dirs = profileDirs(WORK, profile);
     for (const start of ["first", "second"]) {
       const { app, window } = await launchApp(dirs.data, { home: dirs.home });
       try {
