@@ -212,7 +212,7 @@ for (const [language, width] of [
           // The other year is one press away: four slices in place of three, and back.
           await expect(series.nth(1)).toHaveAttribute("aria-checked", "true");
           await pointAndClick(window, series.nth(0));
-          await expect(window.getByTestId("chart-kind-menu")).toHaveCount(0);
+          await expect(window.getByTestId("chart-kind-menu")).toBeHidden();
           await expect(chart.getByTestId("chart-point")).toHaveCount(4);
           await expect(chart.getByTestId("chart-source")).not.toContainText(words.pieValues);
           await pointAndClick(window, chart.getByTestId("chart-kind"));
