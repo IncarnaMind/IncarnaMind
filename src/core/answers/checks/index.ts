@@ -1583,7 +1583,7 @@ export function createChecks(given: ChecksOptions) {
     documentVersions: options.watch.documentVersions,
     scopeOf: (mindId, allDocuments) => scopeOf(mindId, allDocuments),
   });
-  const askedAgain = createAskedAgain(documentsSince);
+  const askedAgain = createAskedAgain(documentsSince.now);
 
   const verify = createVerify({
     ...options,
@@ -1701,7 +1701,7 @@ export function createChecks(given: ChecksOptions) {
     content: judgedContent,
     titleOf,
     scopeOf: (targetId, allDocuments) => scopeOf(targetId, allDocuments),
-    documentsSince,
+    documentsSince: documentsSince.now,
     searched,
   });
 

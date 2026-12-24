@@ -79,7 +79,7 @@ import {
 import type { CheckedCitation } from "./claimCheck";
 import type { DecisionReader } from "./decisionFirst";
 import { sortedByDecision } from "./decisionSort";
-import type { SinceCheck } from "./documentsSince";
+import type { DocumentsSince } from "./documentsSince";
 import { cellHeadings, inValueCell, type TableLayout } from "./figureOccurrences";
 import { type ClaimsFound, claimsAmong } from "./findClaims";
 import type { Searched } from "./judgedOutside";
@@ -186,7 +186,7 @@ export interface MindCheckOptions extends RunChecksOptions {
   libraryLists?(mindId: string | null): LibraryLists;
   searched: Searched;
   /** The checks Documents added or changed since could change. */
-  documentsSince(mindId: string): ReadonlyMap<string, SinceCheck>;
+  documentsSince: DocumentsSince;
   settleStopped(mindId: string, request: string): void;
   track(
     requestId: string,
@@ -522,7 +522,7 @@ export function createMindCheck(options: MindCheckOptions) {
     const folderId = options.mindFolder(mindId);
     const scope = content.readSettings(mindId, mindScopeIn);
     const title = options.mindTitle?.(mindId) ?? "";
-    const added = mode === "added" ? options.documentsSince(mindId) : null;
+    const added = mode === "added" ? options.documentsSince.now(mindId) : null;
     return content.read(mindId, (blocks) => {
       const theUsers = readingOf(blocks, {
         versions: userVersions,
@@ -1129,14 +1129,16 @@ export function createMindCheck(options: MindCheckOptions) {
     },
 
     /** See `CoreApi.documentsAddedSinceChecks`. */
-    documentsAddedSinceChecks(mindId: unknown): DocumentsAddedSince[] {
+    async documentsAddedSinceChecks(mindId: unknown): Promise<DocumentsAddedSince[]> {
       const id = parseMindId(mindId);
       options.requireMind(id);
-      return [...options.documentsSince(id)].map(([checkId, { added, changed }]) => ({
-        checkId,
-        documentIds: added,
-        ...(changed.length > 0 && { changed }),
-      }));
+      return [...(await options.documentsSince.inSlices(id))].map(
+        ([checkId, { added, changed }]) => ({
+          checkId,
+          documentIds: added,
+          ...(changed.length > 0 && { changed }),
+        }),
+      );
     },
 
     /** See `CoreApi.holdMindCheck`. */

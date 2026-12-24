@@ -220,11 +220,11 @@ export function build50PageDocx(): Buffer {
   ]);
 }
 
-/** Generates a 30-slide PowerPoint deck with a unique needle on slide 27. */
-export function build30SlidePptx(): Buffer {
+/** Generates a 30-slide PowerPoint deck, or one of `count` slides, with a unique needle on slide 27. */
+export function build30SlidePptx(count = 30): Buffer {
   const ROOT_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>`;
   return pptxOf({
-    slides: Array.from({ length: 30 }, (_, index) => {
+    slides: Array.from({ length: count }, (_, index) => {
       const n = index + 1;
       const detail =
         n === 27
@@ -294,6 +294,23 @@ export function build1200RowXlsx(): Buffer {
         ["Currency", "GBP", "All figures in thousands"],
         ["Discount rate", 0.085, "Approved by committee"],
         ["Inflation", 0.025, "Baseline"],
+      ],
+    },
+  ]);
+}
+
+/** Generates a workbook wider than any screen: 400 rows of 150 columns, a day of readings in each. */
+export function buildWideXlsx(): Buffer {
+  const rng = makeRng(505);
+  return xlsxOf([
+    {
+      name: "Readings",
+      rows: [
+        ["Station", ...Array.from({ length: 149 }, (_, day) => `Day ${day + 1}`)],
+        ...Array.from({ length: 400 }, (_, row) => [
+          `Station ${row + 1}`,
+          ...Array.from({ length: 149 }, () => Math.round(rng.next() * 10_000) / 10),
+        ]),
       ],
     },
   ]);
