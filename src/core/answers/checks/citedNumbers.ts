@@ -1,0 +1,112 @@
+/**
+ * What the numbers a sentence cites its sources by stand for (#5143): the entries of the reference
+ * list of the text being checked. "[14]" alone says nothing of whose finding the sentence gives.
+ */
+import * as Y from "yjs";
+import { type NumberedEntry, numberedEntries, numbersCited } from "../../../shared/citedNumbers";
+import { withoutInertBrackets } from "../../../shared/inertBrackets";
+import { perNote } from "../../../shared/memo";
+import { askedWords } from "../../../shared/raisedWords";
+import { parsedReferences } from "../../../shared/referenceList";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  type ClaimCheckAttributes,
+  type JudgedWith,
+  NOTE_TAB_NODE,
+} from "../../api";
+import { listBlocksOf } from "../../referenceChecks/list";
+import { checkedWords, leftOutIds } from "./checkedWords";
+import { drawnNumbers } from "./namedClauses";
+import { wordsOf } from "./sentences";
+import { fingerprintOf } from "./standingDigest";
+
+export interface CitedNumber {
+  number: number;
+  entry: string;
+}
+
+const NONE: ReadonlyMap<number, NumberedEntry> = new Map();
+
+/** None for a workbook, nor for a Note of several tabs, each a text of its own. */
+const entriesIn = perNote((blocks: Y.XmlFragment): ReadonlyMap<number, NumberedEntry> => {
+  const isTab = (block: unknown) =>
+    block instanceof Y.XmlElement && block.nodeName === NOTE_TAB_NODE;
+  if (!checkedWords(blocks) || blocks.toArray().filter(isTab).length > 1) return NONE;
+  const leftOut = leftOutIds(blocks);
+  const entries = parsedReferences(listBlocksOf(blocks)).entries.filter(
+    ({ blockIds }) => !blockIds.some((id) => leftOut.has(id)),
+  );
+  if (entries.length === 0) return NONE;
+  const drawn = new Map(
+    blocks
+      .toArray()
+      .flatMap((each) => (each instanceof Y.XmlElement ? drawnNumbers(each) : []))
+      .map(([block, marker]) => [block.getAttribute(BLOCK_ID_ATTRIBUTE), marker]),
+  );
+  return numberedEntries(entries, (id) => drawn.get(id));
+});
+
+/** Those `texts` cite, each once; a line of the list isn't one that cites its own entry. */
+export const citedNumbers = (blocks: Y.XmlFragment, texts: readonly string[]): CitedNumber[] =>
+  entriesCited(blocks, texts).map(({ number, entry }) => ({ number, entry }));
+
+function entriesCited(blocks: Y.XmlFragment, texts: readonly string[]): NumberedEntry[] {
+  const cited = texts.map((text) => ({ text, numbers: numbersCited(text) }));
+  const entries = cited.some(({ numbers }) => numbers.length > 0) ? entriesIn(blocks) : NONE;
+  if (entries.size === 0) return [];
+  const found = new Map<number, NumberedEntry>();
+  for (const { text, numbers } of cited) {
+    const words = withoutInertBrackets(text).replace(/\s+/gu, " ").trim();
+    for (const each of numbers) {
+      const known = entries.get(each);
+      if (!known || `[${each}] ${known.text}`.includes(words)) continue;
+      found.set(each, known);
+    }
+  }
+  return [...found.values()].sort((a, b) => a.number - b.number);
+}
+
+/** Those a Block cites in any of its sentences, or in the row it stands for. */
+export function numbersOfBlock(
+  element: Y.XmlElement,
+  row: string | null = null,
+): { numbers?: string[] } {
+  let at: unknown = element.parent;
+  while (at instanceof Y.XmlElement) at = at.parent;
+  if (!(at instanceof Y.XmlFragment) || entriesIn(at).size === 0) return {};
+  const cited = entriesCited(at, [row ?? wordsOf(element)]);
+  return cited.length > 0 ? { numbers: cited.map(told) } : {};
+}
+
+const told = ({ number, text }: NumberedEntry) => `[${number}] ${text}`;
+
+const digest = (blocks: Y.XmlFragment, sentence: string): string | null => {
+  const cited = entriesCited(blocks, [sentence]);
+  return cited.length > 0
+    ? fingerprintOf({ claim: "numbers:v1", context: cited.map(told).join("\n").normalize("NFC") })
+    : null;
+};
+
+/** `check` with what the numbers `said`, what was judged, cites stood for: another entry there asks for a new check. */
+export function withNumbersRead(
+  check: ClaimCheckAttributes,
+  blocks: Y.XmlFragment,
+  said: string,
+): ClaimCheckAttributes {
+  const numbers = digest(blocks, said === check.text ? askedWords(check) : said);
+  return numbers === null ? check : { ...check, judgedWith: { ...check.judgedWith, numbers } };
+}
+
+/** `row`: the whole row, for a sentence that may have been judged as one. */
+export function numbersNow(
+  check: ClaimCheckAttributes,
+  blocks: Y.XmlFragment,
+  row: () => string | null,
+): JudgedWith {
+  const recorded = check.judgedWith?.numbers;
+  if (recorded === undefined) return {};
+  const own = digest(blocks, askedWords(check));
+  if (own === recorded) return { numbers: own };
+  const whole = row();
+  return { numbers: (whole === null ? own : digest(blocks, whole)) ?? "none" };
+}

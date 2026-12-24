@@ -2268,6 +2268,7 @@ export function createAgentAccess(
     omittedSheetLines,
     withSheetNotes,
     besideCheck,
+    citedNumbersIn,
     drawnTask,
     planOfDelivery,
     sentencesBesideSheets,
@@ -3173,6 +3174,7 @@ export function createAgentAccess(
           how: withSheetNotes(how, sheetsNext, sheetNotes),
           ...(listFrames.length > 0 && { frames: listFrames }),
           sentences: list.map(shown),
+          ...citedNumbersIn(mind.id, list),
           ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
           ...(sheetsNext !== undefined && { sheetsNext }),
           ...aside,
@@ -3228,13 +3230,18 @@ export function createAgentAccess(
               rulesGivenLine(true),
             ),
             sentences: [],
+            citedNumbers: undefined,
           });
           byCount.set(longCount, size);
         }
         return size;
       };
       for (const sentence of pendingSentences) {
-        const alone = [envelopeOf(sentence, tooLongCount() + 1), jsonSize(shown(sentence))];
+        const alone = [
+          envelopeOf(sentence, tooLongCount() + 1),
+          jsonSize(shown(sentence)),
+          jsonSize(citedNumbersIn(mind.id, [sentence])),
+        ];
         if (joinedFits(alone, bound)) eligible.push(sentence);
         else tooLongItems.push(sentence);
       }
@@ -7251,6 +7258,7 @@ export function createAgentAccess(
             ...(part.how !== undefined && { how: part.how }),
             ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
             sentences: part.sentences,
+            ...citedNumbersIn(mind.id, part.sentences),
             ...(part.references && { references: part.references }),
             ...(part.passages !== undefined && { passages: part.passages }),
             left: part.left,

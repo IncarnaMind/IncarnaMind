@@ -1,6 +1,7 @@
 import type * as Y from "yjs";
 import { takesOnlyAt } from "../../../shared/cellLists";
 import type { Verification } from "../../../shared/verification";
+import { numbersOfBlock } from "./citedNumbers";
 import {
   type SentenceContext,
   sectionsRead,
@@ -22,6 +23,8 @@ export interface LineContext extends SentenceContext {
   sums?: LineSums;
   /** What stands at the clauses its Block names, for a report on them to be told from an older one (#5090). */
   clauses?: string[];
+  /** What the numbers its Block cites stand for, for the same (#5143). */
+  numbers?: string[];
   /** The only values its cell can be given, where it has a list (#5137). */
   takesOnly?: readonly string[];
 }
@@ -60,6 +63,7 @@ export function contextReader(
       ...asked,
       ...(sums && { sums }),
       ...clausesOfBlock(element, row),
+      ...numbersOfBlock(element, row),
       ...takesOnlyAt(verification?.workbook?.lists, context.cell),
     };
   };
