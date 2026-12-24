@@ -244,6 +244,7 @@ export function NoteConversationBody({
       ?.map((turn) => !isHeld(turn) && turn.outcome !== "waiting" && turn.outcome !== "unsent")
       .lastIndexOf(true) ?? -1;
   const at = useNoteColumns((state) => state.at);
+  const openings = useNoteColumns((state) => state.openings);
   const body = useRef<HTMLDivElement>(null);
   // Once in the conversation, above the first step the AI took with a tool of its own, a line says
   // it does so (#3653), unless that step asked, whose card said it already; and once, at the first
@@ -313,7 +314,7 @@ export function NoteConversationBody({
     }
     lastScrollTop.current = element.scrollTop;
     markScrolled(element);
-  }, [conversationId, mindId, displayedTurns, trails, waiting, at, ask?.questions]);
+  }, [conversationId, mindId, displayedTurns, trails, waiting, at, openings, ask?.questions]);
 
   // With the newest in view, it stays in view in the same frame as anything above it grows or
   // shrinks (a turn above settling, say), not a moment later: a card's answers never move under a

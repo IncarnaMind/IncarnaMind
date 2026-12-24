@@ -98,8 +98,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await setWindowSize(app, window, 1200, 800);
       await dismissChatSetup(window);
       await setLanguage(window, language);
-      await window.keyboard.press("ControlOrMeta+k");
-      await window.getByTestId("palette-search").fill(said.words);
+      const search = async () => {
+        await window.keyboard.press("ControlOrMeta+k");
+        await window.getByTestId("palette-search").fill(said.words);
+      };
+      await search();
       const group = window.locator('[data-testid="palette-group"][data-group="conversationText"]');
       await expect(group).toContainText(translate(language, "palette.group.conversationText"));
       const row = group.getByTestId("palette-item");
@@ -110,6 +113,13 @@ for (const language of ["en", "zh-CN"] as const) {
       const turn = window.locator(`[data-turn-id="${holds}"]`).first();
       await expect(turn.getByText(said.request)).toBeInViewport({ ratio: 1 });
       await expect(turn.getByText("41,250")).toBeInViewport({ ratio: 1 });
+
+      const turns = window.getByTestId("note-conversation-body");
+      await turns.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+      await expect(turn).not.toBeInViewport();
+      await search();
+      await row.click();
+      await expect(turn.getByText(said.request)).toBeInViewport({ ratio: 1 });
     } finally {
       await app.close();
     }
