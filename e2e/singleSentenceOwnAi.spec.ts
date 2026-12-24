@@ -5,6 +5,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
 import { writeMindCheck } from "../src/shared/mindCheck";
 import { writeOpinionSentences } from "../src/shared/opinions";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -22,7 +23,9 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  urlsOpened,
 } from "./app";
+import { startInstallerStandIn } from "./claudeInstaller";
 import {
   assertNoBuiltInChatModel,
   connectOwnAiStandIn,
@@ -654,8 +657,10 @@ test("signed-out AI shows Sign in inside the card, and Search all Documents agai
   await writeFile(join(sources, "Tides.pdf"), buildPdf([{ lines: ["Tides", SPRING] }]));
   await writeFile(join(sources, "Glaciers.pdf"), buildPdf([{ lines: ["Glaciers", ALPINE] }]));
   const claude = await installOwnAiDriverShim(ownBin);
+  const installer = await startInstallerStandIn({ binary: "/tmp/fake-claude", signIn: "hold" });
   const { app, window } = await launchApp(dataDir, {
     ownAi: claude,
+    claudeInstaller: installer.origin,
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
   try {
@@ -771,10 +776,26 @@ test("signed-out AI shows Sign in inside the card, and Search all Documents agai
       card.getByTestId("claim-sign-in"),
     ]);
     await expect(signedOutMark).toHaveAttribute("data-check", "not-checked");
+
+    // Sign in opens the browser and the card says how it goes; signed in, Check again checks it.
+    await pointAndClick(window, card.getByTestId("claim-sign-in"));
+    await expect(card.getByTestId("claim-own-ai-problem")).toContainText(
+      translate("en", "setupPage.ai.install.signIn"),
+    );
+    installer.behavior.signIn = "signed-in";
+    installer.behavior.auth = "signed-in";
+    await writeOwnAiControl(scenarioDir, null);
+    await pointAndClick(window, card.getByTestId("claim-sign-in"));
+    await expect(card.getByTestId("claim-own-ai-problem")).toContainText(
+      translate("en", "agents.install.signIn.signedIn"),
+    );
+    await expect(card.getByTestId("claim-sign-in")).toHaveCount(0);
+    await pointAndClick(window, card.getByTestId("claim-own-ai-retry"));
+    await expect(signedOutMark).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
+    await expect(card.getByTestId("claim-own-ai-problem")).toHaveCount(0);
     await window.keyboard.press("Escape");
 
     // 2. Search all Documents when Ice isn't shared with Claude Code -> beyond-reach wording + Open Settings, no Search all Documents loop.
-    await writeOwnAiControl(scenarioDir, null);
     const unsharedMark = window.locator('[data-testid="claim-mark"][data-claim="unshared-mark"]');
     await pointAndClick(window, unsharedMark);
     await expect(card.getByTestId("claim-search-all")).toBeVisible();
@@ -787,8 +808,14 @@ test("signed-out AI shows Sign in inside the card, and Search all Documents agai
       card.getByTestId("claim-reason"),
       card.getByTestId("claim-open-settings"),
     ]);
+
+    // Its button opens Settings › AI, where the Folder can be shared, and the card goes.
+    await pointAndClick(window, card.getByTestId("claim-open-settings"));
+    await expect(card).toHaveCount(0);
+    await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
   } finally {
     await app.close();
+    await installer.close();
   }
 });
 
@@ -992,8 +1019,11 @@ test("too-old or broken own AI shows its line and Ask hand-off inside the senten
       "Claude Code 2.0.1 is too old",
     );
     await expect(window.getByTestId("check-card")).toHaveCount(0);
-    await expect(card.getByTestId("claim-ask-agent")).toBeVisible();
-    await window.keyboard.press("Escape");
+    // Ask Claude Code hands the check over in Claude Code's own window, and the card goes.
+    await pointAndClick(window, card.getByTestId("claim-ask-agent"));
+    await expect(card).toHaveCount(0);
+    await expect.poll(async () => (await urlsOpened(app)).at(-1)).toMatch(/^claude-cli:/);
+    await expect(window.getByTestId("copied-line")).toBeVisible();
 
     // 3. Present binary unable to run (versionFail) -> unreachable line + Check again in claim-card; check-card closed (#4260).
     await writeOwnAiControl(scenarioDir, { versionFail: true });
@@ -1009,6 +1039,12 @@ test("too-old or broken own AI shows its line and Ask hand-off inside the senten
       card.getByTestId("claim-own-ai-problem"),
       card.getByTestId("claim-own-ai-retry"),
     ]);
+
+    // Able to run again, Check again checks the sentence.
+    await writeOwnAiControl(scenarioDir, null);
+    await pointAndClick(window, card.getByTestId("claim-own-ai-retry"));
+    await expect(mark).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
+    await expect(card.getByTestId("claim-own-ai-problem")).toHaveCount(0);
   } finally {
     await app.close();
   }

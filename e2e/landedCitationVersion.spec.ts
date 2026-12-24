@@ -571,6 +571,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await untilRead(window, file);
       const before = await editor.locator("p").allTextContents();
       const turnsBefore = await noteTurnCount(window);
+      const stale = await editor.evaluate((dom) => {
+        const found: Record<string, unknown>[] = [];
+        (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+          if (node.type.name === "citation") found.push({ ...node.attrs });
+        });
+        return found[0];
+      });
       let card = await showCitationCard(window, chip);
       // Wait for useQuoteLook to settle on the moved quote before checking NoteHealth (not while pending).
       await expect(card.getByTestId("citation-changed-quote")).toBeVisible();
@@ -602,6 +609,32 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await editor.locator("p").allTextContents()).toEqual(before);
       expect(await noteTurnCount(window)).toBe(turnsBefore);
       await expect(window.getByTestId("undo-message")).toContainText(words.updated);
+
+      // Another quote of that place, side by side with it, still cites the old version: the one
+      // card they share offers Update on that quote alone, and it switches the same way.
+      await editor.evaluate((dom, attrs) => {
+        const ed = (dom as unknown as { editor: Editor }).editor;
+        let after = -1;
+        ed.state.doc.descendants((node, pos) => {
+          if (node.type.name === "citation") after = pos + node.nodeSize;
+        });
+        ed.commands.insertContentAt(after, {
+          type: "citation",
+          attrs: { ...attrs, id: "c-same-place", quote: "the notice period is sixty (60) days" },
+        });
+      }, stale);
+      const shared = editor.getByTestId("citation-chip").filter({ visible: true });
+      await expect(shared).toHaveCount(1);
+      await expect(shared).toHaveAttribute("data-recheck", "true");
+      await window.mouse.move(0, 0);
+      await pointAt(window, shared);
+      const group = window.getByTestId("citation-group-card");
+      const waiting = group.locator('[data-testid="citation-group-quote"][data-recheck="true"]');
+      await expect(waiting).toHaveCount(1);
+      await screenshot(window, `moved-group-${language}`);
+      await pointAndClick(window, waiting.getByRole("button", { name: words.update }));
+      await expect(shared).not.toHaveAttribute("data-recheck", "true");
+      expect(await noteTurnCount(window)).toBe(turnsBefore);
     } finally {
       await app.close();
     }

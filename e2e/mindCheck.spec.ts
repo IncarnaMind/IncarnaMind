@@ -542,6 +542,14 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(pricing).toHaveText(language === "en" ? "Pricing ↗" : "价格 ↗");
     await setWindowSize(app, window, 900, 900);
 
+    // Not now asks nothing of the model: the question goes, and Check asks it again.
+    const sent = await modelRequests(window);
+    await pointAndClick(window, ask.getByTestId("mind-check-cancel"));
+    await expect(ask).toHaveCount(0);
+    await expect(marks(window)).toHaveCount(0);
+    expect(await modelRequests(window)).toBe(sent);
+    await checkNote(window);
+
     await pointAndClick(window, confirm);
     await mindCheckFinished(window, 15);
     // The verdicts need more room than the body holds, so it scrolls: the card's fixed foot, with
@@ -580,6 +588,17 @@ for (const language of ["en", "zh-CN"] as const) {
     await setWindowSize(app, window, 1440, 900);
     expect(await inside(fix, health)).toBe(true);
     await expect.poll(fading).toBe(true);
+
+    // Fix the sentence rewrites the one its Document contradicts, and says how it went.
+    const editor = window.getByTestId("mind-editor");
+    const written = await editor.innerText();
+    await pointAndClick(window, fix);
+    await expect(health).toBeHidden();
+    await expect.poll(() => editor.innerText(), { timeout: 30_000 }).not.toBe(written);
+    await expect(
+      window.getByText(translate(language, "claim.fix.doneMany", { fixed: 1, needsLook: 0 })),
+    ).toBeVisible({ timeout: 30_000 });
+    await screenshotOf(window.locator("body"), `fixed-from-badge-${language}`);
     await app.close();
   });
 }
