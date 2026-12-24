@@ -910,7 +910,7 @@ export function namedNote(
   let told = -1;
   paragraphs.forEach((paragraph, index) => {
     if (index <= told) return;
-    told = tableFor.has(paragraph.blockId) ? index : leftOutRunEnd(paragraphs, index, places, tabs);
+    told = leftOutRunEnd(paragraphs, index, places, tabs, (id) => tableFor.has(id));
     if (told > index) {
       const names = `${paragraph.name}–${paragraphs[told]?.name}`;
       shown.push({ at: places[index] ?? 0, text: saidOf(names, words.leftOutMany) });

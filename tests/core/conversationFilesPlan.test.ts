@@ -396,8 +396,8 @@ describe("conversationFilesPlan & store (#4392)", () => {
 
     const bytes = (s: string) => Buffer.byteLength(s, "utf8");
     expect(bytes(conversationFilesServerInstructions())).toBeLessThan(bytes(SERVER_INSTRUCTIONS));
-    expect(bytes(`${enAfter}\n${promptEnAfter}`)).toBeLessThan(1_200);
-    expect(bytes(`${zhAfter}\n${promptZhAfter}`)).toBeLessThan(1_200);
+    expect(bytes(`${enAfter}\n${promptEnAfter}`)).toBeLessThan(1_300);
+    expect(bytes(`${zhAfter}\n${promptZhAfter}`)).toBeLessThan(1_300);
   });
 
   it("prevents folder/file clashes, NFC/NFD Unicode clashes, and resolves absolute paths under roots (Items 3 & 4)", async () => {

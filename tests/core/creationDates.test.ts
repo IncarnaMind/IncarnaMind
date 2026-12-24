@@ -18,7 +18,8 @@ import {
   w3cDate,
   yearWritten,
 } from "../../src/core/documents/creationDate";
-import { METADATA_VERSION, PROCESSING_VERSION } from "../../src/core/documents/processing";
+import { METADATA_VERSION } from "../../src/core/documents/metadataVersion";
+import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
