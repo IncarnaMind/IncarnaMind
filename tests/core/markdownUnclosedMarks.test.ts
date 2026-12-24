@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { type Block, type Inline, parseMarkdown } from "../../src/shared/markdownParse";
 
 const wordsOf = (source: string, inlines: readonly Inline[]): string =>
@@ -50,5 +51,25 @@ describe("a Markdown file of marks that nothing closes", () => {
     expect(depth).toBeGreaterThanOrEqual(100);
     if (block?.kind !== "paragraph") throw new Error("not a paragraph");
     expect(wordsOf(source, block.inlines)).toMatch(/> deep$/);
+  });
+});
+
+describe("the same file as the core reads it, for an AI's reply and for a check", () => {
+  it.each(["*a_ ", "**a ", "[", "![](", "\\(", "> ", "# "])(
+    "reads what nothing closes in one pass: %s",
+    (mark) => {
+      const words = JSON.stringify(markdownToBlocks(`${mark.repeat(100_000)}deep`));
+      expect(words).toContain("deep");
+    },
+  );
+
+  it("ends a table whose rows leave out far more cells than they hold", () => {
+    const source = `${"|a".repeat(500)}\n${"|-".repeat(500)}\n${"|b\n".repeat(400)}`;
+    expect(JSON.stringify(markdownToBlocks(source)).length).toBeLessThan(5_000_000);
+  });
+
+  it("still fills in the few cells a row leaves out", () => {
+    const [table] = markdownToBlocks("|a|b|\n|-|-|\n|c|\n");
+    expect(JSON.stringify(table).match(/"tableCell"/g)).toHaveLength(2);
   });
 });

@@ -1,6 +1,7 @@
 /** A Block's words as checks read them: a Word file's own tracked changes as if accepted (#4978). */
 import * as Y from "yjs";
 import { chartCheckText, readChart } from "../../../shared/charts";
+import { perElement } from "../../../shared/memo";
 import { sentenceSpansWith } from "../../../shared/sentenceCuts";
 import { INLINE_NODE } from "../../../shared/sentences";
 import {
@@ -18,7 +19,7 @@ import { earlierCutsOf } from "./earlierCuts";
 import { inlinePieces, isInText, isRemoved, type Run } from "./inlinePieces";
 
 /** A Block's whole text, an inline node as U+FFFC and a line break as "\n": what every place in it counts by. */
-export function textOf(element: Y.XmlElement): string {
+export const textOf = perElement((element): string => {
   if (element.nodeName === CHART_NODE) return chartCheckText(readChart(element.getAttributes()));
   return layout(element)
     .map(({ node }) =>
@@ -31,7 +32,7 @@ export function textOf(element: Y.XmlElement): string {
           : INLINE_NODE,
     )
     .join("");
-}
+});
 
 /** `textOf` with what a Word file's own tracked changes delete left out, and its places in `textOf` (#4978). */
 export interface ReadText {
