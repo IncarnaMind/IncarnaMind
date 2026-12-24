@@ -18,6 +18,7 @@ type PageId =
   | "quickStart"
   | "connectAi"
   | "troubleshooting"
+  | "goesWrong"
   | "newComputer"
   | "shortcuts";
 
@@ -27,6 +28,7 @@ const PAGE_FILES: Readonly<Record<PageId, string>> = {
   quickStart: "quick-start",
   connectAi: "connect-your-ai",
   troubleshooting: "troubleshooting",
+  goesWrong: "when-something-goes-wrong",
   newComputer: "new-computer",
   shortcuts: "keyboard-shortcuts",
 };
@@ -51,6 +53,10 @@ const PAGES: Readonly<Record<PageId, Readonly<Record<Language, string>>>> = {
   troubleshooting: {
     en: read("docs/troubleshooting.md"),
     "zh-CN": read("docs/troubleshooting.zh-CN.md"),
+  },
+  goesWrong: {
+    en: read("docs/when-something-goes-wrong.md"),
+    "zh-CN": read("docs/when-something-goes-wrong.zh-CN.md"),
   },
   newComputer: {
     en: read("docs/new-computer.md"),
@@ -258,6 +264,52 @@ const QUOTES: readonly DocQuote[] = [
   },
   { page: "troubleshooting", key: "noteAsk.signIn" },
   { page: "troubleshooting", key: "noteAsk.tryAgain" },
+  {
+    page: "goesWrong",
+    key: "noteAsk.problem.plan-limit",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  {
+    page: "goesWrong",
+    key: "noteAsk.problem.failed",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  {
+    page: "goesWrong",
+    key: "noteAsk.problem.offline",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  {
+    page: "goesWrong",
+    key: "noteAsk.problem.certificate",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  {
+    page: "goesWrong",
+    key: "agents.ownCheck.problem.no-new-results",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  {
+    page: "goesWrong",
+    key: "unsaved.notice",
+    params: {
+      en: { reason: translate("en", "unsaved.reason.full") },
+      "zh-CN": { reason: translate("zh-CN", "unsaved.reason.full") },
+    },
+  },
+  { page: "goesWrong", key: "checkButton.checkAgain" },
+  { page: "goesWrong", key: "unsaved.saveCopy" },
+  { page: "goesWrong", key: "error.startup.title" },
+  { page: "goesWrong", key: "error.startup.relaunch" },
+  { page: "goesWrong", key: "error.startup.newer.title" },
+  { page: "goesWrong", key: "error.startup.newer.download" },
+  { page: "goesWrong", key: "meetings.foot.writeNotes" },
+  { page: "goesWrong", key: "meetings.health.label" },
+  { page: "goesWrong", key: "menu.sendFeedback" },
+  { page: "goesWrong", key: "export.dataFolder.openLogs" },
+  { page: "goesWrong", key: "settings.title" },
+  { page: "goesWrong", key: "settings.pages.ai" },
+  { page: "goesWrong", key: "unsaved.tryAgain" },
   { page: "newComputer", key: "settings.title" },
   { page: "newComputer", key: "privacy.tabs.general" },
   { page: "newComputer", key: "export.dataFolder.open" },
@@ -356,6 +408,7 @@ describe("help docs quote the interface", () => {
     "quickStart",
     "connectAi",
     "troubleshooting",
+    "goesWrong",
     "newComputer",
     "shortcuts",
   ] as const)("the %s page stays under 800 words", (page) => {
