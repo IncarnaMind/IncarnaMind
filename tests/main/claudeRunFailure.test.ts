@@ -62,6 +62,11 @@ describe("a request of Claude Code's that its AI service gave no answer to", () 
     const [message, parts] = itsError(category, words);
     expect(failure.replied(message, parts)).toBe(true);
     expect(failure.ended(ended(status, words))).toEqual({ kind: "failed", reason });
+    // The log keeps text alone, so the reason has to be text.
+    expect(logged.mock.calls.flat()).toEqual([
+      expect.any(String),
+      `status ${status ?? "none"}, code ${/\(([A-Z_]+)\)/.exec(words)?.[1] ?? "none"}`,
+    ]);
     expect(JSON.stringify(logged.mock.calls)).not.toContain(PAGE_TITLE);
   });
 
