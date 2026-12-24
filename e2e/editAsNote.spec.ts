@@ -13,8 +13,10 @@ import {
   exportFromMenu,
   frontMind,
   launchApp,
+  motionSettled,
   noteCheck,
   pointAndClick,
+  pointAt,
   removeDataFolder,
   runCommandNamed,
   setLanguage,
@@ -136,8 +138,12 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // Saved over since it was checked, the file isn't opened as a Note with old results: the card
       // says so and checks the new version.
+      // Pressed as the file is saved: a moment later the app draws the new version by itself.
+      await motionSettled(window);
+      await pointAt(window, actions.last());
       await writeFile(join(sources, "Harbour report.docx"), reportWith(paragraph("Signed.")));
-      await pointAndClick(window, actions.last());
+      await window.mouse.down();
+      await window.mouse.up();
       const asked = (await readFile(log, "utf8")).length;
       await pointAndClick(window, window.getByTestId("file-check-new-version"));
       await expect
