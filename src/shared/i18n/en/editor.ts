@@ -7,7 +7,6 @@ export const messages = {
   "editor.ai.markAsMine": "Mark as mine",
   "editor.ai.shorten": "Shorten",
   "editor.ai.translate": "Translate…",
-  "editor.bibliography.insert": "Insert Bibliography",
   "editor.block.delete": "Delete",
   "editor.block.handle": "Drag to move, click for options",
   "editor.block.menu": "Block options",
