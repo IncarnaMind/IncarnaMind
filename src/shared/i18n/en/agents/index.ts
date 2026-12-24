@@ -34,6 +34,7 @@ import { messages as readMessages } from "./read";
 import { messages as reasonMessages } from "./reason";
 import { messages as requestMessages } from "./request";
 import { messages as resultMessages } from "./result";
+import { messages as scaleSlipMessages } from "./scaleSlip";
 import { messages as searchMessages } from "./search";
 import { messages as sentenceMessages } from "./sentence";
 import { messages as settingsMessages } from "./settings";
@@ -80,6 +81,7 @@ export const messages = {
   ...reasonMessages,
   ...requestMessages,
   ...resultMessages,
+  ...scaleSlipMessages,
   ...searchMessages,
   ...sentenceMessages,
   ...settingsMessages,

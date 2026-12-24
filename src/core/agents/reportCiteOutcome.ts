@@ -1,4 +1,5 @@
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
+import { onlyListNumber } from "../../shared/listNumbers";
 import type {
   CantCheckCites,
   JudgedSentence,
@@ -64,6 +65,15 @@ export function outcomeFromLiveHandle(
   const place = inspectDeletedPlace();
   if (place && !liveDocIds.has(place.documentId)) return { kind: "document-removed" };
   return { kind: "unknown" };
+}
+
+/** A quote that is only a clause's number is no Citation of what the clause says (#5125). */
+export function saysSomething(outcome: ReportCiteOutcome): ReportCiteOutcome {
+  if (outcome.kind !== "found") return outcome;
+  const quotes = outcome.citations ?? [outcome.citation];
+  return quotes.every(({ quote }) => quote && onlyListNumber(quote))
+    ? { kind: "unknown" }
+    : outcome;
 }
 
 /** Extracts the stored `PassagePlace` from a handle lookup so deleted Documents can be distinguished. */

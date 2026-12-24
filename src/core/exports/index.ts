@@ -458,7 +458,7 @@ export function createExports(deps: ExportsDependencies) {
           const t: Translate = (key, params) => translate(language, key, params);
           if (location?.kind === "properties") return propertyWords(location, t, language);
           if (location?.kind === "library") return factWords(location.fact, t, language);
-          return passage.quote ?? "";
+          return passage.quote ? (deps.readableQuote(passage) ?? passage.quote) : "";
         },
       });
       readOptions.sentenceChecks = parsed.withoutSources ? eachWithoutSources(failed) : failed;

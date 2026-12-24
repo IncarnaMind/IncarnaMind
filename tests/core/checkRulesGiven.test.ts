@@ -539,7 +539,7 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       const handed = (await report(agent, mindId, first)).given;
       // A late report of the first page, naming numbers no page gave, is answered with a page of
       // the same task that its longer lead leaves shorter.
-      const noPageGave = Array.from({ length: 100 }, (_, at) => ({
+      const noPageGave = Array.from({ length: 130 }, (_, at) => ({
         n: 9001 + at * 2,
         verdict: "not found",
       }));

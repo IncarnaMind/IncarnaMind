@@ -54,6 +54,23 @@ describe("a found quote's whole sentence", () => {
     );
   });
 
+  test.each([
+    [
+      "holds a percent and a decimal amount",
+      "Group revenue rose 8% to $1.24 billion in the year",
+      "ended 30 September 2026. The committee sees no reason to change it.",
+      "Group revenue rose 8% to $1.24 billion in the year ended 30 September 2026.",
+    ],
+    [
+      "breaks inside a date",
+      "Margaret Oyelaran became chief executive on 1",
+      "March 2026.",
+      "Margaret Oyelaran became chief executive on 1 March 2026.",
+    ],
+  ])("joins a printed line that %s to the next", (_what, first, second, whole) => {
+    expect(wholeSentences(page(first, second), first.slice(0, 24))).toBe(whole);
+  });
+
   test("never takes a numbered heading, a table's cell or a table's rows into the sentence", () => {
     const heading = page(
       "Section 4 Liability of the supplier for loss or damage arising from late delivery",

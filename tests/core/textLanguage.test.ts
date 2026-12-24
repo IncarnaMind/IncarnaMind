@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
   detectLanguage,
   detectLanguages,
+  detectOwnLanguage,
+  inDifferentLanguages,
   languageList,
 } from "../../src/core/documents/textLanguage";
 
@@ -107,4 +109,31 @@ describe("the languages a fair part of a text is in", () => {
   ])("%s", (_name, text, languages) => {
     expect(new Set(detectLanguages(text))).toEqual(new Set(languages));
   });
+});
+
+test("whether two texts are in different languages, a short one told by its script", () => {
+  for (const [one, other, differ] of [
+    ["集团收入为12.4亿美元。", "Sales came to $1.24 billion.", true],
+    ["Sales came to $1.24 billion.", "营业收入 | 1,240", true],
+    ["Sales came to $1.24 billion.", "Revenue | 1,240", false],
+    ["The Shenzhen office of 华为 moved in May.", "The office is moved to the port.", false],
+    ["Die Kosten der Lieferung sind nicht für das Jahr.", "The cost of the delivery is $4.", true],
+    ["集团收入为12.4亿美元。", "1,240", false],
+  ] as const)
+    expect(inDifferentLanguages(one, other), `${one} / ${other}`).toBe(differ);
+});
+
+test("a text's own language is told without what it quotes or adds in brackets", () => {
+  const english =
+    "Clause 1 reads “本协议自2026年6月5日起生效，为期三年，双方应在到期前九十日内协商续约。” and the cap is EUR 25 million a year (供应商在每个合同年度的赔偿责任以250万欧元为限).";
+  expect(detectLanguage(english)).toBe("Chinese");
+  expect(detectOwnLanguage(english)).toBe("English");
+  expect(
+    detectOwnLanguage(
+      "合同写明“The Buyer pays each invoice within 45 days of receiving it, and late payment bears interest at 4% a year above the base rate”。",
+    ),
+  ).toBe("Chinese");
+  expect(detectOwnLanguage("“The Buyer pays for the goods and the freight to the yard.”")).toBe(
+    "English",
+  );
 });
