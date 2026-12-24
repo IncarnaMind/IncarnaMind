@@ -27,10 +27,10 @@ const middleOf = ({ quad }: RecognizedLine): [number, number] => [
 const WHOLE: PictureCrop = { left: 0, top: 0, right: 0, bottom: 0 };
 
 /**
- * The reader takes a digit in a line lower than this, in the picture's own pixels, for another and
- * is sure of it: up to 23 of them, over 1,900 figures in tables at falling sizes (#5038).
+ * In a line lower than this, in the picture's own pixels, the reader takes a digit for another and
+ * is sure of it in 1 of 14 figures; from here up in 1 of 230, in tables at falling sizes (#5038).
  */
-const LEAST_SURE_HEIGHT = 24;
+const LEAST_SURE_HEIGHT = 16;
 
 const isTooLow = ({ quad }: RecognizedLine, detail: number): boolean => {
   const [topLeft, topRight, bottomRight, bottomLeft] = quad;

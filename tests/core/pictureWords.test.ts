@@ -102,13 +102,13 @@ describe("a row of a picture", () => {
   });
 });
 
-test("the figures of a line lower than 24 of the picture's own pixels are never sure", () => {
+test("the figures of a line lower than 16 of the picture's own pixels are never sure", () => {
   const table: Drawn[] = [
     ["Crane hire", 60, 60],
     ["$315", 650, 60],
   ];
-  expect(unsureOf(table, { height: 24 })).toEqual([]);
-  expect(unsureOf(table, { height: 23 })).toEqual(["$315"]);
+  expect(unsureOf(table, { height: 16 })).toEqual([]);
+  expect(unsureOf(table, { height: 15 })).toEqual(["$315"]);
   // Enlarged before it is read, as a small picture is: its own pixels count.
-  expect(unsureOf(table, { height: 40, ownPixels: 150_000 })).toEqual(["$315"]);
+  expect(unsureOf(table, { height: 30, ownPixels: 150_000 })).toEqual(["$315"]);
 });
