@@ -349,10 +349,24 @@ test("hidden and closed tab orders including tab closed after write 1", async ()
       how: "hide" | "close";
       waitFirstVisible?: boolean;
       verifyRedo?: boolean;
+      /** The control on the line about the other Note that goes back to it; the list otherwise. */
+      backBy?: "note-ask-other-note-name" | "note-ask-open";
     }> = [
-      { label: "Hidden 1 write", mode: "order-gated-one", steps: [1], how: "hide" },
+      {
+        label: "Hidden 1 write",
+        mode: "order-gated-one",
+        steps: [1],
+        how: "hide",
+        backBy: "note-ask-other-note-name",
+      },
       { label: "Hidden 2 writes", mode: "order-gated-two", steps: [1, 2], how: "hide" },
-      { label: "Closed 1 write", mode: "order-gated-one", steps: [1], how: "close" },
+      {
+        label: "Closed 1 write",
+        mode: "order-gated-one",
+        steps: [1],
+        how: "close",
+        backBy: "note-ask-open",
+      },
       { label: "Closed 2 writes", mode: "order-gated-two", steps: [1, 2], how: "close" },
       {
         label: "Closed after write 1",
@@ -417,7 +431,13 @@ test("hidden and closed tab orders including tab closed after write 1", async ()
       );
       expect(acceptVersions).toHaveLength(1);
 
-      await openKestrelNote(window, mindId);
+      if (row.backBy) {
+        const line = window.getByTestId("note-ask-other-note").filter({ hasText: title });
+        await pointAndClick(window, line.getByTestId(row.backBy));
+        await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
+      } else {
+        await openKestrelNote(window, mindId);
+      }
       await expect
         .poll(async () => AI_PATTERN.test(await editorText(window)), { timeout: 15_000 })
         .toBe(true);

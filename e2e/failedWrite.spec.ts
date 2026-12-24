@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
 import { part, unzip } from "../tests/helpers/docx";
 import { refuseWrites } from "../tests/helpers/failingStorage";
 import { openFromAll } from "./all";
@@ -66,6 +67,10 @@ for (const [language, line] of [
     await window.keyboard.type(" LOST");
     await expect(notice(window).getByTestId("unsaved-notice-line")).toHaveText(line);
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    const details = notice(window).getByTestId("unsaved-notice-details");
+    await expect(details.locator("p")).toBeHidden();
+    await details.locator("summary").click();
+    await expect(details.locator("p")).toHaveText(translate(language, "unsaved.details.full"));
     restore();
     await notice(window).getByTestId("unsaved-try-again").click();
     await expect(notice(window)).toHaveCount(0);

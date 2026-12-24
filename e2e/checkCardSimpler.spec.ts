@@ -938,6 +938,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await screenshot(window, `ways-on-no-reason-${language}`);
     await pointAndClick(window, card.getByTestId("claim-no-reason-check"));
     await expect(mark).not.toHaveAttribute("data-claim", "bare", { timeout: 30_000 });
+    await expect(mark).not.toHaveAttribute("data-check", "checking", { timeout: 30_000 });
     await window.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
 

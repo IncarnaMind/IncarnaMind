@@ -1558,6 +1558,9 @@ test("with three concurrent runs and the conversation column open, Stop in the c
     await pointAndClick(window, askBox.getByTestId("note-ask-other-note-running-open"));
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteB, { timeout: 15_000 });
     await openFromAllByKey(window, `mind:${noteA}`);
+    await pointAndClick(window, askBox.getByTestId("note-ask-other-note-running-name"));
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteB, { timeout: 15_000 });
+    await openFromAllByKey(window, `mind:${noteA}`);
     await expect(askBox.getByTestId("note-ask-note-chip")).toContainText("Note Alpha");
     await expect(askBox.getByTestId("note-ask-stop")).toBeVisible();
     await pointAndClick(window, askBox.getByTestId("note-ask-stop"));

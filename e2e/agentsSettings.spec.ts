@@ -25,6 +25,7 @@ import {
   setLanguage,
   setWindowSize,
   showSettingsPage,
+  urlsOpened,
 } from "./app";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
@@ -276,6 +277,16 @@ test("an agent set up by pasting its settings searches, its activity shows each 
       await row.getByTestId("agent-pairing-folders").getByTestId("agent-folder").uncheck();
       await expect(row.getByTestId("agent-pairing-reads")).toHaveText("Reads no Folders yet");
 
+      // Whether it may write changes there too, and is kept.
+      const mayWrite = () =>
+        window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return (await bridge.getAgents()).pairings.map((each) => each.propose);
+        });
+      const [wrote] = await mayWrite();
+      await row.getByTestId("agent-pairing-folders").getByTestId("agent-propose").click();
+      await expect.poll(mayWrite).toEqual([!wrote]);
+
       // Its name renames in place: a double-click, or F2; Esc cancels and leaves Settings open.
       await row.getByTestId("agent-pairing-name").dblclick();
       await row.getByTestId("agent-pairing-rename").fill("Research agent");
@@ -325,7 +336,18 @@ test("an Other agent's Details show the command, arguments and environment, each
     const key = server.env.INCARNAMIND_AGENT_TOKEN ?? "";
     expect(key).not.toBe("");
 
+    await row.getByTestId("agent-setup-done").getByRole("link").click();
+    await expect
+      .poll(() => urlsOpened(app))
+      .toEqual([expect.stringMatching(/^https:\/\/github\.com\/IncarnaMind\/IncarnaMind\//)]);
+
     await row.locator("summary", { hasText: "Details for technical users" }).click();
+    await row.getByTestId("agent-copy-skill").click();
+    await expect(row.getByTestId("agent-copy-skill")).toHaveText("Copied");
+    expect(await copied(window)).toContain("name: incarnamind");
+    await row.getByTestId("agent-copy-settings").click();
+    await expect(row.getByTestId("agent-copy-settings")).toHaveText("Copied");
+    expect(JSON.parse(await copied(window))).toEqual(all);
     const launch = row.getByTestId("agent-launch");
     await expect(launch).toContainText("Command");
     await expect(launch).toContainText("Arguments");
@@ -517,6 +539,10 @@ test("a Skill the User changed is left out of date, Replace asks first, and Disc
     await expect(row.getByTestId("agent-skill-replace")).toBeFocused();
     await expect(page).toBeVisible();
     expect(await readFile(skillFile, "utf8")).toBe(`${current}${added}`);
+    await row.getByTestId("agent-skill-replace").click();
+    await row.getByTestId("agent-skill-replace-cancel").click();
+    await expect(row.getByTestId("agent-skill-replace")).toBeFocused();
+    expect(await readFile(skillFile, "utf8")).toBe(`${current}${added}`);
 
     await setLanguage(window, "zh-CN");
     await expect(row.getByTestId("agent-pairing-skill-old")).toContainText(
@@ -684,7 +710,12 @@ test("two broken connections: Repair all repairs both, and Disconnect all asks i
     await shot(window, "repair-all-zh");
     await setLanguage(window, "en");
 
-    await repairAll.click();
+    // ⌘K opens Settings with the keyboard on it.
+    await window.keyboard.press("Escape");
+    await expect(page).toBeHidden();
+    await runCommand(window, "settings.repairAllAgents", "Repair all AI app connections");
+    await expect(repairAll).toBeFocused();
+    await window.keyboard.press("Enter");
     await expect(section.getByTestId("agent-pairing-repair")).toHaveCount(0);
     await expect(repairAll).toBeHidden();
     for (const file of [codexSettings, claudeSettings]) {

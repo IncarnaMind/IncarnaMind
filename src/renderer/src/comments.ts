@@ -18,6 +18,7 @@ import { commentRuns } from "./editor/commentSchema";
 import { requestEdit } from "./editWithAi";
 import { translateNow } from "./i18n";
 import type { Words } from "./lineNames";
+import { noteAskShownNow } from "./ownAiInNote";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
 
@@ -252,13 +253,15 @@ export async function addressComment(
     quote: quoteAt(editor, place),
   });
   const again = () => addressComment(editor, mindId, doc, id);
+  // The Note's own input takes the words selected as its quote (#3627).
+  const inNote = noteAskShownNow(mindId) && editor.commands.setTextSelection(place);
   const applied = await requestEdit(
     editor,
     mindId,
     doc,
     "instruction",
     instruction,
-    place,
+    inNote ? undefined : place,
     undefined,
     again,
   );

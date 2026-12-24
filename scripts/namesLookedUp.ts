@@ -11,10 +11,10 @@ import { constants } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// The runner's own agent and network, and the Python runtime the build fetches
+// The runner's own agent, network and package service, and the Python runtime the build fetches
 // (scripts/pythonRuntime.ts).
 const MACHINE =
-  /(?:^|\.)(?:githubapp\.com|actions\.githubusercontent\.com|blob\.core\.windows\.net|internal\.cloudapp\.net|compute\.internal|cdn\.jsdelivr\.net)$/;
+  /(?:^|\.)(?:githubapp\.com|actions\.githubusercontent\.com|blob\.core\.windows\.net|internal\.cloudapp\.net|compute\.internal|snapcraft\.io|cdn\.jsdelivr\.net)$/;
 // Names no server can have (RFC 2606), which the tests use, and names of one word.
 const NOWHERE =
   /(?:^|\.)(?:example|test|invalid|localhost|local)$|(?:^|\.)example\.(?:com|net|org)$|^[^.]+$/;

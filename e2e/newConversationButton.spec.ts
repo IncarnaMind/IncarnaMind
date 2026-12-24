@@ -9,11 +9,13 @@ import {
   createDataFolder,
   dismissChatSetup,
   fromConversationMenu,
+  frontMind,
   launchApp,
   motionSettled,
   openKestrelNote,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   writeNote,
@@ -57,6 +59,7 @@ const COPY = {
     second: "Summarise the ferry interviews",
     third: "And when does it open?",
     count: "Count the late crossings",
+    last: "Which berths are free on Monday?",
     long: "Summarise what the ferry interviews say about the early crossing, the single ramp at Kestrel Bay, the freight vans, the commuters who miss the 08:15 train and the second ramp in the 2027 harbour plan",
     newName: "New conversation",
     stop: "Stop",
@@ -72,6 +75,7 @@ const COPY = {
     second: "总结渡轮访谈的内容",
     third: "它什么时候开通？",
     count: "数一数晚点的班次",
+    last: "周一哪些泊位空着？",
     long: "总结渡轮访谈里关于早班渡轮、红隼湾唯一的坡道、货车装载、赶不上 08:15 火车的通勤者，以及 2027 年港口计划增加第二条坡道的所有说法",
     newName: "新对话",
     stop: "停止",
@@ -340,6 +344,30 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(column.getByTestId("conversation-name")).toHaveText(copy.newName);
       await expect(columnInput).toBeFocused();
       expect(await history(window, column)).toHaveLength(3);
+
+      // The same from ⌘K: the keyboard goes to the box, a new conversation starts, and the one in
+      // view is deleted once the User confirms, leaving the others.
+      await pointAndClick(window, frontMind(window).getByTestId("mind-editor"));
+      await runCommandNamed(window, "mind.askInNote", "noteAsk.command");
+      await expect(columnInput).toBeFocused();
+      before = (await outcomesOf(window, mindId)).length;
+      await send(window, columnInput, copy.last, "plan");
+      await ended(window, mindId, before);
+      await expect(column.getByTestId("conversation-name")).toHaveText(copy.last);
+      expect(await history(window, column)).toHaveLength(4);
+      await runCommandNamed(window, "mind.deleteNoteConversation", "noteColumn.deleteCommand");
+      await pointAndClick(window, window.getByTestId("confirm-delete-note-conversation"));
+      await expect(column.getByTestId("conversation-name")).not.toHaveText(copy.last);
+      const left = await history(window, column);
+      expect(left).toHaveLength(3);
+      expect(left.join("\n")).not.toContain(copy.last);
+
+      before = (await outcomesOf(window, mindId)).length;
+      await send(window, columnInput, copy.last, "plan");
+      await ended(window, mindId, before);
+      await runCommandNamed(window, "mind.newNoteConversation", "noteColumn.newCommand");
+      await expect(column.getByTestId("conversation-name")).toHaveText(copy.newName);
+      await expect(columnInput).toBeFocused();
     } finally {
       await app.close();
     }

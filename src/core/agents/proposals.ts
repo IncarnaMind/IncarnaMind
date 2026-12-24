@@ -3204,6 +3204,12 @@ export function tableChangesIn(
       ? read.rows.length - 1
       : read.rows.findIndex((each) => each.cells.some((cell) => cell.at.includes(index)));
     const name = change.kind === "add" ? `${paragraph.name}+` : paragraph.name;
+    // A left-out cell the User selected words in reads with its own numbers, not its table's.
+    if (change.kind !== "add" && !paragraph.table && isLeftOut(element)) {
+      entry.asks.push({ kind: "cell", name, row });
+      out.push(change);
+      continue;
+    }
     if (change.kind === "remove") {
       entry.asks.push(
         paragraph.table
