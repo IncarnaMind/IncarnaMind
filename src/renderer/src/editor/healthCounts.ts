@@ -76,16 +76,6 @@ import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCel
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
 
-export const HEALTH_PARTS = [
-  "found",
-  "notFound",
-  "unsupported",
-  "contradicted",
-  "toCheck",
-  "noCitation",
-] as const;
-export type HealthPart = (typeof HEALTH_PARTS)[number];
-
 /**
  * Blocks whose text isn't counted: a table's header cell among them, which names its column or
  * row, as no check reads one (`inTableHeader`, #2378, #3465).

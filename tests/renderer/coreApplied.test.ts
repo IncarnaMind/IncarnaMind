@@ -8,14 +8,13 @@ import {
   type ApplyAskedChangesInput,
   type AskedChangeApplication,
   type AskedChangeTransition,
-  type ConversationAnswer,
   DEFAULT_ASSISTANT,
   type LayoutChange,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
-  type TabItem,
   type WindowLayout,
 } from "../../src/core/api";
+import type { ChangedNote } from "../../src/renderer/src/changeFacts";
 import { AppliedEditLine, appliedLineIn } from "../../src/renderer/src/editor/appliedEditLine";
 import type { FollowedSteps } from "../../src/renderer/src/editor/editorUndo";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
@@ -122,22 +121,20 @@ const OPEN_LAYOUT: WindowLayout = {
   conversationId: null,
   assistant: DEFAULT_ASSISTANT,
 };
-const listeners = new Map<string, Set<(payload: unknown) => void>>();
 let activeUndoBridge: UndoBridge | null = null;
 let activeApply: ApplyBridge = async () => null;
 let activeLayout: LayoutBridge = async () => OPEN_LAYOUT;
+let turns = 0;
+const turnNow = () => `turn-${turns}`;
+const nextTurn = () => {
+  turns += 1;
+  return turnNow();
+};
 const delegatedBridge = {
-  listChatProviders: async () => [],
-  getSettings: async () => ({ user: { chatModel: null } }),
-  listConversations: async () => [],
-  getConversation: async () => ({ messages: [] }),
-  on: (event: string, listener: (payload: unknown) => void) => {
-    const registered = listeners.get(event) ?? new Set<(payload: unknown) => void>();
-    registered.add(listener);
-    listeners.set(event, registered);
-    return () => registered.delete(listener);
-  },
-  applyAskedChanges: (input: ApplyAskedChangesInput) => activeApply(input),
+  on: () => () => undefined,
+  // Turns of earlier tests in this file are still followed: only this test's count.
+  applyAskedChanges: async (input: ApplyAskedChangesInput) =>
+    input.answerId === turnNow() ? activeApply(input) : null,
   recordAiUse: async () => undefined,
   saveCheckpoint: async () => undefined,
   changeLayout: (_windowId: string, change: LayoutChange) => activeLayout(change),
@@ -186,74 +183,15 @@ function mountDom(
   Object.assign(window, { incarnamind: delegatedBridge, incarnamindFiles: { titleBar: "inset" } });
 }
 
-let answerIds = 0;
-const conversationWithChange = (application: AskedChangeApplication): ConversationAnswer => ({
-  kind: "answer",
-  id: `answer-${++answerIds}`,
-  conversationId: "conversation",
-  questionId: "question",
-  text: "Done.",
-  citations: [],
-  figures: [],
-  analyses: [],
-  model: null,
-  status: "done",
-  errorKind: null,
-  errorMessage: null,
-  errorSignInRoute: null,
-  errorTooLong: null,
-  citationSupport: null,
-  toolCalls: [
-    {
-      id: `call-${application.undoId}`,
-      tool: "add_to_mind",
-      source: "minds",
-      input: {},
-      status: "done",
-      resultCount: null,
-      mindChange: {
-        mindId: "mind",
-        created: false,
-        request: "request",
-        proposals: 1,
-        paragraphs: 1,
-      },
-    },
-  ],
-  textOrigin: null,
-  read: null,
-  steps: null,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  updatedAt: "2026-01-01T00:00:00.000Z",
-});
-
-function conversationWithMadeChange(application: AskedChangeApplication): ConversationAnswer {
-  const answer = conversationWithChange(application);
-  answer.toolCalls.push({
-    id: "made-call",
-    tool: "create_mind",
-    source: "minds",
-    input: {},
-    status: "done",
-    resultCount: null,
-    mindChange: {
-      mindId: "made",
-      created: true,
-      request: "made-request",
-      proposals: 1,
-      paragraphs: 1,
-    },
-  });
-  return answer;
-}
-
-function emitConversation(answer: ConversationAnswer): void {
-  for (const listener of listeners.get("conversation.message") ?? []) listener(answer);
-}
+const CHANGED: ChangedNote = {
+  mindId: "mind",
+  requests: ["request"],
+  changed: 0,
+  wrote: 1,
+  tables: 0,
+};
 
 async function applyCoreChange(doc: Y.Doc, application: AskedChangeApplication): Promise<Editor> {
-  expect(await delegatedBridge.listChatProviders()).toEqual([]);
-  expect((await delegatedBridge.getSettings()).user.chatModel).toBeNull();
   const { applyArrived } = await import("../../src/renderer/src/appliedEdits");
   const editor = editorWith(doc);
   expect(
@@ -261,7 +199,7 @@ async function applyCoreChange(doc: Y.Doc, application: AskedChangeApplication):
       editor,
       "mind",
       new Set(["request"]),
-      { created: false, changed: 0, wrote: 1, tables: 0 },
+      { changed: 0, wrote: 1, tables: 0 },
       { application },
     ),
   ).toBe("applied");
@@ -458,249 +396,6 @@ test("a deletion before the Undo response withdraws Redo", async () => {
   doc.destroy();
 });
 
-// Value: protects=an application without an editor is undone or retained by its actual core result; fails_when=regeneration assumes success or leaks the entry; why_new=open failure had no follower; seam=real conversation-finish path with layout failure; no_claim=layout failure presentation
-test.each([
-  { succeeds: true, stayed: false },
-  { succeeds: false, stayed: true },
-])(
-  "regeneration without an editor respects the core Undo result: %s",
-  async ({ succeeds, stayed }) => {
-    const { doc, application } = applicationWithChange(false);
-    let undoCalls = 0;
-    let releases = 0;
-    mountDom(
-      {
-        undoAskedChanges: async () => {
-          undoCalls += 1;
-          return succeeds ? transitionOfMind(doc) : null;
-        },
-        redoAskedChanges: async () => null,
-        releaseAskedChanges: async () => {
-          releases += 1;
-        },
-      },
-      {
-        apply: async () => application,
-        layout: async () => {
-          throw new Error("Open failed.");
-        },
-      },
-    );
-    const { applyWhatWasAsked, useAskedChanges } = await import(
-      "../../src/renderer/src/askedChanges"
-    );
-    const answer = conversationWithChange(application);
-    await applyWhatWasAsked(answer.id);
-    emitConversation(answer);
-    await applyWhatWasAsked(answer.id);
-    expect(undoCalls).toBe(1);
-    expect(releases).toBe(1);
-    expect(useAskedChanges.getState().onTop[`${answer.id} mind`] === true).toBe(stayed);
-    doc.destroy();
-  },
-);
-
-// Value: protects=a failed core Undo is released and later entries finish; fails_when=one IPC error stops cleanup or skips the next Mind; why_new=CodeRabbit found the rejection path; seam=two core applications and a re-ask; no_claim=notice presentation (reportError is called by the implementation)
-test("a failed core Undo is released and later entries finish", async () => {
-  const { doc, application } = applicationWithChange(false);
-  const other = { ...application, undoId: "other" };
-  const undoCalls: string[] = [];
-  const releases: string[] = [];
-  mountDom(
-    {
-      undoAskedChanges: async (undoId) => {
-        undoCalls.push(undoId);
-        if (undoId === application.undoId) throw new Error("Undo failed.");
-        return transitionOfMind(doc);
-      },
-      redoAskedChanges: async () => null,
-      releaseAskedChanges: async (undoId) => {
-        releases.push(undoId);
-      },
-    },
-    {
-      apply: async (input) => (input.mindId === "other" ? other : application),
-      layout: async () => {
-        throw new Error("Open failed.");
-      },
-    },
-  );
-  const { applyWhatWasAsked, useAskedChanges } = await import(
-    "../../src/renderer/src/askedChanges"
-  );
-  const answer = conversationWithChange(application);
-  answer.toolCalls.push({
-    id: "other-call",
-    tool: "add_to_mind",
-    source: "minds",
-    input: {},
-    status: "done",
-    resultCount: null,
-    mindChange: {
-      mindId: "other",
-      created: false,
-      request: "request",
-      proposals: 1,
-      paragraphs: 1,
-    },
-  });
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await applyWhatWasAsked(answer.id);
-  expect(undoCalls).toEqual([application.undoId, "other"]);
-  expect(releases).toEqual([application.undoId, "other"]);
-  expect(useAskedChanges.getState().outcomes[answer.id]).toBeUndefined();
-  expect(useAskedChanges.getState().onTop[`${answer.id} mind`]).toBe(true);
-  expect(useAskedChanges.getState().onTop[`${answer.id} other`]).not.toBe(true);
-  doc.destroy();
-});
-
-// Value: protects=a background tab never delays regeneration for its inactive editor; fails_when=finish waits for that editor; why_new=background opening preserves the made Mind in front; seam=real conversation finish and re-ask; no_claim=editor recovery (covered separately)
-test("a background edit doesn't hold regeneration for its inactive editor", async () => {
-  const { doc, application } = applicationWithChange(false);
-  let undoCalls = 0;
-  const opens: LayoutChange[] = [];
-  mountDom(
-    {
-      undoAskedChanges: async () => {
-        undoCalls += 1;
-        return transitionOfMind(doc);
-      },
-      redoAskedChanges: async () => null,
-      releaseAskedChanges: async () => undefined,
-    },
-    {
-      apply: async (input) => (input.mindId === "mind" ? application : null),
-      layout: async (change) => {
-        opens.push(change);
-        return OPEN_LAYOUT;
-      },
-    },
-  );
-  const { applyWhatWasAsked, useAskedChanges } = await import(
-    "../../src/renderer/src/askedChanges"
-  );
-  const answer = conversationWithMadeChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-  expect(opens).toContainEqual({
-    type: "open",
-    item: { kind: "mind", mindId: "mind" },
-    where: { in: "place" },
-    behind: true,
-  });
-  const making = applyWhatWasAsked(answer.id);
-  await eventually(() => (undoCalls === 1 ? true : null));
-  await making;
-  doc.destroy();
-});
-
-/** A window showing `item` in its focused group, with `beside` in a group on its right. */
-function layoutShowing(item: TabItem, beside?: TabItem): WindowLayout {
-  const tab = (id: string, item: TabItem) => ({
-    id,
-    item,
-    preview: false,
-    pinned: false,
-    place: null,
-    opened: 0,
-  });
-  return {
-    groups: [
-      {
-        id: "group",
-        tabs: [tab("front", item)],
-        activeTabId: "front",
-        width: beside ? 0.5 : 1,
-      },
-      ...(beside
-        ? [{ id: "beside", tabs: [tab("side", beside)], activeTabId: "side", width: 0.5 }]
-        : []),
-    ],
-    focusedGroupId: "group",
-    reopenable: 0,
-    conversationId: null,
-    assistant: DEFAULT_ASSISTANT,
-  };
-}
-
-/** An Answer that only makes one Note, with no change beside it. */
-function conversationWithOnlyMade(
-  application: AskedChangeApplication,
-  mindId: string,
-): ConversationAnswer {
-  const answer = conversationWithChange(application);
-  answer.toolCalls = [
-    {
-      id: `made-call-${mindId}`,
-      tool: "create_mind",
-      source: "minds",
-      input: {},
-      status: "done",
-      resultCount: null,
-      mindChange: {
-        mindId,
-        created: true,
-        request: "made-request",
-        proposals: 1,
-        paragraphs: 1,
-      },
-    },
-  ];
-  return answer;
-}
-
-type OpenChange = Extract<LayoutChange, { type: "open" }>;
-
-const openedMade = (opens: LayoutChange[], mindId: string): OpenChange | null =>
-  opens.find(
-    (change): change is OpenChange =>
-      change.type === "open" && change.item.kind === "mind" && change.item.mindId === mindId,
-  ) ?? null;
-
-// Value: protects=a moved User keeps the Note in front while the core writes a made Note; fails_when=placement is decided before the core's reply; why_new=#2572 review held the reply and switched Notes; seam=held core application, then another Note in front; no_claim=the open failing.
-test("a made Note stays behind when the User moves while the core writes it (#2572)", async () => {
-  const { application } = applicationWithChange(false);
-  const writing = Promise.withResolvers<AskedChangeApplication | null>();
-  const opens: LayoutChange[] = [];
-  const shown = layoutShowing({ kind: "mind", mindId: "overview" });
-  let applied = 0;
-  mountDom(
-    {
-      undoAskedChanges: async () => null,
-      redoAskedChanges: async () => null,
-      releaseAskedChanges: async () => undefined,
-    },
-    {
-      apply: (input) => {
-        if (input.mindId !== "made-held") return Promise.resolve(null);
-        applied += 1;
-        return writing.promise;
-      },
-      layout: async (change) => {
-        opens.push(change);
-        return shown;
-      },
-    },
-  );
-  const { useAppStore } = await import("../../src/renderer/src/store");
-  useAppStore.setState({ layout: shown });
-  const { applyWhatWasAsked } = await import("../../src/renderer/src/askedChanges");
-  const answer = conversationWithOnlyMade(application, "made-held");
-  await applyWhatWasAsked(answer.id, {
-    askedFromItem: { kind: "mind", mindId: "overview" },
-  });
-  emitConversation(answer);
-  await eventually(() => (applied > 0 ? true : null));
-
-  useAppStore.setState({ layout: layoutShowing({ kind: "mind", mindId: "other" }) });
-  writing.resolve(application);
-
-  const open = await eventually(() => openedMade(opens, "made-held"));
-  expect(open.behind).toBe(true);
-});
-
 // Value: protects=an editor activated during core apply gets its line and Undo immediately; fails_when=the background return misses its earlier open event; why_new=review found the activation race; seam=editor registration inside the core response; no_claim=inactive recovery (covered separately)
 test("an editor opened during a background core apply is followed immediately", async () => {
   const { doc, application } = applicationWithChange(false);
@@ -712,21 +407,17 @@ test("an editor opened during a background core apply is followed immediately", 
       releaseAskedChanges: async () => undefined,
     },
     {
-      apply: async (input) => {
-        if (input.mindId !== "mind") return null;
+      apply: async () => {
         editor = editorWith(doc);
         onTestFinished(registerMindEditor("mind", editor));
         return application;
       },
     },
   );
-  const { applyWhatWasAsked, useAskedChanges } = await import(
-    "../../src/renderer/src/askedChanges"
-  );
-  const answer = conversationWithMadeChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
+  const { applyTurn, useAskedChanges } = await import("../../src/renderer/src/askedChanges");
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
   await eventually(() => (editor && appliedLineIn(editor.state)?.kind === "applied" ? true : null));
   expect(useUndo.getState().done).toHaveLength(1);
   doc.destroy();
@@ -743,20 +434,18 @@ test("the line of a turn's applied changes names the turn", async () => {
       releaseAskedChanges: async () => undefined,
     },
     {
-      apply: async (input) => {
-        if (input.mindId !== "mind") return null;
+      apply: async () => {
         editor = editorWith(doc);
         onTestFinished(registerMindEditor("mind", editor));
         return application;
       },
     },
   );
-  const { applyWhatWasAsked } = await import("../../src/renderer/src/askedChanges");
-  const answer = conversationWithMadeChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
+  const { applyTurn } = await import("../../src/renderer/src/askedChanges");
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
   const line = await eventually(() => (editor ? appliedLineIn(editor.state) : null));
-  expect(line).toMatchObject({ kind: "applied", turn: answer.id });
+  expect(line).toMatchObject({ kind: "applied", turn: turnId });
   doc.destroy();
 });
 
@@ -776,21 +465,17 @@ test("an editor behind the accepted update recovers its line and Undo on arrival
       },
     },
     {
-      apply: async (input) => {
-        if (input.mindId !== "mind") return null;
+      apply: async () => {
         editor = editorWith(lagging);
         onTestFinished(registerMindEditor("mind", editor));
         return application;
       },
     },
   );
-  const { applyWhatWasAsked, useAskedChanges } = await import(
-    "../../src/renderer/src/askedChanges"
-  );
-  const answer = conversationWithMadeChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
+  const { applyTurn, useAskedChanges } = await import("../../src/renderer/src/askedChanges");
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
   expect(useUndo.getState().done).toHaveLength(0);
   expect(releases).toBe(0);
 
@@ -803,65 +488,7 @@ test("an editor behind the accepted update recovers its line and Undo on arrival
   doc.destroy();
 });
 
-// Value: protects=regeneration waits for in-flight Redo then undoes once; fails_when=old text survives or the old stack entry remains; why_new=review reproduced the race; seam=real conversation-finish path and global Redo; no_claim=multi-window remote edits (single-window sequence)
-test("regeneration waits for in-flight core Redo and undoes it once", async () => {
-  const { doc, application } = applicationWithChange(false);
-  const deferred: { finish?: (vector: AskedChangeTransition | null) => void } = {};
-  let undoCalls = 0;
-  mountDom(
-    {
-      undoAskedChanges: async () => {
-        undoCalls += 1;
-        return transitionOfMind(doc);
-      },
-      redoAskedChanges: () =>
-        new Promise((resolve) => {
-          deferred.finish = resolve;
-        }),
-      releaseAskedChanges: async () => undefined,
-    },
-    { apply: async () => application },
-  );
-  const { onAskedApplied, undoCoreChange } = await import("../../src/renderer/src/appliedEdits");
-  const { applyWhatWasAsked } = await import("../../src/renderer/src/askedChanges");
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  const editor = editorWith(doc);
-  const followed = new Promise<FollowedSteps>((resolve) => {
-    const stop = onAskedApplied((_mindId, _requests, applied) => {
-      stop();
-      resolve(applied.followed);
-    });
-  });
-  emitConversation(answer);
-  const unregister = registerMindEditor("mind", editor);
-  onTestFinished(unregister);
-  const followedSteps = await followed;
-  await undoCoreChange(followedSteps);
-  expect(undoCalls).toBe(1);
-  const change = useUndo.getState().undone.at(-1);
-  if (!change) throw new Error("The core change wasn't offered as Redo.");
-  const redoing = useUndo.getState().redo();
-  const making = applyWhatWasAsked(answer.id);
-  let completed = false;
-  void making.then(() => {
-    completed = true;
-  });
-  for (let index = 0; index < 4; index++) await Promise.resolve();
-  expect(completed).toBe(false);
-  expect(undoCalls).toBe(1);
-  if (!deferred.finish) throw new Error("Redo wasn't held.");
-  deferred.finish(transitionOfMind(doc));
-  await redoing;
-  await making;
-  expect(undoCalls).toBe(2);
-  expect(useUndo.getState().done).toEqual([]);
-  expect(useUndo.getState().undone).toEqual([]);
-  expect(useUndo.getState().running).toBeNull();
-  doc.destroy();
-});
-
-// Value: protects=headless Undo keeps a working global Redo and regeneration still releases once; fails_when=the initial Undo releases the only core entry; why_new=independent review found no Redo route; seam=real card Undo, global Redo and re-ask; no_claim=editor-follower Redo (covered separately)
+// Value: protects=headless Undo keeps a working global Redo; fails_when=the initial Undo releases the only core entry; why_new=independent review found no Redo route; seam=real card Undo and global Redo; no_claim=editor-follower Redo (covered separately)
 test("a failed open leaves working card Undo and global Redo", async () => {
   const { doc, application } = applicationWithChange(false);
   let undoCalls = 0;
@@ -888,16 +515,15 @@ test("a failed open leaves working card Undo and global Redo", async () => {
       },
     },
   );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-  undoAsked(answer.id, "mind");
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
+  undoAsked(turnId, "mind");
   await eventually(() =>
-    useAskedChanges.getState().outcomes[answer.id]?.mind === "undone" ? "undone" : null,
+    useAskedChanges.getState().outcomes[turnId]?.mind === "undone" ? "undone" : null,
   );
   expect(undoCalls).toBe(1);
   expect(releases).toBe(0);
@@ -906,14 +532,9 @@ test("a failed open leaves working card Undo and global Redo", async () => {
   await useUndo.getState().redo();
   expect(redoCalls).toBe(1);
   expect(releases).toBe(0);
-  expect(useAskedChanges.getState().outcomes[answer.id]?.mind).toBe("applied");
+  expect(useAskedChanges.getState().outcomes[turnId]?.mind).toBe("applied");
   expect(useUndo.getState().done).toHaveLength(1);
 
-  await applyWhatWasAsked(answer.id);
-  expect(undoCalls).toBe(2);
-  expect(releases).toBe(1);
-  expect(useUndo.getState().done).toEqual([]);
-  expect(useUndo.getState().undone).toEqual([]);
   doc.destroy();
 });
 
@@ -943,24 +564,21 @@ test("headless Undo preserves unrelated Redo history", async () => {
   };
   useUndo.getState().push(other);
   await useUndo.getState().undo();
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
 
-  undoAsked(answer.id, "mind");
+  undoAsked(turnId, "mind");
   await eventually(() =>
-    useAskedChanges.getState().outcomes[answer.id]?.mind === "undone" ? "undone" : null,
+    useAskedChanges.getState().outcomes[turnId]?.mind === "undone" ? "undone" : null,
   );
 
   expect(useUndo.getState().undone).toHaveLength(2);
   await useUndo.getState().redo();
   expect(otherRedos).toBe(0);
-  expect(useUndo.getState().undone).toEqual([other]);
-  await applyWhatWasAsked(answer.id);
   expect(useUndo.getState().undone).toEqual([other]);
   doc.destroy();
 });
@@ -991,20 +609,19 @@ test.each([null, new Error("IPC failed")])(
         },
       },
     );
-    const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+    const { applyTurn, undoAsked, useAskedChanges } = await import(
       "../../src/renderer/src/askedChanges"
     );
-    const answer = conversationWithChange(application);
-    await applyWhatWasAsked(answer.id);
-    emitConversation(answer);
-    await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-    undoAsked(answer.id, "mind");
+    const turnId = nextTurn();
+    void applyTurn(turnId, CHANGED, () => CHANGED);
+    await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
+    undoAsked(turnId, "mind");
     await eventually(() => (useUndo.getState().line ? true : null));
 
     expect(useUndo.getState().line).toMatchObject({ problem: { step: "undo" } });
     expect(releases).toBe(1);
     expect(useUndo.getState().running).toBeNull();
-    undoAsked(answer.id, "mind");
+    undoAsked(turnId, "mind");
     await Promise.resolve();
     expect(undoCalls).toBe(1);
     doc.destroy();
@@ -1034,16 +651,15 @@ test("a failed headless Redo reports and closes the lifecycle", async () => {
       },
     },
   );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-  undoAsked(answer.id, "mind");
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
+  undoAsked(turnId, "mind");
   await eventually(() =>
-    useAskedChanges.getState().outcomes[answer.id]?.mind === "undone" ? "undone" : null,
+    useAskedChanges.getState().outcomes[turnId]?.mind === "undone" ? "undone" : null,
   );
 
   await useUndo.getState().redo();
@@ -1053,50 +669,6 @@ test("a failed headless Redo reports and closes the lifecycle", async () => {
   expect(useUndo.getState().running).toBeNull();
   await useUndo.getState().redo();
   expect(redoCalls).toBe(1);
-  doc.destroy();
-});
-
-// Value: protects=regeneration after headless Undo releases without applying a second Undo; fails_when=the retained Redo entry leaks or is undone again; why_new=headless Redo requires retaining the core entry; seam=card Undo then re-ask; no_claim=the successful Redo path (covered above)
-test("regeneration after headless Undo releases without a second Undo", async () => {
-  const { doc, application } = applicationWithChange(false);
-  let undoCalls = 0;
-  let releases = 0;
-  mountDom(
-    {
-      undoAskedChanges: async () => {
-        undoCalls += 1;
-        return transitionOfMind(doc);
-      },
-      redoAskedChanges: async () => transitionOfMind(doc),
-      releaseAskedChanges: async () => {
-        releases += 1;
-      },
-    },
-    {
-      apply: async () => application,
-      layout: async () => {
-        throw new Error("Open failed.");
-      },
-    },
-  );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
-    "../../src/renderer/src/askedChanges"
-  );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-  undoAsked(answer.id, "mind");
-  await eventually(() =>
-    useAskedChanges.getState().outcomes[answer.id]?.mind === "undone" ? "undone" : null,
-  );
-
-  await applyWhatWasAsked(answer.id);
-
-  expect(undoCalls).toBe(1);
-  expect(releases).toBe(1);
-  expect(useUndo.getState().done).toEqual([]);
-  expect(useUndo.getState().undone).toEqual([]);
   doc.destroy();
 });
 
@@ -1116,8 +688,7 @@ test("editor recovery waits for an in-flight headless Undo", async () => {
       },
     },
     {
-      apply: async (input) => {
-        if (input.mindId !== "mind") return null;
+      apply: async () => {
         applyCalls += 1;
         return applyCalls === 1 ? application : recovery.promise;
       },
@@ -1126,17 +697,16 @@ test("editor recovery waits for an in-flight headless Undo", async () => {
       },
     },
   );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
   const editor = editorWith(doc);
   onTestFinished(registerMindEditor("mind", editor));
   await eventually(() => (applyCalls === 2 ? true : null));
-  undoAsked(answer.id, "mind");
+  undoAsked(turnId, "mind");
   await eventually(() => (useUndo.getState().running ? true : null));
 
   recovery.resolve(application);
@@ -1146,7 +716,7 @@ test("editor recovery waits for an in-flight headless Undo", async () => {
 
   expect(useUndo.getState().done).toEqual([]);
   expect(useUndo.getState().undone).toHaveLength(1);
-  expect(useAskedChanges.getState().outcomes[answer.id]?.mind).toBe("undone");
+  expect(useAskedChanges.getState().outcomes[turnId]?.mind).toBe("undone");
   expect(releases).toBe(0);
   doc.destroy();
 });
@@ -1168,8 +738,7 @@ test("editor recovery waits for a queued headless Undo", async () => {
       releaseAskedChanges: async () => undefined,
     },
     {
-      apply: async (input) => {
-        if (input.mindId !== "mind") return null;
+      apply: async () => {
         applyCalls += 1;
         return applyCalls === 1 ? application : recovery.promise;
       },
@@ -1178,13 +747,12 @@ test("editor recovery waits for a queued headless Undo", async () => {
       },
     },
   );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
   const other = {
     said: () => "Other change",
     undo: () => otherUndo.promise,
@@ -1195,7 +763,7 @@ test("editor recovery waits for a queued headless Undo", async () => {
   const editor = editorWith(doc);
   onTestFinished(registerMindEditor("mind", editor));
   await eventually(() => (applyCalls === 2 ? true : null));
-  undoAsked(answer.id, "mind");
+  undoAsked(turnId, "mind");
 
   recovery.resolve(application);
   for (let index = 0; index < 3; index++) await Promise.resolve();
@@ -1205,7 +773,7 @@ test("editor recovery waits for a queued headless Undo", async () => {
   await undoSettled();
 
   expect(undoCalls).toBe(1);
-  expect(useAskedChanges.getState().outcomes[answer.id]?.mind).toBe("undone");
+  expect(useAskedChanges.getState().outcomes[turnId]?.mind).toBe("undone");
   expect(useUndo.getState().undone).toHaveLength(2);
   doc.destroy();
 });
@@ -1227,8 +795,7 @@ test("a card Undo queued after recovery's wait still runs", async () => {
       releaseAskedChanges: async () => undefined,
     },
     {
-      apply: async (input) => {
-        if (input.mindId !== "mind") return null;
+      apply: async () => {
         applyCalls += 1;
         return applyCalls === 1 ? application : recovery.promise;
       },
@@ -1237,16 +804,15 @@ test("a card Undo queued after recovery's wait still runs", async () => {
       },
     },
   );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-  undoAsked(answer.id, "mind");
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
+  undoAsked(turnId, "mind");
   await eventually(() =>
-    useAskedChanges.getState().outcomes[answer.id]?.mind === "undone" ? "undone" : null,
+    useAskedChanges.getState().outcomes[turnId]?.mind === "undone" ? "undone" : null,
   );
   await useUndo.getState().redo();
   const other = {
@@ -1262,13 +828,13 @@ test("a card Undo queued after recovery's wait still runs", async () => {
   recovery.resolve(application);
   for (let index = 0; index < 3; index++) await Promise.resolve();
 
-  undoAsked(answer.id, "mind");
+  undoAsked(turnId, "mind");
   otherUndo.resolve();
   await earlier;
   await undoSettled();
 
   expect(undoCalls).toBe(2);
-  expect(useAskedChanges.getState().outcomes[answer.id]?.mind).toBe("undone");
+  expect(useAskedChanges.getState().outcomes[turnId]?.mind).toBe("undone");
   expect(useUndo.getState().undone).toHaveLength(2);
   doc.destroy();
 });
@@ -1288,8 +854,7 @@ test("headless Redo keeps its change until the editor follower exists", async ()
       },
     },
     {
-      apply: async (input) => {
-        if (input.mindId !== "mind") return null;
+      apply: async () => {
         applyCalls += 1;
         return applyCalls === 1 ? application : recovery.promise;
       },
@@ -1298,13 +863,12 @@ test("headless Redo keeps its change until the editor follower exists", async ()
       },
     },
   );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
   const other = {
     said: () => "Other change",
     undo: async () => undefined,
@@ -1312,9 +876,9 @@ test("headless Redo keeps its change until the editor follower exists", async ()
   };
   useUndo.getState().push(other);
   await useUndo.getState().undo();
-  undoAsked(answer.id, "mind");
+  undoAsked(turnId, "mind");
   await eventually(() =>
-    useAskedChanges.getState().outcomes[answer.id]?.mind === "undone" ? "undone" : null,
+    useAskedChanges.getState().outcomes[turnId]?.mind === "undone" ? "undone" : null,
   );
   const editor = editorWith(doc);
   onTestFinished(registerMindEditor("mind", editor));
@@ -1352,14 +916,11 @@ test("a later editor shows the line again from the core's application without ap
       },
     },
   );
-  const { applyWhatWasAsked, useAskedChanges } = await import(
-    "../../src/renderer/src/askedChanges"
-  );
+  const { applyTurn, useAskedChanges } = await import("../../src/renderer/src/askedChanges");
   const { onAskedApplied } = await import("../../src/renderer/src/appliedEdits");
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   const followed = new Promise<FollowedSteps>((resolve) => {
     const stop = onAskedApplied((_mindId, _requests, applied) => {
@@ -1389,24 +950,22 @@ test("Undo pressed while the Note opens stays undone when its editor opens (#230
       releaseAskedChanges: async () => undefined,
     },
     {
-      apply: async (input) => {
-        if (input.mindId !== "mind") return null;
+      apply: async () => {
         applyCalls += 1;
         return application;
       },
       layout: () => opening.promise,
     },
   );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-  undoAsked(answer.id, "mind");
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
+  undoAsked(turnId, "mind");
   await eventually(() =>
-    useAskedChanges.getState().outcomes[answer.id]?.mind === "undone" ? "undone" : null,
+    useAskedChanges.getState().outcomes[turnId]?.mind === "undone" ? "undone" : null,
   );
   opening.reject(new Error("Open failed."));
   for (let index = 0; index < 10; index++) await Promise.resolve();
@@ -1416,7 +975,7 @@ test("Undo pressed while the Note opens stays undone when its editor opens (#230
   await undoSettled();
 
   expect(applyCalls).toBe(1);
-  expect(useAskedChanges.getState().outcomes[answer.id]?.mind).toBe("undone");
+  expect(useAskedChanges.getState().outcomes[turnId]?.mind).toBe("undone");
   expect(nextToRedo(useUndo.getState())).toBeDefined();
   doc.destroy();
 });
@@ -1425,7 +984,7 @@ test("Undo pressed while the Note opens stays undone when its editor opens (#230
 test("an editor opened while the card's Undo runs doesn't ask the core to apply again (#2302)", async () => {
   const { doc, application } = applicationWithChange(false);
   const undoing = Promise.withResolvers<AskedChangeTransition | null>();
-  const answer = conversationWithChange(application);
+  const turnId = nextTurn();
   let applyCalls = 0;
   mountDom(
     {
@@ -1434,9 +993,7 @@ test("an editor opened while the card's Undo runs doesn't ask the core to apply 
       releaseAskedChanges: async () => undefined,
     },
     {
-      apply: async (input) => {
-        // Answers of earlier tests in this file are still followed: only this one's count.
-        if (input.answerId !== answer.id) return null;
+      apply: async () => {
         applyCalls += 1;
         return application;
       },
@@ -1445,13 +1002,12 @@ test("an editor opened while the card's Undo runs doesn't ask the core to apply 
       },
     },
   );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-  undoAsked(answer.id, "mind");
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
+  undoAsked(turnId, "mind");
   await eventually(() => (useUndo.getState().running ? true : null));
   const editor = editorWith(doc);
   onTestFinished(registerMindEditor("mind", editor));
@@ -1461,7 +1017,7 @@ test("an editor opened while the card's Undo runs doesn't ask the core to apply 
   for (let index = 0; index < 10; index++) await Promise.resolve();
 
   expect(applyCalls).toBe(1);
-  expect(useAskedChanges.getState().outcomes[answer.id]?.mind).toBe("undone");
+  expect(useAskedChanges.getState().outcomes[turnId]?.mind).toBe("undone");
   doc.destroy();
 });
 
@@ -1476,20 +1032,19 @@ test("Undo while the Note opens, then another change, leaves it undone when the 
       releaseAskedChanges: async () => undefined,
     },
     {
-      apply: async (input) => (input.mindId === "mind" ? application : null),
+      apply: async () => application,
       layout: () => opening.promise,
     },
   );
-  const { applyWhatWasAsked, undoAsked, useAskedChanges } = await import(
+  const { applyTurn, undoAsked, useAskedChanges } = await import(
     "../../src/renderer/src/askedChanges"
   );
-  const answer = conversationWithChange(application);
-  await applyWhatWasAsked(answer.id);
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-  undoAsked(answer.id, "mind");
+  const turnId = nextTurn();
+  void applyTurn(turnId, CHANGED, () => CHANGED);
+  await eventually(() => useAskedChanges.getState().outcomes[turnId]?.mind ?? null);
+  undoAsked(turnId, "mind");
   await eventually(() =>
-    useAskedChanges.getState().outcomes[answer.id]?.mind === "undone" ? "undone" : null,
+    useAskedChanges.getState().outcomes[turnId]?.mind === "undone" ? "undone" : null,
   );
   useUndo.getState().push({ said: () => "Another change", undo: async () => undefined });
   opening.resolve(OPEN_LAYOUT);

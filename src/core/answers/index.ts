@@ -92,7 +92,6 @@ import type { AnswerUnreadPlace } from "../unreadFilesRule";
 import type { WorkWall } from "../workWall";
 import { contentHash, type NodeJSON, textAttribute, topLevelBlocks } from "./blocks";
 import { answerLanguage, whole } from "./calculations";
-import type { ChangedScale } from "./changedScale";
 import {
   type AnswerCheckInput,
   type JudgementCut,
@@ -337,8 +336,6 @@ export interface CellAnswer {
   /** Its Blocks, each marker a Citation node, its words AI text (`GENERATED_MARK`). */
   blocks: NodeJSON[];
   citations: MarkedCitation[];
-  /** An amount it writes at another scale than its Citations give it. */
-  changedScale: ChangedScale | null;
   error: ProviderError | null;
 }
 
@@ -2715,7 +2712,6 @@ export function createAnswers(options: AnswersOptions) {
                   markdown: answer.markdown,
                   blocks: answer.blocks(),
                   citations: answer.citations(),
-                  changedScale: null,
                   error: outcome.status === "failed" ? outcome.error : null,
                 });
               }

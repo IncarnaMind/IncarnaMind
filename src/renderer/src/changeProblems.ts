@@ -1,12 +1,6 @@
-/**
- * What an Answer in the assistant says under its reply about the changes it
- * couldn't make: changes waiting in a Mind that kept it from changing
- * the text, what wasn't done of a change its reply still claims, and why a
- * call changed nothing. Only data and words.
- */
-import type { AnswerSteps, AnswerToolCall, ConversationAnswer, MindProblem } from "../../core/api";
+/** Why a call of an old Answer changed nothing in a Note, on its row. Only data and words. */
+import type { AnswerToolCall, MindProblem } from "../../core/api";
 import { REFUSAL_WORDS } from "../../shared/changeRefusals";
-import { changedMinds } from "./changedMinds";
 import type { Translate } from "./objects";
 
 const field = (call: AnswerToolCall, name: string): string => {
@@ -17,56 +11,6 @@ const field = (call: AnswerToolCall, name: string): string => {
 /** The Mind a call names before it has changed one: the name it gave, else the Mind in focus. */
 export const namedMind = (t: Translate, call: AnswerToolCall): string =>
   field(call, "mind") || field(call, "title") || t("mindCall.thisMind");
-
-/**
- * The Mind whose waiting changes kept the Answer from changing it, and how
- * many wait there (0: not known); null when none did, or a later call of the
- * Answer changed that Mind after all.
- */
-export function waitingProblemOf(
-  answer: Pick<ConversationAnswer, "toolCalls">,
-): { mindId: string; count: number } | null {
-  const calls = answer.toolCalls;
-  for (let at = calls.length - 1; at >= 0; at--) {
-    const problem = calls[at]?.mindProblem;
-    if (problem?.kind !== "waiting") continue;
-    const later = calls.slice(at + 1).some((call) => call.mindChange?.mindId === problem.mindId);
-    return later ? null : { mindId: problem.mindId, count: problem.count };
-  }
-  return null;
-}
-
-/**
- * The line under a reply that still claims a change none of its calls made, once asked again
- * (#1559). With no Mind changed, "Nothing was written: {reason}", the reason being what the
- * first write call that changed nothing says, else that none ran; with one changed, whose card
- * says how, that not all the reply says was done. Null for no such claim.
- */
-export function unbackedClaimLine(
-  t: Translate,
-  answer: {
-    steps: Pick<AnswerSteps, "unbackedClaims"> | null;
-    toolCalls: ConversationAnswer["toolCalls"];
-  },
-): string | null {
-  if ((answer.steps?.unbackedClaims ?? []).length === 0) return null;
-  if (changedMinds(answer).length > 0) return t("answer.notAllDone");
-  const failed = answer.toolCalls.find(
-    (call) => call.source === "minds" && call.status === "failed" && call.tool !== "read_mind",
-  );
-  const mind = failed ? namedMind(t, failed) : "";
-  const reason = !failed
-    ? t("answer.notWritten.noCall")
-    : (failed.mindProblem && problemText(t, failed.mindProblem, mind)) ||
-      t(failed.tool === "create_mind" ? "mindCall.createFailed" : "mindCall.failed", { mind });
-  return t("answer.notWritten", { reason });
-}
-
-/** Whether an Answer's reply has no Citation though the model was asked for them, so nothing in it was checked (#1415). */
-export const uncitedReply = (answer: {
-  steps: Pick<AnswerSteps, "notCitedAfterAsking"> | null;
-  citations: ConversationAnswer["citations"];
-}): boolean => answer.steps?.notCitedAfterAsking === true && answer.citations.length === 0;
 
 /** Why a call of a Minds' Tool changed nothing, in its row's words; null for one of no kind it knows. */
 export function problemText(t: Translate, problem: MindProblem, mind: string): string | null {

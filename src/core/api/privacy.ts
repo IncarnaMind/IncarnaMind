@@ -257,27 +257,6 @@ export interface SaveJevSettingsInput {
   reviewBand?: JevReviewBand;
 }
 
-/**
- * What an approval card named the Answer read (#2240).
- */
-export interface ApprovalReadText {
-  /** One entry per Document, by its id: two Documents with one name are two. */
-  documents: string[];
-  /** Web pages read, by host, one entry for each page. */
-  webPages: string[];
-  /** Pages whose title alone was seen, by host, one entry for each page. */
-  webPageTitles: string[];
-  /** Web search's results, Find sources' included. */
-  webSearchResults: boolean;
-  /** One entry per Connector whose results the Answer read, by its id. */
-  connectors: string[];
-  /** A Skill script's or an Analysis's output. */
-  scriptOutput: boolean;
-  transcript: boolean;
-  /** Some text the kinds here cannot name. */
-  otherText: boolean;
-}
-
 /** Where an Effect happens. "anywhere" when IncarnaMind can't tell, e.g. for an unconfined script. */
 export type EffectScope =
   | { kind: "documents" } // IncarnaMind's index of the User's Documents

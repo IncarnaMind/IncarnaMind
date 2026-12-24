@@ -579,8 +579,7 @@ function namedIn(
   facts: ChangeCounts,
   turn: string | undefined,
 ): ChangeCounts {
-  if (facts.changed + facts.wrote !== 1 || facts.tables > 0 || (facts.charts ?? 0) > 0)
-    return facts;
+  if (facts.changed + facts.wrote !== 1 || facts.tables > 0) return facts;
   const { named } = changedBlocksOf(state, changes);
   if (!named) return facts;
   if (turn) rememberNamed(turn, named);
@@ -819,7 +818,6 @@ export interface AppliedRollback {
 /** The assistant's changes, applied: their steps of Undo, and the changes that were taken. */
 export interface AppliedAsked {
   followed: FollowedSteps;
-  accepted: readonly string[];
 }
 
 type AskedApplied = (mindId: string, requests: ReadonlySet<string>, asked: AppliedAsked) => void;
@@ -839,7 +837,6 @@ function followCoreUndo(
   let listening = true;
   let invalidated = !current;
   let expected: AskedChangeTransition | null = null;
-  let pending: Promise<void> = Promise.resolve();
   let lineBeforeUndo: AppliedLine | null = null;
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -920,14 +917,13 @@ function followCoreUndo(
     onTop: () => state === "done" && onTop && !isGone(edit),
     canRedo: () => state === "undone" && redoable && !isGone(edit),
     add: invalidate,
-    settled: () => pending,
     release,
     undo: () => {
       if (state !== "done" || !onTop || busy) return false;
       busy = true;
       expected = null;
       lineBeforeUndo = edit.editor.isDestroyed ? null : appliedLineIn(edit.editor.state);
-      const operation = (async () => {
+      return (async () => {
         try {
           const transition = await core.undoAskedChanges(undoId);
           if (transition) {
@@ -950,14 +946,12 @@ function followCoreUndo(
           notify();
         }
       })();
-      pending = operation.then(() => undefined);
-      return operation;
     },
     redo: () => {
       if (state !== "undone" || !redoable || busy) return false;
       busy = true;
       expected = null;
-      const operation = (async () => {
+      return (async () => {
         try {
           const transition = await core.redoAskedChanges(undoId);
           if (transition) {
@@ -979,8 +973,6 @@ function followCoreUndo(
           notify();
         }
       })();
-      pending = operation.then(() => undefined);
-      return operation;
     },
     observe: (listener) => {
       listeners.add(listener);
@@ -996,7 +988,7 @@ const coreUndoRegistrations = new WeakMap<
 
 function offerCoreUndo(edit: Applying, followed: FollowedSteps, facts: ChangeCounts): void {
   const change: Undoable = {
-    said: (t) => changeFact(t, facts, null),
+    said: (t) => changeFact(t, facts),
     shownAt: pageUndoPlace,
     undo: async () => {
       const undone = await followed.undo();
@@ -1143,11 +1135,6 @@ export function applyArrived(
   }
   const request = first?.request ?? [...requests][0];
   if (!request) return null;
-  const accepted = application
-    ? application.accepted
-    : proposalsIn(editor.state.doc)
-        .filter((each) => requests.has(each.request))
-        .map((each) => each.id);
   const owner = historyOwnerOf(editor);
   const edit = beginEdit(editor, mindId, `assistant:${request}`);
   if (!edit) return null;
@@ -1241,7 +1228,7 @@ export function applyArrived(
     lastApplied.set(owner, edit);
     const { followed } = edit;
     if (followed) {
-      for (const listener of applied) listener(mindId, requests, { followed, accepted });
+      for (const listener of applied) listener(mindId, requests, { followed });
     }
     let offer: EditorUndoOffer | null = null;
     let shownLine: Extract<AppliedLine, { kind: "applied" }> | null = null;
@@ -1285,7 +1272,7 @@ export function applyArrived(
           void followed?.release?.();
         }
       } else {
-        offer = offerEditorUndo(editor, (t) => changeFact(t, said, null), pageUndoPlace);
+        offer = offerEditorUndo(editor, (t) => changeFact(t, said), pageUndoPlace);
       }
     }
     if (onRollback && rollbackTracker) {
@@ -1438,7 +1425,6 @@ export function applyArrivedInHistory(
   }
   const entries = aiUseOfAccepted(doc, mindId, resolved, new Date().toISOString());
   if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
-  const accepted = resolved.map((each) => each.id);
   edit.followed = followStepsInHistory(history, edit.steps);
   lastApplied.set(history, edit);
   pendingHidden.set(history, {
@@ -1450,18 +1436,11 @@ export function applyArrivedInHistory(
   });
   const { followed } = edit;
   if (followed) {
-    for (const listener of applied) listener(mindId, requests, { followed, accepted });
+    for (const listener of applied) listener(mindId, requests, { followed });
   }
-  offerHistoryUndo(
-    history,
-    (t) => changeFact(t, facts, null),
-    pageUndoPlace,
-    undefined,
-    undefined,
-    {
-      silent: true,
-    },
-  );
+  offerHistoryUndo(history, (t) => changeFact(t, facts), pageUndoPlace, undefined, undefined, {
+    silent: true,
+  });
   return "applied";
 }
 
@@ -1566,7 +1545,6 @@ export function actOnAppliedEdit(editor: Editor, action: AppliedAction): void {
 
 function agentChangeFacts(change: AgentNoteChange): ChangeCounts {
   return {
-    created: false,
     changed: change.changed,
     wrote: change.added,
     tables: change.tables,

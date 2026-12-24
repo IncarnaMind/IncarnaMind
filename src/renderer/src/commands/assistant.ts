@@ -85,7 +85,6 @@ export const assistantCommands: readonly Command[] = [
   {
     // ⌘J, as in Cursor: asking, wherever the User is.
     id: "composer.focus",
-    assistant: false,
     label: "command.composer.focus",
     shortcut: { keys: KEYS_FROM_CANVASES["composer.focus"] },
     group: "main",

@@ -9,7 +9,7 @@
  * The modules under `src/core/api/` take type-only imports for the same reason.
  */
 
-export type { CommandTarget, OfferedCommand, Yours } from "../shared/commands";
+export type { CommandTarget, Yours } from "../shared/commands";
 export type {
   CallHelpKind,
   HelpKeys,

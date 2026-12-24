@@ -42,8 +42,6 @@ export const viewerSelectionCommands: readonly Command[] = [
   },
   {
     id: "viewer.selection.useAsCitation",
-    // It answers a sentence's card in the User's own window, words they selected there (#1554).
-    assistant: false,
     label: "claim.useAsCitation",
     group: "main",
     // Undo, on its line, or ⌘Z in the Note, takes the Citation back with the check it had.
@@ -53,7 +51,6 @@ export const viewerSelectionCommands: readonly Command[] = [
   },
   {
     id: "viewer.slide.ask",
-    assistant: false,
     label: "command.viewer.slide.ask",
     group: "main",
     // × on its chip takes it out of the composer.
@@ -63,7 +60,6 @@ export const viewerSelectionCommands: readonly Command[] = [
   },
   {
     id: "viewer.area.select",
-    assistant: false,
     label: "command.viewer.area.select",
     group: "main",
     // Esc stops it, and nothing changes.
@@ -73,7 +69,6 @@ export const viewerSelectionCommands: readonly Command[] = [
   },
   {
     id: "viewer.area.highlight",
-    assistant: false,
     label: "command.annotations.highlightArea",
     group: "main",
     // Delete takes the highlight back, with Undo.
@@ -83,7 +78,6 @@ export const viewerSelectionCommands: readonly Command[] = [
   },
   {
     id: "viewer.range.ask",
-    assistant: false,
     label: "command.viewer.range.ask",
     group: "main",
     // × on its chip takes it out of the composer.
@@ -111,7 +105,6 @@ export const viewerSelectionCommands: readonly Command[] = [
   },
   {
     id: "viewer.selection.ask",
-    assistant: false,
     label: "command.viewer.selection.ask",
     group: "main",
     // × on its chip takes it out of the composer.

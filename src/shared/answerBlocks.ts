@@ -466,15 +466,6 @@ export function markersIn(text: string): number[] {
   return markers;
 }
 
-/** The markers an Answer's text shows that no Citation of it has, each once. */
-export function markersWithoutCitation(answer: {
-  text: string;
-  citations: readonly Pick<MarkedCitation, "marker">[];
-}): number[] {
-  const cited = new Set(answer.citations.map(({ marker }) => marker));
-  return [...new Set(markersIn(answer.text))].filter((marker) => !cited.has(marker));
-}
-
 /** Where the stand-ins of `shownRanges` count from: higher than any marker an Answer writes. */
 const STAND_IN = 9000;
 

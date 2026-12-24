@@ -23,7 +23,6 @@ import type {
   RunEstimate,
   TextStretch,
 } from "../../core/api";
-import { TranslatableError } from "../../core/errors";
 import { contradictionWatchOf } from "../../shared/contradictionWatch";
 import { mailThreadChecked } from "../../shared/mailThread";
 import { mindCheckOf, observeMindCheck } from "../../shared/mindCheck";
@@ -46,7 +45,6 @@ import {
   withCheckAll,
 } from "./checks";
 import { clientId } from "./clientId";
-import { readinessKey, serviceName } from "./components/providers/shared";
 import { checkContradictionsNow, dismissContradictions, watchSentencesNow } from "./contradictions";
 import { core } from "./core";
 import { estimateLine } from "./cost";
@@ -58,7 +56,6 @@ import { editorDoc } from "./editor/proposalReview";
 import { languageNow, translateNow } from "./i18n";
 import { frontTabOfMind, groupsMerged } from "./layoutSlice";
 import { modelInUseOf } from "./modelInUse";
-import { noDocumentsWording } from "./noDocumentsWording";
 import { noModelSetUp } from "./noModelSetUp";
 import { useAppStore } from "./store";
 
@@ -130,14 +127,9 @@ function clearAsk(mindId: string): void {
   });
 }
 
-/** Not now: the question goes as the User's no, and the Note is free for another window's Check. */
+/** The question goes: Not now, the card closing, or another Check starting. Its Note is free again. */
 export function dismissMindCheck(mindId: string): void {
-  void settleAskedNote(mindId, "declined");
-}
-
-/** The card closed on the question (Esc, ×, or the Note closing): it goes as closed, never Not now. */
-export function closeMindCheckAsk(mindId: string): void {
-  void settleAskedNote(mindId, "closed");
+  void freeAskedNote(mindId);
 }
 
 /**
@@ -145,24 +137,13 @@ export function closeMindCheckAsk(mindId: string): void {
  * badge to reopen, while Esc, the badge's ×, and the Note closing close it.
  */
 export function cardClosed(mindId: string, how: "escape" | "toggle" | "note" | "outside"): void {
-  if (how === "outside") return;
-  closeMindCheckAsk(mindId);
+  if (how !== "outside") dismissMindCheck(mindId);
 }
 
-/**
- * A Check that starts while a question waits (a second request, Check every sentence again, a
- * retry): the question gives way as closed; the User never chose Not now.
- */
 async function freeAskedNote(mindId: string): Promise<void> {
-  await settleAskedNote(mindId, "closed");
-}
-
-async function settleAskedNote(mindId: string, answer: "declined" | "closed"): Promise<void> {
   const asking = useMindCheck.getState().asking[mindId];
   clearAsk(mindId);
-  if (!asking) return;
-  settle(asking.requestId, { kind: answer });
-  await releaseHold(asking.requestId);
+  if (asking) await releaseHold(asking.requestId);
 }
 
 async function releaseHold(requestId: string): Promise<void> {
@@ -178,34 +159,11 @@ onHeldCheckEnded((mindId, requestId) => {
   const asking = useMindCheck.getState().asking[mindId];
   if (asking?.requestId !== requestId) return;
   clearAsk(mindId);
-  settle(requestId, { kind: "cancelled" });
 });
 
 /** How a Check the window started ended: its result, a failure, or the question it asked. */
 type CheckEnd = CheckMindResult | { kind: "threw"; error: unknown };
-type CheckOutcome = CheckEnd | { kind: "asked"; requestId: string } | null;
-type CheckAnswer = CheckEnd | { kind: "declined" } | { kind: "closed" };
-
-/** What each Check that asked a question comes to, by the request it asked for. */
-const answers = new Map<
-  string,
-  { promise: Promise<CheckAnswer>; resolve(answer: CheckAnswer): void }
->();
-
-function waitForAnswer(requestId: string): void {
-  let resolve!: (answer: CheckAnswer) => void;
-  const promise = new Promise<CheckAnswer>((done) => {
-    resolve = done;
-  });
-  answers.set(requestId, { promise, resolve });
-}
-
-function settle(requestId: string, answer: CheckAnswer): void {
-  const waiting = answers.get(requestId);
-  if (!waiting) return;
-  answers.delete(requestId);
-  waiting.resolve(answer);
-}
+type CheckOutcome = CheckEnd | { kind: "asked" } | null;
 
 export function showCheckCard(mindId: string): void {
   const tab = frontTabOfMind(useAppStore.getState().layout, mindId, groupsMerged());
@@ -564,7 +522,7 @@ async function checkItems(
 }
 
 /**
- * The one Check, from the Note's Check button, ⌘K, the Note's menu, Home, the assistant or a line
+ * The one Check, from the Note's Check button, ⌘K, the Note's menu, Home or a line
  * (#3794): it asks when its price is above $1 or a spending cap is set, and runs at once below
  * that (#2313).
  */
@@ -645,70 +603,6 @@ export const startChangedCheckAsking = (mindId: string): Promise<CheckOutcome> =
     }),
   );
 
-/**
- * The assistant's Check (#1421), in the window that asked: the Note's one Check, or every sentence
- * again. It never answers its own question: with `reply`, an asked run ends as a reply that says
- * the check waits for the User's OK on the Note. From ⌘K or a menu the Note's card is the answer:
- * it says how the Check went, so nothing is said again as a notice (#2831). A Note another window
- * checks, or is planning to, starts none, and its card says so.
- */
-export async function checkFromAssistant(
-  mindId: string,
-  everySentence = false,
-  reply = false,
-): Promise<void> {
-  const outcome = everySentence
-    ? await startMindCheck(mindId, "all")
-    : await startCheckAsking(mindId);
-  if (!reply) return;
-  if (outcome?.kind === "asked") {
-    endAs(await answerOf(outcome.requestId));
-    return;
-  }
-  endAs(outcome ?? null);
-}
-
-/** What the Note's question comes to: its run's result, Not now, or the card closing first. */
-const answerOf = (requestId: string): Promise<CheckAnswer> =>
-  answers.get(requestId)?.promise ?? Promise.resolve({ kind: "closed" });
-
-/** Ends the assistant's Check as what it came to: only a run that checked is ever "Done". */
-function endAs(outcome: CheckAnswer | null): void {
-  if (outcome === null) throw new TranslatableError({ key: "mindCheck.nothingToCheck" });
-  if (outcome.kind === "declined") throw new TranslatableError({ key: "mindCheck.declined" });
-  if (outcome.kind === "closed") throw new TranslatableError({ key: "mindCheck.closed" });
-  if (outcome.kind === "threw") {
-    throw outcome.error instanceof Error
-      ? outcome.error
-      : new TranslatableError(String(outcome.error));
-  }
-  switch (outcome.kind) {
-    case "checked":
-      return;
-    case "failed":
-      throw new TranslatableError(outcome.error.wording ?? outcome.error.message);
-    case "running":
-      throw new TranslatableError({ key: "mindCheck.alreadyChecking" });
-    case "cancelled":
-      throw new TranslatableError({ key: "run.stopped.cancelled" });
-    case "not-ready": {
-      const service =
-        "provider" in outcome.readiness
-          ? serviceName(outcome.readiness.provider, translateNow, languageNow())
-          : "";
-      throw new TranslatableError({ key: readinessKey(outcome.readiness), values: { service } });
-    }
-    case "local-mode":
-      throw new TranslatableError({ key: "checks.problem.local-mode" });
-    case "no-documents":
-      throw new TranslatableError(noDocumentsWording(outcome));
-    case "nothing":
-      throw new TranslatableError({ key: "checks.problem.no-claims" });
-  }
-  const unhandled: never = outcome;
-  throw new Error(`A Check ended as ${String(unhandled)}, which its card has no ending for.`);
-}
-
 /** Check, in the card's question before a run billed per token. */
 export async function confirmCheck(mindId: string): Promise<void> {
   const asking = useMindCheck.getState().asking[mindId];
@@ -741,11 +635,9 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
   clearAsk(mindId);
   try {
     if (!isCheckHoldOwned(requestId)) {
-      settle(requestId, { kind: "cancelled" });
       return { kind: "cancelled" };
     }
     if (otherCheckRuns(mindId, requestId)) {
-      settle(requestId, { kind: "running" });
       return { kind: "running" };
     }
     dismissCheckProblem(mindId);
@@ -756,13 +648,11 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
     started = true;
     const full = run.watch !== null && (await fullWatchNeeded(mindId, run.watch));
     if (!isCheckHoldOwned(requestId)) {
-      settle(requestId, { kind: "cancelled" });
       return { kind: "cancelled" };
     }
     // Read before the run: the marks it writes cover every sentence it checks.
     const toCheck = run.watch !== null && !full ? await readSentencesToCheck(mindId) : null;
     if (!isCheckHoldOwned(requestId)) {
-      settle(requestId, { kind: "cancelled" });
       return { kind: "cancelled" };
     }
     const result = await checkMindNow(
@@ -782,10 +672,8 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
         await watchSentencesNow(mindId, watchRequest, toCheck.cited, toCheck.model);
       }
     }
-    settle(requestId, result);
     return result;
   } catch (error) {
-    settle(requestId, { kind: "threw", error });
     throw error;
   } finally {
     if (started) setCheckRunning(mindId, null);
@@ -867,7 +755,6 @@ async function askOrCheck(
     started();
     return runCheck(mindId, requestId, run);
   }
-  waitForAnswer(requestId);
   useMindCheck.setState((state) => ({
     asking: {
       ...state.asking,
@@ -885,5 +772,5 @@ async function askOrCheck(
       },
     },
   }));
-  return { kind: "asked", requestId };
+  return { kind: "asked" };
 }

@@ -80,9 +80,6 @@ export const messages = {
 
   "answer.label": "Answer",
   "answer.more": "More for this Answer",
-  "answer.notAllDone": "The assistant didn’t do everything this reply says",
-  "answer.notWritten": "Nothing was written: {reason}",
-  "answer.notWritten.noCall": "the assistant didn’t run the write",
   "answer.offline.line": "You’re offline, so the model can’t answer yet.",
   "answer.offline.none": "Nothing in your Documents matched.",
   "answer.phase.checking-claims": "Checking the reply against what changed…",

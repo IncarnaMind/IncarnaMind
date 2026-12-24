@@ -71,7 +71,6 @@ export const exportCommands: readonly Command[] = [
     group: "main",
     appliesTo: ["mind", "document", "folder", "canvas"],
     reversible: true,
-    assistant: false,
     when: (ctx) =>
       (!onlyOne(ctx) || idsOf(ctx, "folder").length > 0) && notesOf(targetsOf(ctx)).length > 0,
     run: (ctx) => {
@@ -101,9 +100,6 @@ export const exportCommands: readonly Command[] = [
       keywords: ["export.keywords"],
       group: "main",
       reversible: true,
-      // The assistant exports with the core's "mind.export", which takes every format and a
-      // folder and asks before saving outside the Output location; this one saves only there.
-      assistant: false,
       // The last format is "mind.export", with its keys.
       when: (ctx) => onlyOne(ctx) && mindOf(ctx) !== null && exportPreferences().format !== format,
       run: (ctx) => {
@@ -119,7 +115,6 @@ export const exportCommands: readonly Command[] = [
     keywords: ["export.keywords", "export.clean.keywords"],
     group: "main",
     reversible: true,
-    assistant: false,
     when: (ctx) => onlyOne(ctx) && mindOf(ctx) !== null,
     run: (ctx) => {
       const mindId = mindOf(ctx);
@@ -134,7 +129,6 @@ export const exportCommands: readonly Command[] = [
     group: "main",
     // Only opens the sheet; nothing is saved until Save.
     reversible: true,
-    assistant: false,
     when: (ctx) => onlyOne(ctx) && mindOf(ctx) !== null,
     run: (ctx) => {
       const mindId = mindOf(ctx);

@@ -93,17 +93,9 @@ const offered = (capabilities: ModelCapabilities, fact: boolean | undefined): bo
 export const calculates = (capabilities: ModelCapabilities): boolean =>
   offered(capabilities, capabilities.facts.calculates);
 
-/** Whether an Answer that offers `calculate` also offers the workbook Tools: unless a source says no. */
-export const offersWorkbookTools = (capabilities: ModelCapabilities): boolean =>
-  calculates(capabilities) && offered(capabilities, capabilities.facts.workbookTools);
-
 /** Whether an Answer that offers `calculate` also offers the Analysis Tool: unless a source says no. */
 export const offersAnalysis = (capabilities: ModelCapabilities): boolean =>
   calculates(capabilities) && offered(capabilities, capabilities.facts.analysisTool);
-
-/** Whether an Answer that offers the Analysis Tool also offers `run_code`: unless a source says no. */
-export const offersCode = (capabilities: ModelCapabilities): boolean =>
-  offersAnalysis(capabilities) && offered(capabilities, capabilities.facts.codeTool);
 
 /** Whether a claim check offers the model `calculate`: unless a source says no. */
 export const checkCalculates = (capabilities: ModelCapabilities): boolean =>

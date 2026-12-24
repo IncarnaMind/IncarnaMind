@@ -16,7 +16,7 @@ import {
   setWriting,
   useNotesAsked,
 } from "./meetingNotesAsked";
-import { checkFromAssistant } from "./mindCheck";
+import { startCheckAsking } from "./mindCheck";
 import { setSelectedPairingForMind } from "./noteConversations";
 import { askInNote, turnApplied, useNoteAsks } from "./ownAiInNote";
 import { skillTitle } from "./skillText";
@@ -170,7 +170,7 @@ export async function writeMeetingNotes(
       const tabs = useAppStore.getState().layout?.groups.flatMap((group) => group.tabs) ?? [];
       const shown = tabs.some((tab) => tab.item.kind === "mind" && tab.item.mindId === mindId);
       if (tabId !== undefined && !shown) return true;
-      await checkFromAssistant(mindId).catch(useAppStore.getState().reportError);
+      await startCheckAsking(mindId).catch(useAppStore.getState().reportError);
     }
     return true;
   } finally {

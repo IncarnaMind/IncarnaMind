@@ -1,111 +1,14 @@
 import { describe, expect, test } from "vitest";
-import type { AnswerToolCall, MarkedCitation, MindProblem } from "../../src/core/api";
-import {
-  problemText,
-  unbackedClaimLine,
-  uncitedReply,
-  waitingProblemOf,
-} from "../../src/renderer/src/changeProblems";
+import type { MindProblem } from "../../src/core/api";
+import { problemText } from "../../src/renderer/src/changeProblems";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
-/*
- * What an Answer says under its reply about changes it couldn't make:
- * the changes waiting that stopped it, what wasn't done of a change its reply
- * still claims, and why a call changed nothing, in English and Chinese.
- */
+/* Why a call of an old Answer changed nothing, on its row, in English and Chinese. */
 
 const en = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
 const zh = (key: MessageKey, params?: MessageParams) => translate("zh-CN", key, params);
 
-const call = (problem: MindProblem | null, changed: string | null = null): AnswerToolCall => ({
-  id: `call-${Math.random()}`,
-  tool: "edit_mind",
-  source: "minds",
-  input: {},
-  status: problem ? "failed" : "done",
-  resultCount: null,
-  ...(problem && { mindProblem: problem }),
-  ...(changed && {
-    mindChange: { mindId: changed, created: false, request: "r", proposals: 1 },
-  }),
-});
-
 const waiting: MindProblem = { kind: "waiting", mindId: "a", count: 12, mixed: false };
-
-describe("The changes waiting that kept an Answer from changing a Mind", () => {
-  // protects=the line shows the Mind and count of the last refusal, and goes once a later call changed that Mind; fails_when=it shows after the Mind changed, or names another Mind; no_claim=how it is drawn.
-  test("the last refusal's Mind and count, unless a later call changed that Mind", () => {
-    expect(waitingProblemOf({ toolCalls: [call(waiting)] })).toEqual({ mindId: "a", count: 12 });
-    expect(waitingProblemOf({ toolCalls: [call(waiting), call(null, "a")] })).toBeNull();
-    expect(waitingProblemOf({ toolCalls: [call(waiting), call(null, "b")] })).toEqual({
-      mindId: "a",
-      count: 12,
-    });
-    expect(waitingProblemOf({ toolCalls: [call({ kind: "no-mind" })] })).toBeNull();
-  });
-});
-
-describe("The line under a reply that still claims a change (#1559)", () => {
-  const claimed = { steps: { unbackedClaims: ["added" as const] } };
-
-  // protects=with no write call, the line says nothing was written as none ran, in English and Chinese; fails_when=the line names no reason, or shows a key; no_claim=how the line is drawn.
-  test("no write call ran", () => {
-    expect(unbackedClaimLine(en, { ...claimed, toolCalls: [] })).toBe(
-      "Nothing was written: the assistant didn’t run the write",
-    );
-    expect(unbackedClaimLine(zh, { ...claimed, toolCalls: [] })).toBe(
-      "未写入任何内容：助手没有执行写入",
-    );
-  });
-
-  // protects=a write call that changed nothing gives its own reason; fails_when=the generic reason hides why; no_claim=none beyond protects.
-  test("a write call that changed nothing gives its reason", () => {
-    const failed = { ...call({ kind: "no-mind" }), tool: "add_to_mind" };
-    expect(unbackedClaimLine(en, { ...claimed, toolCalls: [failed] })).toBe(
-      en("answer.notWritten", { reason: en("mindCall.failed.noMind") }),
-    );
-  });
-
-  // protects=once a Mind changed, whose card says how, the line says not all the reply claims was done, never that nothing was; fails_when="Nothing was written" shows beside a write, or no line shows; no_claim=none beyond protects.
-  test("with a Mind changed, not all of it was done", () => {
-    expect(unbackedClaimLine(en, { ...claimed, toolCalls: [call(null, "a")] })).toBe(
-      "The assistant didn’t do everything this reply says",
-    );
-    expect(unbackedClaimLine(zh, { ...claimed, toolCalls: [call(null, "a")] })).toBe(
-      "这条回答说的事，助手没有全部完成",
-    );
-  });
-
-  // protects=no line without a claim; fails_when=a line shows under an honest reply; no_claim=none beyond protects.
-  test("no line without a claim", () => {
-    expect(unbackedClaimLine(en, { steps: null, toolCalls: [] })).toBeNull();
-    expect(unbackedClaimLine(en, { steps: {}, toolCalls: [call(null, "a")] })).toBeNull();
-  });
-});
-
-describe("The line under a reply with no Citation though it was asked for them (#1415)", () => {
-  // protects=the line shows only for a reply with no Citation whose steps say the model was asked and none came, in English and Chinese; fails_when=it shows for a reply that was never asked, or one that has Citations; no_claim=when the core asks (tests/core/summaryAfterSkip.test.ts).
-  test("asked and given none, with no Citation", () => {
-    const steps = { notCitedAfterAsking: true as const };
-    const citation: MarkedCitation = {
-      marker: 1,
-      passageId: "P1",
-      documentId: "d1",
-      documentName: "Tea history",
-      contentHash: "h",
-      pageFrom: 1,
-      pageTo: 1,
-      location: null,
-      quote: "A quote.",
-      check: "found",
-      checkReason: null,
-    };
-    expect(uncitedReply({ steps, citations: [] })).toBe(true);
-    expect(uncitedReply({ steps, citations: [citation] })).toBe(false);
-    expect(uncitedReply({ steps: {}, citations: [] })).toBe(false);
-    expect(uncitedReply({ steps: null, citations: [] })).toBe(false);
-  });
-});
 
 describe("Why a call changed nothing, on its row", () => {
   const every: MindProblem[] = [

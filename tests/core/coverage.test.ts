@@ -3,7 +3,6 @@ import type { SizedDocument } from "../../src/core/answers/coverage";
 import {
   COVERED_AT_ONCE,
   coverageInstructions,
-  coverageNudge,
   coverageOf,
   documentsAsked,
   namedCoverage,
@@ -107,86 +106,6 @@ describe("The ask when a reply leaves out Documents (#894)", () => {
       ...patch[at],
     }));
   const largest = (documents: SizedDocument[]) => coverageOf({ each: true, main: null }, documents);
-
-  // protects=the ask names every Document the next summary takes, not only those the reply left out; fails_when=a reply naming 3 of 4 is told only the fourth is left; no_claim=what the model writes.
-  test("a reply naming 3 of the 4 gets an ask naming all 4", () => {
-    const documents = reports(12);
-    const ask = coverageNudge(
-      largest(documents),
-      documents,
-      "“Report 9”, “Report 10” and “Report 11” are left for the next summary. I can go on with them.",
-    );
-
-    expect(ask).toContain(
-      "“Report 9”, “Report 10”, “Report 11” and “Report 12” are left for the next summary",
-    );
-  });
-
-  // protects=of 20 the ask names all 8 the next summary takes, then counts the 4 after; fails_when=a reply naming 5 of 8 is told only 3 are left, or the count is 7; no_claim=what the model writes.
-  test("a reply naming 5 of the 8 gets an ask naming all 8 and the 4 after", () => {
-    const documents = reports(20);
-    const ask = coverageNudge(
-      largest(documents),
-      documents,
-      "“Report 9”, “Report 10”, “Report 11”, “Report 12” and “Report 13” are left for the next summary. I can go on with them.",
-    );
-
-    expect(ask).toContain("“Report 9”, “Report 10”, “Report 11”, “Report 12”, “Report 13”");
-    expect(ask).toContain("“Report 16” are left for the next summary, and 4 more come after those");
-    expect(ask).not.toContain("“Report 17”");
-  });
-
-  // protects=a reply that names every Document the next summary takes, by title where its name is machine-made, is not asked again; fails_when=the title doesn't count; no_claim=what the model writes.
-  test("a title counts as the Document's name", () => {
-    const documents = reports(9, { 8: { name: "IMG_0042", title: "Annual Report 2023" } });
-
-    expect(
-      coverageNudge(
-        largest(documents),
-        documents,
-        "“Annual Report 2023” is left for the next summary. I can go on with it.",
-      ),
-    ).toBeNull();
-  });
-
-  // protects=the ask names a machine-made Document as the User sees it, by its title; fails_when=it asks for “IMG_0042”; no_claim=what the model writes.
-  test("the ask of a machine-made name gives its title", () => {
-    const documents = reports(9, { 8: { name: "IMG_0042", title: "Annual Report 2023" } });
-    const ask = coverageNudge(largest(documents), documents, "Done.");
-
-    expect(ask).toContain("“Annual Report 2023” is left for the next summary");
-    expect(ask).not.toContain("IMG_0042");
-  });
-
-  // protects=a Latin-script name counts only as a whole word; fails_when=“Q1” is read as named by “Q12”; no_claim=what the model writes.
-  test("a Latin name inside a longer word is not named", () => {
-    const documents = reports(9, { 8: { name: "Q1" } });
-
-    expect(
-      coverageNudge(largest(documents), documents, "“Q12” is left for the next summary."),
-    ).toContain("“Q1” is left for the next summary");
-    expect(
-      coverageNudge(largest(documents), documents, "“Q1” is left for the next summary."),
-    ).toBeNull();
-  });
-
-  // protects=a Latin-script name directly before Han text is named; fails_when=the Han letter counts as part of the word; no_claim=what the model writes.
-  test("a Latin name before Han text is named", () => {
-    const documents = reports(9, { 8: { name: "Tuning the Tuner" } });
-
-    expect(
-      coverageNudge(largest(documents), documents, "Tuning the Tuner留待下次总结。"),
-    ).toBeNull();
-  });
-
-  // protects=a title is the Document's name only where the User sees it; fails_when=an ordinary-word title the sidebar doesn't show turns the ask off; no_claim=what the model writes.
-  test("an ordinary-word title the User doesn't see is not the Document's name", () => {
-    const documents = reports(9, { 8: { name: "Report 9", title: "Contents" } });
-
-    expect(
-      coverageNudge(largest(documents), documents, "The contents are set out below."),
-    ).toContain("“Report 9” is left for the next summary");
-  });
 
   // protects=the line above an Answer names a covered Document as the User sees it; fails_when=it shows a machine-made name; no_claim=what the model writes.
   test("a covered Document is named as the User sees it", () => {

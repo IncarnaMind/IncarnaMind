@@ -14,7 +14,6 @@ import {
   blockedFrom,
   meetingChoices,
   type ScopeLibrary,
-  scopeChips,
   scopeChoices,
   scopeCounts,
 } from "../../src/renderer/src/scope";
@@ -180,9 +179,7 @@ describe("A meeting in a Search scope", () => {
     ]);
   });
 
-  test("names its chip as its Note's, and counts in its Note's Folder", () => {
-    const chips = scopeChips(library(true), { ...none, documentIds: [transcript.id] });
-    expect(chips.map((chip) => chip.name)).toEqual(["Weekly call · Transcript"]);
+  test("counts in its Note's Folder", () => {
     expect(scopeCounts(library(true)).get("g-harbour")).toBe(1);
     expect(scopeCounts(library(false)).get("g-harbour")).toBe(0);
   });

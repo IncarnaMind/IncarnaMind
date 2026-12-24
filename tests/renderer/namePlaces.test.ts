@@ -3,7 +3,7 @@ import type { ClaimReadDocument, EmbeddingProvider } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { embeddingProviderLabel } from "../../src/renderer/src/components/providers/shared";
 import { readDocumentsText } from "../../src/renderer/src/editor/readDocumentsText";
-import { withKeys, withShortcut } from "../../src/renderer/src/editor/withShortcut";
+import { withKeys } from "../../src/renderer/src/editor/withShortcut";
 import { savedOutsideLine } from "../../src/renderer/src/fileNoticeLines";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
@@ -71,18 +71,6 @@ describe("A button's name with its shortcut", () => {
 
   test("a button with no shortcut is just its name", () => {
     expect(withKeys(zh, "关闭标签页", undefined)).toBe("关闭标签页");
-    expect(withShortcut(zh, "关闭标签页", undefined)).toEqual({});
-  });
-
-  test("its tooltip and accessible name say the same", () => {
-    expect(withShortcut(en, "Allow once", "⌘↵")).toEqual({
-      title: "Allow once (⌘↵)",
-      "aria-label": "Allow once (⌘↵)",
-    });
-    expect(withShortcut(zh, "允许一次", "⌘↵")).toEqual({
-      title: "允许一次（⌘↵）",
-      "aria-label": "允许一次（⌘↵）",
-    });
   });
 });
 

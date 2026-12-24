@@ -148,7 +148,7 @@ test("a request that removes most of a long Note applies with no warning", async
     shown,
     MIND,
     new Set([REQUEST]),
-    { created: false, changed: changes.length, wrote: 0, tables: 0 },
+    { changed: changes.length, wrote: 0, tables: 0 },
     { holds: false },
   );
   await new Promise((done) => setTimeout(done, 20));

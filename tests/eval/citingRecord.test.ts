@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import {} from "../../eval/everyday/asking";
 import { countCiting } from "../../eval/lib/citingCount";
 import type { CitingRecord } from "../../eval/lib/citingRecord";
 

@@ -22,7 +22,6 @@ import {
   lastingWords,
   ownDoingWords,
   ownToolText,
-  saidInReply,
   steersWords,
 } from "../../src/renderer/src/components/noteAsk/ownAskWords";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
@@ -514,19 +513,6 @@ describe("the AI a file on the card steers", () => {
         t("badge.checking", { done: 12, total: 50 }),
       );
     }
-  });
-});
-
-// protects=words the AI said while it worked show once: a line that is the reply's own words, or one of the results the reply joins (#3897), goes from the steps; fails_when=the last result's words show as a step and again in the reply
-describe("words said that the reply shows", () => {
-  const reply = "Reading them in parallel now.\n\nI wrote the summary into your note.";
-  test.each([
-    ["Reading them in parallel now.", true],
-    ["I wrote the summary into your note.", true],
-    ["Reading the third interview.", false],
-    ["", false],
-  ] as const)("%j: %s", (said, shown) => {
-    expect(saidInReply(said, reply)).toBe(shown);
   });
 });
 

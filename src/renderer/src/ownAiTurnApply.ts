@@ -4,9 +4,8 @@ import type {
   NoteTurnEvent,
   NoteTurnStepsEvent,
 } from "../../core/api";
-import type { ChangedMind } from "./changedMinds";
+import type { ChangedNote } from "./changeFacts";
 import { describeError } from "./errors";
-import { currentTabOf } from "./layoutSlice";
 import type { Words } from "./lineNames";
 import { useAppStore } from "./store";
 
@@ -15,20 +14,13 @@ const sum = (
   field: "changed" | "added" | "tables" | "tablesRemoved",
 ) => changes.reduce((total, each) => total + (each[field] ?? 0), 0);
 
-const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedMind => ({
+const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedNote => ({
   mindId,
-  created: false,
-  filled: false,
   requests: applied.map((each) => each.request),
   wrote: sum(applied, "added"),
   changed: sum(applied, "changed"),
   tables: sum(applied, "tables"),
   ...(sum(applied, "tablesRemoved") > 0 && { tablesRemoved: true as const }),
-  charts: 0,
-  chartNotDrawn: null,
-  unlinkedSources: 0,
-  droppedSources: 0,
-  extraCells: 0,
 });
 
 /** By turn: the changes of a turn asked here that ended, being applied in this window. */
@@ -47,7 +39,6 @@ export function applyTurnChanges(event: NoteTurnEvent, askedTabId: string | unde
   if (fresh.length === 0) return;
   const byNote = new Map<string, NoteChangeApplied[]>();
   for (const each of fresh) byNote.set(each.mindId, [...(byNote.get(each.mindId) ?? []), each]);
-  const askedFrom = currentTabOf(useAppStore.getState().layout)?.item ?? null;
   const { turnId } = event;
   const previous = applying.get(turnId) ?? Promise.resolve();
   const applied = previous
@@ -64,12 +55,7 @@ export function applyTurnChanges(event: NoteTurnEvent, askedTabId: string | unde
                 mindId,
                 changes.filter((each) => kept.has(each.request)),
               ),
-            {
-              made: false,
-              created: false,
-              askedFrom,
-              ...(askedTabId && { askedTabId }),
-            },
+            askedTabId,
           );
         }),
       );
