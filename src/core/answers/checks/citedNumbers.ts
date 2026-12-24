@@ -15,7 +15,7 @@ import {
   NOTE_TAB_NODE,
 } from "../../api";
 import { listBlocksOf } from "../../referenceChecks/list";
-import { checkedWords } from "./checkedWords";
+import { checkedWords, leftOutIds } from "./checkedWords";
 import { drawnNumbers } from "./namedClauses";
 import { wordsOf } from "./sentences";
 import { fingerprintOf } from "./standingDigest";
@@ -32,7 +32,10 @@ const entriesIn = perNote((blocks: Y.XmlFragment): ReadonlyMap<number, NumberedE
   const isTab = (block: unknown) =>
     block instanceof Y.XmlElement && block.nodeName === NOTE_TAB_NODE;
   if (!checkedWords(blocks) || blocks.toArray().filter(isTab).length > 1) return NONE;
-  const { entries } = parsedReferences(listBlocksOf(blocks));
+  const leftOut = leftOutIds(blocks);
+  const entries = parsedReferences(listBlocksOf(blocks)).entries.filter(
+    ({ blockIds }) => !blockIds.some((id) => leftOut.has(id)),
+  );
   if (entries.length === 0) return NONE;
   const drawn = new Map(
     blocks
@@ -44,17 +47,20 @@ const entriesIn = perNote((blocks: Y.XmlFragment): ReadonlyMap<number, NumberedE
 });
 
 /** Those `texts` cite, each once; a line of the list isn't one that cites its own entry. */
-export function citedNumbers(blocks: Y.XmlFragment, texts: readonly string[]): CitedNumber[] {
+export const citedNumbers = (blocks: Y.XmlFragment, texts: readonly string[]): CitedNumber[] =>
+  entriesCited(blocks, texts).map(({ number, entry }) => ({ number, entry }));
+
+function entriesCited(blocks: Y.XmlFragment, texts: readonly string[]): NumberedEntry[] {
   const cited = texts.map((text) => ({ text, numbers: numbersCited(text) }));
   const entries = cited.some(({ numbers }) => numbers.length > 0) ? entriesIn(blocks) : NONE;
   if (entries.size === 0) return [];
-  const found = new Map<number, CitedNumber>();
+  const found = new Map<number, NumberedEntry>();
   for (const { text, numbers } of cited) {
     const words = withoutInertBrackets(text).replace(/\s+/gu, " ").trim();
     for (const each of numbers) {
       const known = entries.get(each);
       if (!known || `[${each}] ${known.text}`.includes(words)) continue;
-      found.set(each, { number: each, entry: known.entry });
+      found.set(each, known);
     }
   }
   return [...found.values()].sort((a, b) => a.number - b.number);
@@ -68,25 +74,26 @@ export function numbersOfBlock(
   let at: unknown = element.parent;
   while (at instanceof Y.XmlElement) at = at.parent;
   if (!(at instanceof Y.XmlFragment) || entriesIn(at).size === 0) return {};
-  const cited = citedNumbers(at, [row ?? wordsOf(element)]);
+  const cited = entriesCited(at, [row ?? wordsOf(element)]);
   return cited.length > 0 ? { numbers: cited.map(told) } : {};
 }
 
-const told = ({ number, entry }: CitedNumber) => `[${number}] ${entry}`;
+const told = ({ number, text }: NumberedEntry) => `[${number}] ${text}`;
 
 const digest = (blocks: Y.XmlFragment, sentence: string): string | null => {
-  const cited = citedNumbers(blocks, [sentence]);
+  const cited = entriesCited(blocks, [sentence]);
   return cited.length > 0
     ? fingerprintOf({ claim: "numbers:v1", context: cited.map(told).join("\n").normalize("NFC") })
     : null;
 };
 
-/** `check` with what the numbers its sentence cites stood for: another entry there asks for a new check. */
+/** `check` with what the numbers `said`, what was judged, cites stood for: another entry there asks for a new check. */
 export function withNumbersRead(
   check: ClaimCheckAttributes,
   blocks: Y.XmlFragment,
+  said: string,
 ): ClaimCheckAttributes {
-  const numbers = digest(blocks, askedWords(check));
+  const numbers = digest(blocks, said === check.text ? askedWords(check) : said);
   return numbers === null ? check : { ...check, judgedWith: { ...check.judgedWith, numbers } };
 }
 
