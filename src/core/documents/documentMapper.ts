@@ -65,6 +65,7 @@ export interface DocumentMapperRow {
   file_mtime_ms: number | null;
   file_created_ns: string | null;
   file_properties: string | null;
+  saved_from: string | null;
   speakers: string | null;
   text_encoding: string | null;
   vault_root: string | null;
@@ -202,6 +203,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       modifiedAt: row.file_mtime_ms === null ? null : new Date(row.file_mtime_ms).toISOString(),
       fileCreatedAt: fileCreatedAt(row.file_created_ns),
       properties: parseFileProperties(row.file_properties),
+      savedFrom: row.saved_from,
       title: row.title,
       web:
         row.kind === "web"

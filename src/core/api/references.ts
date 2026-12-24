@@ -248,6 +248,8 @@ export interface Document {
    * web page, a Transcript).
    */
   properties: FileProperties | null;
+  /** The web address a page saved as a file names as its own (#5152). */
+  savedFrom?: string | null;
   /**
    * The Document's own title (#213), for when its file name is machine-made
    * (a UUID, "Untitled"): the title in its properties, else its first

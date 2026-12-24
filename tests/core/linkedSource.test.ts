@@ -260,7 +260,7 @@ test("a check with no linked page among its Documents is told nothing of links",
 }, 60_000);
 
 // protects=a row's result stands no longer once a link in any of its cells leads to another page, or is taken out; fails_when=only the first cell's links are compared, so the row keeps a result from a page it no longer links to
-test("a row is asked again once a link in one of its cells changes", () => {
+test("a row is asked again once a link in one of its cells changes or comes in", () => {
   const words = "Night service 86 passengers";
   const rowOf = (path: string | null) => {
     const blocks = new Y.Doc().getXmlFragment("content");
@@ -286,10 +286,24 @@ test("a row is asked again once a link in one of its cells changes", () => {
     if (!element) throw new Error("No cell.");
     return { element, from: 0, to: "Night service".length, text: words };
   };
-  const given = linksGiven(rowOf("/night"), words, () => ["night-page"]);
+  const given = linksGiven(
+    rowOf("/night"),
+    () => words,
+    () => ["night-page"],
+  );
   expect(given.links).toContain("night-page");
   const now = (path: string | null) => linksNow(given, rowOf(path), () => words);
   expect(now("/night")).toEqual(given);
   expect(now("/staff")).not.toEqual(given);
   expect(now(null)).not.toEqual(given);
+
+  const without = linksGiven(
+    rowOf(null),
+    () => words,
+    () => [],
+  );
+  expect(linksNow(without, rowOf(null), () => words)).toEqual(without);
+  expect(linksNow(without, rowOf("/night"), () => words)).not.toEqual(without);
+  // One from before results kept their links says nothing of them.
+  expect(linksNow({ frame: "a" }, rowOf("/night"), () => words)).toEqual({});
 });

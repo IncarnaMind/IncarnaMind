@@ -30,7 +30,8 @@ export function besideNowReader(
       ...sumNow(judgedWith, element),
       ...clausesNow(judgedWith, blocks, text, row),
       ...numbersNow(check, blocks, row),
-      ...linksNow(judgedWith, { element, from, to, text }, row),
+      // Only a file's rows are judged whole, as `besideGiven` has it.
+      ...linksNow(judgedWith, { element, from, to, text }, () => verification && row()),
     };
   };
 }
@@ -48,7 +49,7 @@ export const besideGiven = (
         ...questionGiven(sentence),
         ...linksGiven(
           sentence,
-          verification && wholeRowOf(sentence, verification, tableCache),
+          () => verification && wholeRowOf(sentence, verification, tableCache),
           savedPagesOf(versions),
         ),
       };
