@@ -9,13 +9,9 @@ import type { DocumentStatus } from "../api";
 import { writeFileReference } from "../referenceRecords/store";
 import type { Database } from "../storage";
 import { storedFileProperties } from "./fileProperties";
+import { METADATA_VERSION } from "./metadataVersion";
 import type { PageText } from "./passages";
-import {
-  METADATA_VERSION,
-  PROCESSING_VERSION,
-  type ProcessedPassage,
-  type ProcessingResult,
-} from "./processing";
+import { PROCESSING_VERSION, type ProcessedPassage, type ProcessingResult } from "./processing";
 import type { StillReading } from "./stillReading";
 import type { createTextCopies } from "./textCopies";
 import { unreadMessage } from "./unreadMessage";
@@ -70,7 +66,7 @@ export function storeChanges(input: {
   db.run(
     `UPDATE documents SET status = ?, page_count = ?, failure_reason = ?, failure_message = ?,
        unread_parts = ?, processing_version = ?, creation_date = ?, title = ?,
-       file_properties = ?, metadata_version = ?, updated_at = ?
+       file_properties = ?, saved_from = ?, metadata_version = ?, updated_at = ?
      WHERE id = ?`,
     [
       status,
@@ -82,6 +78,7 @@ export function storeChanges(input: {
       result.creationDate,
       result.title,
       storedFileProperties(result.properties),
+      result.savedFrom ?? null,
       BigInt(METADATA_VERSION),
       at,
       documentId,
