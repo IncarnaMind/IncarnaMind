@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { openDocumentFromAll } from "./all";
 import {
@@ -9,6 +10,8 @@ import {
   dismissChatSetup,
   interceptOpenPath,
   launchApp,
+  nameMind,
+  newMind,
   pathsOpened,
   pointAndClick,
   removeDataFolder,
@@ -110,6 +113,46 @@ test("a PDF whose file stops arriving says IncarnaMind couldn't open it, and ope
     await openReport(window);
     await expect(window.getByTestId("viewer").getByText("Opening the Document…")).toBeVisible();
     await expectProblemLine(app, window, file);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a Note's copy, which has no file to open elsewhere, offers Try again when its text stops arriving, and it opens (#332); fails_when=the line offers nothing, or Try again keeps the page empty.
+test("a Note's copy that stops arriving offers Try again, which opens it", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await newMind(window);
+    await window.getByTestId("mind-editor").click();
+    await window.keyboard.type("The quay is 3 km long.");
+    await nameMind(window, "Quay");
+    await window.evaluate(async () => {
+      const { incarnamind } = globalThis as unknown as { incarnamind: CoreBridge };
+      const [mind] = await incarnamind.listMinds();
+      if (mind) await incarnamind.saveMindAsSource(mind.id);
+    });
+    await app.evaluate(({ protocol }) => {
+      protocol.unhandle("incarnamind-document");
+      protocol.handle("incarnamind-document", () =>
+        (globalThis as { incarnamindArrives?: boolean }).incarnamindArrives
+          ? new Response("The quay is 3 km long.\n")
+          : new Response(new ReadableStream({ pull: () => new Promise<void>(() => {}) })),
+      );
+    });
+    await window.reload();
+    await window.getByTestId("plus-menu").waitFor();
+    await setViewerOpenLimitMs(window, LIMIT_MS);
+    await openDocumentFromAll(window, "Quay");
+    const viewer = window.getByTestId("viewer");
+    const line = viewer.getByTestId("viewer-not-opened");
+    await expect(line).toBeVisible();
+    await app.evaluate(() => {
+      (globalThis as { incarnamindArrives?: boolean }).incarnamindArrives = true;
+    });
+    await pointAndClick(window, line.getByTestId("viewer-not-opened-retry"));
+    await expect(viewer).toContainText("The quay is 3 km long.");
+    await expect(line).toHaveCount(0);
   } finally {
     await app.close();
   }

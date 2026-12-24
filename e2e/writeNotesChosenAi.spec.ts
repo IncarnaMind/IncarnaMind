@@ -79,7 +79,12 @@ async function onlyVsCodeIsAsked({ window }: Running, theirs: string, shot: stri
   expect(await requestsToClaude(window)).toBe(0);
   expect(await copied(window)).toBe("");
 
-  await moveMeeting(window, theirs);
+  // The card's own way on: Move to… offers only the Folder VS Code reads.
+  await pointAndClick(window, card.getByRole("button", { name: /^(Move to|移动到)/ }));
+  const offered = window.getByTestId("move-to-picker").getByTestId("move-to-option");
+  await expect(offered).toHaveText([theirs]);
+  await capture(window, `${shot}-move-to`);
+  await pointAndClick(window, offered);
   await expect(card).toHaveCount(0);
   await pointAndClick(window, write);
   await expect.poll(() => copied(window)).toContain("IncarnaMind");
@@ -99,9 +104,8 @@ test("Write notes asks the AI chosen after Stop, never the Note's own", async ()
     await firstTranscriptLine(window);
     await stopMeeting(window);
     await expect(window.getByTestId("meeting-write-notes")).toBeVisible({ timeout: 30_000 });
-    const theirs = await newFolder(window, "Shipping");
-    await chooseVsCode(window, theirs);
-    await onlyVsCodeIsAsked(running, theirs, "write-notes-chosen-en-1280");
+    await chooseVsCode(window, await newFolder(window, "Shipping"));
+    await onlyVsCodeIsAsked(running, "Shipping", "write-notes-chosen-en-1280");
   } finally {
     await app.close();
   }
@@ -122,11 +126,10 @@ test("Write notes asks the chosen AI once another was given the Note", async () 
     await stopMeeting(window);
     await expect(window.getByTestId("meeting-fill-line")).toBeVisible({ timeout: 30_000 });
     await setLanguage(window, "zh-CN");
-    const theirs = await newFolder(window, "发货");
-    await chooseVsCode(window, theirs);
+    await chooseVsCode(window, await newFolder(window, "发货"));
     await moveMeeting(window, claudes);
     await expect(window.getByTestId("meeting-write-notes")).toBeVisible();
-    await onlyVsCodeIsAsked(running, theirs, "write-notes-chosen-zh-CN-900");
+    await onlyVsCodeIsAsked(running, "发货", "write-notes-chosen-zh-CN-900");
   } finally {
     await app.close();
   }

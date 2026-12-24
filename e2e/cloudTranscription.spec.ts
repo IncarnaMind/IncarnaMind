@@ -8,6 +8,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   firstTranscriptLine,
+  interceptOpenExternal,
   launchApp,
   openMeetingSheet,
   openSettings,
@@ -18,6 +19,7 @@ import {
   setWindowSize,
   showSettingsPage,
   stopMeeting,
+  urlsOpened,
   useOutputLocation,
 } from "./app";
 
@@ -222,10 +224,11 @@ test("with the Qwen key from Models and nothing chosen, the first recording send
     "Audio goes to Alibaba Cloud while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   );
   await expect(sends).toContainText("isn’t used for model training or optimization");
-  await expect(sends.getByRole("link", { name: "Agreement" })).toHaveAttribute(
-    "href",
-    "https://docs.agent.bailian.aliyun.com/en/resources/agreements",
-  );
+  await interceptOpenExternal(app);
+  await pointAndClick(window, sends.getByRole("link", { name: "Agreement" }));
+  await expect
+    .poll(() => urlsOpened(app))
+    .toEqual(["https://docs.agent.bailian.aliyun.com/en/resources/agreements"]);
   await expect.poll(async () => (await core(window)).flows).toContainEqual(qwenAccepted);
   expect((await core(window)).settings.device.transcriptionRoute).toBe("qwen");
   await shot(window, "route-qwen-chosen-en-1600");
@@ -264,6 +267,65 @@ test("with the Qwen key from Models and nothing chosen, the first recording send
   await shot(window, "meeting-sheet-qwen-refused-zh");
   await refused.getByTestId("meeting-line-change-key").click();
   await expect(window.getByTestId("settings")).toBeVisible();
+  await closeSettings(window);
+  await stopMeeting(window);
+});
+
+// protects=a Qwen key replaced during a call by one for Alibaba Cloud's other region sends no audio there, the sheet says so, and Choose again leads to where the User does (#332); fails_when=the line doesn't show or its press leads elsewhere; no_claim=what is sent, which tests/core/cloudPrivacy.test.ts counts.
+test("a Qwen key for another region, saved during a call, is said in the sheet, and Choose again opens Settings", async () => {
+  const { app, window } = await launchApp(dataDir, { transcriber: { cloud: {} } });
+  await useOutputLocation(window, sources);
+  try {
+    await setWindowSize(app, window, 1024, 700);
+    await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.saveChatProvider({
+        kind: "qwen",
+        apiKey: "sk-qwen-test",
+        modelId: "qwen3.7-plus",
+      });
+    });
+    const ai = await openSettings(window, "ai");
+    await ai.getByTestId("meetings-route").selectOption("qwen");
+    await expect
+      .poll(async () => (await core(window)).settings.device.transcriptionRoute)
+      .toBe("qwen");
+    await closeSettings(window);
+    const control = await recordMeeting(window);
+    await expect
+      .poll(async () => (await core(window)).meetings[0]?.transcript?.cloud, { timeout: 20_000 })
+      .toBe("qwen");
+
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const [old] = await bridge.listChatProviders();
+      await bridge.saveChatProvider({
+        kind: "qwen",
+        endpoint: "intl",
+        apiKey: "sk-qwen-intl-test",
+        modelId: "qwen3.7-plus",
+      });
+      if (old) await bridge.deleteChatProvider(old.id);
+    });
+    const line = (await openMeetingSheet(window)).getByTestId("meeting-line-cloud");
+    await expect(line).toContainText("your Qwen key is for another region now", {
+      timeout: 20_000,
+    });
+    await expect(control).toHaveAttribute("data-status", "recording");
+    await shot(window, "meeting-sheet-qwen-moved-en");
+    await setLanguage(window, "zh-CN");
+    await shot(window, "meeting-sheet-qwen-moved-zh");
+    await setLanguage(window, "en");
+    await pointAndClick(window, line.getByTestId("meeting-line-choose-again"));
+    await expect(window.getByTestId("settings").getByTestId("meetings-route-line")).toHaveText(
+      "Audio now stays on this computer. Choose Qwen again to send it to International (Singapore).",
+    );
+    await shot(window, "settings-qwen-choose-again-en");
+  } finally {
+    await app.close();
+  }
 });
 
 test("Settings › Meetings' line describes the route chosen in Settings › AI: this computer's line with cloud keys saved and in Local mode, a cloud service's line once chosen (#2661)", async () => {

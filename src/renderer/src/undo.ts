@@ -61,7 +61,7 @@ export interface LineAction {
 }
 
 /** A line that isn't a change: news, with an action when there is one to take. */
-export interface ToldLine {
+export interface ToldLine extends Pick<Undoable, "shownAt"> {
   says: WordsInLine;
   action?: LineAction;
 }
@@ -125,7 +125,7 @@ export type UndoLineState =
       told: ToldLine;
       /** The change its Redo does again, when it says what an Undo took away. */
       redoes?: Undoable;
-      shownAt?: undefined;
+      shownAt?: string;
       change?: undefined;
       problem?: undefined;
       note?: undefined;
@@ -216,13 +216,13 @@ export const nextToRedo = ({
 
 /**
  * Where the line shows: the place its change showed its line (`Undoable.shownAt`), or null for the
- * sidebar's foot. A problem or a note whose place no `UndoLineAt` shows goes to the sidebar's foot,
+ * sidebar's foot. A problem, a note or news whose place no `UndoLineAt` shows goes to the sidebar's foot,
  * so what happened is never out of sight: an Answer has no place for them, and a setup card or a
  * Settings page may have closed.
  */
 export function lineShownAt({ line, places }: Pick<UndoState, "line" | "places">): string | null {
   const place = line?.change?.shownAt ?? line?.shownAt ?? null;
-  return (line?.problem || line?.note) && place !== null && !places.includes(place) ? null : place;
+  return !line?.change && place !== null && !places.includes(place) ? null : place;
 }
 
 /** How long the line shows before it goes by itself. */
@@ -374,7 +374,7 @@ export const useUndo = create<UndoState>()((set, get) => {
       });
     },
     tell(line) {
-      set({ line: { id: ++lines, told: line } });
+      set({ line: { id: ++lines, told: line, shownAt: line.shownAt } });
     },
     undo: (wanted) => {
       handOverBegun();

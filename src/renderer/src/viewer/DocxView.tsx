@@ -35,6 +35,7 @@ import { isCurrentQuote, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./
 import { domSelection, useSelectionReader } from "./selectedText";
 import { useDocumentFile, useVersionContentHash } from "./useDocumentFile";
 import { useDomFind } from "./useDomFind";
+import { useHeadingInView } from "./useHeadingInView";
 import { ViewerHeader } from "./ViewerHeader";
 import { scrollToElement } from "./viewScroll";
 import { type DrawnTarget, drawnAt, drawnTargetOf } from "./wordPlaces";
@@ -111,7 +112,6 @@ function DocxPages({
   const [failure, setFailure] = useState("");
   const [zoom, setZoom] = useState(1);
   const [outlineOpen, setOutlineOpen] = useState(false);
-  const [current, setCurrent] = useState<number | null>(null);
   /** The quotes' highlights, drawn again at each open. */
   const [drawn, setDrawn] = useState<HTMLElement[]>([]);
   const [word, setWord] = useState<DrawnWord | null>(null);
@@ -229,6 +229,9 @@ function DocxPages({
       (element) => (element.textContent ?? "").trim() !== "" && element.closest("table") === null,
     );
   }, [docx]);
+  const { current, setCurrent, goTo, onScroll } = useHeadingInView(scroller, () =>
+    headingElements().entries(),
+  );
 
   // The pages keep fitting the viewer's width as it is resized.
   useLayoutEffect(() => {
@@ -417,18 +420,6 @@ function DocxPages({
     return () => observer.disconnect();
   }, [marks, mark, zoom]);
 
-  // The outline's entry for the section in view.
-  const onScroll = () => {
-    const container = scroller.current;
-    if (!container || !outlineOpen) return;
-    const top = container.getBoundingClientRect().top + 48;
-    let index: number | null = null;
-    headingElements().forEach((element, at) => {
-      if (element.getBoundingClientRect().top <= top) index = at;
-    });
-    setCurrent(index);
-  };
-
   const outline: OutlineEntry[] = useMemo(
     () =>
       docx.headings.map((heading, index) => ({
@@ -438,12 +429,6 @@ function DocxPages({
       })),
     [docx],
   );
-  const goTo = (index: number) => {
-    const element = headingElements()[index];
-    if (!scroller.current || !element) return;
-    scrollToElement(scroller.current, element, PADDING);
-    setCurrent(index);
-  };
 
   return (
     <>
@@ -461,13 +446,19 @@ function DocxPages({
       <div className="relative flex min-h-0 flex-1">
         {find.bar}
         {fileCheck && <ExportResultLine mindId={fileCheck.checkDoc.targetId} />}
-        {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
+        {outlineOpen && (
+          <OutlinePanel
+            entries={outline}
+            current={current}
+            onGo={(heading) => goTo(heading, PADDING)}
+          />
+        )}
         <div
           ref={scroller}
           data-testid="viewer-docx"
           data-rendered={rendered}
           data-quote-tone={quoteTone(target.citation)}
-          onScroll={onScroll}
+          onScroll={outlineOpen ? onScroll : undefined}
           className="viewer-backdrop relative min-w-0 flex-1 overflow-auto"
         >
           {rendered === "failed" && (
