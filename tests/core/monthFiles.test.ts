@@ -7,7 +7,7 @@ import { yearOfText } from "../../src/core/agents/textYear";
 import { buildAgentShim } from "../helpers/agents";
 import { grouped, monthFile, sumOf, wordOf, yearFiles, yearNames } from "../helpers/annualReports";
 import { type GivenPage, givenFor } from "../helpers/givenPassages";
-import { type MonthlyLanguage, monthlyWorkbook } from "../helpers/monthlyReports";
+import { type MonthlyLanguage, monthlyWorkbook, monthName } from "../helpers/monthlyReports";
 
 const LISTED = /^(\d{4}-\d\d): "(.+)" \(documentId [\w-]+\)$/gmu;
 const listedOn = (page: GivenPage | undefined) =>
@@ -68,6 +68,31 @@ describe("the months of a longer period", () => {
     );
     expect(pages.flatMap(listedOn)).toEqual([]);
     expect(pages.some(({ how }) => how.includes("each hold one month"))).toBe(false);
+  }, 120_000);
+
+  // protects=workbooks named by the month alone, or kept in a folder a month, are found for the year's report too; fails_when=only a name that gives the year counts, or files of one name can't be told apart
+  it("finds months whose files leave the year out or share one name", async () => {
+    const listed = async (nameOf: (month: number) => string) => {
+      const pages: GivenPage[] = [];
+      await givenFor(
+        {
+          ...Object.fromEntries([1, 2, 3].map((m) => [nameOf(m), monthlyWorkbook("en", m)])),
+          "Annual report 2026.docx": wordOf([
+            "Annual report 2026",
+            "Revenue in the North was 1,130,004 euros.",
+          ]),
+        },
+        "Annual report 2026.docx",
+        (page) => pages.push(page),
+      );
+      return pages.map(({ how }) => how).find((how) => how.includes("each hold one month")) ?? "";
+    };
+    expect(await listed((month) => `Sales ${monthName("en", month)}.xlsx`)).toContain(
+      '2026-03: "Sales March" (',
+    );
+    expect(await listed((month) => `2026-0${month}/Sales.xlsx`)).toContain(
+      '2026-03: "Sales" in "2026-03" (',
+    );
   }, 120_000);
 
   // protects=a half of a financial year is added up from its own months; fails_when=the calendar year's files are named for it, or the page doesn't say when the year begins

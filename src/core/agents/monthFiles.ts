@@ -88,20 +88,28 @@ async function monthFileFinder<P extends WorkbookPassageCandidate>(
   if (!askedOf.some((asked) => asked.length > 0)) return none;
   const files = periods.workbooks(scope).flatMap((file) => {
     const period = periods.periodOf(file.id);
-    if (period?.year === undefined || !period.part?.startsWith("m")) return [];
-    const at = period.year * 12 + Number(period.part.slice(1)) - 1;
-    return [{ ...file, at, kind: nameWithoutPeriod(file.name) }];
+    if (!period?.part?.startsWith("m")) return [];
+    const month = Number(period.part.slice(1)) - 1;
+    return [{ ...file, year: period.year, month, kind: nameWithoutPeriod(file.name) }];
   });
+  /** `files` for one of `months`; one that leaves its year out is for the last of them it can be. */
+  const forOneOf = (months: readonly number[]) =>
+    files.flatMap(({ year: own, month, ...file }) => {
+      const at = months.findLast((each) =>
+        own === undefined ? each % 12 === month : each === own * 12 + month,
+      );
+      return at === undefined ? [] : [{ ...file, at }];
+    });
 
   let turnStarted = Date.now();
   const hitsOf = new Map<string, readonly P[]>();
   const ofSentence = new Map<
     number,
-    { shown: P; likeOf(passage: P): number; files: typeof files }
+    { shown: P; likeOf(passage: P): number; files: ReturnType<typeof forOneOf> }
   >();
   for (const [at, sentence] of sentences.entries()) {
-    const wanted = new Set((askedOf[at] ?? []).flatMap((period) => monthsIn(period, year)));
-    const holding = files.filter((file) => wanted.has(file.at));
+    const wanted = (askedOf[at] ?? []).flatMap((period) => monthsIn(period, year));
+    const holding = forOneOf(wanted.sort((a, b) => a - b));
     if (new Set(holding.map((file) => file.at)).size < 2) continue;
     const query = queryOf(sentence);
     const among = holding.map(({ id }) => id);
