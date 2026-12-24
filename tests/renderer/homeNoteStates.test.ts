@@ -184,7 +184,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
 
     // Let Call #1 finish.
     firstFetch.resolve();
-    await flush();
+    await vi.waitFor(() => expect(latest.size).toBe(2));
     expect(errors).toEqual([]);
     expect(calls).toHaveLength(1);
     expect(decodedIds).toEqual(["contract", "other"]);
@@ -203,7 +203,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
       keptCitationTexts: [],
       library: walledLibrary,
     });
-    await flush();
+    await vi.waitFor(() => expect(latest.get("contract")?.health.recheck.length).toBe(1));
     expect(calls).toHaveLength(1);
     expect(decodedIds).toEqual(["contract", "other"]);
     expect(latest.get("contract")?.health.recheck.length).toBe(1);
@@ -250,7 +250,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
       { id: "other", folderId: null },
     ];
     reader.sync(minds, { documents: [], keptCitationTexts: [], library: null });
-    await flush();
+    await vi.waitFor(() => expect(latest.size).toBe(2));
 
     expect(calls).toEqual([["long", "other"]]);
     expect(decodedIds).toEqual(["long", "other"]);
@@ -260,7 +260,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
     // Save "other": refresh only "other".
     otherState = paragraphDoc("Updated first sentence. Updated second sentence.", "p-other");
     reader.refresh(["other"]);
-    await flush();
+    await vi.waitFor(() => expect(latest.get("other")?.health.toCheck.length).toBe(2));
 
     expect(calls).toEqual([["long", "other"], ["other"]]);
     expect(decodedIds).toEqual(["long", "other", "other"]);
@@ -650,7 +650,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
       ],
       shared,
     );
-    await flush();
+    await vi.waitFor(() => expect(latest.size).toBe(2));
     expect(seenFoldersA).toEqual([null]);
     const stateBeforeMove = latest.get("a")?.state;
 
@@ -673,7 +673,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
 
     // Release Note A's read: Note B's move must not have cancelled Note A's evaluation.
     gateA.resolve();
-    await flush();
+    await vi.waitFor(() => expect(latest.get("a")?.state?.kind).toBe("checked"));
     expect(seenFoldersA).toEqual([null, "wall"]);
     expect(latest.get("a")?.state?.kind).toBe("checked");
     expect(latest.get("a")?.state).not.toEqual(stateBeforeMove);
@@ -715,7 +715,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
       { id: "prose", folderId: null },
     ];
     reader.sync(minds, { documents: [], keptCitationTexts: [], library: null });
-    await flush();
+    await vi.waitFor(() => expect(latest.size).toBe(2));
     expect(calls).toEqual([["table", "prose"]]);
 
     reader.sync(minds, {
@@ -723,7 +723,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
       keptCitationTexts: [],
       library: null,
     });
-    await flush();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
     expect(calls).toEqual([["table", "prose"], ["table"]]);
     expect(decodedIds).toEqual(["table", "prose"]);
 
@@ -733,7 +733,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
       keptCitationTexts: [],
       library: { groups: [], documentWalls: {} },
     });
-    await flush();
+    await vi.waitFor(() => expect(decodedIds).toHaveLength(3));
     expect(calls).toEqual([["table", "prose"], ["table"], ["table"]]);
     expect(decodedIds).toEqual(["table", "prose", "table"]);
     expect(latest.get("table")).toBeDefined();
