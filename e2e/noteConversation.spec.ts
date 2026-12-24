@@ -1717,12 +1717,13 @@ test("a conversation Claude Code no longer has goes on with its earlier messages
     const prompts = (await readFile(join(bin, "mode.prompts"), "utf8")).split("\n").filter(Boolean);
     return JSON.parse(prompts.at(-1) ?? '""') as string;
   };
+  const SHOW = /^(?:Show conversation|显示对话)$/;
   const openConversation = async (app: ElectronApplication, window: Page) => {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await open(window, mindId);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
-    const shows = group.getByTestId("note-ask-handle").getByText("Show conversation");
+    const shows = group.getByTestId("note-ask-handle").getByText(SHOW);
     await pointAndClick(window, shows);
     return group.getByTestId("note-ask-panel").getByTestId("note-column-turn");
   };
@@ -1973,16 +1974,23 @@ test("what a reply made shows under its words, a card each with its kind's icon 
     const facts = group.getByTestId("note-ask-facts");
     await nextRun("make-quiet");
     for (const [index, name] of [
-      [0, "Ferry timetable"],
+      [0, "Timetable 0"],
       [1, "Ferry delays: what the interviews say"],
     ] as const) {
+      const table = await writeNote(
+        window,
+        `Timetable ${index}`,
+        [{ text: "The 07:40 crossing leaves at 07:40." }],
+        { folderId },
+      );
+      await writeFile(join(bin, "mode.other"), table);
       const asked = (await outcomesOf(window, mindId)).length;
       await pointAndClick(window, group.getByTestId("note-ask-input"));
       await window.keyboard.type("再写一次晚点");
       await window.keyboard.press("Enter");
       await ended(window, mindId, asked);
       await expect(facts).toContainText("写了“Ferry delays: what the interviews say”。");
-      await expect(facts).toContainText("“Ferry timetable”中有");
+      await expect(facts).toContainText(`“Timetable ${index}”中有`);
       await capture(window, `facts-named-zh-${index}`);
       await pointAndClick(window, facts.getByTestId("note-ask-open-note").nth(index));
       await expect(frontTab).toContainText(name);
