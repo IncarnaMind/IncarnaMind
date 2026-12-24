@@ -108,15 +108,6 @@ async function recordingMeeting(window: Page): Promise<Locator> {
 const besideTranscript = (window: Page) =>
   window.locator('[data-testid="viewer-transcript"]:not([data-testid="meeting-sheet"] *)');
 
-async function fromPalette(window: Page, name: string): Promise<void> {
-  await window.keyboard.press("ControlOrMeta+k");
-  await expect(window.getByTestId("palette-search")).toBeFocused();
-  await window.keyboard.type(name);
-  await expect(window.getByTestId("palette-item").filter({ hasText: name }).first()).toBeVisible();
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("palette-search")).toBeHidden();
-}
-
 /**
  * How long after the next click or key the button read `pressed`, measured in the page so the
  * test's own round trips don't add to it.
@@ -387,7 +378,8 @@ test("Pause my mic in Chinese: the tooltips, the line, ⌘K and the mark in Chin
       return lines.filter((each) => each.speaker === "对方" && each.start >= since).length;
     }, LINES_WITHIN)
     .toBeGreaterThanOrEqual(1);
-  await fromPalette(window, "恢复我的麦克风");
+  // Resume in the Transcript itself does what the control does.
+  await pointAndClick(window, open.getByTestId("transcript-mic-resume"));
   await expect(mic).toHaveAttribute("aria-pressed", "false");
   await expect(wordsOf(transcript.getByTestId("transcript-gap"))).toHaveText(
     /^我的麦克风在 \d+:\d\d–\d+:\d\d 暂停$/,
@@ -397,10 +389,24 @@ test("Pause my mic in Chinese: the tooltips, the line, ⌘K and the mark in Chin
 
   await window.keyboard.press("ControlOrMeta+k");
   await window.keyboard.type("麦克风");
-  await expect(
-    window.getByTestId("palette-item").filter({ hasText: "暂停我的麦克风" }),
-  ).toContainText(MIC_LABEL);
-  await window.keyboard.press("Escape");
+  const command = window.getByTestId("palette-item").filter({ hasText: "暂停我的麦克风" });
+  await expect(command).toContainText(MIC_LABEL);
+  await window.keyboard.press("Enter");
+  await expect(mic).toHaveAttribute("aria-pressed", "true");
+
+  // With the Transcript scrolled away from its mark, the sheet's own line says it, with Resume.
+  await setWindowSize(app, window, 1100, 560);
+  const lines = sheet.getByTestId("viewer-transcript");
+  await expect
+    .poll(() => lines.evaluate((each) => each.scrollHeight - each.clientHeight), LINES_WITHIN)
+    .toBeGreaterThan(200);
+  await lines.hover();
+  await window.mouse.wheel(0, -5000);
+  await expect(line).toBeVisible();
+  await shot(sheet, "mic-line-scrolled-zh");
+  await pointAndClick(window, line.getByTestId("meeting-mic-resume"));
+  await expect(line).toHaveCount(0);
+  await expect(mic).toHaveAttribute("aria-pressed", "false");
   await app.close();
 });
 

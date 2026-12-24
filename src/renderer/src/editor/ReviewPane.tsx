@@ -35,7 +35,14 @@ import {
 } from "../reviewPane";
 import { pendingIn } from "./proposalReview";
 import { ReviewPaneMenu } from "./ReviewPaneMenu";
-import { decideSelected, itemsOf, selectCard, selectedChange, washSelected } from "./reviewActions";
+import {
+  decideSelected,
+  itemsOf,
+  selectCard,
+  selectedAfterDeciding,
+  selectedChange,
+  washSelected,
+} from "./reviewActions";
 import {
   type ChangeItem,
   type ExcerptPart,
@@ -261,7 +268,7 @@ export function ReviewPane({
         <ReviewPaneMenu
           editor={editor}
           mindId={mindId}
-          onDecided={() => focusCard(list, closeButton, selected)}
+          onDecided={() => focusCard(list, closeButton, selectedAfterDeciding(editor, mindId))}
         />
         <button
           ref={closeButton}

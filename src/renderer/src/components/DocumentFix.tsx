@@ -39,7 +39,11 @@ export function DocumentFix({
     setConvertFailed(false);
     try {
       const result = await core.convertWithOffice(document.path);
-      if (result.outcome !== "added") setConvertFailed(true);
+      if (result.outcome === "added") {
+        await useAppStore
+          .getState()
+          .openDocument({ documentId: result.document.id }, { as: "here" });
+      } else setConvertFailed(true);
     } catch (error) {
       setConvertFailed(true);
       useAppStore.getState().reportError(error);

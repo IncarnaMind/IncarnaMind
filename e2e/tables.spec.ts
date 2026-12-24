@@ -245,7 +245,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect.poll(() => table.evaluate((element) => element.outerHTML)).not.toBe(before);
       await screenshot(window, `${id}-${language}`);
       await window.keyboard.press("ControlOrMeta+z");
-      expect(await tableText(table)).toEqual([...rows, ["", "", ""]]);
+      await expect.poll(() => table.evaluate((element) => element.outerHTML)).toBe(before);
     }
 
     // A right-click in a cell opens the Block's menu there, and deletes that row.

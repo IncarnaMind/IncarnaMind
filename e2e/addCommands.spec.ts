@@ -223,6 +223,13 @@ test("⌘O adds the Documents picked", async () => {
     await leaveText(window);
     await window.keyboard.press("ControlOrMeta+o");
     await expectDocumentAdded(window, "Rates");
+
+    // The same file again adds nothing, and one line says so until it is dismissed.
+    await window.keyboard.press("ControlOrMeta+o");
+    const again = window.getByTestId("already-added");
+    await expect(again).toContainText("1 already added");
+    await pointAndClick(window, again.getByRole("button", { name: "Dismiss" }));
+    await expect(again).toHaveCount(0);
   } finally {
     await app.close();
   }
@@ -253,6 +260,10 @@ for (const { width, language } of [
 
       await pointAndClick(window, row);
       await expectDocumentAdded(window, "Tides");
+
+      await pointAndClick(window, window.getByTestId("all-add"));
+      await pointAndClick(window, menu.getByTestId("all-new-mind"));
+      await expect(window.locator('[data-testid="mind-editor"]:visible')).toBeFocused();
     } finally {
       await app.close();
     }

@@ -1717,12 +1717,14 @@ test("a conversation Claude Code no longer has goes on with its earlier messages
     const prompts = (await readFile(join(bin, "mode.prompts"), "utf8")).split("\n").filter(Boolean);
     return JSON.parse(prompts.at(-1) ?? '""') as string;
   };
+  const SHOW = /^(?:Show conversation|显示对话)$/;
   const openConversation = async (app: ElectronApplication, window: Page) => {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await open(window, mindId);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
-    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    const shows = group.getByTestId("note-ask-handle").getByText(SHOW);
+    await pointAndClick(window, shows);
     return group.getByTestId("note-ask-panel").getByTestId("note-column-turn");
   };
   let mindId = "";
@@ -1956,12 +1958,44 @@ test("what a reply made shows under its words, a card each with its kind's icon 
     await expect(cards.nth(2).locator(".note-column-made-kind")).toHaveText("页面");
 
     // Open on the card goes to what it made.
+    const frontTab = window
+      .locator('[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]')
+      .first();
     await pointAndClick(window, made.getByTestId("note-column-made-open"));
-    await expect(
-      window
-        .locator('[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]')
-        .first(),
-    ).toContainText("Ferry delays");
+    await expect(frontTab).toContainText("Ferry delays");
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await showConversation(window, 0, true);
+    await pointAndClick(window, cards.nth(2).getByTestId("note-column-made-open"));
+    await expect(frontTab).toContainText("Kestrel Bay ferry delays");
+
+    // A reply with no words says what it did, each Note named there opening it.
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await showConversation(window, 0, false);
+    const facts = group.getByTestId("note-ask-facts");
+    await nextRun("make-quiet");
+    for (const [index, name] of [
+      [0, "Timetable 0"],
+      [1, "Ferry delays: what the interviews say"],
+    ] as const) {
+      const table = await writeNote(
+        window,
+        `Timetable ${index}`,
+        [{ text: "The 07:40 crossing leaves at 07:40." }],
+        { folderId },
+      );
+      await writeFile(join(bin, "mode.other"), table);
+      const asked = (await outcomesOf(window, mindId)).length;
+      await pointAndClick(window, group.getByTestId("note-ask-input"));
+      await window.keyboard.type("再写一次晚点");
+      await window.keyboard.press("Enter");
+      await ended(window, mindId, asked);
+      await expect(facts).toContainText("写了“Ferry delays: what the interviews say”。");
+      await expect(facts).toContainText(`“Timetable ${index}”中有`);
+      await capture(window, `facts-named-zh-${index}`);
+      await pointAndClick(window, facts.getByTestId("note-ask-open-note").nth(index));
+      await expect(frontTab).toContainText(name);
+      await openFromAllByKey(window, `mind:${mindId}`);
+    }
   } finally {
     await app.close();
   }

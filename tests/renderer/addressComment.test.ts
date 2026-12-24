@@ -18,6 +18,10 @@ import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 
 const edits = vi.hoisted(() => ({
   asked: [] as { action: string; instruction?: string }[],
+  /** The range named for the last edit; without one, it is about the words selected. */
+  range: undefined as { from: number; to: number } | undefined,
+  /** Whether the Note's own input is shown. */
+  inNote: false,
   /** Whether the next edit changes the text. */
   works: false,
   /** What the failure's Try again would run, from the last request. */
@@ -30,15 +34,17 @@ vi.mock("../../src/renderer/src/editWithAi", () => ({
     _doc: Y.Doc,
     action: string,
     instruction?: string,
-    _range?: { from: number; to: number },
+    range?: { from: number; to: number },
     _from?: "menu",
     again?: () => Promise<unknown>,
   ) => {
     edits.asked.push({ action, ...(instruction && { instruction }) });
     edits.again = again ?? null;
+    edits.range = range;
     return Promise.resolve(edits.works);
   },
 }));
+vi.mock("../../src/renderer/src/ownAiInNote", () => ({ noteAskShownNow: () => edits.inNote }));
 vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: { getState: () => ({ settings: { language: "en" } }) },
 }));
@@ -81,6 +87,7 @@ beforeEach(() => {
   edits.asked.length = 0;
   edits.works = false;
   edits.again = null;
+  edits.inNote = false;
 });
 
 describe("Addressing a comment with the assistant", () => {
@@ -94,6 +101,18 @@ describe("Addressing a comment with the assistant", () => {
       { action: "instruction", instruction: "comments.assistant.instruction" },
     ]);
     expect(repliesOf(doc)).toEqual([[ASSISTANT_AUTHOR, "comments.assistant.replied"]]);
+  });
+
+  test("where the Note has its own input, the comment's words are selected for it (#332)", async () => {
+    const { editor, doc } = commented();
+    await addressComment(editor, "mind", doc, "c1");
+    expect(edits.range).toEqual({ from: 1, to: 1 + WORDS.length });
+
+    edits.inNote = true;
+    await addressComment(editor, "mind", doc, "c1");
+    expect(edits.range).toBeUndefined();
+    const { from, to } = editor.state.selection;
+    expect(editor.state.doc.textBetween(from, to)).toBe(WORDS);
   });
 
   test("tried again after a failure, replies once the change is made", async () => {

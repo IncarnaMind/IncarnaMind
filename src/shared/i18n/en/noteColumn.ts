@@ -173,6 +173,8 @@ export const messages = {
   "noteColumn.writeProblem.invalid": "The AI couldn’t write this. Ask it for a specific change.",
   "noteColumn.writeProblem.keep-yours":
     "The rewrite tried to remove your additions, so it was stopped to keep them.",
+  "noteColumn.writeProblem.left-out":
+    "You left this text out of what the AI sees. Select the words and ask again to change them.",
   "noteColumn.writeProblem.markup":
     "The AI included tool instructions in the draft. Ask it to send just the text for the note.",
   "noteColumn.writeProblem.newer-version":

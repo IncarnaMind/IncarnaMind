@@ -270,15 +270,17 @@ describe.each(LANGUAGES)("what the User left out of what an AI is given ($langua
     expect(secretsIn(read)).toEqual([]);
   }, 60_000);
 
+  type Change = Record<string, unknown>;
   /** A Note whose second paragraph is left out, and what the AI's changes to it came to. */
-  const drafted = async (changesOf: (version: string) => Record<string, unknown>[][]) => {
+  const drafted = async (changesOf: () => (Change[] | ((read: string) => Change[]))[]) => {
     const results: string[] = [];
     let read = "";
     let mindId = "";
     const world = await asked(words, async (agent) => {
-      for (const changes of changesOf("")) {
+      for (const wanted of changesOf()) {
         const named = await called(agent, "read_mind", { mindId, named: true });
         read = named.text;
+        const changes = typeof wanted === "function" ? wanted(read) : wanted;
         const { version } = named.given;
         const done = await called(agent, "propose_changes", { mindId, version, changes });
         results.push(done.refused ? done.text : String(done.given.status));
@@ -312,12 +314,19 @@ describe.each(LANGUAGES)("what the User left out of what an AI is given ($langua
       });
       return lines;
     };
-    return { ask, shown, left, source: world.source };
+    /** Why each change that failed did, as its row in the conversation says. */
+    const reasons = async () =>
+      (await world.core.noteTurnsForMind(mindId)).flatMap((turn) =>
+        (turn.steps ?? []).flatMap((step) =>
+          "writeProblem" in step && step.writeProblem ? [step.writeProblem] : [],
+        ),
+      );
+    return { ask, shown, left, client, reasons, source: world.source };
   };
 
   // protects=ADR-0022: a paragraph the AI wasn't given keeps its words and its place whatever it changes around it; fails_when=its number can be rewritten or removed, or a change of its neighbours moves it or switches it on
   it("stays as it is and where it is when the AI changes the Note", async () => {
-    const { ask, shown } = await drafted(() => [
+    const { ask, shown, reasons } = await drafted(() => [
       [{ paragraph: "¶2", text: "Try this." }],
       [{ paragraph: "¶2", remove: true }],
       [
@@ -332,6 +341,7 @@ describe.each(LANGUAGES)("what the User left out of what an AI is given ($langua
     ]);
     const { results } = await ask();
     expect(results).toEqual([words.refused, words.refused, words.refused, "applied"]);
+    expect(await reasons()).toEqual(["left-out", "left-out", "left-out"]);
     expect(shown()).toEqual([
       [`${first} One.`, true],
       [middle, false],
@@ -518,6 +528,47 @@ describe.each(LANGUAGES)("what the User left out of what an AI is given ($langua
     await client.settled();
     expect(readMind(client).textContent).toContain("14");
     expect(readMind(client).textContent).toContain(SECRETS.table);
+  }, 60_000);
+
+  // protects=words selected in a left-out table cell are changed or taken out, a footnote among them kept; fails_when=the change is refused, or takes the cell's row with it
+  it("changes the words selected in a table's cell, or takes them out", async () => {
+    const footnote = (id: string, text: string) => ({
+      type: "footnote",
+      attrs: { id },
+      content: [{ type: "text", text }],
+    });
+    const rowOf = (block: JSONContent) => ({
+      type: "tableRow",
+      content: [{ type: "tableCell", content: [block] }],
+    });
+    const rent = note("Rent");
+    rent.content?.push(footnote("n1", "Rent note"));
+    const chosen = off(note(SECRETS.table));
+    chosen.content?.push(footnote("n2", "Licence note"));
+    const grid = {
+      type: "table",
+      attrs: { id: randomUUID() },
+      content: [rowOf(note("Costs")), rowOf(rent), rowOf(chosen)],
+    };
+    const change = async (made: Change) => {
+      const { ask, client } = await drafted(() => [
+        (read) => [{ paragraph: /(¶\d+)[^|¶]*Zephyrtable/u.exec(read)?.[1], ...made }],
+      ]);
+      const { results } = await ask(
+        {
+          quote: SECRETS.table,
+          selection: [{ blockId: String(chosen.attrs?.id), before: "", after: "" }],
+        },
+        [note(first), grid],
+      );
+      expect(results).toEqual(["applied"]);
+      return readMind(client)
+        .child(1)
+        .content.content.map((row) => row.textContent);
+    };
+    const kept = ["Costs", "RentRent note"];
+    expect(await change({ text: "Nobody [note:1]" })).toEqual([...kept, "Nobody Licence note"]);
+    expect(await change({ remove: true })).toEqual([...kept, ""]);
   }, 60_000);
 
   // protects=each paragraph left out is told once; fails_when=the line of those before a table with no name of its own takes in the table's first cell, which the table tells too

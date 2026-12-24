@@ -4,6 +4,7 @@ import type {
   ChatProvider,
   CheckDecisionStatus,
   DecisionHostStatus,
+  EmbeddingSettings,
   JevSettings,
   OlderKeyJob,
   RerankSettings,
@@ -130,6 +131,12 @@ function useOllamaRunning(providers: readonly ChatProvider[]): Record<string, bo
   return running;
 }
 
+/** The company whose key searches Documents, whether it is an account's or kept for that alone. */
+export const searchKeyKind = (embedding: EmbeddingSettings | null): "openai" | "google" | null => {
+  const kind = embedding?.provider.kind;
+  return kind === "openai" || kind === "google" ? kind : null;
+};
+
 /**
  * Settings › AI › Accounts and keys: one row per company or plan, whatever it is for, each saying
  * what it does today and whether it works, then the models built into IncarnaMind, and "Add an
@@ -195,12 +202,8 @@ export function AccountsSection({
   const local = providers.filter((each) => !isPlan(each) && each.service === null);
   const ownTranscription = services.filter((each) => each.key === "own" && each.hasKey);
   const fromSorting = hosts.filter(hostKept);
-  const searchKey =
-    embedding &&
-    (embedding.provider.kind === "openai" || embedding.provider.kind === "google") &&
-    usesOf(`search:${embedding.provider.kind}`).length > 0
-      ? embedding.provider.kind
-      : null;
+  const searchKind = searchKeyKind(embedding);
+  const searchKey = searchKind && usesOf(`search:${searchKind}`).length > 0 ? searchKind : null;
   const rerankKey =
     rerank?.kind && rerank.kind !== "built-in" && usesOf(`rerank:${rerank.kind}`).length > 0
       ? rerank.kind

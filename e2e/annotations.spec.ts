@@ -749,6 +749,19 @@ test("a plain-text Document draws its highlight and its comment mark", async () 
     window.getByTestId("annotations-panel").getByTestId("annotation-missing"),
   ).toHaveCount(1);
   await expect(lost).toHaveCount(0);
+
+  // The next version without them says so again; dismissed, the line goes and the file stays.
+  const tab = window.getByTestId("document-tab").locator("..");
+  await tab.getByTestId("tab-close").first().click();
+  await expect(viewer).toHaveCount(0);
+  await openDocumentAt(window, { documentId: await documentIdOf(window) });
+  await expect(viewer.getByTestId("viewer-text")).toContainText("Nothing of it is left.");
+  await expect(lost).toHaveCount(0);
+  await writeVersion(window, path, Buffer.from("Nor is any of it here.\n"));
+  await expect(lost).toContainText("1 highlight isn’t on the page");
+  await pointAndClick(window, viewer.getByTestId("viewer-lost-highlights-dismiss"));
+  await expect(lost).toHaveCount(0);
+  await expect(viewer.getByTestId("viewer-text")).toContainText("Nor is any of it here.");
   await app.close();
 });
 

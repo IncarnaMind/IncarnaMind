@@ -6,19 +6,27 @@
 //
 // For a GitHub-hosted Linux machine, where tcpdump may listen.
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { constants } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// The runner's own agent and network, and the Python runtime the build fetches
+// The runner's own agent, network and package service, and the Python runtime the build fetches
 // (scripts/pythonRuntime.ts).
 const MACHINE =
-  /(?:^|\.)(?:githubapp\.com|actions\.githubusercontent\.com|blob\.core\.windows\.net|internal\.cloudapp\.net|compute\.internal|cdn\.jsdelivr\.net)$/;
+  /(?:^|\.)(?:githubapp\.com|actions\.githubusercontent\.com|blob\.core\.windows\.net|internal\.cloudapp\.net|(?:compute|ec2)\.internal|snapcraft\.io|cdn\.jsdelivr\.net)$/;
 // Names no server can have (RFC 2606), which the tests use, and names of one word.
 const NOWHERE =
   /(?:^|\.)(?:example|test|invalid|localhost|local)$|(?:^|\.)example\.(?:com|net|org)$|^[^.]+$/;
 
-const TOLD = ["docs/privacy.md", "src/core/providers/catalog/providers.ts"];
+const PAGE = "docs/privacy.md";
+const CATALOG = "src/core/providers/catalog";
+
+/** The Privacy page, and every provider's addresses. */
+export const toldPage = (): string =>
+  [PAGE, ...readdirSync(CATALOG).map((name) => join(CATALOG, name))]
+    .map((file) => readFileSync(file, "utf8"))
+    .join("\n");
 
 /**
  * The names programs asked this machine's resolver for in `lookups`, tcpdump's lines for port 53,
@@ -47,6 +55,7 @@ async function main([command = "", ...args]: string[]): Promise<number> {
     listener.once("error", failed);
     listener.once("exit", (code) => failed(new Error(`tcpdump stopped with code ${code}`)));
   });
+  const heardAll = new Promise<void>((done) => listener.once("close", () => done()));
   const run = spawn(command, args, { stdio: "inherit" });
   const status = await new Promise<number>((done) => {
     run.once("exit", (code, signal) => {
@@ -56,12 +65,12 @@ async function main([command = "", ...args]: string[]): Promise<number> {
   spawnSync("getent", ["hosts", "listener-hears.invalid"]);
   await new Promise((done) => setTimeout(done, 1000));
   spawnSync("sudo", ["pkill", "-x", "tcpdump"]);
+  await heardAll;
   if (!lookups.includes("listener-hears.invalid")) throw new Error("tcpdump heard no lookup.");
-  const page = TOLD.map((file) => readFileSync(file, "utf8")).join("\n");
-  const names = namesNotTold(lookups, page);
+  const names = namesNotTold(lookups, toldPage());
   for (const name of names) {
     console.log(
-      `::error::${name} was looked up while the specs ran, and neither ${TOLD.join(" nor ")} names it.`,
+      `::error::${name} was looked up while the specs ran, and neither ${PAGE} nor ${CATALOG} names it.`,
     );
   }
   return status || (names.length > 0 ? 1 : 0);

@@ -27,7 +27,7 @@ export function leftOutCount(blocks: Y.XmlFragment | Y.XmlElement): number {
   for (const child of blocks.toArray()) {
     if (!(child instanceof Y.XmlElement)) continue;
     if (!leftOut(child)) count += leftOutCount(child);
-    else if (child.length > 0) count += 1;
+    else if (child.nodeName !== "paragraph" || child.length > 0) count += 1;
   }
   return count;
 }
