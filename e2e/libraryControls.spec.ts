@@ -362,7 +362,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
       await expect(citing).toHaveCount(0);
 
-      // Eight Notes in tabs: ⌘4 to ⌘8 show the tab at that place.
+      // Eight Notes in tabs: ⌃4 to ⌃8 show the tab at that place, with Alt on Windows and Linux.
+      const placeKey = process.platform === "darwin" ? "Control" : "Alt";
       await setWindowSize(app, window, 1440, 800);
       const notes: string[] = [];
       for (let number = 1; number <= 9; number++) {
@@ -382,7 +383,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(frontMindName(window)).toHaveText("Note 8");
       for (const place of [4, 6, 7, 8]) {
         const wanted = await tabs.nth(place - 1).getAttribute("data-tab-id");
-        await window.keyboard.press(`ControlOrMeta+${place}`);
+        await window.keyboard.press(`${placeKey}+${place}`);
         await expect(inFront).toHaveAttribute("data-tab-id", `${wanted}`);
       }
       await capture(window, `tabs-by-key-${language}`);
@@ -397,7 +398,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(styles).toHaveCount(0);
 
       // The tabs to the right of the one in front close; those to its left stay.
-      await window.keyboard.press("ControlOrMeta+4");
+      await window.keyboard.press(`${placeKey}+4`);
       const kept = await tabs.evaluateAll((all) =>
         all.slice(0, 4).map((tab) => tab.getAttribute("data-tab-id")),
       );

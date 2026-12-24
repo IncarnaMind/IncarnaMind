@@ -346,7 +346,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.getByTestId("sidebar-home").click();
       await expectHomeInFront(window);
       const reading = window.getByTestId("home-need-reading");
-      await expect(reading).toHaveText(t("home.reading.one"));
+      await expect(reading).toHaveText(t("home.reading", { count: 3 }));
       await capture(window, `home-reading-${language}`);
       await pointAndClick(window, reading);
       await expect(window.getByTestId("all-page")).toBeVisible();
