@@ -68,6 +68,7 @@ import {
   type SheetDeliveryStore,
 } from "../answers/checks/judgedOutside";
 import * as narrowCheck from "../answers/checks/narrowCheck";
+import type { OnlyScope } from "../answers/checks/onlyScope";
 import { estimateTokens } from "../answers/context";
 import {
   type AgentActivity,
@@ -6029,51 +6030,41 @@ export function createAgentAccess(
           if (share) {
             const isConversation = grant?.kind === "conversation";
             const writeCheck = isConversation && Boolean(hears?.changedMind?.(mind.id));
-            let onlyQueries: readonly string[] | undefined;
-            let onlyNarrow: SingleSentenceCheckScope | undefined;
+            let only: OnlyScope | undefined;
             let onlyMatchedIds: readonly string[] | undefined;
-            let rulesOnly = false;
-            if (isConversation && !silentPreload) {
-              rulesOnly = input?.only === undefined;
-              if (input?.only !== undefined) {
-                if (
-                  !Array.isArray(input.only) ||
-                  input.only.length === 0 ||
-                  input.only.some((each) => typeof each !== "string")
-                ) {
-                  throw new AgentRefusedError("invalid", t("agents.check.onlyInvalid"));
-                }
-                onlyQueries = input.only;
-              } else {
-                onlyQueries = conversationHeld.peekRulesOnly(carried);
+            if (isConversation && !silentPreload && input?.only !== undefined) {
+              if (
+                !Array.isArray(input.only) ||
+                input.only.length === 0 ||
+                input.only.some((each) => typeof each !== "string")
+              ) {
+                throw new AgentRefusedError("invalid", t("agents.check.onlyInvalid"));
               }
-              if (onlyQueries !== undefined && deps.onlyCheck) {
-                const matched = deps.onlyCheck.matchOnly(
-                  mind.id,
-                  onlyQueries,
-                  allDocumentsOfGrant(grant),
-                  narrowCheck.narrowOf(grant),
+              const matched = deps.onlyCheck?.matchOnly(
+                mind.id,
+                input.only,
+                allDocumentsOfGrant(grant),
+                narrowCheck.narrowOf(grant),
+              );
+              if (matched?.ok === false) {
+                const texts = matched.unmatched.map((each) => JSON.stringify(each)).join(", ");
+                throw new AgentRefusedError(
+                  "invalid",
+                  t(
+                    matched.unmatched.length === 1
+                      ? "agents.check.onlyNoMatch.one"
+                      : "agents.check.onlyNoMatch.other",
+                    { texts },
+                  ),
                 );
-                if (!matched.ok) {
-                  const texts = matched.unmatched.map((each) => JSON.stringify(each)).join(", ");
-                  throw new AgentRefusedError(
-                    "invalid",
-                    t(
-                      matched.unmatched.length === 1
-                        ? "agents.check.onlyNoMatch.one"
-                        : "agents.check.onlyNoMatch.other",
-                      { texts },
-                    ),
-                  );
-                }
-                onlyNarrow = matched.narrow;
-                onlyMatchedIds = matched.ids;
               }
+              only = matched?.scope;
+              onlyMatchedIds = matched?.ids;
             }
             if (
               isConversation &&
               !silentPreload &&
-              onlyNarrow === undefined &&
+              only === undefined &&
               input?.again !== true &&
               !afterAlone &&
               !writeCheck
@@ -6098,6 +6089,22 @@ export function createAgentAccess(
                 }
                 conversationHeld.delete(mind.id);
               }
+            }
+            if (isConversation && !silentPreload) {
+              if (input?.again !== true) {
+                only ??= conversationHeld.goingOnly(
+                  mind.id,
+                  share,
+                  writeCheck,
+                  deps.onlyCheck?.follow,
+                );
+              }
+              const gone = only?.narrow.targets.length === 0;
+              conversationHeld.keepOnly(
+                mind.id,
+                only && !gone ? { share, scope: only, wrote: writeCheck } : undefined,
+              );
+              if (gone) throw new AgentRefusedError("changed", t("agents.check.onlyGone"));
             }
             if (!silentPreload) {
               preloadOffer.clearPendingFor(mind.id);
@@ -6162,7 +6169,7 @@ export function createAgentAccess(
                     handed: false,
                     afterAlone,
                     ...(writeCheck && { writeCheck: true }),
-                    ...(onlyNarrow && { only: true, onlyNarrow }),
+                    ...(only && { only: true, onlyNarrow: only.narrow }),
                     numbering: silentPreload
                       ? silentPreload.numbering
                       : hears?.checkNumbering?.(mind.id),
@@ -6179,7 +6186,6 @@ export function createAgentAccess(
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind, pairing);
-            if (rulesOnly) conversationHeld.deleteRulesOnly(carried);
             if (!silentPreload) workOut.checks(pairing.id, mind.id);
             const { task, sentences, passages } = drawn.value;
             if (drawn.value.waits) {
@@ -6203,9 +6209,6 @@ export function createAgentAccess(
                 call: callAgain,
                 prefixes: [drawn.value.facts],
               });
-              if (onlyQueries !== undefined) {
-                conversationHeld.rememberRulesOnly(delivered.result.task, onlyQueries);
-              }
               return {
                 result: delivered.result,
                 count: 0,
@@ -6232,7 +6235,7 @@ export function createAgentAccess(
                   ? packDrawn(mind.id, pairing.id, drawn.value, share.left, buildDrawn)
                   : { mindId: mind.id, title, task, sentences, how: t("agents.check.allGiven") };
               if (isConversation && !silentPreload && sentences.length > 0) {
-                if (onlyNarrow) conversationHeld.setOnlyScope(task, onlyNarrow);
+                if (only) conversationHeld.setOnlyScope(task, only);
                 if (!writeCheck) {
                   conversationHeld.set(mind.id, {
                     share,
@@ -6242,7 +6245,6 @@ export function createAgentAccess(
                       drawn.value.sheets.length > 0 && {
                         sheetsKey: JSON.stringify(drawn.value.sheets),
                       }),
-                    ...(onlyNarrow && { onlyNarrow }),
                   });
                 }
               }
@@ -6278,6 +6280,7 @@ export function createAgentAccess(
                 : undefined;
             // Nothing is left to check and no run holds any sentence: never fall through to a
             // direct task while this turn holds a share (#4057).
+            conversationHeld.keepOnly(mind.id);
             const nothingLeft = await nothingLeftOf(task, title, tooLongNotice);
             if (tooLongVerdicts && tooLongVerdicts.length > 0) {
               return {
@@ -6721,7 +6724,7 @@ export function createAgentAccess(
             ),
             ...judged.flatMap(({ n }) => (leftOutSince.has(byNumber?.get(n) ?? "") ? [n] : [])),
           ]);
-          const onlyNarrow =
+          let only =
             grant?.kind === "conversation" ? conversationHeld.onlyScopeOf(task) : undefined;
           // A task none of the checks of this Note by this AI kept gave is refused as unknown,
           // even one the core still holds: a later check may hold a result for its sentences.
@@ -6747,7 +6750,7 @@ export function createAgentAccess(
                   share,
                   reportRunKey,
                   reportedReadIds,
-                  onlyNarrow ?? narrowCheck.narrowOf(grant),
+                  only?.narrow ?? narrowCheck.narrowOf(grant),
                   grant?.reportedModel?.() ?? null,
                   allDocumentsOfGrant(grant),
                 );
@@ -6766,6 +6769,7 @@ export function createAgentAccess(
             }
             throw notJudged(landed.reason, mind, pairing);
           }
+          if (only && deps.onlyCheck) only = deps.onlyCheck.follow(mind.id, only);
           if (share) shareChanged("landed");
           deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
           const scanPlaces = deps.citationsMade ? cantCheckScanPlaces(judged) : [];
@@ -7285,7 +7289,7 @@ export function createAgentAccess(
                       handed: true,
                       afterAlone: false,
                       ...(reportWriteCheck && { writeCheck: true }),
-                      ...(onlyNarrow && { only: true, onlyNarrow }),
+                      ...(only && { only: true, onlyNarrow: only.narrow }),
                       redo: shareRedo,
                       numbering: hears?.checkNumbering?.(mind.id),
                       ...(givenHow && { givenHow }),
@@ -7393,10 +7397,11 @@ export function createAgentAccess(
             stopNewerVersionCheck(pairing.id, mind.id, { directCheck: held });
           } else if (checkEnds) {
             conversationHeld.delete(mind.id);
+            conversationHeld.keepOnly(mind.id);
             const unkept =
               grant?.kind === "check"
                 ? 0
-                : (deps.finalizeUnkept?.(mind.id, share, reportRunKey) ?? 0);
+                : (deps.finalizeUnkept?.(mind.id, share, reportRunKey, only?.narrow) ?? 0);
             finalizedUnkept = unkept;
             checkRuns.delete(mind.id);
             // An ended check stays known, for a report of it heard late.
@@ -7467,7 +7472,7 @@ export function createAgentAccess(
               ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
               : null;
           if (packedNext && isConversation && share && next) {
-            if (onlyNarrow) conversationHeld.setOnlyScope(next.task, onlyNarrow);
+            if (only) conversationHeld.setOnlyScope(next.task, only);
             if (!reportWriteCheck) {
               const cached = conversationHeld.taskFromReported(packedNext, next.how ?? RULES_GIVEN);
               if (cached) {
@@ -7477,7 +7482,6 @@ export function createAgentAccess(
                   result: cached,
                   ...(next.sheets &&
                     next.sheets.length > 0 && { sheetsKey: JSON.stringify(next.sheets) }),
-                  ...(onlyNarrow && { onlyNarrow }),
                 });
               }
             }

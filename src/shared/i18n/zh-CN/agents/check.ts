@@ -173,6 +173,8 @@ export const messages = {
   "agents.check.offLatestPage.one":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
   "agents.check.offerTaken": "这些句子正在由其他运行核对或已核对完成，无需再交回结果。",
+  "agents.check.onlyGone":
+    "用 only 指定的句子已不在笔记中，没有需要判断或报告的内容。除非用户要求，不要核对其他句子。",
   "agents.check.onlyInvalid": "only 必须是从笔记中复制的非空句子文本列表。",
   "agents.check.onlyNoMatch.one":
     "这篇笔记里没有句子匹配 only 中的：{texts}。未给出页面，也未改动任何内容。",
