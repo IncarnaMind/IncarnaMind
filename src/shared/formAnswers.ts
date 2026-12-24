@@ -18,12 +18,12 @@ export interface FormLine {
 
 /** It ends as a question or a label does, a hint in brackets after it or not: "Expiry date (year):". */
 const ASKS = /[?？:：]\s*(?:\([^()]*\)|（[^（）]*）)?$/u;
-/** It is numbered as a form's items are: "3. Sum insured". */
+/** It is numbered as a form's items are: "3. Sum insured", and not as "24.5 million" or 75.0% opens. */
 const NUMBERED =
-  /^(?:[QＱ]?\d{1,3}(?:\.\d{1,3})*[.、)）:：]|[(（]\d{1,3}[)）]|\d{1,3}(?:\.\d{1,3})+\s|[一二三四五六七八九十]{1,3}、|[(（][一二三四五六七八九十]{1,3}[)）])\s*\S/u;
+  /^(?:[QＱ]?\d{1,3}(?:\.\d{1,3})*[.、)）:：](?!\d)|[(（]\d{1,3}[)）]|\d{1,3}(?:\.\d{1,3})+\s+(?=\p{Lu}|(?![百千万亿元])\p{Script=Han})|[一二三四五六七八九十]{1,3}、|[(（][一二三四五六七八九十]{1,3}[)）])\s*\S/u;
 
 /** A question or a label with words after it on its line. */
-const HOLDS_QUESTION = /[?？:：]\s*\S|^\s*[QＱ(（]?\d{1,3}[.、)）]/u;
+const HOLDS_QUESTION = /[?？:：]\s*\S|^\s*[QＱ(（]?\d{1,3}[.、)）](?!\d)/u;
 
 const MOST_WORDS = 8;
 const MOST_CHARACTERS = 16;

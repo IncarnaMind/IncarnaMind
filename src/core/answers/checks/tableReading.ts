@@ -41,7 +41,9 @@ export function tableReading(doc: Y.Doc | null): TableReading {
     isNoFigure: (element, text) =>
       isDash(text) && perCellWorkbook() && inItsTable(element, dashGivesNoFigure),
     isFormLabel: (element) =>
-      (perCellWorkbook() || kind().note) && inItsTable(element, isFormLabel),
+      cellAround(element) !== null &&
+      (perCellWorkbook() || kind().note) &&
+      inItsTable(element, isFormLabel),
   };
 }
 

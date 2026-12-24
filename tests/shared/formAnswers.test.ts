@@ -16,11 +16,15 @@ test.each([
   ["是否允许？（是或否）", true],
   ["3. Sum insured", true],
   ["2.1 Sum insured", true],
+  ["2.1 保额", true],
+  ["75.0%的航次准点离港", false],
+  ["3.5 亿元营收", false],
+  ["12:30 Lunch", false],
   ["Q4: insurer", true],
   ["（三）保险金额", true],
   ["四、保险金额", true],
   ["24 hours", false],
-  ["2.5 million pounds", true],
+  ["2.5 million pounds", false],
   ["The ferry runs daily.", false],
   ["Yes (see Attachment 3)", false],
 ])("%j asks: %s", (line, expected) => {
@@ -66,5 +70,6 @@ test("an answer left out stands while it and its question read as they did", () 
   expect(standing([line("a", "Insured?"), line("b", "No")])).toEqual([]);
   // A line that answers nothing has no key here: a reference list's would leave it out (#4244).
   expect(answerKeysIn([line("a", "The ferry runs daily."), line("b", "Yes")])).toEqual([]);
+  expect(answerKeysIn([line("a", "75.0%的航次准点"), line("b", "共10起事件")])).toEqual([]);
   expect(answerKeysIn([line("a", "Insured? Yes"), line("b", "☒ Yes ☐ No")])).toHaveLength(2);
 });
