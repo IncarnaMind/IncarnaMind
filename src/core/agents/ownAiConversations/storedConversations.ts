@@ -231,9 +231,9 @@ export function createStoredConversations(ctx: StoredConversationsContext) {
       }>(
         `SELECT conversation_id, mind_id, mind_title
          FROM own_ai_conversation_notes
-         WHERE conversation_id IN (${ids.map(() => "?").join(", ")}) AND deleted_at IS NULL
+         WHERE conversation_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
          ORDER BY touched_at DESC, rowid DESC`,
-        ids,
+        [JSON.stringify(ids)],
       )) {
         const note = statusOf(each.mind_id, each.mind_title);
         const list = notesByConversation.get(each.conversation_id) ?? [];
