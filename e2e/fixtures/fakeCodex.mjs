@@ -35,6 +35,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { LIMIT_WORDS } from "./codexLimitWords.mjs";
+import { whileHeld } from "./whileHeld.mjs";
 
 const args = process.argv.slice(2);
 /** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
@@ -516,6 +517,7 @@ if (mode.startsWith("check-call:")) {
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);
   if (mode === "check-bare") refused("report_check");
+  await whileHeld(modeFile);
   if (mode === "check-bare-loop") {
     await new Promise(() => setInterval(() => refused("report_check"), 20));
   }

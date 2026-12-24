@@ -198,7 +198,7 @@ export const messages = {
   "agents.check.redoUnreported.one": "第 {sentences} 句排在最前：你交回的结果里没有这一句。",
   "agents.check.redoUnreported.other": "第 {sentences} 句排在最前：你交回的结果里没有这些句子。",
   "agents.check.references":
-    "references 列出了文件参考文献中的段落。在 report_check 中给出 references：只含参考文献条目（写明一部作品的作者、题名和出处）或其一部分（例如属于上一条目的一行）的段落的 b，一条都没有时给 []。讲述发生了什么或某人发现了什么的段落是文件自己的句子，不是条目，即使它以人名和年份开头。这些会作为参考文献查询；交给你的句子照常判断，即使它也列在这里。",
+    "references 列出了文件参考文献中的段落，一个段落里有几条时逐条列出。在 report_check 中给出 references：只含参考文献条目（写明一部作品的作者、题名和出处）或其一部分（例如属于上一条目的一行）的段落的 b，一条都没有时给 []。讲述发生了什么或某人发现了什么的段落是文件自己的句子，不是条目，即使它以人名和年份开头。这些会作为参考文献查询；交给你的句子照常判断，即使它也列在这里。",
   "agents.check.replyExplainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这条回复是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.replyExplainInEnglish":

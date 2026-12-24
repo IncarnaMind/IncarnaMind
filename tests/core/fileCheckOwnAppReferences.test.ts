@@ -940,4 +940,19 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     },
     180_000,
   );
+
+  // protects=paragraphs of ten Chinese entries each, as a PDF's list can come out, are asked about entry by entry and left out from an AI's own app too, every page inside Antigravity's bound (#4244); fails_when=ten entries at once don't fit a page and the whole list is checked as sentences
+  test("a list of ten entries a paragraph is left out inside Antigravity's bound", async () => {
+    const entry = (n: number) =>
+      `[${n}] 张三, 李四. 海岸小部件与潮汐沉积物分布的长期观测研究第${n}号报告[J]. 海洋科学, 2019, 12(3): 1-10.`;
+    const paragraphOf = (from: number) =>
+      Array.from({ length: 10 }, (_, at) => entry(from + at)).join(" ");
+    const { asked, checked, leftOut } = await checkFileFromOwnApp(
+      ["# 港口报告", ...ZH_PROSE, "# 参考文献", paragraphOf(1), paragraphOf(11)],
+      every,
+    );
+    expect(asked).toEqual(Array.from({ length: 20 }, (_, at) => entry(at + 1)));
+    expect(checked).toEqual(ZH_PROSE);
+    expect(leftOut).toBe(20);
+  }, 60_000);
 });

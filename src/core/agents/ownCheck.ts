@@ -4,6 +4,7 @@
  */
 import type { JudgedVerdict } from "../answers/checks/judgedOutside";
 import { judgingRules } from "../answers/checks/prompt";
+import type { BesideHolds } from "../answers/checks/sentenceFraming";
 import { READ_CLAUSES } from "../answers/checks/textEndsTold";
 import { CONVERSATION_LIBRARY_DIR, conversationIndexRel } from "./conversationFilesFormat";
 
@@ -121,7 +122,7 @@ export const rulesGivenLine = (again = false): string =>
 export const RULES_GIVEN = rulesGivenLine();
 
 /** What a check's rules are written for, so a page can tell whether the rules given cover it. */
-export interface JudgingRules {
+export interface JudgingRules extends BesideHolds {
   /** A check whose sentences come with their Passages. */
   given: boolean;
   folderId: string | null;
@@ -132,18 +133,6 @@ export interface JudgingRules {
   rows: boolean;
   /** The page's `frames` hold a Note's opening lines, which a report says a sentence rests on (#4873). */
   opening?: boolean;
-  /** Totals of the page come with what the rows above them add to (#2994). */
-  sums?: boolean;
-  /** Figures of the page come with what others in their table come to (#5150). */
-  workings?: boolean;
-  /** A sentence names a clause of its own text (#5090). */
-  clauses?: boolean;
-  /** A sentence cites its own text's reference list by number (#5143). */
-  numbers?: boolean;
-  /** A sentence is a row of a table whose first row may be its headings (#3318). */
-  firstRow?: boolean;
-  /** A cell of the page is chosen from a list (#5137). */
-  lists?: boolean;
   /** Conversation runs with Documents mirrored in `library/` and no `search` / `read_passages` / `cite` Tools (#4392). */
   conversationFiles?: boolean;
   /** Mirrored Library subfolder name when different from `library` (#4392). */
@@ -161,55 +150,20 @@ export const sameSources = (a: JudgingRules, b: JudgingRules): boolean =>
 
 /** Whether rules given for `last` say all that a page of `need` needs. */
 export const holdsAsMuch = (last: JudgingRules, need: JudgingRules): boolean =>
-  (
-    [
-      "framed",
-      "opening",
-      "sums",
-      "workings",
-      "clauses",
-      "numbers",
-      "firstRow",
-      "lists",
-      "sheets",
-      "notRead",
-      "rows",
-    ] as const
-  ).every((each) => !need[each] || last[each]);
+  (["framed", "opening", ...BESIDE, "sheets", "notRead", "rows"] as const).every(
+    (each) => !need[each] || last[each],
+  );
 
-export type CheckHolds = Pick<
-  JudgingRules,
-  | "framed"
-  | "opening"
-  | "sums"
-  | "workings"
-  | "clauses"
-  | "numbers"
-  | "firstRow"
-  | "lists"
-  | "sheets"
-  | "rows"
->;
+export type CheckHolds = BesideHolds & Pick<JudgingRules, "framed" | "opening" | "sheets" | "rows">;
+
+export const besideOf = (holds: BesideHolds): BesideHolds =>
+  Object.fromEntries(BESIDE.filter((each) => holds[each]).map((each) => [each, true]));
 
 /** What a page's frames and totals hold, for the rules it needs. */
-export const frameHolds = (page: {
-  framed?: boolean;
-  opening?: boolean;
-  sums?: boolean;
-  workings?: boolean;
-  clauses?: boolean;
-  numbers?: boolean;
-  firstRow?: boolean;
-  lists?: boolean;
-}) => ({
+export const frameHolds = (page: BesideHolds & { framed?: boolean; opening?: boolean }) => ({
   framed: page.framed === true,
   ...(page.opening && { opening: true }),
-  ...(page.sums && { sums: true }),
-  ...(page.workings && { workings: true }),
-  ...(page.clauses && { clauses: true }),
-  ...(page.numbers && { numbers: true }),
-  ...(page.firstRow && { firstRow: true }),
-  ...(page.lists && { lists: true }),
+  ...besideOf(page),
 });
 
 export const languagesLine = (languages: string, files: boolean) =>
@@ -224,22 +178,44 @@ const TEXT_ENDS_LINE =
 export const OPENING_LINE =
   "When an item's frame has `opening`, those are the lines that open the Note or an outer section. Add `opening: true` to that item's result only if it cannot be read without them, because they supply its unit, scale, currency, period, or what its figures cover; leave it out when they are only an introduction or background.";
 
-export const CLAUSES_LINE = `An item's \`clauses\` are what stands, in the text you are checking, at each clause, section, annex or table the item names. ${READ_CLAUSES}`;
+const CLAUSES_LINE = `An item's \`clauses\` are what stands, in the text you are checking, at each clause, section, annex or table the item names. ${READ_CLAUSES}`;
 
-export const NUMBERS_LINE =
+const NUMBERS_LINE =
   "`citedNumbers` says which paper each number a sentence cites (`[14]`, `[5–7]`, ¹²) stands for in the text's own list; it is never a source. Judge who found something by that paper: another paper's finding doesn't support it, a Document that reports that paper's finding does.";
 
-export const FIRST_ROW_LINE =
+const PAPERS_LINE =
+  "A sentence that says which paper or author reported something is judged by that one: a later paper's other figure doesn't contradict it, a correction of that paper (an erratum) does. The year of a citation is only how the paper is named: that no Document gives it is nothing against the sentence.";
+
+const JOINED_LINE =
+  "Words in quotation marks joined by `…` must still say what the source says there: read what stands between them. Where the join gives the second part another subject or meaning, the sentence is overstated, though each part is in the source.";
+
+const FIRST_ROW_LINE =
   "A frame's `firstRow` is the first row of the item's table in a file that doesn't say whether it names the columns; tell by the rows below it. Where it names them (`Item | Amount`, `Name | Role | 2024`), it gives the other rows their columns' names, units and periods, and the item that is that row itself is `nothing to check`. Where it states a fact as the rows below do (`Client | Fernway Ltd` above `Fee | £4,000`), judge the item that is that row like any other, also when it holds no figure; it then says nothing of the rows below it.";
 
-export const LISTS_LINE =
+const LISTS_LINE =
   "A cell with `takesOnly` can hold only one of those values, so its `change` makes it one of them.";
 
-export const SUMS_LINE =
+const SUMS_LINE =
   "An item with `sums` states a table's total, so it is never `nothing to check`. Each entry gives that `total`, the `rows` above it that IncarnaMind added and what they add to (`addsTo`), which is not what the total says; `column` is the column's heading. First judge the item against the Documents as any other. Then, apart from its verdict, put an entry's `id` in the item's `doesntAddUp` only when you are sure the total is meant to be the plain sum of exactly those rows, so the file's own arithmetic is wrong. Leave it out when the total is or may be an average, a rate, a price, a balance, a latest or highest value, or a count that leaves out repeats (such as unique customers); when a row is or may be part of another row (a country under its region, an \"of which\" or memo line), a heading's year, a subtotal, a figure to take away, in another currency or unit, or not a part of the total; when the total may cover rows this table does not show; when rounding could explain the difference; or when you have any doubt. A total wrongly said not to add up is worse than one nothing is said about.";
 
-export const WORKINGS_LINE =
+const WORKINGS_LINE =
   "Each of an item's `workings` is a `figure` it states and what others in its file come to (`working`, `comesTo`). Where it `agrees` and you are sure the figure is meant to be exactly that, such as a price times its quantity or a tax on the total before it, put its `id` in the item's `worksOut`: it then needs no source, so judge what is left of the item, such as its quantity, price or rate and which total the rate is taken on; where nothing is left, it is `nothing to check`. Where it doesn't agree, put its `id` in `doesntAddUp`, apart from the verdict, only when you are sure it is meant to be exactly that, not when a discount, a minimum or rounding could explain it. A figure a Document states otherwise is still contradicted.";
+
+const BESIDE_LINES = {
+  sums: SUMS_LINE,
+  workings: WORKINGS_LINE,
+  clauses: CLAUSES_LINE,
+  numbers: NUMBERS_LINE,
+  papers: PAPERS_LINE,
+  joined: JOINED_LINE,
+  firstRow: FIRST_ROW_LINE,
+  lists: LISTS_LINE,
+} as const satisfies Record<keyof BesideHolds, string>;
+const BESIDE = Object.keys(BESIDE_LINES) as (keyof BesideHolds)[];
+
+/** The lines only a page that holds what they speak of needs. */
+export const besideLines = (holds: BesideHolds): string[] =>
+  BESIDE.filter((each) => holds[each]).map((each) => BESIDE_LINES[each]);
 
 // A run's report can name sheets outside the run in any check, so that half is always given.
 export const wholeLine = (notRead: boolean) =>
@@ -253,17 +229,11 @@ export const howToJudge = (
   folderId: string | null,
   given = false,
   framed = false,
-  holds: {
+  holds: BesideHolds & {
     sheets?: boolean;
     notRead?: boolean;
     rows?: boolean;
     opening?: boolean;
-    sums?: boolean;
-    workings?: boolean;
-    clauses?: boolean;
-    numbers?: boolean;
-    firstRow?: boolean;
-    lists?: boolean;
     conversationFiles?: boolean;
     libraryDir?: string;
     languages?: string;
@@ -309,12 +279,7 @@ export const howToJudge = (
         ]
       : []),
     ...(framed && holds.opening ? [OPENING_LINE] : []),
-    ...(holds.sums ? [SUMS_LINE] : []),
-    ...(holds.workings ? [WORKINGS_LINE] : []),
-    ...(holds.clauses ? [CLAUSES_LINE] : []),
-    ...(holds.numbers ? [NUMBERS_LINE] : []),
-    ...(holds.firstRow ? [FIRST_ROW_LINE] : []),
-    ...(holds.lists ? [LISTS_LINE] : []),
+    ...besideLines(holds),
     "",
     ...claimScope,
     "",
@@ -342,12 +307,7 @@ export const rulesText = (rules: JudgingRules): string =>
     notRead: rules.notRead,
     rows: rules.rows,
     ...(rules.opening && { opening: true }),
-    ...(rules.sums && { sums: true }),
-    ...(rules.workings && { workings: true }),
-    ...(rules.clauses && { clauses: true }),
-    ...(rules.numbers && { numbers: true }),
-    ...(rules.firstRow && { firstRow: true }),
-    ...(rules.lists && { lists: true }),
+    ...besideOf(rules),
     ...(rules.conversationFiles && { conversationFiles: true }),
     ...(rules.libraryDir && { libraryDir: rules.libraryDir }),
     ...(rules.languages && { languages: rules.languages }),

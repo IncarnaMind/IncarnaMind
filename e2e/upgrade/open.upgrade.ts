@@ -371,8 +371,12 @@ async function openAndSettle(data: string, home: string, scenario: string): Prom
     await expect
       .poll(
         async () => {
+          // Folders first: one done being compared may have added Documents still to read.
+          const folders = await viaCore(window, (core) => core.listLinkedFolders(), null);
           const documents: Document[] = await viaCore(window, (core) => core.listDocuments(), null);
-          const reading = documents.filter((document) => !SETTLED.includes(document.status)).length;
+          const reading =
+            documents.filter((document) => !SETTLED.includes(document.status)).length +
+            folders.filter((folder) => folder.status === "scanning").length;
           statuses.push({ ms: Date.now() - started, reading });
           if (reading > 0 && !shotDuring) {
             shotDuring = true;

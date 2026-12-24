@@ -5,6 +5,7 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Language } from "../../src/core/language";
 import { buildAgentShim } from "../helpers/agents";
+import { checkedFilesCore } from "../helpers/checkedFiles";
 import {
   checkTotals,
   type Drawn,
@@ -14,7 +15,9 @@ import {
   shownOn,
   type Told,
 } from "../helpers/checkedTables";
+import { writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
+import { paragraph, table, wordFile } from "../helpers/word";
 
 beforeAll(async () => {
   await buildAgentShim();
@@ -201,6 +204,26 @@ test.each(["file", "note"] as const)(
   },
   60_000,
 );
+
+// protects=a page with a bill and a sentence that names a paper and quotes it with words left out is given the rule for each (#5150, #5143); fails_when=one rule pushes the other off the page
+test("a page with worked-out figures and a quoted paper has the rules for both", async () => {
+  const { core, files, checked, asked } = await checkedFilesCore(
+    "Use fell by 14%. It rose again.",
+    () => "not found",
+  );
+  const said = "Sato and Whitfield (2020) write that “use fell … again”.";
+  await checked(
+    await writeSourceFile(
+      files,
+      "Quotation.docx",
+      wordFile({ body: [paragraph(said), table(bill("en"))].join("") }),
+    ),
+  );
+  expect(asked.sentences).toContain(said);
+  for (const rule of ["`workings`", "Words in quotation marks joined by", "says which paper"])
+    expect(asked.how[0]).toContain(rule);
+  await core.close();
+}, 60_000);
 
 describe("a bill corrected in the Note", () => {
   const right = () =>

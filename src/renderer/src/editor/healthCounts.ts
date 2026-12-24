@@ -61,6 +61,7 @@ import type { KeptPlace } from "./keptMarks";
 import { lineText, mailThreadOnPage } from "./mailThread";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { sentencesOf } from "./paragraphSentences";
+import { isSwitchedOff } from "./questionSchema";
 import { recutKeysOn, skippedOn } from "./referenceBlocks";
 import {
   cellsOfCheckedRow,
@@ -185,7 +186,16 @@ function eachSentence(
 ): void {
   const input = { ...given, claims: given.claims.filter((claim) => !claim.footnote) };
   const heard: { at: number; hear(): void }[] = [];
+  const switchedOff: { from: number; to: number }[] = [];
+  doc.forEach((node, from) => {
+    if (isSwitchedOff(node)) switchedOff.push({ from, to: from + node.nodeSize });
+  });
   const visit = (place: SentencePlace) => {
+    if (
+      place.claim === null &&
+      switchedOff.some(({ from, to }) => place.from >= from && place.from < to)
+    )
+      return;
     heard.push({ at: place.from, hear: () => hear(place) });
   };
   const visitTable = (table: ProseMirrorNode, at: number) => {
