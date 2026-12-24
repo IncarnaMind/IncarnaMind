@@ -424,10 +424,10 @@ test("a check whose program is gone opens Settings, and one with no Documents ad
       await shot(window, `own-ai-missing-file-${language}`);
       await pointAndClick(window, card.getByTestId("file-check-open-settings"));
       // Settings says there which AI is missing, and where to get it.
-      const gone = settings.getByTestId("agent-pairing-missing");
-      await expect(gone).toContainText(
-        translate(language, "noteAsk.paused.unavailable.one", { agent: "Claude Code" }),
-      );
+      const gone = settings.getByTestId("agent-pairing-missing").filter({
+        hasText: translate(language, "noteAsk.paused.unavailable.one", { agent: "Claude Code" }),
+      });
+      await expect(gone).toBeVisible();
       const get = gone.getByTestId("agent-pairing-install");
       const href = await get.getAttribute("href");
       expect(href).toMatch(/^https:\/\//);

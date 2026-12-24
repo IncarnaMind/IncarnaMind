@@ -18,7 +18,11 @@ const MACHINE =
 const NOWHERE =
   /(?:^|\.)(?:example|test|invalid|localhost|local)$|(?:^|\.)example\.(?:com|net|org)$|^[^.]+$/;
 
-const TOLD = ["docs/privacy.md", "src/core/providers/catalog/providers.ts"];
+const TOLD = [
+  "docs/privacy.md",
+  "src/core/providers/catalog/providers.ts",
+  "src/core/providers/catalog/presets.ts",
+];
 
 /**
  * The names programs asked this machine's resolver for in `lookups`, tcpdump's lines for port 53,

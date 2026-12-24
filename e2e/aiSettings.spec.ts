@@ -418,13 +418,13 @@ test("with no model at all, there is no row to set one up, only the jobs that ru
       return (await bridge.getSettings()).user.checkAssistantWrites;
     });
   const writes = jobs.getByTestId("check-writes-switch");
-  await expect(writes).toBeChecked();
-  await pointAndClick(window, writes);
   await expect(writes).not.toBeChecked();
-  await expect.poll(checksWrites).toBe(false);
   await pointAndClick(window, writes);
   await expect(writes).toBeChecked();
   await expect.poll(checksWrites).toBe(true);
+  await pointAndClick(window, writes);
+  await expect(writes).not.toBeChecked();
+  await expect.poll(checksWrites).toBe(false);
 
   await pointAndClick(window, settings.getByTestId("ai-limits-privacy-link"));
   await expect(settings).toHaveAttribute("data-page", "privacy");
