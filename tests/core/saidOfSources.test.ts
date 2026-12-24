@@ -31,6 +31,8 @@ describe("what a sentence says of its sources, for the rules its page needs (#51
     ["Use fell by 6% (see Brandt 2019; Lind 2020a).", true],
     ["佐藤和惠特菲尔德（2020）发现用电量下降了6%。", true],
     ["用电量下降了6%（张伟等，2021）。", true],
+    ["Sato, H., & Whitfield, D. (2020).", false],
+    ["International Metering Council. (2023).", false],
     ["Use fell by 6% in 2020.", false],
     ["Use fell by 6% (March 2020).", false],
     ["Use fell in the winter (2020).", false],
