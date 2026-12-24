@@ -8,6 +8,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   firstTranscriptLine,
+  interceptOpenExternal,
   launchApp,
   openMeetingSheet,
   openSettings,
@@ -18,6 +19,7 @@ import {
   setWindowSize,
   showSettingsPage,
   stopMeeting,
+  urlsOpened,
   useOutputLocation,
 } from "./app";
 
@@ -222,10 +224,11 @@ test("with the Qwen key from Models and nothing chosen, the first recording send
     "Audio goes to Alibaba Cloud while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   );
   await expect(sends).toContainText("isn’t used for model training or optimization");
-  await expect(sends.getByRole("link", { name: "Agreement" })).toHaveAttribute(
-    "href",
-    "https://docs.agent.bailian.aliyun.com/en/resources/agreements",
-  );
+  await interceptOpenExternal(app);
+  await pointAndClick(window, sends.getByRole("link", { name: "Agreement" }));
+  await expect
+    .poll(() => urlsOpened(app))
+    .toEqual(["https://docs.agent.bailian.aliyun.com/en/resources/agreements"]);
   await expect.poll(async () => (await core(window)).flows).toContainEqual(qwenAccepted);
   expect((await core(window)).settings.device.transcriptionRoute).toBe("qwen");
   await shot(window, "route-qwen-chosen-en-1600");

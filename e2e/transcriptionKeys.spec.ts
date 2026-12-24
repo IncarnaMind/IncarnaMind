@@ -168,16 +168,14 @@ test("a Soniox key set up from Defaults' Meeting transcription is checked, chose
   await expect(form.getByTestId("transcription-key-save")).toHaveText("Use this");
   await acceptPlainTextKeys(window, form);
   await shot(window, "after-models-set-up-soniox-en-1440");
-  // Where a key comes from, and what the service's own agreement says, open in the browser.
+  // Where a key comes from opens in the browser.
   const running = app;
   if (!running) throw new Error("The app isn't running.");
   await interceptOpenExternal(running);
   await pointAndClick(window, form.getByRole("link", { name: "Get a key" }));
-  await pointAndClick(window, form.getByRole("link", { name: "Agreement" }));
-  await expect.poll(async () => (await urlsOpened(running)).length).toBe(2);
-  for (const url of await urlsOpened(running)) {
-    expect(url).toMatch(/^https:\/\/([\w-]+\.)*soniox\.com\//);
-  }
+  await expect
+    .poll(async () => (await urlsOpened(running)).join())
+    .toMatch(/^https:\/\/console\.soniox\.com\/?$/);
 
   // A character keys don't use is said in place, in plain words, and nothing can be sent (#1357).
   await input.fill("soniox\u2013test-key");

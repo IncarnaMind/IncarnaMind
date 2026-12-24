@@ -96,6 +96,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await dismissChatSetup(window);
       await setLanguage(window, language);
 
+      await pointAndClick(window, window.getByTestId("sidebar-home"));
       const comingUp = window.getByTestId("home-coming-up");
       const titles = comingUp.getByTestId("home-meeting-title");
       await expect(comingUp.getByTestId("home-coming-up-none")).toBeVisible();

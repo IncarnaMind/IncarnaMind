@@ -7,7 +7,7 @@ import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { buildPdf } from "../tests/helpers/pdf";
-import { openDocumentBeside, openDocumentFromAll } from "./all";
+import { openDocumentBeside, openDocumentFromAll, openFromAll } from "./all";
 import {
   addDocuments,
   capture,
@@ -172,7 +172,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(viewer.getByTestId("pdf-find-bar")).toHaveCount(0);
 
       // Beside a Note, narrow: the zoom is in ⋯, and does the same there.
-      await pointAndClick(window, window.getByRole("tab", { name: "Tides" }));
+      await openFromAll(window, "Tides");
       await openDocumentBeside(window, "Harbour guide");
       await expect(window.getByTestId("tab-group")).toHaveCount(2);
       await motionSettled(window);
@@ -326,17 +326,30 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // Cells held by the keys, copied and put in the Note beside from ⌘K.
       await openDocumentBeside(window, "Revenue");
-      const cell = viewer.getByTestId("viewer-grid").locator('td[data-ref="B12"]');
+      const cell = viewer.getByTestId("viewer-grid").locator('td[data-ref="B5"]');
       await pointAndClick(window, cell);
       await window.keyboard.press("Shift+ArrowRight");
       const clipboard = await stubClipboard(window);
       await runCommand(window, "viewer.range.copy", t("command.viewer.range.copy"));
-      await expect.poll(async () => (await clipboard())["text/plain"]).toContain("1431\t1452");
+      await expect
+        .poll(async () => (await clipboard())["text/plain"])
+        .toContain("£530,400\t£547,900");
       await pointAndClick(window, cell);
       await window.keyboard.press("Shift+ArrowRight");
       await runCommand(window, "viewer.range.addToNote", t("command.viewer.range.addToNote"));
-      await expect(noteShown(window).locator("table").first()).toContainText("1452");
+      await expect(noteShown(window).locator("table").first()).toContainText("£547,900");
       await capture(window, `cells-in-note-${language}`);
+
+      // Below the table's last row the keys go on from the cell pressed, not back into the table.
+      const announced = viewer.getByTestId("viewer-selection-announce");
+      await pointAndClick(window, viewer.getByTestId("viewer-grid").locator('td[data-ref="B12"]'));
+      await window.keyboard.press("Shift+ArrowRight");
+      await expect(announced).toContainText(
+        t("viewer.selection.size", {
+          rows: t("viewer.selection.size.rows.one"),
+          columns: t("viewer.selection.size.columns", { count: "2" }),
+        }),
+      );
     } finally {
       await app.close();
     }
