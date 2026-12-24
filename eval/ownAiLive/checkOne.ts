@@ -290,8 +290,11 @@ export interface CheckOneReport {
   steps: CheckOneStepReport[];
 }
 
-interface RawWireEntry {
+export interface RawWireEntry {
   tsMs?: number;
+  /** One program the app started, which is one session. */
+  pid?: number | null;
+  model?: string | null;
   kind?: string;
   method?: string;
   id?: string | number | null;
