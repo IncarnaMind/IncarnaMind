@@ -135,19 +135,19 @@ async function setupClaudeNote(window: Page, title: string, paragraphs: string[]
     report,
     "# Harbour report\n\nTides rise twice a day along the estuary. Spring tides peak at full moon.\n",
   );
-  const { folderId } = await window.evaluate(
+  const { folderId, launch } = await window.evaluate(
     async ({ path }) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
       await bridge.addDocuments([path], { groupId: folder.id });
       await bridge.setAgentsEnabled(true);
-      await bridge.connectAgent({
+      const { launch } = await bridge.connectAgent({
         name: "Claude Code",
         client: "claude-code",
         folderIds: [folder.id],
         propose: true,
       });
-      return { folderId: folder.id };
+      return { folderId: folder.id, launch };
     },
     { path: report },
   );
@@ -162,7 +162,7 @@ async function setupClaudeNote(window: Page, title: string, paragraphs: string[]
   await openFromAllByKey(window, `mind:${mindId}`);
   const editor = window.getByTestId("mind-editor");
   await expect(editor.locator(":scope > p")).toHaveCount(paragraphs.length);
-  return { mindId, editor };
+  return { mindId, editor, launch };
 }
 
 test("side Change Card explains itself, takes a queued follow-up (waiting -> working -> updated), and supports Accept/Undo/Reject (#3655)", async () => {
@@ -432,6 +432,54 @@ async function proposeRewrite(
     await agent.close();
   }
 }
+
+// protects=an applied change that stands beside three waiting ones is taken back from the bar, and the three still wait; fails_when=Undo on the bar does nothing, or it takes a waiting change with it
+test("an applied change beside three that wait is taken back from their bar, and the three still wait", async () => {
+  test.setTimeout(120_000);
+  await writeMode("change");
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: programAt(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  try {
+    await setWindowSize(app, window, 1024, 720);
+    await dismissChatSetup(window);
+    const first = "Tides rise twice a day along the pier.";
+    const rest = ["north", "south", "east"].map((quay) => `The ${quay} quay opens at six.`);
+    const { editor, launch, mindId } = await setupClaudeNote(window, "Quay notes", [
+      first,
+      ...rest,
+    ]);
+    const paragraphs = editor.locator(":scope > p");
+    await slideSelect(window, paragraphs.first(), "twice");
+    await window.getByTestId("note-ask-input").fill("Make this louder");
+    await window.getByTestId("note-ask-input").press("Enter");
+    await expect(paragraphs.first()).toHaveText("Tides rise TWICE a day along the pier.", {
+      timeout: 30_000,
+    });
+    await proposeRewrite(
+      launch,
+      mindId,
+      rest.map((text, at) => ({ paragraph: `¶${at + 2}`, text: text.replace("six", "seven") })),
+    );
+    const undo = window.getByTestId("foot-applied-undo");
+    await expect(undo).toBeVisible();
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      await expect(undo).toHaveText(translate(language, "edit.applied.undo"));
+      await settle(window);
+      await shot(window, `change-bar-applied-undo-${language}-1024`);
+    }
+    await pointAndClick(window, undo);
+    await expect(paragraphs.first()).toHaveText(first);
+    await expect(undo).toHaveCount(0);
+    await expect(editor.locator("ins.proposal-insert")).toHaveCount(3);
+    await expect(window.getByTestId("proposals-reject-all")).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
 
 test("Change Cards coexist with Check marks and result card in one margin (no overlap) and fold cleanly at 900px, EN & ZH, light & dark (#3655)", async () => {
   test.setTimeout(240_000);
