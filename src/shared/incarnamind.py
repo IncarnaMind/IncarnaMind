@@ -447,13 +447,14 @@ def result(name, value, label=None, unit=None, of=None):
     name = _name_of(name, "result()")
     limits = _run.limits
     shown = _shown(name, label, unit)
+    named = isinstance(of, (str, list, tuple, set, Mapping))
     if isinstance(value, (pd.DataFrame, pd.Series)):
-        if of is not None:
+        if of is not None and not named:
             raise TypeError("result()'s of= names the rows of a figure; a table shows its own rows.")
         _give("tables", {"kind": "table", **shown, "table": _table(value, limits, limits["rows"])})
     elif _is_number(value):
         item = {"kind": "figure", **shown, "value": _number_for(name, value, "result()")}
-        if isinstance(of, (str, list, tuple, set, Mapping)):
+        if named:
             item["inputs"] = _inputs_of([of] if isinstance(of, str) else of)
         elif of is not None:
             source, rows = _traced(of, "result()'s of=")

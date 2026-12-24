@@ -177,7 +177,7 @@ export const messages = {
   "agents.check.runGives":
     "the run doesn’t give {figures}. Let a run give the figure that decides the sentence, and cites hold the quote of each number its code writes; or, if it does give it, in another unit, report it again as it is.",
   "agents.check.runShared":
-    "a run that read more than one sheet backs one sentence, or several where the sheets are one kind (each month’s “Regions”), each result names the inputs it used with of=['jan', 'feb'], and the sentence’s report gives that result’s name as figure. Give each its own run, over only the sheets it needs, the one its figure comes from first, all sent together, or run it once more with of=. The run gives the figure that decides the sentence, and cites hold the quote of each number its code writes.",
+    "a run that read more than one sheet backs one sentence, or several where the sheets are one kind and each result names the inputs it used with of=. Give each its own run, over only the sheets it needs, the one its figure comes from first, all sent together, or run it once more with of=. The run gives the figure that decides the sentence, and cites hold the quote of each number its code writes.",
   "agents.check.runMistaken":
     "the figure taken from the run, {given}, looks like another item’s: the run also gives {own}. Judge the sentence by its own figure and name that result in figure; or, if this is its own, report it again as it is.",
   "agents.check.runShared.too": "a run of its own, too.",

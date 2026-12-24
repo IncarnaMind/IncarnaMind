@@ -11,7 +11,14 @@ import type { AgentAccessDeps, AgentCheckFrame, AgentCheckSentence } from "./acc
 import { BEING_READ } from "./access/partPlan";
 import { byRank } from "./diversePassages";
 import { yieldTurnIfLong } from "./passagesWithPauses";
-import { answers, partFor, periodOfFile, periodsNamed, periodsOfText } from "./periodNames";
+import {
+  answers,
+  nameWithoutPeriod,
+  partFor,
+  periodOfFile,
+  periodsNamed,
+  periodsOfText,
+} from "./periodNames";
 import { FIGURE } from "./periodRowPassages";
 import { type Period, periodOfCell, periodsIn } from "./statedPeriods";
 import { type YearOfText, yearOfText } from "./textYear";
@@ -37,6 +44,34 @@ export interface TextPeriods {
   workbooks(documentIds: readonly string[]): SheetFile[];
   /** The workbooks the check could read, did they hold anything to read. */
   unread(): (SheetFile & { readonly reading: boolean })[];
+}
+
+type Named = Pick<AgentAccessDeps, "documentsNamed" | "placed">;
+
+/** The period a Document is for, as its name or its folder gives it. */
+function periodOfDocument(deps: Named, documentId: string): Period | null {
+  const [document] = deps.documentsNamed([documentId]);
+  return document
+    ? periodOfFile(
+        document.name,
+        deps.placed?.foldersOf(documentId) ?? [],
+        deps.placed?.foldersOfAlike(documentId) ?? [],
+      )
+    : null;
+}
+
+/** Whether `documentIds` are one workbook of several months, one for each: "Sales Jan", "Sales Feb". */
+export function areMonthsOfOne(deps: Named, documentIds: readonly string[]): boolean {
+  const months = new Set(
+    documentIds.map((id) => {
+      const period = periodOfDocument(deps, id);
+      return period?.part?.startsWith("m") ? `${period.year ?? ""}-${period.part}` : null;
+    }),
+  );
+  const kinds = new Set(
+    deps.documentsNamed(documentIds).map(({ name }) => nameWithoutPeriod(name)),
+  );
+  return !months.has(null) && months.size === documentIds.length && kinds.size === 1;
 }
 
 export function textPeriods(
@@ -72,12 +107,7 @@ export function textPeriods(
         return { ...file, reading: own !== undefined && BEING_READ.has(own) };
       });
     },
-    periodOf: (documentId) => {
-      const [document] = deps.documentsNamed([documentId]);
-      return document
-        ? periodOfFile(document.name, foldersOf(documentId), alikeOf(documentId))
-        : null;
-    },
+    periodOf: (documentId) => periodOfDocument(deps, documentId),
   };
 }
 

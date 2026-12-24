@@ -1163,6 +1163,30 @@ describe("the numbers a working may write that no quote gives (#3661)", () => {
     }
   });
 
+  // protects=a figure given exactly and rounded once more is taken as the one number it is; fails_when=its second number refuses it, or a range, a share or another number beside it passes
+  it.each([
+    ["379,105.75元，四舍五入为379,106元", true],
+    ["379,105.75元（约37.91万元）", true],
+    ["€379,106 (€379,105.75 before rounding)", true],
+    ["379,105.75元，四舍五入为379,107元", false],
+    ["379,105.75元，即每月31,592元", false],
+    ["379,105.75 (37.9%)", false],
+    ["379,105.75 to 379,106", false],
+  ])("takes %s for 379,105.75: %s", (figure, taken) => {
+    const cite = { documentId: "d", contentHash: "h", quote: "379,000.50 105.25" } as Citation;
+    const inputs = [379_000.5, 105.25].map((value, at) => ({
+      name: `m${at}`,
+      value,
+      cite: "[:1]",
+    }));
+    const given = workedFrom({ inputs, expression: "m0 + m1", figure }, () => cite);
+    expect(given).toMatchObject(
+      taken
+        ? { worked: { backing: { workedOut: `379,000.5 + 105.25 = ${figure}` } } }
+        : { ok: false, problem: expect.stringContaining("doesn't write those digits") },
+    );
+  });
+
   // protects=a run's average over its twelve sheets stands, and a price of 12 no quote gives doesn't; fails_when=the count is refused for a label or comment that writes it too, or a price passes for the count
   it.each([
     ['result("mean", total / 12, "Average of 12 months")  # 12 sheets', true],

@@ -3,7 +3,7 @@
  * holds the same rows, so only the file's name or its folder tells one month's from another's.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { periodsAsked } from "../../src/core/agents/ownPeriodPassages";
+import { areMonthsOfOne, periodsAsked } from "../../src/core/agents/ownPeriodPassages";
 import { buildAgentShim } from "../helpers/agents";
 import { grouped, monthFile, wordOf } from "../helpers/annualReports";
 import { type Given, givenFor } from "../helpers/givenPassages";
@@ -32,6 +32,35 @@ const books = (language: MonthlyLanguage, months: readonly number[]) =>
 const figure = (value: unknown) => String(value);
 const documentsOf = (passages: readonly Given[] | undefined) =>
   passages?.map(({ document }) => document) ?? [];
+
+describe("whether workbooks are the months of one", () => {
+  const areMonths = (...files: string[]) => {
+    const parts = files.map((file) => file.split("/"));
+    const foldersOf = (id: string) => parts[Number(id)]?.slice(0, -1).reverse() ?? [];
+    return areMonthsOfOne(
+      {
+        documentsNamed: (ids: readonly string[]) =>
+          ids.map((id: string) => ({ id, name: parts[Number(id)]?.at(-1) ?? "", kind: "xlsx" })),
+        placed: { foldersOf, foldersOfAlike: () => [] },
+      } as unknown as Parameters<typeof areMonthsOfOne>[0],
+      files.map((_, at) => String(at)),
+    );
+  };
+
+  // protects=sentences share a run only over one workbook's months; fails_when=two clients' or two cities' workbooks pass for months, so a sentence about one shows the other's sheet
+  it.each([
+    [true, ["Sales Jan 2026", "Sales February 2026", "Sales Mar 2026"]],
+    [true, ["销售数据 2026年1月", "销售数据 2026年2月"]],
+    [true, ["2026-01/Sales", "2026-02/Sales"]],
+    [true, ["Sales December 2025", "Sales December 2026"]],
+    [false, ["Larkspur summary", "Bramble summary"]],
+    [false, ["Berlin January 2026", "Paris February 2026"]],
+    [false, ["Berlin/2026-01/Sales", "Paris/2026-01/Sales"]],
+    [false, ["Sales Jan 2026", "Sales 2025"]],
+  ])("%s: %s", (are, files) => {
+    expect(areMonths(...files)).toBe(are);
+  });
+});
 
 describe("the sources of the period a report is for", () => {
   beforeAll(async () => {

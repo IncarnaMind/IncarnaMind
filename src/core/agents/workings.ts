@@ -26,6 +26,7 @@ import { isNoData, quoted, restingOn, withBackers, workedRun } from "./runBackin
 import {
   figuresFrom,
   type RunGives,
+  restingOnMonths,
   runGives,
   type SaidOfSentence,
   type SentenceRun,
@@ -91,6 +92,8 @@ export interface WorkOutDeps {
   unreadParts?: AnalysisToolOptions["unreadParts"];
   citations: Pick<AgentCitations, "find">;
   workings: AgentWorkings;
+  /** Whether Documents are one workbook of several months (./ownPeriodPassages). */
+  areMonths(documentIds: readonly string[]): boolean;
   newId(): string;
   now(): string;
 }
@@ -284,7 +287,7 @@ export function createWorkOut(deps: WorkOutDeps) {
       worked: workedRun(run, counted, false),
       wrote: run.output.literals.filter((each) => !isNoData(each, rows.length, run.code)),
       unbacked: workedRun(run, counted, true),
-      gives: runGives(run, counted !== null),
+      gives: runGives(run, counted !== null, deps.areMonths),
       backs: new Set(),
     });
     const fullReport = `Run ${id}\n${report}`;
@@ -367,12 +370,13 @@ export function createWorkOut(deps: WorkOutDeps) {
     if (words(id) === "") return undefined;
     const working = madeFor(words(id), to);
     if (!working) return null;
-    const { gives, backs } = working;
-    const from = figuresFrom(gives, line ?? "", said);
-    const { whole, backers } = withItsNumbers(working, said);
+    const { backs } = working;
     // A figure of rows of one sheet may compare them with another's: only where the run is shared,
     // or the code named several, does the card show those sheets alone.
     const named = said.onRun > 1 || [...backs].some((each) => each !== line);
+    const gives = named ? restingOnMonths(working.gives) : working.gives;
+    const from = figuresFrom(gives, line ?? "", said);
+    const { whole, backers } = withItsNumbers(working, said);
     const several = from.traced?.some((each) => (each.sheets?.length ?? 0) > 1);
     const ran =
       gives.oneKind && from.traced && (named || several) ? restingOn(whole, from.traced) : whole;

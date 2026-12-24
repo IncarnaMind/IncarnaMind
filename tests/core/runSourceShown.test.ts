@@ -9,6 +9,8 @@ import {
   landOnRuns,
   type RunFigure,
   type RunGives,
+  restingOnMonths,
+  type SentenceRun,
 } from "../../src/core/agents/runSource";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -512,6 +514,7 @@ describe("the figure a run gives, beside the sentence's (#5093)", () => {
   const gives = (values: number[], more: Partial<RunGives> = {}): RunGives => ({
     sheets: ["a"],
     oneKind: true,
+    months: false,
     figures: values.map((value) => figure("Result", value, null)),
     others: [],
     printed: new Set(),
@@ -599,17 +602,35 @@ describe("the figure a run gives, beside the sentence's (#5093)", () => {
     expect(names("North led.", "", north, south)).toBeNull();
   });
 
+  it("rests a figure of a run over months on every month, where its code names none", () => {
+    const loose = figure("East 2026", 77, null);
+    const sheets = ["jan", "feb"];
+    const sheetsOf = (months: boolean) =>
+      restingOnMonths({ ...gives([]), sheets, months, figures: [loose, best] }).figures.map(
+        (each) => each.sheets,
+      );
+    expect(sheetsOf(true)).toEqual([sheets, ["feb"]]);
+    expect(sheetsOf(false)).toEqual([null, ["feb"]]);
+  });
+
   it("lets a run over sheets of different kinds back one sentence, whatever they name", () => {
-    const land = (oneKind: boolean) => {
+    const land = (
+      oneKind: boolean,
+      more: { months?: boolean; mistaken?: SentenceRun["mistaken"] } = {},
+    ) => {
+      const { months = false, mistaken = null } = more;
       const backs = new Set<string>();
       const run = {
-        worked: { ok: false as const, reason: "no-evidence" as const, detail: null },
-        gives: { ...gives([]), sheets: ["jan", "costs"], oneKind },
+        worked: {
+          ok: true as const,
+          backing: { evidence: [], workedOut: "", versions: [], documentIds: [] },
+        },
+        gives: { ...gives([]), sheets: ["jan", "costs"], oneKind, months },
         backs,
         missing: [],
         sheet: null,
-        traced: [north],
-        mistaken: null,
+        traced: months ? null : [north],
+        mistaken,
       };
       const results = [1, 2].map((n) => ({ n, verdict: "supported" as const }));
       const runs = new Map(results.map(({ n }) => [n, run]));
@@ -622,6 +643,8 @@ describe("the figure a run gives, beside the sentence's (#5093)", () => {
         (key) => key,
       ).length;
     };
-    expect([land(true), land(false)]).toEqual([2, 0]);
+    expect([land(true), land(false), land(true, { months: true })]).toEqual([2, 0, 2]);
+    const mistaken = { given: "South = 980", own: "North = 1316" };
+    expect(land(true, { months: true, mistaken })).toBe(0);
   });
 });

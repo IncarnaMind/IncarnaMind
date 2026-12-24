@@ -67,6 +67,13 @@ describe.skipIf(!built)("a figure of several inputs (#5127)", () => {
     },
   );
 
+  // protects=a table given with the inputs it was made from is shown; fails_when=naming them ends the run
+  test("shows a table whose inputs are named", async () => {
+    const { end, output } = await run('result("rows", inputs["jan"], "Rows", of=["jan"])');
+    expect(end).toEqual({ kind: "done" });
+    expect(output.results).toMatchObject([{ kind: "table", name: "rows" }]);
+  });
+
   // protects=a run whose code also names the best month still gives its figures; fails_when=a text given to result() ends the run
   test("prints a name given as a result, and keeps the figures", async () => {
     const { end, output } = await run(

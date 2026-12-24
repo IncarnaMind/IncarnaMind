@@ -34,6 +34,8 @@ export interface RunGives {
   sheets: readonly string[];
   /** They are one sheet of several files, such as each month's "Regions". */
   oneKind: boolean;
+  /** They are one sheet of several months, so each figure rests on all of them at the widest. */
+  months: boolean;
   figures: readonly RunFigure[];
   /** The numbers in its tables, and how many rows it read of each sheet. */
   others: readonly number[];
@@ -58,8 +60,15 @@ const sameKind = (a: AnalysisRangeInput, b: AnalysisRangeInput): boolean => {
   );
 };
 
-/** `lists`: it read the Library's lists too, and what its figures are called may be read from them. */
-export function runGives(run: AnswerAnalysis, lists = false): RunGives {
+/**
+ * `lists`: it read the Library's lists too, and what its figures are called may be read from them.
+ * `areMonths` tells one workbook's months from any other Documents.
+ */
+export function runGives(
+  run: AnswerAnalysis,
+  lists = false,
+  areMonths: (documentIds: readonly string[]) => boolean = () => false,
+): RunGives {
   const rows = rowsOf(run);
   const [first] = rows;
   const sheets = new Map(rows.map((each) => [each.name, sheetOf(each.citation)]));
@@ -69,9 +78,13 @@ export function runGives(run: AnswerAnalysis, lists = false): RunGives {
     const found = names.flatMap((name) => sheets.get(name) ?? []);
     return found.length > 0 && found.length === names.length ? [...new Set(found)] : null;
   };
+  const oneKind = first !== undefined && rows.every((each) => sameKind(first, each));
+  const read = [...new Set(sheets.values())];
+  const documentIds = [...new Set(rows.map((each) => each.citation.documentId))];
   return {
-    sheets: [...new Set(sheets.values())],
-    oneKind: first !== undefined && rows.every((each) => sameKind(first, each)),
+    sheets: read,
+    oneKind,
+    months: oneKind && read.length === documentIds.length && areMonths(documentIds),
     figures: results.flatMap((each) =>
       each.kind === "figure" && usable.has(each.name)
         ? [
@@ -97,6 +110,15 @@ export function runGives(run: AnswerAnalysis, lists = false): RunGives {
     printed: new Set(writtenNumbers(printed).map((each) => each.digits)),
   };
 }
+
+/** A figure of a run over months that names no sheet rests on every month the run read. */
+export const restingOnMonths = (gives: RunGives): RunGives =>
+  gives.months
+    ? {
+        ...gives,
+        figures: gives.figures.map((each) => ({ ...each, sheets: each.sheets ?? gives.sheets })),
+      }
+    : gives;
 
 /** The names of a run's results a sentence rests on, one a line; what isn't a name is left out. */
 export const parseRunFigures = (value: unknown): string | undefined =>
@@ -269,8 +291,8 @@ export function figuresFrom(
 
 /**
  * The results to land: a run that read more than one sheet backs one sentence, or several where the
- * sheets are of one kind and each sentence's figure names its own; and a run gives the figure that
- * decides its sentence. One that doesn't is asked for again, once.
+ * sheets are months of one, or of one kind and each sentence's figure names its own; and a run
+ * gives the figure that decides its sentence. One that doesn't is asked for again, once.
  */
 export function landOnRuns<R extends { n: number; verdict: JudgedVerdict }>(
   check: object | undefined,
@@ -298,6 +320,7 @@ export function landOnRuns<R extends { n: number; verdict: JudgedVerdict }>(
     const { backs, gives, missing, mistaken, traced, worked } = run;
     const shared =
       gives.sheets.length > 1 &&
+      !gives.months &&
       !(gives.oneKind && traced) &&
       !backs.has(line) &&
       (linesOn.get(backs)?.size ?? 0) > 1;

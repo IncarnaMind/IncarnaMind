@@ -176,51 +176,145 @@ describe("a result that rests on some of a period's months", () => {
     ]);
   }, 120_000);
 
-  // protects=one run over the months there are backs the half that has all of its, on those six sheets alone, and not the year; fails_when=a shared run holds the half to the month missing, or its card shows sheets it didn't use
-  it("tells the half from the year in one run over eleven months", async () => {
-    const northOf = (names: readonly string[], job: AnalysisJob) =>
-      job.inputs.reduce(
-        (sum, each) =>
-          each.kind === "table" && names.includes(each.name)
-            ? sum + Number(each.rows.find(([region]) => region === "North")?.[1] ?? 0)
-            : sum,
-        0,
-      );
-    const analysisRuntime = createFakeAnalysisRuntime({
-      answer: (job) => ({
+  const madeOver = async (
+    agent: Agent,
+    given: Given,
+    language: MonthlyLanguage,
+    over: readonly number[],
+    results: readonly { name: string; row: string; of?: string[] }[],
+  ) => {
+    const inputs = over.map((month) => ({
+      name: `m${month}`,
+      documentId: new RegExp(
+        `"${monthFile(language, month).replace(".xlsx", "")}" \\(documentId ([\\w-]+)\\)`,
+      ).exec(given.how ?? "")?.[1],
+    }));
+    const made = await called(agent, "run_analysis", {
+      title: "Regions",
+      inputs,
+      code: JSON.stringify(results),
+    });
+    return (made.given as { id?: string }).id;
+  };
+  /** Adds up a region over the months `of` names, or over all it read. */
+  const addsRegions = () =>
+    createFakeAnalysisRuntime({
+      answer: (job: AnalysisJob) => ({
         output: {
-          results: (JSON.parse(job.code) as { name: string; of: string[] }[]).map(
-            ({ name, of }) => ({
+          results: (JSON.parse(job.code) as { name: string; row: string; of?: string[] }[]).map(
+            ({ name, row, of }) => ({
               kind: "figure" as const,
               name,
               label: name,
               unit: null,
-              value: northOf(of, job),
-              inputs: of,
+              value: job.inputs.reduce(
+                (sum, each) =>
+                  each.kind === "table" && (of ?? [each.name]).includes(each.name)
+                    ? sum + Number(each.rows.find(([region]) => region === row)?.[1] ?? 0)
+                    : sum,
+                0,
+              ),
+              ...(of && { inputs: of }),
             }),
           ),
         },
       }),
     });
+
+  // protects=one run over the year's twelve workbooks answers every region at the first report, each card showing the months and its own figure; fails_when=a run over months needs its inputs named, or a card lists another region's figure
+  it.each(["en", "zh-CN"] as const)(
+    "lets one run over the year back each region, no inputs named (%s)",
+    async (language) => {
+      const all = Array.from({ length: 12 }, (_, index) => index + 1);
+      const regions = language === "en" ? ["North", "South", "East"] : ["华北", "华南", "华东"];
+      const sentences = regions.map((region, row) => {
+        const figure = grouped(sumOf(language, "regions", row));
+        return language === "en"
+          ? `Revenue in the ${region} was ${figure} euros in 2026.`
+          : `2026年${region}区全年收入为${figure}元。`;
+      });
+      let run: string | undefined;
+      let rounds = 0;
+      const { claims } = await checkOnOwnAi(
+        {
+          type: "bulletList",
+          content: sentences.map((text) => ({ type: "listItem", content: [note(text)] })),
+        },
+        async (agent, given) => {
+          rounds += 1;
+          run ??= await madeOver(
+            agent,
+            given,
+            language,
+            all,
+            regions.map((row) => ({ name: row, row })),
+          );
+          return (given.sentences ?? []).map(({ n }) => ({ n, verdict: "supported", run }));
+        },
+        Object.fromEntries(
+          all.map((month) => [monthFile(language, month), monthlyWorkbook(language, month)]),
+        ),
+        3,
+        addsRegions(),
+      );
+      expect(rounds).toBe(1);
+      expect(claims.map(({ check }) => check.state)).toEqual(regions.map(() => "supported"));
+      const parts = claims.map(({ check }) => {
+        const [part] = (
+          check as unknown as {
+            parts: { evidence: { documentName: string }[]; workedOut?: string }[];
+          }
+        ).parts;
+        return part;
+      });
+      const names = all.map((month) => monthFile(language, month).replace(".xlsx", ""));
+      expect(parts.map((part) => part?.evidence.map((each) => each.documentName))).toEqual(
+        regions.map(() => names),
+      );
+      expect(JSON.stringify(parts[0])).toContain(`${regions[0]} = `);
+      expect(JSON.stringify(parts[0])).not.toContain(`${regions[1]} = `);
+    },
+    120_000,
+  );
+
+  // protects=a true figure of the year isn't called wrong by one run over eleven workbooks that names no inputs; fails_when=sharing the run lets the sum over the others land
+  it("takes no figure of the year from a shared run without its months named", async () => {
+    let run: string | undefined;
+    const { claims } = await checkOnOwnAi(
+      list,
+      async (agent, given) => {
+        run ??= await madeOver(agent, given, "en", months, [
+          { name: "North", row: "North" },
+          { name: "East", row: "East" },
+        ]);
+        const explanation = "The sum is lower.";
+        return (given.sentences ?? []).map(({ n, text }) =>
+          [TOTAL, STATED].includes(text)
+            ? { n, verdict: "contradicted", explanation, run }
+            : { n, verdict: "nothing to check" },
+        );
+      },
+      files,
+      3,
+      addsRegions(),
+    );
+    const states = claims
+      .filter(({ sentence }) => [TOTAL, STATED].includes(sentence.text))
+      .map(({ check }) => check?.state ?? null);
+    expect(states).not.toContain("contradicted");
+  }, 120_000);
+
+  // protects=one run over the months there are backs the half that has all of its, on those six sheets alone, and not the year; fails_when=a shared run holds the half to the month missing, or its card shows sheets it didn't use
+  it("tells the half from the year in one run over eleven months", async () => {
     const all = months.map((month) => `m${month}`);
     let run: string | undefined;
     const { claims } = await checkOnOwnAi(
       list,
       async (agent, given) => {
-        if (!run) {
-          const inputs = months.map((month) => ({
-            name: `m${month}`,
-            documentId: new RegExp(
-              `"${monthFile("en", month).replace(".xlsx", "")}" \\(documentId ([\\w-]+)\\)`,
-            ).exec(given.how ?? "")?.[1],
-          }));
-          const code = JSON.stringify([
-            { name: "year", of: all },
-            { name: "half", of: all.slice(0, 6) },
-          ]);
-          const made = await called(agent, "run_analysis", { title: "North", inputs, code });
-          run = (made.given as { id?: string }).id;
-        }
+        run ??= await madeOver(agent, given, "en", months, [
+          { name: "year", row: "North", of: all },
+          { name: "half", row: "North", of: all.slice(0, 6) },
+        ]);
         return (given.sentences ?? []).map(({ n, text }) =>
           text === TOTAL
             ? { n, verdict: "contradicted", explanation: "The sum is lower.", run, figure: "year" }
@@ -231,7 +325,7 @@ describe("a result that rests on some of a period's months", () => {
       },
       files,
       3,
-      analysisRuntime,
+      addsRegions(),
     );
     const checkOf = (text: string) => claims.find((claim) => claim.sentence.text === text)?.check;
     expect(checkOf(TOTAL)?.state ?? null).not.toBe("contradicted");

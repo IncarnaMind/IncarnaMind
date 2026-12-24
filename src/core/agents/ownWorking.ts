@@ -1,6 +1,7 @@
 /** The working an agent gives `report_check` for a figure it worked out itself (#3393). */
 
-import { workPlain } from "../../shared/plainFigures";
+import { FiguresNotRead, readFigures } from "../../shared/figures";
+import { workPlain, writtenNumbers } from "../../shared/plainFigures";
 import { givenList } from "../answers/calculations";
 import type { Worked, WorkedBacking } from "../answers/checks/judgedOutside";
 import type { CheckWorking, Citation } from "../api";
@@ -13,6 +14,21 @@ export type RunNumber = (
   id: string,
   value: number,
 ) => { ok: true; backing: WorkedBacking } | { ok: false; problem: string };
+
+/** Both amounts of "379,105.75元，四舍五入为379,106元", one number and the same rounded; or none. */
+function writtenTwice(figure: string): readonly string[] | undefined {
+  if (writtenNumbers(figure).length !== 2) return undefined;
+  try {
+    const amounts = readFigures(figure);
+    const [first, second] = amounts;
+    if (!first || !second || amounts.some((each) => each.rangeTo !== null)) return undefined;
+    const ratio = first.value / second.value;
+    return ratio > 0.5 && ratio < 2 ? amounts.map((each) => each.chars) : undefined;
+  } catch (error) {
+    if (error instanceof FiguresNotRead) return undefined;
+    throw error;
+  }
+}
 
 /**
  * A figure an agent worked out itself, as it gives it to `report_check` (#3393): each input's
@@ -74,7 +90,13 @@ export function workedFrom(
   if (problems.length > 0) return { ok: false, problem: problems.join("; ") };
   const inputCitations = cited.flatMap((each) => each.citations);
   const plainInputs = cited.map(({ name, value, quote }) => ({ name, value, quote }));
-  const worked = workPlain({ inputs: plainInputs, formula: expression, shown: figure });
+  const amounts = writtenTwice(figure);
+  const worked = workPlain({
+    inputs: plainInputs,
+    formula: expression,
+    shown: figure,
+    ...(amounts && { amounts }),
+  });
   if ("problems" in worked) return { ok: false, problem: worked.problems.join("; ") };
   const quotes = [...withVerdict, ...inputCitations].map((each) => each.quote);
   const wrote = worked.literals.filter((each) => !isNoData(each, inputs.length, expression));
