@@ -1,6 +1,13 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import { sessionPageRules } from "./checkSessionRules";
-import { holdsAsMuch, type JudgingRules, RULES_GIVEN, rulesText, sameSources } from "./ownCheck";
+import {
+  besideOf,
+  holdsAsMuch,
+  type JudgingRules,
+  RULES_GIVEN,
+  rulesText,
+  sameSources,
+} from "./ownCheck";
 import { type ResultBound, resultFits } from "./resultBound";
 
 /** `again`: a call with the task of a page it was given, which asks for that page's rules again. */
@@ -222,11 +229,8 @@ export function createCheckRulesTracker(deps: {
               ...need,
               framed: need.framed || last.framed,
               ...((need.opening || last.opening) && { opening: true }),
-              ...((need.sums || last.sums) && { sums: true }),
-              ...((need.clauses || last.clauses) && { clauses: true }),
-              ...((need.numbers || last.numbers) && { numbers: true }),
-              ...((need.firstRow || last.firstRow) && { firstRow: true }),
-              ...((need.lists || last.lists) && { lists: true }),
+              ...besideOf(last),
+              ...besideOf(need),
               sheets: need.sheets || last.sheets,
               notRead: need.notRead || last.notRead,
               rows: need.rows || last.rows,

@@ -49,6 +49,10 @@ export const checkSentence = z.object({
     .array(z.string())
     .optional()
     .describe("What stands in the text at each clause it names: context, no source."),
+  links: z
+    .array(z.object({ on: z.string(), document: z.string() }))
+    .optional()
+    .describe("The Document each of its links leads to, by name, and the words the link is on."),
   passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
   cited: z
     .array(z.string())

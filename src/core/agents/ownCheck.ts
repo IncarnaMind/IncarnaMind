@@ -156,7 +156,7 @@ export const holdsAsMuch = (last: JudgingRules, need: JudgingRules): boolean =>
 
 export type CheckHolds = BesideHolds & Pick<JudgingRules, "framed" | "opening" | "sheets" | "rows">;
 
-const besideOf = (holds: BesideHolds): BesideHolds =>
+export const besideOf = (holds: BesideHolds): BesideHolds =>
   Object.fromEntries(BESIDE.filter((each) => holds[each]).map((each) => [each, true]));
 
 /** What a page's frames and totals hold, for the rules it needs. */
@@ -198,6 +198,9 @@ const LISTS_LINE =
 const SUMS_LINE =
   "An item with `sums` states a table's total, so it is never `nothing to check`. Each entry gives that `total`, the `rows` above it that IncarnaMind added and what they add to (`addsTo`), which is not what the total says; `column` is the column's heading. First judge the item against the Documents as any other. Then, apart from its verdict, put an entry's `id` in the item's `doesntAddUp` only when you are sure the total is meant to be the plain sum of exactly those rows, so the file's own arithmetic is wrong. Leave it out when the total is or may be an average, a rate, a price, a balance, a latest or highest value, or a count that leaves out repeats (such as unique customers); when a row is or may be part of another row (a country under its region, an \"of which\" or memo line), a heading's year, a subtotal, a figure to take away, in another currency or unit, or not a part of the total; when the total may cover rows this table does not show; when rounding could explain the difference; or when you have any doubt. A total wrongly said not to add up is worse than one nothing is said about.";
 
+const LINKS_LINE =
+  "An item's `links` say which Document each link in it leads to: `on` is the words that carry the link, `footnote`, or the number or address it is written as; they are never a source. The Document a statement links to is its source: judge the statement by that one. Where it says nothing of it, another Document that states it doesn't support it: it is `not found`, and the `explanation` names both, the one it links to and the one that states it. A Document that reports what the linked one says does support it. A link on a name that only tells who or what is meant (`[Kestrel Bay] opened 40 berths`) is no source of what is said of it, and a part of an item with no link of its own is judged as any other. Where several links stand on parts of one item, judge each part by its own.";
+
 const BESIDE_LINES = {
   sums: SUMS_LINE,
   clauses: CLAUSES_LINE,
@@ -206,6 +209,7 @@ const BESIDE_LINES = {
   joined: JOINED_LINE,
   firstRow: FIRST_ROW_LINE,
   lists: LISTS_LINE,
+  links: LINKS_LINE,
 } as const satisfies Record<keyof BesideHolds, string>;
 const BESIDE = Object.keys(BESIDE_LINES) as (keyof BesideHolds)[];
 

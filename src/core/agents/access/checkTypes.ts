@@ -138,6 +138,8 @@ export interface AgentCheckSentence {
   sums?: SumGap[];
   /** What stands in the text at each clause it names (#5090). */
   clauses?: string[];
+  /** The Documents its links lead to, by name, with what each link stands on (#5152). */
+  links?: { on: string; document: string }[];
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
   passages?: string[];
   /** The [cite:…] of each quote it cites, as `report_check` takes it. */

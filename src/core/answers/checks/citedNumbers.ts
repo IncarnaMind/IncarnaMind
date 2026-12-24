@@ -50,7 +50,7 @@ const entriesIn = perNote((blocks: Y.XmlFragment): ReadonlyMap<number, NumberedE
 export const citedNumbers = (blocks: Y.XmlFragment, texts: readonly string[]): CitedNumber[] =>
   entriesCited(blocks, texts).map(({ number, entry }) => ({ number, entry }));
 
-function entriesCited(blocks: Y.XmlFragment, texts: readonly string[]): NumberedEntry[] {
+export function entriesCited(blocks: Y.XmlFragment, texts: readonly string[]): NumberedEntry[] {
   const cited = texts.map((text) => ({ text, numbers: numbersCited(text) }));
   const entries = cited.some(({ numbers }) => numbers.length > 0) ? entriesIn(blocks) : NONE;
   if (entries.size === 0) return [];

@@ -31,6 +31,7 @@ export interface Given {
     row?: string;
     column?: string;
     takesOnly?: string[];
+    links?: { on: string; document: string }[];
     clauses?: string[];
     passages?: string[];
     cited?: string[];

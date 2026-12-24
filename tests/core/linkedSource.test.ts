@@ -1,0 +1,257 @@
+/** A sentence that links to a web page is judged by that page once it is among the Documents (#5152). */
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { beforeAll, expect, test } from "vitest";
+import { checkedSentences } from "../../src/core/answers/checks/sentences";
+import type { PageFetch } from "../../src/core/documents/web/fetch";
+import { claimCheckShown } from "../../src/shared/claimChecks";
+import { versionsNow } from "../../src/shared/readAlike";
+import { buildAgentShim } from "../helpers/agents";
+import { checkingCore } from "../helpers/checkedFiles";
+import { addAndProcess, createSourceFolder, waitForProcessing } from "../helpers/documents";
+import { connectToFileCheck } from "../helpers/fileChecks";
+import { pageHtml, type SiteLanguage } from "../helpers/linkedBriefing";
+import { note, noteMark, paragraph, run, wordFile } from "../helpers/word";
+
+const SITE = "https://www.kestrelbay.example";
+const HYPERLINK = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+
+const PAD = {
+  en: "The council publishes this page for residents, visitors and the press, and keeps it up to date while the timetable changes. Questions about it go to the transport desk at the town hall, which answers on weekdays.",
+  "zh-CN":
+    "市政府为市民、游客和媒体发布本页，并在时刻表变动期间持续更新。如有疑问，请联系市政厅交通处，工作日上午九点至下午四点接受咨询，工作人员会尽快回复，并在三个工作日内给出书面答复。",
+} as const;
+
+const SAID = {
+  en: {
+    fare: ["The single fare is £4.20 since April."],
+    fares: [
+      "Fares from April",
+      "The new tickets are sold on both piers, at the gates and on board.",
+    ],
+    berths: ["Berths at the harbour", "Kestrel Bay opened 40 berths in May."],
+    night: ["The night service", "The night service carries 86 passengers on an average evening."],
+    staff: ["Ferry staff", "Ferry staff grew to 57 people."],
+    paper: "The single fare is £4.20 since April, the minutes of the council say.",
+    both: "The night service carries 86 passengers and ferry staff grew to 57 people.",
+    name: "Kestrel Bay opened 40 berths in May.",
+    footnoted: "The night service carries 86 passengers on an average evening.",
+    numbered: "Ferry staff grew to 57 people [2].",
+    unsaved: "The council held 12 public meetings.",
+    list: "References",
+    entries: [
+      "[1] Kestrel Bay Council. The night service. 2025.",
+      `[2] Kestrel Bay Council. Ferry staff. 2025. ${SITE}/staff`,
+    ],
+    words: {
+      fare: "single fare",
+      night: "night service",
+      staff: "ferry staff",
+      name: "Kestrel Bay",
+    },
+  },
+  "zh-CN": {
+    fare: ["四月起单程票价为4.20元。"],
+    fares: ["四月起的票价", "新票在两个码头的闸口和船上均有出售。"],
+    berths: ["港口泊位", "星港五月启用了40个泊位。"],
+    night: ["夜间航班", "夜间航班平均每晚运送86名乘客。"],
+    staff: ["渡轮员工", "渡轮员工增加到57人。"],
+    paper: "市议会会议纪要写明，四月起单程票价为4.20元。",
+    both: "夜间航班运送86名乘客，渡轮员工增加到57人。",
+    name: "星港五月启用了40个泊位。",
+    footnoted: "夜间航班平均每晚运送86名乘客。",
+    numbered: "渡轮员工增加到57人[2]。",
+    unsaved: "市政府召开了12次公开会议。",
+    list: "参考文献",
+    entries: ["[1] 星港市政府. 夜间航班. 2025.", `[2] 星港市政府. 渡轮员工. 2025. ${SITE}/staff`],
+    words: { fare: "单程票价", night: "夜间航班", staff: "渡轮员工", name: "星港" },
+  },
+} as const;
+
+const siteFetch =
+  (language: SiteLanguage): PageFetch =>
+  async (address) => {
+    const { pathname } = new URL(address);
+    const said = SAID[language];
+    const page = {
+      "/fares": said.fares,
+      "/berths": said.berths,
+      "/night": said.night,
+      "/staff": said.staff,
+    }[pathname];
+    const [title = "", text = ""] = page ?? [];
+    const body = page
+      ? pageHtml({ title, paragraphs: [PAD[language], text, PAD[language]] }, language)
+      : "Not found";
+    const response = new Response(body, {
+      status: page ? 200 : 404,
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    });
+    Object.defineProperty(response, "url", { value: address });
+    return response as Awaited<ReturnType<PageFetch>>;
+  };
+
+/** The draft in Word: links on words, in a footnote and in its numbered list. */
+function draft(language: SiteLanguage): Buffer {
+  const said = SAID[language];
+  const rels: string[] = [];
+  const link = (path: string, words: string) => {
+    const id = `rIdLink${rels.length + 1}`;
+    rels.push(
+      `<Relationship Id="${id}" Type="${HYPERLINK}" Target="${SITE}${path}" TargetMode="External"/>`,
+    );
+    return `<w:hyperlink r:id="${id}">${run(words, { u: true })}</w:hyperlink>`;
+  };
+  /** `text` with each of `linked` a link. */
+  const line = (text: string, linked: readonly (readonly [string, string])[]) => {
+    let rest = text;
+    const parts = linked.flatMap(([words, path]) => {
+      const at = rest.indexOf(words);
+      const before = rest.slice(0, at);
+      rest = rest.slice(at + words.length);
+      return [before ? run(before) : "", link(path, words)];
+    });
+    return paragraph(`${parts.join("")}${run(rest)}`);
+  };
+  const { words } = said;
+  return wordFile({
+    body: [
+      line(said.fare[0], [[words.fare, "/fares?from=draft"]]),
+      line(said.both, [
+        [words.night, "/night"],
+        [words.staff, "/staff/"],
+      ]),
+      line(said.name, [[words.name, "/berths"]]),
+      paragraph(`${run(said.footnoted)}${noteMark("footnote", 1)}`),
+      paragraph(said.numbered),
+      line(said.unsaved, [[said.unsaved.slice(0, 4), "/meetings"]]),
+      paragraph(said.list, { style: "Heading1" }),
+      ...said.entries.map((entry) => paragraph(entry)),
+    ].join(""),
+    footnotes: note("footnote", 1, [`${SITE}/night`]),
+    rels: rels.join(""),
+  });
+}
+
+async function setUp(language: SiteLanguage) {
+  const started = await checkingCore(() => "supported", undefined, {
+    webPages: { fetch: siteFetch(language) },
+  });
+  const { core } = started;
+  const folder = await core.createLibraryGroup({ name: "Ferries", description: "" });
+  const other = await core.createLibraryGroup({ name: "Other", description: "" });
+  await core.setAgentsEnabled(true);
+  await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [folder.id],
+    propose: false,
+  });
+  const add = async (name: string, bytes: Buffer | string) => {
+    const path = join(await createSourceFolder(), name);
+    await writeFile(path, bytes);
+    const [document] = await addAndProcess(core, [path]);
+    if (!document) throw new Error("Not added.");
+    await core.assignDocumentGroup(document.id, folder.id);
+    return document;
+  };
+  const save = async (path: string, folderId = folder.id) => {
+    const saved = await core.saveWebPage({ address: `${SITE}${path}`, folderId });
+    if (saved.outcome !== "saved") throw new Error(`${path} wasn't saved.`);
+    await waitForProcessing(core, [saved.document.id], 60_000);
+    return saved.document;
+  };
+  await add("Minutes.md", `${SAID[language].paper}\n\n${PAD[language]}`);
+  const file = await add("Draft.docx", draft(language));
+  const press = () => started.press({ kind: "file", documentId: file.id });
+  /** How each sentence shows, read with the Documents as they are now, as the window reads it. */
+  const shown = async () => {
+    const { blocks } = await connectToFileCheck(core, file.id);
+    const versions = versionsNow(await core.listDocuments());
+    return new Map(
+      checkedSentences(blocks).map(({ sentence, check }) => [
+        sentence.replace("\uFFFC", "").trim(),
+        {
+          check,
+          shown: claimCheckShown(check, {
+            footing: "not-yet-known",
+            text: check.text,
+            versions,
+            folderId: folder.id,
+            scope: null,
+          }),
+        },
+      ]),
+    );
+  };
+  return { ...started, folder, other, save, press, shown };
+}
+
+beforeAll(buildAgentShim, 60_000);
+
+// protects=each link of a sentence is told with the Document it leads to and the words it stands on, that Document's Passages come first, and no address goes along; fails_when=a link in a footnote or a numbered list is lost, a page outside the Folder or not saved is told, or the address is sent
+test.each(["en", "zh-CN"] as const)(
+  "a check is told which Document each link leads to, by name (%s)",
+  async (language) => {
+    const said = SAID[language];
+    const { core, asked, other, save, press, shown } = await setUp(language);
+    const fares = await save("/fares?from=draft");
+    const night = await save("/night");
+    const staff = await save("/staff");
+    const berths = await save("/berths");
+    await core.assignDocumentGroup(berths.id, other.id);
+    await press();
+
+    const linksOf = (text: string) => asked.given.find((each) => each.text.startsWith(text))?.links;
+    expect(linksOf(said.fare[0])).toEqual([{ on: said.words.fare, document: fares.name }]);
+    expect(linksOf(said.both)).toEqual([
+      { on: said.words.night, document: night.name },
+      { on: said.words.staff, document: staff.name },
+    ]);
+    expect(linksOf(said.footnoted)).toEqual([{ on: "footnote", document: night.name }]);
+    expect(linksOf(said.numbered)).toEqual([{ on: "[2]", document: staff.name }]);
+    expect(linksOf(said.name)).toBeUndefined();
+    expect(linksOf(said.unsaved)).toBeUndefined();
+    expect(JSON.stringify(asked.given.map(({ links }) => links))).not.toContain("kestrelbay");
+    expect(asked.how.join("\n")).toContain("An item's `links` say");
+
+    // The minutes state the fare word for word; the page it links to says nothing of it.
+    const fare = (await shown()).get(said.fare[0]);
+    expect(fare?.check.evidence?.documentId).toBe(fares.id);
+  },
+  60_000,
+);
+
+// protects=a result stands no longer once the page its sentence links to comes in, until it is checked again; fails_when=the old result goes on showing, one that links to no new page is asked again too, or the new result is out of date at once
+test.each(["en", "zh-CN"] as const)(
+  "a page added after the check asks for its sentences again, and only for them (%s)",
+  async (language) => {
+    const said = SAID[language];
+    const { asked, save, press, shown } = await setUp(language);
+    await save("/night");
+    await press();
+    const before = await shown();
+    expect(before.get(said.fare[0])?.shown).toEqual({ state: "supported" });
+
+    await save("/fares?from=draft");
+    const after = await shown();
+    expect(after.get(said.fare[0])?.shown).toEqual({
+      state: "needs-recheck",
+      why: "linked-page",
+    });
+    expect(after.get(said.footnoted)?.shown).toEqual({ state: "supported" });
+
+    asked.sentences.length = 0;
+    await press();
+    expect(asked.sentences).toEqual([said.fare[0]]);
+    expect((await shown()).get(said.fare[0])?.shown).toEqual({ state: "supported" });
+  },
+  60_000,
+);
+
+test("a check with no linked page among its Documents is told nothing of links", async () => {
+  const { asked, press } = await setUp("en");
+  await press();
+  expect(asked.given.every(({ links }) => links === undefined)).toBe(true);
+  expect(asked.how.join("\n")).not.toContain("`links`");
+}, 60_000);
