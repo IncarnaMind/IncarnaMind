@@ -149,7 +149,15 @@ describe("restoring a copy", () => {
     if (!copy) throw new Error("No copy.");
     const core = startCore(dataDir);
     await core.createMind({ title: "Written since" });
+    const made = await core.createSkill({
+      name: "handover",
+      description: "The sections of a handover.",
+      steps: "- **Keys**\n- **Berths**",
+    });
+    if (!made.ok) throw new Error("The template wasn't made.");
     await core.close();
+    const template = join("skills", made.skill.id, "SKILL.md");
+    const written = await readFile(join(dataDir, template), "utf8");
     const since = [
       join("Kept decks", "deck", "original.pptx"),
       join("Word imports", "report.docx"),
@@ -169,6 +177,7 @@ describe("restoring a copy", () => {
     expect(libraryCopiesIn(dataDir)).toEqual([copy]);
     expect(await titles(dataDir)).toEqual(["Harbour"]);
     for (const file of since) expect(await readFile(join(aside, file), "utf8")).toBe(file);
+    expect(await readFile(join(aside, template), "utf8")).toBe(written);
     expect(await titles(aside)).toEqual(["Harbour", "Written since"]);
   });
 
