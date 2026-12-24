@@ -74,10 +74,25 @@ const checkingBy =
     return { kind: "finished", reply: "" } as const;
   };
 
+/** The runs of a check one after another: side by side, which run takes which lines is a race. */
+function inTurn(act: ReturnType<typeof checkingBy>): typeof act {
+  let last: Promise<unknown> = Promise.resolve();
+  return (agent, request) => {
+    const run = last.then(() => act(agent, request));
+    last = run.catch(() => undefined);
+    return run;
+  };
+}
+
 /** A core whose Claude Code answers each line by `verdict`, on the data an earlier one left. */
-export async function checkingCore(verdict: Verdict, dataDir?: string, now?: () => Date) {
+export async function checkingCore(
+  verdict: Verdict,
+  dataDir?: string,
+  { now, oneRunAtATime = false }: { now?: () => Date; oneRunAtATime?: boolean } = {},
+) {
   const asked: Asked = { sentences: [], passages: [], textEnds: [], clauses: {}, how: [] };
-  const own = runner(checkingBy(verdict, asked));
+  const check = checkingBy(verdict, asked);
+  const own = runner(oneRunAtATime ? inTurn(check) : check);
   const started = await startAgentsCore(
     checkingModel({}, []),
     { ownAi: own.adapter, ...(now && { now }) },
@@ -99,8 +114,12 @@ export async function checkingCore(verdict: Verdict, dataDir?: string, now?: () 
  * A core with a Folder that holds `facts` and Claude Code connected, answering each line by `verdict`:
  * `checked` adds a file and checks it, `press` presses Check.
  */
-export async function checkedFilesCore(facts: string, verdict: Verdict) {
-  const { core, dataDir, own, press, asked } = await checkingCore(verdict);
+export async function checkedFilesCore(
+  facts: string,
+  verdict: Verdict,
+  options?: { oneRunAtATime?: boolean },
+) {
+  const { core, dataDir, own, press, asked } = await checkingCore(verdict, undefined, options);
   const files = await createSourceFolder();
   const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
   const [source] = await addAndProcess(core, [

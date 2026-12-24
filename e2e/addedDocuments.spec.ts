@@ -121,12 +121,8 @@ test("a sentence nothing supported is offered a check again once a Document is a
   await window.keyboard.press("Escape");
 
   await fileInto(window, ["Seabirds"], join(sources, "Seabirds.pdf"));
-  await expect
-    .poll(async () => {
-      await checkCard(window);
-      return line.count();
-    })
-    .toBe(1);
+  await checkCard(window);
+  await expect(line).toHaveCount(1);
   await expect(line).toHaveText(
     /^“Seabirds” added since these checks\s*·\s*Check again\s*·\s*Close$/,
   );
@@ -231,23 +227,15 @@ for (const widened of [false, true]) {
 
     await fileInto(window, ["Ferries"], join(sources, "Ferries.pdf"));
     const line = window.getByTestId("check-card").getByTestId("checks-added");
-    await expect
-      .poll(async () => {
-        await checkCard(window);
-        return line.count();
-      })
-      .toBe(1);
+    await checkCard(window);
+    await expect(line).toHaveCount(1);
     await pointAndClick(window, line.getByTestId("checks-added-close"));
     await expect(line).toHaveCount(0);
     await window.keyboard.press("Escape");
 
     await fileInto(window, ["Cranes"], join(sources, "Cranes.pdf"));
-    await expect
-      .poll(async () => {
-        await checkCard(window);
-        return line.count();
-      })
-      .toBe(1);
+    await checkCard(window);
+    await expect(line).toHaveCount(1);
     await expect(line).toHaveText(/^2 Documents added since these checks/);
     await window.keyboard.press("Escape");
 

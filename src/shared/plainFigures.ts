@@ -151,6 +151,8 @@ export function workPlain(figure: {
   inputs: readonly PlainInput[];
   formula: string;
   shown: string;
+  /** The amounts `shown` writes, where it gives its number a second time, rounded. */
+  amounts?: readonly string[];
 }): PlainWorked | { problems: string[] } {
   const problems: string[] = [];
   const located = figure.inputs.flatMap((input) => {
@@ -171,10 +173,12 @@ export function workPlain(figure: {
         `the formula gives ${result.value ? "yes" : "no"}, and shown "${figure.shown}" doesn't say so: write yes or no, as the result is`,
       ],
     };
-  if (typeof result.value === "number" && !shownCarries(figure.shown, result.value))
+  const { value } = result;
+  const amounts = figure.amounts ?? [figure.shown];
+  if (typeof value === "number" && !amounts.every((each) => shownCarries(each, value)))
     return {
       problems: [
-        `the formula gives ${plainNumber(result.value)}, and shown "${figure.shown}" doesn't write those digits: write the figure as the Answer shows it, its digits the result's as you round it, with its unit and scale, and one number in it`,
+        `the formula gives ${plainNumber(value)}, and shown "${figure.shown}" doesn't write those digits: write the figure as the Answer shows it, its digits the result's as you round it, with its unit and scale, and one number in it`,
       ],
     };
   const byName = new Map(figure.inputs.map((input) => [input.name.toLowerCase(), input]));

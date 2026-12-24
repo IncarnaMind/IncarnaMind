@@ -43,9 +43,9 @@ export interface LibraryWindow {
 export async function openLibraryWindows(count: number) {
   let core: Core;
   let busy = 0;
-  let lastHeard = 0;
+  let quietFor = 0;
   const heard = () => {
-    lastHeard = performance.now();
+    quietFor = 0;
   };
   const told: ((event: string, payload: unknown) => void)[] = [];
   const windows: LibraryWindow[] = [];
@@ -163,11 +163,16 @@ export async function openLibraryWindows(count: number) {
     });
   }
 
-  /** Until no call waits and the core has said nothing for a while. */
+  /**
+   * Until no call waits and the core has said nothing for a while. Counted in timers, not read off
+   * the clock: on a machine that stood still the clock is past QUIET_MS before the store's own timer
+   * has run (#4184).
+   */
   const quiet = async () => {
     heard();
-    while (busy > 0 || performance.now() - lastHeard < QUIET_MS) {
+    while (busy > 0 || quietFor < QUIET_MS) {
       await new Promise((resolve) => setTimeout(resolve, 10));
+      quietFor += 10;
     }
   };
 

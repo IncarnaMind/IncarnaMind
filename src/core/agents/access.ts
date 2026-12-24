@@ -288,6 +288,8 @@ import {
   RULES_GIVEN,
   rulesGivenLine,
 } from "./ownCheck";
+import { areMonthsOfOne } from "./ownPeriodPassages";
+import { workedFrom } from "./ownWorking";
 import { createPassageCiteRegistry, HANDLE_STAND_IN, sentenceTag } from "./passageCites";
 import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
 import {
@@ -411,7 +413,7 @@ import {
   hasWorkbookCells,
 } from "./workbookPageSize";
 import { createWorkbookSheetTracker, prioritySheetsFor } from "./workbookSheetReuse";
-import { createWorkOut, workedFrom } from "./workings";
+import { createWorkOut } from "./workings";
 
 export {
   type AgentCheckCounts,
@@ -3746,6 +3748,7 @@ export function createAgentAccess(
     ...(deps.unreadParts && { unreadParts: deps.unreadParts }),
     citations: deps.citations,
     workings: deps.workings,
+    areMonths: (documentIds) => areMonthsOfOne(deps, documentIds),
     newId: deps.newId,
     now: deps.now,
   });
@@ -6548,7 +6551,12 @@ export function createAgentAccess(
             const { otherwise, replaced, cited, outcomes, workingOutcomes } = resolvedCites;
             const change = givenChange(each.change);
             const working = isRecord(each.working)
-              ? workedFrom(each.working, citationsOfToken, cited)
+              ? workedFrom(
+                  each.working,
+                  citationsOfToken,
+                  cited,
+                  workOut.numberOf(to, resolvedCites),
+                )
               : undefined;
             const explanation = givenReason(each.explanation, documentOfCite(pairing, inScope));
             const said = { verdict, change, explanation, ...resolvedCites };
