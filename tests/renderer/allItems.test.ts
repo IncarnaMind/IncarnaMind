@@ -25,8 +25,8 @@ import {
   fitCardMeta,
   folderWords,
   kindWords,
-  metaLine,
-  placeWords,
+  metaParts,
+  placeSegments,
 } from "../../src/renderer/src/components/all/itemWords";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { documentOf } from "../helpers/storeDocuments";
@@ -149,7 +149,10 @@ describe("All lists every item once (#4169)", () => {
     const item = only(items);
     expect(item).toMatchObject({ ref: { kind: "mind", id: "m" }, kind: "meeting" });
     const now = new Date("2026-11-02T10:00:00.000Z");
-    expect(metaLine(item, item.changedAt, now, "en", en)).toBe("Meeting · 42 min · 1 h ago");
+    expect(metaParts(item, item.changedAt, now, "en", en)).toMatchObject({
+      identity: "Meeting · 42 min",
+      time: "1 h ago",
+    });
   });
 
   test("a page the AI published is a page, made by its agent", () => {
@@ -458,20 +461,21 @@ describe("the Folders All offers", () => {
     { id: "g", name: "Interviews", boundFolderId: "root" },
   ];
 
+  const placeWords = (item: Parameters<typeof placeSegments>[0], t: typeof en) =>
+    placeSegments(item, groups, byId, t).segments.join(" › ");
+
   test("a file in a Linked folder's subfolder says the way down to it; in its own Folder, its Folder; loose is empty", () => {
-    expect(placeWords({ folderId: "g", placeId: "debrief" }, groups, byId, en)).toBe(
+    expect(placeWords({ folderId: "g", placeId: "debrief" }, en)).toBe(
       "Interviews · linked › 2025 Spring › Debrief",
     );
-    expect(placeWords({ folderId: "g", placeId: "root" }, groups, byId, en)).toBe(
-      "Interviews · linked",
-    );
+    expect(placeWords({ folderId: "g", placeId: "root" }, en)).toBe("Interviews · linked");
     // Filed in an own Folder, it is that Folder's, wherever its file is.
-    expect(placeWords({ folderId: "o", placeId: "spring" }, groups, byId, en)).toBe("Clients");
+    expect(placeWords({ folderId: "o", placeId: "spring" }, en)).toBe("Clients");
     // A Linked folder filed as none: its name, marked, then the way down.
-    expect(placeWords({ folderId: null, placeId: "spring" }, groups, byId, zh)).toBe(
+    expect(placeWords({ folderId: null, placeId: "spring" }, zh)).toBe(
       "Interviews · 已关联 › 2025 Spring",
     );
-    expect(placeWords({ folderId: null, placeId: null }, groups, byId, en)).toBe("");
+    expect(placeWords({ folderId: null, placeId: null }, en)).toBe("");
   });
 
   test("Filter and sort offers a Linked folder's subfolders under it, only those that hold something", () => {

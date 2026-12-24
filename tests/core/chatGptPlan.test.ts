@@ -19,7 +19,6 @@ import { planResetTime, shapePlanRequest } from "../../src/core/providers/chatgp
 import { classifyProviderError } from "../../src/core/providers/providerErrors";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
 import { createFileKeychain, SECRETS_FILE } from "../../src/main/secretsFile";
-import { firstReset, nextPlanModel } from "../../src/shared/planLimits";
 import {
   ACCOUNT_MODELS,
   ANSWER,
@@ -1488,10 +1487,13 @@ describe("A model's usage limit, used up", { timeout: 30_000 }, () => {
 
   const lastModel = (fake: FakeOpenAI) => answerResponses(fake).at(-1)?.body.model;
 
-  /** What the Problem line offers for an Answer `modelId` couldn't write: the next model, or the first reset. */
+  /** What the plan leaves for an Answer `modelId` couldn't write: the next model, or the first reset. */
   async function offered(core: Core, modelId: string) {
     const { models, limits } = await core.getChatGptPlan();
-    return { next: nextPlanModel(models, limits, modelId)?.id ?? null, reset: firstReset(limits) };
+    const usedUp = new Set(limits.usedUp.map((limit) => limit.modelId));
+    const next = models.find((model) => model.id !== modelId && !usedUp.has(model.id));
+    const resets = limits.usedUp.flatMap((limit) => (limit.resetsAt ? [limit.resetsAt] : []));
+    return { next: next?.id ?? null, reset: resets.sort()[0] ?? null };
   }
 
   test("the chosen model's limit offers the next model in the plan's order; one click answers with it until the reset", async () => {

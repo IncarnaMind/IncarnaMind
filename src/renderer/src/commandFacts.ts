@@ -218,58 +218,6 @@ export function doneText(
   return t(count === 1 ? one : many, params);
 }
 
-/** Whether Undo takes anything back: a file saved stays saved, and what only showed changes nothing. */
-export const undoable = (done: readonly CommandDone[]): boolean =>
-  done.some((each) => {
-    if (each.yours) return false;
-    if (each.window) return each.window.changed;
-    if (each.setting) return true;
-    return each.command !== "mind.export" && each.items.length > 0;
-  });
-
-const isMove = (done: CommandDone) =>
-  done.command === "document.moveTo" || done.command === "mind.moveTo";
-
-/**
- * A Folder made, then things moved into it, said as one: "Made “Leases” and moved 3 Documents
- * into it", as a move that makes its Folder says it.
- */
-function madeThenMoved(done: readonly CommandDone[]): CommandDone[] {
-  const made = new Set(
-    done.flatMap((each) => (each.command === "folder.new" && each.into ? [each.into.id] : [])),
-  );
-  const movedInto = new Set(
-    done.flatMap((each) => (isMove(each) && each.into ? [each.into.id] : [])),
-  );
-  return done
-    .filter((each) => !(each.command === "folder.new" && each.into && movedInto.has(each.into.id)))
-    .map((each) =>
-      isMove(each) && each.into && made.has(each.into.id)
-        ? { ...each, into: { ...each.into, made: true } }
-        : each,
-    );
-}
-
-/**
- * What a Run's commands did, those alike counted together:
- * "Renamed 3 Documents · Moved 2 Documents to “Real estate”".
- */
-export function runText(t: Translate, done: readonly CommandDone[]): string {
-  const groups = new Map<string, { done: CommandDone; count: number }>();
-  for (const each of madeThenMoved(done)) {
-    const key =
-      each.command === "mind.export"
-        ? `${each.command} ${each.file?.path ?? ""}`
-        : each.window || each.setting || each.yours
-          ? `${each.command} ${each.items.map((item) => item.id).join(" ")} ${each.setting?.name ?? ""} ${each.yours ?? ""}`
-          : `${each.command} ${each.into?.id ?? ""}`;
-    const group = groups.get(key);
-    if (group) group.count += each.items.length;
-    else groups.set(key, { done: each, count: each.items.length });
-  }
-  return [...groups.values()].map((group) => doneText(t, group.done, group.count)).join(" · ");
-}
-
 const field = (call: AnswerToolCall, name: string): string => {
   const value: unknown = call.input?.[name];
   return typeof value === "string" ? value : "";

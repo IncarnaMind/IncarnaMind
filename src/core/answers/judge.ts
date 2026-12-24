@@ -306,13 +306,6 @@ export const whole: Field<number> = (value) => {
 export const list: Field<readonly unknown[]> = (value) =>
   Array.isArray(value) ? value : undefined;
 
-/** True or false, also written as the word in any case, as a provider may send it. */
-export const truth: Field<boolean> = (value) => {
-  if (typeof value === "boolean") return value;
-  const said = typeof value === "string" ? value.trim().toLowerCase() : null;
-  return said === "true" ? true : said === "false" ? false : undefined;
-};
-
 type FieldsRead<S> = { [K in keyof S]: S[K] extends Field<infer T> ? T : never };
 
 /**

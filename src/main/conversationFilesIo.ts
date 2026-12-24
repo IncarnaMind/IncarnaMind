@@ -16,7 +16,6 @@ import { type WritePace, writeText } from "./conversationFilesWritePieces";
 export {
   chooseLibraryDir,
   claimNewLibraryDir,
-  runBatched,
   runBatchedAll,
 } from "./conversationFilesDirs";
 export { pruneUnexpected } from "./conversationFilesPrune";

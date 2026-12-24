@@ -57,15 +57,6 @@ export function metaParts(
   return { identity, time: timeAgo(new Date(at), now, language, t) };
 }
 
-/**
- * The card's one line under the name: its kind, then who made it (the program, "added by you",
- * or a meeting's length), then when it was last opened on this computer, else changed.
- */
-export function metaLine(item: AllItem, at: string, now: Date, language: Language, t: Say): string {
-  const { identity, time } = metaParts(item, at, now, language, t);
-  return [identity, time].filter(Boolean).join(" · ");
-}
-
 export type CardMetaLayout = "full" | "no-time" | "wrap";
 
 /**
@@ -161,20 +152,6 @@ export function placeSegments(
   const matchAt = ids.indexOf(activeFolderId);
   if (matchAt >= 0) return { full, segments: names.slice(matchAt + 1) };
   return { full, segments: fullSegments };
-}
-
-/**
- * Where an item is, as All's list says it: its Folder, and for a file in a Linked folder's
- * subfolder, the way down to it: "Interviews · linked › 2025 Spring".
- */
-export function placeWords(
-  item: { folderId: string | null; linkedFolderId?: string | null; placeId: string | null },
-  groups: readonly Pick<LibraryGroup, "id" | "name" | "boundFolderId">[],
-  disk: ReadonlyMap<string, Pick<Folder, "id" | "name" | "parentId">>,
-  t: Say,
-  activeFolderId: string | null = null,
-): string {
-  return placeSegments(item, groups, disk, t, activeFolderId).segments.join(" › ");
 }
 
 /**

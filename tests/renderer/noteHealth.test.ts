@@ -21,8 +21,6 @@ import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import {
   type CheckRow,
   checkRows,
-  HEALTH_PARTS,
-  type HealthPart,
   healthSummary,
   type NoteHealth,
   noteHealth,
@@ -143,6 +141,16 @@ function healthOf(
     kept: kept ?? claims.kept,
   });
 }
+
+const HEALTH_PARTS = [
+  "found",
+  "notFound",
+  "unsupported",
+  "contradicted",
+  "toCheck",
+  "noCitation",
+] as const;
+type HealthPart = (typeof HEALTH_PARTS)[number];
 
 const parts = (health: NoteHealth): Record<HealthPart, number> =>
   Object.fromEntries(HEALTH_PARTS.map((part) => [part, health[part].length])) as Record<

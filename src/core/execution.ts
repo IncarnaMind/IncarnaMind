@@ -17,8 +17,7 @@
  *   its standard output, the end of its error output (where errors usually
  *   are), each flagged when cut.
  *
- * Nothing it was allowed is enforced at "none": `declaredAccess` says what a
- * program can then reach, for approvals. A `Confinement` enforces it: the OS
+ * Nothing it was allowed is enforced at "none". A `Confinement` enforces it: the OS
  * sandbox (Seatbelt, bubblewrap) now; a container or a remote machine later,
  * behind the same `Executor`, so the Tools that use it don't change.
  */
@@ -27,7 +26,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type {
-  ExecAllow,
   ExecFolder,
   ExecRequest,
   ExecResult,
@@ -108,30 +106,6 @@ export interface ConfinedProgram extends Program {
    * programs'. A request with those limits doesn't run without one.
    */
   meter?: ProgramMeter;
-}
-
-/**
- * What a program can reach, as approvals see it: what it was allowed, or
- * "anywhere" (any host) where nothing confines it.
- */
-export interface ExecAccess {
-  /** Whether what it was allowed is enforced. */
-  confined: boolean;
-  read: "anywhere" | ExecAllow["read"];
-  write: "anywhere" | ExecAllow["write"];
-  network: ExecAllow["network"];
-}
-
-/**
- * What a program run with `allow` can reach on an Executor at `level`:
- * exactly `allow` from "os" up, where the sandbox enforces it; anything at
- * "none", where nothing does, whatever it was allowed.
- */
-export function declaredAccess(level: SandboxLevel, allow: ExecAllow): ExecAccess {
-  if (level === "none") {
-    return { confined: false, read: "anywhere", write: "anywhere", network: "any" };
-  }
-  return { confined: true, read: allow.read, write: allow.write, network: allow.network };
 }
 
 /**

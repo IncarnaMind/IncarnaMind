@@ -15,7 +15,6 @@ import {
   CHECK_QUOTE_CHARS_AT_MOST,
   checkWithParts,
   coverageCount,
-  figuresByPart,
   partsToCheck,
   partWithResult,
   pendingPart,
@@ -1024,9 +1023,6 @@ describe.each(["Revenue 10. Profit 10. We should wait.", "收入10。利润10。
     const first = plans[0] ?? plan;
     const second = plans[1] ?? plan;
     const omitted = plans[2] ?? plan;
-    const projection = projectInlineText([
-      { kind: "text", text: sentence, from: 0, to: sentence.length },
-    ]);
     const native = (
       id: string,
       start: number,
@@ -1077,12 +1073,6 @@ describe.each(["Revenue 10. Profit 10. We should wait.", "收入10。利润10。
     });
 
     test("partitions repeated values by exact occurrence and round trips canonical native results", () => {
-      expect(
-        figuresByPart(sentence, plans, [a, b], projection)?.map((figures) =>
-          figures.map(({ id }) => id),
-        ),
-      ).toEqual([["first"], ["second"], []]);
-      expect(figuresByPart(sentence, [first], [b])).toBeNull();
       const written = owner();
       expect(written.state).toBe("contradicted");
       expect(written.figures?.map(({ id, locator }) => ({ id, locator }))).toEqual(
@@ -1237,21 +1227,6 @@ describe.each(["Revenue 10. Profit 10. We should wait.", "收入10。利润10。
   },
 );
 
-test("an expanded atom cannot be split between literal owners", () => {
-  const projection = projectInlineText([{ kind: "atom", from: 0, to: 1, shown: "10.0%" }]);
-  expect(
-    figuresByPart(
-      projection.text,
-      [
-        { kind: "fact", span: { start: 0, end: 2 } },
-        { kind: "fact", span: { start: 2, end: 5 } },
-      ],
-      [],
-      projection,
-    ),
-  ).toBeNull();
-});
-
 describe("a figure the sort leaves outside a fact", () => {
   const plain = (sentence: string) =>
     projectInlineText([{ kind: "text", text: sentence, from: 0, to: sentence.length }]);
@@ -1337,14 +1312,6 @@ describe("a figure the sort leaves outside a fact", () => {
         ["fact", b],
       ]);
       expect(readPartPlans(plans, sentence)).toEqual(plans);
-      expect(
-        figuresByPart(
-          sentence,
-          plans,
-          [figure(sentence, a), figure(sentence, b)],
-          plain(sentence),
-        )?.map((owned) => owned.map(({ reading }) => reading.chars)),
-      ).toEqual([[], [], [a], [b]]);
       expect(partsToCheck(sentence, plans, [figure(sentence, a)], plain(sentence))).toEqual(plans);
     },
   );

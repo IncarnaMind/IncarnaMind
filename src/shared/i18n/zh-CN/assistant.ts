@@ -1,7 +1,6 @@
 import type { messages as english } from "../en/assistant";
 
 export const messages = {
-  "assistant.cleared": "已清空“{title}”",
   "assistant.log": "对话“{title}”",
   "assistant.question.quote": "针对：",
   "assistant.question.quoteGone": "（已删除）",

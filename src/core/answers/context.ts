@@ -34,7 +34,6 @@ import { type ReviewReading, reviewReading } from "../mindText";
 import { asData } from "../promptData";
 import type { RunPicture } from "../runs/engine";
 import { attribute, contentMarkdown, textAttribute, toMarkdown } from "./blocks";
-import { eachCitation } from "./citedVersions";
 import type { ContextCitations } from "./contextCitations";
 import { answerMarkdown } from "./contextText";
 import type { AnswerMessage } from "./engine";
@@ -172,12 +171,6 @@ function tail(text: string, tokens: number): string {
  */
 type Documents = readonly LiveDocument[] | null;
 
-/** Whether a Block above the Question is read: not a failed Answer, nor a Note the User excluded. */
-const readsAbove = (block: Y.XmlElement) =>
-  block.nodeName === ANSWER_BLOCK
-    ? textAttribute(block, "status") !== "failed"
-    : block.nodeName === QUESTION_BLOCK || attribute(block, INCLUDE_IN_CONTEXT_ATTRIBUTE) !== false;
-
 /**
  * What a Block above the Question contributes, if anything. `review`: the changes still
  * waiting to read as changes (see `ReadOptions.review`).
@@ -261,68 +254,6 @@ function originsIn(
 const originsOf = (kept: readonly Piece[]): ThirdPartySource[] => [
   ...new Set(kept.toReversed().flatMap((piece) => piece.origins ?? [])),
 ];
-
-/**
- * The Question context of the Question at `index` among the Mind's top-level
- * Blocks. The Question itself is always kept, even alone over the budget.
- */
-export function buildQuestionContext(
-  blocks: Y.XmlFragment,
-  index: number,
-  budget = QUESTION_CONTEXT_TOKEN_BUDGET,
-): QuestionContext {
-  return questionContextOf(blocks, index, budget).context;
-}
-
-/**
- * `buildQuestionContext`, with where the third-party text in the Blocks it
- * keeps came from, as the Mind's `textOrigins` records it, and its Citations
- * naming their Documents as `documents` names them now, each with its id in `ids`.
- * `missingNumber`: the words the mark where a figure couldn't be calculated reads as (#2577).
- */
-export function questionContextOf(
-  blocks: Y.XmlFragment,
-  index: number,
-  budget = QUESTION_CONTEXT_TOKEN_BUDGET,
-  documents: Documents = null,
-  ids?: ContextCitations,
-  missingNumber?: string,
-): QuestionContextWithOrigins {
-  const children = blocks.toArray();
-  const question = children[index];
-  if (!(question instanceof Y.XmlElement)) throw new Error("No Question at that index.");
-  const questionText = toMarkdown(question, documents);
-  const origins = blocks.doc?.getMap<unknown>(MIND_TEXT_ORIGINS_FIELD);
-  const recorded = origins && origins.size > 0 ? origins : null;
-  // Read newest first, the Blocks would take their ids so too: a new Answer would renumber the
-  // older ones, and every later Question would miss the prompt cache (#1800).
-  if (ids) {
-    for (const block of children.slice(0, index)) {
-      if (block instanceof Y.XmlElement && readsAbove(block)) {
-        eachCitation(block, (citation) => ids.idOf(citation), { charts: true });
-      }
-    }
-  }
-  /** What the Blocks above contribute, newest first, read only as far as the budget goes. */
-  const newestFirst = function* (): Generator<Piece> {
-    for (let at = index - 1; at >= 0; at--) {
-      const block = children[at];
-      const piece =
-        block instanceof Y.XmlElement
-          ? pieceOf(block, documents, undefined, ids, missingNumber)
-          : null;
-      if (!piece) continue;
-      yield recorded && block instanceof Y.XmlElement
-        ? { ...piece, origins: originsIn(block, recorded) }
-        : piece;
-    }
-  };
-  const kept = keptWithinBudget(newestFirst(), budget - estimateTokens(questionText));
-  return {
-    context: { messages: asMessages(kept, questionText), question: questionText },
-    origins: originsOf(kept),
-  };
-}
 
 /** A Block of a Mind as a Question in the assistant reads it. */
 interface ReadBlock {

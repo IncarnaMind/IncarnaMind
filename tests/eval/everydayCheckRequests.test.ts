@@ -5,7 +5,6 @@
  */
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import { describe, expect, test } from "vitest";
-import {} from "../../eval/everyday/asking";
 import { heardChecks } from "../../eval/everyday/checkRequests";
 import { checkCitedSentences } from "../../eval/everyday/support";
 import { watchTokens } from "../../eval/lib/tokens";

@@ -25,7 +25,7 @@ import { type Applying, appliedMessage, finishApplying, startApplying } from "./
 import { core } from "./core";
 import { filterNonBusyProposalIds } from "./editor/changeCardFollowUp";
 import { offerEditorUndo } from "./editor/editorUndo";
-import { type EditSelection, quoteOf, selectionForEdit } from "./editor/editSelection";
+import { type EditSelection, selectionForEdit } from "./editor/editSelection";
 import {
   editorDoc,
   outsideAgentOf,
@@ -515,20 +515,6 @@ export function stopEdit(mindId: string): void {
   if (!pending || pending.stopped) return;
   set("pending", mindId, { ...pending, stopped: true });
   void core.cancelEdit(pending.requestId).catch(useAppStore.getState().reportError);
-}
-
-/**
- * "Edit with AI…" (⌘J with a selection): the composer says what to change in
- * the selected text, which stays marked while the User types. False when the
- * selection can't be edited.
- */
-export function startEditing(editor: Editor, mindId: string): boolean {
-  const selection = selectionForEdit(editor.state);
-  if (!selection) return false;
-  set("problems", mindId, null);
-  setEditTarget(editor, selection.range);
-  set("editing", mindId, { quote: quoteOf(selection.text) });
-  return true;
 }
 
 /** The composer goes back to asking: the selection is no longer being edited. */

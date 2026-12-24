@@ -151,7 +151,6 @@ export {
   CHECK_OUTCOMES,
   CHECK_PROGRAMS,
   CHECK_STARTED_BY,
-  type CheckFixWay,
   COMMON_FIELDS,
   DURATION_BANDS,
   durationBand,

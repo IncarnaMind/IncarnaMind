@@ -2,25 +2,18 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type {
-  ConversationAnswer,
-  ConversationQuestion,
-  MarkedCitation,
-  Meeting,
-} from "../../src/core/api";
+import type { ConversationAnswer, MarkedCitation, Meeting } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { translate } from "../../src/shared/i18n";
-import { helpLabel } from "../../src/shared/meetingHelp";
-import { pressedBeforeFirstLine, storedAsJudgedBefore, turnOf } from "../helpers/earlierCallPress";
 
 /*
- * A help button's reply in the assistant keeps a Citation of another call's Transcript, which its
- * check leaves out on purpose (#3005): the Citation's card says Not checked, and why. Any other
- * Citation left unchecked keeps the general line.
+ * An old Answer keeps a Citation of another call's Transcript that its check left out on purpose
+ * (#3005): the Citation's card says Not checked, and why. Any other Citation left unchecked keeps
+ * the general line.
  */
 
 let root: Root | null = null;
-let Shown: ComponentType<{ question: ConversationQuestion; answer: ConversationAnswer }>;
+let Shown: ComponentType<{ answer: ConversationAnswer }>;
 let setLanguage: (language: Language) => void;
 
 beforeEach(async () => {
@@ -101,7 +94,6 @@ beforeEach(async () => {
   useMeetings.setState({
     meetings: [call("earlier", "stopped"), call("this", "recording")],
   });
-  const { OtherCallsContext, useOtherCalls } = await import("../../src/renderer/src/callStarts");
   const { AssistantFoldedContext, JudgedAnswerContext } = await import(
     "../../src/renderer/src/editor/mindContext"
   );
@@ -110,28 +102,23 @@ beforeEach(async () => {
   const { CitationView }: { CitationView: ComponentType<Record<string, unknown>> } = await import(
     viewPath
   );
-  // An Answer's Citations as the assistant draws them, in the other calls `AssistantAnswer` gives.
-  Shown = ({ question, answer }) =>
+  Shown = ({ answer }) =>
     createElement(
-      OtherCallsContext.Provider,
-      { value: useOtherCalls(question, answer) },
+      AssistantFoldedContext.Provider,
+      { value: false },
       createElement(
-        AssistantFoldedContext.Provider,
-        { value: false },
-        createElement(
-          JudgedAnswerContext.Provider,
-          { value: answer },
-          ...answer.citations.map((citation) =>
-            createElement(CitationView, {
-              key: citation.marker,
-              node: { attrs: citation },
-              editor: { isEditable: false },
-              getPos: () => 0,
-              deleteNode: () => undefined,
-              updateAttributes: () => undefined,
-              decorations: [],
-            }),
-          ),
+        JudgedAnswerContext.Provider,
+        { value: answer },
+        ...answer.citations.map((citation) =>
+          createElement(CitationView, {
+            key: citation.marker,
+            node: { attrs: citation },
+            editor: { isEditable: false },
+            getPos: () => 0,
+            deleteNode: () => undefined,
+            updateAttributes: () => undefined,
+            decorations: [],
+          }),
         ),
       ),
     );
@@ -169,17 +156,7 @@ const notChecked = (documentId: string): MarkedCitation => ({
   checkReason: null,
 });
 
-const questionOf = (text: string, deleted = false): ConversationQuestion =>
-  ({
-    kind: "question",
-    id: "question",
-    conversationId: "conversation",
-    text,
-    askedFrom: { mindId: "note-this", name: "Meeting", deleted },
-  }) as unknown as ConversationQuestion;
-
-/** An Answer citing `citation`, its record naming the button it was pressed with, if any. */
-const answerCiting = (citation: MarkedCitation, pressed: string | null): ConversationAnswer =>
+const answerCiting = (citation: MarkedCitation): ConversationAnswer =>
   ({
     kind: "answer",
     id: "answer",
@@ -191,12 +168,13 @@ const answerCiting = (citation: MarkedCitation, pressed: string | null): Convers
     analyses: [],
     model: { providerId: "scripted", modelId: "scripted-model" },
     status: "done",
-    steps: { sent: { documents: [], transcript: true }, ...(pressed !== null && { pressed }) },
+    steps: { sent: { documents: [], transcript: true } },
   }) as unknown as ConversationAnswer;
 
 /** The Citation's card as the User opens it: its badge and its reason line. */
-async function cardOf(question: ConversationQuestion, answer: ConversationAnswer) {
-  await act(() => root?.render(createElement(Shown, { question, answer })));
+async function cardOf(citation: MarkedCitation) {
+  const answer = answerCiting(citation);
+  await act(() => root?.render(createElement(Shown, { answer })));
   const chip = document.querySelector('[data-testid="citation-chip"]');
   if (!chip) throw new Error("No Citation is drawn.");
   await act(() => {
@@ -220,7 +198,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a found Citation describes its badge without a separate explanation (${language})`, async () => {
     setLanguage(language);
     const citation = { ...notChecked("this"), check: "found" as const };
-    await cardOf(questionOf("What happened?"), answerCiting(citation, null));
+    await cardOf(citation);
     const badge = document.querySelector('[data-testid="citation-badge"]');
     const meaning = translate(language, "citation.meaning");
     expect(badge?.getAttribute("title")).toBe(meaning);
@@ -233,7 +211,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a Citation not found has no found description (${language})`, async () => {
     setLanguage(language);
     const citation = { ...notChecked("this"), check: "not-found" as const };
-    await cardOf(questionOf("What happened?"), answerCiting(citation, null));
+    await cardOf(citation);
     const badge = document.querySelector('[data-testid="citation-badge"]');
     expect(badge?.getAttribute("title")).toBeNull();
     expect(badge?.getAttribute("aria-description")).toBeNull();
@@ -286,18 +264,17 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  describe(`${language}: a Citation left unchecked in an Answer in the assistant`, () => {
+  describe(`${language}: a Citation left unchecked in an old Answer`, () => {
     const t = (key: Parameters<typeof translate>[1]) => translate(language, key);
-    const press = translate(language, helpLabel("say"));
     const OTHER_CALL = {
       en: "The quote is from another call, not this one.",
       "zh-CN": "引文出自另一场会议，不是这一场。",
     }[language];
 
-    // protects=#3005: a press's reply's Citation of another call says it was left out on purpose, and offers no Check again, which can never check it; fails_when=its card gives the general "couldn't be checked" line, or offers Check again; no_claim=the panel's chip.
-    test("on a press's reply, of another call's Transcript: Not checked, as the quote is from another call, with no Check again", async () => {
+    // protects=#3005: a Citation stored not checked for another call says so by its stored reason; fails_when=its card gives the general line or offers Check again, which can never check it; no_claim=how the reason came to be stored.
+    test("stored not checked for another call: Not checked, as the quote is from another call, with no Check again", async () => {
       setLanguage(language);
-      const card = await cardOf(questionOf(press), answerCiting(notChecked("earlier"), "say"));
+      const card = await cardOf({ ...notChecked("this"), checkReason: "other-call" });
 
       expect(card.badge).toContain(t("citation.badge.notChecked"));
       expect(card.reason).toBe(OTHER_CALL);
@@ -306,90 +283,16 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(card.primary).toBe("citation-open");
     });
 
-    test("on a press's reply whose Note is gone, of any call's Transcript: the same", async () => {
+    // protects=#3005: a Citation left unchecked with no reason stored keeps the general line; fails_when=it takes the other call's line or loses Check again; no_claim=why it was left unchecked.
+    test("stored not checked with no reason keeps the general line, with Check again", async () => {
       setLanguage(language);
-      const card = await cardOf(questionOf(press, true), answerCiting(notChecked("this"), "say"));
-
-      expect(card.reason).toBe(OTHER_CALL);
-      expect(card.checkAgain).toBe(false);
-      expect(card.primary).toBe("citation-open");
-    });
-
-    // protects=#3005: a press recorded with a button this version doesn't have is still a press; fails_when=renaming or removing a button turns its presses into typed Questions; no_claim=what the button was.
-    test("on a press recorded with a button this version doesn't know: the same", async () => {
-      setLanguage(language);
-      const card = await cardOf(
-        questionOf("Steer the call"),
-        answerCiting(notChecked("earlier"), "steer"),
-      );
-
-      expect(card.reason).toBe(OTHER_CALL);
-      expect(card.checkAgain).toBe(false);
-    });
-
-    // protects=#3005: a limit reached or a model too small to check never stands in for the reason another call's quote isn't checked; fails_when=the card gives the limit's or the model's line for it; no_claim=those lines elsewhere.
-    test("on a press's reply, of another call's Transcript, also stopped by a limit or a small model: the other call's line", async () => {
-      setLanguage(language);
-      for (const checkReason of ["answer-limit", "monthly-limit", "small-model"] as const) {
-        const card = await cardOf(
-          questionOf(press),
-          answerCiting({ ...notChecked("earlier"), checkReason }, "say"),
-        );
-        expect(card.reason, checkReason).toBe(OTHER_CALL);
-        expect(card.checkAgain, checkReason).toBe(false);
-      }
-    });
-
-    // protects=#3005: a Citation stored not checked for another call says so by its stored reason, with nothing around it that marks a press or another call; fails_when=its card gives the general line or offers Check again; no_claim=how the reason came to be stored.
-    test("stored not checked for another call, with no press and no other call around it: Not checked, as the quote is from another call, with no Check again", async () => {
-      setLanguage(language);
-      const card = await cardOf(
-        questionOf("What did they say last time?"),
-        answerCiting({ ...notChecked("this"), checkReason: "other-call" }, null),
-      );
+      const card = await cardOf(notChecked("earlier"));
 
       expect(card.badge).toContain(t("citation.badge.notChecked"));
-      expect(card.reason).toBe(OTHER_CALL);
-      expect(card.checkAgain).toBe(false);
-      expect(card.primary).toBe("citation-open");
-    });
-
-    // protects=#3005: only a Citation the press's check leaves out takes the line; fails_when=a typed Question's, this call's, or a Question with a button's words but no press recorded takes it; no_claim=why those were left unchecked.
-    test("any other: a typed Question's, this call's on a press's reply, or a button's words with no press recorded keeps the general line", async () => {
-      setLanguage(language);
-      const general = t("citation.reason.notChecked");
-      const cases = [
-        { question: questionOf("What did they say last time?"), cited: "earlier", pressed: null },
-        { question: questionOf(press), cited: "this", pressed: "say" },
-        { question: questionOf(press), cited: "earlier", pressed: null },
-      ];
-      for (const { question, cited, pressed } of cases) {
-        const card = await cardOf(question, answerCiting(notChecked(cited), pressed));
-        expect(card.badge).toContain(t("citation.badge.notChecked"));
-        expect(card.reason).toBe(general);
-        expect(card.checkAgain).toBe(true);
-        expect(card.open).toBe(t("citation.open.time"));
-        expect(card.primary).toBe("citation-check-again");
-      }
-    });
-
-    // protects=#3005: a press made before anyone has spoken is still a press, as the core records it, its Citation of another call left not checked by an earlier version's judging; fails_when=its kept Citation of another call gives the general line or offers Check again; no_claim=how the record marks a press.
-    test("a press made before the call's first line, as the core records it and an earlier version judged it: Not checked, as the quote is from another call, with no Check again", {
-      timeout: 180_000,
-    }, async () => {
-      const { core, dataDir, pressIds } = await pressedBeforeFirstLine(language);
-      // A press is no longer judged; one an earlier version judged kept this Citation not checked.
-      await storedAsJudgedBefore(core, dataDir, pressIds);
-      const { question, answer } = await turnOf(core, pressIds);
-      const { useMeetings } = await import("../../src/renderer/src/meetings");
-      useMeetings.setState({ meetings: await core.listMeetings() });
-      const { useAppStore } = await import("../../src/renderer/src/store");
-      useAppStore.setState({ documents: await core.listDocuments() } as never);
-      setLanguage(language);
-
-      const card = await cardOf(question, answer);
-      expect.soft(card.reason).toBe(OTHER_CALL);
-      expect.soft(card.checkAgain).toBe(false);
+      expect(card.reason).toBe(t("citation.reason.notChecked"));
+      expect(card.checkAgain).toBe(true);
+      expect(card.open).toBe(t("citation.open.time"));
+      expect(card.primary).toBe("citation-check-again");
     });
   });
 }

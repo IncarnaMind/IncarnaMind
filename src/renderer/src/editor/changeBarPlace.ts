@@ -17,70 +17,8 @@ export type ChangeBarPlace =
   | { kind: "under"; x: number; y: number; maxWidth: number; docked?: boolean }
   | { kind: "above"; x: number; y: number; maxWidth: number };
 
-export interface ChangeBarLimits {
-  bottom?: number;
-  textColumnLeft?: number;
-  preferInline?: boolean;
-}
-
 const clamp = (value: number, low: number, high: number) =>
   Math.max(low, Math.min(value, Math.max(low, high)));
-
-/**
- * Places a single change's control beside the change's first line in the right
- * margin when it fits without overflowing the page or bottom limit; otherwise
- * directly under the change's last line, or above its first line when placing
- * it below would overlap the input box or foot bar.
- */
-export function changeBarPlace(
-  change: ChangeBarBox,
-  textRight: number,
-  textColumnRight: number,
-  page: ChangeBarBox,
-  card: { width: number; height: number },
-  lineHeight: number,
-  limits?: ChangeBarLimits,
-): ChangeBarPlace {
-  const height = change.bottom - change.top;
-  const lines = Math.max(1, Math.ceil(height / Math.max(1, lineHeight)));
-  const leading = Math.max(0, (lineHeight - (height - (lines - 1) * lineHeight)) / 2);
-  const top = change.top - leading;
-  const bottom = Math.min(limits?.bottom ?? page.bottom, page.bottom);
-  const highest = bottom - GAP_PX - card.height;
-  const marginX = textRight + MARGIN_GAP_PX;
-  const room = page.right - GAP_PX - marginX;
-  if (!limits?.preferInline && room >= card.width && top <= highest) {
-    return {
-      kind: "beside",
-      x: Math.round(marginX),
-      y: Math.round(clamp(top, page.top + GAP_PX, highest)),
-      maxWidth: Math.min(WIDEST_PX, Math.max(0, Math.floor(room))),
-    };
-  }
-  const pageSpan = Math.max(0, page.right - page.left - GAP_PX * 2);
-  const columnSpan =
-    limits?.textColumnLeft !== undefined
-      ? Math.max(0, textColumnRight - limits.textColumnLeft)
-      : pageSpan;
-  const maxWidth = Math.min(WIDEST_PX, Math.floor(Math.min(pageSpan, columnSpan)));
-  const width = Math.min(card.width, maxWidth);
-  const x = clamp(
-    Math.round(textColumnRight - width),
-    page.left + GAP_PX,
-    page.right - GAP_PX - width,
-  );
-  const underY = Math.round(change.bottom + UNDER_GAP_PX);
-  if (underY <= highest) {
-    return { kind: "under", x, y: underY, maxWidth };
-  }
-  const aboveY = Math.round(Math.min(change.top - UNDER_GAP_PX - card.height, highest));
-  return {
-    kind: "above",
-    x,
-    y: Math.max(page.top + GAP_PX, aboveY),
-    maxWidth,
-  };
-}
 
 /**
  * Places the waiting-changes foot bar centred on the foot's text column (`column`), 8px above the

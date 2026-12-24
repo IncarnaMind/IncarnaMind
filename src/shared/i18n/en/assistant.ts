@@ -1,5 +1,4 @@
 export const messages = {
-  "assistant.cleared": "Cleared “{title}”",
   "assistant.log": "Conversation “{title}”",
   "assistant.question.quote": "About:",
   "assistant.question.quoteGone": "(since deleted)",
