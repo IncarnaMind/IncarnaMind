@@ -53,6 +53,7 @@ import {
 import { verificationOf } from "../../shared/verification";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
+import { sentencesToRead } from "../answers/checks/checkedWords";
 import { inValueCell } from "../answers/checks/figureOccurrences";
 import { rowCoveredFor, rowKeyOf } from "../answers/checks/rowResults";
 import {
@@ -881,7 +882,7 @@ export function readRecord(sources: RecordSources): {
         (workbookCells !== undefined || !inValueCell(sentence.figures))) ||
     isOpinion(opinions, sentence);
   const inCheckedRow = rowCoveredFor(fragment, skipped, reading);
-  for (const sentence of every) {
+  for (const sentence of sentencesToRead(fragment, every)) {
     if (
       checked.some(
         (mark) =>
