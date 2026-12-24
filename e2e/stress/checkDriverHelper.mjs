@@ -1,7 +1,7 @@
 // Sealed Check handler (--restricted) for e2e/stress/noteOwnAiDriver.mjs (#4256).
 // Drives IncarnaMind's real MCP server (check_mind_yourself, search, report_check) with
 // deterministic judgment matching the repo's scripted check rules, plus optional scenario
-// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth, wrongTotals).
+// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth, wrongTotals, figuresMeant).
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +11,12 @@ const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
 const SAYS_A_VIEW = /\b(?:we|I) (?:think|believe|recommend)\b|我们认为|我认为|建议/i;
 const ABOUT_THE_NOTE = /^This note\b|^这份笔记/;
 const SAYS_MORE_THAN_ITS_LINE = /\bscaling constraint\b/;
+
+/** Every figure of a line that others in its table work out, said to be meant as what it comes to. */
+const figuresMeant = ({ sums = [], workings = [] }) => ({
+  doesntAddUp: [...sums, ...workings.filter((each) => !each.agrees)].map(({ id }) => id),
+  worksOut: workings.filter((each) => each.agrees).map(({ id }) => id),
+});
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -710,6 +716,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       results.push({
         ...reportResult,
         ...(gaps.length > 0 && { doesntAddUp: gaps.map((gap) => gap.id) }),
+        ...(cfg.figuresMeant && figuresMeant(sentence)),
       });
     }
 

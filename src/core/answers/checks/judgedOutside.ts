@@ -7,7 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
-import { doesntAddUp } from "../../../shared/checkedSums";
+import { isConfirmed } from "../../../shared/checkedSums";
 import type { ChangeProblem } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
 import {
@@ -153,7 +153,7 @@ import {
   workbookCellsOf,
   workbookTablesFromBlocks,
 } from "./standing";
-import type { SumGap } from "./tableTotals";
+import { type GivenSums, sumsGiven } from "./tableTotals";
 import { foundNoClaimIn } from "./textBox";
 import { takeUnkept, type UnkeptRuns } from "./unkeptRuns";
 import type { MindCheckScope } from "./verify";
@@ -232,6 +232,8 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
   opening?: boolean;
   /** Of the `sums` given with it, the ones the agent says its total should add up to (#2994). */
   doesntAddUp?: readonly number[];
+  /** Of the `workings` given with it, the ones it says are meant to be what they come to (#5150). */
+  worksOut?: readonly number[];
 }
 
 /** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
@@ -248,7 +250,7 @@ export interface CheckTask extends BesideHolds {
   task: string;
   /** Distinct structural frames referenced by `sentences[i].frame`, sent once per result (#3973). */
   frames?: CheckFrame[];
-  sentences: {
+  sentences: (GivenSums & {
     n: number;
     text: string;
     grouped?: string;
@@ -260,12 +262,11 @@ export interface CheckTask extends BesideHolds {
     row?: string;
     column?: string;
     rowText?: string;
-    sums?: SumGap[];
     /** What stands in the text at each clause it names (#5090). */
     clauses?: string[];
     /** Read with `peek`: the id of the result the sentence holds now, which a later one replaces. */
     result?: string;
-  }[];
+  })[];
   /** Read with `peek`: the Note's sentences no check judges, such as one found nothing to check, by id. */
   skippedIds?: string[];
   /** True when any open sentence carries structural framing in `frames` (#3973). */
@@ -1586,7 +1587,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
               )?.rowText
             : undefined;
-          const rowText = kept && rowTextAsGiven(kept, ctx?.cell);
+          const rowText = rowTextAsGiven(kept, ctx?.cell, ctx?.sums?.beside);
           const text = givenTextOf(sentence);
           // Only cells stored by the workbook as numbers are grouped; text cells (postcodes,
           // account/phone numbers, date codes) and Note markdown tables have no numeric type (#4038).
@@ -1606,7 +1607,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(ctx?.row !== undefined && { row: ctx.row }),
             ...(ctx?.column !== undefined && { column: ctx.column }),
             ...(rowText && { rowText }),
-            ...(ctx?.sums?.gaps && { sums: ctx.sums.gaps }),
+            ...sumsGiven(ctx?.sums),
             ...(ctx?.clauses && clausesOf(blocks, text)),
             ...resultOf(sentence),
           };
@@ -2305,9 +2306,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               runPrevInvalid?.delete(id);
               continue;
             }
-            const sums = contextOf(sentence).sums?.checked(each.doesntAddUp);
+            const sums = contextOf(sentence).sums?.checked(each.doesntAddUp, each.worksOut);
             // A total that doesn't add up states something, so its result is kept to say so.
-            const states = each.verdict === "nothing-to-check" && sums && doesntAddUp(sums);
+            const states = each.verdict === "nothing-to-check" && sums && isConfirmed(sums);
             const decision = checkAnywayTracker.classify(
               effectiveRunKey,
               id,

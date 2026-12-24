@@ -112,6 +112,7 @@ const QUOTES: readonly DocQuote[] = [
   { page: "check", key: "claim.state.supported" },
   { page: "check", key: "claim.state.workedOut" },
   { page: "check", key: "claim.state.own-view" },
+  { page: "check", key: "claim.state.works-out" },
   { page: "check", key: "claim.opinion" },
   { page: "check", key: "claim.checkAnyway" },
   { page: "check", key: "claim.working.show" },

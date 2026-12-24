@@ -139,7 +139,8 @@ export interface ClaimCheckScope {
  * the row whole (`rowGivenWith`); it keeps "file" too. "footnote": a footnote's sentence, judged as
  * one of its own; a check without it on a footnote's words is of the sentence around it (#4978).
  * "clauses": what stood in the text at each clause the sentence names (#5090). "question": what a
- * form asks above a short answer, which its words alone don't say.
+ * form asks above a short answer, which its words alone don't say. "work": the figures worked out
+ * from others that the check confirmed, which stands while they still work out (`WorkedFigures`).
  */
 export type JudgedWithKind =
   | "file"
@@ -151,7 +152,8 @@ export type JudgedWithKind =
   | "table"
   | "footnote"
   | "clauses"
-  | "question";
+  | "question"
+  | "work";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
 export type JudgedWith = Partial<Record<JudgedWithKind, string>>;

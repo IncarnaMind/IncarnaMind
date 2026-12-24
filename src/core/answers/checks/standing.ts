@@ -8,10 +8,10 @@ import * as Y from "yjs";
 import {
   type ClaimCheckShown,
   claimCheckShown,
-  judgedOtherwise,
   type NoteFooting,
 } from "../../../shared/claimChecks";
 import { askedWith } from "../../../shared/raisedWords";
+import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
 import { workbookCellLines } from "../../../shared/workbookCell";
 import {
@@ -29,6 +29,7 @@ import {
   workbookReadBy,
   workbookReadByRows,
 } from "../../../shared/workbookTable";
+import { withWorkNow } from "../../../shared/workedFigures";
 import {
   BLOCK_ID_ATTRIBUTE,
   type ClaimCheckAttributes,
@@ -531,20 +532,7 @@ export function judgedNow(
   );
 }
 
-/**
- * The results in `blocks` that read otherwise now than what they were judged with, with what each
- * would be judged with now (`judgedNow`), by id: what a reading needs of `judgedNow` to say which
- * need a new check, kept for Home's rows when the Note is stored (#3986).
- */
-export function reframedNow(blocks: Y.XmlFragment, title: string): Map<string, JudgedWith> {
-  const reframed = new Map<string, JudgedWith>();
-  for (const { id, recorded, now } of judgedEach(blocks, title)) {
-    if (judgedOtherwise(recorded, now)) reframed.set(id, now);
-  }
-  return reframed;
-}
-
-function* judgedEach(
+export function* judgedEach(
   blocks: Y.XmlFragment,
   title: string,
   skippedOverride?: ReadonlySet<string>,
@@ -651,6 +639,10 @@ export function readingOf(
     return resolvedBasis;
   };
   let judged: Map<string, JudgedWith> | undefined;
+  const judgedNowOf = (check: ClaimCheckAttributes): JudgedWith | null => {
+    judged ??= judgedNow(blocks, reader.title, skipped);
+    return judged.get(check.id) ?? null;
+  };
   const framing = framingPartsReader(reader.title);
   const besideNowFor = besideNowReader(blocks, verification);
   const now = {
@@ -677,6 +669,9 @@ export function readingOf(
           ...besideNowFor(check, sentence),
         }),
       }),
+    /** A result as it reads now: a page confirmed since, a figure that works out again (#5150). */
+    asNow: (check: ClaimCheckAttributes): ClaimCheckAttributes =>
+      withWorkNow(withPageConfirmed(check), check.judgedWith?.work ? judgedNowOf(check) : null),
     /** A result at its mark, read with the sentences its mark is in. */
     ofMarked: (marked: MarkedPlace, check: ClaimCheckAttributes): ClaimCheckShown =>
       claimCheckShown(check, {
@@ -686,10 +681,7 @@ export function readingOf(
         citations: marked.citations,
         note: note(marked.place),
         ...noteTextOfMarked(marked),
-        judgedWith: () => {
-          judged ??= judgedNow(blocks, reader.title, skipped);
-          return judged.get(check.id) ?? null;
-        },
+        judgedWith: () => judgedNowOf(check),
       }),
   };
 }

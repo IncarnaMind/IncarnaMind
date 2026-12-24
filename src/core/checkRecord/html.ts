@@ -186,6 +186,7 @@ const FIGURE_SHAPES: Readonly<Record<string, RecordItem["result"]>> = {
   "needs-recheck": "needsRecheck",
   contradicted: "contradicted",
   "own-view": "ownView",
+  "works-out": "worksOut",
 };
 
 /** The Figure schedule's rows, as its workbook has them (#1932), already wall-gated in `build`. */

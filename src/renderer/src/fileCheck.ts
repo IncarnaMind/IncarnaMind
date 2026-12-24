@@ -45,6 +45,7 @@ export type FileMarkState =
   | "look"
   | "contradicted"
   | "own-view"
+  | "works-out"
   | "checking"
   | "not-checked"
   | "recheck";
@@ -94,15 +95,12 @@ export interface FileCheckView {
 const markStateOf = (claim: ShownClaim): FileMarkState => {
   switch (claim.shown.state) {
     case "supported":
-      return "supported";
     case "contradicted":
-      return "contradicted";
     case "checking":
-      return "checking";
     case "own-view":
-      return "own-view";
+    case "works-out":
     case "not-checked":
-      return "not-checked";
+      return claim.shown.state;
     case "needs-recheck":
       return "recheck";
     default:

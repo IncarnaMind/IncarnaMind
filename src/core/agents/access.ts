@@ -6545,6 +6545,7 @@ export function createAgentAccess(
           const reported = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isNumbered(each)) return [];
             const doesntAddUp = parseSumIds(each.doesntAddUp);
+            const meantIds = parseSumIds(each.worksOut);
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             const resolvedCites = cites.get(each);
             if (verdict === undefined || !resolvedCites) return [];
@@ -6605,6 +6606,7 @@ export function createAgentAccess(
                 change,
                 ...(parseOpeningFlag(each.opening) === true && { opening: true }),
                 ...(doesntAddUp.length > 0 && { doesntAddUp }),
+                ...(meantIds.length > 0 && { worksOut: meantIds }),
                 ...(rowsApply && { rowsApply }),
               },
             ];

@@ -2,6 +2,7 @@
 import { expect } from "vitest";
 import type { Core } from "../../src/core";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
+import type { GivenWorking, SumGap } from "../../src/core/answers/checks/tableTotals";
 import type { CheckItem, ClaimChange, OwnAiCheckEnd } from "../../src/core/api";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { startAgentsCore } from "./agents";
@@ -29,7 +30,8 @@ interface Asked {
     takesOnly?: string[];
     cell?: string;
     rowText?: string;
-    sums?: Given["sentences"] extends (infer Each)[] | undefined ? (Each extends { sums?: infer Sums } ? Sums : never) : never;
+    sums?: SumGap[];
+    workings?: GivenWorking[];
   }[];
   passages: string[];
   /** How each part of a check said its text begins and ends. */
@@ -51,7 +53,17 @@ const checkingBy =
     const inBoth = (given.how ?? "").includes("The Documents are in");
     while (given.task && (given.sentences ?? []).length > 0) {
       asked.sentences.push(...(given.sentences ?? []).map(({ text }) => text));
-      for (const { text, row, column, frame, takesOnly, cell, rowText, sums } of given.sentences ?? []) {
+      for (const {
+        text,
+        row,
+        column,
+        frame,
+        takesOnly,
+        cell,
+        rowText,
+        sums,
+        workings,
+      } of given.sentences ?? []) {
         const known = given.frames?.find(({ id }) => id === frame);
         const { headers, rowLine } = known ?? { headers: undefined, rowLine: undefined };
         asked.given.push({
@@ -64,6 +76,7 @@ const checkingBy =
           ...(cell && { cell }),
           ...(rowText && { rowText }),
           ...(sums && { sums }),
+          ...(workings && { workings }),
         });
       }
       asked.textEnds.push(given.textEnds);

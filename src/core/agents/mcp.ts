@@ -166,6 +166,7 @@ const checkCounts = z
     needLook: z.number().optional().describe("Need a look; omitted when 0."),
     notChecked: z.number().optional().describe("Not checked yet; omitted when 0."),
     ownViews: z.number().optional().describe("Writer's own views; omitted when 0."),
+    worksOut: z.number().optional().describe("Figures that add up; omitted when 0."),
   })
   .describe("Non-zero counts only; an omitted row is empty.");
 

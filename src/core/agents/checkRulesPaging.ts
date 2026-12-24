@@ -223,6 +223,7 @@ export function createCheckRulesTracker(deps: {
               framed: need.framed || last.framed,
               ...((need.opening || last.opening) && { opening: true }),
               ...((need.sums || last.sums) && { sums: true }),
+              ...((need.workings || last.workings) && { workings: true }),
               ...((need.clauses || last.clauses) && { clauses: true }),
               ...((need.firstRow || last.firstRow) && { firstRow: true }),
               ...((need.lists || last.lists) && { lists: true }),

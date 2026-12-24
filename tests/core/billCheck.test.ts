@@ -1,0 +1,270 @@
+/**
+ * The figures of a bill that others beside or above them work out (#5150), as the User's own AI is
+ * given them and as they show after it: in a Word file, a workbook, the AI's own app and a Note.
+ */
+import { beforeAll, describe, expect, test } from "vitest";
+import type { Language } from "../../src/core/language";
+import { buildAgentShim } from "../helpers/agents";
+import {
+  checkTotals,
+  type Drawn,
+  lineOf,
+  type Rows,
+  retype,
+  shownOn,
+  type Told,
+} from "../helpers/checkedTables";
+import { connectToMind } from "../helpers/mindClient";
+
+beforeAll(async () => {
+  await buildAgentShim();
+}, 60_000);
+
+const bill = (
+  language: Language,
+  wrong: Partial<Record<"line" | "vat" | "total", string>> = {},
+): Rows => {
+  const en = language === "en";
+  return [
+    en ? ["Item", "Quantity", "Unit price", "Amount"] : ["名称", "数量", "单价", "金额"],
+    [en ? "Shelf" : "墙架", "24", "38.50", "924.00"],
+    [en ? "Locker" : "储物柜", "30", "58.00", wrong.line ?? "1,740.00"],
+    [en ? "Chair" : "椅子", "90", "19.80", "1,782.00"],
+    [en ? "Subtotal" : "小计", "", "", "4,446.00"],
+    [en ? "VAT at 20%" : "增值税 20%", "", "", wrong.vat ?? "889.20"],
+    [en ? "Total including VAT" : "价税合计", "", "", wrong.total ?? "5,335.20"],
+  ];
+};
+const WORDS = {
+  en: {
+    after: "Total in words: five thousand three hundred and thirty-five pounds and twenty pence.",
+    total: "Total including VAT",
+    adds: "Adds up",
+    not: "Needs a look · Doesn’t add up",
+    line: "30 × 58.00 is 1,740.00; this says 1,728.00",
+    right: "The rows above add to 5,335.20",
+    words: "The words and the figures both say 5,335.20",
+  },
+  "zh-CN": {
+    after: "金额大写：人民币伍仟叁佰叁拾伍元贰角整。",
+    total: "价税合计",
+    adds: "计算无误",
+    not: "需要留意：计算有误",
+    line: "30 × 58.00 等于 1,740.00，这里写的是 1,728.00",
+    right: "上面各行相加为 5,335.20",
+    words: "大写与小写一致，都是 5,335.20",
+  },
+} as const;
+
+/** What an AI says that takes every figure to be meant as what it comes to. */
+const meant = ({ sums = [], workings = [] }: Drawn): Told => ({
+  doesntAddUp: [...sums, ...workings.filter((each) => !each.agrees)].map(({ id }) => id),
+  worksOut: workings.filter((each) => each.agrees).map(({ id }) => id),
+});
+const NOT_FOUND = { headed: true, verdict: "not found" };
+
+describe.each(["file", "own-app", "note", "workbook"] as const)("a bill checked by %s", (route) => {
+  test.each(["en", "zh-CN"] as const)(
+    "a right one needs no source for what it comes to (%s)",
+    async (language) => {
+      const words = WORDS[language];
+      const plain =
+        route === "workbook"
+          ? bill(language).map((row) => row.map((each) => each.replaceAll(",", "")))
+          : bill(language);
+      const [vat, total] = route === "workbook" ? ["889.2", "5335.2"] : ["889.20", "5,335.20"];
+      const at = await checkTotals(route, language, plain, meant, {
+        ...NOT_FOUND,
+        after: [words.after],
+      });
+      expect(at.lines.flatMap((line) => line.sums ?? [])).toEqual([]);
+      expect(at.rules).toContain("worksOut");
+      expect(lineOf(at, vat)?.workings).toEqual([
+        {
+          id: 1,
+          figure: vat,
+          working: expect.stringContaining("20% × 4"),
+          comesTo: vat,
+          agrees: true,
+        },
+      ]);
+      const shown = await shownOn(at, language, total, words.total);
+      expect(shown).toMatchObject({
+        shown: { state: "works-out" },
+        verdict: "unsupported",
+        onWrongRow: false,
+      });
+      if (route === "workbook") return at.core.close();
+      expect(shown.lines).toEqual([words.right]);
+      expect(await shownOn(at, language, words.after.slice(0, 12))).toMatchObject({
+        shown: { state: "works-out" },
+        lines: [words.words],
+      });
+      await at.core.close();
+    },
+    60_000,
+  );
+
+  test.each(["en", "zh-CN"] as const)(
+    "a line total that isn't quantity times price says so, and what rests on it too (%s)",
+    async (language) => {
+      const words = WORDS[language];
+      const rows = bill(language, { line: "1,728.00" });
+      const at = await checkTotals(route, language, rows, meant, NOT_FOUND);
+      const label = language === "en" ? "Locker" : "储物柜";
+      const wrong = await shownOn(at, language, route === "workbook" ? "1728" : "1,728.00", label);
+      expect(wrong).toMatchObject({ head: words.not, onWrongRow: false });
+      if (route !== "workbook") expect(wrong.lines).toEqual([words.line]);
+      await at.core.close();
+    },
+    60_000,
+  );
+});
+
+const invoice = (language: Language, total: string): Rows => [
+  language === "en" ? ["Item", "Hours", "Rate", "Amount"] : ["名称", "小时", "单价", "金额"],
+  [language === "en" ? "Design" : "设计", "12", "85.00", total],
+];
+
+describe.each(["file", "workbook"] as const)("an invoice of one line in a %s", (route) => {
+  test.each(["en", "zh-CN"] as const)(
+    "is worked out where it comes out (%s)",
+    async (language) => {
+      const total = route === "workbook" ? "1020" : "1,020.00";
+      const at = await checkTotals(route, language, invoice(language, total), meant, NOT_FOUND);
+      const row = language === "en" ? "Design" : "设计";
+      expect(lineOf(at, total)?.workings).toMatchObject([{ figure: total, agrees: true }]);
+      if (route === "workbook")
+        expect((await shownOn(at, language, total, row)).shown).toEqual({ state: "works-out" });
+      await at.core.close();
+    },
+    60_000,
+  );
+
+  test("isn't said to be wrong by one line alone, and the AI has the row's other figures", async () => {
+    const at = await checkTotals(route, "en", invoice("en", "1120"), meant, NOT_FOUND);
+    const line = lineOf(at, "1120");
+    expect(line).not.toHaveProperty("workings");
+    expect(line).not.toHaveProperty("sums");
+    if (route === "workbook") expect(line?.rowText).toContain("Hours: 12 | Rate: 85");
+    await at.core.close();
+  }, 60_000);
+});
+
+test("a line total whose formula works out is asked with its working, and not its quantity's", async () => {
+  const rows = bill("en").map((row, at) =>
+    row.map((text, column) =>
+      at > 0 && at < 4 && column === 3 ? `${text} =B${at + 1}*C${at + 1}` : text,
+    ),
+  );
+  const at = await checkTotals("workbook", "en", rows, meant, NOT_FOUND);
+  expect(lineOf(at, "1740")?.workings).toMatchObject([{ working: "30 × 58", agrees: true }]);
+  expect(lineOf(at, "38.5")).not.toHaveProperty("workings");
+  expect((await shownOn(at, "en", "1740", "Locker")).shown).toEqual({ state: "works-out" });
+  await at.core.close();
+}, 60_000);
+
+/** A bill whose line total is wrong, and everything under it added up from that. */
+const FOLLOWED: Rows = [
+  ["Item", "Quantity", "Unit price", "Amount"],
+  ["Shelf", "24", "38.50", "924.00"],
+  ["Locker", "30", "58.00", "1,728.00"],
+  ["Chair", "90", "19.80", "1,782.00"],
+  ["Subtotal", "", "", "4,434.00"],
+  ["VAT at 20%", "", "", "886.80"],
+  ["Total including VAT", "", "", "5,320.80"],
+];
+const FOLLOWED_WORDS =
+  "Total in words: five thousand three hundred and twenty pounds and eighty pence.";
+
+test.each(["file", "note"] as const)(
+  "a total resting on a row marked wrong says so on its card (%s)",
+  async (route) => {
+    const at = await checkTotals(route, "en", FOLLOWED, meant, {
+      ...NOT_FOUND,
+      after: [FOLLOWED_WORDS],
+    });
+    expect(await shownOn(at, "en", "1,728.00", "Locker")).toMatchObject({
+      head: WORDS.en.not,
+      onWrongRow: false,
+    });
+    for (const [figure, row] of [
+      ["4,434.00", "Subtotal"],
+      ["5,320.80", "Total including VAT"],
+      ["Total in words", ""],
+    ] as const)
+      expect(await shownOn(at, "en", figure, row), figure).toMatchObject({
+        shown: { state: "works-out" },
+        onWrongRow: true,
+      });
+    await at.core.close();
+  },
+  60_000,
+);
+
+describe("a bill corrected in the Note", () => {
+  const right = () =>
+    checkTotals("note", "en", bill("en"), meant, { ...NOT_FOUND, after: [WORDS.en.after] });
+  const RESTING = ["1,740.00", "4,446.00", "889.20", "5,335.20", "Total in words"];
+
+  test("a changed price asks for a new check of all that rests on it, and changed back of none", async () => {
+    const at = await right();
+    retype(at.client, "58.00", "64.00");
+    for (const figure of RESTING)
+      expect((await shownOn(at, "en", figure)).shown, figure).toEqual({
+        state: "needs-recheck",
+        why: "context",
+      });
+    expect((await shownOn(at, "en", "924.00")).shown).toEqual({ state: "works-out" });
+
+    retype(at.client, "64.00", "58.00");
+    for (const figure of RESTING)
+      expect((await shownOn(at, "en", figure)).shown, figure).toEqual({ state: "works-out" });
+    await at.core.close();
+  }, 60_000);
+
+  test("a total that didn't add up settles once the line under it is right", async () => {
+    const at = await checkTotals("note", "en", bill("en", { line: "1,728.00" }), meant, NOT_FOUND);
+    expect(await shownOn(at, "en", "4,446.00")).toMatchObject({
+      head: WORDS.en.not,
+      lines: ["The rows above add to 4,434.00; the total says 4,446.00"],
+    });
+    retype(at.client, "1,728.00", "1,740.00");
+    expect(await shownOn(at, "en", "4,446.00")).toMatchObject({
+      shown: { state: "works-out" },
+      lines: ["The rows above add to 4,446.00"],
+      onWrongRow: false,
+    });
+    await at.core.close();
+  }, 60_000);
+
+  test("a figure whose working its AI left unsaid asks for nothing when that changes", async () => {
+    const at = await checkTotals("note", "en", bill("en"), () => [], {
+      ...NOT_FOUND,
+      verdict: "supported",
+    });
+    retype(at.client, "58.00", "64.00");
+    expect((await shownOn(at, "en", "5,335.20")).shown).toEqual({ state: "supported" });
+    await at.core.close();
+  }, 60_000);
+});
+
+test("a Note made from a checked file keeps its results", async () => {
+  const at = await checkTotals("file", "en", bill("en"), meant, NOT_FOUND);
+  const { core, documentId = "", folderId } = at;
+  const made = await core.editFileAsNote({ kind: "file", documentId });
+  if (made.kind !== "opened") throw new Error("The file wasn't opened as a Note.");
+  const client = await connectToMind(core, made.mind.id);
+  const note = { core, mindId: made.mind.id, folderId, client };
+  for (const row of ["Subtotal", "Total including VAT"])
+    expect(await shownOn(note, "en", row, row), row).toMatchObject({
+      shown: { state: "works-out" },
+    });
+  retype(client, "58.00", "64.00");
+  for (const row of ["Subtotal", "Total including VAT"])
+    expect((await shownOn(note, "en", row, row)).shown, row).toEqual({
+      state: "needs-recheck",
+      why: "context",
+    });
+  await core.close();
+}, 60_000);

@@ -560,6 +560,7 @@ export type ClaimMarkState =
   | "unsupported"
   | "contradicted"
   | "own-view"
+  | "works-out"
   | "not-checked"
   | "needs-recheck";
 
@@ -590,12 +591,21 @@ const Again = (props: MarkProps) => (
   </Stroke>
 );
 
+/** "=": the file's other figures come to it (#5150). */
+const Equals = (props: MarkProps) => (
+  <Stroke weight={2.5} {...props}>
+    <path d="M6 9.5h12" />
+    <path d="M6 14.5h12" />
+  </Stroke>
+);
+
 const CLAIM_MARKS: Record<ClaimMarkState, (props: MarkProps) => JSX.Element> = {
   checking: MARKS.checking,
   supported: MARKS.found,
   unsupported: MARKS.unsupported,
   contradicted: MARKS.contradicted,
   "own-view": MARKS["cant-check"],
+  "works-out": Equals,
   "not-checked": Ring,
   "needs-recheck": Again,
 };
@@ -705,19 +715,11 @@ const MARGIN_CLAIM_ICONS: Record<ClaimMarkState | "supported-own", JSX.Element> 
     </svg>
   ),
   "own-view": (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={3}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className="margin-check-icon"
-    >
+    <Stroke weight={3} className="margin-check-icon">
       <path d="M7 12h10" />
-    </svg>
+    </Stroke>
   ),
+  "works-out": <Equals className="margin-check-icon" />,
   "not-checked": (
     <svg
       viewBox="0 0 24 24"

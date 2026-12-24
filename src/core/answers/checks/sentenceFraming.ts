@@ -118,6 +118,8 @@ export const frameKeyOf = (frame: SentenceFrame | undefined): string =>
 export interface BesideHolds {
   /** A line is a total its rows don't add up to (#2994). */
   sums?: boolean;
+  /** A line's figure is worked out from others in its table (#5150). */
+  workings?: boolean;
   /** A line names a clause of its own text (#5090). */
   clauses?: boolean;
   /** A line is of a table whose first row may be its headings (#3318). */
@@ -129,6 +131,7 @@ export interface BesideHolds {
 /** What any of these lines are given beside their words, which a check's rules then speak of. */
 export const besideHolds = (lines: readonly LineContext[]): BesideHolds => ({
   ...(lines.some(({ sums }) => sums?.gaps) && { sums: true }),
+  ...(lines.some(({ sums }) => sums?.workings) && { workings: true }),
   ...(lines.some(({ clauses }) => clauses) && { clauses: true }),
   ...(lines.some(({ frame }) => frame?.firstRow) && { firstRow: true }),
   ...(lines.some(({ takesOnly }) => takesOnly) && { lists: true }),
@@ -151,6 +154,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
     ctx.row !== undefined ||
     ctx.column !== undefined ||
     ctx.sums?.gaps !== undefined ||
+    ctx.sums?.workings !== undefined ||
     ctx.clauses !== undefined;
   if (!hasStructural && opening === "") return "";
   const structuralKey = hasStructural
@@ -160,6 +164,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.row ?? "",
         ctx.column ?? "",
         ...(ctx.sums?.gaps ?? []),
+        ...(ctx.sums?.workings ?? []),
         ...(ctx.clauses ?? []),
       ])
     : "";

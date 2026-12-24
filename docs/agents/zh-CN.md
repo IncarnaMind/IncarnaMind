@@ -174,7 +174,8 @@ A figure in an Answer is written as reports write it, with no space between the 
 | Figure schedule | 数字核对表 | The tab beside the Note, and its export: "导出核对表", "{name} – 数字核对表". Counts as the header does: "18 个数字 · 15 个有依据 · 3 个需要留意 · 0 个未核对". |
 | Source value | 来源数值 | The number as the source gives it. |
 | Difference | 差异 | The signed amount ("+£10m"), or "由 £4,979.6m 舍入" for a figure within its shown rounding. |
-| Doesn't add up (a total) | 合计对不上 | On a checked total and in Figures, with one line: "上面各行相加为 £4,850m，合计写的是 £4,900m". A total that agrees with its source says "与来源一致" too. |
+| Adds up (a figure) | 计算无误 | On a checked figure its own table works out, with one line: "30 × 64.00 等于 1,920.00". |
+| Doesn't add up (a figure) | 计算有误 | On a checked figure and in Figures, with one line: "上面各行相加为 £4,850m，合计写的是 £4,900m". A total that agrees with its source says "与来源一致" too. |
 | Workbook | 工作簿 | As Excel and WPS. A cell keeps its reference as written: "Assumptions!B4". |
 | Cell | 单元格 | |
 | Formula (a workbook's) | 公式 | "已按工作簿中的公式重新计算". |

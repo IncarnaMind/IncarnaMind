@@ -10,6 +10,7 @@ import {
   SHEETS_LINE,
   SUMS_LINE,
   sameSources,
+  WORKINGS_LINE,
   wholeLine,
 } from "./ownCheck";
 
@@ -33,6 +34,16 @@ export function sessionRules(folderId: string | null): { held: JudgingRules; tex
   return { held, text: `# ${NAME}\n\n${rulesText(held)}` };
 }
 
+/** What a page's results hold beside their verdicts, of what its own lines ask. */
+function withAsked({ framed, opening, sums, workings }: JudgingRules): string {
+  const asked = [
+    ...(framed && opening ? ["`opening: true`"] : []),
+    ...(sums || workings ? ["`doesntAddUp`"] : []),
+    ...(workings ? ["`worksOut`"] : []),
+  ].map((each) => `${each} (as asked above, when it applies)`);
+  return asked.length > 0 ? `, with ${asked.join(" and ")}` : "";
+}
+
 /**
  * What a page carries in place of the rules a session's instructions hold; undefined where they
  * aren't the ones it needs. It names them, so that a model without them knows it and has them whole
@@ -50,11 +61,12 @@ export function sessionPageRules(
     ...(need.sheets ? [SHEETS_LINE] : []),
     ...(opening ? [OPENING_LINE] : []),
     ...(need.sums ? [SUMS_LINE] : []),
+    ...(need.workings ? [WORKINGS_LINE] : []),
     ...(need.clauses ? [CLAUSES_LINE] : []),
     ...(need.firstRow ? [FIRST_ROW_LINE] : []),
     ...(need.lists ? [LISTS_LINE] : []),
     ...(need.notRead ? [wholeLine(true)] : []),
     ...(languages ? [languagesLine(languages, false)] : []),
-    `Then call \`report_check\` with the task given here${need.rows ? ROWS_ASKED : ""} and a result for every one of its sentences, as those rules say${opening ? ", with `opening: true` (as asked above, when it applies)" : ""}${need.sums ? `${opening ? " and" : ", with"} \`doesntAddUp\` (as asked above, when it applies)` : ""}.`,
+    `Then call \`report_check\` with the task given here${need.rows ? ROWS_ASKED : ""} and a result for every one of its sentences, as those rules say${withAsked(need)}.`,
   ].join("\n");
 }

@@ -258,6 +258,7 @@ const TONE: Record<ClaimMarkState, string> = {
   unsupported: "unsupported",
   contradicted: "contradicted",
   "own-view": "own-view",
+  "works-out": "own-view",
   "not-checked": "cant-check",
   "needs-recheck": "checking",
 };
@@ -1579,6 +1580,7 @@ export function ClaimCard({
     (state === "contradicted" || state === "unsupported");
   // The writer's own view gives what the Documents hold on it as its part's row (#3322).
   const ownView = state === "own-view";
+  const isQuiet = ownView || state === "works-out";
   const partRows = ownView && check.parts?.length ? check.parts : claimPartRows(check);
   const solePart = partRows ? undefined : check.parts?.[0];
   const soleWorking = solePart ? workedOutOf(solePart) : null;
@@ -1688,7 +1690,7 @@ export function ClaimCard({
   const pickRead = check.action === "check-against-document" ? check.read : null;
   const findSourcesOffered = offersFindSources(editor, claim);
   const objectMenu = useObjectMenu({ kind: "check", id: check.id });
-  const checkedIn = decided || awaiting || ownView || state === "unsupported";
+  const checkedIn = decided || awaiting || isQuiet || state === "unsupported";
   const cuttable = fixes && offersCut(editor, claim);
   const pastCap = shown.state === "not-checked" && shown.reason === "too-many";
   // Review… is the Check, which asks the User to allow what checks send now (#2525); allowed
@@ -2128,7 +2130,7 @@ export function ClaimCard({
           onClick: () => onCheckAgain(),
         },
       canEdit &&
-        ownView && {
+        isQuiet && {
           key: "check-again",
           testId: "claim-check-again",
           icon: RetryLineIcon,
@@ -2175,7 +2177,7 @@ export function ClaimCard({
       state === "supported" ||
       state === "unsupported" ||
       state === "contradicted" ||
-      ownView ||
+      isQuiet ||
       state === "needs-recheck") &&
     checkedWith(awaiting ? claim.check : check) !== null;
   const about = [
@@ -2712,7 +2714,7 @@ export function ClaimCard({
         )}
       </div>
       <div className="claim-card-scroll" ref={scrollRef} data-scrolls={scrolls || undefined}>
-        {!stale && <ClaimSums check={check} />}
+        {!stale && <ClaimSums check={check} onWrongRow={claim.onWrongRow === true} />}
         {partsShown ? (
           <>
             {/* A screen reader hears every part, its verdict and why, in the sentence's order. */}

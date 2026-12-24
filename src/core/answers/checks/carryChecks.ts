@@ -1,4 +1,5 @@
 /** The results of a file's check, copied onto the lines of a later version's that read the same. */
+
 import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
@@ -17,6 +18,7 @@ import { askedIn } from "./checkingMark";
 import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
 import { questionGiven } from "./formLines";
+import { reframedNow } from "./reframedNow";
 import {
   everySentence,
   markedSentences,
@@ -30,7 +32,6 @@ import {
   fileNow,
   isPerCellWorkbook,
   judgedWithOf,
-  reframedNow,
   resolveWorkbookBasisFromBlocks,
   workbookTablesFromBlocks,
 } from "./standing";

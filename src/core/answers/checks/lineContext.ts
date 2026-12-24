@@ -46,7 +46,7 @@ export function contextReader(
           : {};
   return (line) => {
     const { element } = line;
-    const sums = sumsOf(element);
+    const sums = sumsOf(line);
     const row =
       verification && wholeRowOf({ element, text: textOf(element) }, verification, tableCache);
     const context = framed(element);

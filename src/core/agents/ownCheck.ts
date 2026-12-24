@@ -134,6 +134,8 @@ export interface JudgingRules {
   opening?: boolean;
   /** Totals of the page come with what the rows above them add to (#2994). */
   sums?: boolean;
+  /** Figures of the page come with what others in their table come to (#5150). */
+  workings?: boolean;
   /** A sentence names a clause of its own text (#5090). */
   clauses?: boolean;
   /** A sentence is a row of a table whose first row may be its headings (#3318). */
@@ -162,6 +164,7 @@ export const holdsAsMuch = (last: JudgingRules, need: JudgingRules): boolean =>
       "framed",
       "opening",
       "sums",
+      "workings",
       "clauses",
       "firstRow",
       "lists",
@@ -173,7 +176,7 @@ export const holdsAsMuch = (last: JudgingRules, need: JudgingRules): boolean =>
 
 export type CheckHolds = Pick<
   JudgingRules,
-  "framed" | "opening" | "sums" | "clauses" | "firstRow" | "lists" | "sheets" | "rows"
+  "framed" | "opening" | "sums" | "workings" | "clauses" | "firstRow" | "lists" | "sheets" | "rows"
 >;
 
 /** What a page's frames and totals hold, for the rules it needs. */
@@ -181,6 +184,7 @@ export const frameHolds = (page: {
   framed?: boolean;
   opening?: boolean;
   sums?: boolean;
+  workings?: boolean;
   clauses?: boolean;
   firstRow?: boolean;
   lists?: boolean;
@@ -188,6 +192,7 @@ export const frameHolds = (page: {
   framed: page.framed === true,
   ...(page.opening && { opening: true }),
   ...(page.sums && { sums: true }),
+  ...(page.workings && { workings: true }),
   ...(page.clauses && { clauses: true }),
   ...(page.firstRow && { firstRow: true }),
   ...(page.lists && { lists: true }),
@@ -216,6 +221,9 @@ export const LISTS_LINE =
 export const SUMS_LINE =
   "An item with `sums` states a table's total, so it is never `nothing to check`. Each entry gives that `total`, the `rows` above it that IncarnaMind added and what they add to (`addsTo`), which is not what the total says; `column` is the column's heading. First judge the item against the Documents as any other. Then, apart from its verdict, put an entry's `id` in the item's `doesntAddUp` only when you are sure the total is meant to be the plain sum of exactly those rows, so the file's own arithmetic is wrong. Leave it out when the total is or may be an average, a rate, a price, a balance, a latest or highest value, or a count that leaves out repeats (such as unique customers); when a row is or may be part of another row (a country under its region, an \"of which\" or memo line), a heading's year, a subtotal, a figure to take away, in another currency or unit, or not a part of the total; when the total may cover rows this table does not show; when rounding could explain the difference; or when you have any doubt. A total wrongly said not to add up is worse than one nothing is said about.";
 
+export const WORKINGS_LINE =
+  "Each of an item's `workings` is a `figure` it states and what others in its file come to (`working`, `comesTo`). Where it `agrees` and you are sure the figure is meant to be exactly that, such as a price times its quantity or a tax on the total before it, put its `id` in the item's `worksOut`: it then needs no source, so judge what is left of the item, such as its quantity, price or rate and which total the rate is taken on; where nothing is left, it is `nothing to check`. Where it doesn't agree, put its `id` in `doesntAddUp`, apart from the verdict, only when you are sure it is meant to be exactly that, not when a discount, a minimum or rounding could explain it. A figure a Document states otherwise is still contradicted.";
+
 // A run's report can name sheets outside the run in any check, so that half is always given.
 export const wholeLine = (notRead: boolean) =>
   `When ${notRead ? "`notRead` is included or " : ""}a run's report names sheets outside the run, a sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: work it out over every part the claim speaks of with \`run_analysis\`, and never mark it supported while parts it speaks of stay ${notRead ? "unread or " : ""}outside the run.`;
@@ -234,6 +242,7 @@ export const howToJudge = (
     rows?: boolean;
     opening?: boolean;
     sums?: boolean;
+    workings?: boolean;
     clauses?: boolean;
     firstRow?: boolean;
     lists?: boolean;
@@ -283,6 +292,7 @@ export const howToJudge = (
       : []),
     ...(framed && holds.opening ? [OPENING_LINE] : []),
     ...(holds.sums ? [SUMS_LINE] : []),
+    ...(holds.workings ? [WORKINGS_LINE] : []),
     ...(holds.clauses ? [CLAUSES_LINE] : []),
     ...(holds.firstRow ? [FIRST_ROW_LINE] : []),
     ...(holds.lists ? [LISTS_LINE] : []),
@@ -302,7 +312,7 @@ export const howToJudge = (
           "A sentence you wrote from a file IncarnaMind doesn't hold, citing it by its path, is judged against that file as it is now: read it again, and `cite` the quote that decides it with the file's `path`.",
         ]),
     reportEach(holds.rows === true) +
-      `\`n\`, \`verdict\`, \`cites\` (its ${citeArg} Citations), the \`run\` or \`working\` it rests on, \`explanation\` (one plain sentence in the note's language — on supported only for a quote in another language or to say a newer dated Document replaced an older one), \`replaced\` (on supported only, each ${citeArg} Citation from an older dated Document that a newer one replaced; put it here, not in \`cites\`)${holds.opening ? ", `opening: true` (as asked above, when it applies)" : ""}${holds.sums ? ", `doesntAddUp` (as asked above, when it applies)" : ""}, and, for a sentence that needs a look, \`otherwise\` (each of its Citations whose quote says otherwise, a contradicting one too) and \`change\` (the sentence's own words to \`replace\`, and the words to put \`with\` them, so it states what its quotes say of its own subject — always give \`change\` when contradicted and the quote states the right figure, date, name or party for that same subject, copying the full wording from the quote however long; give none where the quotes are about another period, item or subject, do not state it, or disagree with nothing telling which Document is right).` +
+      `\`n\`, \`verdict\`, \`cites\` (its ${citeArg} Citations), the \`run\` or \`working\` it rests on, \`explanation\` (one plain sentence in the note's language — on supported only for a quote in another language or to say a newer dated Document replaced an older one), \`replaced\` (on supported only, each ${citeArg} Citation from an older dated Document that a newer one replaced; put it here, not in \`cites\`)${holds.opening ? ", `opening: true` (as asked above, when it applies)" : ""}${holds.sums || holds.workings ? ", `doesntAddUp` (as asked above, when it applies)" : ""}${holds.workings ? ", `worksOut` (as asked above, when it applies)" : ""}, and, for a sentence that needs a look, \`otherwise\` (each of its Citations whose quote says otherwise, a contradicting one too) and \`change\` (the sentence's own words to \`replace\`, and the words to put \`with\` them, so it states what its quotes say of its own subject — always give \`change\` when contradicted and the quote states the right figure, date, name or party for that same subject, copying the full wording from the quote however long; give none where the quotes are about another period, item or subject, do not state it, or disagree with nothing telling which Document is right).` +
       nextSentences(given, files),
   ].join("\n");
 };
@@ -314,6 +324,7 @@ export const rulesText = (rules: JudgingRules): string =>
     rows: rules.rows,
     ...(rules.opening && { opening: true }),
     ...(rules.sums && { sums: true }),
+    ...(rules.workings && { workings: true }),
     ...(rules.clauses && { clauses: true }),
     ...(rules.firstRow && { firstRow: true }),
     ...(rules.lists && { lists: true }),

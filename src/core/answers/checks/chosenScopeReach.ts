@@ -252,6 +252,7 @@ export interface CountedCheckSummary {
   notChecked?: number;
   canBeCited?: number;
   ownViews?: number;
+  worksOut?: number;
 }
 
 interface CountedItem {
@@ -279,12 +280,14 @@ export function countNoteCheckRows(
   const notChecked = counted("toCheck") + counted("cantCheck") + unmarked;
   const canBeCited = counted("notYetCited");
   const ownViews = counted("ownViews");
+  const worksOut = counted("worksOut");
   return {
     ...(supported > 0 && { supported }),
     ...(needLook > 0 && { needLook }),
     ...(notChecked > 0 && { notChecked }),
     ...(canBeCited > 0 && { canBeCited }),
     ...(ownViews > 0 && { ownViews }),
+    ...(worksOut > 0 && { worksOut }),
   };
 }
 

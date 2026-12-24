@@ -28,7 +28,13 @@ export interface OutsidePendingMarkInput {
 export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAttributes {
   const cleanModel = input.modelId?.trim() || null;
   const { sums } = input;
-  const judgedWith = sums ? { ...input.judgedWith, sum: sumsDigest(sums.read) } : input.judgedWith;
+  const judgedWith = sums
+    ? {
+        ...input.judgedWith,
+        ...(sums.read !== undefined && { sum: sumsDigest(sums.read) }),
+        ...(sums.work && { work: JSON.stringify(sums.work) }),
+      }
+    : input.judgedWith;
   return checkingMark({
     id: input.id,
     request: input.request,

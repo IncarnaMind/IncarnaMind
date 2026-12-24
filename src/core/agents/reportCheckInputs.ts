@@ -36,7 +36,7 @@ export const givenReason = (
     ? clip(reasonWithoutHandles(value.trim(), documentOf), EXPLANATION_CHARS) || null
     : null;
 
-/** Reads the `sums` a result says don't add up, permissively too (#2994). */
+/** Reads the ids of `sums` or `workings` a result gives, permissively too (#2994). */
 export const parseSumIds = (value: unknown): number[] =>
   [value ?? []]
     .flat()
@@ -108,8 +108,9 @@ const buildReportCheckInputSchema = (
         opening: z
           .preprocess(parseOpeningFlag, z.boolean().optional())
           .describe("True if its frame's opening lines set its unit, scale, period or scope."),
-        // The rules on a page with `sums` say what it is; here it is in every conversation's request.
+        // The rules on a page with `sums` or `workings` say what these are; here they are in every conversation's request.
         doesntAddUp: z.preprocess(parseSumIds, z.array(z.number()).optional()),
+        worksOut: z.preprocess(parseSumIds, z.array(z.number()).optional()),
       }),
     ),
     // Any value is taken, so a malformed answer never refuses the report: what can't be read
