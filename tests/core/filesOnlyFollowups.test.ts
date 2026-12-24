@@ -784,7 +784,7 @@ describe("#4392 files-only follow-ups (CodeRabbit #4792)", () => {
     const citationCalls: { pairingId: string; tokens: readonly string[] }[] = [];
     const fakeDb = {
       all: (sql: string, params: readonly unknown[] = []) => {
-        if (sql.includes("own_ai_questions")) questionQueries.push(params.map(String));
+        if (sql.includes("own_ai_questions")) questionQueries.push(JSON.parse(String(params[0])));
         return [];
       },
     };

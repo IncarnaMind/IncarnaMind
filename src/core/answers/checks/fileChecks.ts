@@ -220,14 +220,13 @@ export function createFileChecks(options: FileChecksOptions) {
     /** Each Document's checks, newest version first, an earlier reading of a version left out. */
     ofDocuments(documentIds: readonly string[]): FileCheck[] {
       if (documentIds.length === 0) return [];
-      const marks = documentIds.map(() => "?").join(", ");
       return db
         .all<Row>(
           `SELECT ${COLUMNS} FROM file_checks
-           WHERE item_kind = 'document' AND item_id IN (${marks}) AND deleted_at IS NULL
+           WHERE item_kind = 'document' AND item_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
              AND instr(version, '${READING}') = 0
            ORDER BY created_at DESC, rowid DESC`,
-          [...documentIds],
+          [JSON.stringify(documentIds)],
         )
         .map(fileCheckOf);
     },
