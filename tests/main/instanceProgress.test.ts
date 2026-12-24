@@ -21,3 +21,10 @@ test("unchanged progress expires, and being ready or quitting restores the ordin
   expect(waiting.expired(79_999)).toBe(false);
   expect(waiting.expired(80_000)).toBe(true);
 });
+
+test("the version an update brought waits for the one it replaces to end", () => {
+  const waiting = new InstanceProgress(10_000, 0);
+  waiting.observe("old", "installing", 3, 0);
+  expect(waiting.expired(10_001)).toBe(false);
+  expect(waiting.expired(60_000)).toBe(true);
+});

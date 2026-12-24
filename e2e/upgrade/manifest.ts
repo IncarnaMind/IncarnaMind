@@ -281,10 +281,24 @@ export async function attachCheckpoints(manifest: Manifest, dataDir: string): Pr
   ]);
   for (const note of manifest.notes) {
     for (const checkpoint of note.checkpoints) {
-      checkpoint.read = byId.get(checkpoint.id) ?? null;
+      checkpoint.read = byId.get(checkpoint.id)?.read ?? null;
     }
   }
   manifest.skills = skills;
+}
+
+/**
+ * Adds the History versions the earlier release saved as it quit, after `takeManifest`: since
+ * alpha.10 it keeps one of each Note changed since its last. Any other is this version's doing.
+ */
+export async function addCheckpointsOfQuit(manifest: Manifest, dataDir: string): Promise<void> {
+  const saved = await readCheckpointsFromDb(dataDir);
+  for (const note of manifest.notes) {
+    const listed = new Set(note.checkpoints.map(({ id }) => id));
+    for (const [id, { mindId, reason, read }] of saved)
+      if (mindId === note.id && !listed.has(id))
+        note.checkpoints.push({ id, reason, current: true, read });
+  }
 }
 
 /** Counts of every kind of item in `manifest`, for before-and-after reporting. */

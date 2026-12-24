@@ -5,7 +5,7 @@
  * refuses itself, as its program does, so nothing reaches the server.
  */
 import { spawn } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiCheckEnd } from "../../src/core/api";
@@ -153,14 +153,24 @@ async function connected(client: Program) {
     propose: false,
   });
 
-  /** A Note of SPRING and NEAP checked by the stand-in doing `mode`: how it ended, its marks, its record. */
-  const checked = async (mode: string) => {
+  const readLog = () => readFile(join(logsFolder(dataDir), LOG_FILE), "utf8");
+
+  /**
+   * A Note of SPRING and NEAP checked by the stand-in doing `mode`: how it ended, its marks, its
+   * record. The stand-in reports once `logged` is in the log.
+   */
+  const checked = async (mode: string, logged?: string) => {
+    if (logged) await writeFile(`${modeFile}.held`, "");
     await writeFile(modeFile, mode);
     const mind = await core.createMind({ title: "Tide notes", folderId: harbour.id });
     const editor = await connectToMind(core, mind.id);
     writeMind(editor, [note(SPRING), note(NEAP)]);
     await editor.settled();
     expect((await core.checkWithOwnAi(mind.id, pairing.id)).kind).toBe("started");
+    if (logged) {
+      await vi.waitFor(async () => expect(await readLog()).toContain(logged));
+      await rm(`${modeFile}.held`);
+    }
     const end = await vi.waitFor(() => {
       const found = ends.find((each) => each.mindId === mind.id);
       if (!found) throw new Error("The Check hasn't ended.");
@@ -191,7 +201,7 @@ async function connected(client: Program) {
       expect(events.some(({ event }) => event === "end")).toBe(true);
       return events;
     });
-    const log = await readFile(join(logsFolder(dataDir), LOG_FILE), "utf8");
+    const log = await readLog();
     editor.doc.destroy();
     return { end, marks, record, log };
   };
@@ -206,7 +216,10 @@ it.each(CLIENTS)(
   async (client) => {
     const { checked, program } = await connected(client);
     const right = await checked(program.right);
-    const slipped = await checked("check-bare");
+    const slipped = await checked(
+      "check-bare",
+      `A check run on ${program.name} called report_check without its prefix, which ${program.name} refuses; the run goes on (1 in a row, 1 in all).`,
+    );
     expect(right.end).toMatchObject({ outcome: "landed", problem: null });
     expect(slipped.end).toMatchObject({ outcome: "landed", problem: null });
     expect(right.marks).toEqual([
@@ -217,9 +230,6 @@ it.each(CLIENTS)(
     expect(right.record.filter(({ event }) => event === "tool.bareName")).toEqual([]);
     const slips = slipped.record.filter(({ event }) => event === "tool.bareName");
     expect(slips.map(({ data }) => data)).toEqual([{ name: "report_check", inARow: 1, total: 1 }]);
-    expect(slipped.log).toContain(
-      `A check run on ${program.name} called report_check without its prefix, which ${program.name} refuses; the run goes on (1 in a row, 1 in all).`,
-    );
     const lines = slipped.log.split("\n").filter((line) => line.includes("report_check"));
     expect(lines.join("\n")).not.toContain(SPRING);
   },

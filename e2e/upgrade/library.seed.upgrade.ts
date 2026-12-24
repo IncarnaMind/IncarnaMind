@@ -1,7 +1,8 @@
 /**
  * Fills three more profiles with the earlier release (see upgrade.yml): a large Library, for what
  * the first start after the update takes, and one per language with what that release's assistant
- * made, which this version only shows: a conversation and a Comparison table.
+ * made, which this version only shows: a conversation and a Comparison table. From alpha.10 on there
+ * is no assistant to make them: those profiles hold the Documents and the Note alone.
  */
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -136,6 +137,18 @@ for (const language of ["en", "zh-CN"] as const) {
       await connectLocalChatModel(window);
       await addDocuments(window, paths);
       await setLanguage(window, language);
+
+      if (!(await viaCore(window, async (core) => "askInConversation" in core, null))) {
+        await newMind(window, { title: true });
+        await window.keyboard.type(note);
+        await expect
+          .poll(() => viaCore(window, async (core) => (await core.listMinds())[0]?.autoTitle, null))
+          .toBe(note);
+        await writeFile(manifestPath(profile), JSON.stringify({ cells: [], conversations: [] }));
+        await app.close();
+        await copyTree(join(WORK, profile), join(SNAPSHOTS, profile));
+        return;
+      }
 
       await window.keyboard.press("ControlOrMeta+j");
       await expect(window.getByTestId("composer-input")).toBeFocused();
