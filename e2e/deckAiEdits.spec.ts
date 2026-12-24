@@ -418,7 +418,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       // The AI chosen is the one asked, about the box selected on the slide.
       await expect(which).toHaveCount(1);
       const slide = window.getByTestId("viewer-slide-editor").first();
-      await pointAndClick(window, slide.locator('[data-shape-id="4"]'));
+      await pointAndClick(window, slide.locator('[data-shape-id="4"][data-edge="left"]'));
       const chip = box.getByTestId("viewer-deck-ask-selection");
       await expect(chip).toHaveText("Short note.");
       await pointAndClick(window, chip.getByRole("button"));
