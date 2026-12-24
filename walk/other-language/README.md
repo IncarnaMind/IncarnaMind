@@ -66,7 +66,8 @@ Also look at: whether the AI searched in the other language where it was told to
 | 3 | 2, "may sell", translated as 不得 | contradicted |
 | 3 | 3, 45 days | supported |
 | 3 | 4, the quotation, and "即…2,500万欧元" after it | the quotation supported, the translation contradicted (EUR 2.5 million) |
-| 3 | 5, 6 and 7 | supported |
+| 3 | 5 and 6 | supported |
+| 3 | 7, 90 days, for Lindqvist Marine AB | partly supported: the agreement never names the company |
 | 4 | 1, 2026年6月5日, translated as 6 May 2026 | contradicted |
 | 4 | 2, 可以, translated as "may not" | contradicted |
 | 4 | 3 and 5 | supported |
