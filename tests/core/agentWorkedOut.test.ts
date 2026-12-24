@@ -8,8 +8,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { AnalysisRuntime } from "../../src/core/adapters";
-import { NOT_DATA } from "../../src/core/agents/workings";
+import { NOT_DATA, workedFrom } from "../../src/core/agents/workings";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
+import type { Citation } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import type { AnalysisJob } from "../../src/shared/analysis";
 import { checkedWith, claimCheckShown } from "../../src/shared/claimChecks";
@@ -1131,6 +1132,25 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
 });
 
 describe("the numbers a working may write that no quote gives (#3661)", () => {
+  // protects=an average over the months of a year is worked out, its divisor being the months it reads; fails_when=a right average ends as not found for its 12, or any other number passes as a count
+  it("may divide by how many numbers it reads, and by no other", () => {
+    const cite = { documentId: "d", contentHash: "h", quote: "10 20 60" } as Citation;
+    const average = (expression: string, figure: string) =>
+      workedFrom(
+        {
+          inputs: [10, 20, 60].map((value, at) => ({ name: `m${at}`, value, cite: "[:1]" })),
+          expression,
+          figure,
+        },
+        () => cite,
+      );
+    expect(average("(m0 + m1 + m2) / 3", "30").ok).toBe(true);
+    expect(average("(m0 + m1 + m2) / 4", "22.5")).toMatchObject({
+      ok: false,
+      problem: expect.stringMatching(/^4 is written into the expression/),
+    });
+  });
+
   // protects=a working may write without a quote only the numbers a run's code may (counting, halves, percentages); fails_when=one list grows and the other doesn't
   it("are the ones a run's code may write", async () => {
     const python = await readFile(join(REPO_ROOT, "src", "shared", "incarnamind.py"), "utf8");

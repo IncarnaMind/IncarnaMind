@@ -256,6 +256,7 @@ import {
 } from "./inlineCitations";
 import type { AgentMindText, AgentReadMindInput } from "./mcpReadMind";
 import { prepareMeetingWrite, reportMeetingWrite } from "./meetingNotesGuard";
+import { howBeside } from "./monthFiles";
 import { changeEndOf, nextKnownNames, resolveChangeEnd } from "./namedNotePlaces";
 import {
   buildCheckReportUsage,
@@ -400,7 +401,6 @@ import {
   fitWorkbookDirectSheetCount,
   fitWorkbookTaskPage,
   hasWorkbookCells,
-  WORKBOOK_EVIDENCE_OMITTED_NOTE,
 } from "./workbookPageSize";
 import { createWorkbookSheetTracker, prioritySheetsFor } from "./workbookSheetReuse";
 import { createWorkOut, workedFrom } from "./workings";
@@ -2245,6 +2245,7 @@ export function createAgentAccess(
     checkTargetsMod,
   );
   const {
+    monthGaps,
     withPassages,
     offerPassages,
     fitted,
@@ -2766,7 +2767,7 @@ export function createAgentAccess(
               sentences,
               passages,
               left: share.left + (drawn.value.sentences.length - sentences.length),
-              how: evidenceOmitted ? `${how}\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : how,
+              how: howBeside(how, read, sentences, evidenceOmitted),
               ...sheetsPart,
             }),
           frameById,
@@ -2895,7 +2896,7 @@ export function createAgentAccess(
             sentences: fit.sentences,
             ...(references && { references }),
             passages: fit.passages,
-            how: `${short ?? how}${fit.evidenceOmitted ? `\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : ""}`,
+            how: howBeside(short ?? how, read, fit.sentences, fit.evidenceOmitted),
             ...(buttonTooLongVerdicts.length > 0 && {
               tooLongVerdicts: buttonTooLongVerdicts,
             }),
@@ -6665,11 +6666,12 @@ export function createAgentAccess(
             }
           }
           // Asked for only on a report that can land: each of these asks is made once (#5093).
+          const overPeriods = monthGaps.standing(task, reported, workings);
           const looked = conversationFiles
-            ? reported
+            ? overPeriods
             : otherLanguages.searchedResults(
                 itsCheck,
-                reported,
+                overPeriods,
                 allDocumentsOfGrant(grant) ? null : mind.folderId,
                 lineOf,
                 (n, languages) => {

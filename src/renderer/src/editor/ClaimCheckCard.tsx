@@ -2351,7 +2351,7 @@ export function ClaimCard({
 
   const hasQuote = citedQuote?.quote || resting || property || library || scanCantCheck !== null;
   const groups = soleRow
-    ? quoteGroups(check, state, soleQuotes)
+    ? quoteGroups(check, state, soleQuotes, workedOutOf(soleRow.part) !== null)
     : quoteGroups(check, state, hasQuote && evidence ? [evidence] : []);
   const named = groups.flatMap((group) =>
     group.role ? [{ role: group.role, count: group.quotes.length }] : [],

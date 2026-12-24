@@ -144,6 +144,9 @@ export const messages = {
     "你处理期间已删除：{documents}。这篇笔记已没有可对照的文档，请告诉用户。",
   "agents.check.documentsUnshared":
     "已不再与你共享：{documents}。这篇笔记已没有可对照的文档，请告诉用户。",
+  "agents.check.monthMissing":
+    "没有可读取的 {months} 工作簿，因此无法用其他月份算出整个期间的数字，也不能据此说它有误。如果有文档直接写明这个期间的数字，请只引用那处原文重新交回；否则请按 not found 交回，并在说明里写出缺的是哪个月。",
+  "agents.check.monthUnread": "{month}（“{name}”在，但无法读取）",
   "agents.check.noDocuments": "这篇笔记所在的文件夹里没有可对照的文档。",
   "agents.check.noDocuments.unfiled":
     "还没有可用来核对这篇笔记的文档。用户可以在 IncarnaMind 中添加。",

@@ -51,6 +51,19 @@ describe("a check card's groups of quotes (#3715)", () => {
     expect(quoteGroups({}, "unsupported", [PONTOON])).toEqual([{ role: null, quotes: [PONTOON] }]);
   });
 
+  // protects=the rows a contradicting total was added up from aren't said to agree with the sentence; fails_when=twelve months' rows stand under a green "Says so" of the total they disprove
+  it("doesn't say that the numbers of a contradicting sum say so", () => {
+    const named = { otherwise: [SPRING.quote ?? ""] };
+    expect(quoteGroups(named, "contradicted", [PONTOON, SPRING], true)).toEqual([
+      { role: "otherwise", quotes: [SPRING] },
+      { role: null, quotes: [PONTOON] },
+    ]);
+    expect(quoteGroups(named, "unsupported", [PONTOON, SPRING], true)).toEqual([
+      { role: "otherwise", quotes: [SPRING] },
+      { role: "so", quotes: [PONTOON] },
+    ]);
+  });
+
   // protects=a ✓ card shows its quote with no label at all; fails_when=a supported sentence's quotes are split or labelled
   it("leaves a supported sentence's quotes in one group with no label", () => {
     expect(

@@ -148,6 +148,9 @@ export const messages = {
     "Deleted while you worked: {documents}. This note has no Documents left to check it against; tell the User.",
   "agents.check.documentsUnshared":
     "No longer shared with you: {documents}. This note has no Documents left to check it against; tell the User.",
+  "agents.check.monthMissing":
+    "There is no workbook to read for {months}, so a figure of the whole period can’t be worked out from the other months, and they don’t show it to be wrong. If a Document states the period’s own figure, report it again with that quote alone; otherwise report it as not found, and name the missing month in the explanation.",
+  "agents.check.monthUnread": "{month} (“{name}” is there but couldn’t be read)",
   "agents.check.noDocuments": "The note’s Folder has no Documents to check it against.",
   "agents.check.noDocuments.unfiled":
     "There are no Documents to check this note against yet. The User can add some in IncarnaMind.",
