@@ -207,6 +207,25 @@ describe("the sources of the period a report is for", () => {
     );
   });
 
+  // protects=a cell that compares with another year is given that year's figures too; fails_when="up 5% on the year before" under 2026 is judged on 2026's figures alone
+  it("asks a cell for the period it compares with as well as its heading's", () => {
+    const own = [{ year: 2026 }];
+    const cell = (column: string, row: string, says: string) =>
+      periodsAsked({ n: 1, text: `${row} — ${column}: ${says}`, column, row }, own, undefined);
+    const years = [{ year: 2026 }, { year: 2025 }];
+    expect(cell("2026", "North", "up 5% on the year before")).toEqual(years);
+    expect(cell("2026年", "华北", "比上年增长5%")).toEqual(years);
+    expect(cell("2025", "North", "up 5% on the year before")).toEqual([
+      { year: 2025 },
+      { year: 2024 },
+    ]);
+    expect(cell("2026", "March", "up 5% on the month before")).toEqual([
+      { year: 2026, part: "m3" },
+      { year: 2026, part: "m2" },
+    ]);
+    expect(cell("2026", "March", "4,539")).toEqual([{ year: 2026, part: "m3" }]);
+  });
+
   // protects=two files of one name reach the AI told apart by their folder's name, never the path; fails_when=both are only "Sales", the path goes along, or a file whose name is its own carries its folder
   it("tells files of one name apart by their folder", async () => {
     const given = await givenFor(

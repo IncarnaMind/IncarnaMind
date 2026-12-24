@@ -103,6 +103,18 @@ export interface NoteHealth {
   skipped: number;
   /** What no check reads though it says something (#4978); none when left out. */
   unreadPlaces?: readonly UnreadPlace[];
+  /** The questions of a form with no answer (#5137): never a result, nor among what is left to check. */
+  blankAnswers?: readonly BlankAnswer[];
+}
+
+/** A question of a form with no answer. */
+export interface BlankAnswer {
+  /** Where its answer goes, in the window's document. */
+  at: number;
+  /** The question, to find it by in a file. */
+  words: string;
+  /** The question's Block, whose page a file's check has. */
+  blockId: string;
 }
 
 /** A check that landed a verdict: an edit of its sentence is a re-check, not an upgrade of one that never ran. */

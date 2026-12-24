@@ -82,6 +82,8 @@ export interface WordAtomInfo {
   display?: boolean;
   /** A content control nobody filled in, or a change that holds one: its text is the prompt. */
   prompt?: boolean;
+  /** A drop-down: its words are one of its own choices (#5137). */
+  choice?: boolean;
   /** A bookmark's name. */
   name?: string;
   /**

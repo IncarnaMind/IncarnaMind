@@ -34,6 +34,7 @@ import {
   type UnitTable,
 } from "../../../shared/units";
 import { cellTable, headingRowsOf, isFigure, shiftedDigits } from "../tableCells";
+import { legacyBoxIn, symbolBoxOf } from "./docxControls";
 import { drawnNumbers } from "./docxNumbers";
 import { type DocxStyles, docxStyles } from "./docxStyles";
 import { type WordPicture, wordPicturesIn } from "./drawnPicture";
@@ -126,13 +127,19 @@ function runText(
       case "footnoteReference":
       case "endnoteReference":
         break;
+      case "ffData":
+        text += legacyBoxIn(element) ?? "";
+        break;
+      case "sdt":
+        text += symbolBoxOf(element) ?? runText(element, marks, raisedStyles);
+        break;
       case "drawing":
       case "pict":
         marks.drawings?.push(element);
         text += runText(element, marks, raisedStyles);
         break;
       default:
-        // r, hyperlink, ins, smartTag, fldSimple, sdt, sdtContent, …
+        // r, hyperlink, ins, smartTag, fldSimple, sdtContent, …
         text += runText(element, marks, raisedStyles);
     }
   }
