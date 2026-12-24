@@ -70,6 +70,28 @@ const setStep = (step: number) => writeFile(join(bin, "mode.step"), String(step)
 const undoKey = (window: Page) => window.keyboard.press("ControlOrMeta+z");
 const redoKey = (window: Page) => window.keyboard.press("ControlOrMeta+Shift+z");
 
+const linesOf = (window: Page) => frontMind(window).locator(".ProseMirror p").allTextContents();
+
+/**
+ * Undoes what was typed since the Note read as `before`, and says in how many presses: half a
+ * second between two keys on a slow machine makes two steps of them (#4184).
+ */
+async function undoTyping(
+  window: Page,
+  { before, typed, stays }: { before: string[]; typed: string; stays: string },
+): Promise<number> {
+  let presses = 0;
+  while ((await linesOf(window)).join("\n") !== before.join("\n")) {
+    expect(presses).toBeLessThanOrEqual(typed.length);
+    const shown = await linesOf(window);
+    await undoKey(window);
+    presses += 1;
+    await expect.poll(() => linesOf(window)).not.toEqual(shown);
+    await expect(frontMind(window)).toContainText(stays);
+  }
+  return presses;
+}
+
 /**
  * Every control that reviews a change, noted in the window the moment any of them is drawn: what
  * the returned function reads.
@@ -248,15 +270,19 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         });
 
         // Type just after the AI write landed: never joins the AI step.
+        const landed = await linesOf(window);
         await pointAndClick(window, frontMind(window).locator(".ProseMirror p").last());
         await window.keyboard.press("End");
         await window.keyboard.insertText(copy.after);
         await expect(frontMind(window)).toContainText(copy.after);
 
-        // Three Cmd+Z presses undo newest first: after-typing -> AI write -> before-typing.
-        await undoKey(window);
-        await expect(frontMind(window)).not.toContainText(copy.after);
-        await expect(frontMind(window)).toContainText(copy.aiText);
+        // Cmd+Z undoes newest first: after-typing -> AI write -> before-typing.
+        const typedIn = await undoTyping(window, {
+          before: landed,
+          typed: copy.after,
+          stays: copy.aiText,
+        });
+        expect(typedIn).toBeGreaterThan(0);
 
         await undoKey(window);
         await expect(frontMind(window)).not.toContainText(copy.aiText);
@@ -271,7 +297,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await expect(frontMind(window)).toContainText(copy.before);
         await redoKey(window);
         await expect(frontMind(window)).toContainText(copy.aiText);
-        await redoKey(window);
+        for (let press = 0; press < typedIn; press += 1) await redoKey(window);
         await expect(frontMind(window)).toContainText(copy.after);
 
         // The one version list shows the saved versions in the active language.
