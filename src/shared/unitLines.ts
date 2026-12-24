@@ -5,6 +5,7 @@ export const UNIT_LABEL_WORDS =
   "\\b(?:unit|units|scale|round|rounded|figures|amounts|basis|currency)\\b|单位|币种|金额";
 
 const LABELS = new RegExp(UNIT_LABEL_WORDS, "giu");
+const LABELLED = new RegExp(`${UNIT_LABEL_WORDS}|^[（(【[]|^in\\b|^以`, "iu");
 /** "(in thousands, except per share data)", "单位：万元，另有说明者除外". */
 const EXCEPTION = /[,，;；]?\s*(?:except|unless|除|另有)[^.。;；\d]*$/iu;
 const PER = /[/／]\s?\p{L}{1,12}/gu;
@@ -18,6 +19,8 @@ const LONGEST = 120;
 export function isUnitLine(text: string, inTable = false): boolean {
   const line = text.trim();
   if (line.length === 0 || line.length > LONGEST) return false;
+  // Before the units are read: a long sheet asks this of every cell, many times over (#1741).
+  if (inTable && !LABELLED.test(line)) return false;
   const units = readStatedUnits(line);
   if (units.length === 0) return false;
   let rest = line;
@@ -25,6 +28,5 @@ export function isUnitLine(text: string, inTable = false): boolean {
     rest = `${rest.slice(0, start)} ${rest.slice(end)}`;
   if (units.some((unit) => unit.except)) rest = rest.replace(EXCEPTION, "");
   rest = rest.replace(LABELS, "").replace(PER, "");
-  if (/[\p{L}\p{N}]/u.test(rest)) return false;
-  return !inTable || new RegExp(`${UNIT_LABEL_WORDS}|^[（(【[]|^in\\b|^以`, "iu").test(line);
+  return !/[\p{L}\p{N}]/u.test(rest);
 }
