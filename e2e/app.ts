@@ -28,6 +28,7 @@ import {
   type SaveChatProviderInput,
 } from "../src/core/api";
 import type { FakeSystemCalendar, SystemCalendarFixture } from "../src/core/calendars/fakeSystem";
+import { CATALOG_PROVIDERS } from "../src/core/providers/catalog/providers";
 import { migrate, openDatabase } from "../src/core/storage";
 import type { FakeTranscriberOptions } from "../src/core/transcription/fake";
 import { ensureWorkspace } from "../src/core/workspace";
@@ -411,6 +412,16 @@ export const DEFAULT_FOLDER_ZH = `${process.platform === "darwin" ? "文稿" : "
 export const WORD_KEY = process.platform === "darwin" ? "Alt" : "Control";
 
 /**
+ * No AI provider's address is found: a provider saved with a made-up key asks for its models. Any
+ * other address is still looked up, so `scripts/namesLookedUp.ts` hears of one nobody named.
+ */
+const NO_PROVIDER = `--host-resolver-rules=${CATALOG_PROVIDERS.flatMap(({ endpoints }) => endpoints)
+  .map(({ baseUrl }) => URL.parse(baseUrl)?.hostname ?? "")
+  .filter((host) => host.includes(".") && host !== "127.0.0.1")
+  .map((host) => `MAP ${host} ~NOTFOUND`)
+  .join(", ")}`;
+
+/**
  * Launches the built app (`out/`) on the given data folder, with test hooks on
  * and the stand-in engines (`LaunchOptions.real` keeps some real), which need no download, in
  * a window of `WINDOW_SIZE` whatever the screen's. The data folder and the home folder must be
@@ -536,6 +547,7 @@ export async function launchApp(
     ...(packaged && { executablePath: mainExecutable() }),
     args: [
       ...KEYCHAIN_ARGS,
+      NO_PROVIDER,
       ...switches,
       ...(sandboxNotice === "switch" ? ["--no-sandbox"] : []),
       ...(packaged ? [] : [appDir]),
