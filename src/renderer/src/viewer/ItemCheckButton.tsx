@@ -407,9 +407,10 @@ export function ItemCheckButton({
                 count={file.references.length}
                 withheld={file.referencesWithheld}
                 waiting={running}
-                onShow={(blockId) => {
-                  const reference = file.references.find((each) => each.blockId === blockId);
-                  if (reference) shownAt(file.verification?.pages[blockId] ?? null, reference.text);
+                onShow={({ blockId, reference }) => {
+                  const inBlock = file.references.filter((each) => each.blockId === blockId);
+                  const entry = inBlock.find((each) => each.text === reference) ?? inBlock[0];
+                  if (entry) shownAt(file.verification?.pages[blockId] ?? null, entry.text);
                 }}
               />
             )}

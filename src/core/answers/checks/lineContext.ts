@@ -1,5 +1,6 @@
 import type * as Y from "yjs";
 import type { Verification } from "../../../shared/verification";
+import { numbersOfBlock } from "./citedNumbers";
 import {
   type SentenceContext,
   sectionsRead,
@@ -19,6 +20,8 @@ export interface LineContext extends SentenceContext {
   sums?: LineSums;
   /** What stands at the clauses its Block names, for a report on them to be told from an older one (#5090). */
   clauses?: string[];
+  /** What the numbers its Block cites stand for, for the same (#5143). */
+  numbers?: string[];
 }
 
 export function contextReader(
@@ -43,6 +46,11 @@ export function contextReader(
     const sums = sumsOf(element);
     const row =
       verification && wholeRowOf({ element, text: textOf(element) }, verification, tableCache);
-    return { ...framed(element), ...(sums && { sums }), ...clausesOfBlock(element, row) };
+    return {
+      ...framed(element),
+      ...(sums && { sums }),
+      ...clausesOfBlock(element, row),
+      ...numbersOfBlock(element, row),
+    };
   };
 }

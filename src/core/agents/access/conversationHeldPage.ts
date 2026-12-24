@@ -97,6 +97,7 @@ export function createConversationHeldPages() {
         how: reported.how ?? fallbackHow,
         ...(reported.frames && reported.frames.length > 0 && { frames: reported.frames }),
         sentences: reported.sentences,
+        ...(reported.citedNumbers && { citedNumbers: reported.citedNumbers }),
         ...(reported.references && { references: reported.references }),
         ...(reported.passages !== undefined && { passages: reported.passages }),
         ...(reported.left !== undefined && { left: reported.left }),

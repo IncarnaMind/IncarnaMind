@@ -117,6 +117,7 @@ import { inCheck } from "./checkedText";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
 import { asPassage, checkSession, NO_DATE } from "./checkSetup";
 import { chosenMark, emptyInReach } from "./chosenScopeReach";
+import { citedNumbers, withNumbersRead } from "./citedNumbers";
 import {
   type CheckedCitation,
   type ClaimCheckDependencies,
@@ -778,7 +779,14 @@ export function createChecks(given: ChecksOptions) {
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
     return markWithScanQuotes(
       withResult(
-        carried ? judgedAs(check, carried) : withClausesRead(check, judged, blocks, sourceText),
+        carried
+          ? judgedAs(check, carried)
+          : withClausesRead(
+              outside ? withNumbersRead(check, blocks) : check,
+              judged,
+              blocks,
+              sourceText,
+            ),
         result,
         at,
         sourceText,
@@ -1895,6 +1903,8 @@ export function createChecks(given: ChecksOptions) {
     checkMindOutside: (mindId: string, reach: ReadonlySet<string>, outsideLists?: LibraryLists) =>
       mindCheck.checkOutside(mindId, reach, outsideLists),
     textEndsOutside: textEnds.outside,
+    citedNumbersOutside: (mindId: string, texts: readonly string[]) =>
+      content.read(mindId, (blocks) => citedNumbers(blocks, texts)),
     checkTaskOutside: (...args: Parameters<typeof judgedOutside.task>) =>
       withScopeMind(args[0], () => judgedOutside.task(...args)),
     checkSheetsOutside: (

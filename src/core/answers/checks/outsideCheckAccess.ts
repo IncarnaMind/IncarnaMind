@@ -7,6 +7,7 @@ type OutsideChecks = Pick<
   | "checkTaskOutside"
   | "checkSheetsOutside"
   | "textEndsOutside"
+  | "citedNumbersOutside"
   | "sheetDeliveryOutside"
   | "landJudgedOutside"
   | "leftOutOutside"
@@ -38,6 +39,7 @@ export function outsideCheckAccess(
     checkSheets: (...args: Parameters<OutsideChecks["checkSheetsOutside"]>) =>
       checks.checkSheetsOutside(...args),
     textEnds: checks.textEndsOutside,
+    citedNumbers: checks.citedNumbersOutside,
     sheetDelivery: checks.sheetDeliveryOutside,
     searching: transcripts.searching,
     landJudged: (...args: Parameters<OutsideChecks["landJudgedOutside"]>) => {

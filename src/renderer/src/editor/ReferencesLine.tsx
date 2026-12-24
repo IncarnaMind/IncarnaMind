@@ -7,7 +7,12 @@ import { useLanguage, useT } from "../i18n";
 import { turnOffLocalMode } from "../localMode";
 import { checkReferences, stopReferenceCheck, useReferenceChecks } from "../referenceChecks";
 import { useAppStore } from "../store";
-import { NEEDS_A_LOOK, ReferenceCheckList, SERVICE_NAMES } from "./ReferenceCheckList";
+import {
+  type ListedCheck,
+  NEEDS_A_LOOK,
+  ReferenceCheckList,
+  SERVICE_NAMES,
+} from "./ReferenceCheckList";
 
 /** A part of the line with the dot before it, so a wrapped line never ends on a dot. */
 const AFTER_DOT = "inline-flex items-center gap-2";
@@ -37,7 +42,7 @@ export function ReferencesLine({
   count: number;
   withheld: number;
   waiting: boolean;
-  onShow(blockId: string): void;
+  onShow(reference: ListedCheck): void;
 }) {
   const t = useT();
   const language = useLanguage();

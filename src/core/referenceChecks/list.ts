@@ -1,6 +1,7 @@
 /** The references a check looks up in a Mind's Blocks, as ../../shared/referenceEntries sends them. */
 import * as Y from "yjs";
 import { projectInlineText } from "../../shared/inlineText";
+import { keptBlockOf } from "../../shared/keptList";
 import { perElement, perNote } from "../../shared/memo";
 import { mindCheckOf, skippedNow } from "../../shared/mindCheck";
 import {
@@ -17,8 +18,8 @@ import { INLINE_NODE } from "../../shared/sentences";
 import { recutKeysOf, withRecuts } from "../../shared/skippedRecuts";
 import { inlinePieces } from "../answers/checks/inlinePieces";
 import { textOf } from "../answers/checks/readText";
-import { BLOCK_ID_ATTRIBUTE } from "../api";
-import { textBlocks } from "../proposals/write";
+import { BLOCK_ID_ATTRIBUTE, WORD_BLOCK_NODE } from "../api";
+import { textBlocks, textBlocksOf } from "../proposals/write";
 
 /** Whether a Block opens an item of a numbered list. */
 const opensNumbered = (element: Y.XmlElement): boolean => {
@@ -28,9 +29,8 @@ const opensNumbered = (element: Y.XmlElement): boolean => {
   return list instanceof Y.XmlElement && list.nodeName === "orderedList" && item.get(0) === element;
 };
 
-/** A Mind's Blocks as the reference list reads them. */
-export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
-  textBlocks(blocks).flatMap(({ element }) => {
+const textLinesOf = (block: Y.XmlElement): ListBlock[] =>
+  textBlocksOf(block).flatMap(({ element }) => {
     const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     return typeof id === "string"
       ? [
@@ -43,6 +43,22 @@ export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
         ]
       : [];
   });
+
+const isKept = (each: unknown) => each instanceof Y.XmlElement && each.nodeName === WORD_BLOCK_NODE;
+
+const linesOf = (block: unknown): ListBlock[] => {
+  if (!(block instanceof Y.XmlElement)) return [];
+  if (isKept(block)) {
+    const kept = keptBlockOf(block.nodeName, block.getAttributes());
+    return kept ? [kept] : [];
+  }
+  const holdsKept = block.createTreeWalker(isKept).next().done === false;
+  return holdsKept ? block.toArray().flatMap(linesOf) : textLinesOf(block);
+};
+
+/** A Mind's Blocks as the reference list reads them. */
+export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
+  blocks.toArray().flatMap(linesOf);
 
 /** The entries a Mind's model named, or its shape confirms where the model wasn't asked (#4382). */
 export const referenceList = (blocks: Y.XmlFragment): ListedReference[] =>

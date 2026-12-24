@@ -138,7 +138,8 @@ export interface ClaimCheckScope {
  * table row of a file was given beside its claim, the column headings of a table that marks none and
  * the row whole (`rowGivenWith`); it keeps "file" too. "footnote": a footnote's sentence, judged as
  * one of its own; a check without it on a footnote's words is of the sentence around it (#4978).
- * "clauses": what stood in the text at each clause the sentence names (#5090).
+ * "clauses": what stood in the text at each clause the sentence names (#5090). "numbers": the
+ * entries of the text's own reference list that the numbers the sentence cites stood for (#5143).
  */
 export type JudgedWithKind =
   | "file"
@@ -149,7 +150,8 @@ export type JudgedWithKind =
   | "sum"
   | "table"
   | "footnote"
-  | "clauses";
+  | "clauses"
+  | "numbers";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
 export type JudgedWith = Partial<Record<JudgedWithKind, string>>;

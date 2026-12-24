@@ -136,6 +136,8 @@ export interface JudgingRules {
   sums?: boolean;
   /** A sentence names a clause of its own text (#5090). */
   clauses?: boolean;
+  /** A sentence cites its own text's reference list by number (#5143). */
+  numbers?: boolean;
   /** A sentence is a row of a table whose first row may be its headings (#3318). */
   firstRow?: boolean;
   /** Conversation runs with Documents mirrored in `library/` and no `search` / `read_passages` / `cite` Tools (#4392). */
@@ -156,12 +158,22 @@ export const sameSources = (a: JudgingRules, b: JudgingRules): boolean =>
 /** Whether rules given for `last` say all that a page of `need` needs. */
 export const holdsAsMuch = (last: JudgingRules, need: JudgingRules): boolean =>
   (
-    ["framed", "opening", "sums", "clauses", "firstRow", "sheets", "notRead", "rows"] as const
+    [
+      "framed",
+      "opening",
+      "sums",
+      "clauses",
+      "numbers",
+      "firstRow",
+      "sheets",
+      "notRead",
+      "rows",
+    ] as const
   ).every((each) => !need[each] || last[each]);
 
 export type CheckHolds = Pick<
   JudgingRules,
-  "framed" | "opening" | "sums" | "clauses" | "firstRow" | "sheets" | "rows"
+  "framed" | "opening" | "sums" | "clauses" | "numbers" | "firstRow" | "sheets" | "rows"
 >;
 
 /** What a page's frames and totals hold, for the rules it needs. */
@@ -170,12 +182,14 @@ export const frameHolds = (page: {
   opening?: boolean;
   sums?: boolean;
   clauses?: boolean;
+  numbers?: boolean;
   firstRow?: boolean;
 }) => ({
   framed: page.framed === true,
   ...(page.opening && { opening: true }),
   ...(page.sums && { sums: true }),
   ...(page.clauses && { clauses: true }),
+  ...(page.numbers && { numbers: true }),
   ...(page.firstRow && { firstRow: true }),
 });
 
@@ -192,6 +206,9 @@ export const OPENING_LINE =
   "When an item's frame has `opening`, those are the lines that open the Note or an outer section. Add `opening: true` to that item's result only if it cannot be read without them, because they supply its unit, scale, currency, period, or what its figures cover; leave it out when they are only an introduction or background.";
 
 export const CLAUSES_LINE = `An item's \`clauses\` are what stands, in the text you are checking, at each clause, section, annex or table the item names. ${READ_CLAUSES}`;
+
+export const NUMBERS_LINE =
+  "`citedNumbers` says which paper each number a sentence cites (`[14]`, `[5–7]`, ¹²) stands for in the text's own list; it is never a source. Judge who found something by that paper: another paper's finding doesn't support it, a Document that reports that paper's finding does.";
 
 export const FIRST_ROW_LINE =
   "A frame's `firstRow` is the first row of the item's table in a file that doesn't say whether it names the columns; tell by the rows below it. Where it names them (`Item | Amount`, `Name | Role | 2024`), it gives the other rows their columns' names, units and periods, and the item that is that row itself is `nothing to check`. Where it states a fact as the rows below do (`Client | Fernway Ltd` above `Fee | £4,000`), judge the item that is that row like any other, also when it holds no figure; it then says nothing of the rows below it.";
@@ -218,6 +235,7 @@ export const howToJudge = (
     opening?: boolean;
     sums?: boolean;
     clauses?: boolean;
+    numbers?: boolean;
     firstRow?: boolean;
     conversationFiles?: boolean;
     libraryDir?: string;
@@ -266,6 +284,7 @@ export const howToJudge = (
     ...(framed && holds.opening ? [OPENING_LINE] : []),
     ...(holds.sums ? [SUMS_LINE] : []),
     ...(holds.clauses ? [CLAUSES_LINE] : []),
+    ...(holds.numbers ? [NUMBERS_LINE] : []),
     ...(holds.firstRow ? [FIRST_ROW_LINE] : []),
     "",
     ...claimScope,
@@ -296,6 +315,7 @@ export const rulesText = (rules: JudgingRules): string =>
     ...(rules.opening && { opening: true }),
     ...(rules.sums && { sums: true }),
     ...(rules.clauses && { clauses: true }),
+    ...(rules.numbers && { numbers: true }),
     ...(rules.firstRow && { firstRow: true }),
     ...(rules.conversationFiles && { conversationFiles: true }),
     ...(rules.libraryDir && { libraryDir: rules.libraryDir }),

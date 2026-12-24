@@ -1,4 +1,5 @@
 import type { PartVerdictWord } from "../../../shared/claimReason";
+import type { CitedNumber } from "../../answers/checks/citedNumbers";
 import type { OutsideCheck } from "../../answers/checks/mindCheck";
 import type { ReferenceAsked, ReferenceQuestions } from "../../answers/checks/referenceEntries";
 import type { SumGap } from "../../answers/checks/tableTotals";
@@ -157,6 +158,8 @@ export interface CheckAside {
 export interface CheckAsideDeps {
   /** How the text a check of the Note or file judges begins and ends. */
   textEnds?(mindId: string): TextEnds | null;
+  /** The entries of its own reference list that `texts`, sentences of it, cite by number (#5143). */
+  citedNumbers?(mindId: string, texts: readonly string[]): CitedNumber[];
 }
 
 /** A Note's sentences that hold no result yet, for the agent to judge with its own model (#3342). */
@@ -170,6 +173,8 @@ export interface AgentCheckTask extends CheckAside {
   /** Distinct Note framing entries referenced by `sentences[].frame`, sent once per result (#3973). */
   frames?: AgentCheckFrame[];
   sentences: AgentCheckSentence[];
+  /** What the numbers the sentences cite stand for, each once (#5143). */
+  citedNumbers?: CitedNumber[];
   /** In a file's check, Blocks of its reference list the page asks about, by number (#4244). */
   references?: ReferenceAsked[];
   /** In a check IncarnaMind started, the Passages its sentences name (#3946). */
@@ -250,6 +255,7 @@ export interface AgentReported extends CheckAside {
   task?: string;
   frames?: AgentCheckFrame[];
   sentences?: AgentCheckSentence[];
+  citedNumbers?: CitedNumber[];
   references?: ReferenceAsked[];
   passages?: AgentCheckPassage[];
   left?: number;
