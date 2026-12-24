@@ -176,12 +176,19 @@ describe("a result that rests on some of a period's months", () => {
     ]);
   }, 120_000);
 
+  /** A region added up over the months `of` names; `unnamed`: the code doesn't say which. */
+  interface Added {
+    name: string;
+    row: string;
+    of?: string[];
+    unnamed?: boolean;
+  }
   const madeOver = async (
     agent: Agent,
     given: Given,
     language: MonthlyLanguage,
     over: readonly number[],
-    results: readonly { name: string; row: string; of?: string[] }[],
+    results: readonly Added[],
   ) => {
     const inputs = over.map((month) => ({
       name: `m${month}`,
@@ -201,22 +208,20 @@ describe("a result that rests on some of a period's months", () => {
     createFakeAnalysisRuntime({
       answer: (job: AnalysisJob) => ({
         output: {
-          results: (JSON.parse(job.code) as { name: string; row: string; of?: string[] }[]).map(
-            ({ name, row, of }) => ({
-              kind: "figure" as const,
-              name,
-              label: name,
-              unit: null,
-              value: job.inputs.reduce(
-                (sum, each) =>
-                  each.kind === "table" && (of ?? [each.name]).includes(each.name)
-                    ? sum + Number(each.rows.find(([region]) => region === row)?.[1] ?? 0)
-                    : sum,
-                0,
-              ),
-              ...(of && { inputs: of }),
-            }),
-          ),
+          results: (JSON.parse(job.code) as Added[]).map(({ name, row, of, unnamed }) => ({
+            kind: "figure" as const,
+            name,
+            label: name,
+            unit: null,
+            value: job.inputs.reduce(
+              (sum, each) =>
+                each.kind === "table" && (of ?? [each.name]).includes(each.name)
+                  ? sum + Number(each.rows.find(([region]) => region === row)?.[1] ?? 0)
+                  : sum,
+              0,
+            ),
+            ...(of && !unnamed && { inputs: of }),
+          })),
         },
       }),
     });
@@ -277,8 +282,9 @@ describe("a result that rests on some of a period's months", () => {
     120_000,
   );
 
-  // protects=a true figure of the year isn't called wrong by one run over eleven workbooks that names no inputs; fails_when=sharing the run lets the sum over the others land
+  // protects=a true figure of the year isn't called wrong by one run over eleven workbooks that names no inputs, while the half that has its months stands; fails_when=sharing the run lets the sum over the others land, or refuses the half
   it("takes no figure of the year from a shared run without its months named", async () => {
+    const firstHalf = months.slice(0, 6).map((month) => `m${month}`);
     let run: string | undefined;
     const { claims } = await checkOnOwnAi(
       list,
@@ -286,22 +292,25 @@ describe("a result that rests on some of a period's months", () => {
         run ??= await madeOver(agent, given, "en", months, [
           { name: "North", row: "North" },
           { name: "East", row: "East" },
+          { name: "North, first half", row: "North", of: firstHalf, unnamed: true },
         ]);
         const explanation = "The sum is lower.";
         return (given.sentences ?? []).map(({ n, text }) =>
           [TOTAL, STATED].includes(text)
             ? { n, verdict: "contradicted", explanation, run }
-            : { n, verdict: "nothing to check" },
+            : text === HALF
+              ? { n, verdict: "supported", run }
+              : { n, verdict: "nothing to check" },
         );
       },
       files,
       3,
       addsRegions(),
     );
-    const states = claims
-      .filter(({ sentence }) => [TOTAL, STATED].includes(sentence.text))
-      .map(({ check }) => check?.state ?? null);
-    expect(states).not.toContain("contradicted");
+    const stateOf = (text: string) =>
+      claims.find((claim) => claim.sentence.text === text)?.check?.state ?? null;
+    expect([TOTAL, STATED].map(stateOf)).not.toContain("contradicted");
+    expect(stateOf(HALF)).toBe("supported");
   }, 120_000);
 
   // protects=one run over the months there are backs the half that has all of its, on those six sheets alone, and not the year; fails_when=a shared run holds the half to the month missing, or its card shows sheets it didn't use
