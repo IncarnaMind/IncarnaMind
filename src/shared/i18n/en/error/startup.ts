@@ -6,6 +6,8 @@ export const messages = {
   "error.startup.held": "Another program is using IncarnaMind’s data. Nothing is lost.",
   "error.startup.installing":
     "An update is being installed. Wait for it to finish, then open IncarnaMind again.",
+  "error.startup.library.backup":
+    "With a backup of the folder, put it back, then open IncarnaMind again.",
   "error.startup.library.damaged":
     "The file that holds your notes, incarnamind.db, is damaged. It is in your data folder:",
   "error.startup.library.empty":
@@ -15,8 +17,8 @@ export const messages = {
   "error.startup.library.notMoved": "Couldn’t start empty",
   "error.startup.library.show": "Show the folder",
   "error.startup.library.startEmpty": "Start empty",
-  "error.startup.library.todo":
-    "If you have a backup of the folder, put it back, then open IncarnaMind again. “Start empty” opens IncarnaMind with no notes and keeps what is there now in a folder named “Old data”.",
+  "error.startup.library.startEmptyMoves":
+    "“Start empty” opens with no notes and keeps these files in a folder named “Old data”.",
   "error.startup.newer.body":
     "A newer IncarnaMind saved this data. Update to open it; nothing changed.",
   "error.startup.newer.download": "Download the latest version",

@@ -122,7 +122,8 @@ export function startupDialog(error: unknown, language: Language, folder?: strin
       detail: [
         translate(language, `error.startup.library.${loss}`),
         folder,
-        translate(language, "error.startup.library.todo"),
+        translate(language, "error.startup.library.backup"),
+        translate(language, "error.startup.library.startEmptyMoves"),
       ].join("\n\n"),
       buttons: [
         translate(language, "error.startup.library.show"),

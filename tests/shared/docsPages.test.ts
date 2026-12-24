@@ -298,6 +298,7 @@ const QUOTES: readonly DocQuote[] = [
     },
   },
   { page: "goesWrong", key: "checkButton.checkAgain" },
+  { page: "goesWrong", key: "error.startup.library.startEmpty" },
   { page: "goesWrong", key: "unsaved.saveCopy" },
   { page: "goesWrong", key: "error.startup.title" },
   { page: "goesWrong", key: "feedback.report" },
