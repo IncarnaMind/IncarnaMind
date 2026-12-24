@@ -70,7 +70,8 @@ export const languageNames = (languages: readonly TextLanguage[]): string =>
 /**
  * What a check must search again before a sentence is "not found": a search finds only the
  * language it is in, so the Chinese half of a call was never looked in for an English sentence
- * (#5036), nor English contracts for a Chinese report's. `languagesOf` gives the languages of the Documents a check in that Folder reads.
+ * (#5036), nor English contracts for a Chinese report's. `languagesOf` gives the languages of the
+ * Documents a check in that Folder reads.
  */
 export function createOtherLanguageSearch(
   languagesOf: (folderId: string | null) => readonly ScopeLanguage[],
