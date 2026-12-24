@@ -36,19 +36,6 @@ async function libraryOf(count: number): Promise<Core> {
   return core;
 }
 
-/** The database reads `ask` makes as it is called: the core answers each of these synchronously. */
-function readsOf<T>(ask: () => Promise<T>): { reads: number; asked: Promise<T> } {
-  const get = vi.spyOn(StatementSync.prototype, "get");
-  const all = vi.spyOn(StatementSync.prototype, "all");
-  try {
-    const asked = ask();
-    return { reads: get.mock.calls.length + all.mock.calls.length, asked };
-  } finally {
-    get.mockRestore();
-    all.mockRestore();
-  }
-}
-
 /** The database reads `ask` makes until it has answered, its waits included. */
 async function readsUntilAnswered(ask: () => Promise<unknown>): Promise<number> {
   const get = vi.spyOn(StatementSync.prototype, "get");
@@ -68,9 +55,7 @@ async function readsAt(
 ): Promise<number> {
   const core = await libraryOf(count);
   const mind = await core.createMind({ title: "Tides" });
-  const { reads, asked } = readsOf(() => ask(core, mind.id));
-  await asked;
-  return reads;
+  return await readsUntilAnswered(() => ask(core, mind.id));
 }
 
 test("a Note's figure schedule reads as much with 12 Documents as with 2", async () => {
