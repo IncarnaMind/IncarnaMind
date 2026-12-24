@@ -619,3 +619,28 @@ test("what stays after a quiet spell", async () => {
   }
   expect(failed).toBe(0);
 });
+
+for (const [name, times] of [
+  ["ask in a Note", 200],
+  ["ask and stop", 120],
+  ["check a file and close its card", 120],
+  ["a file in a Linked folder changed from outside", 200],
+  ["a short meeting", 60],
+  ["a second window", 100],
+] as const)
+  test(`does it slow down: ${name}`, async () => {
+    test.setTimeout(120 * 60_000);
+    const day = await start();
+    try {
+      const parts: number[] = [];
+      for (let part = 0; part < 10; part++) {
+        const from = performance.now();
+        for (let at = 0; at < times / 10; at++) await run(day, name);
+        parts.push(Math.round((performance.now() - from) / (times / 10)));
+      }
+      say(`SLOWER ${name} x ${times}: ${parts.join(" ")} ms each`);
+    } finally {
+      await day.app.close();
+    }
+    expect(failed).toBe(0);
+  });
