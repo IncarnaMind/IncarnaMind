@@ -101,8 +101,8 @@ describe("the words in Notes' conversations", { timeout: 60_000 }, () => {
   });
 
   // protects=a deleted conversation's words are gone from the index in the same moment, and one whose Note is deleted isn't shown; fails_when=they are found after the User deleted them
-  test("a deleted conversation, and one of a Note deleted for good, are out at once", async () => {
-    const { core, dataDir, noteWith, ask } = await setUp({});
+  test("a deleted conversation, one of a Note deleted for good and a disconnected AI's are out at once", async () => {
+    const { core, dataDir, pairing, noteWith, ask } = await setUp({});
     const kept = await noteWith("Kept");
     const gone = await noteWith("Gone");
     const deleted = await ask(kept, "Where are the quicksilver drums?");
@@ -123,6 +123,12 @@ describe("the words in Notes' conversations", { timeout: 60_000 }, () => {
     await core.deletePermanently([{ kind: "mind", id: gone }]);
     expect(await found(core, "marzipan")).toEqual([]);
     expect(indexed(dataDir, "marzipan")).toBe(0);
+
+    const last = await ask(kept, "Is the turpentine locked away?");
+    expect(await found(core, "turpentine")).toEqual([last.conversationId]);
+    await core.disconnectAgent(pairing.id);
+    expect(await found(core, "turpentine")).toEqual([]);
+    expect(indexed(dataDir, "turpentine")).toBe(0);
   });
 
   // protects=conversations from before the update are found too, without the start waiting for them; fails_when=only new ones are

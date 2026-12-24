@@ -60,7 +60,13 @@ import {
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
-import { endScroll, markScrolled, roomForNewest, scrolledUpFrom } from "./noteColumnScroll";
+import {
+  endScroll,
+  markScrolled,
+  roomForNewest,
+  scrolledUpFrom,
+  scrollToTurn,
+} from "./noteColumnScroll";
 import { OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { FrontMindContext } from "./OwnStepText";
 import { isUnaskingMode } from "./ownAskModes";
@@ -299,7 +305,7 @@ export function NoteConversationBody({
     else if (scrolledUpFrom(element, lastScrollTop.current)) atEnd.current = false;
     roomForNewest(element);
     if (turn) {
-      const target = Math.max(0, turn.offsetTop - 8);
+      const target = scrollToTurn(element, turn);
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     } else if (atEnd.current) {
       const target = endScroll(element, pinnedRunningTurn.current);

@@ -136,7 +136,7 @@ export function createNoteConversationSearch(options: {
 
     /** See `CoreApi.searchNoteConversations`. */
     search(query: unknown): NoteConversationMatch[] {
-      if (typeof query !== "string") throw new InvalidInputError("A search must be text.");
+      if (typeof query !== "string") throw new InvalidInputError({ key: "error.search.query" });
       const terms = searchTerms(query);
       if (terms.length === 0) return [];
       readFor(READ_BEFORE_SEARCH_MS);
