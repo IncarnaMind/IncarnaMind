@@ -11,6 +11,7 @@ import {
   WORD_ATOM_NODE,
   WORD_BLOCK_NODE,
 } from "../../api";
+import { leftOut } from "../../leftOut";
 import { plainText } from "../../mindText";
 import { layout } from "../../proposals/write";
 import { earlierCutsOf } from "./earlierCuts";
@@ -95,21 +96,24 @@ const SAID_WHOLE: ReadonlySet<string> = new Set([
   WORD_BLOCK_NODE,
 ]);
 
-/** `plainText`, with a Word file's own tracked changes accepted. */
-export function plainWords(node: Y.XmlElement | Y.XmlText): string {
+/**
+ * `plainText`, with a Word file's own tracked changes accepted; `given`, with nothing the User left
+ * out of what a model is given (ADR-0022).
+ */
+export function plainWords(node: Y.XmlElement | Y.XmlText, given = false): string {
   if (node instanceof Y.XmlText)
     return (node.toDelta() as Run[])
       .map(({ insert, attributes }) =>
         typeof insert === "string" && isInText(attributes) ? insert : "",
       )
       .join("");
-  if (isRemoved(node)) return "";
+  if (isRemoved(node) || (given && leftOut(node))) return "";
   if (SAID_WHOLE.has(node.nodeName)) return plainText(node);
   return node
     .toArray()
     .map((child) =>
       child instanceof Y.XmlText || (child instanceof Y.XmlElement && isInText(child))
-        ? plainWords(child)
+        ? plainWords(child, given)
         : "",
     )
     .join("");

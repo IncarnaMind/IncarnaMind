@@ -13,6 +13,11 @@ export function isLeftOut(element: Y.XmlElement): boolean {
   return false;
 }
 
+/** Whether the User left out the Block or one in it. */
+export const holdsLeftOut = (block: Y.XmlElement): boolean =>
+  leftOut(block) ||
+  !block.createTreeWalker((node) => node instanceof Y.XmlElement && leftOut(node)).next().done;
+
 /** Whether the User left out anything of the Note, kept until the Note changes. */
 export const leavesOut = perNote((blocks) => leftOutIds(blocks).size > 0);
 
