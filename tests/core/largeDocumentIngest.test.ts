@@ -765,7 +765,8 @@ test("staged Document stays hidden from textCopies, fingerprints, scanned/cell r
 });
 
 test("direct search paths and direct Passage readers exclude staged Documents before ranking and limiting (PRRT_kwDOKLbEUc7GrYbp)", async () => {
-  const { keywordSearch, textSearch } = await import("../../src/core/documents/search");
+  const { keywordSearch } = await import("../../src/core/documents/search");
+  const { textSearch } = await import("../../src/core/documents/textSearch");
   const { createLanguageScanner } = await import("../../src/core/documents/languageScan");
   const dir = await createTempDataFolder();
   const folder = await createSourceFolder();

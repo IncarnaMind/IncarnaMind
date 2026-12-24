@@ -3,6 +3,7 @@ export const messages = {
   "mind.count": "{count} notes",
   "mind.delete": "Delete note",
   "mind.deleteAction": "Delete",
+  "mind.deleted": "Deleted note",
   "mind.duplicate": "Duplicate",
   "mind.duplicated": "Duplicated “{name}”",
   "mind.editor.label": "Note content",

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { forgetNoteNames } from "./forgetNoteNames";
 import type { Database } from "./storage";
 
 const IN = "IN (SELECT value FROM json_each(?))";
@@ -47,6 +48,7 @@ export function forgetPurged(db: Database, at: string): void {
      WHERE deleted_at IS NOT NULL AND results <> ''`,
     [at],
   );
+  forgetNoteNames(db);
   forgetDocuments(db, at);
 }
 
