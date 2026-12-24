@@ -126,6 +126,31 @@ describe("what a run left running when IncarnaMind crashed", () => {
     },
   );
 
+  // protects=a run begun while the start still lists the processes keeps going and stays noted, also under a number a left run had; fails_when=the first question after a crash is ended by the look for what the crash left (#5168)
+  it.skipIf(process.platform === "win32")("leaves a run begun meanwhile alone", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "own-ai-running-meanwhile-"));
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    const pid = child.pid ?? 0;
+    const file = join(folder, `${pid}.json`);
+    const started = startOf(pid);
+    const run = JSON.stringify([{ pid, pgid: pid, started }]);
+    try {
+      await writeFile(file, JSON.stringify([{ pid, pgid: pid, started: "before the crash" }]));
+      await endLeftRuns(folder, async () => {
+        createProcessRecordWriter(folder, pid).noteSync(JSON.parse(run));
+        return [row(pid, process.pid, pid, started)];
+      });
+      expect(alive(pid)).toBe(true);
+      expect(readFileSync(file, "utf8")).toBe(run);
+    } finally {
+      if (alive(pid)) process.kill(pid, "SIGKILL");
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   // protects=with no folder of notes, the start goes on; fails_when=a first start fails on a folder not made yet
   it("goes on when nothing was noted", async () => {
     const folder = join(tmpdir(), "own-ai-running-none");
@@ -156,11 +181,13 @@ describe("what a run left running when IncarnaMind crashed", () => {
         expect(parsed.some((entry) => entry.pid === pid)).toBe(true);
 
         // A stray empty leftover file and a stray .tmp file are removed cleanly without warning.
-        await writeFile(join(folder, "empty.json"), "");
-        await writeFile(join(folder, "partial.json.tmp"), "[");
-        await endLeftRuns(folder);
+        const left = await copyRecordFolder(folder);
+        await writeFile(join(left, "empty.json"), "");
+        await writeFile(join(left, "partial.json.tmp"), "[");
+        await endLeftRuns(left);
         expect(warn).not.toHaveBeenCalled();
-        expect(await readdir(folder)).toEqual([]);
+        expect(await readdir(left)).toEqual([]);
+        await rm(left, { recursive: true, force: true });
       } finally {
         warn.mockRestore();
         if (alive(pid)) process.kill(pid, "SIGKILL");

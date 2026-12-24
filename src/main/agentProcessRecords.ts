@@ -5,6 +5,10 @@ import { join } from "node:path";
 /** Live `.tmp` paths currently being written by this process; startup cleanup never deletes them. */
 const activeTempFiles = new Set<string>();
 
+/** Records of runs this process started: the look for left ones runs beside them and never takes one. */
+const ownRecords = new Set<string>();
+export const isOwnRecord = (file: string): boolean => ownRecords.has(file);
+
 /** Writes `data` to `target` atomically via a sibling temp file so abrupt exits never truncate it. */
 export async function writeProcessRecord(
   folder: string,
@@ -94,6 +98,7 @@ export function createProcessRecordWriter(folder: string | undefined, pid: numbe
   return {
     note(entries: readonly unknown[]): void {
       if (!noted || !folder) return;
+      ownRecords.add(noted);
       const data = JSON.stringify(entries);
       const seq = ++writeSeq;
       syncSnapshot = null;
@@ -117,6 +122,7 @@ export function createProcessRecordWriter(folder: string | undefined, pid: numbe
     },
     noteSync(entries: readonly unknown[]): void {
       if (!noted || !folder || entries.length === 0) return;
+      ownRecords.add(noted);
       const data = JSON.stringify(entries);
       const seq = ++writeSeq;
       syncSnapshot = inFlight > 0 ? { seq, data } : null;
@@ -132,6 +138,7 @@ export function createProcessRecordWriter(folder: string | undefined, pid: numbe
       await rm(noted, { force: true }).catch((error: unknown) =>
         console.warn("Could not forget what a run started:", error),
       );
+      ownRecords.delete(noted);
     },
   };
 }

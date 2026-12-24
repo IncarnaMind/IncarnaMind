@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { stopProcessTree } from "../core/execution";
 import {
   createProcessRecordWriter,
+  isOwnRecord,
   listProcessRecordNames,
   readProcessRecord,
 } from "./agentProcessRecords";
@@ -129,8 +130,19 @@ export async function endLeftRuns(
   folder: string,
   list: () => Promise<ProcessRow[] | null> = listProcesses,
 ): Promise<void> {
-  const names = await listProcessRecordNames(folder);
-  if (names.length === 0) return;
+  const left: { file: string; noted: SeenProcess[] | null }[] = [];
+  for (const name of await listProcessRecordNames(folder)) {
+    const file = join(folder, name);
+    if (isOwnRecord(file)) continue;
+    try {
+      left.push({ file, noted: (await readProcessRecord(file)) as SeenProcess[] | null });
+    } catch (error) {
+      console.warn("Could not read what a run left running:", error);
+      left.push({ file, noted: null });
+    }
+  }
+  if (left.length === 0) return;
+  // Runs start while the processes are listed, and one may get a number noted before.
   const end = process.platform === "win32" ? await endingOnWindows() : await endingByGroup(list);
   if (end === null) {
     // Never treat "cannot tell" as "nothing is running": keep the records for the next start.
@@ -139,15 +151,9 @@ export async function endLeftRuns(
     );
     return;
   }
-  for (const name of names) {
-    const file = join(folder, name);
-    try {
-      const noted = (await readProcessRecord(file)) as SeenProcess[] | null;
-      if (noted !== null) await end(noted);
-    } catch (error) {
-      console.warn("Could not end what a run left running:", error);
-    }
-    await rm(file, { force: true });
+  for (const { file, noted } of left) {
+    if (noted !== null) await end(noted);
+    if (!isOwnRecord(file)) await rm(file, { force: true });
   }
 }
 
