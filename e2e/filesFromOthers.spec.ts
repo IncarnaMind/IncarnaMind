@@ -23,6 +23,7 @@ import {
   urlsOpened,
 } from "./app";
 import { connectCanvasAgent, publishCanvas, showCanvasTab } from "./canvases";
+import { connectOwnAiStandIn, installOwnAiDriverShim, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Files somebody else made: one too large to draw, a file, Note or Canvas whose drawing stopped its
@@ -105,6 +106,35 @@ test("a file too large to draw says so, opens in its own app and is still search
     return JSON.stringify(await bridge.searchPassages("silt basins", { limit: 1 }));
   });
   expect(found).toContain("nine basins");
+});
+
+test("a check's rows of a file too large to draw say their sentence and go nowhere", async () => {
+  test.setTimeout(120_000);
+  const bin = await createDataFolder();
+  const { window } = await launchWithOwnAi(dataDir, { ownAi: await installOwnAiDriverShim(bin) });
+  try {
+    await dismissChatSetup(window);
+    await addFile(window, "survey.md", `${SENTENCE}\n`);
+    const words = "Penguins nest on the harbour cliffs.";
+    const word = await addFile(
+      window,
+      "harbour.docx",
+      wordFile({ body: paragraph(run(words)) + "<w:p/>".repeat(MOST_PARAGRAPHS) }),
+    );
+    await connectOwnAiStandIn(window);
+    await openDocumentAt(window, { documentId: word });
+    await expect(window.getByTestId("viewer-too-large")).toBeVisible({ timeout: 15_000 });
+    const check = window.getByTestId("file-check").getByTestId("note-check");
+    await check.click();
+    await expect(check).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+    const card = window.getByTestId("file-check-card");
+    if (!(await card.isVisible())) await check.click();
+    await expect(card.getByTestId("file-check-item")).toHaveText([words]);
+    await expect(card.getByTestId("file-check-item")).toBeDisabled();
+    await expect(card.getByTestId("file-health-look")).toBeDisabled();
+  } finally {
+    await removeDataFolder(bin);
+  }
 });
 
 test("a file that stopped the window is drawn again only when asked", async () => {

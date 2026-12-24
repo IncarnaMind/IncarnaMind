@@ -338,29 +338,13 @@ export function citedQuoteOf(attributes: Readonly<Record<string, unknown>>): Cit
   };
 }
 
-/** The Citations in `from`..`to` of a Block, by their attributes. */
-function citationNodesIn(
-  element: Y.XmlElement,
-  from: number,
-  to: number,
-): Record<string, unknown>[] {
-  return layout(element).flatMap(({ node, start }) =>
-    start >= from &&
-    start < to &&
-    node instanceof Y.XmlElement &&
-    node.nodeName === CITATION_NODE &&
-    isInText(node)
-      ? [node.getAttributes()]
+/** A Block's Citations in its text, by their attributes and where each starts. */
+const citationNodesOf = (element: Y.XmlElement) =>
+  layout(element).flatMap(({ node, start }) =>
+    node instanceof Y.XmlElement && node.nodeName === CITATION_NODE && isInText(node)
+      ? [{ start, attributes: node.getAttributes() as Record<string, unknown> }]
       : [],
   );
-}
-
-/** What the Citations in `from`..`to` of a Block quote. */
-const citedIn = (element: Y.XmlElement, from: number, to: number): CitedQuote[] =>
-  citationNodesIn(element, from, to).flatMap((attributes) => citedQuoteOf(attributes) ?? []);
-
-const citationsIn = (element: Y.XmlElement, from: number, to: number) =>
-  citationNodesIn(element, from, to).map(citationAttributesOf);
 
 const isTableCellParagraph = (element: Y.XmlElement): boolean =>
   cellAround(element)?.nodeName === "tableCell";
@@ -385,11 +369,15 @@ function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
     footnote: isFootnote(element),
     results: earlierCutsOf(element),
   });
-  const spans = frame.spans.map((span) => ({
-    ...span,
-    cited: citedIn(element, span.from, span.extent),
-    citations: citationsIn(element, span.from, span.extent),
-  }));
+  const nodes = citationNodesOf(element);
+  const spans = frame.spans.map((span) => {
+    const inside = nodes.filter(({ start }) => start >= span.from && start < span.extent);
+    return {
+      ...span,
+      cited: inside.flatMap(({ attributes }) => citedQuoteOf(attributes) ?? []),
+      citations: inside.map(({ attributes }) => citationAttributesOf(attributes)),
+    };
+  });
   return { text: frame.projection.said, pieces: frame.pieces, projection: frame.projection, spans };
 }
 
