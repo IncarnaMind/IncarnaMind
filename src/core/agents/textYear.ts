@@ -50,6 +50,7 @@ export function yearOfText(begins: string): YearOfText | null {
 /** The months of `period`, each as its number counted from the year 0. */
 export function monthsIn({ year, part }: Period, { starts, before }: YearOfText): number[] {
   if (year === undefined) return [];
+  if (part?.startsWith("m")) return [year * 12 + Number(part.slice(1)) - 1];
   const [first, last] = part ? monthsOf(part) : [1, 12];
   const start = (year - before) * 12 + starts - 1;
   return Array.from({ length: last - first + 1 }, (_, at) => start + first - 1 + at);

@@ -13,6 +13,7 @@ import type { CallHears } from "../askedChecks";
 import { citeTag } from "../citations";
 import { allDocumentsOfGrant } from "../conversationFilesSession";
 import { fitCheckTaskPassages } from "../fitWorkbookPassages";
+import { createMonthGaps } from "../monthGaps";
 import { RULES_GIVEN } from "../ownCheck";
 import { isSheetFile, textPeriods } from "../ownPeriodPassages";
 import { PassageStatements } from "../passageStatements";
@@ -74,7 +75,14 @@ export function createCheckSheets(
       return citation?.check === "found" ? citeTag(mint(pairing, citation).token) : null;
     },
   });
+  /** The Documents of the Folder `mind` is checked against, those that couldn't be read too. */
+  const folderScope = (pairing: AdmittedPairing, mind: Mind) =>
+    scopeOf(
+      pairing,
+      mind.folderId !== null && !allDocumentsOfGrant(grant) ? [mind.folderId] : undefined,
+    );
   const statements = statementsOfRun(grant);
+  const monthGaps = createMonthGaps(t);
   /**
    * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
    * quote and the best a search of the Note's Documents finds for their words, and the [cite:…]
@@ -88,7 +96,9 @@ export function createCheckSheets(
     const scope = task.drawn?.documentIds ?? [];
     const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
     const publicSentences = task.sentences.map(({ id: _id, ...pub }) => pub);
-    return resolveCheckTaskPassages(publicSentences, {
+    const admitted = deps.admit(pairingId);
+    const checked = noteToCheck(admitted, mindId);
+    const found = await resolveCheckTaskPassages(publicSentences, {
       scope,
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
@@ -106,7 +116,7 @@ export function createCheckSheets(
         unitsOf: ({ documentId, contentHash, pageFrom, pageTo }) =>
           deps.pageTexts(documentId, contentHash, pageFrom, pageTo),
       },
-      periods: textPeriods(deps, noteToCheck(deps.admit(pairingId), mindId)),
+      periods: textPeriods(deps, checked, () => folderScope(admitted, checked)),
       locationOf,
       passagesOf: (documentId) => deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
       statements,
@@ -124,6 +134,8 @@ export function createCheckSheets(
         };
       },
     });
+    monthGaps.given(task.task, found);
+    return found;
   };
   const searching = (mindId: string, task: CheckTask) =>
     deps.searching?.(mindId, task.task, new Set(task.drawn?.documentIds));
@@ -213,10 +225,7 @@ export function createCheckSheets(
     pairing: AdmittedPairing,
     mind: Mind,
   ): { aside: CheckAside; notReadIds: string[] } => {
-    const scopedIds =
-      mind.folderId !== null && !allDocumentsOfGrant(grant)
-        ? scopeOf(pairing, [mind.folderId])
-        : scopeOf(pairing, undefined);
+    const scopedIds = folderScope(pairing, mind);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
     const notRead = notReadSummary(partials);
     const textEnds = narrowOf(grant) ? null : deps.textEnds?.(mind.id);
@@ -270,6 +279,7 @@ export function createCheckSheets(
   };
   return {
     citedResolverFor,
+    monthGaps,
     withPassages,
     offerPassages,
     fitted,

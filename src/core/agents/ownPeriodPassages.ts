@@ -8,6 +8,7 @@ import { matchingTerms } from "../answers/citing";
 import type { Mind } from "../api";
 import { keywordTerms } from "../documents/keywords";
 import type { AgentAccessDeps, AgentCheckFrame, AgentCheckSentence } from "./access";
+import { BEING_READ } from "./access/partPlan";
 import { byRank } from "./diversePassages";
 import { yieldTurnIfLong } from "./passagesWithPauses";
 import { answers, partFor, periodOfFile, periodsNamed, periodsOfText } from "./periodNames";
@@ -19,24 +20,42 @@ import type { ResolveWorkbookPassagesDeps, WorkbookPassageCandidate } from "./wo
 
 export const isSheetFile = (kind: string) => kind === "xlsx" || kind === "csv";
 
+/** A workbook, with the folder it is in. */
+export interface SheetFile {
+  readonly id: string;
+  readonly name: string;
+  readonly folder?: string;
+}
+
 /** What a check knows of the periods its text and its Documents are for. */
 export interface TextPeriods {
   readonly own: readonly Period[];
   /** Null where the text counts by a financial year and doesn't say when that runs. */
   readonly year: YearOfText | null;
   periodOf(documentId: string): Period | null;
-  /** The workbooks among `documentIds`, each with the folder it is in. */
-  workbooks(documentIds: readonly string[]): { id: string; name: string; folder?: string }[];
+  /** The workbooks among `documentIds`. */
+  workbooks(documentIds: readonly string[]): SheetFile[];
+  /** The workbooks the check could read, did they hold anything to read. */
+  unread(): (SheetFile & { readonly reading: boolean })[];
 }
 
 export function textPeriods(
-  deps: Pick<AgentAccessDeps, "checkedDocumentOf" | "documentsNamed" | "placed" | "textEnds">,
+  deps: Pick<
+    AgentAccessDeps,
+    "checkedDocumentOf" | "documentsNamed" | "placed" | "textEnds" | "withoutPassages"
+  >,
   mind: Mind,
+  reach: () => readonly string[],
 ): TextPeriods {
   const foldersOf = (documentId: string) => deps.placed?.foldersOf(documentId) ?? [];
   const alikeOf = (documentId: string) => deps.placed?.foldersOfAlike(documentId) ?? [];
   const checked = deps.checkedDocumentOf?.(mind.id);
   const begins = deps.textEnds?.(mind.id)?.begins ?? "";
+  const workbooks = (documentIds: readonly string[]): SheetFile[] =>
+    deps.documentsNamed(documentIds).flatMap(({ id, name, kind }) => {
+      const [folder] = foldersOf(id);
+      return isSheetFile(kind) ? [{ id, name, ...(folder && { folder }) }] : [];
+    });
   return {
     own: periodsOfText(
       mindName(mind),
@@ -45,11 +64,14 @@ export function textPeriods(
       checked ? alikeOf(checked) : [],
     ),
     year: yearOfText(begins),
-    workbooks: (documentIds) =>
-      deps.documentsNamed(documentIds).flatMap(({ id, name, kind }) => {
-        const [folder] = foldersOf(id);
-        return isSheetFile(kind) ? [{ id, name, ...(folder && { folder }) }] : [];
-      }),
+    workbooks,
+    unread: () => {
+      const status = new Map(deps.withoutPassages?.(reach()).map((each) => [each.id, each.status]));
+      return workbooks([...status.keys()]).map((file) => {
+        const own = status.get(file.id);
+        return { ...file, reading: own !== undefined && BEING_READ.has(own) };
+      });
+    },
     periodOf: (documentId) => {
       const [document] = deps.documentsNamed([documentId]);
       return document

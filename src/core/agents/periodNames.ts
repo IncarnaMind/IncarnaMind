@@ -196,7 +196,11 @@ function partsNamed(line: string, own: Period | undefined): Period[] {
 export function periodsNamed(line: string, own: Period | undefined): Period[] {
   const { periods } = periodsIn(line);
   const ofYear = own?.year !== undefined && own.part === undefined;
-  const before = own && MONTH_BEFORE.test(line) ? monthsAway(own, -1) : null;
+  const parts = [...periods.filter(isMonthly), ...partsNamed(line, own)];
+  // A year's report has no month of its own: "12月环比增长" there is against November.
+  const [only, ...others] = ofYear ? parts.filter((each) => monthNumber(each) !== null) : [];
+  const from = ofYear ? (others.length === 0 ? only : undefined) : own;
+  const before = from && MONTH_BEFORE.test(line) ? monthsAway(from, -1) : null;
   const yearBefore = ofYear ? { year: (own.year ?? 0) - 1 } : own && monthsAway(own, -12);
   const lastYear = YEAR_BEFORE.test(line) ? yearBefore : null;
   return distinct([

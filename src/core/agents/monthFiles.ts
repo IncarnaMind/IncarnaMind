@@ -7,12 +7,21 @@ import { matchingTerms } from "../answers/citing";
 import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckSentence } from "./access";
 import { byRank } from "./diversePassages";
-import { ownPeriodSwap, periodsAsked } from "./ownPeriodPassages";
+import {
+  type AskedSpan,
+  gapLines,
+  MANY_MONTHS,
+  type MonthsHeld,
+  missingOf,
+  monthLabel,
+  type UnreadMonth,
+} from "./monthGaps";
+import { ownPeriodSwap, periodsAsked, type SheetFile } from "./ownPeriodPassages";
 import { yieldTurnIfLong } from "./passagesWithPauses";
 import { nameWithoutPeriod, periodsNamed } from "./periodNames";
 import type { SentencePassages } from "./preloadCheckPassages";
-import type { Period } from "./statedPeriods";
-import { countsFinancially, monthsIn } from "./textYear";
+import { type Period, periodsIn } from "./statedPeriods";
+import { countsFinancially, monthsIn, type YearOfText } from "./textYear";
 import { FIGURE_SEARCH_PARAMETERS } from "./workbookFigurePassages";
 import { WORKBOOK_EVIDENCE_OMITTED_NOTE } from "./workbookPageSize";
 import type { ResolveWorkbookPassagesDeps, WorkbookPassageCandidate } from "./workbookRowPassages";
@@ -31,6 +40,9 @@ export interface PeriodMonths {
   readonly files: readonly MonthFile[];
   /** The month the text's own year begins in. */
   readonly starts: number;
+  /** The months of its periods no file like these holds, with the one there that can't be read. */
+  readonly gaps: ReadonlyMap<number, UnreadMonth | null>;
+  readonly held: MonthsHeld;
 }
 
 /** What a sentence is given in place of `picked`, and the months it is about. */
@@ -39,8 +51,6 @@ interface OfMonths<P> {
   readonly months?: PeriodMonths;
 }
 
-const MANY_MONTHS =
-  /\b(?:average|mean|best|worst|strongest|weakest|highest|lowest|peak|every month|each month|monthly)\b|平均|最[高低多少好差强弱佳]|每月|各月|月度|冠军|垫底/i;
 const YEAR_SO_FAR =
   /\b(?:year[- ]to[- ]date|YTD|so far this year|this year so far|since January)\b|今年以来|年初至今|年初以来|本年累计|今年累计/i;
 
@@ -70,6 +80,37 @@ function longerAsked(
   return ofOneMonth && !MANY_MONTHS.test(text) ? [] : asked.filter(isLonger);
 }
 
+/** The year a sentence is about where its text gives none: the last it names. */
+function yearSaid(text: string): Period | undefined {
+  const years = periodsIn(text).periods.flatMap(({ year, part, unsure }) =>
+    year === undefined || part || unsure ? [] : [year],
+  );
+  return years.length > 0 ? { year: Math.max(...years) } : undefined;
+}
+
+/** `asked` without the text's whole year where the sentence is about a part of it. */
+const narrowest = (asked: readonly Period[]) =>
+  asked.filter(
+    ({ year, part }) => part || !asked.some((other) => other.part && other.year === year),
+  );
+
+/** The months of `period`, and those there must be a workbook for, `there` being those there are. */
+function spanOf(
+  period: Period,
+  text: string,
+  own: Period | undefined,
+  year: YearOfText,
+  there: ReadonlySet<number>,
+): AskedSpan {
+  const months = monthsIn(period, year);
+  const last = own?.part
+    ? Math.max(...monthsIn(own, year))
+    : YEAR_SO_FAR.test(text)
+      ? Math.max(...months.filter((each) => there.has(each)))
+      : Number.POSITIVE_INFINITY;
+  return { months, needed: months.filter((each) => each <= last) };
+}
+
 async function monthFileFinder<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
   found: readonly (readonly P[])[],
@@ -80,21 +121,30 @@ async function monthFileFinder<P extends WorkbookPassageCandidate>(
   const none = (_at: number, _inScope: ReadonlySet<string>, picked: readonly P[]) => ({ picked });
   const year = periods?.year;
   if (!periods || !year) return none;
-  const askedOf = sentences.map((sentence) => {
+  const ownOf = sentences.map(({ text }) => periods.own[0] ?? yearSaid(text));
+  const askedOf = sentences.map((sentence, at) => {
     if (year.starts === 1 && countsFinancially(sentence.text)) return [];
     const frame = deps.frameById.get(sentence.frame ?? Number.NaN);
-    return longerAsked(sentence, periodsAsked(sentence, periods.own, frame), periods.own[0]);
+    const own = ownOf[at];
+    const ofText = periods.own.length > 0 ? periods.own : own ? [own] : [];
+    return longerAsked(sentence, periodsAsked(sentence, ofText, frame), own);
   });
   if (!askedOf.some((asked) => asked.length > 0)) return none;
-  const files = periods.workbooks(scope).flatMap((file) => {
-    const period = periods.periodOf(file.id);
-    if (!period?.part?.startsWith("m")) return [];
-    const month = Number(period.part.slice(1)) - 1;
-    return [{ ...file, year: period.year, month, kind: nameWithoutPeriod(file.name) }];
-  });
-  /** `files` for one of `months`; one that leaves its year out is for the last of them it can be. */
-  const forOneOf = (months: readonly number[]) =>
-    files.flatMap(({ year: own, month, ...file }) => {
+  const ofMonths = <F extends SheetFile>(given: readonly F[]) =>
+    given.flatMap((file) => {
+      const period = periods.periodOf(file.id);
+      if (!period?.part?.startsWith("m")) return [];
+      const month = Number(period.part.slice(1)) - 1;
+      return [{ ...file, year: period.year, month, kind: nameWithoutPeriod(file.name) }];
+    });
+  const files = ofMonths(periods.workbooks(scope));
+  const unread = ofMonths(periods.unread());
+  /** Those for one of `months`; one that leaves its year out is for the last of them it can be. */
+  const forOneOf = <F extends { year: number | undefined; month: number }>(
+    given: readonly F[],
+    months: readonly number[],
+  ) =>
+    given.flatMap(({ year: own, month, ...file }) => {
       const at = months.findLast((each) =>
         own === undefined ? each % 12 === month : each === own * 12 + month,
       );
@@ -103,13 +153,20 @@ async function monthFileFinder<P extends WorkbookPassageCandidate>(
 
   let turnStarted = Date.now();
   const hitsOf = new Map<string, readonly P[]>();
-  const ofSentence = new Map<
-    number,
-    { shown: P; likeOf(passage: P): number; files: ReturnType<typeof forOneOf> }
-  >();
+  interface Held {
+    shown: P;
+    likeOf(passage: P): number;
+    files: ReturnType<typeof forOneOf<(typeof files)[number]>>;
+    others: Held["files"];
+    unread: ReadonlyMap<number, UnreadMonth>;
+  }
+  const ofSentence = new Map<number, Held>();
   for (const [at, sentence] of sentences.entries()) {
     const wanted = (askedOf[at] ?? []).flatMap((period) => monthsIn(period, year));
-    const holding = forOneOf(wanted.sort((a, b) => a - b));
+    const holding = forOneOf(
+      files,
+      wanted.sort((a, b) => a - b),
+    );
     if (new Set(holding.map((file) => file.at)).size < 2) continue;
     const query = queryOf(sentence);
     const among = holding.map(({ id }) => id);
@@ -125,18 +182,30 @@ async function monthFileFinder<P extends WorkbookPassageCandidate>(
       matchingTerms(terms, text).length + rowsNamed(text, sentence.text);
     const like = Math.max(0, ...hits.map(likeOf));
     // A line of the board's deck is as near a store count as any sheet: the months are for a
-    // figure whose own words a sheet has.
-    if (like === 0 || like * 2 < Math.max(...(found[at] ?? []).map(likeOf), 0)) continue;
+    // figure whose own words a sheet has, or one of its rows.
+    const ofRow = hits.some(({ text = "" }) => rowsNamed(text, sentence.text) > 0);
+    const most = Math.max(...(found[at] ?? []).map(likeOf), 0);
+    if (like === 0 || (!ofRow && like * 2 < most)) continue;
     const [shown] = byRank(hits.filter((each) => likeOf(each) === like));
     const kind = holding.find(({ id }) => id === shown?.documentId)?.kind;
     const alike = holding.filter((file) => file.kind === kind).sort((a, b) => a.at - b.at);
     if (shown && new Set(alike.map((file) => file.at)).size > 1) {
-      ofSentence.set(at, { shown, likeOf, files: alike });
+      const alikeUnread = forOneOf(unread, wanted).filter((file) => file.kind === kind);
+      ofSentence.set(at, {
+        shown,
+        likeOf,
+        files: alike,
+        others: holding.filter((file) => file.kind !== kind),
+        unread: new Map(
+          alikeUnread.map(({ at: month, name, reading }) => [month, { name, reading }]),
+        ),
+      });
     }
   }
 
   return (at, inScope, picked) => {
     const of = ofSentence.get(at);
+    const text = sentences[at]?.text ?? "";
     const reached = of?.files.filter(({ id }) => inScope.has(id)) ?? [];
     if (!of || reached.length < 2) return { picked };
     const names = reached.map(({ name }) => name);
@@ -144,9 +213,37 @@ async function monthFileFinder<P extends WorkbookPassageCandidate>(
       documentId: id,
       name,
       ...(folder && names.indexOf(name) !== names.lastIndexOf(name) && { folder }),
-      month: `${Math.floor(month / 12)}-${String((month % 12) + 1).padStart(2, "0")}`,
+      month: monthLabel(month),
     }));
-    const months = { files: listed, starts: year.starts };
+    const there = new Set(reached.map((file) => file.at));
+    const own = ownOf[at];
+    const spansOf = (asked: readonly Period[]) =>
+      asked.map((period) => spanOf(period, text, own, year, there));
+    const asked = askedOf[at] ?? [];
+    const months: PeriodMonths = {
+      files: listed,
+      starts: year.starts,
+      gaps: new Map(
+        missingOf(spansOf(narrowest(asked)), there).map((each) => [
+          each,
+          of.unread.get(each) ?? null,
+        ]),
+      ),
+      held: {
+        text,
+        spans: spansOf(asked),
+        files: new Map(
+          [...reached, ...of.others.filter(({ id }) => inScope.has(id))].map((file) => [
+            file.id,
+            { at: file.at, kind: file.kind },
+          ]),
+        ),
+        named: periodsNamed(text, own).flatMap((each) =>
+          isLonger(each) ? [] : monthsIn(each, year),
+        ),
+        unread: of.unread,
+      },
+    };
     const ids = new Set(reached.map(({ id }) => id));
     if (!inScope.has(of.shown.documentId) || picked.some(({ documentId }) => ids.has(documentId))) {
       return { picked, months };
@@ -190,7 +287,9 @@ export function withMonthFiles(
     months && shown.has(sentence.n) ? [months] : [],
   );
   const files = new Map(given.flatMap((each) => each.files.map((file) => [file.documentId, file])));
-  if (files.size === 0 || files.size > MOST_NAMED) return how;
+  const missing = gapLines(new Map(given.flatMap(({ gaps }) => [...gaps])));
+  if (files.size === 0) return how;
+  if (files.size > MOST_NAMED) return [how, ...missing].join("\n");
   const listed = [...files.values()]
     .sort((a, b) => a.month.localeCompare(b.month))
     .map(
@@ -198,7 +297,13 @@ export function withMonthFiles(
         `${month}: ${JSON.stringify(name)}${folder ? ` in ${JSON.stringify(folder)}` : ""} (documentId ${documentId})`,
     );
   const starts = given[0]?.starts ?? 1;
-  return [how, MONTH_FILES_LINE, ...(starts > 1 ? [yearLine(starts)] : []), ...listed].join("\n");
+  return [
+    how,
+    MONTH_FILES_LINE,
+    ...(starts > 1 ? [yearLine(starts)] : []),
+    ...listed,
+    ...missing,
+  ].join("\n");
 }
 
 /** What a page says to do, with what stands on this page alone. */

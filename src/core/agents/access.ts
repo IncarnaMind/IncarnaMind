@@ -2245,6 +2245,7 @@ export function createAgentAccess(
     checkTargetsMod,
   );
   const {
+    monthGaps,
     withPassages,
     offerPassages,
     fitted,
@@ -6665,11 +6666,12 @@ export function createAgentAccess(
             }
           }
           // Asked for only on a report that can land: each of these asks is made once (#5093).
+          const overPeriods = monthGaps.standing(task, reported, workings);
           const looked = conversationFiles
-            ? reported
+            ? overPeriods
             : otherLanguages.searchedResults(
                 itsCheck,
-                reported,
+                overPeriods,
                 allDocumentsOfGrant(grant) ? null : mind.folderId,
                 lineOf,
                 (n, languages) => {

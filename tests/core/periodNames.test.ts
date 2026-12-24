@@ -130,6 +130,16 @@ describe("the periods a text and its sentences are for", () => {
     expect(periodsNamed(line, { year: 2027, part: "m1" })).toEqual(periods);
   });
 
+  // protects=a month's growth in a year's report comes with the month it grew from; fails_when=only a text for one month can say "the month before", or one of several months is guessed at
+  it.each([
+    ["In December the South was up 5% on the month before.", ["m12", "m11"]],
+    ["1月华南区收入环比增长5%。", ["m1", "m12"]],
+    ["In October and in December the North beat the previous month.", ["m10", "m12"]],
+    ["Revenue rose by 5% month on month.", []],
+  ])("reads %s in a year's report", (line, parts) => {
+    expect(periodsNamed(line, { year: 2026 }).map(({ part }) => part)).toEqual(parts);
+  });
+
   // protects=a quarter's or a year's source still answers for its month, after the month's own; fails_when=another year's or quarter's does, or a wider source counts as much as the month's
   it("tells the month's source from one that holds the month and from another's", () => {
     expect(answers({ part: "m11" }, own)).toBe(2);
