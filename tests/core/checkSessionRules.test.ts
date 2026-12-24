@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { sessionPageRules, sessionRules } from "../../src/core/agents/checkSessionRules";
 import { howToJudge, type JudgingRules, rulesText } from "../../src/core/agents/ownCheck";
 import { buildAgentShim } from "../helpers/agents";
+import { untilStopped } from "../helpers/checkInConversation";
 import { type Agent, called, type Given, mindIdOf, runner, written } from "../helpers/ownRunShared";
 
 const RULES = "Judge every sentence below by these rules";
@@ -93,6 +94,40 @@ describe("a whole check's rules in the session's own instructions (#4036)", () =
       expect(textsOf(again ?? {})).toEqual(expect.arrayContaining(textsOf(first ?? {})));
       expect(after?.how).toContain(NAMED);
       expect(after?.how).not.toContain(RULES);
+    } finally {
+      await core.close();
+    }
+  }, 180_000);
+
+  // protects=a check carried on after Stop begins its new session with the rules, and its first page only names them; fails_when=the new session has them in neither its instructions nor its pages
+  it("gives the rules to the session that carries a stopped check on", async () => {
+    const seen: Given[] = [];
+    let reportedOnce: () => void = () => undefined;
+    const firstReported = new Promise<void>((resolve) => {
+      reportedOnce = resolve;
+    });
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const page = (await called(agent, "check_mind_yourself", { mindId })).given;
+      seen.push(page);
+      await reported(agent, mindId, page);
+      if (seen.length > 1) return { kind: "finished", reply: "" };
+      reportedOnce();
+      return untilStopped(request);
+    });
+    const { core, mindId, ended } = await written(run.adapter, LINES, { log: LOG });
+    try {
+      await core.checkWithOwnAi(mindId);
+      await firstReported;
+      await core.stopOwnAiCheck(mindId);
+      expect((await ended()).at(-1)?.outcome).toBe("stopped");
+      await core.checkWithOwnAi(mindId);
+      await expect.poll(() => seen.length, { timeout: 30_000 }).toBe(2);
+      expect(run.runs[1]?.rules?.text).toBe(run.runs[0]?.rules?.text);
+      expect(run.runs[1]?.rules?.text).toContain(RULES);
+      expect(seen[1]?.how).toContain(NAMED);
+      expect(seen[1]?.how).not.toContain(RULES);
+      expect(textsOf(seen[1] ?? {})).not.toEqual(textsOf(seen[0] ?? {}));
     } finally {
       await core.close();
     }
