@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       from:
-        description: The earlier release's tag, such as v0.1.0-alpha.9
+        description: The earlier release's tag, such as v0.1.0-alpha.10
         required: true
         type: string
       os:
@@ -38,11 +38,11 @@ concurrency:
 
 jobs:
   upgrade:
-    name: Upgrade from ${{ inputs.from || 'v0.1.0-alpha.9' }} on ${{ inputs.os || 'macos' }}
+    name: Upgrade from ${{ inputs.from || 'v0.1.0-alpha.10' }} on ${{ inputs.os || 'macos' }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os || 'macos'] }}
     timeout-minutes: 300
     env:
-      FROM: ${{ inputs.from || 'v0.1.0-alpha.9' }}
+      FROM: ${{ inputs.from || 'v0.1.0-alpha.10' }}
       INCARNAMIND_UPGRADE_SIZE: ${{ inputs.size || 'small' }}
       CONFIG: e2e/upgrade/playwright.upgrade.config.ts
     steps:
