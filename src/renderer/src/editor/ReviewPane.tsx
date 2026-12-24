@@ -271,7 +271,11 @@ export function ReviewPane({
           who={who}
           onChange={(next) => update({ who: next })}
         />
-        <PaneMenu editor={editor} mindId={mindId} />
+        <PaneMenu
+          editor={editor}
+          mindId={mindId}
+          onDecided={() => focusCard(list, closeButton, selected)}
+        />
         <button
           ref={closeButton}
           type="button"
@@ -424,7 +428,16 @@ function AuthorMenu({
   );
 }
 
-function PaneMenu({ editor, mindId }: { editor: Editor; mindId: string }) {
+function PaneMenu({
+  editor,
+  mindId,
+  onDecided,
+}: {
+  editor: Editor;
+  mindId: string;
+  /** With nothing left waiting the menu goes, and its focus with it. */
+  onDecided(): void;
+}) {
   const t = useT();
   const menu = usePopoverMenu({ focus: "first", align: "end" });
   const waiting = useEditorState({
@@ -437,6 +450,7 @@ function PaneMenu({ editor, mindId }: { editor: Editor; mindId: string }) {
   const decide = (ids: string[], outcome: "accept" | "reject") => {
     menu.close();
     decideInPane(editor, mindId, ids, outcome);
+    onDecided();
   };
   const item = (testId: string, label: string, ids: string[], outcome: "accept" | "reject") => (
     <button

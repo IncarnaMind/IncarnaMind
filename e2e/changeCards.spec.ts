@@ -225,7 +225,7 @@ test("side Change Card explains itself, takes a queued follow-up (waiting -> wor
 
     const followUpInput = card.getByTestId("change-card-followup-input");
     await followUpInput.fill("Keep it concise and lowercase");
-    await followUpInput.press("Enter");
+    await pointAndClick(window, card.getByTestId("change-card-followup-send"));
 
     const status = card.getByTestId("change-card-followup-status");
     await expect(status).toHaveText("Waiting its turn…", { timeout: 15_000 });

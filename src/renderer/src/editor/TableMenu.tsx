@@ -72,11 +72,6 @@ export function TableMenu({ editor }: { editor: Editor }) {
     };
   }, [editor]);
 
-  // Its Delete takes the open menu away with the table, which never says it closed.
-  useEffect(() => {
-    if (block === null) setOpen(false);
-  }, [block]);
-
   useEffect(() => {
     if (!asked) return;
     setAsked(false);

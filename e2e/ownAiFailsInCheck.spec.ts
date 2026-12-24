@@ -406,7 +406,7 @@ test("a check whose program is gone opens Settings, and one with no Documents ad
       "Harbour notes",
       LINES.slice(0, 2).map((text) => ({ text })),
     );
-    for (const name of ["claude", "claude.cmd"]) await rm(join(bin, name), { force: true });
+    for (const name of ["claude", "codex"]) await rm(programAt(bin, name));
     const settings = window.getByTestId("settings");
     const inSettings = async () => {
       await expect(settings.getByTestId("agents-settings")).toBeVisible();

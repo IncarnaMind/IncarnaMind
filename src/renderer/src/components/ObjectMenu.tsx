@@ -247,6 +247,13 @@ export function ObjectMenu({
     wasOpen.current = menu.open;
     openChanged.current?.(menu.open);
   }, [menu.open]);
+  // An item such as Delete table takes the button away before its menu has closed.
+  useEffect(
+    () => () => {
+      if (wasOpen.current) openChanged.current?.(false);
+    },
+    [],
+  );
   useEffect(() => {
     const element = button.current;
     if (!element) return;

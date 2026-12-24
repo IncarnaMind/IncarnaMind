@@ -429,7 +429,7 @@ test("a sentence only an exported Note's file says is checked again once the Use
       .toBe(2);
     await expectDocumentStatus(window, "Harbour times");
 
-    const mindId = await writeNote(window, "Harbour memo", [{ text: OWN }]);
+    const mindId = await writeNote(window, "Harbour memo", [{ text: OWN }, { text: ELSEWHERE }]);
     await openFromAllByKey(window, `mind:${mindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
     await checkNote(window);

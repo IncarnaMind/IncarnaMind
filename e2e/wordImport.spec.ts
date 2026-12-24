@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { unzip } from "../tests/helpers/docx";
@@ -27,6 +27,7 @@ import {
   frontMindName,
   importWordFromMenu,
   interceptOpenDialog,
+  interceptShowItemInFolder,
   launchApp,
   motionSettled,
   openDocumentMenu,
@@ -34,6 +35,7 @@ import {
   openPageMenu,
   openSettings,
   pageMenuButton,
+  pathsShown,
   pointAndClick,
   removeDataFolder,
   savedLine,
@@ -853,8 +855,11 @@ test("From {file} in the page's ⋯ menu opens the original beside the Mind at t
   await setLanguage(window, "zh-CN");
   await openPageMenu(window);
   await expect(items.getByTestId("page-from")).toHaveText("来自“Supply agreement.docx”");
-  await expect(items.getByTestId("page-show-original")).toHaveText(/^在(访达|文件夹)中显示$/);
-  await window.keyboard.press("Escape");
+  const showOriginal = items.getByTestId("page-show-original");
+  await expect(showOriginal).toHaveText(/^在(访达|文件夹)中显示$/);
+  await interceptShowItemInFolder(app);
+  await pointAndClick(window, showOriginal);
+  await expect.poll(() => pathsShown(app)).toEqual([await realpath(path)]);
   await app.close();
 });
 
