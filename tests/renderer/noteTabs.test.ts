@@ -308,6 +308,28 @@ describe("tabs in a Note", () => {
     expect(tabTexts(editor)).toEqual(["Two ferries were refitted.", "Sailings ran on time."]);
   });
 
+  test("Backspace on the empty first line of a tab does nothing, in the Note's first tab too (#5175)", async () => {
+    for (const index of [0, 1]) {
+      const editor = noteWith([
+        tab("ferry", "Ferry"),
+        { type: "paragraph" },
+        paragraph("Sailings ran on time."),
+        tab("fleet", "Fleet"),
+        { type: "paragraph" },
+      ]);
+      openNoteTab(editor, index);
+      const { from } = noteTabsOf(editor.state).tabs[index] ?? { from: 0 };
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from + 1)),
+      );
+      const before = editor.state.doc.toJSON();
+      press(editor, "Backspace");
+      await keyDone();
+      expect(editor.state.doc.toJSON()).toEqual(before);
+      expect(open(editor)).toBe(index);
+    }
+  });
+
   test("the keys stay in the tab: Backspace at its start and Delete at its end do nothing, ⌘A selects it", async () => {
     const editor = noteWith(FERRY_REPORT);
     openNoteTab(editor, 1);
