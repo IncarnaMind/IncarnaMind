@@ -727,7 +727,7 @@ async function launch(places: Places) {
     ({ dialog, shell, app: electronApp }, { sources, out, calendars }) => {
       // The browser: a calendar's sign-in page sends it straight back, and nothing else opens.
       shell.openExternal = async (url: string) => {
-        if (url.startsWith(calendars)) await fetch(url);
+        if (url.startsWith(calendars)) void fetch(url).catch(() => undefined);
       };
       let asked = 0;
       dialog.showOpenDialog = (async (...args: unknown[]) => {
