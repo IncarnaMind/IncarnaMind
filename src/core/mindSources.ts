@@ -6,6 +6,9 @@
  * writes over that file, which the Document reads as a new version: the text
  * of the version a Citation quotes stays for that Citation (ADR-0010, #79).
  *
+ * Any AI may read it as it reads a Document, so it holds nothing the User left out of what an AI
+ * is given (ADR-0022), nor is it named after it.
+ *
  * A Mind's own snapshot is never evidence for that Mind (see ./documents/evidence).
  */
 import { randomUUID } from "node:crypto";
@@ -13,8 +16,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { formatDate, formatTime } from "../shared/dates";
 import { translate } from "../shared/i18n";
-import { mindName } from "../shared/naming";
-import type { Document, Mind, MindSourceUpdate } from "./api";
+import type { Document, Mind, MindSourceSaved, MindSourceUpdate } from "./api";
 import { hashBytes } from "./documents/files";
 import type { SnapshotFile } from "./documents/web";
 import { writeWholeFile } from "./documents/writeWhole";
@@ -22,6 +24,7 @@ import { NotFoundError } from "./errors";
 import { exportLabels } from "./exports/labels";
 import { renderMarkdown } from "./exports/markdown";
 import type { Language } from "./language";
+import { leftOutCount } from "./leftOut";
 import type { MindContent } from "./mindContent";
 import { type Block, type Inline, readBlocks } from "./mindText";
 
@@ -30,6 +33,8 @@ export interface MindSourcesDependencies {
   now(): string;
   language(): Language;
   minds: { get(mindId: string): Mind };
+  /** The Mind's name without a first line the User left out; "" for none. */
+  nameOf(mindId: string): string;
   content: Pick<MindContent, "read">;
   documents: {
     yourNoteDocument(mindId: string): Document | null;
@@ -95,18 +100,20 @@ export function mindSnapshotMarkdown(input: {
 export function createMindSources(deps: MindSourcesDependencies) {
   const { dataDir, now, documents } = deps;
 
-  const blocksOf = (mindId: string): Block[] =>
-    deps.content.read(mindId, (fragment) =>
-      readBlocks(fragment, {
+  const contentOf = (mindId: string) =>
+    deps.content.read(mindId, (fragment) => ({
+      blocks: readBlocks(fragment, {
         includeQuestions: false,
         footnote: () => ({ source: "", unverified: false }),
         trimBeforeCitation: true,
+        leftOutText: () => "",
       }),
-    );
+      leftOut: leftOutCount(fragment),
+    }));
 
   /** Its title, as a Document's name may be: a Document's name is at most 500 characters. */
   const nameOf = (mind: Mind): string =>
-    (mindName(mind) || translate(deps.language(), "mind.untitled")).slice(0, 500);
+    (deps.nameOf(mind.id) || translate(deps.language(), "mind.untitled")).slice(0, 500);
 
   /**
    * The snapshot's words. Two Documents can't hold the same file (ADR-0003), so
@@ -117,18 +124,21 @@ export function createMindSources(deps: MindSourcesDependencies) {
     mind: Mind,
     snapshotAt: string,
     exceptDocumentId: string | null,
-  ): string => {
+  ): { markdown: string; leftOut: number } => {
+    const { blocks, leftOut } = contentOf(mind.id);
     const markdown = mindSnapshotMarkdown({
       name: nameOf(mind),
       snapshotAt,
-      blocks: blocksOf(mind.id),
+      blocks,
       language: deps.language(),
     });
     const bytes = new TextEncoder().encode(markdown);
-    if (!documents.contentHashInUse(hashBytes(bytes), exceptDocumentId)) return markdown;
-    return `${markdown}\n${translate(deps.language(), "mindSource.unique", {
+    if (!documents.contentHashInUse(hashBytes(bytes), exceptDocumentId))
+      return { markdown, leftOut };
+    const unique = translate(deps.language(), "mindSource.unique", {
       code: documentId.slice(0, 8),
-    })}\n`;
+    });
+    return { markdown: `${markdown}\n${unique}\n`, leftOut };
   };
 
   /** The snapshot's file, whole or not at all, dated when it was taken rather than when it was written. */
@@ -142,14 +152,15 @@ export function createMindSources(deps: MindSourcesDependencies) {
     return writeWholeFile(path, new TextEncoder().encode(markdown), at);
   }
 
-  async function create(mindId: string): Promise<Document> {
+  async function create(mindId: string): Promise<MindSourceSaved> {
     const mind = deps.minds.get(mindId);
     const id = randomUUID();
     const at = now();
-    const file = await writeSnapshot(id, markdownOf(id, mind, at, null), at);
+    const { markdown, leftOut } = markdownOf(id, mind, at, null);
+    const file = await writeSnapshot(id, markdown, at);
     const document = documents.addYourNote(id, nameOf(mind), file, mind.id);
     if (mind.folderId !== null) deps.assign(document.id, mind.folderId);
-    return documents.get(document.id);
+    return { ...documents.get(document.id), leftOut };
   }
 
   async function update(mindId: string): Promise<MindSourceUpdate> {
@@ -159,7 +170,7 @@ export function createMindSources(deps: MindSourcesDependencies) {
     const at = now();
     const previousText = await readFile(document.path, "utf8");
     const previousSnapshotAt = document.yourNote?.snapshotAt ?? at;
-    const markdown = markdownOf(document.id, mind, at, document.id);
+    const { markdown, leftOut } = markdownOf(document.id, mind, at, document.id);
     await writeSnapshot(document.id, markdown, at);
     await documents.checkNow(document.path);
     if (document.name !== nameOf(mind)) documents.rename(document.id, nameOf(mind));
@@ -171,6 +182,7 @@ export function createMindSources(deps: MindSourcesDependencies) {
       previousSnapshotAt,
       snapshotText: markdown,
       snapshotAt: at,
+      leftOut,
     };
   }
 
@@ -179,11 +191,11 @@ export function createMindSources(deps: MindSourcesDependencies) {
      * Saves a snapshot of the Mind, or updates the one it has: the issue's
      * "Use as a source" and "Update the snapshot" (#335).
      */
-    async use(mindId: string): Promise<Document> {
+    async use(mindId: string): Promise<MindSourceSaved> {
       const mind = deps.minds.get(mindId);
       if (!documents.yourNoteDocument(mind.id)) return create(mind.id);
-      const updated = await update(mind.id);
-      return updated.document;
+      const { document, leftOut } = await update(mind.id);
+      return { ...document, leftOut };
     },
 
     /** Writes the Mind's words again over its snapshot's file, a new version of the Document. */

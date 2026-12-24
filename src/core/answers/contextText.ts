@@ -53,6 +53,8 @@ interface Naming {
   documents: Documents;
   ids?: ContextCitations | undefined;
   missingNumber?: string | undefined;
+  /** Without what the User left out of what an AI is given (ADR-0022): an Answer's fingerprint reads all. */
+  isGiven?: boolean;
 }
 
 const textOf = (value: unknown) => (typeof value === "string" ? value : null);
@@ -128,6 +130,7 @@ const readOptions = (naming: Naming): ReadOptions => ({
   footnote: (attributes) => citationSource(attributes, naming),
   trimBeforeCitation: false,
   ...(naming.missingNumber && { missingNumber: naming.missingNumber }),
+  ...(naming.isGiven && { leftOutText: () => "" }),
 });
 
 /**
@@ -157,8 +160,9 @@ export function elementMarkdown(
   review?: ReviewReading,
   ids?: ContextCitations,
   missingNumber?: string,
+  isGiven = false,
 ): string {
-  const naming = { documents, ids, missingNumber };
+  const naming = { documents, ids, missingNumber, isGiven };
   return blocksMarkdown(readBlock(element, readingOf(element, naming, review)), naming).trim();
 }
 

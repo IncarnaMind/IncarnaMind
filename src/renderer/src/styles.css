@@ -1616,7 +1616,7 @@
     box-shadow: inset 0 0 0 1.25px var(--color-danger);
     color: var(--color-danger);
   }
-  .check-row[data-part="ownViews"] .mind-health-icon {
+  .check-row:is([data-part="ownViews"], [data-part="worksOut"]) .mind-health-icon {
     background: var(--color-chip);
     color: var(--color-ink-secondary);
   }
@@ -8896,7 +8896,7 @@
   }
   .citation-marker[data-check="cant-check"],
   .citation-card--cant-check,
-  .margin-check[data-check="own-view"],
+  .margin-check:is([data-check="own-view"], [data-check="works-out"]),
   .citation-card--own-view {
     --check-ink: var(--color-ink-secondary);
     --check-wash: var(--color-chip);

@@ -96,6 +96,8 @@ export function readConversationSourceDocs(
     readonly fileStatus: DocumentFileStatus;
   }[],
   unreadPartial: readonly { readonly id: string; readonly notRead: string }[] = [],
+  /** An untitled Note's name as an AI may read it; absent: its first line. */
+  gatedAutoTitle?: (mindId: string) => string,
 ): ConversationFileSourceDoc[] {
   const notReadById = new Map(unreadPartial.map((each) => [each.id, each.notRead]));
   const metaById = new Map(
@@ -107,10 +109,11 @@ export function readConversationSourceDocs(
         failure_reason: string | null;
         meeting_mind_id: string | null;
         meeting_title: string | null;
+        meeting_auto_title: string | null;
         meeting_kind: string | null;
       }>(
         `SELECT d.id, d.folder_id, d.updated_at, d.failure_reason, d.meeting_mind_id,
-                COALESCE(NULLIF(n.title, ''), n.auto_title, '') AS meeting_title,
+                n.title AS meeting_title, n.auto_title AS meeting_auto_title,
                 m.kind AS meeting_kind
            FROM documents d
            LEFT JOIN minds n ON n.id = d.meeting_mind_id AND n.deleted_at IS NULL
@@ -125,7 +128,12 @@ export function readConversationSourceDocs(
     const meeting: MeetingTranscriptMeta | undefined =
       meta && meta.meeting_mind_id !== null
         ? {
-            title: (meta.meeting_title ?? "").trim(),
+            title: (
+              meta.meeting_title ||
+              (meta.meeting_auto_title
+                ? (gatedAutoTitle?.(meta.meeting_mind_id) ?? meta.meeting_auto_title)
+                : "")
+            ).trim(),
             kind: meta.meeting_kind === "memo" ? "memo" : "meeting",
           }
         : undefined;

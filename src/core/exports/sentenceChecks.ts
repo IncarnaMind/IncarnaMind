@@ -17,7 +17,6 @@ export type ParsedExportOptions = Required<
   Omit<ExportMindOptions, "includeMyComments" | "checkComments">
 > & { includeMyComments?: boolean };
 
-import { withPageConfirmed } from "../../shared/scanConfirmed";
 import {
   canShowPassage,
   evaluateSentenceMarkWall,
@@ -113,7 +112,7 @@ export function failedSentences(
     const ofFootnote = isFootnote(marked.element);
     if (ofFootnote && context.withholdsNote?.(marked.element)) continue;
     const { cited } = marked;
-    const check = withPageConfirmed(marked.check);
+    const check = reading.asNow(marked.check);
     const { id } = check;
     const shown = reading.ofMarked(marked, check);
     const names = new Set<string>();

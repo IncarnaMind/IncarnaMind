@@ -251,7 +251,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await runCommand(window, "deleted.empty", t("deleted.emptyAction"));
       await expect(ask.getByRole("heading")).toHaveText(t("deleted.confirm.title.empty"));
       await pointAndClick(window, ask.getByRole("button", { name: t("deleted.confirm.cancel") }));
-      await expect(ask).toHaveCount(0);
+      await expect(ask).toBeHidden();
       await expect(deleted).toHaveCount(4);
       await runCommand(window, "deleted.empty", t("deleted.emptyAction"));
       await pointAndClick(window, ask.getByTestId("confirm-delete-permanently"));
@@ -326,7 +326,17 @@ for (const language of ["en", "zh-CN"] as const) {
       const collected = window.locator('[data-testid="mind-editor"]:visible').first();
       await expect(collected.locator("blockquote").first()).toContainText(words);
       await expect(collected).toContainText("风险登记表");
+      // The line of what was done stands over the export's, not on it.
+      const [saved, done] = await Promise.all([
+        window.getByTestId("annotation-export-line").boundingBox(),
+        window.getByTestId("undo-pill").boundingBox(),
+      ]);
+      if (!saved || !done) throw new Error("The export's line or the undo line isn't drawn.");
+      expect(done.y + done.height).toBeLessThanOrEqual(saved.y);
       await capture(window, `folder-collected-${language}`);
+      const beside = window.getByTestId("tab-group").last();
+      await pointAndClick(window, beside.getByTestId("tab-close"));
+      await expect(window.getByTestId("tab-group")).toHaveCount(1);
 
       // Cite as: the kind of source changes, is kept, and Undo takes it back.
       const typeNow = async () =>
@@ -337,8 +347,10 @@ for (const language of ["en", "zh-CN"] as const) {
           documentId,
         );
       const before = await typeNow();
+      // The Note of its highlights has its name too.
+      const costs = allItem(window, "Harbour costs").and(window.locator('[data-kind="markdown"]'));
       await openAll(window);
-      await fromAllItemMenu(window, allItem(window, "Harbour costs"), "document.citeAs");
+      await fromAllItemMenu(window, costs, "document.citeAs");
       const citing = window.getByTestId("all-cite-as").getByTestId("cite-as");
       const type = citing.getByTestId("reference-type");
       await type.selectOption("report");
@@ -350,7 +362,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
       await expect(citing).toHaveCount(0);
 
-      // Eight Notes in tabs: ⌘4 to ⌘8 show the tab at that place.
+      // Eight Notes in tabs: ⌃4 to ⌃8 show the tab at that place, with Alt on Windows and Linux.
+      const placeKey = process.platform === "darwin" ? "Control" : "Alt";
       await setWindowSize(app, window, 1440, 800);
       const notes: string[] = [];
       for (let number = 1; number <= 9; number++) {
@@ -370,7 +383,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(frontMindName(window)).toHaveText("Note 8");
       for (const place of [4, 6, 7, 8]) {
         const wanted = await tabs.nth(place - 1).getAttribute("data-tab-id");
-        await window.keyboard.press(`ControlOrMeta+${place}`);
+        await window.keyboard.press(`${placeKey}+${place}`);
         await expect(inFront).toHaveAttribute("data-tab-id", `${wanted}`);
       }
       await capture(window, `tabs-by-key-${language}`);
@@ -382,10 +395,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect.poll(() => urlsOpened(app)).toEqual(["https://citationstyles.org/"]);
       await capture(window, `citation-style-foot-${language}`);
       await window.keyboard.press("Escape");
-      await expect(styles).toHaveCount(0);
+      await expect(styles).toBeHidden();
 
       // The tabs to the right of the one in front close; those to its left stay.
-      await window.keyboard.press("ControlOrMeta+4");
+      await window.keyboard.press(`${placeKey}+4`);
       const kept = await tabs.evaluateAll((all) =>
         all.slice(0, 4).map((tab) => tab.getAttribute("data-tab-id")),
       );
@@ -395,18 +408,25 @@ for (const language of ["en", "zh-CN"] as const) {
         await tabs.evaluateAll((all) => all.map((tab) => tab.getAttribute("data-tab-id"))),
       ).toEqual(kept);
 
-      // A Note, then a Document, beside what is in front, from ⌘K on its row in All.
+      // A Note, then a Document, selected in All and opened beside it from ⌘K.
       const groups = window.getByTestId("tab-group");
       await openAll(window);
-      await allItem(window, "Note 9").getByTestId("all-open").focus();
+      const toggle = (item: Locator) =>
+        item.getByTestId("all-open").click({ modifiers: ["ControlOrMeta"] });
+      const note = allItem(window, "Note 9");
+      await toggle(costs);
+      await toggle(note);
       await runCommand(window, "mind.openBeside", t("command.openBeside"));
       await expect(groups).toHaveCount(2);
       await expect(groups.last().getByTestId("mind-tab")).toHaveText("Note 9");
-      await allItem(window, "Harbour costs").getByTestId("all-open").focus();
-      await runCommand(window, "document.openBeside", t("command.openBeside"));
-      await expect(groups).toHaveCount(2);
-      await expect(groups.last().getByTestId("viewer")).toBeVisible();
+      await toggle(note);
+      await toggle(costs);
+      await runCommand(window, "document.openBeside", t("command.openBesideLeft"));
+      await expect(groups).toHaveCount(3);
+      await expect(groups.first().getByTestId("viewer")).toBeVisible();
       await capture(window, `opened-beside-${language}`);
+      await pointAndClick(window, groups.first().getByTestId("tab-close"));
+      await expect(groups).toHaveCount(2);
 
       // Groups of unequal width are made equal.
       const widths = async () =>
@@ -429,6 +449,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await addDocuments(window, [join(sources, "Tender.txt")]);
       await openDocumentAt(window, { documentId: await documentIdOf(window, "Tender") });
       await expect(look).toHaveCount(1);
+      await window.getByTestId("viewer").getByText("The tender closes on Friday.").click();
       await runCommand(window, "tab.keep", t("command.tab.keep"));
       await expect(look).toHaveCount(0);
       await expect(window.getByTestId("document-tab").filter({ hasText: "Tender" })).toHaveCount(1);

@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type * as Y from "yjs";
 import { readAppLink } from "../../shared/appLinks";
 import { citedLocation } from "../../shared/citations";
 import { graphemeBoundary } from "../../shared/graphemes";
@@ -9,6 +10,7 @@ import type { Translate } from "../../shared/locations";
 import { mindName } from "../../shared/naming";
 import { paperFor } from "../../shared/printDocument";
 import { logActivity, silentLogger } from "../activityLog";
+import type { CoreAdapters } from "../adapters";
 import { createAgentFiles } from "../agentFiles";
 import { createAiOutputs } from "../aiOutputs";
 import { checkedVersionOf, createFileChecks } from "../answers/checks/fileChecks";
@@ -20,16 +22,17 @@ import { MAX_NAME_LENGTH } from "../documents";
 import { MindReadOnlyError } from "../errors";
 import { createEventHub } from "../events";
 import { systemRegion } from "../language";
+import { leavesOut } from "../leftOut";
 import { isKnownKind } from "../mindAccess";
 import { createMinds } from "../minds";
-import { migrate, openDatabase } from "../storage";
+import { firstLineOf } from "../mindText";
+import { type Database, migrate, openDatabase } from "../storage";
 import { createTimings } from "../timing/timings";
 import { createUnsavedChanges } from "../unsavedChanges";
 import type { Stage0 } from "./late";
 import { DATABASE_FILE } from "./types";
 
-export function setupStorage(ctx: Stage0) {
-  const { adapters, bind, late } = ctx;
+export function openStorage(adapters: CoreAdapters): Database {
   const { dataDir } = adapters.paths;
   mkdirSync(dataDir, { recursive: true });
   const db = openDatabase(join(dataDir, DATABASE_FILE));
@@ -41,6 +44,12 @@ export function setupStorage(ctx: Stage0) {
     db.close();
     throw error;
   }
+  return db;
+}
+
+export function setupStorage(ctx: Stage0 & { db: Database }) {
+  const { adapters, bind, db, late } = ctx;
+  const { dataDir } = adapters.paths;
   const now = () => (adapters.now?.() ?? new Date()).toISOString();
   const timings = createTimings({
     db,
@@ -178,10 +187,24 @@ export function setupStorage(ctx: Stage0) {
     events.emit("minds.changed", listedMinds());
     aiOutputs.notify();
   };
+  /**
+   * A Note's name for what is read like any Document: an untitled Note's first line that the User
+   * didn't leave out of what an AI is given (ADR-0022), "" for none.
+   */
+  const givenMindName = (mindId: string): string => {
+    const found = minds.locate(mindId);
+    if (!found || found.titled || found.name === "") return found?.name ?? "";
+    const { name } = found;
+    const read = (blocks: Y.XmlFragment) =>
+      leavesOut(blocks) ? firstLineOf(blocks, { forAi: true }) : name;
+    return found.deletedAt === null
+      ? late.content.peek(mindId, read)
+      : late.content.peekDeleted(mindId, read);
+  };
   function renameJoinedTranscripts(mind: Mind): void {
     const transcripts = late.documents.rows().filter((each) => each.meetingMindId === mind.id);
     if (transcripts.length === 0) return;
-    const displayed = mindName(mind).trim();
+    const displayed = givenMindName(mind.id).trim();
     const name = displayed
       ? translate(late.settings.get().language, "meetings.transcript.name", { meeting: displayed })
       : translate(late.settings.get().language, "meetings.transcript.nameAlone");
@@ -237,6 +260,7 @@ export function setupStorage(ctx: Stage0) {
     db,
     events,
     fileChecks,
+    givenMindName,
     handedFiles,
     knownSecrets,
     linkedItem,

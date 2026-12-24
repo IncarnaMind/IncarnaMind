@@ -48,6 +48,7 @@ const ROW_KEY = {
   ownNotes: "ownNotes",
   notYetCited: "canBeCited",
   ownViews: "ownViews",
+  worksOut: "worksOut",
   checking: "checking",
   toCheck: "notChecked",
   cantCheck: "cantCheck",

@@ -63,6 +63,7 @@ import {
   type WaitingSentences,
   WORD_ATOM_NODE,
 } from "../../api";
+import { isLeftOut } from "../../leftOut";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
 import type { NoteParagraph, RecordCiteNote, RecordCitePlace } from "../../recordCites/referents";
 import { askedIn } from "./checkingMark";
@@ -70,9 +71,11 @@ import { earlierCutsOf } from "./earlierCuts";
 import {
   type FigureOccurrence,
   figuresInMind,
+  givenLayouts,
   headingAbove,
+  namedAsGiven,
   readAbove,
-  type TableLayout,
+  type TableLayouts,
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
@@ -224,7 +227,7 @@ export const claimTextOf = (sentence: SelectedSentence): string =>
  */
 export function checkText(
   sentence: SelectedSentence,
-  layouts?: Map<Y.XmlElement, TableLayout>,
+  layouts: TableLayouts = givenLayouts(),
 ): {
   claim: string;
   projection?: InlineTextProjection;
@@ -237,7 +240,10 @@ export function checkText(
   );
   // A table cell's words alone don't say what its figure is; its table's header row and cell labels do (#3825).
   // Charts keep their own figure context so chart prompts stay unchanged.
-  const words = wrapsRead(wordsOf(sentence.element));
+  // Of a Block the User left out, a model is given the words they chose alone.
+  const words = wrapsRead(
+    isLeftOut(sentence.element) ? claimTextOf(sentence) : wordsOf(sentence.element),
+  );
   const around =
     sentence.element.nodeName === CHART_NODE
       ? (sentence.figures?.find((figure) => figure.label)?.context ?? words)
@@ -248,7 +254,9 @@ export function checkText(
     ...(sentence.projection && { projection: sentence.projection }),
     context: [...readAbove(sentence.element).map(wrapsRead), around].join("\n\n"),
     near: [headingAbove(sentence.element).heading, around].filter(Boolean).join("\n\n"),
-    ...(worked.length > 0 && { figures: withAboveNow(worked, sentence.element) }),
+    ...(worked.length > 0 && {
+      figures: withAboveNow(namedAsGiven(worked, sentence.element, layouts), sentence.element),
+    }),
   };
 }
 

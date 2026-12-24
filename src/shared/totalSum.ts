@@ -4,6 +4,7 @@ import {
   figureOf,
   inOneUnit,
   otherwiseThanSum,
+  perText,
   readAlike,
   sumLike,
   withinRounding,
@@ -53,7 +54,7 @@ export interface TotalSum {
   rows: { row: number; label: string; figure: string; value: number }[];
 }
 
-interface Cell {
+export interface Cell {
   row: number;
   label: string;
   text: string;
@@ -70,16 +71,16 @@ const TOTAL_LABEL =
  * What a row's label makes it here, where a gap is only a question: a wider reading than
  * `labelRole`'s, so "Total sales" is a total too.
  */
-function totalRole(label: string): NonNullable<FootingEntry["role"]> {
+export const totalRole = perText((label): NonNullable<FootingEntry["role"]> => {
   const role = extendedLabelRole(label);
   if (role !== "detail") return role;
   const bare = label.trim();
   if (!TOTAL_LABEL.test(bare)) return "detail";
   if (/^sub|小计/iu.test(bare)) return "subtotal";
   return /^grand|总计/iu.test(bare) ? "grand-total" : "total";
-}
+});
 
-interface Added {
+export interface Added {
   total: Cell;
   figure: Figure;
   parts: { cell: Cell; figure: Figure }[];
@@ -127,7 +128,7 @@ function addedUp(cells: readonly Cell[], style: FigureStyle): Map<number, Added 
  * Whether the arithmetic alone leaves it open that the rows are the total's parts: an average or a
  * share, a row left out, a rounded sum, a row counted within another. Then nothing is said.
  */
-function unsure(
+export function unsure(
   { total, figure, parts, footing }: Added,
   heading: string,
   summed: (row: number) => boolean,
@@ -157,7 +158,7 @@ function unsure(
 }
 
 /** The styles that read a column's figures apart, the usual one first. */
-function stylesOf(cells: readonly Cell[]): readonly FigureStyle[] {
+export function stylesOf(cells: readonly Cell[]): readonly FigureStyle[] {
   const has = (kind: string) =>
     cells.some((cell) => cell.figure?.ambiguous.some((each) => each.kind === kind));
   const separators = has("separator");
@@ -185,7 +186,7 @@ const wholeRow = (slots: readonly (TotalSlot | null)[]): string | null => {
   return written.length === 1 && only && only.span > 1 ? only.text.trim() : null;
 };
 
-interface Column {
+export interface Column {
   heading: string;
   cells: Cell[];
   /** The first row's figure where nothing marks that row as a heading: a part, or a year over the column. */
@@ -194,7 +195,7 @@ interface Column {
   unread: boolean;
 }
 
-function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Column {
+export function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Column {
   const marked = rows.some(({ slots }) => slots.some((slot) => slot?.header));
   let heading = "";
   let first: Cell | null = null;

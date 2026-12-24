@@ -1220,6 +1220,7 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
       checking: rows.filter((row) => row.shown.state === "checking").length,
       kept: rows.filter((row) => row.shown.state === "kept").length,
       ownViews: rows.filter((row) => row.shown.state === "own-view").length,
+      worksOut: rows.filter((row) => row.shown.state === "works-out").length,
     },
     checkedAt: latest?.checkedAt ?? null,
     model: latest?.model ?? null,

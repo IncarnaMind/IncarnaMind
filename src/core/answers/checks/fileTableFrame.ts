@@ -11,7 +11,7 @@ import {
   type SectionsRead,
   type SentenceContext,
   sentenceContext,
-  type TableLayout,
+  type TableLayouts,
 } from "./figureOccurrences";
 import { mayHead, spanOf, tableGridHeadings } from "./verifyTableGrid";
 import { type TableCache, tableRowFrame } from "./verifyTables";
@@ -109,7 +109,7 @@ export function rowGivenWith(element: Y.XmlElement, tableCache?: TableCache): Ju
 /** `sentenceContext` for a line of a Word file, a PDF or a deck. */
 export function fileLineContext(
   element: Y.XmlElement,
-  layouts: Map<Y.XmlElement, TableLayout>,
+  layouts: TableLayouts,
   title: string,
   read: SectionsRead,
   tableCache: TableCache,

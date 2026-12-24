@@ -3,10 +3,10 @@ import { takesOnlyAt } from "../../../shared/cellLists";
 import type { Verification } from "../../../shared/verification";
 import { numbersOfBlock } from "./citedNumbers";
 import {
+  givenLayouts,
   type SentenceContext,
   sectionsRead,
   sentenceContext,
-  type TableLayout,
 } from "./figureOccurrences";
 import { fileLineContext } from "./fileTableFrame";
 import { questionBeside } from "./formLines";
@@ -40,8 +40,8 @@ export function contextReader(
 ): (line: Pick<SelectedSentence, "element" | "from" | "to" | "text">) => LineContext {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification);
-  const grids = new Map<Y.XmlElement, TableLayout>();
-  const read = sectionsRead();
+  const grids = givenLayouts();
+  const read = sectionsRead(true);
   const sumsOf = lineSumsReader(verification);
   const framed = (element: Y.XmlElement): LineContext =>
     perCellWorkbook
@@ -53,7 +53,7 @@ export function contextReader(
           : {};
   return (line) => {
     const { element } = line;
-    const sums = sumsOf(element);
+    const sums = sumsOf(line);
     const row =
       verification && wholeRowOf({ element, text: textOf(element) }, verification, tableCache);
     const context = framed(element);
