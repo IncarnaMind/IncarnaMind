@@ -2,24 +2,15 @@ import type { Dirent } from "node:fs";
 import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "../core/adapters";
-import {
-  type ConversationFilesEvictOptions,
-  UnverifiedConversationFolderError,
-} from "../core/agents/conversationFilesAdapter";
+import type { ConversationFilesEvictOptions } from "../core/agents/conversationFilesAdapter";
 import { EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
-import {
-  canSafelyClearDir,
-  removeMirroredFolder,
-  runBatchedAll,
-  wholeLibraryOf,
-} from "./conversationFilesDirs";
+import { removeMirroredFolder, wholeLibraryOf } from "./conversationFilesDirs";
 import { clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
-import { throwIfSkipped, throwWithLeftBehind } from "./conversationFilesLeft";
-import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
+import type { ConversationFilesState } from "./conversationFilesState";
 import type { ClearOneDeps } from "./conversationFilesStoreOptions";
-import { folderQueueKey } from "./conversationFilesVerify";
-import { CONVERSATION_KEY, conversationOfFolder } from "./conversationsFolder";
+import { folderQueueKey, type KeyedQueue } from "./conversationFilesVerify";
+import { CONVERSATION_KEY } from "./conversationsFolder";
 
 export interface RootSweepDeps {
   readonly state: ConversationFilesState;
@@ -120,8 +111,8 @@ export async function evictUnrecordedRootFolders(
   deps: RootSweepDeps,
   options: ConversationFilesEvictOptions,
   protectedNow: (key: string) => boolean,
-  enqueue: <T>(key: string, task: () => Promise<T>) => Promise<T>,
-  enqueueFolder: <T>(folderKey: string, task: () => Promise<T>) => Promise<T>,
+  enqueue: KeyedQueue,
+  enqueueFolder: KeyedQueue,
 ): Promise<number> {
   if (await deps.state.wasCorrupt()) return 0;
   const root = await deps.currentRoot();
@@ -193,108 +184,6 @@ export async function evictUnrecordedRootFolders(
     }
   }
   return removed;
-}
-
-/** Walks `root` to clear any remaining owned conversation folders not already visited (#4392). */
-async function clearRootConversations(
-  root: string,
-  attemptedFolders: ReadonlySet<string>,
-  persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }>,
-  deleteKey: (key: string) => Promise<void>,
-  log?: Logger,
-  loggedUnverifiedFolders?: Set<string>,
-  restoreKey?: (key: string, entry: RecordedConversationDir) => Promise<void>,
-  logAmbiguousOrphans?: boolean,
-  onLeft?: (folder: string) => void,
-): Promise<unknown[]> {
-  let entries: Dirent[] = [];
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch (error) {
-    return errorCode(error) === "ENOENT" ? [] : [error];
-  }
-  return runBatchedAll(
-    entries.filter((entry) => entry.isDirectory() || entry.isSymbolicLink()),
-    async (entry) => {
-      const child = join(root, entry.name);
-      if (attemptedFolders.has(child)) return;
-      if (entry.isSymbolicLink()) {
-        if (conversationOfFolder(entry.name)) throw new UnverifiedConversationFolderError(child);
-        return;
-      }
-      const found = persisted.find((each) => each.entry.folder === child);
-      if (found) {
-        if (!(await canSafelyClearDir(child, root))) {
-          throw new UnverifiedConversationFolderError(child);
-        }
-        await deleteKey(found.key);
-      }
-      const outcome = await removeMirroredFolder(child, found?.entry, {
-        root,
-        loggedUnverifiedFolders,
-        logAmbiguousOrphans,
-        log,
-        onLeft,
-      });
-      if (outcome === "skipped") {
-        if (found) await restoreKey?.(found.key, found.entry).catch(() => undefined);
-        throw new UnverifiedConversationFolderError(child);
-      }
-    },
-  );
-}
-
-/** Clears all known, persisted, and root-resident mirrored Library folders (#4392). */
-export async function clearAllConversationFolders(
-  deps: RootSweepDeps,
-  bump: (key: string) => number,
-  enqueue: <T>(key: string, task: () => Promise<T>) => Promise<T>,
-): Promise<void> {
-  const root = await deps.currentRoot();
-  const errors: unknown[] = [];
-  let persisted: ReadonlyArray<{ key: string; entry: RecordedConversationDir }> = [];
-  try {
-    persisted = await deps.state.all();
-  } catch (error) {
-    errors.push(error);
-  }
-  const keys = [...new Set([...deps.knownKeys, ...persisted.map((each) => each.key)])];
-  for (const key of keys) bump(key);
-  const persistedByKey = new Map(persisted.map((each) => [each.key, each.entry]));
-  const attemptedFolders = new Set<string>();
-  const left = new Set<string>();
-  const keyErrors = await runBatchedAll(keys, (key) =>
-    enqueue(key, async () => {
-      let skippedFolder: string | undefined;
-      const outcome = await clearOneConversationFolder(deps, key, {
-        preloadedRecord: persistedByKey.get(key) ?? null,
-        attemptedFolders,
-        onSkippedFolder: (folderPath) => {
-          skippedFolder = folderPath;
-        },
-        onLeft: (folder) => left.add(folder),
-      });
-      throwIfSkipped(outcome, skippedFolder);
-    }),
-  );
-  errors.push(...keyErrors);
-  if (root) {
-    errors.push(
-      ...(await clearRootConversations(
-        root,
-        attemptedFolders,
-        persisted,
-        (key) => deps.state.delete(key),
-        deps.log,
-        deps.loggedUnverifiedFolders,
-        (key, entry) => deps.state.set(key, entry),
-        deps.logAmbiguousOrphans,
-        (folder) => left.add(folder),
-      )),
-    );
-  }
-  if (errors.length === 0) await deps.state.clear();
-  throwWithLeftBehind(errors, left);
 }
 
 /**

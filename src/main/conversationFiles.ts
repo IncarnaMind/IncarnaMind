@@ -9,6 +9,7 @@ import type {
 } from "../core/agents/conversationFilesAdapter";
 import { createFilesWork, EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
 import { createSliceYielder } from "../core/sliceYielder";
+import { clearAllConversationFolders } from "./conversationFilesClearAll";
 import {
   prepareSyncItems,
   syncFilesSliced,
@@ -25,7 +26,6 @@ import { syncListings } from "./conversationFilesListings";
 import { createCopiesRemover } from "./conversationFilesNarrow";
 import { recordedMethods } from "./conversationFilesRecorded";
 import {
-  clearAllConversationFolders,
   evictOneConversationKey,
   evictUnrecordedRootFolders,
   markConversationPendingClear,
@@ -270,7 +270,7 @@ export function createConversationFilesStore(
     },
 
     clearAll() {
-      const cleared = clearAllConversationFolders(clearDeps, bump, enqueue);
+      const cleared = clearAllConversationFolders(clearDeps, bump, enqueue, enqueueFolder);
       return work.track(cleared, EVERY_CONVERSATION);
     },
 
