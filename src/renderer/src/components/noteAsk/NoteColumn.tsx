@@ -831,7 +831,7 @@ function Turn({
           </ol>
         ) : turn.problem === "app-closed" && turn.changedCount === 0 ? (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
-            <span>{t("noteAsk.problem.app-closed")}</span>
+            <span>{t("noteAsk.problem.app-closed")}</span>{" "}
             {canReaskTurn(turn) && (
               <button
                 type="button"
