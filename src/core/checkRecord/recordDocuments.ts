@@ -5,6 +5,7 @@ import {
   shownDocumentName,
 } from "../../shared/citations";
 import type { Translate } from "../../shared/locations";
+import { savedPageSource } from "../../shared/webSource";
 import type { CitationAttributes, RecordCiteResult } from "../api";
 import type { CheckRecordDocument } from "../documents/sideTables";
 import type { Language } from "../language";
@@ -16,6 +17,22 @@ const readsTheSame = (live: CheckRecordDocument | undefined, sha256: string | nu
   live && sha256 !== null && live.readAlike?.includes(sha256)
     ? { sha256Now: live.contentHash }
     : {};
+
+/** A file's name where it is kept; a web page's address, with the day the version checked was saved (#5152). */
+function whereKept(
+  live: CheckRecordDocument | undefined,
+  sha256: string | null,
+  language: Language,
+  t: Translate,
+): string | null {
+  if (!live) return null;
+  if (!live.web) return fileNameOf(live.path);
+  const { address, versions } = live.web;
+  const saved = versions.find((each) => each.contentHash === sha256);
+  return saved
+    ? savedPageSource({ address, savedAt: saved.fetchedAt }, language, t, { compact: false })
+    : address;
+}
 
 export function documentOf(
   attributes: Partial<CitationAttributes>,
@@ -38,7 +55,7 @@ export function documentOf(
       t,
       language,
     ),
-    file: live ? (live.web?.address ?? fileNameOf(live.path)) : null,
+    file: whereKept(live, sha256, language, t),
     deleted: live === undefined,
     size: live && sha256 !== null && live.contentHash === sha256 ? live.size : null,
     sha256,
@@ -51,7 +68,11 @@ export function documentOf(
 /** A record cite's resolved source is its stable id, never a same-content replacement. */
 export function recordCiteDocumentOf(
   cite: RecordCiteResult,
-  { documents, t }: { documents: readonly CheckRecordDocument[]; t: Translate },
+  {
+    language,
+    documents,
+    t,
+  }: { language: Language; documents: readonly CheckRecordDocument[]; t: Translate },
 ): RecordDocument | null {
   const hasEvidence =
     cite.documentId !== undefined ||
@@ -68,7 +89,7 @@ export function recordCiteDocumentOf(
   const sha256 = cite.contentHash ?? null;
   return {
     name: live?.name ?? cite.documentName ?? (hasDocument ? t("export.unnamedDocument") : ""),
-    file: live ? (live.web?.address ?? fileNameOf(live.path)) : null,
+    file: whereKept(live, sha256, language, t),
     deleted: cite.documentId !== undefined && live === undefined,
     size: live && sha256 !== null && live.contentHash === sha256 ? live.size : null,
     sha256,

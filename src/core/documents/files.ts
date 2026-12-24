@@ -35,7 +35,7 @@ export const DOCUMENT_EXTENSIONS: Readonly<Record<DocumentKind, readonly string[
 
 /**
  * Document formats IncarnaMind doesn't read yet, by extension: a file with one
- * is left out of a search, and says so (#740), saved mail too (#5038). Other kinds
+ * is left out of a search, and says so (#740), saved mail (#5038) and web archives too (#5152). Other kinds
  * of file (programs, videos) aren't Documents, and aren't named.
  */
 export const UNREAD_FORMATS: ReadonlySet<string> = new Set([
@@ -63,6 +63,9 @@ export const UNREAD_FORMATS: ReadonlySet<string> = new Set([
   ".wpd",
   ".eml",
   ".msg",
+  ".mhtml",
+  ".mht",
+  ".webarchive",
 ]);
 
 const KINDS: ReadonlyMap<string, DocumentKind> = new Map(
@@ -219,6 +222,8 @@ export interface FoundFile {
   onlineOnly: boolean;
   /** Relative POSIX path of the enclosing Obsidian vault root inside the Linked folder, or null (#576). */
   vaultRoot?: string | null;
+  /** A picture or frame a browser saved beside a page, in its "page_files" folder: no new Document (#5152). */
+  besidePage?: true;
 }
 
 /**

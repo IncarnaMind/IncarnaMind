@@ -17,6 +17,10 @@ import {
 } from "../decode";
 import { ExtractionError, tooLargeToOpen } from "./errors";
 import { decodeHtmlEntities } from "./htmlEntities";
+import { htmlTitle } from "./htmlTitle";
+
+/** The HTML of a page's article alone; null to read the whole page. */
+export type ArticleOf = (source: string) => string | null;
 
 /** The most of a page this reads: past it the file is refused, not walked, at every open. */
 export const MAX_HTML_BYTES = 64 * 1024 * 1024;
@@ -151,14 +155,16 @@ interface Block {
  * A saved .html file's text as Markdown, with its headings. Throws
  * `ExtractionError` when the bytes aren't text, or are too large to read here.
  * `textEncoding`: when given from a stored Document, decodes with that recorded reading (`null`
- * decodes as before #4032) so the viewer matches Passages.
+ * decodes as before #4032) so the viewer matches Passages. `articleOf`: as `savedPageReader` gives
+ * it for a page a browser saved (#5152).
  */
 export function htmlMarkdown(
   bytes: Uint8Array,
   textEncoding?: string | null,
   documentId?: string,
+  articleOf?: ArticleOf,
 ): string {
-  return readHtml(bytes, textEncoding, documentId).markdown;
+  return readHtml(bytes, textEncoding, documentId, articleOf).markdown;
 }
 
 /** As `htmlMarkdown`, saying whether some of its characters may not have been read right (#4032). */
@@ -166,6 +172,7 @@ export function readHtml(
   bytes: Uint8Array,
   textEncoding?: string | null,
   documentId?: string,
+  articleOf?: ArticleOf,
 ): { markdown: string; unsure: boolean; damaged: boolean; encoding: string } {
   if (bytes.byteLength > MAX_HTML_BYTES) {
     throw tooLargeToOpen(MAX_HTML_BYTES / (1024 * 1024));
@@ -175,7 +182,7 @@ export function readHtml(
     throw new ExtractionError("binary", "The file holds binary data, not text.");
   }
   return {
-    markdown: htmlTextToMarkdown(source.text),
+    markdown: htmlTextToMarkdown(articleOf?.(source.text) ?? source.text),
     unsure: source.unsure,
     damaged: source.unsure && source.text.includes("\ufffd"),
     encoding: source.encoding,
@@ -542,14 +549,4 @@ export function htmlTextToMarkdown(source: string): string {
 export function htmlTitleOf(bytes: Uint8Array): string | null {
   const source = decodeHtml(bytes);
   return source === null ? null : htmlTitle(source.text);
-}
-
-/** A page's title as its `head` says, or null. */
-export function htmlTitle(source: string): string | null {
-  const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(source);
-  if (!title) return null;
-  const text = decodeHtmlEntities((title[1] ?? "").replace(/<[^>]*>/g, ""))
-    .replace(/\s+/g, " ")
-    .trim();
-  return text === "" ? null : text;
 }

@@ -1,5 +1,7 @@
 export const messages = {
   "webPages.add.added": "Added",
+  "webPages.add.byHand": "Open these in your browser, save them as PDF, and add the files.",
+  "webPages.add.byHand.one": "Open it in your browser, save it as PDF, and add the file.",
   "webPages.add.cancel": "Cancel",
   "webPages.add.confirm": "Add",
   "webPages.add.done": "Done",
@@ -13,6 +15,10 @@ export const messages = {
   "webPages.add.invalid": "Not a web address: {line}",
   "webPages.add.keepLook": "Keep the page as it looks",
   "webPages.add.label": "Addresses",
+  "webPages.add.linked":
+    "The linked pages that aren’t in your Documents. Take out any you don’t want.",
+  "webPages.add.linked.folder":
+    "The linked pages that aren’t in your Documents. Take out any you don’t want; the rest go in “{folder}”.",
   "webPages.add.note": "Paste an address, or several, one per line.",
   "webPages.add.title": "Add web pages",
   "webPages.copyAddress": "Copy address",
@@ -31,6 +37,7 @@ export const messages = {
   "webPages.localMode.once": "Fetch this page once",
   "webPages.notAdded": "Not added: {reason}",
   "webPages.openLive": "Open the live page",
+  "webPages.reason.cookie-notice": "it shows only its cookie notice",
   "webPages.reason.invalid-address": "it isn’t a web address",
   "webPages.reason.kept-inside": "this work stays inside its Folder, which can’t be found now",
   "webPages.reason.local-mode": "“Keep everything on this computer” is on",

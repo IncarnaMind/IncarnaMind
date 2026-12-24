@@ -8,10 +8,7 @@ import {
   useState,
 } from "react";
 import type { Document } from "../../../core/api";
-import { decodeDocumentText } from "../../../core/documents/decode";
 import { ExtractionError } from "../../../core/documents/formats/errors";
-import { htmlMarkdown } from "../../../core/documents/formats/html";
-import { rtfMarkdown } from "../../../core/documents/formats/rtf";
 import { lineUnits, markdownUnits, type SourceUnit } from "../../../core/documents/formats/text";
 import { findQuote, type TextRange } from "../../../shared/quoteMatch";
 import { useAnnotations, useDocumentAnnotations } from "../annotations";
@@ -27,6 +24,7 @@ import { type AnnotationRange, annotationRangesIn } from "./annotationMarks";
 import { type CitedArea, useCitedArea, useCitedAreaFailure } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
+import { type DocumentText, readDocumentText, shownTextOf } from "./documentText";
 import { MarkdownBlocks, MarkdownDocumentContext, Slice } from "./MarkdownBlocks";
 import { parseMarkdown } from "./markdown";
 import { scrollToTextTarget, useVaultLinks, VaultViewContext } from "./ObsidianBlocks";
@@ -51,7 +49,7 @@ type TextFailure = "viewer.textTooLarge" | "viewer.textUnreadable" | "viewer.tex
 
 type Loaded =
   | { kind: "loading" }
-  | { kind: "ready"; text: string }
+  | ({ kind: "ready" } & DocumentText)
   | { kind: "missing" }
   /** `retry`: the file could be read a second time; a refusal's couldn't. */
   | { kind: "failed"; key: TextFailure; message: string; retry?: boolean };
@@ -73,6 +71,10 @@ const NO_HIGHLIGHT: readonly TextRange[] = [];
 export function TextView({ document, target }: { document: Document; target: ViewerTarget }) {
   const t = useT();
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
+  const text = useMemo(
+    () => (loaded.kind === "ready" ? shownTextOf(loaded, target) : ""),
+    [loaded, target],
+  );
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [source, setSource] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -82,20 +84,14 @@ export function TextView({ document, target }: { document: Document; target: Vie
   useEffect(() => {
     const controller = new AbortController();
     loadDocumentBytes(document.id, controller.signal).then(
-      (bytes) => {
+      async (bytes) => {
         try {
-          // Decoded the way processing decodes it, so quotes from its Passages match: an RTF
-          // or HTML file as the text it reads as (#762), Markdown and text as written.
-          const text =
-            document.kind === "rtf"
-              ? rtfMarkdown(bytes)
-              : document.kind === "html"
-                ? htmlMarkdown(bytes, document.textEncoding, document.id)
-                : decodeDocumentText(bytes, document.textEncoding, document.id);
+          const read = await readDocumentText(document, bytes);
+          if (controller.signal.aborted) return;
           setLoaded(
-            text === null
+            read === null
               ? { kind: "failed", key: "viewer.textUnreadable", message: "" }
-              : { kind: "ready", text },
+              : { kind: "ready", ...read },
           );
         } catch (error) {
           // A reader that refuses a file (too large, or a broken one) says so here, never "loading" forever.
@@ -138,7 +134,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
       ? loaded.kind
       : loaded.kind === "failed"
         ? loaded.message || loaded.kind
-        : loaded.kind === "ready" && loaded.text.trim() === ""
+        : loaded.kind === "ready" && text.trim() === ""
           ? "empty"
           : null,
   );
@@ -155,12 +151,8 @@ export function TextView({ document, target }: { document: Document; target: Vie
   useViewerHandle("markdown", markdownHandle);
   const units = useMemo(
     () =>
-      loaded.kind !== "ready"
-        ? []
-        : markdown
-          ? markdownUnits(loaded.text, { literal })
-          : lineUnits(loaded.text),
-    [loaded, markdown, literal],
+      loaded.kind !== "ready" ? [] : markdown ? markdownUnits(text, { literal }) : lineUnits(text),
+    [loaded.kind, text, markdown, literal],
   );
   const outline = useMemo(() => (markdown ? headingsOf(units) : []), [markdown, units]);
   const reload = () => setAttempt((count) => count + 1);
@@ -175,7 +167,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
           )
         }
         placeGone={loaded.kind === "ready" && citedPlaceGone(target, units.length)}
-        find={loaded.kind === "ready" && loaded.text.trim() !== "" ? find : undefined}
+        find={loaded.kind === "ready" && text.trim() !== "" ? find : undefined}
       />
       {loaded.kind === "loading" ? (
         <OpeningDocument key={attempt} retry={reload} />
@@ -199,13 +191,13 @@ export function TextView({ document, target }: { document: Document; target: Vie
             </ViewerMessage>
           }
         />
-      ) : loaded.text.trim() === "" ? (
+      ) : text.trim() === "" ? (
         <ViewerMessage>{t("viewer.textEmpty")}</ViewerMessage>
       ) : (
         <MarkdownDocumentContext.Provider value={document.id}>
           <TextContent
             document={document}
-            text={loaded.text}
+            text={text}
             markdown={markdown}
             literal={literal}
             source={source}

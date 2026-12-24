@@ -51,7 +51,7 @@ import { useSidebarSlide } from "./useSidebarSlide";
 import { useWindowWidth } from "./useWindowWidth";
 import "./viewer/viewer.css";
 import { sidebarFrameClass } from "./components/ui";
-import { useWebPages } from "./webPages";
+import { addDroppedFiles, useWebPages } from "./webPages";
 
 const SIDEBAR = { min: 165, max: 480 };
 /** What the card keeps beside the sidebar (and an assistant docked beside it), at least. */
@@ -147,7 +147,6 @@ export function Workspace() {
   const device = useAppStore((state) => state.settings?.device);
   const layout = useAppStore((state) => state.layout);
   const setSidebar = useAppStore((state) => state.setSidebar);
-  const addDropped = useAppStore((state) => state.addDropped);
 
   useEffect(() => {
     void useMeetings.getState().load();
@@ -164,7 +163,7 @@ export function Workspace() {
       const path = exported ? files.pathForFile(exported) : "";
       if (path) void importReferenceFile(path);
       const rest = path ? dropped.filter((file) => file !== exported) : dropped;
-      if (rest.length > 0 || folders.length > 0) void addDropped(rest, folders);
+      if (rest.length > 0 || folders.length > 0) void addDroppedFiles(rest, folders);
     },
     (addresses) => void useWebPages.getState().add(addresses),
   );

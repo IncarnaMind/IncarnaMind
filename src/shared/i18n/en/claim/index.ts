@@ -37,6 +37,7 @@ import { messages as keptAsViewMessages } from "./keptAsView";
 import { messages as keptAsWrittenMessages } from "./keptAsWritten";
 import { messages as libraryMessages } from "./library";
 import { messages as limitMessages } from "./limit";
+import { messages as linkedPageMessages } from "./linkedPage";
 import { messages as markMessages } from "./mark";
 import { messages as moreMessages } from "./more";
 import { messages as noPassageMessages } from "./noPassage";
@@ -116,6 +117,7 @@ export const messages = {
   ...keptAsWrittenMessages,
   ...libraryMessages,
   ...limitMessages,
+  ...linkedPageMessages,
   ...markMessages,
   ...moreMessages,
   ...noPassageMessages,

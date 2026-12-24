@@ -2,6 +2,8 @@ import type { messages as english } from "../en/webPages";
 
 export const messages = {
   "webPages.add.added": "已添加",
+  "webPages.add.byHand": "请在浏览器中打开这些网页，另存为 PDF，再添加文件。",
+  "webPages.add.byHand.one": "请在浏览器中打开它，另存为 PDF，再添加文件。",
   "webPages.add.cancel": "取消",
   "webPages.add.confirm": "添加",
   "webPages.add.done": "完成",
@@ -14,6 +16,9 @@ export const messages = {
   "webPages.add.invalid": "不是网址：{line}",
   "webPages.add.keepLook": "保留网页原貌",
   "webPages.add.label": "网址",
+  "webPages.add.linked": "文中链接、但还不在你的文档中的网页。不需要的可以删去。",
+  "webPages.add.linked.folder":
+    "文中链接、但还不在你的文档中的网页。不需要的可以删去，其余会放入“{folder}”。",
   "webPages.add.note": "粘贴网址，多个网址每行一个。",
   "webPages.add.title": "添加网页",
   "webPages.copyAddress": "复制网址",
@@ -31,6 +36,7 @@ export const messages = {
   "webPages.localMode.once": "只抓取这一次",
   "webPages.notAdded": "未添加：{reason}",
   "webPages.openLive": "打开原网页",
+  "webPages.reason.cookie-notice": "网页只显示了 Cookie 提示",
   "webPages.reason.invalid-address": "这不是网址",
   "webPages.reason.kept-inside": "这项工作只在所在文件夹内进行，但现在找不到该文件夹",
   "webPages.reason.local-mode": "已开启“所有内容都留在这台电脑上”",

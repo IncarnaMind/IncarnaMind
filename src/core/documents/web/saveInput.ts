@@ -1,5 +1,6 @@
-import type { SaveWebPageInput } from "../../api";
+import type { Document, SaveWebPageInput } from "../../api";
 import { InvalidInputError, isRecord } from "../../errors";
+import type { FetchedPdf } from "./fetch";
 
 const PICTURE_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/png": "png",
@@ -37,6 +38,13 @@ export function parseSaveInput(input: unknown): SaveWebPageInput {
     ...(keepLook === undefined ? {} : { keepLook }),
     ...(localModeOnce === undefined ? {} : { localModeOnce }),
   };
+}
+
+/** Where a PDF at an address the User adds goes: kept as the file it is, not as a page (#5152). */
+export interface PdfKeeper {
+  /** The Document already kept from this address. */
+  at(address: string): Document | null;
+  keep(pdf: FetchedPdf, address: string): Promise<Document>;
 }
 
 /**

@@ -11,6 +11,7 @@ import { InvalidInputError, isRecord } from "../errors";
 import { KeyCharacterError, storedApiKey } from "../providers/apiKey";
 import { BUILT_IN_RERANKING_MODEL } from "../reranking";
 import { createSources, FIND_SOURCES_SENDS } from "../sources";
+import { createAddressPdfs } from "../sources/addressPdfs";
 import { createSourceHttp, SourceError } from "../sources/http";
 import { createSourceProviders, sourceKeySecret } from "../sources/providers";
 import { createWorkWall } from "../workWall";
@@ -44,6 +45,30 @@ export function setupSources(ctx: Stage5) {
   } = ctx;
   // Find sources (#296): searches Source providers with consent, never in local mode, and adds
   // what the User chooses to the Library, as Documents (open copies) or reference records.
+  const folder = join(dataDir, "Sources");
+  const addFile = async (
+    path: string,
+    folderId: string | null,
+    added: (documentId: string) => void,
+  ) => {
+    const batchId = batches.begin(folderId);
+    try {
+      const result = await documents.add([path], (documentId) => {
+        batches.added(batchId, documentId);
+        added(documentId);
+      });
+      return result.documents[0] ?? null;
+    } finally {
+      batches.done(batchId);
+    }
+  };
+  const addressPdfs = createAddressPdfs({
+    db,
+    now,
+    folder,
+    addFile,
+    document: (id) => documents.get(id),
+  });
   const sources = createSources({
     db,
     now,
@@ -61,22 +86,11 @@ export function setupSources(ctx: Stage5) {
       }
     }),
     http: createSourceHttp(pace, paceTimers),
-    folder: join(dataDir, "Sources"),
+    folder,
     checkFolder: (folderId) => {
       late.library.target({ groupId: folderId });
     },
-    async addFile(path, folderId, added) {
-      const batchId = batches.begin(folderId);
-      try {
-        const result = await documents.add([path], (documentId) => {
-          batches.added(batchId, documentId);
-          added(documentId);
-        });
-        return result.documents[0] ?? null;
-      } finally {
-        batches.done(batchId);
-      }
-    },
+    addFile,
     async savePage(address, folderId, added) {
       // A found source's copy is the text the User asked for, not how its page looks.
       let made = false;
@@ -199,6 +213,7 @@ export function setupSources(ctx: Stage5) {
     askedQuestion: (questionId) => readQuestionPlace(db, questionId),
   });
   return {
+    addressPdfs,
     folderOfNote,
     ownFiles,
     parseTurnPlace,
