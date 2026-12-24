@@ -19,8 +19,6 @@ on:
         description: Minutes left alone at the end of each round
         type: string
         default: "10"
-  push:
-    branches: [perf/beside-alpha9]
 
 permissions:
   contents: read
@@ -34,7 +32,7 @@ concurrency:
 
 jobs:
   versions:
-    name: Beside ${{ inputs.from || 'v0.1.0-alpha.9' }} on ${{ matrix.system }}
+    name: Beside ${{ inputs.from }} on ${{ matrix.system }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,9 +42,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 355
     env:
-      FROM: ${{ inputs.from || 'v0.1.0-alpha.9' }}
-      INCARNAMIND_VERSIONS_ROUNDS: ${{ inputs.rounds || '5' }}
-      INCARNAMIND_VERSIONS_IDLE_MINUTES: ${{ inputs.idle || '10' }}
+      FROM: ${{ inputs.from }}
+      INCARNAMIND_VERSIONS_ROUNDS: ${{ inputs.rounds }}
+      INCARNAMIND_VERSIONS_IDLE_MINUTES: ${{ inputs.idle }}
       INCARNAMIND_EARLIER_APP: ${{ github.workspace }}/earlier
       AUDIT_OUT: ${{ github.workspace }}/versions-out
     steps:
@@ -122,7 +120,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      FROM: ${{ inputs.from || 'v0.1.0-alpha.9' }}
+      FROM: ${{ inputs.from }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
