@@ -23,7 +23,7 @@ export const messages = {
   "library.fix.damaged.pdf": "Damaged file: save a copy from your PDF app, then add it",
   "library.fix.empty": "This file is empty",
   "library.fix.diskFull": "The disk is full. Free up space, and this file is read by itself",
-  "library.fix.emptyPictures": "No text in it; text inside pictures isn’t read",
+  "library.fix.emptyPictures": "No text in it; pictures alone aren’t read",
   "library.fix.emptySheets": "Its sheets have no cells with anything in them",
   "library.fix.encoding":
     "Read as {encoding}. If the letters look wrong, save it as UTF-8 and add it again.",

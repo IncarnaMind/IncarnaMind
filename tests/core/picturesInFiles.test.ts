@@ -18,6 +18,7 @@ import {
   deckRepeating,
   PICTURED_FORMATS,
   type PicturedFormat,
+  pdfRepeating,
   picturedFile,
   tableLines,
 } from "../helpers/picturedFiles";
@@ -138,6 +139,21 @@ describe("the pictures in a file", { timeout: 60_000 }, () => {
     await readAll(dataDir, document);
     expect(asked.mock.calls).toEqual([[1]]);
     expect((await found(core, "quarterly storage")).map(({ pageFrom }) => pageFrom)).toEqual([1]);
+  });
+
+  test("one on two pages of a PDF isn't read, and others of its size are", async () => {
+    const dataDir = await createTempDataFolder();
+    const { adapters, asked } = pictureReader(FEES);
+    const core = startCore(dataDir, adapters);
+    const path = await writeSourceFile(
+      await createSourceFolder(),
+      "Fees.pdf",
+      pdfRepeating([false, true, true, false, false]),
+    );
+    const [document] = await addAndProcess(core, [path]);
+    if (!document) throw new Error("not added");
+    await readAll(dataDir, document);
+    expect(asked.mock.calls).toEqual([[4], [5]]);
   });
 
   test("where the text reader can't be had, the file is ready and nothing is wrong with it", async () => {

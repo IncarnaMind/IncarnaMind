@@ -23,7 +23,7 @@ export const messages = {
   "library.fix.damaged.pdf": "文件已损坏：用 PDF 应用另存一份，再添加副本",
   "library.fix.empty": "这个文件是空的",
   "library.fix.diskFull": "磁盘已满。腾出空间后会自动读取这个文件",
-  "library.fix.emptyPictures": "里面没有文字；图片中的文字不会读取",
+  "library.fix.emptyPictures": "里面没有文字；只有图片的文件不会识别",
   "library.fix.emptySheets": "工作表中没有任何内容",
   "library.fix.encoding":
     "已按 {encoding} 读取，如果文字显示有误，请另存为 UTF-8 编码，然后重新添加",

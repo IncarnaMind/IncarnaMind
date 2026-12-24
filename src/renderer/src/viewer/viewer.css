@@ -750,6 +750,16 @@
     mix-blend-mode: multiply;
   }
 
+  .slide-picture-words {
+    @apply pointer-events-none absolute inset-0 overflow-clip leading-none text-transparent select-none;
+    mix-blend-mode: multiply;
+    > span {
+      @apply absolute whitespace-pre;
+      font-family: sans-serif;
+      transform-origin: 0 0;
+    }
+  }
+
   /* The Citation's check mark, in the page's margin beside its quote: the Mind's 18px mark. */
   .quote-mark {
     @apply pointer-events-auto absolute z-[1] flex h-[18px] items-center gap-0.5 rounded-sm pr-[5px] pl-[3px] font-sans text-small leading-[18px] tabular-nums select-none;

@@ -9,7 +9,7 @@ import { core } from "../core";
 import type { ViewerTarget } from "../store";
 import { quotesOf } from "./citedPlace";
 import type { DrawnWord } from "./docxDraw";
-import { startOf } from "./quoteSteps";
+import { addQuote, quoteSelector, startOf } from "./quoteSteps";
 import { scrollToElement } from "./viewScroll";
 
 interface ReadPicture {
@@ -112,12 +112,12 @@ export function useQuotedPictures({
     let opening: HTMLElement | null = null;
     let found = false;
     for (const [index, quote] of quotesOf(target).entries()) {
-      if (root.querySelector(`[data-quote-index="${index}"]`)) continue;
+      if (root.querySelector(quoteSelector(index))) continue;
       const picture = pictureOf(root, section()?.range ?? null, pictures, target, quote);
       if (!picture) continue;
       picture.dataset.cited = "";
       picture.dataset.quoteHighlight = "";
-      picture.dataset.quoteIndex = String(index);
+      addQuote(picture, index);
       found = true;
       if (index === startOf(target)) opening = picture;
     }

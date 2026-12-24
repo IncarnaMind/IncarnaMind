@@ -31,12 +31,24 @@ export const OTHER_QUOTE = "quote-highlight--other";
 /** The highlights of the quote the viewer is on, or of its only quote. */
 export const CURRENT_QUOTE = `[data-quote-highlight]:not(.${OTHER_QUOTE})`;
 
+/** The quotes a highlight is of: a picture outlined whole may be that of several (#5038). */
+const quotesOn = ({ dataset }: HTMLElement): number[] =>
+  dataset.quoteIndex === undefined ? [] : dataset.quoteIndex.split(" ").map(Number);
+
+/** The highlights of the quote at a place among those opened together. */
+export const quoteSelector = (quote: number) => `[data-quote-index~="${quote}"]`;
+
+/** Says that a highlight is of the quote at `quote`, beside any other it is of. */
+export function addQuote(element: HTMLElement, quote: number): void {
+  element.dataset.quoteIndex = [...quotesOn(element), quote].join(" ");
+}
+
 /** The quote a viewer is on, for its parts that place the Citation's mark beside it. */
 export const QuoteStepContext = createContext(0);
 
 /** Whether a quote's highlight is of the quote the viewer is on, or of its only quote. */
 export const isCurrentQuote = (element: HTMLElement, step: number) =>
-  element.dataset.quoteIndex === undefined || Number(element.dataset.quoteIndex) === step;
+  element.dataset.quoteIndex === undefined || quotesOn(element).includes(step);
 
 /** What a quote's highlight carries, drawn by React. */
 export const quoteIndexProps = (quote: number | undefined) =>
@@ -114,17 +126,12 @@ export function useQuoteSteps({
     const element = root.current;
     const marked =
       element && several ? [...element.querySelectorAll<HTMLElement>("[data-quote-index]")] : [];
-    const found =
-      known ??
-      [...new Set(marked.map((each) => Number(each.dataset.quoteIndex)))].sort((a, b) => a - b);
+    const found = known ?? [...new Set(marked.flatMap(quotesOn))].sort((a, b) => a - b);
     setPresent((was) =>
       was.length === found.length && was.every((each, at) => each === found[at]) ? was : found,
     );
     for (const each of marked) {
-      each.classList.toggle(
-        OTHER_QUOTE,
-        found.length > 1 && Number(each.dataset.quoteIndex) !== step,
-      );
+      each.classList.toggle(OTHER_QUOTE, found.length > 1 && !quotesOn(each).includes(step));
     }
   }, [drawn, step, several]);
 
@@ -134,7 +141,7 @@ export function useQuoteSteps({
       const next = present[Math.min(Math.max(at + by, 0), present.length - 1)];
       if (next === undefined || next === step) return;
       setChosen({ request: target.request, step: next });
-      const drawnHighlight = root.current?.querySelector(`[data-quote-index="${next}"]`);
+      const drawnHighlight = root.current?.querySelector(quoteSelector(next));
       if (drawnHighlight) drawnHighlight.scrollIntoView({ block: "center", inline: "nearest" });
       else reach?.(next);
     },

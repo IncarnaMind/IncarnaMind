@@ -18,6 +18,9 @@ import { type PictureWords, picturePassages, picturesOf, withPictures } from "./
  */
 const STARTED = "started";
 const STARTED_AGAIN = "started again";
+/** There once a Document's pictures couldn't be looked for, and twice: the third time is the last. */
+const FAILED = "failed";
+const FAILED_AGAIN = "failed again";
 
 export interface PicturedDocument {
   id: string;
@@ -128,7 +131,11 @@ export function createPictureStore({
 
     /** Says that a Document's pictures are being read, so one that stops the app is known. */
     start: ({ id, content_hash, pictures_read }: PicturedDocument) =>
-      setRead(id, content_hash, pictures_read === STARTED ? STARTED_AGAIN : STARTED),
+      setRead(
+        id,
+        content_hash,
+        pictures_read === STARTED || pictures_read === FAILED_AGAIN ? STARTED_AGAIN : STARTED,
+      ),
 
     /** Leaves a Document as it was before `start`. */
     stop: ({ id, content_hash, pictures_read }: PicturedDocument) =>
@@ -136,6 +143,13 @@ export function createPictureStore({
 
     finish: ({ id, content_hash }: PicturedDocument, reader: string) =>
       setRead(id, content_hash, reader),
+
+    /** Leaves a Document for the next start, at most twice, and then as read by `reader`. */
+    fail({ id, content_hash, pictures_read }: PicturedDocument, reader: string): void {
+      const earlier = pictures_read === FAILED || pictures_read === STARTED;
+      const left = pictures_read === FAILED_AGAIN ? reader : earlier ? FAILED_AGAIN : FAILED;
+      setRead(id, content_hash, left);
+    },
 
     /**
      * The Units whose pictures aren't read now: `scans`, read from their picture as a whole, and
