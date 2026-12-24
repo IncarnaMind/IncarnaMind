@@ -9,7 +9,8 @@
  * `FSWatcher.close()` (`uv__fsevents_close`) synchronously blocks the thread while waiting on the
  * daemon (#4407). On Linux, Node's JS `recursive_watch.js` throws synchronous `EACCES`/`EPERM`/
  * `ENOTDIR` inside `FSEvent._handle.onchange` when a watched root or subfolder turns unreadable.
- * We host macOS and Linux `fs.watch` on one unref'd worker thread so closing never stalls the main
+ * On Windows, libuv looks up each changed file's long name on the disk before it calls back
+ * (#4184). We host `fs.watch` on one unref'd worker thread so none of these stalls the main
  * process and per-folder Linux watch faults stay isolated from the core process and sibling
  * folders, and pair `fs.watch` with one shared CPU-budgeted sweep scheduler across all watched
  * folders (plus coalesced `checkNow()` on window focus/activate/wake).
