@@ -5,18 +5,6 @@ name: Run named specs
 # (docs/agents/checks.md). Apart from ci.yml, so a run never blocks or replaces a required check.
 # Nightly (nightly.yml) and the Windows sweep (windows-sweep.yml) run their specs through it too.
 on:
-  workflow_call:
-    inputs:
-      specs:
-        required: true
-        type: string
-      os:
-        required: true
-        type: string
-      batch:
-        description: Tells the runs of one caller apart, and from a run by hand
-        required: true
-        type: string
   workflow_dispatch:
     inputs:
       specs:
@@ -65,6 +53,11 @@ jobs:
     name: Specs on ${{ inputs.os }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os] }}
     timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        shard: ${{ fromJSON(inputs.specs == 'e2e/all.spec.ts' && '[1,2,3,4,5,6,7,8,9,10]' || '[1]') }}
     # The inputs reach the steps only as environment variables, never inside a script's text.
     env:
       SPECS: ${{ inputs.specs }}
@@ -72,7 +65,7 @@ jobs:
       GREP: ${{ inputs.grep }}
       WORKERS: ${{ inputs.workers }}
       PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/report.json
-      INCARNAMIND_KEEP_ARTIFACTS: "1"
+      CTL_DIR: ${{ github.workspace }}/ctl-out
     steps:
       - uses: actions/checkout@v7
       # The same check the helper makes before it dispatches: the specs must exist under e2e/, and
@@ -144,22 +137,21 @@ jobs:
             export DISPLAY=:98 INCARNAMIND_DISPLAYS=:98,:99
             args+=("--workers=${WORKERS:-2}")
           fi
+          mkdir -p "$CTL_DIR"
+          if [ "$SPECS" = e2e/all.spec.ts ]; then SPECS=$(node scripts/smoke-shard.mjs ${{ matrix.shard }} 10); fi
           npm run test:smoke -- $SPECS "${args[@]}"
-      # Every test's trace, video and window picture, passed or failed (e2e/app.ts).
-      - name: Upload the results
+      - name: Upload what was pressed
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: specs-${{ inputs.os }}${{ inputs.batch }}-${{ github.run_id }}
-          path: test-results/
+          name: pressed-${{ matrix.shard }}
+          path: ctl-out/
           retention-days: 7
-          if-no-files-found: ignore
-      # What the helper reads to say which specs passed, without downloading the videos.
       - name: Upload the report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: specs-report-${{ inputs.os }}${{ inputs.batch }}-${{ github.run_id }}
+          name: report-${{ matrix.shard }}
           path: test-results/report.json
           retention-days: 7
           if-no-files-found: ignore

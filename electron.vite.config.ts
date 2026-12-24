@@ -7,6 +7,7 @@ import { defineConfig } from "electron-vite";
 import { normalizePath, type Plugin } from "vite";
 import { buildId } from "./scripts/buildId";
 import { createBundledNoticesCollector } from "./scripts/bundledNotices.mjs";
+import { marked } from "./measure/marks.mjs";
 import { preparePythonRuntime } from "./scripts/pythonRuntime";
 
 /** Where the renderer finds pdf.js's data files, relative to its page (see src/renderer/src/viewer/pdfjs.ts). */
@@ -140,6 +141,37 @@ function lazyRendererModules(): Plugin {
   };
 }
 
+function controlMarks(): Plugin {
+  const root = normalizePath(resolve(__dirname, "src/renderer"));
+  return {
+    name: "measure:controls",
+    enforce: "pre",
+    transform(code, id) {
+      const path = normalizePath(id.split("?")[0] ?? "");
+      if (!path.startsWith(root)) return null;
+      const rel = path.slice(root.length + 1);
+      const recorder = `import ${JSON.stringify(normalizePath(resolve(__dirname, "measure/recorder.ts")))};\n`;
+      if (rel === "src/main.tsx")
+        return `${recorder}import { commands as ctlAll } from "./commands/registry";
+import { menuEntries as ctlEntries, menuKinds as ctlKinds } from "./commands/menus";
+${marked(code, rel)}
+let ctlCount = 0;
+setInterval(() => {
+  const all = ctlAll.all();
+  if (all.length === ctlCount) return;
+  ctlCount = all.length;
+  (window as any).ctlRegistry({
+    commands: all.map((c) => ({ id: c.id, label: typeof c.label === "string" ? c.label : null, palette: c.palette !== false, keys: c.shortcut?.keys ?? null, also: c.shortcut?.also ?? null, alsoOther: c.shortcut?.alsoOther ?? null, macOnly: c.shortcut?.macOnly ?? false, rowKeys: c.rowKeys ?? null })),
+    menus: Object.fromEntries(ctlKinds().map((kind) => [kind, ctlEntries(kind).map((e) => e.id)])),
+  });
+}, 3000);
+`;
+      if (/(^|\/)main\.tsx$/.test(rel)) return `${recorder}${marked(code, rel)}`;
+      return rel.endsWith(".tsx") ? marked(code, rel) : null;
+    },
+  };
+}
+
 // Entry points follow electron-vite's defaults (src/main, src/preload and src/renderer), plus the
 // hidden window that records a Meeting's audio: its preload and its page (ADR-0015), the hidden
 // window that prints PDF exports (#100), the page of the hidden window that draws a cited page
@@ -208,6 +240,7 @@ export default defineConfig({
       ),
     },
     plugins: [
+      controlMarks(),
       lazyRendererModules(),
       react(),
       tailwindcss(),

@@ -213,6 +213,7 @@ export const commands = {
     if (!command) throw new Error(`There is no command ${id}.`);
     const ctx = { ...NO_CONTEXT, ...given };
     if (!offered(command, ctx) || !isEnabled(command, ctx)) return undefined;
+    (globalThis as any).ctlCommand?.(id, ctx);
     const change = changeOf(await command.run(ctx));
     if (change) useUndo.getState().push(change);
     return change;

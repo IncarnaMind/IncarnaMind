@@ -1,3 +1,4 @@
+import { heard } from "./ctlMenu";
 /**
  * IncarnaMind in the background (#189) and its offers to take notes (#208), as the host shows
  * them: the tray icon while "Keep running in the menu bar" is on, and a system notification for
@@ -267,6 +268,7 @@ export function serveBackground(options: BackgroundHostOptions): BackgroundHost 
         })),
       }),
       clickTray: (id) => {
+        heard("tray", id);
         const item = trayMenu(state(), actions, Date.now(), process.platform).find(
           (each) => each.id === id,
         );

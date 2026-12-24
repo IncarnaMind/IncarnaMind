@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -479,6 +479,7 @@ export async function launchApp(
   const env = launchEnvironment({
     ...homeEnv(appHome),
     INCARNAMIND_DATA_DIR: dataDir,
+    INCARNAMIND_CTL: process.env.CTL_DIR,
     INCARNAMIND_TEST_HOOKS: "1",
     INCARNAMIND_TEST_NO_FOCUS: process.env.INCARNAMIND_TEST_NO_FOCUS === "1" ? "1" : undefined,
     INCARNAMIND_FAKE_CHAT: fakeChat ? "1" : undefined,
@@ -554,6 +555,14 @@ export async function launchApp(
     mainProcessIds.delete(app);
     if (!home) void rm(appHome, { recursive: true, force: true, maxRetries: 3 });
   });
+  if (process.env.CTL_DIR) {
+    const file = join(process.env.CTL_DIR, `page-${process.pid}.jsonl`);
+    const spec = basename(test.info().file);
+    const title = test.info().title;
+    await app.context().exposeBinding("ctlRecord", (_source, text: string) => {
+      appendFileSync(file, `${JSON.stringify({ ...JSON.parse(text), spec, title })}\n`);
+    });
+  }
   await paintNoFrameInPrintPage(app);
   mainProcessIds.set(app, await app.evaluate(() => process.pid));
   if (!realOpen) {

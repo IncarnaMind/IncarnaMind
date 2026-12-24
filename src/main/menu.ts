@@ -4,6 +4,7 @@ import { type EditMenuState, FILES_CHANNELS, type MenuCommand } from "../shared/
 import { MENU_COMMANDS } from "../shared/commands";
 import { type MessageKey, translate } from "../shared/i18n";
 import type { QuitAsker } from "./appEnd";
+import { watched } from "./ctlMenu";
 import { systemDialogOpen } from "./systemDialogs";
 
 interface WindowMenuState {
@@ -410,5 +411,5 @@ function buildMenu(): void {
       ],
     },
   ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(watched(template, "menu")));
 }
