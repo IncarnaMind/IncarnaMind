@@ -15,7 +15,13 @@ import { citationOf } from "../helpers/citations";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
-import { type Agent, citeOf, type Given, mindIdOf, runner } from "../helpers/ownRunShared";
+import {
+  type Agent,
+  citeOf,
+  type Given,
+  mindIdOf,
+  pagedRulesRunner,
+} from "../helpers/ownRunShared";
 import { noteNow, shapeOf, stable } from "../helpers/transcript";
 
 /** A sentence of the Note, citing `quote` in the Passage that holds `select` of `file`. */
@@ -226,7 +232,7 @@ async function checked(
     steps.push({ call: name, ...shaped });
     return shaped;
   };
-  const run = runner(async (agent, request) => {
+  const run = pagedRulesRunner(async (agent, request) => {
     const mindId = mindIdOf(request);
     let given = (await call(agent, "check_mind_yourself", { mindId })).given as Given;
     while ((given.sentences ?? []).length > 0 && given.task) {

@@ -235,7 +235,8 @@ import {
 } from "./askedChecks";
 import { canvasReached } from "./canvases";
 import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
-import { checkRulesCallbacks, createCheckRulesTracker, type RulesWay } from "./checkRulesPaging";
+import { checkRulesCallbacks } from "./checkRulesCallbacks";
+import { createCheckRulesTracker, type PageRules, type RulesWay } from "./checkRulesPaging";
 import { matchCitationParagraphs } from "./citationAdvice";
 import { citationOf } from "./citationAttributes";
 import { CITATION_TOKEN, citeTag, randomCiteCode, uncheckedCitation } from "./citations";
@@ -596,6 +597,7 @@ export function createAgentAccess(
     bound,
     fits: resultFits,
     withNarrowRules: (rules) => narrowCheck.withNarrowRules(rules, grant),
+    ...(grant?.kind === "check" && { sessionRules: () => grant.sessionRules?.() }),
     joinLeft,
     t,
     newTask: () => deps.newId(),
@@ -2279,7 +2281,7 @@ export function createAgentAccess(
     every: boolean,
     build: (part: DrawnPart) => object,
     page: (part: DrawnPart) => object,
-    howOf: (holds: CheckHolds) => string,
+    howOf: (holds: CheckHolds) => PageRules,
     includeUnchangedSheets = false,
     onTask?: (task: string) => void,
     conversation?: {
@@ -2373,7 +2375,7 @@ export function createAgentAccess(
             : undefined;
         const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
         const sentSheetFraming = sentSheets ? sheetFraming : undefined;
-        const how = howOf({
+        const { how } = howOf({
           ...frameHolds(peeked.value),
           sheets: sheets !== undefined && sheets.length > 0,
           rows: rowsAsked(sentSheets, sentSheetFraming),
@@ -2725,7 +2727,7 @@ export function createAgentAccess(
           : undefined;
       const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
       const sentSheetFraming = sentSheets ? sheetFraming : undefined;
-      const how = howOf({
+      const { how, short } = howOf({
         ...frameHolds(drawn.value),
         sheets: sheets !== undefined && sheets.length > 0,
         rows: rowsAsked(sentSheets, sentSheetFraming),
@@ -2887,7 +2889,7 @@ export function createAgentAccess(
             sentences: fit.sentences,
             ...(references && { references }),
             passages: fit.passages,
-            how: fit.evidenceOmitted ? `${how}\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : how,
+            how: `${short ?? how}${fit.evidenceOmitted ? `\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : ""}`,
             ...(buttonTooLongVerdicts.length > 0 && {
               tooLongVerdicts: buttonTooLongVerdicts,
             }),
@@ -6136,7 +6138,7 @@ export function createAgentAccess(
               folderId: allDocumentsOfGrant(grant) ? null : mind.folderId,
               offerFolderId: mind.folderId,
               notRead: aside.notRead !== undefined,
-              way: afterAlone ? "afterAlone" : "call",
+              way: afterAlone ? "afterAlone" : carried === undefined ? "call" : "again",
               isConversation,
               withPassages: Boolean(isConversation && silentPreload),
               onSent: (nextSent) => {

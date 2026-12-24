@@ -49,6 +49,7 @@ import {
 } from "./agentCommand";
 import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
 import { ANTIGRAVITY_ACP_PROGRAM } from "./antigravityAcp";
+import { withCheckRules } from "./checkRules";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -870,6 +871,7 @@ export function createOwnAi({
         server: request.server,
         tools: request.tools,
         instructions: request.instructions,
+        ...(request.rules && { rules: request.rules }),
         prompt: request.prompt,
         ...(request.trace && { trace: request.trace }),
         signal,
@@ -1827,7 +1829,8 @@ export function createOwnAi({
       return result;
     },
 
-    async run(request) {
+    async run(asked) {
+      const request = withCheckRules(asked);
       const token = request.server.env[AGENT_TOKEN_ENV];
       if (token) request.trace?.protect(token);
       if (request.client === "codex") return runOnCodex(request);

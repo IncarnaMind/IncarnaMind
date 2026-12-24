@@ -14,7 +14,14 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { called, citeOf, mindIdOf, type RunEnd, runner } from "../helpers/ownRunShared";
+import {
+  called,
+  citeOf,
+  mindIdOf,
+  pagedRulesRunner,
+  type RunEnd,
+  runner,
+} from "../helpers/ownRunShared";
 
 interface FramedEntry {
   id: number;
@@ -166,7 +173,7 @@ describe("outside check structural context (#3973)", () => {
   // protects=a 90-sentence Note of figure bullets under 30 headings sends each heading once in frames, searches Passages with that heading, and keeps drawn payloads inside DRAWN_RESULT_BYTES; fails_when=bullets reach the judge without their terminal heading, headings repeat per sentence, cross-terminal Passages swamp pre-search, or payload bytes exceed the draw limit
   it("deduplicates headings in frames on the 90-sentence Note, keeps drawn payloads under 36,000 bytes, and measures bytes added", async () => {
     const firstDraws: { bytes: number; given: FramedTask }[] = [];
-    const run = runner(async (agent, request): Promise<RunEnd> => {
+    const run = pagedRulesRunner(async (agent, request): Promise<RunEnd> => {
       const mindId = mindIdOf(request);
       let call = await called(agent, "check_mind_yourself", { mindId });
       expect(call.refused).toBe(false);
@@ -305,7 +312,7 @@ describe("outside check structural context (#3973)", () => {
   // protects=a Note without headings or with only a # heading matching its title stays byte-for-byte identical in check_mind_yourself on both direct and drawn paths; fails_when=any new key or instruction text appears when a Note has no structural framing
   it("keeps an unframed Note byte-for-byte unchanged on both direct and drawn paths", async () => {
     const drawnPayloads: FramedTask[] = [];
-    const run = runner(async (agent, request): Promise<RunEnd> => {
+    const run = pagedRulesRunner(async (agent, request): Promise<RunEnd> => {
       const mindId = mindIdOf(request);
       const first = await called(agent, "check_mind_yourself", { mindId });
       expect(first.refused).toBe(false);

@@ -40,6 +40,12 @@ export interface OwnAiRunRequest {
     ): void;
   };
   instructions: string;
+  /**
+   * The rules a whole check judges by, for an agent that keeps `instructions` as the session's own
+   * through clearing and compaction: added to them, and `held` called before the agent starts, its
+   * pages name them. Left alone, each page brings them (#4036).
+   */
+  rules?: { readonly text: string; held(): void };
   prompt: string;
   deliverPrompt?: OwnAiDeliverPrompt;
   /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
