@@ -367,6 +367,12 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
       await undoKey(window);
       await expect(frontMind(window)).not.toContainText("Temporary beta edit.");
 
+      // The line about Note A closes from its ✕, and Note B stays in front.
+      const about = window.getByTestId("note-ask-other-note");
+      await pointAndClick(window, about.getByTestId("note-ask-other-note-dismiss"));
+      await expect(about).toHaveCount(0);
+      await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteB);
+
       // Return to Note A: AI write is there; Cmd+Z undoes AI first, then User's older typing.
       await openKestrelNote(window, noteA);
       await expect(frontMind(window)).toContainText("Ferry interviews");

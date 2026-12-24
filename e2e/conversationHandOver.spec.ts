@@ -1,4 +1,4 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -17,6 +17,7 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
+  useOutputLocation as setOutputLocation,
   setWindowSize,
   writeNote,
 } from "./app";
@@ -255,6 +256,14 @@ for (const language of ["en", "zh-CN"] as const) {
         });
         await setWindowSize(app, window, 1440, 900);
       }
+
+      // Save a copy… in a card's menu puts the file where the User keeps files.
+      await setOutputLocation(window, sources);
+      const deckCopy = window.getByTestId("note-column-saved").nth(1);
+      await pointAndClick(window, deckCopy.getByTestId("note-column-saved-more"));
+      await pointAndClick(window, window.getByTestId("note-column-saved-copy"));
+      const copied = join(sources, `${words.deckTitle}.pptx`);
+      await expect.poll(() => readFile(copied).catch(() => null)).toEqual(await readFile(deckV2));
 
       // Clicking Check on the handed-over deck opens the file with its Check (#4170).
       const deckCheck = window
