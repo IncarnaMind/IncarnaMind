@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { SystemCalendarEvent } from "../src/core/adapters";
 import { translate } from "../src/shared/i18n";
+import type { MessageKey } from "../src/shared/i18n/types";
 import { coreOf, createDataFolder, dismissChatSetup, removeDataFolder, setLanguage } from "./app";
 import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
@@ -114,12 +115,18 @@ for (const language of ["en", "zh-CN"] as const) {
       await questions.getByRole("button").first().click();
       await expect(window.getByTestId("document-tab").filter({ hasText: title })).toBeVisible();
       await expect(window.getByTestId("meeting-brief")).toBeVisible();
-      await window
-        .getByTestId("meeting-brief")
-        .getByRole("button", { name: translate(language, "meetings.brief.keep"), exact: true })
-        .click();
-      await expect(window.getByTestId("meeting-brief")).toHaveCount(0);
-      await expect(window.getByTestId("mind-editor").filter({ hasText: speech })).toBeVisible();
+      // The questions kept in the Note, or dismissed, leave the rest of the brief; then it goes too.
+      const brief = window.getByTestId("meeting-brief");
+      const press = (key: MessageKey) =>
+        brief.getByRole("button", { name: translate(language, key), exact: true }).click();
+      const note = window.getByTestId("mind-editor");
+      await press(zh ? "meetings.brief.dismissQuestions" : "meetings.brief.keepQuestions");
+      await expect(questions).toHaveCount(0);
+      await expect(note.filter({ hasText: speech })).toHaveCount(zh ? 0 : 1);
+      await press(zh ? "meetings.brief.dismiss" : "meetings.brief.keep");
+      await expect(brief).toHaveCount(0);
+      const invited = translate(language, "meetings.brief.inInvite");
+      await expect(note.filter({ hasText: invited })).toHaveCount(zh ? 0 : 1);
     } finally {
       await app.close();
       await removeDataFolder(dir);

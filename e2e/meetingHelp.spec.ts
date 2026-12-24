@@ -658,6 +658,11 @@ test("help during the call on Windows and Linux: no shortcut is held until the U
   await expect(problem).toHaveText("In use by another app · Choose another");
   await expect(field("say")).toHaveText("No key set");
   await expect.poll(() => held(app, "Ctrl+Alt+F9")).toBe(true);
+  await pointAndClick(window, problem.getByRole("button", { name: "Choose another" }));
+  await expect(problem).toHaveCount(0);
+  await expect(field("say")).toHaveText("Press the new keys…");
+  await window.keyboard.press("Escape");
+  await expect(field("say")).toHaveText("No key set");
 
   await setLanguage(window, "zh-CN");
   await expect(hint).toBeHidden();

@@ -5,18 +5,22 @@ import type { SystemCalendarEvent } from "../src/core/adapters";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import {
+  addDocuments,
   capture,
   coreOf,
   createDataFolder,
   dismissChatSetup,
   interceptSkillPicker,
   launchApp,
+  openMeetingSheet,
   pointAndClick,
   removeDataFolder,
   runCommand,
   setLanguage,
   setWindowSize,
   showSettingsPage,
+  stopMeeting,
+  transcriptSaved,
 } from "./app";
 
 /*
@@ -141,6 +145,95 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(settings).toBeHidden();
       await runCommand(window, "calendars.connect", t("comingUp.command.connect"));
       await expect(calendars.getByTestId("calendar-connect-row")).toBeInViewport();
+    } finally {
+      await app.close();
+    }
+  });
+
+  // protects=with no AI, an event's Note finds the file its title names, says an AI is needed and opens its settings, drops the brief, and offers the invited person as a line's speaker; fails_when=a press does nothing, the brief comes back, or the line keeps "Them".
+  test(`a meeting from the calendar, its brief and its speakers (${language})`, async () => {
+    test.setTimeout(150_000);
+    const title = "Harbour lease";
+    const call = event("work", title, 0.03);
+    const { app, window } = await launchApp(dataDir, {
+      systemCalendar: {
+        access: "allowed",
+        calendars: [{ id: "work", title: "Work", source: "iCloud", kind: "caldav" }],
+        events: [
+          {
+            ...call,
+            attendees: [
+              { name: "Dana Lee", email: "dana@example.test", self: false, status: "accepted" },
+            ],
+          },
+        ],
+      },
+    });
+    try {
+      await setWindowSize(app, window, 1024, 700);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      const file = join(sources, `${title}.txt`);
+      await writeFile(file, "The lease runs for five years.\n");
+      await addDocuments(window, [file]);
+      const core = await coreOf(window);
+      await core.evaluate(async (bridge) => {
+        await bridge.updateSettings({ device: { meetingNoticeAccepted: true } });
+        await bridge.connectCalendar("mac");
+      });
+      await pointAndClick(window, window.getByTestId("sidebar-home"));
+      const row = window.getByTestId("home-meeting").filter({ hasText: title });
+      await pointAndClick(window, row.getByTestId("home-take-notes"));
+      const bar = window.getByTestId("event-bar");
+      await expect(bar).toBeVisible();
+      await core.evaluate(async (bridge, name) => {
+        const mind = (await bridge.listMinds()).find((each) => each.title === name);
+        const document = (await bridge.listDocuments()).find((each) => each.name === name);
+        if (!mind || !document) throw new Error("No Note or no file.");
+        const folder = await bridge.createLibraryGroup({ name: "Harbour", description: "" });
+        await bridge.moveToFolder({
+          mindIds: [mind.id],
+          documentIds: [document.id],
+          folderId: folder.id,
+        });
+      }, title);
+
+      const named = (key: MessageKey) => bar.getByRole("button", { name: t(key), exact: true });
+      await pointAndClick(window, named("meetings.brief.title"));
+      await capture(window, `brief-needs-ai-${language}`);
+      await pointAndClick(window, bar.getByTestId("meeting-brief-connect-ai"));
+      await expect(window.getByTestId("settings-page-ai")).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(window.getByTestId("settings")).toBeHidden();
+      await pointAndClick(window, named("meetings.brief.readInvite"));
+      const brief = window.getByTestId("meeting-brief");
+      await expect(brief).toContainText(t("meetings.brief.inInvite"));
+      await expect(brief.getByRole("button", { name: title })).toBeVisible();
+      await capture(window, `brief-found-${language}`);
+      await pointAndClick(window, named("meetings.brief.dismiss"));
+      await expect(brief).toHaveCount(0);
+
+      await pointAndClick(window, bar.getByTestId("event-bar-record"));
+      const control = window.getByTestId("meeting-foot");
+      await expect(control).toHaveAttribute("data-status", "recording");
+      const lines = async () =>
+        core.evaluate(async (bridge) => (await bridge.listMeetings())[0]?.transcript?.lines ?? 0);
+      await expect.poll(lines, { timeout: 30_000 }).toBeGreaterThanOrEqual(6);
+      await stopMeeting(window);
+      await transcriptSaved(window);
+      const sheet = await openMeetingSheet(window);
+      const speakers = sheet.getByTestId("transcript-speaker");
+      const them = speakers.getByText(t("transcript.speaker.them"), { exact: true }).first();
+      const before = await speakers.allInnerTexts();
+      await pointAndClick(window, them);
+      const menu = window.locator('[data-testid="speaker-menu"]:popover-open');
+      const invited = menu.getByTestId("speaker-invitee");
+      await expect(invited).toHaveText("Dana Lee");
+      await capture(window, `speaker-invited-${language}`);
+      await pointAndClick(window, invited);
+      await expect(menu).toHaveCount(0);
+      const at = before.indexOf(t("transcript.speaker.them"));
+      await expect(speakers.nth(at)).toHaveText("Dana Lee");
     } finally {
       await app.close();
     }
