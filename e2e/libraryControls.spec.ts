@@ -408,18 +408,25 @@ for (const language of ["en", "zh-CN"] as const) {
         await tabs.evaluateAll((all) => all.map((tab) => tab.getAttribute("data-tab-id"))),
       ).toEqual(kept);
 
-      // A Note, then a Document, beside what is in front, from ⌘K on its row in All.
+      // A Note, then a Document, selected in All and opened beside it from ⌘K.
       const groups = window.getByTestId("tab-group");
       await openAll(window);
-      await allItem(window, "Note 9").getByTestId("all-open").focus();
+      const toggle = (item: Locator) =>
+        item.getByTestId("all-open").click({ modifiers: ["ControlOrMeta"] });
+      const note = allItem(window, "Note 9");
+      await toggle(costs);
+      await toggle(note);
       await runCommand(window, "mind.openBeside", t("command.openBeside"));
       await expect(groups).toHaveCount(2);
       await expect(groups.last().getByTestId("mind-tab")).toHaveText("Note 9");
-      await costs.getByTestId("all-open").focus();
-      await runCommand(window, "document.openBeside", t("command.openBeside"));
-      await expect(groups).toHaveCount(2);
-      await expect(groups.last().getByTestId("viewer")).toBeVisible();
+      await toggle(note);
+      await toggle(costs);
+      await runCommand(window, "document.openBeside", t("command.openBesideLeft"));
+      await expect(groups).toHaveCount(3);
+      await expect(groups.first().getByTestId("viewer")).toBeVisible();
       await capture(window, `opened-beside-${language}`);
+      await pointAndClick(window, groups.first().getByTestId("tab-close"));
+      await expect(groups).toHaveCount(2);
 
       // Groups of unequal width are made equal.
       const widths = async () =>
