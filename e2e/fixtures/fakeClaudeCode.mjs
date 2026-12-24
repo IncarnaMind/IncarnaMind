@@ -106,6 +106,7 @@ import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { laidOutFile, laidOutFiles } from "./laidOutFile.mjs";
+import { whileHeld } from "./whileHeld.mjs";
 
 const args = process.argv.slice(2);
 /** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
@@ -1838,6 +1839,7 @@ async function run(message) {
     do {
       const sentences = batch.sentences ?? [];
       if (mode === "check-bare") slip("report_check");
+      await whileHeld(modeFile);
       batch = await use("report_check", {
         mindId,
         task: batch.task,

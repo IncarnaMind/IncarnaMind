@@ -56,15 +56,17 @@ export async function readSchemaVersion(dataDir: string): Promise<SchemaState> {
 }
 
 /** Reads every live Checkpoint's decoded content from `mind_checkpoints` on a closed data folder. */
-export async function readCheckpointsFromDb(dataDir: string): Promise<Map<string, NoteRead>> {
+export async function readCheckpointsFromDb(
+  dataDir: string,
+): Promise<Map<string, { mindId: string; reason: string; read: NoteRead }>> {
   return withDbCopy(dataDir, (db) => {
     const rows = db
-      .prepare("SELECT id, data FROM mind_checkpoints WHERE deleted_at IS NULL")
-      .all() as { id: string; data: Uint8Array }[];
-    const out = new Map<string, NoteRead>();
+      .prepare("SELECT id, mind_id, reason, data FROM mind_checkpoints WHERE deleted_at IS NULL")
+      .all() as { id: string; mind_id: string; reason: string; data: Uint8Array }[];
+    const out = new Map<string, { mindId: string; reason: string; read: NoteRead }>();
     for (const row of rows) {
       const bytes = new Uint8Array(row.data.buffer, row.data.byteOffset, row.data.byteLength);
-      out.set(row.id, readNote(bytes));
+      out.set(row.id, { mindId: row.mind_id, reason: row.reason, read: readNote(bytes) });
     }
     return out;
   });

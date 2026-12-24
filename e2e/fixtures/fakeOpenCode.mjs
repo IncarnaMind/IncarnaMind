@@ -18,6 +18,7 @@ import {
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { laidOutFile } from "./laidOutFile.mjs";
+import { whileHeld } from "./whileHeld.mjs";
 
 const args = process.argv.slice(2);
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
@@ -896,6 +897,7 @@ async function runPrompt(promptMode, promptText) {
       }
       while (given?.sentences?.length) {
         if (promptMode === "check-bare") refused("report_check");
+        await whileHeld(modeFile);
         given = await runTool("report_check", {
           mindId,
           task: given.task,
