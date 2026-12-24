@@ -188,11 +188,6 @@ const SHEETS_LINE =
 const TEXT_ENDS_LINE =
   'When `textEnds` is included, it holds how the text you are checking begins and ends. Read it only for the text\'s own date (the day its "last month", "so far" or "by now" counts from) and for who its "we" is. It is never a source for a sentence, and when it gives no date, don\'t assume one.';
 
-/** Off until real runs show that it marks a figure left from another period, and no right one. */
-const TELLS_OWN_PERIOD: boolean = false;
-const OWN_PERIOD_LINE =
-  "A sentence that names no period is about the period its text is for; a figure of another period doesn't support it.";
-
 const CLAUSES_LINE = `An item's \`clauses\` are what stands, in the text you are checking, at each clause, section, annex or table the item names. ${READ_CLAUSES}`;
 
 const FIRST_ROW_LINE =
@@ -260,7 +255,6 @@ export const howToJudge = (
   return [
     "Judge every sentence below by these rules, one sentence at a time, each on its own.",
     holds.sheets ? SHEETS_LINE : TEXT_ENDS_LINE,
-    ...(TELLS_OWN_PERIOD ? [OWN_PERIOD_LINE] : []),
     ...(framed
       ? [
           "When `frames` is included, an item's `frame` points to its entry in `frames` (the Note's enclosing headings, opening or lead-in lines, table caption, header row, or full row; table cells may also carry `row` and `column` — context from the Note, never a source): judge `text` in that context.",
