@@ -37,19 +37,26 @@ const entriesIn = perNote((blocks: Y.XmlFragment): ReadonlyMap<number, NumberedE
     block instanceof Y.XmlElement && block.nodeName === NOTE_TAB_NODE;
   if (!checkedWords(blocks) || blocks.toArray().filter(isTab).length > 1) return NONE;
   const leftOut = leftOutIds(blocks);
-  const listed = listBlocksOf(blocks).map((block) =>
-    SOURCES_HEADING.test(block.text.trim()) ? { ...block, text: "References" } : block,
-  );
-  const entries = parsedReferences(listed).entries.filter(
-    ({ blockIds }) => !blockIds.some((id) => leftOut.has(id)),
-  );
-  if (entries.length === 0) return NONE;
+  const blocksRead = listBlocksOf(blocks);
+  const hasSources = blocksRead.some(({ text }) => SOURCES_HEADING.test(text.trim()));
   const drawn = new Map(
     blocks
       .toArray()
       .flatMap((each) => (each instanceof Y.XmlElement ? drawnNumbers(each) : []))
       .map(([block, marker]) => [block.getAttribute(BLOCK_ID_ATTRIBUTE), marker]),
   );
+  // A web page's title alone isn't an entry by its shape, so its list's own number says it is one.
+  const listed = !hasSources
+    ? blocksRead
+    : blocksRead.map((block) => {
+        if (SOURCES_HEADING.test(block.text.trim())) return { ...block, text: "References" };
+        const number = block.numbered && /\d{1,3}/.exec(drawn.get(block.id) ?? "")?.[0];
+        return number ? { ...block, text: `[${number}] ${block.text}` } : block;
+      });
+  const entries = parsedReferences(listed).entries.filter(
+    ({ blockIds }) => !blockIds.some((id) => leftOut.has(id)),
+  );
+  if (entries.length === 0) return NONE;
   return numberedEntries(entries, (id) => drawn.get(id));
 });
 

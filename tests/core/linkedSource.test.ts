@@ -16,7 +16,7 @@ import { addAndProcess, createSourceFolder, waitForProcessing } from "../helpers
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { pageHtml, type SiteLanguage } from "../helpers/linkedBriefing";
 import { connectToMind } from "../helpers/mindClient";
-import { note, noteMark, paragraph, run, table, wordFile } from "../helpers/word";
+import { NUMBERING, note, noteMark, paragraph, run, table, wordFile } from "../helpers/word";
 
 const SITE = "https://www.kestrelbay.example";
 const HYPERLINK = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
@@ -330,6 +330,44 @@ test("a row is asked again once a link in one of its cells changes or comes in",
   // One from before results kept their links says nothing of them.
   expect(linksNow({ frame: "a" }, rowOf("/night"), () => words)).toEqual({});
 });
+
+// protects=a number that stands for an item of a list Word numbers leads to the page that item links to, its title alone being enough; fails_when=only a number typed before the item is read
+test.each(["en", "zh-CN"] as const)(
+  "a number leads to the page of an item in a list Word numbers (%s)",
+  async (language) => {
+    const said = SAID[language];
+    const { asked, save, add, pressItem } = await setUp(language);
+    const staff = await save("/staff");
+    const items = [
+      [said.night[0], "/night"],
+      [said.staff[0], "/staff"],
+    ] as const;
+    const file = await add(
+      "Numbered.docx",
+      wordFile({
+        body: [
+          paragraph(said.numbered),
+          paragraph(said.list, { style: "Heading1" }),
+          ...items.map(([title], index) =>
+            paragraph(`<w:hyperlink r:id="link${index}">${run(title)}</w:hyperlink>`, { numId: 2 }),
+          ),
+        ].join(""),
+        numbering: NUMBERING,
+        rels: items
+          .map(
+            ([, path], index) =>
+              `<Relationship Id="link${index}" Type="${HYPERLINK}" Target="${SITE}${path}" TargetMode="External"/>`,
+          )
+          .join(""),
+      }),
+    );
+    await pressItem({ kind: "file", documentId: file.id });
+    expect(asked.given.find(({ text }) => text === said.numbered)?.links).toEqual([
+      { on: "[2]", document: staff.name },
+    ]);
+  },
+  60_000,
+);
 
 /** A Note of `lines`, checked by the ferry folder's pages, whose links the User writes and takes out. */
 async function noteOf(language: SiteLanguage, lines: readonly string[]) {
