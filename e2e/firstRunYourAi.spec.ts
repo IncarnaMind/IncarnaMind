@@ -10,8 +10,10 @@ import { installAgent } from "../tests/helpers/agentInstalls";
 import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
+  capture,
   catchCopies,
   controlReads,
+  copied,
   createDataFolder,
   exampleRow,
   frontMind,
@@ -517,9 +519,23 @@ for (const language of LANGUAGES) {
     const claudeCode = ai.locator('[data-testid="setup-done-row"][data-client="claude-code"]');
     await expect(claudeCode).toHaveAttribute("data-state", "no-plan", { timeout: 30_000 });
     await expect(claudeCode).toContainText(say(language, "agents.install.failed.noPlan"));
-    await expect(claudeCode.getByTestId("setup-install-other-account")).toBeVisible();
     await expect(ai).toHaveAttribute("data-step", "ai");
     expect((await bridge(window).agents()).pairings.map((each) => each.client)).toEqual([
+      "claude-desktop",
+    ]);
+
+    // Another account opens the sign-in again, and its plan has Claude Code.
+    installer.behavior.signIn = "signed-in";
+    installer.behavior.auth = "signed-in";
+    await setWindowSize(running(), window, 1024, 700);
+    await capture(window, `no-plan-${language}`);
+    await pointAndClick(window, claudeCode.getByTestId("setup-install-other-account"));
+    await expect.poll(() => installer?.signInCalls).toBe(2);
+    await expect(claudeCode).toContainText(say(language, "setupPage.ai.connected"), {
+      timeout: 30_000,
+    });
+    expect((await bridge(window).agents()).pairings.map((each) => each.client).sort()).toEqual([
+      "claude-code",
       "claude-desktop",
     ]);
   });
@@ -586,10 +602,24 @@ for (const language of LANGUAGES) {
     await expect(notice).toHaveText(
       say(language, "setupPage.ai.notInstalled", { agent: "OpenCode", site: "opencode.ai" }),
     );
-    await expect(notice.getByTestId("setup-not-installed-link")).toHaveAttribute(
-      "href",
-      "https://opencode.ai/docs/",
-    );
+    await setWindowSize(running(), window, 1024, 700);
+    await capture(window, `opencode-not-installed-${language}`);
+    await pointAndClick(window, notice.getByTestId("setup-not-installed-link"));
+    await expect.poll(() => urlsOpened(running())).toEqual(["https://opencode.ai/docs/"]);
+
+    // The way back leads to the other apps, then to those found, with nothing connected.
+    const crumb = window.getByTestId("setup-crumb");
+    await expect(crumb).toHaveText(say(language, "setupPage.ai.another.title"));
+    await pointAndClick(window, crumb);
+    await expect(window.getByTestId("setup-another")).toBeVisible();
+    await expect(crumb).toHaveText(say(language, "setupPage.ai.title"));
+    await pointAndClick(window, crumb);
+    await expect(
+      window.locator('[data-testid="setup-app"][data-value="claude-code"]'),
+    ).toBeVisible();
+    expect((await bridge(window).agents()).pairings).toEqual([]);
+    await ai.getByTestId("setup-another-app").click();
+    await window.locator('[data-testid="setup-another-app"][data-value="opencode"]').click();
 
     // Connecting uninstalled OpenCode keeps Continue off and repeats how to get it; Undo switches back to Claude Code.
     await window.getByTestId("setup-another-allow").click();
@@ -597,10 +627,17 @@ for (const language of LANGUAGES) {
     await expect(row.getByTestId("setup-done-not-installed")).toHaveText(
       say(language, "setupPage.ai.notInstalled", { agent: "OpenCode", site: "opencode.ai" }),
     );
-    await expect(row.getByTestId("setup-done-install-link")).toHaveAttribute(
-      "href",
-      "https://opencode.ai/docs/",
-    );
+    await pointAndClick(window, row.getByTestId("setup-done-install-link"));
+    await expect
+      .poll(() => urlsOpened(running()))
+      .toEqual(["https://opencode.ai/docs/", "https://opencode.ai/docs/"]);
+    // What Copy copies is what OpenCode needs to reach IncarnaMind.
+    const copy = row.getByTestId("setup-done-copy");
+    await expect(copy).toHaveText(say(language, "agents.pairing.copy"));
+    await pointAndClick(window, copy);
+    await expect(copy).toHaveText(say(language, "agents.pairing.copied"));
+    expect(await copied(window)).toContain("incarnamind");
+    await capture(window, `opencode-copied-${language}`);
     await expect(window.getByTestId("setup-next")).toBeDisabled();
     await expect(window.getByTestId("setup-skip")).toBeVisible();
 
@@ -673,6 +710,18 @@ test("none found, Install: while the sign-in waits, Claude Code's row stays with
   await window.waitForTimeout(1_000);
   await expect(offer.getByTestId("setup-install-signed-in")).toBeVisible();
   expect(await listed(ai)).toEqual([]);
+
+  // Pressed too early it says so and keeps both ways on; pressed once signed in it goes on.
+  await pointAndClick(window, offer.getByTestId("setup-install-signed-in"));
+  await expect(offer.getByTestId("setup-install-line")).toHaveText(
+    say("en", "setupPage.ai.install.notYet"),
+  );
+  await setWindowSize(running(), window, 1024, 700);
+  await capture(window, "sign-in-not-yet-en");
+  installer.behavior.auth = "signed-in";
+  await pointAndClick(window, offer.getByTestId("setup-install-signed-in"));
+  await expect.poll(() => installState(window)).toBe("signed-in");
+  await expect.poll(() => listed(ai)).toEqual(["claude-code"]);
 });
 
 // protects=Undo after Claude Code installed but before its sign-in takes back the connections, stops the waiting sign-in, and says in one line that Claude Code stays installed; fails_when=the sign-in keeps waiting, the Claude app stays connected, or the step says nothing of the install it leaves
@@ -694,6 +743,28 @@ test("only the Claude app found, Undo while the sign-in waits: Claude Code stays
   // Installed, Claude Code is found now, and is the app the list offers first.
   await expect.poll(() => listed(ai)).toEqual(["claude-code", "claude-desktop"]);
 });
+
+for (const language of LANGUAGES) {
+  // protects=a download that fails says why on Claude Code's row, and Try again downloads it again and goes on to the sign-in; fails_when=the row says nothing, or the press downloads nothing
+  test(`none found, a download that fails: Try again goes on (${language})`, async () => {
+    test.setTimeout(180_000);
+    installer = await startInstallerStandIn({ install: "fail-network", signIn: "hold" });
+    const window = await launch([], language, { installer });
+    await setWindowSize(running(), window, 1024, 700);
+    const ai = await yourAi(window);
+    const offer = ai.getByTestId("setup-install-row");
+    await offer.getByTestId("setup-install-claude-code").click();
+    await expect(offer).toHaveAttribute("data-state", "failed", { timeout: 30_000 });
+    await expect(offer.getByTestId("setup-install-line")).toHaveText(
+      say(language, "agents.install.failed.network"),
+    );
+    await capture(window, `download-failed-${language}`);
+    installer.behavior.install = "succeed";
+    await pointAndClick(window, offer.getByTestId("setup-install-retry"));
+    await expect(offer).toHaveAttribute("data-state", "awaiting-sign-in", { timeout: 30_000 });
+    expect(installer.installCalls).toBe(2);
+  });
+}
 
 // protects=a Cancelled install and a connect that fails after the sign-in each leave words and one button on Claude Code's row, never "Installing…" for ever, and back on the step the connected Claude app no longer says Connect installs anything; fails_when=the row stays "Installing…" with no button, the failure is a toast only with no retry, or the connected row still says it also installs Claude Code
 test("only the Claude app found: Cancel and a failed connect each leave words and a button on Claude Code's row", async () => {
@@ -755,7 +826,12 @@ test("only the Claude app found, back on the step after a Cancel: the connected 
   await expect(claude.getByTestId("setup-app-waiting")).toHaveText(
     say("en", "setupPage.ai.row.install", { agent: "Claude" }),
   );
-  await expect(claude.getByTestId("setup-app-open")).toBeVisible();
+  // Open hands the Claude app what it asks to install again.
+  const handed = (await pathsOpened(running())).length;
+  await pointAndClick(window, claude.getByTestId("setup-app-open"));
+  await expect.poll(async () => (await pathsOpened(running())).length).toBe(handed + 1);
+  const opened = await pathsOpened(running());
+  expect(opened.at(-1)).toBe(opened.at(-2));
   await expect(claude.getByTestId("setup-app-installs")).toHaveCount(0);
   await expect(again.getByTestId("setup-consent")).toHaveCount(0);
   await expect(again.getByTestId("setup-next")).toBeDisabled();

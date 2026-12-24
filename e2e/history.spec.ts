@@ -13,6 +13,7 @@ import { pptxOf, sp, txBody, xfrm } from "../tests/helpers/pptx";
 import {
   acceptPlainTextKeys,
   addDocuments,
+  capture,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -174,7 +175,28 @@ for (const language of ["en", "zh-CN"] as const) {
         .getByTestId("version-row")
         .filter({ hasText: t("versions.actor.export.word") })
         .first();
-      await pointAndClick(window, exportRow.locator("button.version-row"));
+      const exportId = await exportRow.getAttribute("data-version-id");
+      const nameNow = () =>
+        window.evaluate(
+          async ([id, version]) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const { versions } = await bridge.listVersions({ kind: "mind", id });
+            return versions.find((each) => each.id === version)?.name ?? null;
+          },
+          [mindId, exportId ?? ""] as const,
+        );
+      // Its pencil names the version, in the list.
+      await exportRow.hover();
+      await pointAndClick(window, exportRow.getByTestId("version-rename-btn"));
+      await expect(popover.getByTestId("version-rename-input")).toBeFocused();
+      await window.keyboard.type("Committee draft 委员会稿");
+      await window.keyboard.press("Enter");
+      const named = popover
+        .getByTestId("version-row")
+        .filter({ hasText: "Committee draft 委员会稿" });
+      await expect(named).toHaveCount(1);
+      await expect.poll(nameNow).toBe("Committee draft 委员会稿");
+      await pointAndClick(window, named.locator("button.version-row"));
       await expect(popover).toBeHidden();
 
       // Top line shows the older version read-only; toggle inline word-by-word comparison.
@@ -187,6 +209,30 @@ for (const language of ["en", "zh-CN"] as const) {
         await shot(window, `old-version-${language}-dark`);
         await setTheme(window, "light");
       }
+
+      // The pencil in the top line renames it there; the ⋯ menu puts it back, and Undo returns.
+      await expect(topBar.getByTestId("version-bar-title")).toContainText("Committee draft");
+      await pointAndClick(window, topBar.getByTestId("version-bar-rename"));
+      await expect(topBar.getByTestId("version-bar-rename-input")).toBeFocused();
+      await window.keyboard.press("ControlOrMeta+a");
+      await window.keyboard.type("Sent to the committee");
+      await window.keyboard.press("Enter");
+      await expect(topBar.getByTestId("version-bar-title")).toContainText("Sent to the committee");
+      await expect.poll(nameNow).toBe("Sent to the committee");
+      await pointAndClick(window, window.getByTestId("page-menu"));
+      await capture(window, `old-version-menu-${language}`);
+      await pointAndClick(
+        window,
+        window.getByTestId("page-actions").getByTestId("page-version-put-back"),
+      );
+      await expect(topBar).toBeHidden();
+      await expect(editor).not.toContainText("440 million");
+      await pointAndClick(window, window.getByTestId("undo-action"));
+      await expect(editor).toContainText("440 million");
+      await runFromPalette(window, t("versions.command"));
+      const again = popover.getByTestId("version-row").filter({ hasText: "Sent to the committee" });
+      await pointAndClick(window, again.locator("button.version-row"));
+      await expect(topBar).toBeVisible();
 
       await pointAndClick(window, topBar.getByTestId("version-bar-compare"));
       await expect(window.getByTestId("version-compare-body")).toBeVisible();

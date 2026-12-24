@@ -135,6 +135,11 @@ test("Import references: matched to Documents, the rest kept, Add the PDF, and U
       "Without a Document: 2",
     );
 
+    // The files the export attached become Documents.
+    await window.getByTestId("import-add-files").click();
+    await expect(window.getByTestId("import-files")).toHaveCount(0);
+    await expect(window.getByTestId("import-unmatched-row")).toHaveCount(1);
+
     // Undo takes the import back: the panel goes, and so do the references it added.
     await window.getByTestId("undo-action").click();
     await expect(panel).toHaveCount(0);
@@ -147,6 +152,8 @@ test("Import references: matched to Documents, the rest kept, Add the PDF, and U
     await expect(window.getByTestId("import-summary")).toHaveText(
       "Nothing new: “library.bib” is already imported.",
     );
+    await window.getByTestId("import-dismiss").click();
+    await expect(panel).toHaveCount(0);
   } finally {
     await app.close();
   }
@@ -190,6 +197,8 @@ test("Import references speaks Chinese, and says why a file can't be imported", 
       "“notes.txt”不是 CSL JSON、BibTeX 或 RIS 文件。· 选择其他文件…",
     );
     await shot(window, "287-import-zh-failed");
+    await window.getByTestId("import-dismiss").click();
+    await expect(panel).toHaveCount(0);
   } finally {
     await app.close();
   }

@@ -1,5 +1,5 @@
-import { realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { EXAMPLE_SETS } from "../src/core/exampleSets";
@@ -7,10 +7,12 @@ import { formatLongDay } from "../src/shared/dates";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import type { TestHooks } from "../src/shared/testHooks";
-import { openAll } from "./all";
+import { allItem, openAll } from "./all";
 import {
   acceptPlainTextKeys,
+  capture,
   closeSettings,
+  confirmLink,
   controlReads,
   createDataFolder,
   dismissChatSetup,
@@ -18,11 +20,15 @@ import {
   expectHomeInFront,
   focusSettled,
   frontMindName,
+  interceptOpenDialog,
   launchApp,
   newMind,
   openExample,
   openSettings,
+  pointAndClick,
   pointAt,
+  previewLink,
+  releaseReading,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -303,6 +309,65 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.credit[language].title, {
         timeout: 30_000,
       });
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=Home and the start guide each link a folder and add files, and Home's count of what is being read opens All; fails_when=a press opens nothing, adds nothing, or leads elsewhere.
+  test(`a folder and files are added from Home and from the start guide, and Home says what is being read (${language})`, async () => {
+    const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
+    const folders = ["Harbour", "Quay"].map((name) => join(sources, name));
+    for (const folder of folders) {
+      await mkdir(folder);
+      await writeFile(join(folder, `${basename(folder)} survey.txt`), "The quay is sound.\n");
+    }
+    const loose = join(sources, "Tender.txt");
+    await writeFile(loose, "The tender closes on Friday.\n");
+    const { app, window } = await launchApp(dataDir, { examples: true, holdReading: true });
+    try {
+      await setWindowSize(app, window, 1024, 700);
+      await setLanguage(window, language);
+      await expectHomeInFront(window);
+      const linked = async () =>
+        (await bridge(window)).evaluate(async (core) =>
+          (await core.listLinkedFolders()).map((each) => each.path).sort(),
+        );
+      const names = async () =>
+        (await bridge(window)).evaluate(async (core) =>
+          (await core.listDocuments()).map((each) => each.name).sort(),
+        );
+      await confirmLink(
+        await previewLink(app, window, folders[0] ?? "", window.getByTestId("home-link-folder")),
+      );
+      await expect.poll(linked).toEqual([await realpath(folders[0] ?? "")]);
+      await window.getByTestId("sidebar-home").click();
+      await expectHomeInFront(window);
+      const reading = window.getByTestId("home-need-reading");
+      await expect(reading).toHaveText(t("home.reading.one"));
+      await capture(window, `home-reading-${language}`);
+      await pointAndClick(window, reading);
+      await expect(window.getByTestId("all-page")).toBeVisible();
+      await expect(allItem(window, "Harbour survey")).toBeVisible();
+
+      await newMind(window);
+      const guide = window.getByTestId("start-guide");
+      await expect(guide).toBeVisible();
+      await capture(window, `start-guide-${language}`);
+      await confirmLink(
+        await previewLink(app, window, folders[1] ?? "", guide.getByTestId("start-link-folder")),
+      );
+      await expect.poll(async () => (await linked()).length).toBe(2);
+      await expect.poll(names).toContain("Quay survey");
+      if (!(await guide.isVisible())) await window.getByTestId("mind-tab").first().click();
+      await interceptOpenDialog(app, loose);
+      await pointAndClick(window, guide.getByTestId("start-add-files"));
+      await expect.poll(names).toContain("Tender");
+      await releaseReading(app);
+      await window.getByTestId("sidebar-home").click();
+      await expect(reading).toHaveCount(0);
     } finally {
       await app.close();
     }
