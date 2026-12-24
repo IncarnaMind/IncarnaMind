@@ -2615,7 +2615,7 @@ describe("a check pressed on something in no Folder (#4292)", () => {
       {
         minds: () => [],
         fileCheckTarget: (id) => (id === target.id ? target : undefined),
-        checksAFile: () => checksAFile,
+        checkedDocumentOf: () => (checksAFile ? "doc" : null),
         libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
           libraryLists({
             source,

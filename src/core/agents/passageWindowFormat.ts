@@ -1,7 +1,8 @@
 import { matchingTerms } from "../answers/citing";
 import type { Citation, CitationLocation } from "../api";
 import type { WindowedPassage } from "../documents/search";
-import type { AgentPassage } from "./access";
+import type { AgentAccessDeps, AgentPassage } from "./access";
+import type { AdmittedPairing } from "./access/noteTypes";
 import {
   formatCitedTimedText,
   formatCitedWindow,
@@ -91,6 +92,8 @@ export interface PassageReading {
 export interface PassageWindowFormatterDeps {
   passageReading(passage: WindowedPassage, window: { start: number; end: number }): PassageReading;
   notCited(passageId: string): boolean;
+  /** The folder that tells the Document from another of its name the pairing reaches. */
+  folderBeside?(pairing: AdmittedPairing, documentId: string): string | undefined;
   indexPassage: PassageCiteRegistry["indexPassage"];
   placeOf(passage: WindowedPassage): PassagePlace;
   bestSentence(text: string, terms: readonly string[], around?: readonly string[]): string | null;
@@ -230,28 +233,51 @@ export function searchPassageWindow(
   };
 }
 
+/** `folderBeside` for what each call's pairing reaches, read once a call. */
+export function sameNamedFolders(
+  { placed }: Pick<AgentAccessDeps, "placed">,
+  scopeOf: (pairing: AdmittedPairing, folderIds: undefined) => string[],
+) {
+  const reachOf = new WeakMap<AdmittedPairing, ReadonlySet<string>>();
+  return (pairing: AdmittedPairing, documentId: string): string | undefined =>
+    placed?.folderAmongAlike(documentId, () => {
+      const reach = reachOf.get(pairing) ?? new Set(scopeOf(pairing, undefined));
+      reachOf.set(pairing, reach);
+      return reach;
+    });
+}
+
 /** Binds Passage window and search formatting to one `createAgentAccess` instance (#4232). */
 export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
+  const placed = (pairing: AdmittedPairing, passage: AgentPassage): AgentPassage => {
+    const folder = deps.folderBeside?.(pairing, passage.documentId);
+    if (folder === undefined) return passage;
+    const { passageId, documentId, document, ...rest } = passage;
+    return { passageId, documentId, document, folder, ...rest };
+  };
   return {
     formatPassageWindow: (
-      pairing: { id: string },
+      pairing: AdmittedPairing,
       passage: WindowedPassage,
       window: { start: number; end: number },
       cited: boolean,
       foundLocation?: string | null,
       rawTextShown?: string,
     ): AgentPassage =>
-      formatAgentPassageWindow(
-        deps,
-        pairing.id,
-        passage,
-        window,
-        cited,
-        foundLocation,
-        rawTextShown,
+      placed(
+        pairing,
+        formatAgentPassageWindow(
+          deps,
+          pairing.id,
+          passage,
+          window,
+          cited,
+          foundLocation,
+          rawTextShown,
+        ),
       ),
     asResult: (
-      pairing: { id: string },
+      pairing: AdmittedPairing,
       passage: WindowedPassage,
       terms: readonly string[],
       cited: boolean,
@@ -259,7 +285,10 @@ export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
       ownStart = 0,
       best?: Citation | null,
     ): AgentPassage =>
-      formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
+      placed(
+        pairing,
+        formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
+      ),
     locationOf: (passage: WindowedPassage, quote: string) => quoteLocation(deps, passage, quote),
     windowFor: (passage: WindowedPassage, terms: readonly string[]) =>
       searchPassageWindow(deps, passage, terms),

@@ -146,7 +146,7 @@ export function createCheckTargets(
     if (grant?.kind === "check" && !grant.reply && grant.mindId === mindId) {
       const target =
         deps.fileCheckTarget?.(mindId) ?? deps.minds().find((each) => each.id === mindId);
-      if (target?.folderId === null && !deps.checksAFile?.(mindId)) return target;
+      if (target?.folderId === null && !deps.checkedDocumentOf?.(mindId)) return target;
     }
     return checkTargetInScope(pairing, mindId);
   };

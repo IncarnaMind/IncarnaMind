@@ -27,11 +27,19 @@ export interface Given {
     n: number;
     text: string;
     cell?: string;
+    row?: string;
     clauses?: string[];
     passages?: string[];
     cited?: string[];
   }[];
-  passages?: { ref: string; passageId: string; location?: string | null; text: string }[];
+  passages?: {
+    ref: string;
+    passageId: string;
+    document: string;
+    folder?: string;
+    location?: string | null;
+    text: string;
+  }[];
   left?: number;
   next?: string | null;
   marked?: number;
