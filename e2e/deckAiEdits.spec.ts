@@ -39,6 +39,7 @@ import {
   openSettings,
   pointAndClick,
   removeDataFolder,
+  runCommand,
   runFromPalette,
   setLanguage,
   setWindowSize,
@@ -443,7 +444,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       await agent.connect(new StdioClientTransport(server));
       try {
         const long = "South quay holds nineteen boats across seasonal berths with steady freight.";
-        const suggest = async (shape: string) => {
+        const suggest = async (shape: string, words = long) => {
           const read = await agent.callTool({ name: "read_deck", arguments: { documentId } });
           const { version } = read.structuredContent as { version: string };
           await agent.callTool({
@@ -452,7 +453,7 @@ for (const lang of ["en", "zh-CN"] as const) {
               documentId,
               version,
               summary: "A longer note",
-              changes: [{ kind: "text", slide: 1, shape, paragraphs: [long] }],
+              changes: [{ kind: "text", slide: 1, shape, paragraphs: [words] }],
             },
           });
           await expect(card).toBeVisible();
@@ -505,6 +506,18 @@ for (const lang of ["en", "zh-CN"] as const) {
         expect(heights).toHaveLength(2);
         expect(heights[0]).toBe(420000);
         expect(heights[1]).toBeGreaterThan(420000);
+        await undone();
+
+        // ⌘K answers a suggestion too.
+        const short = "Nineteen boats.";
+        await suggest("4", short);
+        await runCommand(window, "deck.rejectProposal", t("viewer.deck.command.rejectProposal"));
+        await expect(card).toHaveCount(0);
+        expect(await onDisk()).toBe(before);
+        await suggest("4", short);
+        await runCommand(window, "deck.confirmProposal", t("viewer.deck.command.confirmProposal"));
+        await expect(receipt).toBeVisible();
+        expect(await onDisk()).toContain(short);
         await undone();
       } finally {
         await agent.close();
