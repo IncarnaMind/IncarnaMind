@@ -3,6 +3,7 @@
  * "Sales Nov 2026", "销售数据 11月", "2026-11/Sales". Each month's files are named alike and hold
  * the same rows, so nothing else tells one month's from another's.
  */
+import { memoized } from "../../shared/memo";
 import { type Period, periodsIn } from "./statedPeriods";
 
 const MONTHS = [
@@ -28,13 +29,17 @@ const PARTS: readonly (readonly [form: RegExp, part: (found: string) => string])
   [/([上下])半年/u, (found) => (found === "上" ? "h1" : "h2")],
 ];
 
-const inName = (name: string) =>
-  periodsIn(
-    name
-      .normalize("NFKC")
-      .replace(/_/g, " ")
-      .replace(/(?<!\d)(20\d{2})(0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])?(?!\d)/g, "$1-$2"),
-  );
+const inName = memoized(
+  5_000,
+  (name: string) => name,
+  (name: string) =>
+    periodsIn(
+      name
+        .normalize("NFKC")
+        .replace(/_/g, " ")
+        .replace(/(?<!\d)(20\d{2})(0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])?(?!\d)/g, "$1-$2"),
+    ),
+);
 
 /** What a file's name says besides its period: the same for each month's file of one kind. */
 export const nameWithoutPeriod = (name: string): string =>
@@ -88,7 +93,7 @@ const FOR_A_YEAR =
 export function periodOfFile(
   name: string,
   folders: readonly string[],
-  alike: readonly (readonly string[])[] = [],
+  alike: () => readonly (readonly string[])[] = () => [],
 ): Period | null {
   const named = periodOfName(name);
   const around = periodOfFolders(folders);
@@ -96,9 +101,11 @@ export function periodOfFile(
   if (!around?.part) return named ?? around;
   if (FOR_A_YEAR.test(name)) return named;
   if (!named) return around;
-  const others = alike.map((each) => periodOfFolders(each)?.part);
-  return (around.year ?? named.year) === named.year &&
-    others.some((part) => part !== undefined && part !== around.part)
+  const ofAnother = (folders: readonly string[]) => {
+    const part = periodOfFolders(folders)?.part;
+    return part !== undefined && part !== around.part;
+  };
+  return (around.year ?? named.year) === named.year && alike().some(ofAnother)
     ? { ...around, ...yearOf(named) }
     : named;
 }
@@ -241,7 +248,7 @@ export function periodsOfText(
   name: string,
   folders: readonly string[],
   begins: string,
-  alike: readonly (readonly string[])[] = [],
+  alike: () => readonly (readonly string[])[] = () => [],
 ): Period[] {
   const file = periodOfFile(name, folders, alike);
   const named = periodOfName(name);
