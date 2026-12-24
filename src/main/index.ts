@@ -30,6 +30,7 @@ import { updateRecoveryId } from "./instanceUpdate";
 import { startLogging } from "./logging";
 import { openedAtLogin, usesSystemLoginItems } from "./loginItemStart";
 import { whenPageLoaded } from "./pageLoaded";
+import { closeLateWindows, quitUnderWay } from "./quitUnderWay";
 import { createQuitWait } from "./quitWait";
 import { ANALYSIS_SCHEME_PRIVILEGES, CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 import { acquireInstance } from "./singleInstance";
@@ -192,8 +193,10 @@ if (instance.kind === "owner") {
 }
 
 let hostHooks: CoreHostHooks | undefined;
+const quitAsked = quitUnderWay(app);
 const startWaitsForQuit = reopenAfterQuit(
   app,
+  quitAsked,
   () => hostHooks?.canReopenAfterUpdate() ?? true,
   logger,
 );
@@ -258,6 +261,8 @@ let startupComplete = false;
 let instanceReady = false;
 let closingForUpdate = false;
 let onReadyToUse: (() => Promise<void>) | undefined;
+const quitting = () => closingForUpdate || quitAsked();
+closeLateWindows(app, quitting, () => BrowserWindow.getAllWindows());
 const shownWindows = new WeakSet<BrowserWindow>();
 const served = Promise.withResolvers<void>();
 ipcMain.handle(SERVED_CHANNEL, () => served.promise);
@@ -627,6 +632,7 @@ app.whenReady().then(async () => {
     systemLoginItems,
     initialKeepsRunning: keepsRunning,
     closingForUpdate: () => closingForUpdate,
+    quitting,
     setClosingForUpdate: () => {
       closingForUpdate = true;
     },

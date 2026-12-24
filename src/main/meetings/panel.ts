@@ -60,6 +60,8 @@ export interface MeetingPanelOptions {
   appWindows(): BrowserWindow[];
   /** Whether a call comes from IncarnaMind's own page. */
   trusted(event: IpcMainInvokeEvent | IpcMainEvent): boolean;
+  /** Whether the app is quitting: its Meeting still records then, but no panel opens. */
+  quitting(): boolean;
   /** On macOS the shortcuts have ⌃⌥ defaults; elsewhere none is held until the User sets one. */
   mac: boolean;
   /** On Linux the panel has no field for quick notes, so no ⌃⌥N (`helpShortcutsOn`); this system's by default. */
@@ -364,7 +366,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     const byDefault =
       !!settings?.device.meetingPanel && (meeting?.status === "recording" || !!panel);
     const wanted = !!meeting && (choice?.meetingId === meeting.id ? choice.shown : byDefault);
-    if (wanted && !panel) open();
+    if (wanted && !panel && !options.quitting()) open();
     else if (!wanted && panel) panel.destroy();
     if (panel && settings) panel.setContentProtection(settings.device.meetingPanelHidden);
     holdKeys(keysWanted());

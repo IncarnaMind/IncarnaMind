@@ -72,6 +72,7 @@ async function serve(mac: boolean, meetingHelpKeys: HelpKeys = {}, linux = false
     rendererUrl: undefined,
     appWindows: () => [],
     trusted: () => true,
+    quitting: () => false,
     mac,
     linux,
     log: recordingLog().log,
