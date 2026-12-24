@@ -1,5 +1,5 @@
 /** The sentences of a Passage, which its Citation handles number and a search tells its place by. */
-import { listNumberSpans } from "../../shared/listNumbers";
+import { listNumberSpans, onlyListNumber } from "../../shared/listNumbers";
 import { printedWrapsAsSpaces } from "../answers/wholeSentences";
 import type { DocumentKind } from "../api";
 
@@ -31,14 +31,24 @@ export function sentenceSpansOf(
   const kind = options?.documentKind;
   const printed = kind === "pdf" || kind === "text";
   const flow = printed ? printedWrapsAsSpaces(fullText.replace(MIDDLE_INITIAL, "$1 ")) : fullText;
+  /** Where a clause's number starts that the line's next sentence is read with: "13. The Buyer …" (#5125). */
+  let numberAt: number | null = null;
   const add = (part: string, at: number) => {
-    const text = part.trim();
-    if (!text || text.length > maxChars || (requireWord && !HAS_WORD_CHAR.test(text))) return;
-    const start = at + part.length - part.trimStart().length;
-    spans.push({ index: spans.length + 1, start, end: start + text.length, text });
+    const words = part.trim();
+    if (!words || words.length > maxChars || (requireWord && !HAS_WORD_CHAR.test(words))) return;
+    const own = at + part.length - part.trimStart().length;
+    if (HAS_WORD_CHAR.test(words) && onlyListNumber(words)) {
+      numberAt ??= own;
+      return;
+    }
+    const start = numberAt ?? own;
+    numberAt = null;
+    const end = own + words.length;
+    spans.push({ index: spans.length + 1, start, end, text: fullText.slice(start, end) });
   };
   let lineStart = 0;
   for (const line of flow.split("\n")) {
+    numberAt = null;
     // A clause is cited by its words, which hold once it has another number (#5023).
     const words = listNumberSpans(line)[0]?.end ?? 0;
     for (const { segment, index } of sentenceSegmenter.segment(line.slice(words))) {

@@ -46,6 +46,7 @@ export function apiLinkedFolders(
 > {
   const {
     batches,
+    bindLinkedAgain,
     bindFolderOnDisk,
     db,
     documents,
@@ -82,6 +83,7 @@ export function apiLinkedFolders(
       const { bound, merged } = known
         ? { bound: null, merged: [] }
         : db.transaction(() => {
+            bindLinkedAgain(linked, dropped);
             const regrouped = rebindMerged(before, bindings, linked);
             // Undo of an unlink links it again into the Folder it had, as it was.
             const kept =

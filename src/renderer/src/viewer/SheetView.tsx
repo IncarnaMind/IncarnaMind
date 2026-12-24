@@ -34,6 +34,7 @@ import { CitedAreaContext, useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { DamagedSheetsNotice } from "./DamagedSheetsNotice";
 import { FileStates } from "./FileStates";
+import { PlaceMemoryContext } from "./place";
 import { CitationMark, MARK_HEIGHT, quoteMarkOf, quoteTone, useMarkMeasure } from "./quoteMark";
 import {
   CURRENT_QUOTE,
@@ -246,15 +247,22 @@ function Sheets({
   const captureSheet = capture?.area.kind === "rows" ? capture.area.sheet : null;
   const citedSheet =
     found?.sheet ?? locationSheet ?? captureSheet ?? citedUnit?.label?.sheet ?? null;
+  const places = useContext(PlaceMemoryContext);
+  const [recalled] = useState(() => {
+    const at = places.recall()?.sheet;
+    return at === undefined || !sheets[at] ? null : at;
+  });
   const [active, setActive] = useState(() =>
-    citedSheet === null
-      ? (workbook.layout?.activeSheet ?? 0)
-      : Math.max(
-          0,
-          sheets.findIndex((sheet) => sheet.name === citedSheet),
-        ),
+    recalled !== null
+      ? recalled
+      : citedSheet === null
+        ? (workbook.layout?.activeSheet ?? 0)
+        : Math.max(
+            0,
+            sheets.findIndex((sheet) => sheet.name === citedSheet),
+          ),
   );
-  const appliedRequest = useRef<number | null>(null);
+  const appliedRequest = useRef<number | null>(recalled !== null ? target.request : null);
   const [scrollTo, setScrollTo] = useState<ScrollRequest | null>(null);
 
   // Each open request shows the cited sheet and its rows.
@@ -291,6 +299,10 @@ function Sheets({
   ]);
 
   const sheet = sheets[active];
+  useEffect(() => {
+    if (sheet && places.recall()?.sheet !== active)
+      places.remember({ sheet: active, scroll: { top: 0, left: 0 } });
+  }, [places, sheet, active]);
   const workedAll = useMemo(() => workedCellMapOf(worked), [worked]);
   const charts = useSheetCharts(
     loaded.bytes,

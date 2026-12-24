@@ -9,6 +9,7 @@ import { chinesePdf } from "../helpers/chromiumPdf";
 import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { unzip } from "../helpers/docx";
 import { appResult, checkFile } from "../helpers/fileChecks";
 import { readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
@@ -188,5 +189,41 @@ test("a browser's PDF is shown and quoted in ideographs, whether it is checked o
       quote: evidence.quote,
     }),
   ).toBe(source);
+  await core.close();
+});
+
+test("the comment in the checked Word file quotes a browser's PDF in ideographs", async () => {
+  const claim = "货值比上月减少一成。";
+  const source = "本月货值为五亿元，比上月增加一成。";
+  const radicals = (text: string) => text.replaceAll("比", "⽐").replaceAll("月", "⽉");
+  const core = startCore(await createTempDataFolder(), {
+    createChatModel: scriptedModels(
+      checkingModel({
+        [claim]: { verdict: "contradicted", quote: radicals(source), says: "来源写的是增加。" },
+      }),
+    ).createChatModel,
+  });
+  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+  const sources = await createSourceFolder();
+  const [, report] = await addAndProcess(core, [
+    await writeSourceFile(
+      sources,
+      "通报.pdf",
+      chinesePdf(radicals(source), "AAAAAA+PingFangSC-Regular"),
+    ),
+    await writeSourceFile(sources, "报告.docx", wordFile({ body: paragraph(claim) })),
+  ]);
+  if (!report) throw new Error("The files weren't added.");
+  const { start, client } = await checkFile(core, report.id);
+  expect(appResult(start)).toMatchObject({ kind: "checked" });
+  if (!client || start.kind !== "app") throw new Error("The report has no check.");
+  await client.settled();
+  const { data } = await core.exportMind(start.targetId, {
+    format: "docx",
+    commentFailedChecks: true,
+  });
+  const comments = unzip(data).get("word/comments.xml")?.toString("utf8") ?? "";
+  expect(comments).toContain(source);
+  expect(comments).not.toMatch(/[\u2e80-\u2fdf]/u);
   await core.close();
 });

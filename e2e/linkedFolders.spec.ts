@@ -644,7 +644,7 @@ test("unlinking asks first, and leaves the folder on disk exactly as it was", as
   const dialog = window.getByTestId("unlink-folder-dialog");
   await expect(dialog.getByRole("heading")).toHaveText("Unlink “Library”?");
   await expect(dialog).toContainText("Your files aren’t touched.");
-  await expect(dialog).toContainText("It keeps only what your Citations quote");
+  await expect(dialog).toContainText("What your Citations quote stays");
   await screenshot(window, "unlink-dialog");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();

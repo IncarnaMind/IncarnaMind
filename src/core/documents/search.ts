@@ -10,7 +10,7 @@
 import { rawForms } from "../../shared/text";
 import type { DocumentKind, DocumentTextMatch, PassageSearchResult } from "../api";
 import type { Database } from "../storage";
-import { excerptOf, phraseTerm, searchTerms, termQuery } from "../wordSearch";
+import { excerptOf, holdsNumbers, phraseTerm, searchTerms, termQuery } from "../wordSearch";
 import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } from "./figurePassage";
 import { indexedTextSql } from "./indexedText";
 import { keywordQuery, keywordTerms } from "./keywords";
@@ -321,7 +321,9 @@ export function phraseDocuments(
   const queries = new Set<string>();
   const characters: string[][] = [];
   for (const words of phrases) {
-    const terms = new Set(words.filter((word) => SPLIT_ALIKE.test(word)).flatMap(keywordTerms));
+    const terms = new Set(
+      words.filter((word) => SPLIT_ALIKE.test(word)).flatMap((word) => keywordTerms(word)),
+    );
     if (terms.size > 0) {
       queries.add([...terms].map((term) => `"${term.replaceAll('"', '""')}"`).join(" AND "));
       continue;
@@ -505,7 +507,7 @@ export function textSearch(
   const add = (row: ReturnType<typeof ranked>[number], words: string[][]) => {
     if (matches.length === limit || seen.has(row.document_id)) return;
     const { excerpt, highlights } = excerptOf(row.text, words);
-    if (highlights.length === 0) return;
+    if (highlights.length === 0 || !holdsNumbers(row.text, words)) return;
     seen.add(row.document_id);
     matches.push({
       documentId: row.document_id,

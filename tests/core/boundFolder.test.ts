@@ -316,7 +316,7 @@ describe("a Folder bound to a folder on disk", () => {
     expect(where("Fees").groupId).toBe(outer.id);
   });
 
-  // protects=while the folder is paused nothing arrives; resumed, its new files are filed; unlinked, a Folder holding a Note stays with it, bound no more, so the folder linked again gets a Folder of its own (ADR-0030, #3613); fails_when=a file arrives while paused, a Folder stays bound to a folder no longer linked, or the User's Note goes with it
+  // protects=while the folder is paused nothing arrives; resumed, its new files are filed; unlinked, a Folder holding a Note stays with it, bound no more, and the folder linked again within 30 days is that Folder again (ADR-0030, #3613); fails_when=a file arrives while paused, a Folder stays bound to a folder no longer linked, the User's Note goes with it, or linking again leaves the Note in a Folder without its files
   it("paused, nothing arrives; unlinked, a Folder with a Note stays, bound no more", async () => {
     const { core, files, linked, bound } = await project();
     await core.setLinkedFolderPaused(linked.id, true);
@@ -334,8 +334,9 @@ describe("a Folder bound to a folder on disk", () => {
     expect((await core.listMinds()).find((each) => each.id === note.id)?.folderId).toBe(bound.id);
     const again = boundOf(await core.addLinkedFolder(files));
     await core.reconcileDocuments();
-    expect(again.folder.id).not.toBe(bound.id);
-    expect((await filed(core))("Late").groupId).toBe(again.folder.id);
+    expect(again.folder.id).toBe(bound.id);
+    expect(again.folder.boundFolderId).toBe(bound.boundFolderId);
+    expect((await filed(core))("Late").groupId).toBe(bound.id);
   });
 
   // protects=unlinked, a Folder that held only the folder's files goes, and not to Recently deleted; linked again into it, as Undo does, the same Folder comes back with its files (#3613); fails_when=an empty Folder stays behind, shows in Recently deleted though the User deleted nothing, or Undo makes another Folder

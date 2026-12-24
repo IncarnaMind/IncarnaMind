@@ -64,6 +64,9 @@ export interface LibraryHooks {
    * the text their Citations quote.
    */
   remove(documentIds: string[], at: string): void;
+  /** Puts Documents back in the index as they left it, in the caller's transaction, then `restored`. */
+  restore(documentIds: readonly string[]): void;
+  restored(documentIds: readonly string[]): void;
   /** A Linked folder was paused (hold its queued work) or resumed (queue it again). */
   paused(linkedFolderId: string, paused: boolean): void;
   /** The Obsidian vault these notes of one Linked folder are in came or went (#576). */

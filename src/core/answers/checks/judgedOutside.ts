@@ -86,6 +86,7 @@ import { perNoteAsCut } from "./earlierCuts";
 import { explanationLanguage } from "./explanations";
 import { inValueCell, type SentenceFrame } from "./figureOccurrences";
 import { rowGivenWith } from "./fileTableFrame";
+import { saysForeignQuote, withoutStrayFigures } from "./foreignQuoteSays";
 import { heldEarlySentences } from "./heldEarly";
 import {
   type EndedUnkept,
@@ -93,6 +94,7 @@ import {
   endedUnkeptResult,
   leftOutCites,
   noSourceOf,
+  OTHER_AMOUNT,
   withoutLeftOutRun,
 } from "./leftOutCites";
 import { contextReader } from "./lineContext";
@@ -204,6 +206,8 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
    */
   worked?: Worked | null;
   explanation: string | null;
+  /** "Supported" a third time on a quote whose amount is another (#5125): it ends Not checked. */
+  otherAmount?: true;
   /**
    * Sent back to be reported again: "now", so nothing of it lands, or "before" in this check, so it
    * lands and isn't asked for again (#5036).
@@ -674,6 +678,10 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
   const written = explanationLanguage(explanation);
   return written !== null && written !== language;
 }
+
+/** Whether a result's explanation is asked for again, in the Note's language. */
+const explainsInOther = (each: JudgedSentence, sentence: string, language: Language | null) =>
+  inOtherLanguage(each.explanation, language) && !saysForeignQuote(each, sentence);
 
 function workbookSheetsOf(
   blocks: Y.XmlFragment,
@@ -2236,13 +2244,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const planned: OutsidePlannedAction<Line>[] = [];
 
           for (const given of judged) {
-            const each = withoutLeftOutRun(given, leftOut);
-            const index = numbers.indexOf(each.n);
+            const index = numbers.indexOf(given.n);
             const sentence = index >= 0 ? sentences[index] : undefined;
             if (!sentence) {
-              if (!missingNumbers.has(each.n)) unknownSet.add(each.n);
+              if (!missingNumbers.has(given.n)) unknownSet.add(given.n);
               continue;
             }
+            const each = withoutStrayFigures(
+              withoutLeftOutRun(given, leftOut),
+              givenTextOf(sentence),
+            );
             if (reported.has(each.n)) continue;
             const id = lineId(sentence);
             // In a shared check a sentence lands from the one task that holds it (#3946).
@@ -2257,7 +2268,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               continue;
             }
             if (each.sentBack === "now") {
-              if (explainAsked && inOtherLanguage(each.explanation, language)) {
+              if (explainAsked && explainsInOther(each, givenTextOf(sentence), language)) {
                 explainAsked.add(id);
                 explainToo.push(each.n);
               }
@@ -2370,6 +2381,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               chart: values !== null,
               worked,
             });
+            if (each.otherAmount) {
+              planned.push({ ...OTHER_AMOUNT, each, sentence, id, mark, workbookItem });
+              continue;
+            }
             // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
             const badEvidence = itself
               ? {
@@ -2555,7 +2570,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               item.each.sentBack !== "before" &&
               !explainAsked.has(item.id) &&
               item.result.verdict !== "not-checked" &&
-              inOtherLanguage(item.each.explanation, language)
+              explainsInOther(item.each, givenTextOf(item.sentence), language)
             ) {
               explainAsked.add(item.id);
               explainAgain.push(item.each.n);

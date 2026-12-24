@@ -23,15 +23,44 @@ const withoutAccents = (word: string) =>
     .normalize("NFC");
 
 /** The words a search looks for (see `keywordTerms`), each as its tokens, accents off. */
-export function searchTerms(query: string): string[][] {
-  return keywordTerms(query).map((term) => term.split(" ").map(withoutAccents));
+export function searchTerms(query: string, alsoLeftOut?: ReadonlySet<string>): string[][] {
+  return keywordTerms(query, alsoLeftOut).map((term) => term.split(" ").map(withoutAccents));
 }
+
+/** A number of four digits or more, with commas in threes or without. */
+const NUMBER = /^(?:\d{1,3}(?:,\d{3})+|\d{4,})(?:\.\d+)?$/;
+const withoutCommas = (word: string) => (NUMBER.test(word) ? word.replaceAll(",", "") : null);
+
+/** A number written the other way: 41,250 for 41250, and 41250 for 41,250; null for any other word. */
+function otherForm(word: string): string | null {
+  const plain = withoutCommas(word);
+  if (plain === null || plain !== word) return plain;
+  const [whole = "", ...decimals] = word.split(".");
+  return [whole.replace(/\B(?=(?:\d{3})+$)/g, ","), ...decimals].join(".");
+}
+
+/** Whether `word` begins `seen`; 41,250 isn't the beginning of the number 41,250,000. */
+const begins = (seen: string, word: string) =>
+  seen.startsWith(word) && !(seen.charAt(word.length) === "," && NUMBER.test(word));
+
+/** Whether `seen` is the number `word` is, written either way, its decimals still to type. */
+function sameNumber(seen: string, word: string): boolean {
+  const there = withoutCommas(seen);
+  const asked = withoutCommas(word);
+  return there !== null && asked !== null && (there === asked || there.startsWith(`${asked}.`));
+}
+
+const quoted = (words: string) => `"${words.replaceAll('"', '""')}"`;
 
 /**
  * The FTS5 query for one term: its tokens as a phrase, the last one a prefix, so
- * "cool" finds "cooling" while the User types.
+ * "cool" finds "cooling" while the User types; a number is found written the other way too.
  */
-export const termQuery = (term: readonly string[]) => `"${term.join(" ").replaceAll('"', '""')}" *`;
+export function termQuery(term: readonly string[]): string {
+  const typed = `${quoted(term.join(" "))} *`;
+  const other = term.length === 1 ? otherForm(term[0] ?? "") : null;
+  return other === null ? typed : `(${typed} OR ${quoted(other)})`;
+}
 
 /** The query's words as they were typed, one after another; null for a single word, which `searchTerms` finds. */
 export function phraseTerm(query: string): string[] | null {
@@ -82,7 +111,8 @@ export function findTerms(
         from >= 0 &&
         term.every((word, index) => {
           const seen = tokens[from + index]?.word ?? "";
-          return index === term.length - 1 ? seen.startsWith(word) : seen === word;
+          if (index < term.length - 1) return seen === word;
+          return begins(seen, word) || (term.length === 1 && sameNumber(seen, word));
         });
       const start = tokens[from]?.start;
       if (!matches || start === undefined) continue;
@@ -99,6 +129,15 @@ export function findTerms(
   }
   return joined;
 }
+
+/**
+ * Whether the text holds each number among the terms: the index reads 41,250 as two words, which
+ * 41,250,000 and "41 250" hold as well.
+ */
+export const holdsNumbers = (text: string, terms: readonly (readonly string[])[]): boolean =>
+  terms
+    .filter((term) => term.length === 1 && otherForm(term[0] ?? "") !== null)
+    .every((term) => findTerms(text, [term]).length > 0);
 
 /** Moves an offset off the second half of a surrogate pair, so no character is cut. */
 function wholeCharacter(text: string, at: number): number {

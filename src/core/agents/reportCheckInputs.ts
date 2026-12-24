@@ -62,8 +62,8 @@ const buildReportCheckInputSchema = (
     ? "run_analysis id (sheets/CSV/Library only)."
     : "run_analysis id.";
   const workingDesc = withFileQuotes
-    ? "Worked calculation from at most 12 cited numbers (larger aggregates: verify and put deciding quotes in cites)."
-    : "Worked calculation from cited numbers.";
+    ? "Calculation from at most 12 cited numbers (larger aggregates: verify and put deciding quotes in cites)."
+    : "Calculation from cited numbers.";
   return z.object({
     mindId: z.string(),
     task: z.string().describe("Task id."),
@@ -72,7 +72,7 @@ const buildReportCheckInputSchema = (
         n: z.number().int(),
         verdict: z.enum(OWN_VERDICT_WORDS),
         cites: z.array(citeEntry).optional().describe(citeDesc),
-        otherwise: z.array(citeEntry).optional().describe("Sources whose quote says otherwise."),
+        otherwise: z.array(citeEntry).optional().describe("Sources that say otherwise."),
         replaced: z.array(citeEntry).optional().describe("On supported: older replaced sources."),
         change: z
           .object({
@@ -80,7 +80,7 @@ const buildReportCheckInputSchema = (
             with: z.string().describe(changeWithDesc),
           })
           .optional()
-          .describe("Fix for overstated/partly supported/contradicted when quotes state it."),
+          .describe("Fix for overstated/partly supported/contradicted if quotes state it."),
         run: z.string().optional().describe(runDesc),
         figure: z.preprocess(parseRunFigures, z.string().optional()),
         working: z
@@ -90,7 +90,7 @@ const buildReportCheckInputSchema = (
                 z.object({
                   name: z.string(),
                   value: z.number(),
-                  cite: citeEntry.describe("Its source, or run id."),
+                  cite: citeEntry.describe("Source or run id."),
                 }),
               )
               .min(1),
@@ -102,7 +102,9 @@ const buildReportCheckInputSchema = (
         explanation: z
           .string()
           .optional()
-          .describe("One sentence, note's language (omit on supported unless replaced)."),
+          .describe(
+            "One sentence, note's language; on supported only if replaced or its quote is in another language.",
+          ),
         opening: z
           .preprocess(parseOpeningFlag, z.boolean().optional())
           .describe("True if its frame's opening lines set its unit, scale, period or scope."),

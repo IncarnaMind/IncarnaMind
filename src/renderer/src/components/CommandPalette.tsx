@@ -41,6 +41,7 @@ import {
   searchesWords,
   usePalette,
 } from "../palette";
+import { closestGroup, nothingHolds } from "../paletteClosest";
 import { isFull, MOST_FOUND, opensInPreview, shortened } from "../paletteShortened";
 import { useAppStore } from "../store";
 import { SearchLineIcon } from "./icons";
@@ -62,6 +63,7 @@ const OWN_TITLES: Record<string, MessageKey> = {
   meetingText: "palette.group.meetingText",
   documentText: "palette.group.documentText",
   conversationText: "palette.group.conversationText",
+  closest: "palette.group.closest",
 };
 
 /** Folds every name in idle time once ⌘K opens, so the first key typed waits for none. */
@@ -170,18 +172,26 @@ function Palette() {
     alike,
   ]);
 
+  const asyncHits = [notes, passages, annotations, said] as const;
+  const looking = searching && asyncHits.some((each) => each === null || each.query !== text);
+  const none = searching && !looking && nothingHolds(matched);
+  const closest = useFound(none, text, core.searchClosest, 0);
+  const nearest = useMemo(
+    () => (closest ? closestGroup(closest.items, minds, documents, found, t, alike) : []),
+    [closest, minds, documents, found, t, alike],
+  );
+
   const groups = useMemo(
     () =>
-      shortened(matched, whole, t, [
+      shortened([...matched, ...nearest], whole, t, [
         ...(isFull(notes) ? ["notes"] : []),
         ...(isFull(passages) ? ["meetingText", "documentText"] : []),
         ...(isFull(annotations) ? ["annotations"] : []),
       ]),
-    [matched, whole, t, notes, passages, annotations],
+    [matched, nearest, whole, t, notes, passages, annotations],
   );
 
-  const asyncHits = [notes, passages, annotations, said] as const;
-  const waiting = searching && asyncHits.some((each) => each === null || each.query !== text);
+  const waiting = looking || (none && closest?.query !== text);
   const [pendingForText, setPendingForText] = useState<string | null>(null);
   useEffect(() => {
     if (!waiting) {
@@ -193,7 +203,7 @@ function Palette() {
   }, [waiting, text]);
   const showPending = waiting && pendingForText === text;
   const failed = searching
-    ? (notes?.failed ?? passages?.failed ?? annotations?.failed ?? said?.failed)
+    ? (notes?.failed ?? passages?.failed ?? annotations?.failed ?? said?.failed ?? closest?.failed)
     : undefined;
   const problem = failed ? errorMessage(failed.error, t) : undefined;
 

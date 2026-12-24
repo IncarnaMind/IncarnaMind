@@ -383,6 +383,10 @@ test("2,000 Documents and 500 Notes: All draws only what is in sight, and one se
     await allItems(window).first().getByTestId("all-open").focus();
     await window.keyboard.press("End");
     await expect(allPage(window).locator("[data-all-open]:focus")).toHaveCount(1);
+    // No row shows above the column names (#5129).
+    const names = allPage(window).locator('[role="grid"] > [aria-hidden="true"]').first();
+    const topOf = async (part: Locator) => (await part.boundingBox())?.y;
+    expect(await topOf(names)).toBe(await topOf(window.getByTestId("all-scroller")));
 
     await searchAll(window, "Journal 499");
     const foundNote = allItem(window, "Journal 499");

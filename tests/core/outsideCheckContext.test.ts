@@ -274,7 +274,7 @@ describe("outside check structural context (#3973)", () => {
           title: directTask.title,
           task: directTask.task,
           sentences: directTask.sentences.map(({ frame: _f, ...rest }) => rest),
-          how: howToJudge(folder.id, false, false),
+          how: howToJudge(folder.id, false, false, { languages: "English" }),
           textEnds: directTask.textEnds,
         };
         const addedAll90Bytes = utf8Bytes(directTask) - utf8Bytes(strippedDirect);

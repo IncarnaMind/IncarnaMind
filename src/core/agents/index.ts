@@ -51,9 +51,9 @@ import {
   type NoteCitation,
 } from "../api";
 import type { Consent, ReplacedDecision } from "../consent";
+import { earliestRestorable } from "../earliestRestorable";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { checkRunFields, type OutsideAiUsageTracker } from "../ownAiUsage";
-import { earliestRestorable } from "../recentlyDeleted";
 import type { Secrets } from "../secrets";
 import type { Database } from "../storage";
 import type { AiRequestPlace, UsageEventFields } from "../usageEvents";

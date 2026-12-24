@@ -1,10 +1,11 @@
 import type { Stats } from "node:fs";
 import { lstat } from "node:fs/promises";
-import { sep } from "node:path";
+import { basename, sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
 import type { Database } from "../storage";
 import { pathKey } from "./batchFound";
-import { type FileIdentity, parentOf } from "./files";
+import { type FileIdentity, type FoundFile, parentOf } from "./files";
+import { FILE_COLUMNS, type FileRow } from "./libraryTypes";
 
 /** A folder is laid out flat when this share of its folders with files hold exactly one. */
 const FLAT_SHARE = 0.9;
@@ -206,3 +207,60 @@ export async function entryAt(path: string): Promise<Stats | null> {
 /** Whether two file sizes are close enough to match a Document moved and edited across disks. */
 export const closeInSize = (a: number, b: number): boolean =>
   Math.abs(a - b) <= Math.max(EDITED_SIZE_BYTES, EDITED_SIZE_SHARE * Math.max(a, b));
+
+/**
+ * The ones of `named` (`goneWithName`) a file could be, its content and
+ * number new. On its disk: the ones that had its creation time, which Word
+ * keeps when it saves by replacing the file; else, as Pages saves, those
+ * with an older modified time, whatever their size, since an editor's save
+ * can make a file several times larger. From another disk: those with an
+ * older modified time and a size close to its. Only the creation time
+ * holds when another new file has the name.
+ */
+export function savedAgain(
+  file: Pick<FoundFile, "path" | "size" | "mtimeMs">,
+  identity: FileIdentity,
+  named: readonly FileRow[],
+  twins: ReadonlySet<string>,
+): FileRow[] {
+  const sameDisk = named.filter((row) => row.file_device === identity.device);
+  const created = sameDisk.filter(
+    (row) => identity.createdNs !== null && row.file_created_ns === identity.createdNs,
+  );
+  if (created.length > 0 || twins.has(basename(file.path))) return created;
+  const older = (row: FileRow) => row.file_mtime_ms !== null && file.mtimeMs > row.file_mtime_ms;
+  return named.filter(
+    (row) =>
+      older(row) && (row.file_device === identity.device || closeInSize(row.size, file.size)),
+  );
+}
+
+/**
+ * The Documents whose file went in this pass or was found missing in the
+ * last, with the file's name, whose disk was known.
+ */
+export function goneWithName(
+  db: Database,
+  path: string,
+  removed: readonly FileRow[],
+  missingBefore: ReadonlySet<string>,
+): FileRow[] {
+  const recent = new Map<string, FileRow>();
+  for (const row of removed) {
+    if (row.file_status === "available" || missingBefore.has(row.id)) recent.set(row.id, row);
+  }
+  if (missingBefore.size > 0) {
+    for (const row of db.all<FileRow>(
+      `SELECT ${FILE_COLUMNS} FROM documents
+       WHERE id IN (SELECT value FROM json_each(?)) AND file_status = 'missing'
+         AND deleted_at IS NULL`,
+      [JSON.stringify([...missingBefore])],
+    )) {
+      if (!recent.has(row.id)) recent.set(row.id, row);
+    }
+  }
+  const name = basename(path);
+  return [...recent.values()].filter(
+    (row) => row.file_device !== null && basename(row.path) === name,
+  );
+}
