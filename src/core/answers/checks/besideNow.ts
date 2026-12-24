@@ -30,8 +30,10 @@ export function besideNowReader(
       ...sumNow(judgedWith, element),
       ...clausesNow(judgedWith, blocks, text, row),
       ...numbersNow(check, blocks, row),
-      // Only a file's rows are judged whole, as `besideGiven` has it.
-      ...linksNow(judgedWith, { element, from, to, text }, () => verification && row()),
+      // Only a file's rows are judged whole, and keep their results in the Note made from it (#5152).
+      ...linksNow(judgedWith, { element, from, to, text }, () =>
+        verification || judgedWith?.file !== undefined ? row() : null,
+      ),
     };
   };
 }

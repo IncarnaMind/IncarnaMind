@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { beforeAll, expect, test } from "vitest";
 import * as Y from "yjs";
 import { linksGiven, linksNow } from "../../src/core/answers/checks/linkedDocuments";
-import { checkedSentences } from "../../src/core/answers/checks/sentences";
+import { checkedSentences, wordsOf } from "../../src/core/answers/checks/sentences";
 import type { PageFetch } from "../../src/core/documents/web/fetch";
+import { textBlocks } from "../../src/core/proposals/write";
 import { pagesNotAdded } from "../../src/renderer/src/editor/linkedPages";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { versionsNow } from "../../src/shared/readAlike";
@@ -200,6 +201,7 @@ async function setUp(language: SiteLanguage) {
   return {
     ...started,
     pressItem: started.press,
+    file,
     folder,
     other,
     add,
@@ -369,14 +371,51 @@ test.each(["en", "zh-CN"] as const)(
   60_000,
 );
 
-/** A Note of `lines`, checked by the ferry folder's pages, whose links the User writes and takes out. */
+/** An open Note, whose links the User writes and takes out, and how its results show. */
+async function openNote({ core, folder }: Awaited<ReturnType<typeof setUp>>, mindId: string) {
+  const client = await connectToMind(core, mindId);
+  const link = (text: string, words: string, path: string | null) => {
+    let found = 0;
+    for (const { element } of textBlocks(client.blocks))
+      for (const each of element.toArray())
+        if (each instanceof Y.XmlText && wordsOf(element) === text) {
+          each.format(text.indexOf(words), words.length, {
+            link: path === null ? null : { href: `${SITE}${path}` },
+          });
+          found++;
+        }
+    if (found !== 1) throw new Error(`${text} is in the Note ${found} times.`);
+  };
+  const shown = async () => {
+    await client.settled();
+    const { lines: judged } = await core.judgedWithNow(mindId);
+    const versions = versionsNow(await core.listDocuments());
+    return checkedSentences(client.blocks).map(({ sentence, check }) => {
+      const { state, ...rest } = claimCheckShown(check, {
+        footing: "not-yet-known",
+        text: check.text,
+        versions,
+        folderId: folder.id,
+        scope: null,
+        judgedWith: () => judged[check.id] ?? null,
+      });
+      return [
+        sentence.replace("\uFFFC", "").trim(),
+        "why" in rest ? `${state} (${rest.why})` : state,
+      ];
+    });
+  };
+  return { client, link, shown };
+}
+
+/** A Note of `lines`, in the ferry folder. */
 async function noteOf(language: SiteLanguage, lines: readonly string[]) {
   const started = await setUp(language);
   const { core, folder } = started;
   const mind = await core.createMind({ title: "Notes", folderId: folder.id });
-  const client = await connectToMind(core, mind.id);
-  client.doc.transact(() => {
-    client.blocks.insert(
+  const note = await openNote(started, mind.id);
+  note.client.doc.transact(() => {
+    note.client.blocks.insert(
       0,
       lines.map((text) => {
         const block = new Y.XmlElement("paragraph");
@@ -388,37 +427,10 @@ async function noteOf(language: SiteLanguage, lines: readonly string[]) {
       }),
     );
   });
-  await client.settled();
-  const link = (text: string, words: string, path: string | null) => {
-    for (const block of client.blocks.toArray())
-      for (const each of block instanceof Y.XmlElement ? block.toArray() : []) {
-        const at = each instanceof Y.XmlText ? `${each.toString()}`.replace(/<[^>]*>/g, "") : "";
-        if (each instanceof Y.XmlText && at === text)
-          each.format(text.indexOf(words), words.length, {
-            link: path === null ? null : { href: `${SITE}${path}` },
-          });
-      }
-  };
-  const shown = async () => {
-    await client.settled();
-    const { lines: judged } = await core.judgedWithNow(mind.id);
-    const versions = versionsNow(await core.listDocuments());
-    return checkedSentences(client.blocks).map(({ sentence, check }) => {
-      const { state, ...rest } = claimCheckShown(check, {
-        footing: "not-yet-known",
-        text: check.text,
-        versions,
-        folderId: folder.id,
-        scope: null,
-        judgedWith: () => judged[check.id] ?? null,
-      });
-      return [sentence.trim(), "why" in rest ? `${state} (${rest.why})` : state];
-    });
-  };
+  await note.client.settled();
   return {
     ...started,
-    link,
-    shown,
+    ...note,
     press: () => started.pressItem({ kind: "note", mindId: mind.id }),
   };
 }
@@ -482,6 +494,31 @@ test.each(["en", "zh-CN"] as const)(
       { on: said.words.fare, document: file.name },
     ]);
     expect(heard).toEqual([]);
+  },
+  60_000,
+);
+
+// protects=a row's result from a file's check stands in the Note made from the file, whichever of its cells holds the link, until that link changes; fails_when=the row is asked again as soon as the file is opened as a Note, or a changed link goes unnoticed there
+test.each(["en", "zh-CN"] as const)(
+  "a file's row keeps its result in the Note made from it until its link changes (%s)",
+  async (language) => {
+    const said = SAID[language];
+    const started = await setUp(language);
+    await started.save("/night");
+    await started.press();
+    const made = await started.core.editFileAsNote({ kind: "file", documentId: started.file.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const { link, shown } = await openNote(started, made.mind.id);
+    const row = async () =>
+      (await shown()).filter(([sentence]) => sentence === said.row[0]).map(([, state]) => state);
+    expect(await row()).toEqual(["supported"]);
+
+    link(said.row[1], said.row[1], "/staff");
+    expect(await row()).toEqual(["needs-recheck (linked-page)"]);
+    link(said.row[1], said.row[1], "/night");
+    expect(await row()).toEqual(["supported"]);
+    link(said.row[1], said.row[1], null);
+    expect(await row()).toEqual(["needs-recheck (linked-page)"]);
   },
   60_000,
 );
