@@ -7,9 +7,7 @@ import {
   chartPoints,
   drawnSeries,
   givesValue,
-  gridOfTable,
   readChart,
-  type SourceGrid,
 } from "../../../shared/charts";
 import { figureRunsFor, keptBinding } from "../../../shared/figureRuns";
 import {
@@ -45,9 +43,8 @@ import {
   type CheckFigure,
   CITATION_NODE,
   type TextStretch,
-  WORD_CHANGE_ID,
 } from "../../api";
-import { leftOut } from "../../leftOut";
+import { holdsLeftOut, isLeftOut, leftOut } from "../../leftOut";
 import { layout, textBlocksOf } from "../../proposals/write";
 import { recordCiteSpans } from "../../recordCites/parser";
 import { nodeOf } from "../blocks";
@@ -62,6 +59,7 @@ import { holderOf, isFootnote, notedWords } from "./footnotes";
 import { plainWords, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { splitSectionLines } from "./sectionLines";
 import { isTableCaption, type SelectedSentence, wordsOf, wordsReader } from "./sentences";
+import { givenStructureOf, type TableStructure, tableStructureOf } from "./tableStructure";
 
 /** A scale word said of the text: "in thousands", "as millions of litres", "thousands of USD", "(bn)"; never "thousands of customers". */
 const SCALE_WORDS = new RegExp(
@@ -164,17 +162,6 @@ export interface FigureOccurrence extends CheckFigure {
   };
 }
 
-interface TableRowLayout {
-  rowLabel: string;
-  rowText: string;
-  /** The heading of each of the row's columns above it, by the column's place in the row. */
-  columnLabels: readonly string[];
-  /** The row's cells' columns, in order: the columns a rowspan doesn't continue. */
-  anchors: readonly number[];
-  /** A row above that only names a group ("Revenue:", its other cells empty), which heads this one. */
-  section: string;
-}
-
 export interface TableLayout extends TableStructure {
   caption: string;
   captionFromHeading: boolean;
@@ -183,100 +170,35 @@ export interface TableLayout extends TableStructure {
   headerReads: Map<number, { row: HeaderRow; under: Map<string, HeaderRead> }>;
 }
 
-/** A first column that numbers its rows: its cells are not the rows' names. */
-const ROW_NUMBERS = /^\s*(?:序号|序號|项次|項次|编号|編號|#|no\.?|nr\.?)\s*$/iu;
-/** A first column headed by a period holds that period's values, not the rows' names. */
-const PERIOD_HEADING =
-  /^\s*(?:(?:fy|cy|year|年度)\s*)?(?:\d{4}\s*年?|[QH][1-4](?:\s+\d{2,4})?)\s*$/iu;
-
 /**
- * The words naming a row in a figure's label. A first column that numbers its rows (序号, #) names
- * none of them: the name is the row's next cell that isn't a figure, or none. A first column
- * headed by a period (2024年) holds values, so a figure there names no row, while a genuine label
- * keeps its words. Elsewhere the first cell is the name, a year among the rows included.
+ * The tables of a Note as one reading of it laid them out. `given`: as a model is given them, with
+ * nothing the User left out (ADR-0022). What a result stands on is read whole, so switching a
+ * Block off doesn't change it.
  */
-function rowLabelOf(
-  slots: TableLayout["grid"][number],
-  headings: readonly { text: string }[],
-): string {
-  const first = slots[0]?.text ?? "";
-  const heading = headings[0]?.text ?? "";
-  /** Whether a cell's words are one figure, a number with its currency and scale, not a name. */
-  const isFigure = (text: string) => {
-    const words = text.trim();
-    const read = readFigures(words, documentFigureContext([{ text: words }]));
-    return read.length === 1 && read[0]?.chars === words;
-  };
-  if (ROW_NUMBERS.test(heading))
-    return (
-      slots
-        .slice(1)
-        .find((slot) => slot !== null && slot.text.trim() !== "" && !isFigure(slot.text))?.text ??
-      ""
-    );
-  return PERIOD_HEADING.test(heading) && isFigure(first) ? "" : first;
+export interface TableLayouts {
+  readonly isGiven: boolean;
+  readonly tables: Map<Y.XmlElement, TableLayout>;
 }
 
-interface TableStructure {
-  grid: SourceGrid;
-  rows: TableRowLayout[];
-  rowIndex: Map<Y.XmlElement, number>;
-  /** Where each cell stands in its row: its row is read once, not once for each of its cells (#4972). */
-  cellIndex: Map<Y.XmlElement, number>;
-}
+export const wholeLayouts = (): TableLayouts => ({ isGiven: false, tables: new Map() });
+export const givenLayouts = (): TableLayouts => ({ isGiven: true, tables: new Map() });
 
-/** A top-level table's own grid and row metadata, built once until the table changes (#2512, #2523). */
-export const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
-  const grid = gridOfTable(nodeOf(table), WORD_CHANGE_ID);
-  const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-  const columns = grid.reduce((most, slots) => Math.max(most, slots.length), 0);
-  // Each cell's read counts this once, not once for each cell (#2523).
-  countFigureSteps(rows.length * (columns + 1));
-  const headings = Array.from({ length: columns }, () => ({ seen: new Set<string>(), text: "" }));
-  const placed: TableRowLayout[] = [];
-  const rowIndex = new Map<Y.XmlElement, number>();
-  const cellIndex = new Map<Y.XmlElement, number>();
-  let section = "";
-  for (const [index, row] of rows.entries()) {
-    const slots = grid[index] ?? [];
-    rowIndex.set(row, index);
-    let at = 0;
-    for (const cell of row.toArray()) if (cell instanceof Y.XmlElement) cellIndex.set(cell, at++);
-    placed.push({
-      rowLabel: rowLabelOf(slots, headings),
-      rowText: slots.map((slot) => slot?.text ?? "").join(" | "),
-      columnLabels: headings.map((heading) => heading.text),
-      anchors: slots.flatMap((slot, column) => (slot && !slot.continued ? [column] : [])),
-      section,
-    });
-    // A row that only names a group ("Revenue:", its other cells empty) heads the rows below it, so
-    // a "Total" under it is that group's.
-    if (slots[0]?.text && !slots[0].header && slots.slice(1).every((slot) => !slot?.text))
-      section = slots[0].text;
-    for (const [column, slot] of slots.entries()) {
-      const heading = headings[column];
-      if (!heading || !slot?.header || !slot.text || heading.seen.has(slot.text)) continue;
-      heading.seen.add(slot.text);
-      heading.text = heading.text ? `${heading.text}\n${slot.text}` : slot.text;
-    }
-  }
-  return { grid, rows: placed, rowIndex, cellIndex };
-});
-
-function tableLayout(table: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout>): TableLayout {
-  const known = layouts.get(table);
+function tableLayout(table: Y.XmlElement, { isGiven, tables }: TableLayouts): TableLayout {
+  const known = tables.get(table);
   if (known) return known;
   const before = table.prevSibling;
   const caption =
-    before instanceof Y.XmlElement && before.nodeName !== "table" ? plainWords(before) : "";
+    before instanceof Y.XmlElement && before.nodeName !== "table" && !(isGiven && isLeftOut(before))
+      ? plainWords(before, isGiven)
+      : "";
   countFigureSteps(caption.length);
   const layout: TableLayout = {
-    ...tableStructureOf(table),
+    ...(isGiven ? givenStructureOf : tableStructureOf)(table),
     caption,
     captionFromHeading: before instanceof Y.XmlElement && before.nodeName === "heading",
     headerReads: new Map(),
   };
-  layouts.set(table, layout);
+  tables.set(table, layout);
   return layout;
 }
 
@@ -306,7 +228,7 @@ function tableHeaderRead(
   return read;
 }
 
-function tableContext(element: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout>) {
+function tableContext(element: Y.XmlElement, layouts: TableLayouts) {
   if (isFootnote(element)) return null;
   let cell: unknown = element.parent;
   while (
@@ -351,6 +273,23 @@ function tableContext(element: Y.XmlElement, layouts: Map<Y.XmlElement, TableLay
   };
 }
 
+const labelOf = ({ rowLabel, columnLabel }: { rowLabel: string; columnLabel: string }): string =>
+  [rowLabel, ...columnLabel.split("\n")].filter(Boolean).join(" · ");
+
+/** A table cell's figures named as a model is given them. */
+export function namedAsGiven(
+  figures: readonly FigureOccurrence[],
+  element: Y.XmlElement,
+  layouts: TableLayouts,
+): FigureOccurrence[] {
+  const place = tableContext(element, layouts)?.place;
+  return figures.map((figure) =>
+    place && figure.table?.row === place.row && figure.table.column === place.column
+      ? { ...figure, label: labelOf(place) }
+      : figure,
+  );
+}
+
 interface TableCellParts {
   caption: string;
   captionLeftOut: boolean;
@@ -364,10 +303,7 @@ interface TableCellParts {
 }
 
 /** Shared table cell framing parts used by both the built-in (`tableCellContext`) and outside checks (#3973). */
-function tableCellParts(
-  element: Y.XmlElement,
-  layouts: Map<Y.XmlElement, TableLayout>,
-): TableCellParts | null {
+function tableCellParts(element: Y.XmlElement, layouts: TableLayouts): TableCellParts | null {
   const table = tableContext(element, layouts);
   if (!table || table.place.header) return null;
   const placed = table.layout.rows[table.place.row];
@@ -405,7 +341,7 @@ function tableCellParts(
 export function tableCellContext(
   element: Y.XmlElement,
   cellText: string,
-  layouts: Map<Y.XmlElement, TableLayout> = new Map(),
+  layouts: TableLayouts = wholeLayouts(),
 ): string | null {
   const parts = tableCellParts(element, layouts);
   if (!parts) return null;
@@ -432,7 +368,7 @@ const isRead = (element: Y.XmlElement) => element.nodeName === "paragraph" || is
  */
 function inSentence(
   sentence: SelectedSentence,
-  layouts: Map<Y.XmlElement, TableLayout>,
+  layouts: TableLayouts,
   note: FigureContext,
 ): FigureOccurrence[] {
   if (!isRead(sentence.element)) return [];
@@ -509,9 +445,7 @@ function inSentence(
   const common = table
     ? {
         table: table.place,
-        label: [table.place.rowLabel, ...table.place.columnLabel.split("\n")]
-          .filter(Boolean)
-          .join(" · "),
+        label: labelOf(table.place),
       }
     : {};
   // A court decision's citation ("512 S.W.3d 101 (Tex. 2017)") and a record cite ("Smith Dep.
@@ -603,11 +537,11 @@ function topBlockOf(node: Y.XmlElement): Y.XmlElement {
   return block;
 }
 
-/** The heading above a Block, which says what the lines under it are about. */
+/** The heading above a Block, which says what the lines under it are about; none for one the User left out (ADR-0022). */
 export function headingAbove(node: Y.XmlElement): { heading?: string } {
   for (let at = topBlockOf(node).prevSibling; at; at = at.prevSibling)
     if (at instanceof Y.XmlElement && at.nodeName === "heading") {
-      const words = plainWords(at).trim();
+      const words = isLeftOut(at) ? "" : plainWords(at).trim();
       return words ? { heading: words.slice(0, 200) } : {};
     }
   return {};
@@ -623,6 +557,21 @@ const blockWords = perBlockText((block: Y.XmlElement): string => {
     .filter(Boolean);
   return lines.length > 0 ? lines.join("\n") : plainWords(block).trim();
 });
+
+const givenWords = perBlockText((block: Y.XmlElement): string =>
+  holdsLeftOut(block)
+    ? textBlocksOf(block)
+        .flatMap(({ element }) => (isLeftOut(element) ? [] : [plainWords(element).trim()]))
+        .filter(Boolean)
+        .join("\n")
+    : blockWords(block),
+);
+
+/** What a Block says of one under it. What a result stands on keeps a Block left out within another. */
+const wordsAbove = (block: Y.XmlElement, isGiven: boolean): string => {
+  if (isGiven) return isLeftOut(block) ? "" : givenWords(block);
+  return leftOut(block) ? "" : blockWords(block);
+};
 
 const headingWords = perBlockText((heading: Y.XmlElement) => plainWords(heading).trim());
 
@@ -660,12 +609,15 @@ interface Chain {
  * the Note costs a step and not a walk to its top (#3986).
  */
 export interface SectionsRead {
+  /** As a model is given them (`TableLayouts`). */
+  readonly isGiven: boolean;
   up: Map<Y.XmlElement, Up>;
   chains: Map<Y.XmlElement, Chain>;
   sections: Map<Y.XmlElement, SectionAbove[]>;
 }
 
-export const sectionsRead = (): SectionsRead => ({
+export const sectionsRead = (isGiven: boolean): SectionsRead => ({
+  isGiven,
   up: new Map(),
   chains: new Map(),
   sections: new Map(),
@@ -691,8 +643,8 @@ function blockBefore(node: Y.XmlElement): Y.XmlElement | null {
 }
 
 /** `up`, one Block further up: with `before`'s words when they are said of what follows. */
-function upPast(before: Y.XmlElement, up: Up): Up {
-  const words = saysOfText(before) && !leftOut(before) ? blockWords(before) : "";
+function upPast(before: Y.XmlElement, up: Up, isGiven: boolean): Up {
+  const words = saysOfText(before) ? wordsAbove(before, isGiven) : "";
   return words ? { lines: { words, rest: up.lines }, heading: up.heading } : up;
 }
 
@@ -707,12 +659,12 @@ function upOf(block: Y.XmlElement, read: SectionsRead): Up {
     const before = blockBefore(at);
     const met = before && read.up.get(before);
     if (before === null || before.nodeName === "heading") up = { lines: null, heading: before };
-    else if (met) up = upPast(before, met);
+    else if (met) up = upPast(before, met, read.isGiven);
     else at = before;
   }
   let below: Y.XmlElement | null = null;
   for (const at of unread.reverse()) {
-    if (below) up = upPast(below, up);
+    if (below) up = upPast(below, up, read.isGiven);
     read.up.set(at, up);
     below = at;
   }
@@ -765,8 +717,8 @@ function chainOf(heading: Y.XmlElement, read: SectionsRead): Chain {
  */
 function sectionsAbove(
   block: Y.XmlElement,
-  skipTitle = "",
-  read = sectionsRead(),
+  skipTitle: string,
+  read: SectionsRead,
   ownLines = true,
 ): SectionAbove[] {
   let chain: Chain;
@@ -795,7 +747,7 @@ function sectionsAbove(
     return kept;
   };
   const sections = chain.sections.map(({ heading, lines }, index): SectionAbove => {
-    const text = leftOut(heading) ? "" : headingWords(heading);
+    const text = (read.isGiven ? isLeftOut : leftOut)(heading) ? "" : headingWords(heading);
     const own = ownSection && index === 0;
     const id = heading.getAttribute("id");
     const scope = typeof id === "string" && id !== "" ? `h:${id}` : `t:${headingWords(heading)}`;
@@ -830,7 +782,11 @@ function outerListOf(node: Y.XmlElement): Y.XmlElement | null {
 }
 
 /** Non-heading lead-in paragraphs framing `block` via enclosing lists, nearest first (#3455). */
-function listLeadIns(block: Y.XmlElement, stopAt: Y.XmlElement | null = null): string[] {
+function listLeadIns(
+  block: Y.XmlElement,
+  isGiven: boolean,
+  stopAt: Y.XmlElement | null = null,
+): string[] {
   const leads: string[] = [];
   for (
     let at: Y.XmlElement | null = block;
@@ -838,13 +794,8 @@ function listLeadIns(block: Y.XmlElement, stopAt: Y.XmlElement | null = null): s
     at = at.parent instanceof Y.XmlElement ? at.parent : null
   ) {
     const lead = LISTS.has(at.nodeName) ? at.prevSibling : null;
-    if (
-      lead instanceof Y.XmlElement &&
-      lead.nodeName !== "heading" &&
-      saysOfText(lead) &&
-      !leftOut(lead)
-    )
-      leads.push(blockWords(lead));
+    if (lead instanceof Y.XmlElement && lead.nodeName !== "heading" && saysOfText(lead))
+      leads.push(wordsAbove(lead, isGiven));
   }
   return leads;
 }
@@ -858,7 +809,7 @@ function listLeadIns(block: Y.XmlElement, stopAt: Y.XmlElement | null = null): s
  */
 export function framesAbove(node: Y.XmlElement): string[] {
   const block = outsideTable(node);
-  const frames = [notedWords(node) ?? "", ...listLeadIns(block)];
+  const frames = [notedWords(node) ?? "", ...listLeadIns(block, false)];
   let under = block.nodeName === "heading" ? headingLevel(block) : Number.POSITIVE_INFINITY;
   let inOwn = under === Number.POSITIVE_INFINITY;
   // Only the lines it keeps are read: a Note's every line is passed for each of its lines.
@@ -885,7 +836,7 @@ export function framesAbove(node: Y.XmlElement): string[] {
 
 /** Those lines, nearest first: the Block's own section's, then each heading with its opening lines. */
 function linesAbove(block: Y.XmlElement): string[] {
-  return sectionsAbove(block)
+  return sectionsAbove(block, "", sectionsRead(true))
     .flatMap(({ heading, lines }, index) =>
       heading === undefined ? lines : index === 0 ? [...lines, heading] : [heading, ...lines],
     )
@@ -905,7 +856,7 @@ function outsideTable(node: Y.XmlElement): Y.XmlElement {
  * a line that doesn't say it itself (#3332).
  */
 export function readAbove(node: Y.XmlElement): string[] {
-  return sectionsAbove(outsideTable(node))
+  return sectionsAbove(outsideTable(node), "", sectionsRead(true))
     .reverse()
     .flatMap(({ heading, lines }) => [
       ...(heading === undefined ? [] : [heading]),
@@ -1030,7 +981,7 @@ function recordOf(node: Y.XmlElement): CheckFigure["analysisRecord"] {
 }
 
 export function figuresInSentence(sentence: SelectedSentence): FigureOccurrence[] {
-  return inSentence(sentence, new Map(), documentFigureContext([{ text: sentence.context }]));
+  return inSentence(sentence, wholeLayouts(), documentFigureContext([{ text: sentence.context }]));
 }
 
 const MAX_OUTSIDE_LABEL = 200;
@@ -1074,7 +1025,7 @@ function clipHeadings(parts: readonly string[], max = MAX_OUTSIDE_LABEL): string
  */
 export function cellHeadings(
   element: Y.XmlElement,
-  layouts: Map<Y.XmlElement, TableLayout>,
+  layouts: TableLayouts,
 ): { row?: string; column?: string } {
   const table = tableContext(element, layouts);
   if (!table?.place.value) return {};
@@ -1124,10 +1075,10 @@ export interface SentenceContext {
  */
 export function sentenceContext(
   element: Y.XmlElement,
-  layouts: Map<Y.XmlElement, TableLayout>,
+  layouts: TableLayouts,
   includeTable = true,
   title = "",
-  read?: SectionsRead,
+  read = sectionsRead(layouts.isGiven),
 ): SentenceContext {
   const block = outsideTable(element);
   const outerList = outerListOf(block);
@@ -1138,8 +1089,8 @@ export function sentenceContext(
   // the heading itself. Whether they count is the anchor's own, so what `read` keeps for it
   // serves every sentence.
   const ownLines = LISTS.has(anchor.nodeName) || anchor.nodeName === "table";
-  const sections = read?.sections.get(anchor) ?? sectionsAbove(anchor, skipTitle, read, ownLines);
-  read?.sections.set(anchor, sections);
+  const sections = read.sections.get(anchor) ?? sectionsAbove(anchor, skipTitle, read, ownLines);
+  read.sections.set(anchor, sections);
   const heading = clipHeadings(
     sections
       .slice()
@@ -1149,7 +1100,7 @@ export function sentenceContext(
   const { opening, above, merged, openingScopes } = splitSectionLines(
     sections,
     [
-      ...(outerList !== null ? listLeadIns(block, outerList).reverse() : []),
+      ...(outerList !== null ? listLeadIns(block, layouts.isGiven, outerList).reverse() : []),
       notedWords(element, layouts) ?? "",
     ],
     ABOVE_CHARACTERS,
@@ -1317,7 +1268,7 @@ function isRetainedAnalysisTable(block: Y.XmlElement): boolean {
 
 function figuresInTextBlock(
   element: Y.XmlElement,
-  layouts: Map<Y.XmlElement, TableLayout>,
+  layouts: TableLayouts,
   note: FigureContext,
   found: FigureOccurrence[],
 ): void {
@@ -1363,7 +1314,7 @@ function figuresOfBlock(
   const key = blockKey(block, noteKey);
   const read = readFiguresOf(block);
   if (read.readWith === key) return read.figures;
-  const layouts = new Map<Y.XmlElement, TableLayout>();
+  const layouts = wholeLayouts();
   const found: FigureOccurrence[] = [];
   for (const { element, busy } of textBlocksOf(block, { charts: true, notes: true })) {
     if (busy) continue;
@@ -1451,7 +1402,7 @@ export async function tableFiguresInBlocksAsync(
       for (const figure of read.figures) all.push(figure);
       continue;
     }
-    const layouts = new Map<Y.XmlElement, TableLayout>();
+    const layouts = wholeLayouts();
     const found: FigureOccurrence[] = [];
     for (const { element, busy } of textBlocksOf(block, { charts: true, notes: true })) {
       if (busy) continue;

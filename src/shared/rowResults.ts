@@ -26,6 +26,7 @@ const STANDING: ReadonlySet<ClaimCheckShown["state"]> = new Set([
   "unsupported",
   "contradicted",
   "own-view",
+  "works-out",
 ]);
 
 /** Whether a row's result, as it shows now, still speaks for all of the row's cells. */

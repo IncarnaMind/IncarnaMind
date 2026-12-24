@@ -143,6 +143,7 @@ export async function readWorkbookTraceStats(
   let pagesWithSheets = 0;
   let duplicatePassageIdsOnPage = 0;
   const seenRows = new Set<string>();
+  const seenCells = new Set<string>();
   const splitRows = new Set<string>();
   const truthByCell = new Map(truthCells.map((each) => [each.cell, each]));
   const heldTruthCells = new Set<string>();
@@ -216,9 +217,11 @@ export async function readWorkbookTraceStats(
             pagesWithSheets += 1;
           }
           const pageRows = new Set<string>();
-          for (const cell of cells) {
+          // A cell asked again comes alone, which splits no row.
+          for (const cell of cells.filter((each) => !seenCells.has(each))) {
             const row = workbookRowKeyOf(cell);
             if (row) pageRows.add(row);
+            seenCells.add(cell);
           }
           for (const row of pageRows) {
             if (seenRows.has(row)) splitRows.add(row);

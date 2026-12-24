@@ -399,8 +399,13 @@ export const DEFAULT_MIND_KIND: MindKind = "mind";
  *   User's own text, which their check leaves out and names. A version-73 editor would strip it on
  *   write, and the quote would be checked as the User's words, so it opens these Notes read-only.
  *   Older content is version 73 content as it is: a quote without it is the User's.
+ * - 75: a check's `sums` may be of any figure others in its table come to: `of` says how it is
+ *   worked out, `words` that it is an amount in words, `meant` that the User's own AI said it is
+ *   meant to be that (#5150). A version-74 editor would strip these on write and say of a line's
+ *   total that the rows above add to it, so it opens these Notes read-only. Older content is
+ *   version 74 content as it is: a sum without them is of the rows above a total.
  */
-export const CONTENT_SCHEMA_VERSION = 74;
+export const CONTENT_SCHEMA_VERSION = 75;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content

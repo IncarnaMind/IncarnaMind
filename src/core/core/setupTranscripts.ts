@@ -4,7 +4,7 @@ import { isMemo, linkTranscript, meetingRecord } from "../meetings";
 import { listParts, meetingFolder } from "../meetings/audioFiles";
 import { createSharedScreens } from "../meetings/screens";
 import { createTranscripts } from "../meetings/transcript";
-import { meetingWords } from "../meetings/words";
+import { givenLinesOf, meetingWords } from "../meetings/words";
 import { inToldSpelling, wordsInToldSpelling } from "../transcription/spelling";
 import type { Stage21 } from "./setupTranscriptionModels";
 
@@ -107,6 +107,7 @@ export function setupTranscripts(ctx: Stage21) {
             folderName: (folderId) =>
               library.folders().find((folder) => folder.id === folderId)?.name ?? null,
             folderDocuments: (folderId) => library.treeDocumentIds(folderId),
+            givenLines: (mindId) => late.content.peek(mindId, givenLinesOf),
             attendees: (mindId) => late.calendars.attendeesOf(mindId),
           },
           first,

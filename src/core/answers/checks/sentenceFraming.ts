@@ -5,7 +5,8 @@ import {
   type SentenceFrame,
   sectionsRead,
   sentenceContext,
-  type TableLayout,
+  type TableLayouts,
+  wholeLayouts,
 } from "./figureOccurrences";
 import type { LineContext } from "./lineContext";
 import { joinsQuotation, namesPaper } from "./saidOfSources";
@@ -19,7 +20,7 @@ export interface SentenceFramingParts {
 }
 
 interface FramingRead {
-  layouts: Map<Y.XmlElement, TableLayout>;
+  layouts: TableLayouts;
   sections: SectionsRead;
   digests: Map<string, string>;
 }
@@ -30,7 +31,11 @@ export function createFramingPartsReader(
   titlePart: string,
   fingerprint: (input: { claim: string; context: string }) => string,
 ): (element: Y.XmlElement) => SentenceFramingParts {
-  const read: FramingRead = { layouts: new Map(), sections: sectionsRead(), digests: new Map() };
+  const read: FramingRead = {
+    layouts: wholeLayouts(),
+    sections: sectionsRead(false),
+    digests: new Map(),
+  };
   const known = new Map<Y.XmlElement, SentenceFramingParts>();
   const digest = (claim: string, context: string): string => {
     const key = `${claim}\u0000${context}`;
@@ -119,6 +124,8 @@ export const frameKeyOf = (frame: SentenceFrame | undefined): string =>
 export interface BesideHolds {
   /** A line is a total its rows don't add up to (#2994). */
   sums?: boolean;
+  /** A line's figure is worked out from others in its table (#5150). */
+  workings?: boolean;
   /** A line names a clause of its own text (#5090). */
   clauses?: boolean;
   /** A line cites an entry of its own text's reference list by its number (#5143). */
@@ -145,6 +152,7 @@ export const besideHolds = <L extends { text: string }>(
   const numbers = given.some((each) => each.numbers);
   return {
     ...(given.some(({ sums }) => sums?.gaps) && { sums: true }),
+    ...(given.some(({ sums }) => sums?.workings) && { workings: true }),
     ...(given.some(({ clauses }) => clauses) && { clauses: true }),
     ...(numbers && { numbers: true }),
     ...((numbers || lines.some(({ text }) => namesPaper(text))) && { papers: true }),
@@ -174,6 +182,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
     ctx.row !== undefined ||
     ctx.column !== undefined ||
     ctx.sums?.gaps !== undefined ||
+    ctx.sums?.workings !== undefined ||
     ctx.clauses !== undefined ||
     ctx.numbers !== undefined ||
     ctx.links !== undefined;
@@ -185,6 +194,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.row ?? "",
         ctx.column ?? "",
         ...(ctx.sums?.gaps ?? []),
+        ...(ctx.sums?.workings ?? []),
         ...(ctx.clauses ?? []),
         ...(ctx.numbers ?? []),
         ...(ctx.links ?? []).map(({ on, documentId }) => `${on}\n${documentId}`),

@@ -863,7 +863,8 @@ describe("results a checked file keeps (#4972)", () => {
       let heard = 0;
       verdictOf = (text) => {
         if (text !== "200") return undefined;
-        return heard++ === 0 ? "contradicted" : "supported";
+        // The quote gives 200 too, so the first is asked again and says the same.
+        return [0, 2].includes(heard++) ? "contradicted" : "supported";
       };
       await begin("Plan.xlsx", sheets({ Plan: before }));
       expect((await resultsOf("Plan.xlsx")).filter((each) => each.startsWith("200"))).toEqual([

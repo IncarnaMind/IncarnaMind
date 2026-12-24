@@ -2,6 +2,7 @@
 import { expect } from "vitest";
 import type { Core } from "../../src/core";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
+import type { GivenWorking, SumGap } from "../../src/core/answers/checks/tableTotals";
 import type { CheckItem, ClaimChange, OwnAiCheckEnd } from "../../src/core/api";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { startAgentsCore } from "./agents";
@@ -28,9 +29,15 @@ interface Asked {
     headers?: string;
     rowLine?: string;
     takesOnly?: string[];
+    cell?: string;
+    rowText?: string;
+    sums?: SumGap[];
+    workings?: GivenWorking[];
     links?: { on: string; document: string }[];
   }[];
   passages: string[];
+  /** The Documents whose Passages each sentence came with, in their order. */
+  documents: Record<string, string[]>;
   /** How each part of a check said its text begins and ends. */
   textEnds: Given["textEnds"][];
   /** What each sentence was given of the clauses it names. */
@@ -54,7 +61,18 @@ const checkingBy =
     const inBoth = (given.how ?? "").includes("The Documents are in");
     while (given.task && (given.sentences ?? []).length > 0) {
       asked.sentences.push(...(given.sentences ?? []).map(({ text }) => text));
-      for (const { text, row, column, frame, takesOnly, links } of given.sentences ?? []) {
+      for (const {
+        text,
+        row,
+        column,
+        frame,
+        takesOnly,
+        cell,
+        rowText,
+        sums,
+        workings,
+        links,
+      } of given.sentences ?? []) {
         const known = given.frames?.find(({ id }) => id === frame);
         const { headers, rowLine } = known ?? { headers: undefined, rowLine: undefined };
         asked.given.push({
@@ -64,11 +82,20 @@ const checkingBy =
           ...(headers && { headers }),
           ...(rowLine && { rowLine }),
           ...(takesOnly && { takesOnly }),
+          ...(cell && { cell }),
+          ...(rowText && { rowText }),
+          ...(sums && { sums }),
+          ...(workings && { workings }),
           ...(links && { links }),
         });
       }
       asked.textEnds.push(given.textEnds);
-      for (const { text, clauses } of given.sentences ?? []) asked.clauses[text] = clauses;
+      for (const { text, clauses, passages = [] } of given.sentences ?? []) {
+        asked.clauses[text] = clauses;
+        asked.documents[text] = passages.flatMap((ref) =>
+          (given.passages ?? []).filter((each) => each.ref === ref).map(({ document }) => document),
+        );
+      }
       for (const { number, entry } of given.citedNumbers ?? []) asked.numbers[number] = entry;
       asked.references.push(...(given.references ?? []).map(({ text }) => text));
       asked.how.push(given.how ?? "");
@@ -130,6 +157,7 @@ export async function checkingCore(
     sentences: [],
     given: [],
     passages: [],
+    documents: {},
     textEnds: [],
     clauses: {},
     numbers: {},
