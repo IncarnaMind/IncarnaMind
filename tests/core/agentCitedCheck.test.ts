@@ -664,8 +664,15 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
       expect(rules).toContain("with no call to `cite`");
       expect(rules).toContain("`cite` the quote that decides it with the file's `path`");
       expect(rules).toContain(
-        "`explanation` (one plain sentence in the note's language — omit on supported unless a newer dated Document replaced an older one, in which case say it was replaced)",
+        "`explanation` (one plain sentence in the note's language — omit on supported unless its quote is in another language, or a newer dated Document replaced an older one, in which case say it was replaced)",
       );
+    }
+    // The rules and the field each say when a supported sentence is explained: the same cases (#5125).
+    const field = JSON.stringify(byName.get("report_check")?.inputSchema);
+    for (const text of [searchRules, givenRules, field]) {
+      const [omitted] = /omit on supported unless [^)]*/.exec(text) ?? [];
+      expect(omitted).toContain("its quote is in another language");
+      expect(omitted).toContain("replaced");
     }
     expect(searchRules).not.toContain("Get a Citation with `cite`");
     expect(givenRules).not.toContain("and `cite` the quote that decides it;");

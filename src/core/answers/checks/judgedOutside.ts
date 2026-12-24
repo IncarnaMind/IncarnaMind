@@ -63,7 +63,6 @@ import {
 } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
 import { type RetainVersion, retainedVersionProblem } from "../../documents/retention";
-import { inDifferentLanguages } from "../../documents/textLanguage";
 import { MindReadOnlyError } from "../../errors";
 import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
@@ -87,6 +86,7 @@ import { perNoteAsCut } from "./earlierCuts";
 import { explanationLanguage } from "./explanations";
 import { inValueCell, type SentenceFrame } from "./figureOccurrences";
 import { rowGivenWith } from "./fileTableFrame";
+import { saysForeignQuote, withoutStrayFigures } from "./foreignQuoteSays";
 import { heldEarlySentences } from "./heldEarly";
 import {
   type EndedUnkept,
@@ -676,17 +676,9 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
   return written !== null && written !== language;
 }
 
-/**
- * Whether a result's explanation is asked for again, in the Note's language. What a supported
- * sentence's quote in another language states is extra: its mark stands without it (#5125).
- */
+/** Whether a result's explanation is asked for again, in the Note's language. */
 const explainsInOther = (each: JudgedSentence, sentence: string, language: Language | null) =>
-  inOtherLanguage(each.explanation, language) &&
-  !(
-    each.verdict === "supported" &&
-    !each.replaced?.length &&
-    each.evidence.some(({ quote }) => inDifferentLanguages(quote ?? "", sentence))
-  );
+  inOtherLanguage(each.explanation, language) && !saysForeignQuote(each, sentence);
 
 function workbookSheetsOf(
   blocks: Y.XmlFragment,
@@ -2249,13 +2241,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const planned: OutsidePlannedAction<Line>[] = [];
 
           for (const given of judged) {
-            const each = withoutLeftOutRun(given, leftOut);
-            const index = numbers.indexOf(each.n);
+            const index = numbers.indexOf(given.n);
             const sentence = index >= 0 ? sentences[index] : undefined;
             if (!sentence) {
-              if (!missingNumbers.has(each.n)) unknownSet.add(each.n);
+              if (!missingNumbers.has(given.n)) unknownSet.add(given.n);
               continue;
             }
+            const each = withoutStrayFigures(
+              withoutLeftOutRun(given, leftOut),
+              givenTextOf(sentence),
+            );
             if (reported.has(each.n)) continue;
             const id = lineId(sentence);
             // In a shared check a sentence lands from the one task that holds it (#3946).

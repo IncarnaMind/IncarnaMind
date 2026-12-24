@@ -9,6 +9,7 @@ import {
   otherFiguresIn,
   searchesIn,
 } from "../../src/core/agents/otherLanguageSearch";
+import { figuresAreIn } from "../../src/core/answers/checks/foreignQuoteSays";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -171,6 +172,44 @@ test.each([
   expect(pages).toHaveLength(1);
   expect(states).toEqual(["supported"]);
   expect(claims[0]?.check.says ?? null).toBe(explanation ?? null);
+});
+
+test("words on a foreign quote with a figure neither it nor the sentence has are left out", async () => {
+  const { pages, claims, states } = await check(
+    "集团收入为12.4亿美元。",
+    async (_agent, given) =>
+      (given.sentences ?? []).map(({ n }) => ({
+        n,
+        verdict: "supported",
+        cites: [
+          (given.passages ?? [])
+            .map(({ text }) => citeOf(text, "Sales came to $1.24 billion."))
+            .find(Boolean),
+        ],
+        explanation: "报告称收入为1.24亿美元的10倍，即12.4亿美元（1.24 billion）。",
+      })),
+    { "Report.md": REPORT_EN },
+  );
+  expect(pages).toHaveLength(1);
+  expect(states).toEqual(["supported"]);
+  expect(claims[0]?.check.says ?? null).toBeNull();
+});
+
+test.each([
+  ["报告写明，第三季度订单为356百万美元。", "Orders peaked in Q3 FY2026, at $356 million.", true],
+  ["报告写明，订单最高为3.56亿美元（$356 million）。", "Orders peaked at $356 million.", true],
+  ["数据表写明，收入为412,600千美元。", "Marine pumps | 398,200 | 412,600", true],
+  ["The contract caps it at EUR 2.5 million.", "赔偿责任总额以250万欧元为上限。", true],
+  ["五分之一的员工为兼职（20%）。", "20% of employees work part time.", true],
+  [
+    "协议自2026年6月5日起生效，为期36个月。",
+    "It starts on 05/06/2026 and runs for 36 months.",
+    true,
+  ],
+  ["报告写明，出货量为3,200万台。", "The group shipped 3.2 million units.", false],
+])("%s has the figures of its quote: %s, %s", (says, quote, same) => {
+  const sentence = "船用泵收入为4.126亿美元。";
+  expect(figuresAreIn(says, [quote, sentence])).toBe(same);
 });
 
 test("an amount written the other language's way brings its Passage with the sentence", async () => {

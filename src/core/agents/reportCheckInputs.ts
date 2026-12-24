@@ -100,7 +100,9 @@ const buildReportCheckInputSchema = (
         explanation: z
           .string()
           .optional()
-          .describe("One sentence in the note's language (omit on supported unless replaced)."),
+          .describe(
+            "One sentence in the note's language (omit on supported unless replaced or its quote is in another language).",
+          ),
         opening: z
           .preprocess(parseOpeningFlag, z.boolean().optional())
           .describe("True if its frame's opening lines set its unit, scale, period or scope."),
