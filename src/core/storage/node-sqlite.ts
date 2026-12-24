@@ -6,6 +6,8 @@ const WAL = "PRAGMA journal_mode = WAL";
 
 const SQLITE_ERROR_CODE = "ERR_SQLITE_ERROR";
 const SQLITE_BUSY = 5;
+const SQLITE_CORRUPT = 11;
+const SQLITE_NOTADB = 26;
 
 const realFileOf = (file: string): string | null =>
   file === ":memory:" || file.startsWith("file::memory:") ? null : file;
@@ -34,6 +36,12 @@ const errcodeOf = (error: unknown) =>
 export function heldByAnotherProcess(error: unknown): boolean {
   const errcode = errcodeOf(error);
   return errcode !== undefined && (errcode & 0xff) === SQLITE_BUSY;
+}
+
+/** Whether SQLite failed because the database's own pages are damaged, or it is no database at all. */
+export function databaseDamaged(error: unknown): boolean {
+  const code = (errcodeOf(error) ?? 0) & 0xff;
+  return code === SQLITE_CORRUPT || code === SQLITE_NOTADB;
 }
 
 /**

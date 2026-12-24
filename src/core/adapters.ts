@@ -1675,6 +1675,8 @@ export interface CoreAdapters {
    */
   ownAi?: OwnAiRunner;
   requestTraces?: import("./agents/requestTrace").RequestTraceStore;
+  /** Absent (tests that aren't about it): no copy of the Library's database is made. */
+  libraryCopies?: import("./libraryCopies").LibraryCopiesAdapter;
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode (`eval/ownAiLive`). */
   traceAllOwnAiPrograms?: boolean;
   /** Eval-only: override the workbook typed-cell page cap (`eval/ownAiLive`, #4232). */
