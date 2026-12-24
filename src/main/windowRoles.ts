@@ -13,8 +13,6 @@ export const markWindowRole = (window: BrowserWindow, role: HelperWindowRole): v
 };
 
 export const isCaptureWindow = (window: BrowserWindow): boolean => roles.get(window) === "capture";
-export const isPanelWindow = (window: BrowserWindow): boolean => roles.get(window) === "panel";
-export const isGuideWindow = (window: BrowserWindow): boolean => roles.get(window) === "guide";
 export const isAnalysisWindow = (window: BrowserWindow): boolean =>
   roles.get(window) === "analysis";
 

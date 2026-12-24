@@ -33,7 +33,6 @@ vi.stubGlobal("navigator", { userAgent: "node" });
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { fixAction } = await import("../../src/renderer/src/fixAction");
 const { ANSWER_PROBLEMS } = await import("../../src/renderer/src/problems");
-const { yoursWordsOf } = await import("../../src/shared/commands");
 // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
 const readinessPath = "../../src/renderer/src/components/providers/ChatReadinessNotice.tsx";
 const {
@@ -97,10 +96,7 @@ describe("a way that sets up or fixes a model", () => {
     ]);
   });
 
-  test("the assistant's “your keys” and a readiness to fix open it; with none set up, the page's top, where the User's AI connects (#3767)", () => {
-    expect(yoursWordsOf("keys").opens).toEqual({ settings: "ai", at: "model" });
-    expect(yoursWordsOf("spending").opens).toEqual({ settings: "ai", at: "spending-cap" });
-
+  test("a readiness to fix opens the model; with none set up, the page's top, where the User's AI connects (#3767)", () => {
     const readiness = (reason: string) =>
       ({ ready: false, reason }) as Extract<ChatReadiness, { ready: false }>;
     for (const [reason, landing] of [

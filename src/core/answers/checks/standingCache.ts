@@ -57,24 +57,6 @@ export function createWorkbookBasisCache(basesOf: () => WorkbookBases) {
   };
 }
 
-/**
- * Bounded per-`NoteRead` cache for `resolveBases` and `resolveBasesWithActiveSkips` (#4232).
- * Lives on the `NoteRead` object so any non-check edit invalidates it together with `noteReadOf`.
- */
-export function createBasisCache(basesOf: () => WorkbookBases | undefined) {
-  const store = createBoundedBasisStore();
-  return {
-    resolve(skipped: ReadonlySet<string>): ResolvedWorkbookBasis | undefined {
-      const bases = basesOf();
-      return bases ? store.resolve(bases, skipped) : undefined;
-    },
-    resolveActive(activeSkippedItems: ReadonlySet<string>): ResolvedWorkbookBasis | undefined {
-      const bases = basesOf();
-      return bases ? store.resolveActive(bases, activeSkippedItems) : undefined;
-    },
-  };
-}
-
 /** Memoizes a read of a Note's sentences keyed by boolean mode (e.g. `headings`) across check-only transactions (#4094). */
 export function cachedPerNoteByFlag<T>(
   compute: (blocks: Y.XmlFragment, flag: boolean) => T,

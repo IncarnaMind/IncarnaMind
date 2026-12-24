@@ -430,7 +430,7 @@ describe("Note turn writes apply once at turn end (#4253, #4272)", () => {
         editor,
         "m1",
         new Set(["r-asst-1"]),
-        { created: false, changed: 0, wrote: 1, tables: 0 },
+        { changed: 0, wrote: 1, tables: 0 },
         { turn: "ans-shared" },
       );
       const beforeUseAll = undoStackOf(editor)?.undoStack.length ?? 0;
@@ -439,7 +439,7 @@ describe("Note turn writes apply once at turn end (#4253, #4272)", () => {
         editor,
         "m1",
         new Set(["r-asst-2"]),
-        { created: false, changed: 0, wrote: 1, tables: 0 },
+        { changed: 0, wrote: 1, tables: 0 },
         { turn: "ans-shared" },
       );
       expect(undoStackOf(editor)?.undoStack.length).toBe(beforeUseAll + 1);

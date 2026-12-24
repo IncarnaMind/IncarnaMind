@@ -42,8 +42,6 @@ export { quoteKey };
 export const holdsQuote = (quotes: readonly AskedQuote[], quote: AskedQuote): boolean =>
   quotes.some((each) => quoteKey(each) === quoteKey(quote));
 
-export const linesOf = (text: string) => text.split("\n").length;
-
 const EMPTY_DRAFT: Draft = { text: "", scope: null, skill: null, pastes: [] };
 
 /** The core decides what this searches (`mindSearchScope`), when the Question is asked. */

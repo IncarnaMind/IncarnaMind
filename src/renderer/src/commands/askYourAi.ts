@@ -24,7 +24,7 @@ import type { Command } from "./registry";
  * fix every sentence of the Note that needs a look (#3419), and, with no model set up, a request
  * that names the Note, for the agent connected or used last. With the Note's own input, a fix goes
  * into its conversation (#3896) and the Note is asked about there; elsewhere each hands the User's
- * own AI a request to send. The assistant runs none.
+ * own AI a request to send.
  */
 
 function withAskableSentence() {
@@ -66,7 +66,6 @@ export const askYourAiCommands: readonly Command[] = [
     label: "agents.ask.fixCommand",
     group: "main",
     reversible: true,
-    assistant: false,
     when: () => withAskableSentence() !== null,
     run() {
       const at = withAskableSentence();
@@ -79,7 +78,6 @@ export const askYourAiCommands: readonly Command[] = [
     label: "agents.ask.fixAllCommand",
     group: "main",
     reversible: true,
-    assistant: false,
     when: () => withSentencesToAsk() !== null,
     run() {
       const at = withSentencesToAsk();
@@ -91,7 +89,6 @@ export const askYourAiCommands: readonly Command[] = [
     label: "noteAsk.command",
     group: "main",
     reversible: true,
-    assistant: false,
     when: () => {
       const mindId = noteHandle.current?.mindId;
       return mindId !== undefined && noteAskShownNow(mindId);
@@ -106,7 +103,6 @@ export const askYourAiCommands: readonly Command[] = [
     label: "noteColumn.historyCommand",
     group: "main",
     reversible: true,
-    assistant: false,
     when: () => {
       const mindId = noteHandle.current?.mindId;
       return mindId !== undefined && noteAskShownNow(mindId);
@@ -120,7 +116,6 @@ export const askYourAiCommands: readonly Command[] = [
     label: "noteColumn.newCommand",
     group: "main",
     reversible: true,
-    assistant: false,
     when: () => {
       const mindId = noteHandle.current?.mindId;
       if (mindId === undefined || !noteAskShownNow(mindId)) return false;
@@ -144,7 +139,6 @@ export const askYourAiCommands: readonly Command[] = [
     label: "noteColumn.deleteCommand",
     group: "danger",
     destructive: true,
-    assistant: { never: "permanent" },
     reversible: { confirm: "noteColumn.delete.body" },
     when: () => {
       const mindId = noteHandle.current?.mindId;
@@ -171,7 +165,6 @@ export const askYourAiCommands: readonly Command[] = [
     label: "agents.ask.noteCommand",
     group: "main",
     reversible: true,
-    assistant: false,
     when: () => withNoteToAsk() !== null,
     run() {
       const at = withNoteToAsk();

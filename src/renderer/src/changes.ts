@@ -34,24 +34,6 @@ export const expiredKey = (expired: ExpiredAudio) =>
       ? "meetings.audio.expired"
       : "meetings.audio.expiredAlone";
 
-/** Renamed: undone by the old name, done again by the new one. */
-export function renamed(
-  shown: Shown,
-  rename: (name: string) => Promise<unknown>,
-  { before, after }: { before: string; after: string },
-): Undoable {
-  return {
-    said: (t) => t("object.renamed", { name: shownIn(t, shown) }),
-    name: (t) => t("undo.name.rename"),
-    undo: async () => {
-      await rename(before);
-    },
-    redo: async () => {
-      await rename(after);
-    },
-  };
-}
-
 /**
  * Sent to Recently deleted: undone by restoring it, done again by deleting it again.
  * Several are Documents, and are said by their count; one by its name.

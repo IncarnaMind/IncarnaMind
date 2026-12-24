@@ -14,14 +14,12 @@ import {
   planEnter,
   planExit,
   planMove,
-  planRelease,
   resolveMotion,
   SOURCE_SCALE,
   SOURCE_SHIFT,
   setMotionPreference,
   slideSidebar,
   spring,
-  staggerDelays,
   towardSource,
 } from "../../src/renderer/src/motion";
 
@@ -105,8 +103,6 @@ describe("each helper, On, Reduced and Off", () => {
     planEnter(mode, { y: -4, scale: 0.96 }),
     planExit(mode, { y: -4, scale: 0.96 }),
     planMove(mode, { x: 30, y: -12 }),
-    planRelease(mode, { x: 30, y: -12 }, { x: 900, y: 0 }),
-    planRelease(mode, { x: 30, y: -12 }, { x: 900, y: 0 }, { panel: true }),
   ];
 
   test.each(MODES)("%s: only transform and opacity animate", (mode) => {
@@ -116,25 +112,17 @@ describe("each helper, On, Reduced and Off", () => {
   });
 
   test("Off: every change is instant", () => {
-    expect(plans("off")).toEqual([null, null, null, null, null]);
+    expect(plans("off")).toEqual([null, null, null]);
   });
 
   test("Reduced: what appears or goes fades, and what moves is placed at once", () => {
-    const [enter, exit, move, release, panelRelease] = plans("reduced");
+    const [enter, exit, move] = plans("reduced");
     expect(enter).toEqual({ keyframes: { opacity: [0, 1] }, transition: { ...fade, delay: 0 } });
     expect(exit).toEqual({
       keyframes: { opacity: [1, 0] },
       transition: { ...fadeQuick, delay: 0 },
     });
     expect(move).toBeNull();
-    expect(release).toEqual({
-      keyframes: { opacity: [0, 1] },
-      transition: { ...fadeQuick, delay: 0 },
-    });
-    expect(panelRelease).toEqual({
-      keyframes: { opacity: [0, 1] },
-      transition: { ...fade, delay: 0 },
-    });
   });
 
   test("On: entering springs from its offset while its opacity fades in", () => {
@@ -171,26 +159,12 @@ describe("each helper, On, Reduced and Off", () => {
     expect(planExit("on", { scale: 0.96 }, { opacity: 0.6 })?.keyframes.opacity).toEqual([0.6, 0]);
   });
 
-  test("On: a move springs back from the old place, and a release keeps the pointer's velocity", () => {
+  test("On: a move springs back from the old place", () => {
     expect(planMove("on", { x: 30, y: -12 })).toEqual({
       keyframes: { x: [30, 0], y: [-12, 0] },
       transition: { x: physics(spring.snappy), y: physics(spring.snappy) },
     });
     expect(planMove("on", { x: 0.2, y: -0.1 })).toBeNull();
-    expect(planRelease("on", { x: 30, y: 0 }, { x: 900, y: 0 })).toEqual({
-      keyframes: { x: [30, 0] },
-      transition: { x: physics(spring.drop, 900) },
-    });
-  });
-
-  test("a list's stagger: 15 ms apart, the first 12 only; Reduced keeps the delays", () => {
-    const delays = staggerDelays(14);
-    expect(delays.slice(0, 3)).toEqual([0, 0.015, 0.03]);
-    expect(delays[11]).toBeCloseTo(0.165, 6);
-    expect(delays.slice(12)).toEqual([null, null]);
-    expect(planEnter("reduced", { y: -4 }, { delay: 0.03 })?.transition).toMatchObject({
-      delay: 0.03,
-    });
   });
 });
 

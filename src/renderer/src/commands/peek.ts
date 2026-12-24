@@ -2,7 +2,7 @@ import { peekAt } from "../peek";
 import type { Command } from "./registry";
 import { documentsOf, idsOf, onlyOne } from "./targets";
 
-/** Peek: a quick look at a Document beside the list, as Space on its row asks for it (see `usePeekKey`). */
+/** Peek: a quick look at a Document beside the list, as Space on its row asks for it (see `peekRowProps`). */
 export const peekCommands: readonly Command[] = [
   {
     id: "document.peek",

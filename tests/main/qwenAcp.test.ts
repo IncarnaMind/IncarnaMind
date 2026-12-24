@@ -44,7 +44,6 @@ import { createOwnAi, createOwnAiWhenPlaced } from "../../src/main/ownAi";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
 import { createProcessLauncher } from "../../src/main/processes";
 import {
-  extractQwenToolNames,
   hasQwenManagedSettingsEnv,
   inspectQwenManagedSettings,
   probeQwenAcp,
@@ -72,6 +71,17 @@ import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 import { runRecord } from "../helpers/runRecord";
 import { RECORDS_BEFORE_ENDING, recordedBy } from "../helpers/standInRecords";
+
+/** Extracts every string value from `var ToolNames={...}` in a Qwen Code bundle chunk. */
+function extractQwenToolNames(source: string): string[] {
+  const match = /\bvar\s+ToolNames\s*=\s*\{([^}]*)\}/.exec(source);
+  if (!match?.[1]) return [];
+  const names: string[] = [];
+  for (const entry of match[1].matchAll(/:\s*"([^"]+)"/g)) {
+    if (entry[1]) names.push(entry[1]);
+  }
+  return names;
+}
 
 const qwenPkg = process.env.INCARNAMIND_QWEN_PACKAGE;
 const hasQwenPkg = Boolean(qwenPkg && existsSync(join(qwenPkg, "cli-entry.js")));

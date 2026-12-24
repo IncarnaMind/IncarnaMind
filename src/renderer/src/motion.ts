@@ -222,31 +222,6 @@ export function planMove(
   return keyframes.x || keyframes.y ? { keyframes, transition } : null;
 }
 
-/**
- * A release after a drag, from where it was let go: On, `spring.drop` with
- * the pointer's velocity; Reduced, it fades in where it lands (a panel with
- * `fade`, anything smaller with `fade.quick`); Off, nothing.
- */
-export function planRelease(
-  mode: MotionMode,
-  delta: { x: number; y: number },
-  velocity: { x: number; y: number },
-  { panel = false }: { panel?: boolean } = {},
-): Plan | null {
-  if (mode === "reduced") {
-    return { keyframes: { opacity: [0, 1] }, transition: tween(panel ? fade : fadeQuick) };
-  }
-  return planMove(mode, delta, { spring: "drop", velocity });
-}
-
-/**
- * When each of `count` new items enters, `step` seconds apart, the first
- * `max` only; the rest (null) are there at once.
- */
-export function staggerDelays(count: number, step = 0.015, max = 12): (number | null)[] {
-  return Array.from({ length: count }, (_, index) => (index < max ? index * step : null));
-}
-
 // Geometry ----------------------------------------------------------------------
 
 /** Which way to `source` from `box`, as the edge that faces it. */
@@ -954,47 +929,6 @@ export function slideSidebar(
     });
     if (moves.length > 0) moveFrames([...moves, ...stretched], { spring: "smooth" });
   };
-}
-
-/**
- * Settles where it was dropped, from where the pointer let it go, with the
- * pointer's velocity (pixels per second). Reduced, it fades in there.
- */
-export function release(
-  element: HTMLElement,
-  from: Box,
-  to: Box,
-  velocity: { x: number; y: number },
-  { panel = false }: { panel?: boolean } = {},
-): void {
-  if (panel && mode === "on") {
-    moveFrame(element, from, to, { spring: "drop", velocity });
-    return;
-  }
-  const plan = planRelease(mode, { x: from.left - to.left, y: from.top - to.top }, velocity, {
-    panel,
-  });
-  if (plan) run(element, plan);
-}
-
-/**
- * New items of a list enter one after another (DESIGN.md: rows from 4px
- * above, 15ms apart, the first 12 only); Reduced, they fade, still apart.
- */
-export function stagger(
-  elements: readonly HTMLElement[],
-  from: Offset,
-  {
-    step = 0.015,
-    max = 12,
-    spring: name = "snappy",
-  }: { step?: number; max?: number; spring?: SpringName } = {},
-): void {
-  const delays = staggerDelays(elements.length, step, max);
-  elements.forEach((element, index) => {
-    const delay = delays[index];
-    if (delay !== null && delay !== undefined) enter(element, from, { delay, spring: name });
-  });
 }
 
 // For the tests ---------------------------------------------------------------

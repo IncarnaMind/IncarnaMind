@@ -308,14 +308,6 @@ export function fieldsToCheck(
 }
 
 /**
- * Whether a record shows "Needs checking" (需要核对) on its Library row: a work of a known type
- * with something read from its file not yet checked. A record of type Other (a contract, a deck)
- * keeps the check to its "Cite as" panel.
- */
-export const needsCheck = (record: Pick<ReferenceRecord, "fields" | "sources">): boolean =>
-  record.fields.type !== "document" && fieldsToCheck(record).length > 0;
-
-/**
  * What a record still needs before it can be cited: its title, authors and
  * date, of a work of a known type (a web page needs only its title: its
  * site stands in for authors, and it may have no date). Empty for a record

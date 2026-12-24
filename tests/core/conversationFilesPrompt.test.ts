@@ -11,7 +11,6 @@ import {
 } from "../../src/core/agents/conversationFilesFormat";
 import {
   CONVERSATION_FILES_OMITTED_TOOLS,
-  CONVERSATION_FILES_SERVER_INSTRUCTIONS,
   conversationFilesInstructionsOf,
   conversationFilesPromptOf,
   conversationFilesServerInstructions,
@@ -103,7 +102,7 @@ describe("short conversation-files request text (#4392)", () => {
     });
     expect(fallbackBase).toContain(`\`${CONVERSATION_LIBRARY_FALLBACK_DIR}/INDEX.txt\``);
 
-    for (const text of [baseEn, requestEn, requestZh, CONVERSATION_FILES_SERVER_INSTRUCTIONS]) {
+    for (const text of [baseEn, requestEn, requestZh, conversationFilesServerInstructions()]) {
       for (const tool of CONVERSATION_FILES_OMITTED_TOOLS) {
         expect(text).not.toMatch(new RegExp(`\\b${tool}\\b`));
       }

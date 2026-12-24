@@ -13,10 +13,8 @@ const NOT_ALLOWED: readonly [string, string][] = [
 
 describe("Chinese strings keep to the glossary", () => {
   test.each(NOT_ALLOWED)("no string says %s; it is %s", (wrong) => {
-    // The one name of the results themselves, rather than the act (#2240): the card names them.
     // "等待核对" means waiting for a running check to finish, not the "Not checked" state.
-    const found = Object.entries(zhCN).filter(([key, message]) => {
-      if (key === "commands.ask.readText.webSearch") return false;
+    const found = Object.entries(zhCN).filter(([, message]) => {
       const checked = wrong === "待核对" ? message.replaceAll("等待核对", "") : message;
       return checked.includes(wrong);
     });

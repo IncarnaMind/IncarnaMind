@@ -9,10 +9,8 @@
 
 import * as Y from "yjs";
 import {
-  type AnswerToolCall,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
-  type MindChange,
   NOTE_TAB_NODE,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -239,35 +237,6 @@ export function waitsForUser(doc: Y.Doc, requests: ReadonlySet<string>, mindId?:
  */
 export function turnWaits(doc: Y.Doc, requests: ReadonlySet<string>, mindId: string): boolean {
   return waitsForUser(doc, requestedRequests(doc, requests), mindId);
-}
-
-/**
- * The requests in one Mind that `calls` asked for and the window applies at once, with Undo: the
- * changes it holds back because they take out most of the User's own text are left out (#2321).
- */
-export function appliedRequests(
-  doc: Y.Doc,
-  mindId: string,
-  calls: readonly AnswerToolCall[],
-): Set<string> {
-  const asked = new Set(
-    calls.flatMap((call) => (call.mindChange?.mindId === mindId ? [call.mindChange.request] : [])),
-  );
-  const requested = requestedRequests(doc, asked);
-  return waitsForUser(doc, requested, mindId) ? new Set() : requested;
-}
-
-/**
- * Whether the window applies `change` at once, with Undo, or it waits for the User: a call in
- * `calls` asked for it in that Mind, and it doesn't take out most of the User's own text. The core
- * says so to the model, and the evaluations read the same answer.
- */
-export function appliedAsAsked(
-  doc: Y.Doc,
-  change: Pick<MindChange, "mindId" | "request">,
-  calls: readonly AnswerToolCall[],
-): boolean {
-  return appliedRequests(doc, change.mindId, calls).has(change.request);
 }
 
 /**

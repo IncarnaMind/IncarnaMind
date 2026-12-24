@@ -1,7 +1,21 @@
 import type { Breadcrumb, ErrorEvent, EventHint } from "@sentry/electron/main";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { CRASH_REPORT_INTEGRATIONS, createSentryCrashReporter } from "../../src/main/crashReports";
+import { createSentryCrashReporter } from "../../src/main/crashReports";
 import { PATH } from "../../src/main/crashScrubber";
+
+/** The only integrations set up, in order. Everything else Sentry offers stays off. */
+const CRASH_REPORT_INTEGRATIONS = [
+  "OnUncaughtException",
+  "OnUnhandledRejection",
+  "ChildProcess",
+  "ElectronBreadcrumbs",
+  "ElectronContext",
+  "Context",
+  "EventFilters",
+  "FunctionToString",
+  "LinkedErrors",
+  "NormalizePaths",
+] as const;
 
 type Options = Record<string, unknown> & {
   enabled?: boolean;

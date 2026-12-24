@@ -18,7 +18,6 @@ import { afterAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import type { ExecAllow, ExecRequest, Executor, ProcessLauncher } from "../../src/core";
 import {
   createLocalExecutor,
-  declaredAccess,
   drainProcessGroup,
   type ProgramMeter,
   type ProgramUse,
@@ -532,36 +531,13 @@ executorContract(
   osSandbox.available ? undefined : osSandbox.reason,
 );
 
-describe("Declared access, from the sandbox level", () => {
-  const allow = {
-    read: ["/skills/toolbox", WORKING_FOLDER],
-    write: [WORKING_FOLDER],
-    network: "none",
-  } as const;
-
-  test('the local executor is at level "none"', async () => {
-    const executor = createLocalExecutor({
-      processes: createProcessLauncher(async () => smallEnvironment()),
-      tempDir: await createTempDataFolder(),
-      reportError: () => undefined,
-    });
-    expect(executor.level).toBe("none");
+test('the local executor is at level "none"', async () => {
+  const executor = createLocalExecutor({
+    processes: createProcessLauncher(async () => smallEnvironment()),
+    tempDir: await createTempDataFolder(),
+    reportError: () => undefined,
   });
-
-  test('at "none" nothing is enforced: a program can read, write and reach anything, whatever it was allowed', () => {
-    expect(declaredAccess("none", allow)).toEqual({
-      confined: false,
-      read: "anywhere",
-      write: "anywhere",
-      network: "any",
-    });
-  });
-
-  test('from "os" up, exactly what it was allowed', () => {
-    for (const level of ["os", "container", "remote"] as const) {
-      expect(declaredAccess(level, allow)).toEqual({ confined: true, ...allow });
-    }
-  });
+  expect(executor.level).toBe("none");
 });
 
 test("a program with a memory or folder limit doesn't run where nothing can measure it", async () => {

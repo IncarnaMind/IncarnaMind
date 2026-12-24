@@ -2,9 +2,9 @@ import type * as Y from "yjs";
 import { noteChangeCount } from "../../../shared/memo";
 import type { ClaimCheckAttributes } from "../../api";
 import type { Reader } from "./standing";
-import { createBasisCache, skippedSignature } from "./standingCache";
+import { skippedSignature } from "./standingCache";
 
-export { createBasisCache, skippedSignature };
+export { skippedSignature };
 
 /**
  * Deterministic key capturing every input `readingOf` / `claimCheckShown` depends on (#4232).

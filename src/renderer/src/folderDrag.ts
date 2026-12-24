@@ -1,9 +1,9 @@
 import type { Document, LibrarySnapshot, Mind } from "../../core/api";
-import { type Dropped, type DropTarget, type ObjectDrag, runDrop } from "./dragDrop";
+import { type Dropped, type DropTarget, runDrop } from "./dragDrop";
 import { isInsideFolder } from "./folders";
 import { type MoveItems, moveLabel } from "./moves";
 import type { ObjectRef } from "./objects";
-import { type SelectSurface, useSelection } from "./selection";
+import { useSelection } from "./selection";
 import { useAppStore } from "./store";
 import { linksIn, useWebPages } from "./webPages";
 
@@ -227,11 +227,6 @@ export function folderTarget(
       return moved;
     },
   };
-}
-
-/** A Folder being dragged onto another to nest it. */
-export function folderDrag(folder: { id: string; name: string }, from: SelectSurface): ObjectDrag {
-  return { refs: [{ kind: "folder", id: folder.id }], name: folder.name, from };
 }
 
 /** Move to…: the same as a drop on the Folder (null: out of every Folder). */

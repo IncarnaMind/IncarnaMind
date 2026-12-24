@@ -43,7 +43,6 @@ import { figureHandle } from "./editor/figureHandle";
 import { noteShowing } from "./editor/noteKeymap";
 import { cursorAtBlock } from "./editor/notePlace";
 import { type FindableKind, type FoundObject, findable } from "./finding";
-import { currentTabOf } from "./layoutSlice";
 import { matchItem, matchName, type NameMatch, queryWords } from "./matcher";
 import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript";
 import type { ObjectRef, Translate } from "./objects";
@@ -63,9 +62,6 @@ function objectShown(item: TabItem | undefined): ObjectRef | null {
   if (item?.kind === "canvas") return { kind: "canvas", id: item.canvasId };
   return null;
 }
-
-/** What the tab in front shows, as an object. */
-export const objectInFront = () => objectShown(currentTabOf(useAppStore.getState().layout)?.item);
 
 /** Whether words are selected in the Note last written in; a picture or a Block is not text. */
 function textSelected(): boolean {

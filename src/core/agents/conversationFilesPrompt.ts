@@ -150,8 +150,6 @@ export function conversationFilesServerInstructions(dir = CONVERSATION_LIBRARY_D
   ].join("\n");
 }
 
-export const CONVERSATION_FILES_SERVER_INSTRUCTIONS = conversationFilesServerInstructions();
-
 function filesMeetingLines(
   meeting: OwnAiLiveMeeting | null,
   dir: string,

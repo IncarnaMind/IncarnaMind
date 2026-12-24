@@ -67,11 +67,6 @@ export function run(text: string, format: RunFormat = {}): string {
   return runOf(text, format, "w:t");
 }
 
-/** A run of deleted text, for a tracked deletion (`deletion`): Word keeps it in `w:delText`. */
-export function deletedRun(text: string, format: RunFormat = {}): string {
-  return runOf(text, format, "w:delText");
-}
-
 function runOf(text: string, format: RunFormat, textElement: "w:t" | "w:delText"): string {
   if (!text) return "";
   // In the order the schema requires.
@@ -188,23 +183,6 @@ export const dateAttribute = (date: string | null): string => {
   return ` w:date="${escapeXml(utc)}"`;
 };
 
-/**
- * Runs inserted as a tracked change, by `author` at `date`: Word shows them
- * as an insertion to accept or reject. `runs` are made with `run`.
- */
-export function insertion(id: number, author: string, date: string | null, runs: string): string {
-  return `<w:ins w:id="${id}" w:author="${escapeXml(author)}"${dateAttribute(date)}>${runs}</w:ins>`;
-}
-
-/**
- * Runs deleted as a tracked change, by `author` at `date`: Word shows them
- * struck through until the deletion is accepted or rejected. `runs` are made
- * with `deletedRun`.
- */
-export function deletion(id: number, author: string, date: string | null, runs: string): string {
-  return `<w:del w:id="${id}" w:author="${escapeXml(author)}"${dateAttribute(date)}>${runs}</w:del>`;
-}
-
 // ---------------------------------------------------------------------------
 // Comments
 
@@ -237,14 +215,6 @@ export function commentStart(id: number): string {
 /** Where the range the comment `id` covers ends, and the comment's mark after it. */
 export function commentEnd(id: number, reference = COMMENT_STYLES.reference): string {
   return `<w:commentRangeEnd w:id="${id}"/><w:r><w:rPr><w:rStyle w:val="${escapeXml(reference)}"/></w:rPr><w:commentReference w:id="${id}"/></w:r>`;
-}
-
-/**
- * Content with the comment `id` on it, in the text: the range it covers, and
- * the comment's mark after it, in the CommentReference style.
- */
-export function commented(id: number, content: string, reference?: string): string {
-  return `${commentStart(id)}${content}${commentEnd(id, reference)}`;
 }
 
 /**

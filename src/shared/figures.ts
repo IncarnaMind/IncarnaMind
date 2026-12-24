@@ -3652,12 +3652,6 @@ function figuresIn(text: string, context: FigureContext): Figure[] {
   return drafts.map((draft) => finish(draft, prepared, text, stated, headed));
 }
 
-/** Each way a figure can be read: as written, and each reading of what isn't settled. */
-export const readingsOf = (figure: Figure): Reading[] => [
-  figure,
-  ...figure.ambiguous.flatMap((each) => each.readings),
-];
-
 // A Document that says its amounts are in Canadian dollars writes them "$54,000".
 const ANY_DOLLAR = ["USD", ...new Set(Object.values(DOLLARS))];
 const SIGN_CURRENCIES: Readonly<Record<string, readonly string[]>> = {

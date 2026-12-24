@@ -32,20 +32,6 @@ type SentrySdk = typeof import("@sentry/electron/main");
 type SentryOptions = NonNullable<Parameters<SentrySdk["init"]>[0]>;
 type Transport = ReturnType<SentrySdk["makeElectronTransport"]>;
 
-/** The only integrations set up, in order. Everything else Sentry offers stays off. */
-export const CRASH_REPORT_INTEGRATIONS = [
-  "OnUncaughtException",
-  "OnUnhandledRejection",
-  "ChildProcess",
-  "ElectronBreadcrumbs",
-  "ElectronContext",
-  "Context",
-  "EventFilters",
-  "FunctionToString",
-  "LinkedErrors",
-  "NormalizePaths",
-] as const;
-
 /** Sentry collects none of these. In SDK 11 this replaces `sendDefaultPii: false`. */
 const COLLECT_NOTHING: NonNullable<SentryOptions["dataCollection"]> = {
   // No user fields, so no IP address is sent or inferred.

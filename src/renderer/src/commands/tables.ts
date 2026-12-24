@@ -167,7 +167,6 @@ export const tableCommands: readonly Command[] = [
     keywords: ["editor.table.insertKeywords"],
     group: "main",
     appliesTo: ["mind", "tab", "block"],
-    assistant: false,
     reversible: true,
     when(ctx) {
       if (!onlyOne(ctx)) return false;
