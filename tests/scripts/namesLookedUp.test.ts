@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { namesNotTold } from "../../scripts/namesLookedUp";
+import { namesNotTold, toldPage } from "../../scripts/namesLookedUp";
 
 const PAGE = "Update checks go to `api.github.com` and release-assets.githubusercontent.com.";
 const asked = (...names: string[]) =>
@@ -22,11 +22,19 @@ describe("the names looked up while the smoke specs run", () => {
     const names = [
       "results-receiver.actions.githubusercontent.com",
       "tides.example.us-west-2.compute.internal",
+      "listener-hears.invalid.ec2.internal",
       "api.snapcraft.io",
       "tides.example",
       "localhost",
     ];
     expect(namesNotTold(asked(...names), PAGE)).toEqual([]);
+  });
+
+  test("a provider the User can choose is told, whichever file of the catalog holds its address", () => {
+    const names = ["api.openai.com", "api.groq.com", "api.cohere.ai"];
+    expect(namesNotTold(asked(...names, "api.openai.com.evil.net"), toldPage())).toEqual([
+      "api.openai.com.evil.net",
+    ]);
   });
 
   test("a name that only holds a named one isn't told by it", () => {

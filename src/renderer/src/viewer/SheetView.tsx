@@ -886,8 +886,11 @@ function Grid({
       closeCellCard(check);
       const base = pick?.focus ?? { row: Math.max(1, rows.indexAt(view.top)), column: 0 };
       const next = {
-        row: Math.min(Math.max(1, base.row + step[0]), model.usedRows),
-        column: Math.min(Math.max(0, base.column + step[1]), Math.max(0, model.usedColumns - 1)),
+        row: Math.min(Math.max(1, base.row + step[0]), Math.max(base.row, model.usedRows)),
+        column: Math.min(
+          Math.max(0, base.column + step[1]),
+          Math.max(base.column, model.usedColumns - 1),
+        ),
       };
       pickedWithKeys.current = true;
       setPick((before) => ({

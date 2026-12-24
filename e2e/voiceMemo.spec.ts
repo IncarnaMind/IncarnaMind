@@ -163,6 +163,10 @@ for (const [language, width] of [
       expect(await mindCount(window)).toBe(1);
       expect((await memosOf(window))[0]).toMatchObject({ status: "recording", systemAudio: false });
 
+      await pointAndClick(window, bar.getByTestId("meeting-pause"));
+      await expect(bar).toHaveAttribute("data-status", "paused");
+      await pointAndClick(window, bar.getByTestId("meeting-resume"));
+      await expect(bar).toHaveAttribute("data-status", "recording");
       await heard(window, 2);
       await pointAndClick(window, bar.getByTestId("meeting-stop"));
       const ready = window.getByTestId("meeting-agent-notes");
@@ -275,6 +279,15 @@ test("with no model, Stop writes the Transcript in as it is, under a dated title
       /^\d{1,2}:\d{2}$/,
     );
     await expect(frontMindName(window)).toHaveText(words.dated);
+
+    // What was recorded is under the memo's own line, and folds away again.
+    const details = window.getByTestId("meeting-details-toggle");
+    await expect(details).toHaveAttribute("aria-expanded", "false");
+    await pointAndClick(window, details);
+    await expect(details).toHaveAttribute("aria-expanded", "true");
+    await expect(window.getByTestId("meeting-details")).toBeVisible();
+    await pointAndClick(window, details);
+    await expect(window.getByTestId("meeting-details")).toHaveCount(0);
   } finally {
     await app.close();
   }

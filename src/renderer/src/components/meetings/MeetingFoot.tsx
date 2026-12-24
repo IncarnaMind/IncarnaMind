@@ -605,6 +605,8 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
               <MeetingLines meeting={meeting} hideMicPaused={micPausedInView} />
               <TranscriptLines meeting={meeting} />
               <CaptureProblem meeting={meeting} className="meeting-line" />
+              <SharedScreenLine meeting={meeting} />
+              <CallEndingLine meeting={meeting} />
             </div>
           ) : (
             resumeRefused && (

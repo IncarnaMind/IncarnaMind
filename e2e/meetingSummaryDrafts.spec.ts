@@ -140,6 +140,11 @@ test("a conflict keeps my draft; an explicit discard closes the window without r
       .toBe(1);
     await expect(editor).toHaveText("My draft names the person who will call.");
     await expect(problem.getByRole("button", { name: "Save my version" })).toBeVisible();
+    const saved = window.getByTestId("meeting-summary").locator("details").last();
+    await pointAndClick(window, saved.getByText("View saved version", { exact: true }));
+    await expect(saved.locator("p")).toHaveText("The pier opens on Friday.");
+    await expect(saved.locator("p")).toBeVisible();
+    await expect(editor).toHaveText("My draft names the person who will call.");
     await app.evaluate(() => {
       (
         globalThis as unknown as { summaryCloseSheet: { response: number } }
