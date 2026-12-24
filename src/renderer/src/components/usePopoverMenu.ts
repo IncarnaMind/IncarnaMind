@@ -34,6 +34,8 @@ export const TYPE_AHEAD_MS = 600;
 
 /** A row crossed on the way to an open submenu takes over once the pointer has rested on it this long. */
 const SLIDE_REST_MS = 300;
+/** That rest is counted in steps: a window held up hears no moves, so a hold counts as one (#1741). */
+const SLIDE_REST_STEPS = 6;
 
 const itemsOf = (menu: HTMLElement | null) =>
   Array.from(menu?.querySelectorAll<HTMLElement>(ITEMS) ?? []);
@@ -222,15 +224,22 @@ export function usePopoverMenu({
     crossing.current = null;
   };
   const keepWhileCrossing = (row: Element) => {
-    if (crossing.current) window.clearTimeout(crossing.current.timer);
-    const timer = window.setTimeout(() => {
-      crossing.current = null;
-      // The pointer may have reached the submenu since its last move over the menu.
-      for (const { submenu } of openSubmenus(menu.current)) {
-        if (!submenu.matches(":hover")) closeSubmenusBut(menu.current, row);
-      }
-    }, SLIDE_REST_MS);
-    crossing.current = { row, timer };
+    stopCrossing();
+    const restFor = (steps: number) => {
+      const timer = window.setTimeout(() => {
+        if (steps > 1) {
+          restFor(steps - 1);
+          return;
+        }
+        crossing.current = null;
+        // The pointer may have reached the submenu since its last move over the menu.
+        for (const { submenu } of openSubmenus(menu.current)) {
+          if (!submenu.matches(":hover")) closeSubmenusBut(menu.current, row);
+        }
+      }, SLIDE_REST_MS / SLIDE_REST_STEPS);
+      crossing.current = { row, timer };
+    };
+    restFor(SLIDE_REST_STEPS);
   };
 
   const place = useCallback(() => {
