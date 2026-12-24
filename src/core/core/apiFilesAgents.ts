@@ -57,6 +57,7 @@ export function apiFilesAgents(
     events,
     invalidateClientPreflight,
     late,
+    libraryCopies,
     linkedItem,
     outputs,
     ownAiChecks,
@@ -124,7 +125,11 @@ export function apiFilesAgents(
       invalidateClientPreflight(updated.client);
       return updated;
     },
-    disconnectAgent: (pairingId) => agentSetup.disconnect(pairingId),
+    disconnectAgent: async (pairingId) => {
+      const disconnected = await agentSetup.disconnect(pairingId);
+      libraryCopies.deletedForGood();
+      return disconnected;
+    },
     replaceAgentSkill: (pairingId) => agentSetup.replaceSkill(pairingId),
     agentNeedsRepair: (pairingId) => agentSetup.needsRepair(pairingId),
     repairAgent: (pairingId) => agentSetup.repair(pairingId),

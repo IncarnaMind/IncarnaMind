@@ -9,4 +9,8 @@
 export type { Database, SqlValue } from "./database";
 export { migrate } from "./migrate";
 export { migrations } from "./migrations";
-export { heldByAnotherProcess, openNodeSqlite as openDatabase } from "./node-sqlite";
+export {
+  databaseDamaged,
+  heldByAnotherProcess,
+  openNodeSqlite as openDatabase,
+} from "./node-sqlite";

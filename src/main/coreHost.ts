@@ -1,4 +1,4 @@
-import { app, BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain } from "electron";
 import { type Core, resolveLanguage, type Settings } from "../core";
 import type { Language } from "../core/language";
 import { EVENT_CHANNEL, FILES_CHANNELS } from "../shared/bridge";
@@ -22,7 +22,7 @@ import { refreshLoginShellEnvironments, systemBrowser } from "./platform";
 import type { createQuitWait } from "./quitWait";
 import { serveProblemReport } from "./saveProblemReport";
 import type { Instance } from "./singleInstance";
-import { relaunchOptions } from "./startDuringQuit";
+import { RESTORE_LIBRARY, relaunchOptions } from "./startDuringQuit";
 import { guardQuit } from "./unsavedChanges";
 import { serveUpdateOffers } from "./updateOffer";
 import { canReopenAfterUpdate, registerUpdateCheck } from "./updater";
@@ -189,29 +189,32 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     testHooks: params.testHooks,
     noFocus: params.testNoFocus,
   });
-  let restartingForPermission = false;
-  const restartForPermission = () => {
-    if (restartingForPermission) return;
-    restartingForPermission = true;
+  let restarting = false;
+  const restart = (by: "permissionRestart" | "restoreRestart", args?: string[]) => {
+    if (restarting) return;
+    restarting = true;
     void settleQuit()
       .then((ok) => {
         if (!ok) {
-          restartingForPermission = false;
+          restarting = false;
           return;
         }
-        app.relaunch(relaunchOptions());
-        appEnd?.quit("permissionRestart");
+        app.relaunch(relaunchOptions(args));
+        appEnd?.quit(by);
       })
       .catch((error: unknown) => {
-        restartingForPermission = false;
-        logger.exception("app.permissionRestartFailed", error);
+        restarting = false;
+        logger.exception("app.restartFailed", error, { by });
       });
   };
+  ipcMain.on(FILES_CHANNELS.restartToRestore, (event) => {
+    if (params.isFromOurRenderer(event)) restart("restoreRestart", [RESTORE_LIBRARY]);
+  });
   servePermissionGuide({
     rendererUrl: params.rendererUrl,
     appWindows: params.appWindows,
     trusted: params.isFromOurRenderer,
-    restart: restartForPermission,
+    restart: () => restart("permissionRestart"),
     testHooks: params.testHooks,
   });
   const background = serveBackground({

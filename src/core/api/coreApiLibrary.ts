@@ -47,7 +47,7 @@ import type {
   UndoAddToNoteResult,
 } from "./conversations";
 import type { FetchWebPageAgainOptions, RestoreRef, SaveWebPageInput } from "./documents";
-import type { UnsavedChanges } from "./events";
+import type { LibraryDamage, UnsavedChanges } from "./events";
 import type { AddDocumentsOptions } from "./linkedFolders";
 import type { LayoutChange, WindowLayout } from "./meetings";
 import type {
@@ -181,6 +181,10 @@ export interface LibraryCoreApi {
    * start.
    */
   deletePermanently(refs: DeletedRef[]): Promise<void>;
+  /** The damage found in the Library's database while the app runs; null for none so far. */
+  libraryDamage(): Promise<LibraryDamage | null>;
+  /** A call failed on the Library's damaged database: what a restart can put back. */
+  libraryDamageFound(): Promise<LibraryDamage>;
   /** Makes a Mind, in a Folder if given (it must exist), and returns it. */
   createMind(input?: CreateMindInput): Promise<Mind>;
   /**
@@ -633,6 +637,8 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   unsavedChanges: true,
   saveChangesAgain: true,
   takeLostChanges: true,
+  libraryDamage: true,
+  libraryDamageFound: true,
   closeMind: true,
   settleUnfinished: true,
   saveCheckpoint: true,

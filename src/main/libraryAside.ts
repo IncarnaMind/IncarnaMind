@@ -1,7 +1,18 @@
-import { mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DATABASE_FILE } from "../core/core/types";
-import { isRecord } from "../core/errors";
+import type { LibraryCopy } from "../core/libraryCopies";
+import { databaseDamaged } from "../core/storage";
+import { COPIES_FOLDER, flush, flushFolder, libraryCopyPath, namesIn } from "./libraryCopyFiles";
 
 /**
  * What the core keeps in the data folder beside its database, and clears by the database's rows:
@@ -20,6 +31,7 @@ export const LIBRARY_ENTRIES: ReadonlySet<string> = new Set([
   "Examples",
   "Handed files",
   "Kept decks",
+  COPIES_FOLDER,
   "Notes",
   "Own AI conversations",
   "Saved text",
@@ -64,14 +76,10 @@ export function assertLibraryThere(dataDir: string): void {
   throw new LibraryGoneError(size === undefined ? "missing" : "empty");
 }
 
-const SQLITE_CORRUPT = 11;
-const SQLITE_NOTADB = 26;
-
 /** What is wrong with the User's Library when a start failed with `error`; null for any other failure. */
 export function libraryLoss(error: unknown): LibraryLoss | null {
   if (error instanceof LibraryGoneError) return error.loss;
-  const code = isRecord(error) && typeof error.errcode === "number" ? error.errcode & 0xff : null;
-  return code === SQLITE_CORRUPT || code === SQLITE_NOTADB ? "damaged" : null;
+  return databaseDamaged(error) ? "damaged" : null;
 }
 
 /**
@@ -79,29 +87,83 @@ export function libraryLoss(error: unknown): LibraryLoss | null {
  * and returns that folder. Every file moves or none does.
  */
 export function moveLibraryAside(dataDir: string, now = new Date()): string {
-  const names = namesIn(dataDir);
-  const aside = join(dataDir, freeName(names, `Old data ${now.toISOString().slice(0, 10)}`));
-  mkdirSync(aside);
+  const aside = makeAsideFolder(dataDir, now);
+  moveInto(aside, dataDir, (name) => LIBRARY_ENTRIES.has(name) || DATABASE_FILES.has(name));
+  return aside;
+}
+
+/**
+ * Puts `copy` in the place of the Library's database, which moves into a new folder of the data
+ * folder, returned, with whatever is there of it. The copy itself stays where it is. The next start
+ * deletes files whose rows the copy doesn't have, so that folder keeps those as well.
+ */
+export function restoreLibraryCopy(
+  dataDir: string,
+  copy: Pick<LibraryCopy, "id">,
+  now = new Date(),
+): string {
+  const database = join(dataDir, DATABASE_FILE);
+  const restored = `${database}.restored`;
+  const aside = makeAsideFolder(dataDir, now);
+  try {
+    copyFileSync(libraryCopyPath(dataDir, copy), restored);
+    flush(restored);
+    for (const name of CLEARED_AT_START) {
+      if (existsSync(join(dataDir, name))) keepAgain(join(dataDir, name), join(aside, name));
+    }
+    moveInto(aside, dataDir, (name) => DATABASE_FILES.has(name));
+  } catch (error) {
+    rmSync(restored, { force: true });
+    throw error;
+  }
+  renameSync(restored, database);
+  flushFolder(dataDir);
+  return aside;
+}
+
+/** The folders whose files the core deletes at a start that finds no row for them. */
+const CLEARED_AT_START = ["Kept decks", "Word imports", "Cited pages", "Cited page slices"];
+
+/** Gives every file in `from` a second name in `to`, or copies it where the disk can't. */
+function keepAgain(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const [source, target] = [join(from, entry.name), join(to, entry.name)];
+    if (entry.isDirectory()) keepAgain(source, target);
+    else if (entry.isFile()) {
+      try {
+        linkSync(source, target);
+      } catch {
+        copyFileSync(source, target);
+      }
+    }
+  }
+}
+
+function makeAsideFolder(dataDir: string, now: Date): string {
+  const name = freeName(namesIn(dataDir), `Old data ${now.toISOString().slice(0, 10)}`);
+  mkdirSync(join(dataDir, name));
+  return join(dataDir, name);
+}
+
+/** Moves what `chosen` names in `dataDir` into `aside`: all of it, or nothing. */
+function moveInto(aside: string, dataDir: string, chosen: (name: string) => boolean): void {
   const moved: string[] = [];
   try {
-    for (const name of names) {
-      if (!LIBRARY_ENTRIES.has(name) && !DATABASE_FILES.has(name)) continue;
+    for (const name of namesIn(dataDir).filter(chosen)) {
       renameSync(join(dataDir, name), join(aside, name));
       moved.push(name);
     }
   } catch (error) {
-    for (const name of moved) renameSync(join(aside, name), join(dataDir, name));
-    throw error;
-  }
-  return aside;
-}
-
-function namesIn(dataDir: string): string[] {
-  try {
-    return readdirSync(dataDir);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
+    const stuck: unknown[] = [];
+    for (const name of moved) {
+      try {
+        renameSync(join(aside, name), join(dataDir, name));
+      } catch (backError) {
+        stuck.push(backError);
+      }
+    }
+    throw stuck.length > 0 ? new AggregateError([error, ...stuck], String(error)) : error;
   }
 }
 
