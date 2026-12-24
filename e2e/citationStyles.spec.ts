@@ -24,6 +24,7 @@ import {
   dismissChatSetup,
   documentIdOf,
   exportFromMenu,
+  interceptOpenExternal,
   launchApp,
   motionSettled,
   nameMind,
@@ -33,6 +34,7 @@ import {
   runCommandNamed,
   setLanguage,
   setWindowSize,
+  urlsOpened,
 } from "./app";
 import {
   askNoteOwnAi,
@@ -294,9 +296,15 @@ test("a Mind citing a paper offers a citation style; chosen, its Citations and R
   await expect(needs).toBeFocused();
 
   // An edit to a record reaches the References and the Citation.
-  await setRecord(window, await documentIdOf(window, "Tides"), { issued: "2011" });
+  await setRecord(window, await documentIdOf(window, "Tides"), {
+    issued: "2011",
+    doi: "10.1234/tides",
+  });
   await expect(chip).toContainText("Bowler & Buyung-Ali, 2011, p. 2");
   await expect(entries.first()).toContainText("(2011)");
+  await interceptOpenExternal(app);
+  await pointAndClick(window, entries.first().getByRole("link"));
+  await expect.poll(() => urlsOpened(app)).toEqual(["https://doi.org/10.1234/tides"]);
 
   // The style button opens the picker: IEEE numbers them, in the text and the References.
   await pointAndClick(window, references.getByTestId("references-style"));

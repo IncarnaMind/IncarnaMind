@@ -160,8 +160,8 @@ for (const language of ["en", "zh-CN"] as const) {
                 documentId: document.id,
                 documentName: words.name,
                 contentHash: document.contentHash,
-                pageFrom: 1,
-                pageTo: 1,
+                pageFrom: null,
+                pageTo: null,
                 location: null,
                 quote: words.quote,
                 check: "found",
@@ -187,6 +187,14 @@ for (const language of ["en", "zh-CN"] as const) {
     const menu = await openCardMenu(window, card);
     await expect(menu.getByTestId("claim-checked-in")).toHaveText(words.citedIn);
     await screenshot(window, `cited-only-menu-${language}`);
+    await window.keyboard.press("Escape");
+    // The Citation it names opens its Document at the quote, and the card goes.
+    await pointAndClick(window, card.getByTestId("claim-cited").first());
+    await expect(card).toBeHidden();
+    await expect(window.getByTestId("viewer-title")).toHaveText(words.name);
+    await expect(
+      window.getByTestId("viewer").locator("[data-quote-highlight]").first(),
+    ).toBeVisible();
     await app.close();
   });
 }

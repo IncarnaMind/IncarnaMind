@@ -497,6 +497,11 @@ test("find in the Mind: a count, next and previous by keyboard and mouse, Chines
   await window.getByTestId("find-previous").hover();
   await window.getByTestId("find-previous").click();
   await expect(count).toHaveText("3 / 3");
+  // ⌘G and ⇧⌘G do too.
+  await window.keyboard.press("ControlOrMeta+g");
+  await expect(count).toHaveText("1 / 3");
+  await window.keyboard.press("ControlOrMeta+Shift+g");
+  await expect(count).toHaveText("3 / 3");
 
   // Case doesn't matter in Latin text, and a miss says so.
   await field.fill("TIDES");

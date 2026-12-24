@@ -166,6 +166,16 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await expect(result.getByTestId("export-comments")).toHaveText("1 check comment");
   await expect(result.getByTestId("export-unmarked")).toHaveCount(0);
 
+  // A clean copy never carries comments: Show opens the note's check.
+  await openMenu();
+  await pointAndClick(window, window.getByTestId("export-as-clean"));
+  await expect(unmarked).toHaveText("1 Contradicted sentence went out unmarked · Show");
+  await expect(window.getByTestId("check-card")).toHaveCount(0);
+  await pointAndClick(window, result.getByTestId("export-unmarked-show"));
+  await expect(window.getByTestId("check-card")).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(window.getByTestId("check-card")).toHaveCount(0);
+
   // Word with the option off: the same warning, and its fix opens the options.
   await openExportOptions(window);
   const sheet = window.getByTestId("export-dialog");
@@ -177,7 +187,7 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await capture(window, "export-format-checks-off");
   await pointAndClick(window, docx);
   await expect(unmarked).toHaveText("1 Contradicted sentence went out unmarked · Export options…");
-  const plain = unzip(await readFile(join(out, "Memo 3.docx")));
+  const plain = unzip(await readFile(join(out, "Memo 4.docx")));
   expect(plain.has("word/comments.xml")).toBe(false);
   await pointAndClick(window, result.getByTestId("export-unmarked-options"));
   await expect(sheet).toBeVisible();

@@ -17,6 +17,7 @@ import { wordFile, paragraph as wordParagraph } from "../tests/helpers/word";
 import {
   acceptPlainTextKeys,
   addDocuments,
+  caretAfter,
   checkCard,
   createDataFolder,
   dismissChatSetup,
@@ -32,6 +33,7 @@ import {
   pointAndClick,
   removeDataFolder,
   runCommand,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   showFoldedParts,
@@ -805,6 +807,13 @@ for (const language of ["en", "zh-CN"] as const) {
           "data-check",
           "needs-recheck",
         );
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect(window.getByTestId("mind-editor")).toContainText(words.forecast);
+        // ⌘K does the same for the sentence the caret is in.
+        const line = window.getByTestId("mind-editor").locator("p").first();
+        await caretAfter(window, line, words.forecast.slice(0, 3));
+        await runCommandNamed(window, "check.useDocumentWording", "claim.useDocumentWording");
+        await expect(window.getByTestId("mind-editor")).toContainText(words.quote);
         await window.keyboard.press("ControlOrMeta+z");
         await expect(window.getByTestId("mind-editor")).toContainText(words.forecast);
 

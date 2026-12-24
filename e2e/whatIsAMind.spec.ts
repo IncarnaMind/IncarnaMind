@@ -7,6 +7,7 @@ import {
   leaveFirstOpen,
   newMind,
   openExample,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -65,6 +66,10 @@ for (const language of ["en", "zh-CN"] as const) {
     await enterContent(window);
     await expect(hint).toHaveAttribute("data-place", "empty");
     await expect(hint).not.toContainText(SENTENCE[language]);
+
+    // With no AI connected, its Ask puts the focus where one is connected.
+    await pointAndClick(window, window.getByTestId("end-hint-ask"));
+    await expect(window.getByTestId("note-ask-connect")).toBeFocused();
     await app.close();
   });
 }

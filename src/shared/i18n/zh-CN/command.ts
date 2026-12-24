@@ -22,7 +22,6 @@ export const messages = {
   "command.language": "界面语言：English",
   "command.language.keywords": "yuyan 语言 界面 切换 英文 中文 english chinese",
   "command.link.edit": "添加或编辑链接",
-  "command.link.remove": "移除链接",
   "command.mind.findNext": "下一个匹配项",
   "command.mind.findPrevious": "上一个匹配项",
   "command.openBeside": "在右侧一栏中打开",
