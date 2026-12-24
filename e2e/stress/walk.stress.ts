@@ -229,6 +229,9 @@ function installLook(strings: [string, string, string][]): void {
   /** What floats over the page for a while and goes by itself or by its own button. */
   const FLOATS =
     '[role="status"], [role="alert"], [role="tooltip"], .sidebar-panel[data-hidden], [data-testid="find-bar"], [data-testid="export-result"]';
+  /** What moves for as long as a meeting records. */
+  const RECORDS =
+    '[data-testid^="meeting-foot"], [data-testid^="meeting-sheet"], [data-testid^="mind-tab"]';
   const NEWS =
     '[data-testid^="undo-"], [data-testid="error-notice"], [data-testid="export-result"]';
   const han = /\p{Script=Han}/u;
@@ -516,11 +519,13 @@ function installLook(strings: [string, string, string][]): void {
       const effect = each.effect as KeyframeEffect | null;
       const target = effect?.target;
       if (each.playState !== "running" || effect?.getTiming().iterations !== Infinity) continue;
-      if (target && seen(target) && !target.closest('[data-testid^="meeting"]'))
-        working.add(named(target));
+      if (target && seen(target) && !target.closest(RECORDS)) working.add(named(target));
     }
     for (const each of document.querySelectorAll('[aria-busy="true"], [data-check="checking"]'))
       if (seen(each)) working.add(named(each));
+    // Documents wait to be read while a meeting records (#135).
+    if (document.querySelector('[data-testid="mind-tab-recording"]'))
+      working.delete("embedding-rebuild-notice");
 
     const notes: Record<string, string> = {};
     const marks: Mark[] = [];
@@ -591,7 +596,15 @@ const spaced = (text: string) => text.replace(/\u00a0/g, " ");
 
 /** What the app refuses and says where it was asked: no fault of its own. */
 const REFUSED = new RegExp(
-  `InvalidInputError|ConflictError|${en["noteAsk.noAi"]}|${zhCN["noteAsk.noAi"]}`,
+  [
+    "InvalidInputError|ConflictError",
+    ...[en, zhCN].flatMap((said) => [
+      said["noteAsk.noAi"],
+      ...[said["noteAsk.paused.localMode"], said["noteAsk.paused.off"]].map(
+        (each) => each.split(/[“「]/)[0],
+      ),
+    ]),
+  ].join("|"),
 );
 
 /** Every Note's words as the core has them, read the way the screen's are. */
