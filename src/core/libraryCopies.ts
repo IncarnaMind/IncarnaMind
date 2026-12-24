@@ -83,6 +83,8 @@ export function createLibraryCopies(options: {
   const { adapter, db, settings, now } = options;
   const quietMs = adapter?.quietMs ?? QUIET_MS;
   let damage: LibraryDamage | null = null;
+  /** From then until the User restarts, nothing takes the place of a copy that may be whole. */
+  let damageKnown = false;
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const writesSoFar = () =>
@@ -102,6 +104,7 @@ export function createLibraryCopies(options: {
     ) !== undefined;
 
   async function found(): Promise<LibraryDamage> {
+    damageKnown = true;
     if (!damage) {
       const good = await adapter?.store.newestGood();
       damage ??= { copyMadeAt: good?.madeAt ?? null };
@@ -134,10 +137,11 @@ export function createLibraryCopies(options: {
     const outcome = await store.make({ replacing });
     if (closed) return;
     if (outcome !== "made") {
-      restUntil = outcome === "damaged" ? Number.POSITIVE_INFINITY : later();
+      restUntil = later();
       if (outcome === "damaged") options.damaged(await found());
       return;
     }
+    if (damageKnown) return;
     copied = before.writes;
     await store.remove(copiesToRemove(await store.list(), now(), replacing));
     if (replacing && !closed && deletions === before.deletions) {
@@ -148,6 +152,7 @@ export function createLibraryCopies(options: {
   const later = () => Date.parse(now()) + TRY_AGAIN_MS;
 
   async function look(store: LibraryCopyStore): Promise<void> {
+    if (damageKnown) return;
     const before = writes;
     writes = writesSoFar();
     if (writes === before && Date.parse(now()) >= restUntil && !busy()) await copy(store);
@@ -174,7 +179,7 @@ export function createLibraryCopies(options: {
       if (!adapter) return;
       deletions += 1;
       settings.writeDeviceValue(REPLACE_ALL, true);
-      if (restUntil !== Number.POSITIVE_INFINITY) restUntil = 0;
+      restUntil = 0;
     },
     damage: () => damage,
     found,

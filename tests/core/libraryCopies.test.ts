@@ -217,6 +217,25 @@ describe("the copies of the Library", () => {
     expect(copies.copies).toHaveLength(1);
   });
 
+  it("damage a call ran into stops the copies: none is made or goes until a restart", async () => {
+    const { clock, copies, open } = await start();
+    for (const age of [6, 3, 2, 1.5]) copies.put(age);
+    copies.onMake = async () => {
+      await core.libraryDamageFound();
+    };
+    const core = open();
+    await core.createMind({ title: "Harbour" });
+    await until(() => copies.copies.length === 5);
+    const kept = [...copies.copies];
+
+    clock.advance(3 * DAY);
+    await core.createMind({ title: "Bridge" });
+    await deleteForGood(core);
+    await quietFor(4);
+    expect(copies.tried).toBe(1);
+    expect(copies.copies).toEqual(kept);
+  });
+
   it("says when there is no copy to put back", async () => {
     const { copies, open } = await start();
     copies.outcome = "damaged";
