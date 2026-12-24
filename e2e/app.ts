@@ -28,6 +28,7 @@ import {
   type SaveChatProviderInput,
 } from "../src/core/api";
 import type { FakeSystemCalendar, SystemCalendarFixture } from "../src/core/calendars/fakeSystem";
+import { CATALOG_PROVIDERS } from "../src/core/providers/catalog/providers";
 import { migrate, openDatabase } from "../src/core/storage";
 import type { FakeTranscriberOptions } from "../src/core/transcription/fake";
 import { ensureWorkspace } from "../src/core/workspace";
@@ -411,6 +412,14 @@ export const DEFAULT_FOLDER_ZH = `${process.platform === "darwin" ? "文稿" : "
 export const WORD_KEY = process.platform === "darwin" ? "Alt" : "Control";
 
 /**
+ * A provider saved with a made-up key asks its host for its models: no such host is found. Any other
+ * name is still looked up, so `scripts/namesLookedUp.ts` hears of one nobody named.
+ */
+const PROVIDER_HOSTS = CATALOG_PROVIDERS.flatMap(({ endpoints }) => endpoints)
+  .map(({ baseUrl }) => URL.parse(baseUrl)?.hostname ?? "")
+  .filter((host) => host.includes(".") && host !== "127.0.0.1");
+
+/**
  * Launches the built app (`out/`) on the given data folder, with test hooks on
  * and the stand-in engines (`LaunchOptions.real` keeps some real), which need no download, in
  * a window of `WINDOW_SIZE` whatever the screen's. The data folder and the home folder must be
@@ -506,6 +515,7 @@ export async function launchApp(
     INCARNAMIND_TEST_CLAUDE: claude,
     INCARNAMIND_TEST_CLAUDE_SIGN_IN_MS: claudeSignInMs ? String(claudeSignInMs) : undefined,
     INCARNAMIND_TEST_COPILOT: copilot,
+    INCARNAMIND_TEST_NOT_FOUND: PROVIDER_HOSTS.join(","),
     INCARNAMIND_TEST_JEV: jev,
     INCARNAMIND_TEST_DECISIONS: decisions,
     INCARNAMIND_TEST_DECISIONS_BY_DEFAULT:
@@ -536,6 +546,7 @@ export async function launchApp(
     ...(packaged && { executablePath: mainExecutable() }),
     args: [
       ...KEYCHAIN_ARGS,
+      ...(packaged ? [] : ["-r", resolve(__dirname, "noProviders.cjs")]),
       ...switches,
       ...(sandboxNotice === "switch" ? ["--no-sandbox"] : []),
       ...(packaged ? [] : [appDir]),
