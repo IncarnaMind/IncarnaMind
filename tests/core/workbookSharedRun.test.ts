@@ -21,7 +21,15 @@ import {
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { readMind } from "../helpers/minds";
-import { type Agent, called, citeOf, mindIdOf, type RunEnd, runner } from "../helpers/ownRunShared";
+import {
+  type Agent,
+  called,
+  citeOf,
+  mindIdOf,
+  pagedRulesRunner,
+  type RunEnd,
+  runner,
+} from "../helpers/ownRunShared";
 
 interface WorkbookGiven {
   task?: string;
@@ -246,7 +254,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     const followUpSheets: (string[] | undefined)[] = [];
     const bytes: number[] = [];
 
-    const run = runner(async (agent, request): Promise<RunEnd> => {
+    const run = pagedRulesRunner(async (agent, request): Promise<RunEnd> => {
       const mindId = mindIdOf(request);
       const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
       bytes.push(first.bytes);
@@ -475,7 +483,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       return totalMarked;
     };
 
-    const ownAi = runner(async (agent, request): Promise<RunEnd> => {
+    const ownAi = pagedRulesRunner(async (agent, request): Promise<RunEnd> => {
       const idx = nextRunIdx++;
       const mindId = mindIdOf(request);
       try {
@@ -656,7 +664,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     let runASheetsNext: number | undefined;
     let runBSheetsNext: number | undefined;
 
-    const ownAi = runner(async (agent, request): Promise<RunEnd> => {
+    const ownAi = pagedRulesRunner(async (agent, request): Promise<RunEnd> => {
       const idx = nextRunIdx++;
       const mindId = mindIdOf(request);
       if (idx === 1) await runADrew.promise;

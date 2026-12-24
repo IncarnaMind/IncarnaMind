@@ -231,6 +231,11 @@ const gate = async (n) => {
 
 /** A Note's conversation, with its own abilities: the host answers its questions (#3653). */
 const own = args[args.indexOf("--permission-prompt-tool") + 1] === "stdio";
+// A sealed run's instructions, whole as they reached it.
+if (!own && modeFile !== "" && args.includes("--system-prompt-file")) {
+  const file = args[args.indexOf("--system-prompt-file") + 1] ?? "";
+  writeAtomic(`${modeFile}.instructions`, readFileSync(file, "utf8"));
+}
 // The mode chosen by IncarnaMind's input starts the run (#3765); else the User's own settings.
 const chosenMode = args.includes("--permission-mode")
   ? args[args.indexOf("--permission-mode") + 1]

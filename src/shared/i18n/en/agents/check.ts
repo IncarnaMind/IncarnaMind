@@ -182,6 +182,8 @@ export const messages = {
     "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
   "agents.check.offerTaken":
     "These sentences are being checked or have already been checked by another run: nothing needs reporting.",
+  "agents.check.onlyGone":
+    "The sentences asked for with only are no longer in the note, so there is nothing to judge or report. Don’t check others unless the User asks.",
   "agents.check.onlyInvalid":
     "only must be a non-empty list of sentence texts copied from the note.",
   "agents.check.onlyNoMatch.one":

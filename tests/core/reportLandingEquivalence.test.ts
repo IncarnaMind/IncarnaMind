@@ -18,7 +18,14 @@ import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { xlsxOf } from "../helpers/office";
-import { type Agent, called, citeOf, mindIdOf, runner, written } from "../helpers/ownRunShared";
+import {
+  type Agent,
+  called,
+  citeOf,
+  mindIdOf,
+  pagedRulesRunner,
+  written,
+} from "../helpers/ownRunShared";
 import { noteNow, shapeOf, stable } from "../helpers/transcript";
 
 /** `ask`: what the User does before each check_mind_yourself, for a Note the agent didn't write. */
@@ -572,7 +579,7 @@ describe("what a report lands stays as it was (#3948)", () => {
       if (client) steps.push({ after: label, ...(await noteNow(client)), ended: [...ends] });
     };
     let leftOut = false;
-    const run = runner(async (agent, request) => {
+    const run = pagedRulesRunner(async (agent, request) => {
       const mindId = mindIdOf(request);
       const take = async (name: string, args: Record<string, unknown>) => {
         const result = await called(agent, name, args);

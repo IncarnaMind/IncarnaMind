@@ -11,7 +11,6 @@ import {
   openFolderInAll,
 } from "./all";
 import {
-  addDocuments,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -224,8 +223,7 @@ async function typedWordIsOneStep(window: Page, field: Locator, before: string):
 test("typing in a multi-line field is one step: a form in a dialog, and a form in a page", async () => {
   const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await writeFile(join(sources, "Tides.txt"), "Neap tides are the smallest of the month.\n");
-  await addDocuments(window, [join(sources, "Tides.txt")]);
+  // No Document is added: the sidebar's "Reading…" line, leaving mid-word, ends Chromium's step (#1741).
   await read(window, (core) => core.createLibraryGroup({ name: "Finance", description: "Rent" }));
 
   // A dialog: the addresses of web pages.

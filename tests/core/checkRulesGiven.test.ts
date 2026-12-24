@@ -25,7 +25,14 @@ import { connectToMind } from "../helpers/mindClient";
 import { editMind, takeResultOff } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
 import { noteCheckView } from "../helpers/noteCheckView";
-import { type Agent, called, type Given, runner, written } from "../helpers/ownRunShared";
+import {
+  type Agent,
+  called,
+  type Given,
+  pagedRulesRunner,
+  runner,
+  written,
+} from "../helpers/ownRunShared";
 
 const RULES = "Judge every sentence below by these rules";
 const REPEATED = translate("en", "agents.check.rulesRepeated");
@@ -1268,7 +1275,7 @@ describe("a check started in IncarnaMind gives each run its rules with every dra
   // protects=a run's later draws, in its reports' results, carry the rules again, first saying they are the same as before; fails_when=a later draw comes without the rules or without that line, or the first draw says they are the same
   it("gives the rules on every later draw, saying they are the same", async () => {
     const draws: (string | undefined)[] = [];
-    const run = runner(async (agent, request) => {
+    const run = pagedRulesRunner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       let next = (await page(agent, "check_mind_yourself", { mindId })).given;
       draws.push(next.how);
@@ -1400,7 +1407,7 @@ describe("a check started in IncarnaMind gives each run its rules with every dra
   it("tells a run of a Document read in part since its rules came, on the page its report hands on", async () => {
     let addLedger: () => Promise<void> = async () => undefined;
     const pages: Page[] = [];
-    const run = runner(async (agent, request) => {
+    const run = pagedRulesRunner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       const first = (await page(agent, "check_mind_yourself", { mindId })).given;
       pages.push(first);

@@ -17,6 +17,7 @@ import { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiFailure, OwnAiLimit, OwnAiProgress, OwnAiStatus } from "../core/adapters";
+import type { OwnAiRunRequest } from "../core/agents/ownAiRunRequest";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
@@ -33,7 +34,9 @@ import {
   UnreadableLineError,
   wholeTree,
 } from "./agentCommand";
+import { instructionsWithRules } from "./checkRules";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
+import { instructionsGiven, instructionsInFolder, sendsText, toml } from "./codexInstructions";
 import {
   type CodexUserProvider,
   hasConflictingProviderAuth,
@@ -121,17 +124,6 @@ const FEATURES_OFF = [
   "in_app_chat",
   "in_app_local_automation",
 ];
-
-/**
- * A value of Codex's `-c key=value`, which it reads as TOML: a JSON string or array is one. What
- * Windows' cmd.exe acts on is written as a TOML escape, so a path holding `&` or `%` reaches Codex
- * whole through npm's `codex.cmd`, whose `%*` reads the command line a second time.
- */
-const toml = (value: string | readonly string[]) =>
-  JSON.stringify(value).replace(
-    /[&|<>^%!()\u007f]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
 
 export type { CodexUserProvider };
 
@@ -525,7 +517,7 @@ function overrides(
   folder: Folder,
   server: AgentLaunch,
   tools: readonly string[],
-  instructions: string,
+  instructions: readonly string[],
   catalogName = CATALOG,
   providerArgs: readonly string[] = [],
 ): string[] {
@@ -559,9 +551,7 @@ function overrides(
     ...set("sqlite_home", toml(join(folder.root, "sqlite"))),
     ...set("log_dir", toml(join(folder.root, "logs"))),
     ...set("model_catalog_json", toml(join(folder.root, catalogName))),
-    // As TOML, a line break is written `\n`: none reaches the command line, which on Windows
-    // cmd.exe would cut at it.
-    ...set("developer_instructions", toml(instructions)),
+    ...instructions,
     ...providerArgs,
   ];
 }
@@ -607,11 +597,13 @@ async function preflight(
   folder: Folder,
   server: AgentLaunch,
   tools: readonly string[],
-  instructions: string,
+  instructions: readonly string[],
   defaults: Defaults,
   userProvider: CodexUserProvider | null,
   providerLaunch: ProviderLaunch,
   signal: AbortSignal,
+  /** What must be in what it would send, besides. */
+  holding?: string,
 ): Promise<boolean> {
   const expected = [
     ...RESOURCE_TOOLS.map((tool) => `functions.${tool}`),
@@ -621,6 +613,7 @@ async function preflight(
     userProvider?.model !== null && userProvider?.model !== undefined
       ? [null]
       : [null, ...(defaults.apiKey === defaults.signedIn ? [] : [defaults.signedIn])];
+  let holds = true;
   const offered = await Promise.all(
     pins.map(async (model) => {
       const printed = await short(
@@ -637,14 +630,20 @@ async function preflight(
           signal,
         },
       );
-      return printed.kind === "exited" && printed.code === 0 ? toolsOffered(printed.stdout) : null;
+      if (printed.kind !== "exited" || printed.code !== 0) return null;
+      if (holding !== undefined && !sendsText(printed.stdout, holding)) holds = false;
+      return toolsOffered(printed.stdout);
     }),
   );
   const unexpected = offered.find(
     (names) => names === null || JSON.stringify([...names].sort()) !== JSON.stringify(expected),
   );
-  if (unexpected === undefined) return true;
+  if (unexpected === undefined && holds) return true;
   if (signal.aborted) return false;
+  if (unexpected === undefined || holding !== undefined) {
+    console.info("Codex didn't take a check's rules from its folder; its pages bring them.");
+    return false;
+  }
   console.info(
     "Codex's preflight didn't list the check's Tools alone; the check goes by its link. It listed:",
     unexpected === null ? "(nothing it could read)" : [...unexpected].sort().join(" "),
@@ -658,6 +657,8 @@ export interface CodexRun {
   server: AgentLaunch;
   tools: readonly string[];
   instructions: string;
+  /** A whole check's rules, for the session's own instructions where Codex takes them (#4036). */
+  rules?: OwnAiRunRequest["rules"];
   prompt: string;
   trace?: import("../core/agents/requestTrace").RequestTraceChannel;
   signal: AbortSignal;
@@ -728,17 +729,34 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
       console.info("Codex gave no model catalog IncarnaMind can read; the check goes by its link.");
       return { kind: "failed", reason: "unsupported" };
     }
-    const offered = await preflight(
-      run.path,
-      folder,
-      run.server,
-      run.tools,
-      run.instructions,
-      defaults,
-      userProvider,
-      providerLaunch,
-      run.signal,
-    );
+    const offers = (instructions: readonly string[], holding?: string) =>
+      preflight(
+        run.path,
+        folder,
+        run.server,
+        run.tools,
+        instructions,
+        defaults,
+        userProvider,
+        providerLaunch,
+        run.signal,
+        holding,
+      );
+    let text = run.instructions;
+    let instructions = instructionsGiven(text);
+    let offered = false;
+    if (run.rules) {
+      const whole = instructionsWithRules(run.instructions, run.rules);
+      const inFolder = await instructionsInFolder(folder.work, whole);
+      offered = await offers(inFolder, whole);
+      run.signal.throwIfAborted();
+      if (offered) {
+        text = whole;
+        instructions = inFolder;
+        run.rules.held();
+      }
+    }
+    offered ||= await offers(instructions);
     run.signal.throwIfAborted();
     if (!offered) {
       return {
@@ -746,7 +764,7 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
         reason: providerLaunch.useTempCodexHome ? "check-unsupported" : "unsupported",
       };
     }
-    return await execute(run, folder, defaults.execCatalog, providerLaunch);
+    return await execute(run, folder, text, instructions, defaults.execCatalog, providerLaunch);
   } finally {
     await rm(folder.root, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) =>
       console.warn("Could not remove the folder of a Codex run:", errorCode(error)),
@@ -757,6 +775,8 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
 async function execute(
   run: CodexRun,
   folder: Folder,
+  text: string,
+  instructions: readonly string[],
   execCatalog: string,
   providerLaunch: ProviderLaunch,
 ): Promise<CodexEnd> {
@@ -776,14 +796,7 @@ async function execute(
         "--skip-git-repo-check",
         "--sandbox",
         "read-only",
-        ...overrides(
-          folder,
-          run.server,
-          run.tools,
-          run.instructions,
-          execCatalog,
-          providerLaunch.args,
-        ),
+        ...overrides(folder, run.server, run.tools, instructions, execCatalog, providerLaunch.args),
         "-",
       ],
       { cwd: folder.work, env: childEnv, processGroup: true },
@@ -796,7 +809,7 @@ async function execute(
   if (child === null) return { kind: "failed", reason: "unsupported" };
   const program = traceProgram("codex-exec", run.trace);
   const stopStderr = program?.stderr(child);
-  program?.instructions(run.instructions);
+  program?.instructions(text);
   let begun = false;
   let reply = "";
   let notice = "";

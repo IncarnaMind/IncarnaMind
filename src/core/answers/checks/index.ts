@@ -1913,8 +1913,8 @@ export function createChecks(given: ChecksOptions) {
       return recordOutsideCheckUse(landed, args[0], args[2], args[10], recordAiUse, watch.log);
     },
     leftOutOutside: (targetId: string) => noSourceOf(leftOutOfLibrary(targetId)),
-    finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
-      withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
+    finalizeUnkeptOutside: (...args: Parameters<typeof judgedOutside.finalizeUnkept>) =>
+      withScopeMind(args[0], () => judgedOutside.finalizeUnkept(...args)),
     clearOutsideRun: judgedOutside.clearRun,
     giveBackOutside: judgedOutside.giveBack,
     referenceQuestions: judgedOutside.referenceQuestions,

@@ -52,11 +52,15 @@ const UNNUMBERED = [ALDRIDGE, BHATIA].map((entry) => entry.replace(/^\[\d+\] /, 
 describe("a file's Check leaves its reference list out of its sentences (#4244)", () => {
   // protects=a file with no reference list is checked exactly as before #4244; fails_when=a page or report it is given differs by a byte from main's
   test("a file with no reference list is given the very pages it was given before", async () => {
-    const { steps, record, asked, leftOut } = await checkFile([
-      "# Harbour report",
-      ...PROSE,
-      "[1] Aldridge, A. (2001). Coastal Sediment Record. Maritime Press, 14(2), 45-62.",
-    ]);
+    const { steps, record, asked, leftOut } = await checkFile(
+      [
+        "# Harbour report",
+        ...PROSE,
+        "[1] Aldridge, A. (2001). Coastal Sediment Record. Maritime Press, 14(2), 45-62.",
+      ],
+      reader,
+      { rulesOnPages: true },
+    );
     expect(asked).toEqual([]);
     expect(leftOut).toBe(0);
     await expect(stable([...steps, { record }])).toMatchFileSnapshot(

@@ -713,6 +713,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           ...(waitForToolsListed && { waitForToolsListed }),
           tools: CHECK_RUN_TOOLS,
           instructions: wholeNote && share ? WHOLE_NOTE_INSTRUCTIONS : SINGLE_RUN_INSTRUCTIONS,
+          ...(wholeNote && share && runGrant.rules && { rules: runGrant.rules }),
           prompt,
           signal: runSignal,
           progress(step) {

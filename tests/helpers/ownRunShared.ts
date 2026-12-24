@@ -147,7 +147,10 @@ export function judging(log: {
   };
 }
 
-export function runner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>) {
+export function runner(
+  act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
+  { rulesOnPages = false } = {},
+) {
   const runs: RunRequest[] = [];
   const adapter: OwnAiRunner = {
     installed: async () => true,
@@ -156,12 +159,18 @@ export function runner(act: (agent: Agent, request: RunRequest) => Promise<RunEn
     status: async () => ({ kind: "ready" }),
     async run(request) {
       runs.push(request);
+      // As the app's own runner does for the programs that keep a session's instructions (#4036).
+      if (!rulesOnPages) request.rules?.held();
       request.started?.();
       return act(await connectLegacyAgent(request.server), request);
     },
   };
   return { adapter, runs };
 }
+
+/** A program that didn't take a check's rules into its instructions, so each page brings them. */
+export const pagedRulesRunner = (act: Parameters<typeof runner>[0]) =>
+  runner(act, { rulesOnPages: true });
 
 /**
  * A User with no model set up, the stations' log in "Coast", Claude Code or `program` (Codex
