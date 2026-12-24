@@ -5,6 +5,7 @@ export const messages = {
   "claim.recheck.figures":
     "It was checked before each of its figures was checked with its own source.",
   "claim.recheck.library": "Your Library has changed since this was checked.",
+  "claim.recheck.linked-page": "It links to a page that is new since it was checked.",
   "claim.recheck.new-version": "A Document it was checked against has a new version.",
   "claim.recheck.reach": "It rests on a Document outside the Folders the agent reads.",
   "claim.recheck.referent": "The record cite its Id. or supra refers back to has changed.",

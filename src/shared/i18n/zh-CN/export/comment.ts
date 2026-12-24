@@ -25,6 +25,7 @@ export const messages = {
   "export.comment.sentence.needs-recheck.figures":
     "需重新核对：核对它时，其中的数字尚未逐个对照各自的来源。",
   "export.comment.sentence.needs-recheck.library": "需重新核对：核对之后，文档有了变动。",
+  "export.comment.sentence.needs-recheck.linked-page": "需重新核对：它链接的网页是核对之后新增的。",
   "export.comment.sentence.needs-recheck.new-version": "需重新核对：核对时用到的文档有了新版本。",
   "export.comment.sentence.needs-recheck.reach":
     "需重新核对：它依据的文档不在智能体能读取的文件夹里。",

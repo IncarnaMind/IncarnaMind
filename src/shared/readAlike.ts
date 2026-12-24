@@ -6,9 +6,9 @@
  */
 import type { TranscriptLinePlace, TranscriptVersions } from "../core/api";
 import { parseLocation } from "./locations";
+import { type SavedFromPage, savedPageEntries } from "./savedPages";
 
-export type Versioned = {
-  id: string;
+export type Versioned = SavedFromPage & {
   contentHash: string;
   readAlike?: readonly string[];
   transcript?: TranscriptVersions;
@@ -39,14 +39,18 @@ export function* readAlikeEntries({
 export const stillRecording = (versions: ReadonlyMap<string, string>, documentId: string) =>
   versions.has(recordingKey(documentId));
 
-/** Each live Document's version now, by its id, and the earlier versions that read the same. */
+/**
+ * Each live Document's version now, by its id, the earlier versions that read the same, and which
+ * web page it was saved from.
+ */
 export const versionsNow = (documents: readonly Versioned[]): Map<string, string> =>
-  new Map(
-    documents.flatMap((document) => [
+  new Map([
+    ...documents.flatMap((document) => [
       [document.id, document.contentHash] as const,
       ...readAlikeEntries(document),
     ]),
-  );
+    ...savedPageEntries(documents),
+  ]);
 
 /** Whether what was read of `contentHash` reads otherwise in the version there is now. */
 export const readsOtherwise = (

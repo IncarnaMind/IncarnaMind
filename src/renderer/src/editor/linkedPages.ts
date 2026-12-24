@@ -22,7 +22,8 @@ function writtenIn(block: ProseMirrorNode, from: number, to: number): string[] {
         readWords();
         found.push(href);
       } else if (node.isText) {
-        unlinked += node.text ?? "";
+        const text = node.text ?? "";
+        unlinked += inside ? text : text.slice(Math.max(0, from - at), to - at);
       } else {
         readWords();
         read(node, at + 1, true);
@@ -32,6 +33,20 @@ function writtenIn(block: ProseMirrorNode, from: number, to: number): string[] {
   read(block, 0, false);
   readWords();
   return found;
+}
+
+/** The lines of a paragraph, as its line breaks part them. */
+function linesOf(block: ProseMirrorNode): { text: string; from: number; to: number }[] {
+  const lines = [{ text: "", from: 0, to: block.content.size }];
+  block.forEach((node, offset) => {
+    const line = lines.at(-1);
+    if (line === undefined) return;
+    if (node.type.name === "hardBreak") {
+      line.to = offset;
+      lines.push({ text: "", from: offset + node.nodeSize, to: block.content.size });
+    } else line.text += node.text ?? "";
+  });
+  return lines;
 }
 
 const pagesOf = (addresses: readonly string[]): string[] => {
@@ -58,13 +73,11 @@ export function linkedPagesOf(
     if (node.isTextblock) blocks.push(node);
     return !node.isTextblock;
   });
-  const lines = blocks.map((block) => block.textBetween(0, block.content.size, "\n", "\n"));
-  const signing = signingLines(lines.map((line) => line.split("\n")[0] ?? ""));
+  const lines = blocks.flatMap((block) => linesOf(block).map((line) => ({ ...line, block })));
+  const signing = signingLines(lines.map((line) => line.text));
   return pagesOf(
-    blocks.flatMap((block, at) =>
-      signing.has(at) || lookedUp.has(String(block.attrs.id))
-        ? []
-        : writtenIn(block, 0, block.content.size),
+    lines.flatMap(({ block, from, to }, at) =>
+      signing.has(at) || lookedUp.has(String(block.attrs.id)) ? [] : writtenIn(block, from, to),
     ),
   );
 }
